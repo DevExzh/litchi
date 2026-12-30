@@ -2907,6 +2907,7 @@ mod section;
 mod shapes;
 mod stories;
 mod styles;
+mod table_text;
 mod tables;
 mod unicode;
 

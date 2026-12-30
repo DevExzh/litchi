@@ -597,55 +597,6 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    pub(super) fn parse_font_name_destination(
-        &mut self,
-        expected: ControlWord<'a>,
-    ) -> crate::Result<DeferredText> {
-        if !matches!(self.tokens.get(self.pos), Some(Token::OpenBrace))
-            || !matches!(
-                self.tokens.get(self.pos + 1),
-                Some(Token::Control(ControlWord::IgnorableDestination))
-            )
-            || self.tokens.get(self.pos + 2) != Some(&Token::Control(expected))
-        {
-            return Err(crate::Error::MalformedDocument(
-                "invalid RTF font-name destination".to_string(),
-            ));
-        }
-        self.pos += 3;
-        let mut value = DeferredText::default();
-        let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
-        while self.pos < self.tokens.len() {
-            match self.tokens.get(self.pos) {
-                Some(Token::CloseBrace) => {
-                    self.pos += 1;
-                    ceiling::TRANSPORT_TEXT.check(value.source_len())?;
-                    return Ok(value);
-                },
-                Some(Token::Text(text)) => value.push_transport(text)?,
-                Some(Token::Control(ControlWord::Unicode(first))) => {
-                    self.append_deferred_unicode(&mut value, *first, unicode_skip)?;
-                    continue;
-                },
-                Some(Token::Control(ControlWord::UnicodeSkip(count))) => {
-                    unicode_skip = (*count).max(0);
-                },
-                Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
-                    value.push_unicode(control_symbol_text(control).unwrap_or_default());
-                },
-                Some(Token::OpenBrace | Token::Control(_) | Token::Binary(_)) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF font-name destination contains non-text content".to_string(),
-                    ));
-                },
-                None => return Err(crate::Error::UnexpectedEof),
-            }
-            self.pos += 1;
-            ceiling::TRANSPORT_TEXT.check(value.source_len())?;
-        }
-        Err(crate::Error::UnexpectedEof)
-    }
-
     pub(super) fn parse_font_panose_destination(&mut self) -> crate::Result<[u8; 10]> {
         self.pos += 3; // opening brace, ignorable marker, panose
         let mut digits = String::new();
