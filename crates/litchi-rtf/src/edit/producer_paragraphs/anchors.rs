@@ -10,6 +10,7 @@ use crate::edit::{
 pub(super) struct Anchors {
     pub(super) numbered_note: bool,
     // Group starts are source offsets, even for destinations with no body text.
+    first_object: Option<usize>,
     groups: Vec<(usize, &'static str)>,
     pub(super) crossed: usize,
 }
@@ -43,11 +44,18 @@ impl Anchors {
             },
             _ => return,
         };
+        if !matches!(name, b"bkmkstart" | b"bkmkend") {
+            self.first_object.get_or_insert(self.groups.len());
+        }
         self.groups.push((offset, reason));
     }
 
-    pub(super) fn trailing(&self) -> bool {
-        !self.groups.is_empty()
+    pub(super) fn has_object(&self) -> bool {
+        self.first_object.is_some()
+    }
+
+    pub(super) fn crosses_object(&self) -> bool {
+        self.first_object.is_some_and(|index| index < self.crossed)
     }
 
     pub(super) fn text(&mut self) {
@@ -79,19 +87,47 @@ impl Anchors {
         if groups.iter().any(|(_, reason)| *reason == CUSTOM_NOTE) {
             return Err(Self::refusal(CUSTOM_NOTE));
         }
-        let reason = groups.first().ok_or(Error::PatchConflict)?.1;
+        let reason = groups
+            .get(self.first_object.unwrap_or(0))
+            .or_else(|| groups.first())
+            .ok_or(Error::PatchConflict)?
+            .1;
         let blocked = || Self::refusal(reason);
-        let map = mapped_run_sources(source, None).map_err(|error| match error {
-            Error::Refused(_) => blocked(),
-            _ => error,
-        })?;
-        let mut slots = map.iter().filter(|r| r.paragraph == paragraph).peekable();
-        let mut runs = source
+        let paragraph_runs = source
             .body()
             .paragraphs()
             .nth(paragraph)
             .ok_or_else(blocked)?
             .runs();
+        let last_visible = paragraph_runs
+            .clone()
+            .enumerate()
+            .filter(|(_, run)| !super::run_hidden(source, *run))
+            .map(|(i, _)| i)
+            .last();
+        // For literal text, the segment scanner has already found every
+        // span. Prove the entire sequence matches before skipping the
+        // document-wide map, which also handles escapes and fallback bytes.
+        let bytes = source.source_bytes().ok_or(Error::PatchConflict)?;
+        let literal = !plan.has_entry
+            && paragraph_runs
+                .clone()
+                .map(|r| Some(r.text().as_bytes()))
+                .eq(plan.deletions.iter().map(|span| {
+                    bytes
+                        .get(span.clone())
+                        .filter(|raw| !raw.starts_with(b"\\"))
+                }));
+        let map = if literal {
+            Vec::new()
+        } else {
+            mapped_run_sources(source, None).map_err(|error| match error {
+                Error::Refused(_) => blocked(),
+                _ => error,
+            })?
+        };
+        let mut slots = map.iter().filter(|r| r.paragraph == paragraph).peekable();
+        let mut runs = paragraph_runs.enumerate();
         let mut marks = groups.iter().peekable();
         let mut changes = Vec::new();
         let mut unchanged_until = 0;
@@ -100,15 +136,24 @@ impl Anchors {
                 continue;
             }
             let mut data = Vec::new();
-            if let Some(slot) = slots.next_if(|r| span.contains(&r.source.start)) {
-                while marks.next_if(|m| m.0 < slot.source.start).is_some() {}
-                if let Some(mark) = marks.peek().filter(|m| m.0 < slot.source.end) {
+            let range = if literal {
+                Some(span)
+            } else if let Some(slot) = slots.next_if(|r| span.contains(&r.source.start)) {
+                slot.protection.check(true).map_err(|_| blocked())?;
+                Some(&slot.source)
+            } else {
+                None
+            };
+            if let Some(range) = range {
+                while marks.next_if(|m| m.0 < range.start).is_some() {}
+                if let Some(mark) = marks.peek().filter(|m| m.0 < range.end) {
                     return Err(Self::refusal(mark.1));
                 }
-                slot.protection.check(true).map_err(|_| blocked())?;
-                let run = runs.next().ok_or_else(blocked)?;
+                let (index, run) = runs.next().ok_or_else(blocked)?;
                 // Count Unicode scalars as DOCX does. The final slot takes the rest.
-                let end = if slots.peek().is_none() {
+                let end = if super::run_hidden(source, run) {
+                    0
+                } else if Some(index) == last_visible {
                     text.len()
                 } else {
                     text.char_indices()
@@ -118,7 +163,7 @@ impl Anchors {
                 let (part, rest) = text.split_at(end);
                 text = rest;
                 if part == run.text() {
-                    unchanged_until = slot.source.end;
+                    unchanged_until = range.end;
                     continue;
                 }
                 data = encoded_run_text_replacement(part, RunFormatPatch::new(), source.limits())?;
@@ -128,10 +173,6 @@ impl Anchors {
         if slots.next().is_some() || !text.is_empty() {
             return Err(blocked());
         }
-        splice_body_ranges(
-            source.source_bytes().ok_or(Error::PatchConflict)?,
-            &changes,
-            source.limits(),
-        )
+        splice_body_ranges(bytes, &changes, source.limits())
     }
 }

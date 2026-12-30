@@ -387,17 +387,26 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
     // leaves it visible and outside any tracked change; later runs are
     // tried in turn.
     let mut refusal = None;
-    let anchored = plan.anchors.crossed != 0;
-    let attempts = if anchored { 1 } else { MAX_TEXT_PLACEMENTS };
-    for placement in plan.placements.iter().take(attempts) {
-        let bytes = if anchored {
-            plan.anchors.replace(&source, position, &plan, after)?
-        } else {
-            build_segment_text(source_bytes, &plan, placement, after)
+    // A bookmark is only a marker. If the runs cannot be mapped, keep
+    // the original single-placement edit available. A picture, field or
+    // note between runs must never be moved to the edge by that fallback.
+    let split = (plan.anchors.crossed != 0).then_some(None);
+    let limit = if plan.anchors.crosses_object() {
+        0
+    } else {
+        MAX_TEXT_PLACEMENTS
+    };
+    let placements = plan.placements.iter().take(limit).map(Some);
+    for placement in split.into_iter().chain(placements) {
+        let bytes = match placement {
+            None => plan.anchors.replace(&source, position, &plan, after),
+            Some(place) => Ok(build_segment_text(source_bytes, &plan, place, after)),
         };
-        let attempt = Package::from_bytes_with_options(&bytes, source.options())
-            .map_err(|_error| {
-                Error::unsupported_source("the edited paragraph segment does not parse as RTF")
+        let attempt = bytes
+            .and_then(|bytes| {
+                Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
+                    Error::unsupported_source("the edited paragraph segment does not parse as RTF")
+                })
             })
             .and_then(|snapshot| {
                 check_replaced_paragraph(&snapshot, position, after, plan.has_entry)?;
@@ -438,34 +447,37 @@ pub(super) fn paragraph_hides_text(
     candidate: &Package,
     paragraph: crate::api::story::Paragraph<'_>,
 ) -> bool {
-    let stylesheet = candidate.model().stylesheet();
-    let style_hides = |style_type: crate::StyleType, id: Option<u16>| {
-        let mut next = id.and_then(|id| stylesheet.get_typed(style_type, id));
-        for _ in 0..MAX_STYLE_INHERITANCE {
-            let Some(style) = next else {
-                return false;
-            };
-            if style.formatting.hidden {
-                return true;
-            }
-            next = style
-                .based_on
-                .and_then(|id| stylesheet.get_typed(style_type, id));
-        }
-        // A chain this long is refused rather than followed further.
-        true
-    };
     let paragraph_hidden = style_hides(
+        candidate,
         crate::StyleType::Paragraph,
         paragraph.format().raw().paragraph_style.or(Some(0)),
     );
-    paragraph.runs().any(|run| {
-        let format = run.format().raw();
-        !run.text().is_empty()
-            && (format.hidden
-                || paragraph_hidden
-                || style_hides(crate::StyleType::Character, format.character_style))
-    })
+    paragraph
+        .runs()
+        .any(|run| !run.text().is_empty() && (paragraph_hidden || run_hidden(candidate, run)))
+}
+
+fn run_hidden(source: &Package, run: crate::text::Run<'_>) -> bool {
+    let format = run.format().raw();
+    format.hidden || style_hides(source, crate::StyleType::Character, format.character_style)
+}
+
+fn style_hides(candidate: &Package, style_type: crate::StyleType, id: Option<u16>) -> bool {
+    let stylesheet = candidate.model().stylesheet();
+    let mut next = id.and_then(|id| stylesheet.get_typed(style_type, id));
+    for _ in 0..MAX_STYLE_INHERITANCE {
+        let Some(style) = next else {
+            return false;
+        };
+        if style.formatting.hidden {
+            return true;
+        }
+        next = style
+            .based_on
+            .and_then(|id| stylesheet.get_typed(style_type, id));
+    }
+    // A chain this long is refused rather than followed further.
+    true
 }
 
 /// A paragraph property that a source splice sets, with the control words
@@ -2250,7 +2262,7 @@ fn plan_segment_text(
         }
         previous = Some((index, span));
     }
-    if !anchors.trailing() {
+    if !anchors.has_object() {
         placements.extend(last_par);
     }
     if placements.is_empty() {

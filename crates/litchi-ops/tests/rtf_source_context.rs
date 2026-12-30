@@ -955,3 +955,6 @@ mod run_format;
 
 #[path = "rtf_source_context/indices.rs"]
 mod indices;
+
+#[path = "rtf_source_context/bookmarks.rs"]
+mod bookmarks;
