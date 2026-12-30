@@ -658,7 +658,7 @@ fn validate_positional_metadata(
         let data = package.part(&partname)?.data()?;
         match owner {
             MetadataOwner::ViewProperties => {
-                inspect_metadata_xml(data.as_bytes(), owner, context.as_ref())?;
+                inspect_metadata_xml(data.as_bytes(), owner, removing, context.as_ref())?;
             },
             MetadataOwner::PresentationProperties => {
                 inspect_presentation_properties_xml(data.as_bytes(), context.as_ref())?;
@@ -730,6 +730,7 @@ fn validate_positional_metadata(
 fn inspect_metadata_xml(
     xml: &[u8],
     owner: MetadataOwner,
+    removing: bool,
     context: Option<&ExecutionContext>,
 ) -> Result<()> {
     // Names are resolved below on namespace values as written; a declaration
@@ -763,7 +764,7 @@ fn inspect_metadata_xml(
                     ));
                 }
                 let local_name = element.name().local_name();
-                if local_name.as_ref() == b"extLst" || local_name.as_ref() == b"ext" {
+                if removing && matches!(local_name.as_ref(), b"extLst" | b"ext") {
                     return Err(metadata_refusal(
                         owner,
                         "positional metadata contains extension content",
@@ -1667,7 +1668,7 @@ mod tests {
             std::str::from_utf8(PRESENTATIONML_NAMESPACE).unwrap(),
         );
         assert_refused_kind!(
-            inspect_metadata_xml(xml.as_bytes(), MetadataOwner::ViewProperties, None),
+            inspect_metadata_xml(xml.as_bytes(), MetadataOwner::ViewProperties, false, None),
             SlideOrderRefusal::ViewProperties.kind()
         );
     }
@@ -1703,6 +1704,7 @@ mod tests {
             inspect_metadata_xml(
                 canonical_metadata.as_bytes(),
                 MetadataOwner::ViewProperties,
+                false,
                 None,
             ),
             SlideOrderRefusal::ViewProperties.kind()
@@ -1717,6 +1719,7 @@ mod tests {
             inspect_metadata_xml(
                 foreign_metadata.as_bytes(),
                 MetadataOwner::ViewProperties,
+                false,
                 None,
             )
             .is_ok()

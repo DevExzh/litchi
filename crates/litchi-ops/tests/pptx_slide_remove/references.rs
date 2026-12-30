@@ -203,3 +203,19 @@ fn slide_removal_keeps_show_ranges_and_opaque_properties() {
         );
     }
 }
+
+#[test]
+fn unknown_view_extension_stays_when_reordering() {
+    let mut pkg = package(&fixture());
+    let xml=br#"<p:viewPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:extLst><p:ext uri="urn:test"><x:foo xmlns:x="urn:test"/></p:ext></p:extLst></p:viewPr>"#;
+    let path = PackURI::new("/ppt/viewProps.xml").unwrap();
+    pkg.get_part_mut(&path).unwrap().set_blob(xml.to_vec());
+    let file = save(&pkg);
+    for result in [
+        file.move_to("/slide[1]", litchi_ops::Placement::End)
+            .unwrap(),
+        file.swap("/slide[1]", "/slide[3]").unwrap(),
+    ] {
+        assert_eq!(package(&result).get_part(&path).unwrap().blob(), xml);
+    }
+}
