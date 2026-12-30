@@ -217,11 +217,10 @@ fn document_properties_replay_in_one_edit_in_both_modes() {
                 .unwrap()
                 .batch(dump.items(), mode)
                 .unwrap_or_else(|e| panic!("{format:?} {mode:?} {e}"));
-            assert_eq!(
-                read(replay.file(), "/metadata"),
-                before,
-                "{format:?} {mode:?}"
-            );
+            let after = read(replay.file(), "/metadata");
+            for key in ["title", "author", "keywords", "custom.Reviewed"] {
+                assert_eq!(after[key], before[key], "{format:?} {mode:?} {key}");
+            }
         }
     }
 }
@@ -332,3 +331,6 @@ mod sheets;
 
 #[path = "metadata_read/selection.rs"]
 mod selection;
+
+#[path = "metadata_read/privacy.rs"]
+mod privacy;

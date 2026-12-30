@@ -108,12 +108,24 @@ For example, `/metadata/custom.Reviewed` selects the value named
 file-defined keys separately from the static keys in `view().format()`.
 Numbers and Keynote expose their document properties for reading only.
 
-For formats with a replayable dump, `dump` includes writable properties
-alongside the content. Dates use the format's existing precision and time
-zone conventions. Replay preserves stored dates and the application name
-where the format can write them. It does not stamp the current time.
-RTF stores times without a zone and Word reads them to the minute. A dump
-warns when properties cannot be restored within the replay limits.
+A replayable dump can contain **personal data**. Depending on the format,
+it includes title, subject, author, keywords, category, description, company,
+manager, language, status (`contentStatus`) and supported custom values.
+
+Existing root settings can also include the last editor (`lastModifiedBy`
+in DOC, XLS, RTF and ODT), revision number (DOC, XLS and RTF), creation
+and modification dates (DOC and RTF), application name (DOC and XLSX),
+editing time (XLSX) and a template name (DOC), which may be a local path.
+Dates keep the format's precision and time zone conventions. RTF stores
+times without a zone and Word reads them to the minute.
+
+Before sharing a dump, remove the `set` commands for `/metadata` to omit
+those properties. Also check every `set` on `/`. Remove the unwanted keys
+from `props`, including any `extended.company`, `extended.manager`,
+`extended.template`, `extended.application` and `extended.totalTime`.
+Delete any `set` left with no properties. A blank document used for replay
+may supply its own defaults for omitted fields.
+A dump warns when properties cannot be restored within the replay limits.
 
 ## Family views
 

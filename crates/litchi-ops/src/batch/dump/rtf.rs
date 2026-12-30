@@ -426,9 +426,7 @@ pub(super) fn properties(
     {
         omitted |= !props.is_empty();
     } else {
-        let extra = props.get(Key::wire("version")).is_some()
-            || props.get(Key::wire("lastPrinted")).is_some();
-        out.set(if extra { "/metadata" } else { "/" }, props);
+        out.set("/", props);
     }
     if omitted || package.tolerance_report().skipped_info_text() {
         out.warnings.push(Error::new(Code::UnsupportedProperty,

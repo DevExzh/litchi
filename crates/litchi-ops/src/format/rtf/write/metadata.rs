@@ -401,21 +401,14 @@ pub(super) fn set(
 /// bytes are scanned, and a bad member cannot hide its neighbours.
 pub(crate) fn filter_replay(file: &Rtf, props: &mut Props<'_>) -> bool {
     let info = file.document().info();
-    if let Some(revision) = info.revision {
-        props.push(crate::Key::wire("version"), revision.to_string());
-    }
-    if let Some(time) = timestamp_to_naive(info.print_timestamp) {
-        props.push(crate::Key::wire("lastPrinted"), time.to_string());
-    }
-    let mut omitted = (info.print_timestamp.is_some()
-        && timestamp_to_naive(info.print_timestamp).is_none())
-        || (info.creation_timestamp.is_some() && props.get(crate::Key::wire("created")).is_none())
+    let mut omitted = (info.creation_timestamp.is_some()
+        && props.get(crate::Key::wire("created")).is_none())
         || (info.revision_timestamp.is_some() && props.get(crate::Key::wire("modified")).is_none());
     if !props.is_empty() {
         let mut edit = file.package().edit_info();
         let blank = Info::default();
         props.retain(&mut |name, value| {
-            let valid = member(name, false)
+            let valid = member(name, true)
                 .and_then(|field| stage(&mut edit, name, value, field, &blank, true))
                 .is_ok();
             omitted |= !valid;

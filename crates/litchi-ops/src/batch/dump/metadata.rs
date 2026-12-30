@@ -36,57 +36,27 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
         warn(out, "dump skipped unreadable document properties");
         return;
     };
-    // Workbook settings can already restore the producer in one edit.
-    let application_set = format == FileFormat::Xlsx
-        && props.get(Key::wire("application")).is_some()
-        && out.items.iter().rev().any(|item| {
-            item.path.as_deref() == Some("/")
-                && item
-                    .props
-                    .as_ref()
-                    .is_some_and(|p| p.get(Key::wire("extended.application")).is_some())
-        });
-    // Do not add a command to re-author the creator's own defaults.
+    // Keep personal and producer fields outside the additional replay command.
+    // DOC and XLS already stage the other descriptive fields on the root.
     props.retain(&mut |key, value| {
-        if application_set && key == "application" {
+        if matches!(key, "language" | "contentStatus") {
+            return true;
+        }
+        if matches!(format, FileFormat::Doc | FileFormat::Xls) {
             return false;
         }
-        !matches!(
-            (format, key, value.as_text()),
-            (
-                FileFormat::Docx
-                    | FileFormat::Doc
-                    | FileFormat::Ppt
-                    | FileFormat::Pptx
-                    | FileFormat::Xls
-                    | FileFormat::Xlsb,
-                "application",
-                Some(litchi_core::producer::NAME)
-            ) | (FileFormat::Docx, "template", Some("Normal.dotm"))
-                | (
-                    FileFormat::Docx | FileFormat::Xlsb | FileFormat::Pptx,
-                    "company",
-                    Some("")
-                )
-                | (FileFormat::Pptx, "manager", Some(""))
-        )
+        match key {
+            "title" | "subject" | "author" | "keywords" | "category" | "description" => true,
+            "company" => {
+                !(matches!(
+                    format,
+                    FileFormat::Docx | FileFormat::Xlsb | FileFormat::Pptx
+                ) && value.as_text() == Some(""))
+            },
+            "manager" => !(format == FileFormat::Pptx && value.as_text() == Some("")),
+            _ => false,
+        }
     });
-    // DOC and XLS already stage the writable root fields in code-page
-    // order. A field they omitted for a writer limit must stay omitted.
-    if matches!(format, FileFormat::Doc | FileFormat::Xls)
-        && let Some(root) = out.capabilities.elements().next()
-    {
-        props.retain(&mut |key, _| {
-            let name = match key {
-                "application" => "extended.application",
-                "company" => "extended.company",
-                "manager" => "extended.manager",
-                "template" => "extended.template",
-                _ => key,
-            };
-            !root.property(Key::wire(name)).is_some_and(|p| p.set())
-        });
-    }
     for (name, value) in fields.custom_properties() {
         let value = match value {
             Value::Bool(v) => PropValue::Bool(*v),
