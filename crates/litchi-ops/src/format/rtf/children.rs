@@ -83,7 +83,7 @@ impl<'f> Children<'f> {
                 doc: parent.doc,
                 paragraphs: None,
             },
-            Kind::Cell => match parent.cell_view() {
+            Kind::Cell => match parent.cell_view().ok() {
                 Some(doc) => State::Cell {
                     doc,
                     paragraphs: doc.0.package.body().paragraphs(),

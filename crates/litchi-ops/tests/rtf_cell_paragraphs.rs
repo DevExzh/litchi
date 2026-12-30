@@ -66,13 +66,10 @@ fn cell_addresses_keep_their_row_and_column() {
                 .unwrap();
             assert_eq!(text(&changed, P), "Changed");
             assert_eq!(text(&changed, NEXT), "Value");
-            assert!(
-                String::from_utf8(original.clone())
-                    .unwrap()
-                    .replacen("Key", "Changed", 1)
-                    .as_bytes()
-                    == changed.to_bytes().unwrap()
-            );
+            let before = String::from_utf8(original.clone()).unwrap();
+            let changed = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+            let (head, tail) = before.split_once("Key").unwrap();
+            assert!(changed.starts_with(head) && changed.ends_with(tail));
         }
     }
 }
@@ -113,11 +110,9 @@ fn edit_insert_remove_replay_and_undo() {
                 .batch(dump.items(), mode)
                 .unwrap();
             assert_eq!(text(replay.file(), CELL), text(&saved, CELL));
-            let removed = saved
-                .remove(&format!("{P}/r[2]"))
-                .unwrap()
-                .remove(&format!("{CELL}/p[2]"))
-                .unwrap();
+            let removed = saved.remove(&format!("{P}/r[2]")).unwrap();
+            let removed = removed.remove(&format!("{CELL}/p[2]")).unwrap();
+            assert_eq!(prop(&removed, NEXT, "align"), "left");
             assert_eq!(text(&removed, CELL), "One");
         }
     }

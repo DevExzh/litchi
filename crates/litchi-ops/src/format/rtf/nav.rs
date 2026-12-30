@@ -231,9 +231,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 })))
             },
             (Kind::Cell, Kind::Paragraph) => {
-                let Some(doc) = parent.cell_view() else {
-                    return Ok(Lookup::Missing);
-                };
+                let doc = parent.cell_view()?;
                 let Some(index) = pick(select, doc.0.package.paragraph_count()) else {
                     return Ok(Lookup::NotApplicable);
                 };

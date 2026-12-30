@@ -139,8 +139,16 @@ pub(super) fn edit(
         };
         Ok((super::publish_format(file, result, limits)?, added))
     };
-    apply().map_err(|e| match props.and_then(|props|props.iter().next()){
-        Some((k,_)) if e.code()==Code::UnsupportedCapability && e.property_wire().is_none()=>super::appearance::unsupported(k.as_str(),"cannot isolate this RTF cell safely. Edit its text as a whole or save the table in Word"),
-        _=>e
+    apply().map_err(|error| {
+        if error.code()==Code::UnsupportedCapability
+            && error.property_wire().is_none()
+            && let Some((key,_))=props.and_then(|p|p.iter().next())
+        {
+            return super::appearance::unsupported(
+                key.as_str(),
+                "cannot isolate this RTF cell safely. Edit its text as a whole or save the table in Word",
+            );
+        }
+        error
     })
 }

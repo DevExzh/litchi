@@ -8,94 +8,110 @@ use super::{
     node::{Item, Steps},
 };
 use crate::node::{NodePath, PathStep};
+use crate::{Code, Error, Result};
 use litchi_core::Position;
 
 type Address = [PathStep<'static>; 6];
+type RunPaths = Vec<OnceLock<Box<Address>>>;
 
 pub(super) struct Paths {
     key: (usize, usize, usize),
     // NodePath borrows addresses longer than four steps.
-    rows: OnceLock<Vec<Vec<Address>>>,
+    rows: OnceLock<Vec<RunPaths>>,
 }
 
 impl Paths {
     pub(super) fn path(&self, doc: &Rtf, p: usize, r: Option<usize>) -> NodePath<'_> {
         let (t, row, c) = self.key;
         let paths = self.rows.get_or_init(|| {
-            let at = |name, index| PathStep::at(name, Position::new(index));
             doc.0
                 .package
                 .body()
                 .paragraphs()
-                .enumerate()
-                .map(|(i, p)| {
-                    (0..p.runs().count().max(1))
-                        .map(|j| {
-                            [
-                                PathStep::new("body"),
-                                at("tbl", t),
-                                at("tr", row),
-                                at("tc", c),
-                                at("p", i),
-                                at("r", j),
-                            ]
-                        })
-                        .collect()
+                .map(|p| {
+                    let mut slots = Vec::new();
+                    slots.resize_with(p.runs().count().max(1), OnceLock::new);
+                    slots
                 })
                 .collect()
         });
-        let steps = &paths[p][r.unwrap_or(0)];
+        let j = r.unwrap_or(0);
+        let steps = paths[p][j].get_or_init(|| {
+            let at = |name, index| PathStep::at(name, Position::new(index));
+            Box::new([
+                PathStep::new("body"),
+                at("tbl", t),
+                at("tr", row),
+                at("tc", c),
+                at("p", p),
+                at("r", j),
+            ])
+        });
         NodePath::new(&steps[..if r.is_some() { 6 } else { 5 }])
     }
 }
 
 pub(super) struct Views {
     places: litchi_rtf::edit::StoryPlaces,
-    cells: std::collections::BTreeMap<(usize, usize, usize), OnceLock<Option<Rtf>>>,
+    tables: Vec<Vec<Vec<OnceLock<Rtf>>>>,
 }
 
 impl Rtf {
-    fn cell_views(&self) -> Option<&Views> {
+    fn cell_views(&self) -> Result<&Views> {
         if self.0.cell_views.get().is_none() {
             let package = &self.0.package;
-            let places = litchi_rtf::edit::StoryPlaces::for_cells(package).ok()?;
-            let mut cells = std::collections::BTreeMap::new();
-            for (t, table) in package.tables().iter().enumerate() {
-                for (r, row) in table.rows().iter().enumerate() {
-                    for c in 0..row.cell_count() {
-                        cells.insert((t, r, c), OnceLock::new());
-                    }
-                }
-            }
-            _ = self.0.cell_views.set(Arc::new(Views { places, cells }));
+            let places = litchi_rtf::edit::StoryPlaces::for_cells(package)?;
+            let tables = package
+                .tables()
+                .iter()
+                .map(|table| {
+                    table
+                        .rows()
+                        .iter()
+                        .map(|row| {
+                            let mut cells = Vec::new();
+                            cells.resize_with(row.cell_count(), OnceLock::new);
+                            cells
+                        })
+                        .collect()
+                })
+                .collect();
+            _ = self.0.cell_views.set(Arc::new(Views { places, tables }));
         }
-        self.0.cell_views.get().map(Arc::as_ref)
+        self.0.cell_views.get().map(Arc::as_ref).ok_or_else(missing)
     }
 }
 
+fn missing() -> Error {
+    Error::new(Code::PathNotFound, "the RTF cell does not exist")
+}
+
 impl<'f> Node<'f> {
-    pub(super) fn cell_view(&self) -> Option<&'f Rtf> {
+    pub(super) fn cell_view(&self) -> Result<&'f Rtf> {
         let Item::Cell {
             table, row, cell, ..
         } = self.item
         else {
-            return None;
+            return Err(missing());
         };
-        let key = (table, row, cell);
-        let documents = self.doc.cell_views()?;
-        documents
-            .cells
-            .get(&key)?
-            .get_or_init(|| {
-                let package = documents.places.cell_document(key, false).ok()?;
-                let mut doc = self.doc.with_view(package);
-                Arc::make_mut(&mut doc.0).cell = Some(Arc::new(Paths {
-                    key,
-                    rows: OnceLock::new(),
-                }));
-                Some(doc)
-            })
-            .as_ref()
+        let views = self.doc.cell_views()?;
+        let slot = views
+            .tables
+            .get(table)
+            .and_then(|t| t.get(row))
+            .and_then(|r| r.get(cell))
+            .ok_or_else(missing)?;
+        if slot.get().is_none() {
+            let key = (table, row, cell);
+            let package = views.places.cell_document(key, false)?;
+            let mut doc = self.doc.with_view(package);
+            Arc::make_mut(&mut doc.0).cell = Some(Arc::new(Paths {
+                key,
+                rows: OnceLock::new(),
+            }));
+            _ = slot.set(doc);
+        }
+        slot.get().ok_or_else(missing)
     }
 
     pub(super) fn in_cell(

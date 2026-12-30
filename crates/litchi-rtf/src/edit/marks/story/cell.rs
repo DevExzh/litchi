@@ -88,7 +88,13 @@ pub(super) fn locate(
                 }
                 let mut last = start;
                 while last < i
-                    && matches!(source.tokens.get(last), Some(Token::Control(_)))
+                    && match source.tokens.get(last) {
+                        Some(Token::Text(s)) => s.bytes().all(|c| matches!(c, b'\r' | b'\n')),
+                        Some(Token::Control(c)) => {
+                            !matches!(c, C::Par | C::Line | C::Tab | C::Unicode(_))
+                        },
+                        _ => false,
+                    }
                     && source.spans.get(last).ok_or_else(boundary)?.start
                         < story.text.as_ref().map_or(at, |s| s.start)
                 {
@@ -120,10 +126,31 @@ pub(super) fn locate(
     Ok(places)
 }
 
+// A paragraph mark inside an ignored destination is not a cell boundary.
+// Carry the entire group through both directions without touching its bytes.
+fn next_item(scanner: &mut Scanner<'_>) -> Option<(Item, Range<usize>)> {
+    let (item, span) = scanner.next()?;
+    if item != Item::Open
+        || !crate::edit::producer_paragraphs::opens_destination(scanner.bytes.get(span.end..)?)
+    {
+        return Some((item, span));
+    }
+    let mut depth = 1;
+    while depth > 0 {
+        match scanner.next()?.0 {
+            Item::Open => depth += 1,
+            Item::Close => depth -= 1,
+            _ => {},
+        }
+    }
+    Some((Item::Other, span.start..scanner.pos))
+}
+
 fn isolate(bytes: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
     let mut scanner = Scanner { bytes, pos: 0 };
-    while let Some((item, span)) = scanner.next() {
-        let table = matches!(item, Item::Word { word: (a,b), .. } if matches!(bytes.get(a..b), Some(b"intbl" | b"itap")));
+    while let Some((item, span)) = next_item(&mut scanner) {
+        let table = matches!(item, Item::Word { word: (a, b), .. }
+            if matches!(bytes.get(a..b), Some(b"intbl" | b"itap")));
         if table {
             out.push(b'{');
         }
@@ -219,16 +246,42 @@ impl Edit {
         )?;
         let changed_prefix = !content.starts_with(&prefix[..]);
         let content = content.strip_prefix(&prefix[..]).unwrap_or(content);
+        let terminated = doc
+            .body()
+            .paragraphs()
+            .last()
+            .is_some_and(|p| p.text_range().end < doc.text().len());
         let mut new = restore(
             content,
             bytes.get(p.mark.clone()).ok_or_else(boundary)?,
-            doc.text().ends_with('\n'),
+            terminated,
         )?;
         // A cell may set state inherited by its neighbour. If an edit
         // changes those initial controls, keep them outside a fresh scope.
-        if changed_prefix || !new.starts_with(bytes.get(p.lead.clone()).ok_or_else(boundary)?) {
-            let original = bytes.get(p.lead.clone()).ok_or_else(boundary)?;
-            new = [original, b"{", &new, b"}"].concat();
+        let original = bytes.get(p.lead.clone()).ok_or_else(boundary)?;
+        if changed_prefix || !new.starts_with(original) {
+            let inside = overrides(original, &new)?;
+            let mut scanner = Scanner {
+                bytes: &inside,
+                pos: 0,
+            };
+            let mut depth = 0;
+            let mut ended = false;
+            while let Some((item, _)) = next_item(&mut scanner) {
+                match item {
+                    Item::Open => depth += 1,
+                    Item::Close => depth -= 1,
+                    Item::Word { word: (a, b), .. } if inside.get(a..b) == Some(br"par") => {
+                        ended = true
+                    },
+                    _ => {},
+                }
+                if ended && depth == 0 {
+                    break;
+                }
+            }
+            let (first, remaining) = inside.split_at_checked(scanner.pos).ok_or_else(boundary)?;
+            new = [original, b"{", first, b"}", remaining].concat();
         }
         let mut edits = Vec::new();
         if head != bytes.get(..places.head).ok_or_else(boundary)? {
@@ -243,7 +296,11 @@ impl Edit {
             &self.source,
             &next,
             key,
-            doc.text().strip_suffix('\n').unwrap_or(doc.text()),
+            if terminated {
+                doc.text().strip_suffix('\n').ok_or_else(boundary)?
+            } else {
+                doc.text()
+            },
         )?;
         if !same_source_runs(&self.source, &next) {
             return Err(boundary());
@@ -252,12 +309,50 @@ impl Edit {
     }
 }
 
+// The controls before Word's first character group can govern several
+// cells. Copy just the new controls into this cell's scope, leaving shared
+// formatting and unknown controls in their original positions.
+fn overrides(original: &[u8], new: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut before = Scanner {
+        bytes: original,
+        pos: 0,
+    };
+    let mut after = Scanner { bytes: new, pos: 0 };
+    let mut inside = Vec::new();
+    let mut current = before.next();
+    while let Some((item, range)) = after.next() {
+        let raw = new.get(range.clone()).ok_or_else(boundary)?;
+        if let Some((_, span)) = &current
+            && original.get(span.clone()) == Some(raw)
+        {
+            current = before.next();
+            continue;
+        }
+        if !matches!(item, Item::Word { .. }) || current.is_none() {
+            inside.extend_from_slice(new.get(range.start..).ok_or_else(boundary)?);
+            break;
+        }
+        inside.extend_from_slice(raw);
+        // A replacement consumes one original control. An insertion leaves
+        // that control in place immediately after the new one.
+        if !current.as_ref().is_some_and(|(_, span)| {
+            original.get(span.clone()).is_some_and(|old| {
+                new.get(range.end..)
+                    .is_some_and(|rest| rest.starts_with(old))
+            })
+        }) {
+            current = before.next();
+        }
+    }
+    Ok(inside)
+}
+
 fn restore(bytes: &[u8], mark: &[u8], terminated: bool) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     let mut scanner = Scanner { bytes, pos: 0 };
     let mut last = None;
     let mut reset = None;
-    while let Some((item, span)) = scanner.next() {
+    while let Some((item, span)) = next_item(&mut scanner) {
         let raw = bytes.get(span.clone()).ok_or_else(boundary)?;
         if let Item::Word { word: (a, b), .. } = item {
             match bytes.get(a..b).ok_or_else(boundary)? {
