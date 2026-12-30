@@ -614,3 +614,37 @@ fn oversized_payloads_name_their_parent_in_the_warning() {
         .unwrap();
     assert!(warning.message().contains(PATHS[0]));
 }
+
+#[test]
+fn invalid_bitmap_layout_explains_palette_and_row_requirements() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let file = create(FileFormat::Doc).unwrap();
+    for compressed in [false, true] {
+        let mut bmp = vec![0; 14 + 40 + 5 * 4 + 4];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[2] = bmp.len() as u8;
+        bmp[10] = 74;
+        bmp[14] = 40;
+        bmp[18] = 1;
+        bmp[22] = 1;
+        bmp[26] = 1;
+        bmp[28] = 8;
+        if compressed {
+            bmp[22..26].copy_from_slice(&(-1i32).to_le_bytes());
+            bmp[30] = 1;
+            bmp[34] = 4;
+            bmp[46] = 5;
+            bmp[74..].copy_from_slice(&[1, 0, 0, 1]);
+        }
+        let src = format!("data:image/bmp;base64,{}", STANDARD.encode(bmp));
+        let node = NewNode::wire("picture").prop(Key::wire("Src"), src);
+        let err = file.add(PATHS[0], node).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("Src"));
+        assert!(
+            err.message()
+                .contains(if compressed { "bottom-up" } else { "palette" }),
+            "{err}"
+        );
+    }
+}

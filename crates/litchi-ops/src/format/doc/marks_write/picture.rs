@@ -96,6 +96,12 @@ fn source_error(data: &[u8], key: &str) -> Error {
             limits.max_width, limits.max_height, limits.max_pixels,
         )).with_format(FileFormat::Doc).with_property_wire(key.to_owned());
     }
+    if data.starts_with(b"BM") {
+        return invalid(
+            "supply a complete BMP with pixels after the declared palette and bottom-up rows for RLE compression, or convert it to PNG",
+            key,
+        );
+    }
     invalid("supply a complete PNG, JPEG, GIF, BMP or TIFF picture", key)
 }
 
