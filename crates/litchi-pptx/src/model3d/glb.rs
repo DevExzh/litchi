@@ -143,7 +143,15 @@ pub(super) fn textures(doc: &Value, material: &Value) -> Result<()> {
     Ok(())
 }
 
-fn resources(doc: &Value, bin: usize) -> Result<()> {
+pub(super) fn resources(doc: &Value, bin: usize) -> Result<()> {
+    if list(doc, "extensionsRequired")?
+        .iter()
+        .any(|v| v == "EXT_meshopt_compression" || v == "KHR_meshopt_compression")
+    {
+        return Err(unsupported(
+            "PowerPoint needs uncompressed geometry. Export the GLB without meshopt compression.",
+        ));
+    }
     let buffers = list(doc, "buffers")?;
     for entry in buffers.iter().chain(list(doc, "images")?) {
         if let Some(uri) = entry.get("uri") {
@@ -223,7 +231,7 @@ fn resources(doc: &Value, bin: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn document(bytes: &[u8]) -> Result<Value> {
+pub(super) fn document(bytes: &[u8]) -> Result<(Value, &[u8])> {
     if bytes.len() > super::MAX_MODEL_BYTES
         || bytes.len() < 20
         || !bytes.starts_with(b"glTF\x02\0\0\0")
@@ -247,8 +255,8 @@ pub(super) fn document(bytes: &[u8]) -> Result<Value> {
     {
         return Err(invalid("GLB JSON has too many entries"));
     }
-    let doc: Value =
-        serde_json::from_slice(json).map_err(|_| invalid("invalid GLB JSON or UTF-8"))?;
+    let json = std::str::from_utf8(json).map_err(|_| invalid("invalid UTF-8 in GLB JSON"))?;
+    let doc: Value = serde_json::from_str(json).map_err(|_| invalid("invalid GLB JSON syntax"))?;
     if doc["asset"]["version"] != "2.0" {
         return Err(invalid("GLB needs asset.version 2.0"));
     }
@@ -270,6 +278,5 @@ pub(super) fn document(bytes: &[u8]) -> Result<Value> {
         }
     }
     vertex_attributes(&doc)?;
-    resources(&doc, bin.len())?;
-    Ok(doc)
+    Ok((doc, bin))
 }

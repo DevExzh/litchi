@@ -162,7 +162,7 @@ impl Fit {
     /// Returns an error for invalid media, external dependencies, an
     /// inconsistent node graph or missing or unrepresentable bounds.
     pub fn read(data: &[u8]) -> Result<Self> {
-        let doc = document(data)?;
+        let (doc, bin) = document(data)?;
         let nodes = list(&doc, "nodes")?;
         let scenes = list(&doc, "scenes")?;
         let meshes = list(&doc, "meshes")?;
@@ -172,11 +172,20 @@ impl Fit {
         let mut stack = Vec::new();
         let scene = match doc.get("scene") {
             Some(n) => scenes.get(index(n)?),
-            None if scenes.len() == 1 => scenes.first(),
-            _ => None,
+            None if scenes.len() > 1 => return Err(unsupported(
+                "GLB has multiple scenes without a default. Select a default scene before exporting.",
+            )),
+            None => scenes.first(),
         }
-        .ok_or_else(|| invalid("GLB requires an identifiable default scene"))?;
-        for root in list(scene, "nodes")? {
+        .ok_or_else(|| invalid("GLB has no scene at the selected index"))?;
+        let roots = list(scene, "nodes")?;
+        if roots.is_empty() {
+            return Err(invalid(
+                "GLB has an empty scene. Export a scene containing a mesh.",
+            ));
+        }
+        super::glb::resources(&doc, bin.len())?;
+        for root in roots {
             stack.push((index(root)?, IDENTITY));
         }
         let mut seen = vec![false; nodes.len()];

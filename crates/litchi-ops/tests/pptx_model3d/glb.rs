@@ -577,3 +577,36 @@ fn missing_texture_and_image_indices_are_bad_inputs() {
         assert_eq!(error.code(), Code::InvalidValue);
     }
 }
+
+#[test]
+fn glb_diagnostics_identify_the_export_problem() {
+    let (j, b) = triangle();
+    for reason in [
+        "meshopt",
+        "empty scene",
+        "multiple scenes",
+        "UTF-8",
+        "JSON syntax",
+    ] {
+        let mut model = j.clone();
+        match reason {
+            "meshopt" => model["extensionsRequired"] = json!(["EXT_meshopt_compression"]),
+            "empty scene" => {
+                model["scenes"] = json!([{"nodes":[]}]);
+                model["buffers"][0]["byteLength"] = json!(0);
+            },
+            "multiple scenes" => {
+                model["scenes"] = json!([{"nodes":[0]},{"nodes":[0]}]);
+                model.as_object_mut().unwrap().remove("scene");
+            },
+            _ => {},
+        }
+        let data = match reason {
+            "UTF-8" => source(b"{\"a\":\"\xff\"}", &b),
+            "JSON syntax" => source(b"{bad", &b),
+            _ => source(&serde_json::to_vec(&model).unwrap(), &b),
+        };
+        let error = add_glb(&new(), &data).unwrap_err();
+        assert!(error.message().contains(reason), "{error}");
+    }
+}
