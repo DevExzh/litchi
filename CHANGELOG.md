@@ -1006,7 +1006,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Best-effort replay uses less history for DOCX paragraphs and XLS cells. Large Word reports, PowerPoint tables and Excel pivot reports dump faster. PPTX dumps name the range of slides omitted at the history limit.
+- Best-effort replay uses less history for DOCX paragraphs and XLS cells. DOCX reports with tables and headers, large PPTX tables and some Excel pivot reports dump faster. PPTX dumps name the range of omitted slides.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
