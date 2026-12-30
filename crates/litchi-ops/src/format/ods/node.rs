@@ -218,7 +218,7 @@ impl<'f> Node<'f> {
 
     /// The position of the node's worksheet (0 for the workbook and named
     /// ranges).
-    pub(super) fn sheet_position(&self) -> u32 {
+    pub(crate) fn sheet_position(&self) -> u32 {
         self.sheet
     }
 
@@ -401,7 +401,11 @@ impl<'f> Node<'f> {
 
     /// With `resolve_style`, a cell's style is read here, inside the caller's
     /// source check. Without it, the first formatting property reads it.
-    fn project_props(&self, dump: Option<&mut bool>, resolve_style: bool) -> Result<Format<'f>> {
+    fn project_props(
+        &self,
+        dump: Option<(&mut bool, &mut Option<&'static str>)>,
+        resolve_style: bool,
+    ) -> Result<Format<'f>> {
         let (table, props) = match &self.item {
             Item::Workbook => (
                 WORKBOOK_PROPS,
@@ -434,15 +438,18 @@ impl<'f> Node<'f> {
                 } else {
                     self.cell_merge(cell)?
                 };
-                let table = if let Some(omitted) = dump {
-                    if !*omitted {
-                        *omitted = style.get().is_some_and(|s| {
-                            let code = cell
+                let table = if let Some((omitted, number)) = dump {
+                    if let Some(s) = style.get() {
+                        let code = s.number_format();
+                        if code
+                            != cell
                                 .cell
                                 .and_then(|c| super::write::date::kind(&c.value))
-                                .map(|kind| kind.code());
-                            s.has_extended_properties_except(code)
-                        });
+                                .map(|kind| kind.code())
+                        {
+                            *number = code;
+                        }
+                        *omitted |= s.has_extended_properties_except(code);
                     }
                     &CELL_PROPS[..16]
                 } else {
