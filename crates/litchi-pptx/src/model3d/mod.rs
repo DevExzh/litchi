@@ -110,3 +110,29 @@ pub(crate) fn resized(value: i64, before: i64, after: i64) -> Option<i64> {
         .ok()
         .filter(|v| (1..=litchi_drawingml::coordinate::MAX_EMU).contains(v))
 }
+
+/// Return a replacement only if the view changes. Name the axis that
+/// changes the short side so warning mode can still apply the other edit.
+pub(crate) fn resize_viewport(
+    old: Option<i64>,
+    [w, h]: [i64; 2],
+    [width, height]: [i64; 2],
+) -> crate::Result<Option<i64>> {
+    if w.min(h) == width.min(height) {
+        return Ok(None);
+    }
+    let value = old
+        .and_then(|v| resized(v, w.min(h), width.min(height)))
+        .ok_or_else(|| {
+            Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                if width.min(h) != w.min(h) {
+                    "width"
+                } else {
+                    "height"
+                },
+                "The model's camera viewport is missing or out of range. Resize it in PowerPoint.",
+            )
+        })?;
+    Ok(Some(value).filter(|v| Some(*v) != old))
+}

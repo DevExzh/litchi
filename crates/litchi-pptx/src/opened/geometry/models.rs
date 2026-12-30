@@ -29,8 +29,12 @@ pub(super) fn resize(xml: &[u8], groups: &mut [Scale], edits: &mut Vec<Replaceme
         };
         let refuse = || {
             Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_shape_properties",
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                if group.before[0] != group.after[0] {
+                    "width"
+                } else {
+                    "height"
+                },
                 "A grouped 3D model has an incomplete or out-of-range camera viewport. Resize it in PowerPoint.",
             )
         };
@@ -40,12 +44,7 @@ pub(super) fn resize(xml: &[u8], groups: &mut [Scale], edits: &mut Vec<Replaceme
         let [_, _, w, h] = site.frame.bounds;
         let width = resized(w, group.before[0], group.after[0]).ok_or_else(refuse)?;
         let height = resized(h, group.before[1], group.after[1]).ok_or_else(refuse)?;
-        let viewport = resized(
-            model.viewport.ok_or_else(refuse)?,
-            w.min(h),
-            width.min(height),
-        )
-        .ok_or_else(refuse)?;
+        let viewport = crate::model3d::resize_viewport(model.viewport, [w, h], [width, height])?;
         let mut set = |tag, key: &[u8], value: i64| -> Result<()> {
             let (_, span) = site
                 .tags
@@ -67,7 +66,7 @@ pub(super) fn resize(xml: &[u8], groups: &mut [Scale], edits: &mut Vec<Replaceme
                 set(tag, b"cy", height)?;
             }
         }
-        if model.viewport != Some(viewport) {
+        if let Some(viewport) = viewport {
             set(Tag::Viewport, b"viewportSz", viewport)?;
         }
         Ok(())

@@ -195,15 +195,9 @@ fn patch(
         let [_, _, w, h] = site.frame.bounds;
         let width = change.bounds[2].unwrap_or(w);
         let height = change.bounds[3].unwrap_or(h);
-        if w.min(h) != width.min(height) {
-            let key = if width != w { "width" } else { "height" };
-            let viewport = site
-                .model
-                .as_ref()
-                .and_then(|m| m.viewport)
-                .and_then(|v| crate::model3d::resized(v, w.min(h), width.min(height)))
-                .ok_or_else(|| refused(key))?;
-            set(Viewport, b"viewportSz", &viewport.to_string(), key)?;
+        let old = site.model.as_ref().and_then(|m| m.viewport);
+        if let Some(viewport) = crate::model3d::resize_viewport(old, [w, h], [width, height])? {
+            set(Viewport, b"viewportSz", &viewport.to_string(), "viewportSz")?;
         }
         if let Some(Some(alt)) = &model.alt {
             set(Name, b"descr", alt, "alt")?;

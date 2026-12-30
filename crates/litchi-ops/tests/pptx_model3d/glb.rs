@@ -440,10 +440,9 @@ fn native_viewport_keeps_its_zoom_on_resize() {
     assert_eq!(viewport(replay.file(), 6), expected);
 }
 
-#[test]
-fn group_scaling_changes_child_model_size_only_once() {
+fn grouped_model() -> File {
     let f = add_glb(&new(), GLB).unwrap();
-    let grouped = rewrite_slide(&f, |s| {
+    rewrite_slide(&f, |s| {
         let start = s.find("<mc:AlternateContent").unwrap();
         let end = s.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();
         let group = format!(
@@ -451,7 +450,12 @@ fn group_scaling_changes_child_model_size_only_once() {
             &s[start..end]
         );
         format!("{}{}{}", &s[..start], group, &s[end..])
-    });
+    })
+}
+
+#[test]
+fn group_scaling_changes_child_model_size_only_once() {
+    let grouped = grouped_model();
     let path = "/slide[1]/group[1]";
     let resized = grouped
         .set(path, wire_entries(["width=4cm", "height=6cm"]))
@@ -461,4 +465,29 @@ fn group_scaling_changes_child_model_size_only_once() {
     assert_eq!(viewport(&out, 1), 1440000);
     assert_eq!(get(&out, FIRST, "width"), "4cm");
     assert_eq!(get(&out, FIRST, "height"), "6cm");
+}
+
+#[test]
+fn broken_viewport_warns_only_for_the_resize() {
+    for (file, path) in [
+        (grouped_model(), "/slide[1]/group[1]"),
+        (add_glb(&new(), GLB).unwrap(), FIRST),
+    ] {
+        let broken = rewrite_slide(&file, |s| s.replace("viewportSz=", "missing="));
+        for (axis, other) in [("WiDth", "height"), ("HeiGht", "width")] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire([
+                ("x", "1cm"),
+                (axis, "4cm"),
+                (other, "12cm"),
+            ]));
+            let options = Options::new().unsupported(Unsupported::Warn);
+            let edited = broken.apply_with(&item, &options).unwrap();
+            assert_eq!(edited.value().warnings[0].property_wire(), Some(axis));
+            assert_eq!(get(edited.file(), path, "x"), "1cm");
+            assert_eq!(edited.value().warnings.len(), 1);
+            assert_eq!(get(edited.file(), path, other), "12cm");
+        }
+    }
 }
