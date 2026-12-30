@@ -199,3 +199,51 @@ fn a_saved_key_does_not_escape_the_batch() {
             .is_err()
     );
 }
+
+#[test]
+fn grouped_formats_and_widths_keep_the_saved_sort_keys() {
+    let mut commands = changes();
+    for column in ["A", "B", "C"] {
+        commands.push(
+            json!({"command":"set","path":format!("/Sheet1/{column}2"),"props":{"font.bold":true}}),
+        );
+    }
+    for column in ["A", "B", "C"] {
+        commands.push(
+            json!({"command":"set","path":format!("/Sheet1/col[{column}]"),"props":{"width":15}}),
+        );
+    }
+    commands.push(sort("/Sheet1/A2:D7", "D asc"));
+    run(commands, 2, "rptqsu");
+}
+
+#[test]
+fn grouped_hidden_rows_and_columns_match_separate_edits() {
+    let original = sheet(
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>SUBTOTAL(109,A1:A2)</f><v>3</v></c><c r="C1"><f>SUM(A1:A2)</f><v>3</v></c></row><row r="2"><c r="A2"><v>2</v></c></row>"#,
+        "",
+    );
+    for (targets, keep) in [(["row[2]", "row[3]"], false), (["col[A]", "col[B]"], true)] {
+        let commands = targets.map(|target| {
+            let path = format!("/Sheet1/{target}");
+            json!({"command":"set","path":path,"props":{"hidden":true}})
+        });
+        let script = serde_json::to_vec(&commands).unwrap();
+        let items = batch::from_bytes(&script, &Default::default()).unwrap();
+        let mut separate = original.clone();
+        for item in &items {
+            separate = separate.apply(item.clone()).unwrap().file().clone();
+        }
+        assert_eq!(read(&separate, "/Sheet1/B1", "cachedValue").is_some(), keep);
+        assert!(read(&separate, "/Sheet1/C1", "cachedValue").is_some());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = original.batch(items.clone(), mode).unwrap();
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                separate.to_bytes().unwrap()
+            );
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), original.to_bytes().unwrap());
+        }
+    }
+}
