@@ -95,13 +95,51 @@ impl<'a> Parser<'a> {
                 | ControlWord::ColorForeground(_)
                 | ControlWord::Underline(_)
                 | ControlWord::UnderlineNone
+                | ControlWord::UnderlineDouble
+                | ControlWord::UnderlineDotted
+                | ControlWord::UnderlineDashed
+                | ControlWord::UnderlineDashDot
+                | ControlWord::UnderlineDashDotDot
+                | ControlWord::UnderlineWords
+                | ControlWord::UnderlineThick
+                | ControlWord::UnderlineWave
+                | ControlWord::UnderlineHairline
+                | ControlWord::UnderlineThickDotted
+                | ControlWord::UnderlineThickDashed
+                | ControlWord::UnderlineThickDashDot
+                | ControlWord::UnderlineThickDashDotDot
+                | ControlWord::UnderlineThickLongDash
+                | ControlWord::UnderlineLongDash
+                | ControlWord::UnderlineHeavyWave
+                | ControlWord::UnderlineDoubleWave
+                | ControlWord::UnderlineColor(_)
                 | ControlWord::Strike(_)
+                | ControlWord::DoubleStrike(_)
+                | ControlWord::BaselineUp(_)
+                | ControlWord::BaselineDown(_)
+                | ControlWord::Hidden(_)
+                | ControlWord::CharSpacing(_)
+                | ControlWord::CharSpacingTwips(_)
+                | ControlWord::CharScale(_)
+                | ControlWord::Kerning(_)
+                | ControlWord::Highlight(_)
+                | ControlWord::CharacterStyle(_)
+                | ControlWord::CharacterBorder(_)
+                | ControlWord::CharacterShading(_)
+                | ControlWord::CharacterForegroundPattern(_)
+                | ControlWord::CharacterBackgroundPattern(_)
+                | ControlWord::CharacterShadingPattern(..)
+                | ControlWord::BorderWidth(_)
+                | ControlWord::BorderColor(_)
+                | ControlWord::BorderSpace(_)
+                | ControlWord::BorderShadow
+                | ControlWord::BorderFrame
                 | ControlWord::Language(_)
                 | ControlWord::LanguageEastAsian(_)
                 | ControlWord::InsertRsid(_)
                 | ControlWord::CharStyleRsid(_)
                 | ControlWord::UnicodeSkip(_)
-        )
+        ) || Self::character_border_style(control).is_some()
     }
 
     /// Parse a math run group (`\mr`); `self.pos` is at its opening brace.

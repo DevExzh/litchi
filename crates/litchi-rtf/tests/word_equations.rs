@@ -157,3 +157,27 @@ fn word_display_justification_and_line_breaks() {
     assert_eq!(xml.matches("<m:e>").count(), 2, "{xml}");
     assert!(xml.contains("<m:eqArr>") && xml.contains("<m:t>c</m:t>"));
 }
+
+#[test]
+fn word_character_formats_wrap_math_without_changing_the_text() {
+    for style in [
+        r"\highlight7",
+        r"\chshdng0\chcfpat0\chcbpat19",
+        r"\uldb",
+        r"\cs15",
+        r"\v",
+        r"\expnd8\expndtw40",
+        r"\chbrdr\brdrs\brdrw10",
+        r"\kerning32",
+        r"\up6",
+    ] {
+        let source = format!(r"{{\rtf1{{\mmath{{\*\moMath{{\i\f34{style}{{\mr x}}}}}}}}}}");
+        let file = Package::parse(&source).unwrap();
+        assert!(
+            file.equation_omml(0, 4096)
+                .is_some_and(|xml| xml.contains("<m:t>x</m:t>")),
+            "{style}"
+        );
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+    }
+}
