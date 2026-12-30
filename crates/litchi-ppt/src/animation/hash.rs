@@ -91,7 +91,7 @@ impl Hash10 {
             let record = crate::animation::write_animation_info_atom(atom)?;
             hash.include_bytes(id, &record[HEADER_LEN..]);
         } else {
-            hash.include_bytes(id, &[0; PAYLOAD_LEN]);
+            hash.include_bytes(id, &[0; 28]);
         }
         Ok(hash.hash())
     }
@@ -218,6 +218,15 @@ fn corrupted<T>(message: impl Into<String>) -> Result<T> {
 mod tests {
     use super::*;
     use crate::animation::SlideAnimationExtension;
+
+    #[test]
+    fn click_to_play_counts_the_whole_empty_animation_atom() {
+        // PowerPoint saved this hash for both a linked AVI and a WAV
+        // with shape IDs 3075 and 4099 respectively.
+        for id in [3075, 4099] {
+            assert_eq!(Hash10::media(id, None).unwrap(), 2_874_687_848);
+        }
+    }
 
     #[test]
     fn recomputes_hashes_saved_by_powerpoint() {
