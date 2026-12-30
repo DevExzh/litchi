@@ -29,3 +29,29 @@ fn text_warns_once_with_the_first_location() {
         "{warning}"
     );
 }
+
+#[test]
+fn rtf_conversion_reports_omissions_in_field_results_and_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.rtf");
+    std::fs::write(&path,br#"{\rtf1 A{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt lead {\mmath{\mr x}} trail}}B{\footnote C{\mmath{\mr y}}}}"#).unwrap();
+    for extension in ["docx", "doc", "odt"] {
+        let target = dir.path().join(format!("converted.{extension}"));
+        let result = Command::new(env!("CARGO_BIN_EXE_litchi"))
+            .arg("convert")
+            .arg(&path)
+            .arg(&target)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{extension} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let warning = &json["warnings"][0];
+        assert_eq!(warning["count"], 2, "{extension} {json}");
+        assert!(warning.to_string().contains("field result"), "{json}");
+    }
+}
