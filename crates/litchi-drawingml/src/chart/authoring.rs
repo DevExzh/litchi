@@ -1943,7 +1943,7 @@ impl Spec {
             }
         }
         if let Some(line) = &self.reference {
-            xml = line.attach(&xml, &chart)?;
+            xml = line.attach_with_limit(&xml, &chart, limits.max_output_bytes)?;
             crate::chart::reader::read(xml.as_slice(), &limits)?;
         }
         Ok(xml)

@@ -30,7 +30,7 @@ impl ReferenceLine {
     /// Series identity reserved for the auxiliary line.
     pub const ID: &'static str = "{4C495443-4849-4000-8000-5245464C494E}";
 
-    fn group(&self, chart: &Chart, doc: &Document) -> Result<Vec<u8>> {
+    fn group(&self, chart: &Chart, doc: &Document, room: usize) -> Result<Vec<u8>> {
         validation::validate_text(&self.label, "reference label")?;
         let groups = &chart.plot_area.type_groups;
         let first = groups.first().ok_or_else(unsupported)?;
@@ -90,9 +90,14 @@ impl ReferenceLine {
         line.common.axis_ids.clone_from(&first.common().axis_ids);
         line.common.add_series(target);
         let mut bytes = Vec::new();
-        crate::chart::writer::write_line_chart(&mut bytes, &line)?;
+        let binding = format!(r#" xmlns:c="{chart_ns}""#);
+        crate::chart::writer::write_line_chart(
+            &mut bytes,
+            &line,
+            room.saturating_sub(binding.len()),
+        )?;
         let open = b"<c:lineChart".len();
-        bytes.splice(open..open, format!(r#" xmlns:c="{chart_ns}""#).bytes());
+        bytes.splice(open..open, binding.bytes());
         Ok(bytes)
     }
 
@@ -101,6 +106,15 @@ impl ReferenceLine {
     /// # Errors
     /// Returns an error for an incompatible chart, missing axes or malformed part.
     pub fn attach(&self, xml: &[u8], chart: &Chart) -> Result<Vec<u8>> {
+        self.attach_with_limit(xml, chart, Limits::DEFAULT.max_output_bytes)
+    }
+
+    pub(crate) fn attach_with_limit(
+        &self,
+        xml: &[u8],
+        chart: &Chart,
+        maximum: usize,
+    ) -> Result<Vec<u8>> {
         let doc = Document::parse(xml)?;
         let plot = doc.plot_area()?;
         let last = doc
@@ -111,7 +125,11 @@ impl ReferenceLine {
             })
             .last()
             .ok_or_else(unsupported)?;
-        insert_at(xml, doc.node(last).end, &self.group(chart, &doc)?)
+        insert_at(
+            xml,
+            doc.node(last).end,
+            &self.group(chart, &doc, maximum.saturating_sub(xml.len()))?,
+        )
     }
 
     /// Remove a previously identified line. If Office merged it into a
@@ -163,5 +181,35 @@ impl ReferenceLine {
             series
         };
         remove_node(xml, &doc, remove)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chart::authoring::{Kind, Series, Spec, Variant};
+
+    #[test]
+    fn the_target_uses_the_remaining_output_budget() {
+        let spec = Spec::new(Variant::new(Kind::Column))
+            .with_series(Series::new("Sales", vec![3., 7.]))
+            .with_reference_line(ReferenceLine {
+                value: 5.,
+                label: "Goal".into(),
+                color: Argb::parse("FF8800").unwrap(),
+                dash: PresetDash::Dash,
+            });
+        let xml = spec.to_xml(None).unwrap();
+        let mut limits = Limits::DEFAULT;
+        limits.max_output_bytes = xml.len();
+        assert_eq!(spec.to_xml_with_policy(None, &limits).unwrap(), xml);
+        limits.max_output_bytes -= 1;
+        assert!(matches!(
+            spec.to_xml_with_policy(None, &limits),
+            Err(Error::Limit {
+                kind: crate::LimitKind::OutputBytes,
+                ..
+            })
+        ));
     }
 }

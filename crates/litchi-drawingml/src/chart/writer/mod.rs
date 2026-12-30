@@ -13,7 +13,7 @@ mod xml;
 #[cfg(test)]
 mod tests;
 
+pub(super) use codec::write_line_chart;
 pub use codec::{write, write_with_rels};
-pub(super) use semantic::write_line_chart;
 
 pub use xml::escaped_text;

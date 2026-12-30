@@ -78,6 +78,24 @@ fn write_dyn(
     }
 }
 
+// Use the same bounded writer as the chart-space serializer, even for a
+// single plot inserted into an existing part.
+pub(in crate::chart) fn write_line_chart(
+    mut writer: &mut dyn Write,
+    group: &crate::chart::plot_area::LineTypeGroup,
+    maximum: usize,
+) -> Result<()> {
+    let mut bounded = LimitedWriter::new(&mut writer, maximum);
+    match super::semantic::write_line_chart(&mut bounded, group) {
+        Err(_) if bounded.exceeded => Err(Error::limit(
+            crate::LimitKind::OutputBytes,
+            bounded.attempted,
+            maximum,
+        )),
+        result => result.map_err(Error::Io),
+    }
+}
+
 fn validate_structure(
     chart: &Chart,
     limits: Limits,

@@ -350,7 +350,7 @@ pub(super) fn write_doughnut_chart<W: Write>(
     Ok(())
 }
 
-pub(in crate::chart) fn write_line_chart<W: Write>(
+pub(in crate::chart::writer) fn write_line_chart<W: Write>(
     writer: &mut W,
     group: &LineTypeGroup,
 ) -> std::io::Result<()> {
