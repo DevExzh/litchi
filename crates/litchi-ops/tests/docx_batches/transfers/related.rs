@@ -155,3 +155,29 @@ fn compatibility_branches_share_new_drawing_and_paragraph_identifiers() {
         }
     }
 }
+
+#[test]
+fn removing_a_copy_releases_its_chart_but_keeps_the_shared_picture() {
+    let source = litchi_ops::open_bytes(VISUAL).unwrap();
+    let result = check(
+        &source,
+        r#"[
+          {"command":"add","parent":"/body","from":"/body/p[3]"},
+          {"command":"add","parent":"/body/p[10]","from":"/body/p[9]/chart[1]"},
+          {"command":"remove","path":"/body/p[10]"}
+        ]"#,
+    );
+    let before = parts(&source);
+    let after = parts(&result);
+    let retained = |parts: BTreeMap<String, Vec<u8>>| {
+        parts
+            .into_iter()
+            .filter(|(name, _)| {
+                ["word/charts/", "word/embeddings/", "word/media/"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(retained(after), retained(before));
+}
