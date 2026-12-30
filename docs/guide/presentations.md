@@ -132,8 +132,9 @@ distinct paths or numbers. Numbers start at one at the back of the slide
 and skip placeholders. Keep tables outside groups, as PowerPoint does.
 The group takes the place of the frontmost member. Set `ungroup=true`
 on the group alone to put the members back on the slide with the group's
-scale, rotation and reflections applied. To edit individual members,
-ungroup first. Dumps can recreate flat groups of shapes and connectors.
+scale, rotation and reflections applied. You can change the stacking order
+of a member inside a group. Ungroup first to change a member's text or
+position. Dumps can recreate flat groups of shapes and connectors.
 They warn when they skip a nested, rotated or mirrored group or one
 containing a picture.
 

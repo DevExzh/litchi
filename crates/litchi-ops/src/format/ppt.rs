@@ -388,7 +388,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested shape and dependent text edits",
-        reason: "A shape inside a group cannot be edited independently, so ungroup it in PowerPoint first.",
+        reason: "To change the text or position of a group member, set ungroup=true on the group first.",
     },
 ];
 

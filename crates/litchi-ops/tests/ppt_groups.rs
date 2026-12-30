@@ -79,6 +79,17 @@ fn group_uses_the_frontmost_slot_and_keeps_each_id() {
         assert_eq!(property(page, "/slide[1]/group[1]/shape[1]", "id"), first);
         assert_eq!(property(page, "/slide[1]/group[1]/shape[2]", "id"), last);
         assert_eq!(property(page, "/slide[1]/shape[1]", "name"), "Middle");
+        let moved = page
+            .set(
+                "/slide[1]/group[1]/shape[2]",
+                Props::from_wire([("zorder", "1"), ("name", "Moved")]),
+            )
+            .unwrap();
+        assert_eq!(property(&moved, "/slide[1]/group[1]/shape[1]", "id"), last);
+        assert_eq!(
+            property(&moved, "/slide[1]/group[1]/shape[1]", "name"),
+            "Moved"
+        );
         assert!(page.remove(path).unwrap().get(path).is_err());
         let result = file.batch([group(), ungroup.clone()], mode).unwrap();
         assert!(
