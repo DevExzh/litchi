@@ -690,3 +690,28 @@ fn formatted_numbers_replay_in_groups_in_best_effort_too() {
         );
     }
 }
+
+#[test]
+fn writer_unsupported_resets_name_the_wire_key_and_preserve_other_assignments() {
+    let file = open("corpus/writer-table.odt");
+    for key in ["VaLuE", "ForMuLa", "TyPe"] {
+        for mode in MODES {
+            let mut item = set(CELL, &[("fill", "#114477")]);
+            item.props
+                .as_mut()
+                .unwrap()
+                .push(Key::wire(key), litchi_ops::PropValue::Null);
+            let result = file
+                .batch_with(
+                    [item],
+                    &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                )
+                .unwrap();
+            let ItemResult::Applied(applied) = &result.value()[0] else {
+                panic!()
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some(key));
+            check(result.file(), CELL, &[("fill", "#114477")]);
+        }
+    }
+}

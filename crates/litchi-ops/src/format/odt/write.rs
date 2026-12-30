@@ -431,6 +431,13 @@ fn translate(
         let supplied = key.as_str();
         let key = spec.name;
         if kind == Kind::Cell && (29..=31).contains(&index) {
+            if value.is_null() {
+                return Err(refusal(
+                    Code::UnsupportedProperty,
+                    "set text to an empty string to remove a Writer cell's value and formula",
+                )
+                .with_property_wire(supplied));
+            }
             continue;
         }
         if let Some(assignments) = &mut paragraph
