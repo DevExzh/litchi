@@ -1,6 +1,7 @@
 //! Build the rectangular grid in one item. Only cells containing the
 //! data delimiters need separate text assignments.
 
+pub(super) mod definitions;
 pub(super) mod objects;
 pub(super) mod stories;
 
@@ -16,7 +17,7 @@ pub(super) struct Tables {
     warned: bool,
     warned_indent: bool,
     lists: std::collections::HashMap<i32, (&'static str, u8, i32)>,
-    warned_numbering: bool,
+    custom_numbering: bool,
     room_for_info: bool,
 }
 
@@ -300,16 +301,7 @@ pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>)
             props.push(Key::wire("numLevel"), level.to_string());
         }
     }
-    if !exact && !out.rtf_tables.warned_numbering {
-        out.rtf_tables.warned_numbering = true;
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                "dump omitted unsupported RTF list definitions or levels",
-            )
-            .with_property_wire("numId"),
-        );
-    }
+    out.rtf_tables.custom_numbering |= !exact;
 }
 
 /// One command per paragraph for bodies whose ordinary run script would

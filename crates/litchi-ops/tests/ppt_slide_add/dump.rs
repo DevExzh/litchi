@@ -185,7 +185,7 @@ fn comments_masters_and_shapes_of_a_presentation_warn() {
     for (path, kinds) in [
         (
             "ole/ppt/graph-freeform.ppt",
-            ["pictures, tables", "slide masters"],
+            ["/slide[1]/picture[1]", "slide masters"],
         ),
         (
             "poi/test-data/slideshow/WithComments.ppt",

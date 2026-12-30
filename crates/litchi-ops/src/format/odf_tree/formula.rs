@@ -50,7 +50,7 @@ const ELEMENT_PROPS: &[PropSpec] = &[
     PropSpec::new("childCount", ValueType::Int),
 ];
 
-static OPERATION_GAPS: [GapSpec; 3] = [
+static OPERATION_GAPS: [GapSpec; 2] = [
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",
@@ -71,7 +71,6 @@ static OPERATION_GAPS: [GapSpec; 3] = [
         follow_up: "formula layout text",
         reason: "only MathML token elements hold character data",
     },
-    super::METADATA_PATH_GAP,
 ];
 
 /// The formula spec table.

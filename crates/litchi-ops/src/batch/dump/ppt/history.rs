@@ -56,7 +56,7 @@ impl History {
     }
 
     /// The bytes held when the revision under way is complete.
-    fn total(&self) -> usize {
+    pub(super) fn total(&self) -> usize {
         self.past + 2 * (self.file + self.list)
     }
 
@@ -96,6 +96,31 @@ impl History {
     pub(super) fn revision(&mut self, slides: &[usize], extra: usize, text: Option<usize>) -> bool {
         let slides: Vec<_> = slides.iter().map(|&slide| (slide, extra)).collect();
         self.rewrite(&slides, text)
+    }
+
+    /// A new picture extends the delayed stream once. Its frame, optional
+    /// drawing properties and slide-list flags can each add a revision.
+    pub(super) fn picture(
+        &mut self,
+        slide: usize,
+        frame: usize,
+        bytes: usize,
+        extra_writes: usize,
+    ) -> bool {
+        if self.slides > 0 {
+            self.close();
+        }
+        // A frame with labels can write its slide twice and the document
+        // again for the slide flags. Only the final endpoints are retained.
+        self.sizes[slide - 1] += frame;
+        self.list += 64;
+        self.file += bytes
+            + bytes.div_ceil(64)
+            + 4096
+            + (2 + extra_writes) * self.sizes[slide - 1]
+            + 3 * self.list;
+        self.past = self.past.saturating_add(2 * self.file);
+        self.retained() <= SemanticLimits::default().max_snapshot_bytes()
     }
 
     /// Like [`Self::revision`], with the bytes added to each slide.
