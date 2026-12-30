@@ -527,3 +527,34 @@ impl Edit {
         Ok(Commit::new(source, snapshot, positions.len(), Vec::new()))
     }
 }
+
+// A list binding can put \li and \fi inside a group that overrides the
+// outer paragraph controls. Reuse the list writer to reach that scope.
+pub(super) fn list_indent_override(
+    source: &Package,
+    position: usize,
+    expected: &Paragraph,
+    changes: &[super::PropertyChange],
+) -> Option<Package> {
+    use super::Property;
+    expected.list_override?;
+    let mut layout = ParagraphLayoutPatch::new();
+    for change in changes {
+        layout = match change.property {
+            Property::LeftIndent => layout.with_left_indent(expected.indentation.left),
+            Property::FirstLineIndent => {
+                layout.with_first_line_indent(expected.indentation.first_line)
+            },
+            _ => return None,
+        };
+    }
+    let patch = ParagraphAppearance {
+        layout,
+        ..Default::default()
+    };
+    source
+        .edit()
+        .commit_paragraph_appearance(&[Position::new(position)], &patch)
+        .ok()
+        .map(Commit::into_package)
+}

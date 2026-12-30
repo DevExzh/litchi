@@ -128,7 +128,7 @@ impl<'a> Parser<'a> {
                     }
                     return Ok(stripped.to_string());
                 },
-                Some(Token::OpenBrace) if super::unicode_text_group(self.tokens, self.pos) => {
+                Some(Token::OpenBrace) if unicode_text_group(self.tokens, self.pos) => {
                     value.push_str(&self.scoped_table_text(unicode_skip)?);
                     ceiling::LIST_TEXT.check(value.len())?;
                     continue;
@@ -186,7 +186,7 @@ impl<'a> Parser<'a> {
                         .trim()
                         .to_string());
                 },
-                Some(Token::OpenBrace) if super::unicode_text_group(self.tokens, self.pos) => {
+                Some(Token::OpenBrace) if unicode_text_group(self.tokens, self.pos) => {
                     author.push_str(&self.scoped_table_text(unicode_skip)?);
                     ceiling::REVISION_AUTHOR.check(author.len())?;
                     continue;

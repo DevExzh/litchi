@@ -668,3 +668,36 @@ fn word_alternates_edit_only_the_unicode_entry_and_the_selected_label() {
     assert_eq!(value(&added, "/styles/新增", "name"), "新增");
     assert_eq!(value(&replay(&f), path, "lvlText"), "第%1章");
 }
+
+#[test]
+fn override_a_numbered_word_paragraph_then_detach_it() {
+    let src = include_bytes!("../../../test-data/microsoft-office/word/word-rtf-minimal.rtf");
+    let file = open_bytes(src.as_slice()).unwrap();
+    let path = "/body/p[1]";
+    let file = file
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum").prop(Key::wire("id"), 12),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/numbering",
+            NewNode::wire("num")
+                .prop(Key::wire("abstractNumId"), 12)
+                .prop(Key::wire("id"), 9),
+        )
+        .unwrap()
+        .file;
+    let bound = file.set(path, Props::from_wire([("numId", "9")])).unwrap();
+    assert_eq!(value(&bound, path, "firstLineIndent"), "-18pt");
+    let local = bound
+        .set(path, Props::from_wire([("firstLineIndent", "6pt")]))
+        .unwrap();
+    let detached = local
+        .set(path, Props::from_wire([("listStyle", "none")]))
+        .unwrap();
+    assert_eq!(value(&detached, path, "firstLineIndent"), "6pt");
+    assert_eq!(value(&detached, path, "indent"), "0pt");
+    assert_eq!(detached.text().unwrap(), file.text().unwrap());
+}
