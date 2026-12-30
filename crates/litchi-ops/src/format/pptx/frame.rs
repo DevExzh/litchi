@@ -7,7 +7,7 @@ mod sites;
 
 use connections::Connections;
 use litchi_core::Position;
-use litchi_core::selector::{Path, Predicate, Step};
+use litchi_core::selector::Path;
 use litchi_drawingml::geom::Preset;
 use litchi_pptx::opened::{
     DrawingFormat, MediaPlaybackChange, ShapePropertiesReplacement, TextAssignment, TextProperties,
@@ -336,14 +336,10 @@ impl Pptx {
         parent: crate::path::PathArg<'_>,
         node: &NewNode<'_>,
         limits: &SemanticLimits,
+        group: Option<&Handle>,
     ) -> Result<(Commit, Path<'static>)> {
         let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let Item::Slide(slide) = parent.item() else {
-            return Err(error(
-                Code::UnsupportedType,
-                "connectors require a slide parent",
-            ));
-        };
+        let owner = super::node::TreeContainer::drawing_parent(parent.item())?;
         if !matches!(node.placement(), None | Some(Placement::End)) {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -383,8 +379,7 @@ impl Pptx {
             playback: _,
         } = values;
         drawing.validate()?;
-        let slide = slide.position as usize;
-        let mut endpoints = connections.resolve(self, slide, None)?;
+        let mut endpoints = connections.resolve(self, owner, None, group)?;
         let defaults = if (axes.contains(&None) && endpoints.sites != [None; 2])
             || connections.sides != [None; 2]
         {
@@ -401,6 +396,7 @@ impl Pptx {
         );
         let source = self.editable_owner()?;
         let mut native = self.native_edit(&source, limits)?;
+        let slide = owner.select(&mut native)?;
         let (id, shape, ordinal) =
             native.add_connector(slide, preset.unwrap_or(Preset::StraightConnector1), bounds)?;
         endpoints.attach(&mut native, slide, shape)?;
@@ -420,10 +416,7 @@ impl Pptx {
             )?;
         }
         let commit = self.commit_native(source, native)?;
-        let path = Path::from_steps([
-            Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("connector").with(Predicate::Index(ordinal)),
-        ]);
+        let path = owner.drawing("connector", ordinal)?;
         commit
             .after
             .verify_inserted_drawing(&path, Kind::Connector, id, 0)?;
@@ -726,7 +719,12 @@ impl Pptx {
                 continue;
             }
             let mut drawing = drawing;
-            let mut endpoints = connections.resolve(file, slide, Some(shape))?;
+            let mut endpoints = connections.resolve(
+                file,
+                super::node::TreeContainer::Slide(slide as u32),
+                Some(shape),
+                None,
+            )?;
             let mut local = local;
             if let Some(bounds) = endpoints.retarget(&connections, &mut drawing)? {
                 let explicit = local.unwrap_or(bounds);

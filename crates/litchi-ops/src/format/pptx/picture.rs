@@ -18,7 +18,7 @@ use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 use crate::{Code, NewNode, Placement, Result};
 use litchi_core::Position;
-use litchi_core::selector::{Path, Predicate, Step};
+use litchi_core::selector::Path;
 use std::sync::Arc;
 
 /// Default picture extent when the caller supplies none: 2in × 1.5in.
@@ -54,12 +54,7 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let Item::Slide(slide) = parent.item() else {
-            return Err(error(
-                Code::UnsupportedType,
-                "pictures require a slide parent",
-            ));
-        };
+        let owner = super::node::TreeContainer::drawing_parent(parent.item())?;
         if !matches!(node.placement(), None | Some(Placement::End)) {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -161,10 +156,7 @@ impl Pptx {
             geometry[2].unwrap_or(DEFAULT_EXTENT.0),
             geometry[3].unwrap_or(DEFAULT_EXTENT.1),
         );
-        let slide = slide.position as usize;
-        let scene = self
-            .slide_scene(slide)?
-            .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
+        let scene = owner.scene(self)?;
         let ordinal = scene
             .roots()
             .filter(|shape| steps::tree_kind(shape) == Some(Kind::Picture))
@@ -181,6 +173,7 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let slide = owner.select(&mut edit)?;
         let id = if let Some(resource) = resource {
             edit.add_picture(slide, &name, &resource, bounds)?
         } else {
@@ -211,10 +204,7 @@ impl Pptx {
             let _ = edit.set_shape_hyperlink(slide, position.get(), Some(link))?;
         }
         let commit = self.commit_native(source, edit)?;
-        let path = Path::from_steps([
-            Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("picture").with(Predicate::Index(ordinal)),
-        ]);
+        let path = owner.drawing("picture", ordinal)?;
         commit
             .after
             .verify_inserted_drawing(&path, Kind::Picture, id, 0)?;
@@ -424,7 +414,10 @@ impl super::Node<'_> {
         }
         let payload = litchi_pptx::shape::raw::payload(tree.handle.view()).ok()??;
         let id = payload.relationship_id().ok()?;
-        let rel = self.file().slide_relationships(self.slide()?)?.get(&id)?;
+        let rel = self
+            .file()
+            .picture_relationships(tree.container)?
+            .get(&id)?;
         if rel.is_external() || !matches!(rel.reltype(), IMAGE | STRICT_IMAGE) {
             return None;
         }

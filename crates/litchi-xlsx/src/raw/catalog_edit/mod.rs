@@ -584,6 +584,63 @@ mod tests {
     }
 
     #[test]
+    fn sheets_come_and_go_beside_the_folder_excel_stores() {
+        let folder = |body: &str| {
+            format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="x15">{body}</mc:Choice></mc:AlternateContent>"#
+            )
+        };
+        let path = r#"<x15ac:absPath url="/exact/" xmlns:x15ac="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac"/>"#;
+        let workbook = |choice: &str| {
+            format!(
+                r#"<workbook xmlns="{S}" xmlns:r="{R}" xmlns:mc="{mce}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main" mc:Ignorable="x15">{choice}<bookViews><workbookView/></bookViews><sheets><sheet name="One" sheetId="1" r:id="r1"/></sheets></workbook>"#,
+                mce = String::from_utf8_lossy(MCE)
+            )
+        };
+        let create = || Create {
+            sheet: "Two",
+            position: 1,
+            sheet_id: 2,
+            relationship_id: "r2",
+            state: State::Visible,
+        };
+        let removal = || Remove {
+            sheet: "Two",
+            position: 1,
+            relationship_ids: vec!["r2"],
+            active: Active {
+                sheet: "One",
+                position: 0,
+            },
+            local_scopes: 0,
+        };
+
+        let choice = folder(path);
+        let added = append(workbook(&choice).as_bytes(), create()).expect("append");
+        let removed = remove(&added, removal()).expect("remove");
+        for (output, sheets) in [(&added, 2), (&removed, 1)] {
+            assert!(std::str::from_utf8(output).unwrap().contains(&choice));
+            let catalog = parse_catalog(output, &litchi_opc::SourceLimits::default()).unwrap();
+            assert_eq!(catalog.sheets.len(), sheets);
+        }
+
+        // An alternate that holds sheets, views or names can take their place.
+        for owner in [
+            "<bookViews><workbookView/></bookViews>",
+            r#"<definedNames><definedName name="N">1</definedName></definedNames>"#,
+        ] {
+            let source = workbook(&folder(owner));
+            assert!(matches!(
+                append(source.as_bytes(), create()),
+                Err(Error::TabEditBlocked {
+                    reason: TabEditBlock::MarkupCompatibility,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
     fn removal_drops_an_empty_defined_name_container() {
         let source = format!(
             r#"<workbook xmlns="{S}" xmlns:r="{R}"><sheets><sheet name="One" sheetId="1" r:id="r1"/><sheet name="Two" sheetId="2" r:id="r2"/></sheets><definedNames><definedName name="Only" localSheetId="1">Two!A1</definedName></definedNames></workbook>"#
