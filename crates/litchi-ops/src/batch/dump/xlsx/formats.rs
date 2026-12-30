@@ -67,6 +67,9 @@ impl Band {
 pub(in crate::batch::dump) struct Formats {
     omitted: super::Omissions,
     replacements: HashMap<(usize, Column), Vec<Band>>,
+    // A standard width has no layout command to replace. Insert these
+    // formats only in the optional plan, immediately after sheet creation.
+    standalone: Vec<(usize, Column)>,
 }
 
 // Column commands keep their original first column after ordering.
@@ -82,7 +85,7 @@ fn first_column(path: &str) -> Option<(usize, Column)> {
 }
 
 impl Formats {
-    pub(super) fn record(&mut self, layout: &Band, bands: Vec<Band>) {
+    pub(super) fn record(&mut self, layout: &Band, mut bands: Vec<Band>) {
         let mut kept = false;
         for part in &bands {
             if part.format.is_some() {
@@ -96,6 +99,10 @@ impl Formats {
             }
         }
         if kept {
+            if layout.is_empty() {
+                bands.retain(|band| band.format.is_some());
+                self.standalone.push((layout.sheet, layout.first));
+            }
             self.replacements
                 .insert((layout.sheet, layout.first), bands);
         }
@@ -234,11 +241,12 @@ impl Formats {
             self.omitted.emit(out);
             return false;
         }
-        let extra: usize = self
-            .replacements
-            .values()
-            .map(|parts| parts.len() - 1)
-            .sum();
+        let extra = self.standalone.len()
+            + self
+                .replacements
+                .values()
+                .map(|parts| parts.len() - 1)
+                .sum::<usize>();
         if out.items.len() + extra > SemanticLimits::default().max_operations() {
             self.omitted.emit(out);
             return false;
@@ -274,14 +282,27 @@ impl Formats {
         }
         let mut old = Vec::new();
         let mut result = Vec::with_capacity(out.items.len() + extra);
+        let mut standalone = self.standalone.into_iter().peekable();
+        let mut sheet = 0;
         for item in std::mem::take(&mut out.items) {
-            if let Some(parts) = item
+            if standalone.peek().is_some()
+                && (item.dump_version.is_some() || item.kind.as_deref() == Some("sheet"))
+            {
+                result.push(item);
+                sheet += 1;
+                while let Some(key) = standalone.next_if(|key| key.0 == sheet) {
+                    if let Some(parts) = self.replacements.remove(&key) {
+                        old.push((result.len(), parts.len(), None));
+                        result.extend(parts.into_iter().map(Band::command));
+                    }
+                }
+            } else if let Some(parts) = item
                 .path
                 .as_deref()
                 .and_then(first_column)
                 .and_then(|key| self.replacements.remove(&key))
             {
-                old.push((result.len(), parts.len(), item));
+                old.push((result.len(), parts.len(), Some(item)));
                 result.extend(parts.into_iter().map(Band::command));
             } else {
                 result.push(item);
@@ -310,9 +331,13 @@ impl Formats {
             index += 1;
             if old.peek().is_some_and(|(start, _, _)| *start == at) {
                 let (_, size, original) = old.next().unwrap();
-                *item = original;
                 until = at + size;
-                true
+                if let Some(original) = original {
+                    *item = original;
+                    true
+                } else {
+                    false
+                }
             } else {
                 at >= until
             }
@@ -348,12 +373,8 @@ fn verify_formats(out: &Out, bound: history::Bound) -> bool {
 }
 
 impl Band {
-    pub(super) fn has_format(&self) -> bool {
-        self.format.is_some()
-    }
-
-    pub(super) fn use_stored_width(&mut self, column: litchi_xlsx::Column<'_>) {
-        self.width = column.width();
+    pub(super) fn is_empty(&self) -> bool {
+        self.width.is_none() && !self.hidden && !self.collapsed && self.level == 0
     }
 
     pub(super) fn new(
@@ -366,7 +387,12 @@ impl Band {
             sheet,
             first: col.index(),
             last,
-            width: col.own_width(),
+            // Styling an implicit column requires its width in the same edit.
+            width: if format.is_some() {
+                col.width()
+            } else {
+                col.own_width()
+            },
             format,
             level: col.outline().get(),
             hidden: col.hidden(),
@@ -389,9 +415,7 @@ pub(super) fn push(
         last.last = end;
         return;
     }
-    let mut group = Band::new(sheet, column, end, code);
-    group.use_stored_width(column);
-    groups.push(group);
+    groups.push(Band::new(sheet, column, end, code));
 }
 
 /// A missing numberformat on a stored cell denotes General. Replaying

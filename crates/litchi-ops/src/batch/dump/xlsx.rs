@@ -301,17 +301,17 @@ impl Sheets {
                         format!("/sheet[{index}]/col[{}]", col.index().a1())
                     });
             }
+            let styled = col.has_style() && col.width().is_some() && !out.xlsx_core;
             let same = |next: &litchi_xlsx::Column<'_>| {
                 next.has_style() == col.has_style()
                     && next.best_fit() == col.best_fit()
                     && next.phonetic() == col.phonetic()
                     && next.own_width() == col.own_width()
-                    && next.width() == col.width()
+                    && (out.xlsx_core || !col.has_style() || next.width() == col.width())
                     && next.hidden() == col.hidden()
                     && next.outline() == col.outline()
                     && next.collapsed() == col.collapsed()
             };
-            let styled = col.has_style() && col.width().is_some() && !out.xlsx_core;
             let mut formats = Vec::with_capacity(usize::from(styled));
             if styled {
                 formats::push(&mut formats, index, col, last, code(col));
@@ -324,20 +324,11 @@ impl Sheets {
                     formats::push(&mut formats, index, next, last, code(next));
                 }
             }
-            let mut layout = Band::new(index, col, last, None);
-            // A fresh column needs a width in the edit that assigns a number
-            // format, even when Excel stored the sheet's standard width.
-            if col.own_width().is_none() && formats.iter().any(Band::has_format) {
-                layout.use_stored_width(col);
-            } else if col.own_width().is_none()
-                && !col.hidden()
-                && !col.collapsed()
-                && col.outline().get() == 0
-            {
-                continue;
-            }
+            let layout = Band::new(index, col, last, None);
             self.formats.record(&layout, formats);
-            self.columns.push(layout);
+            if !layout.is_empty() {
+                self.columns.push(layout);
+            }
         }
         let mut refs = String::new();
         for (number, area) in merges.enumerate() {
