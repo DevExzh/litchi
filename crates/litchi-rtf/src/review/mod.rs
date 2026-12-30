@@ -13,7 +13,7 @@ pub(crate) mod revision_save;
 
 pub use crate::section::Note;
 pub use annotation::{
-    Annotation, AnnotationType as AnnotationKind, Revision, RevisionAuthor,
-    RevisionType as RevisionKind,
+    Annotation, AnnotationType as AnnotationKind, MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES,
+    MAX_REVISION_AUTHORS, Revision, RevisionAuthor, RevisionType as RevisionKind,
 };
 pub use move_bookmark::{MoveBookmark, MoveBookmarkKind};

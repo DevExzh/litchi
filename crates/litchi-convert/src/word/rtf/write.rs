@@ -115,8 +115,10 @@ struct Resources {
     fonts: BTreeMap<String, usize>,
     colors: BTreeMap<[u8; 3], usize>,
     authors: BTreeMap<String, usize>,
+    author_bytes: usize,
     bookmarks: HashMap<u32, String>,
     ranged: HashSet<usize>,
+    referenced: HashSet<usize>,
 }
 impl Resources {
     fn run(&mut self, p: &RunProps) {
@@ -145,8 +147,7 @@ impl Resources {
         }
         self.shading(p.shading);
         if let Some(r) = &p.revision {
-            let i = self.authors.len();
-            self.authors.entry(r.author.clone()).or_insert(i);
+            self.register_author(&r.author);
         }
     }
     fn color(&mut self, c: RGBColor) {
@@ -199,6 +200,11 @@ impl Resources {
                             },
                             Inline::BookmarkStart { id, name } => {
                                 self.bookmarks.insert(*id, name.clone());
+                            },
+                            Inline::CommentReference { index, .. }
+                                if !crate::word::revision::deleted(i) =>
+                            {
+                                self.referenced.insert(*index);
                             },
                             Inline::CommentStart { index } => {
                                 self.ranged.insert(*index);
@@ -260,6 +266,9 @@ impl Resources {
                 }
             }
         }
+        // A range can precede its reference by several paragraphs. Only
+        // publish the endpoints if the annotation will also be written.
+        r.ranged.retain(|index| r.referenced.contains(index));
         r
     }
     fn color_id(&self, c: RGBColor) -> usize {
@@ -828,7 +837,7 @@ impl Writer<'_, '_, '_> {
                         self.inline(item)?;
                     }
                     if i + 1 < blocks.len() {
-                        self.raw("\\par ")?;
+                        self.paragraph_break(&p.mark)?;
                     }
                 },
                 Block::Table(t) => {
@@ -877,6 +886,9 @@ impl Writer<'_, '_, '_> {
     }
 
     fn inline(&mut self, i: &Inline) -> Result<()> {
+        if crate::word::revision::omit_from_rtf(i, &mut self.lost) {
+            return Ok(());
+        }
         match i {
             Inline::FieldBegin(_) => {
                 self.fields.push(false);
@@ -917,11 +929,15 @@ impl Writer<'_, '_, '_> {
                 return self.loss(Category::Bookmarks);
             },
             Inline::CommentStart { index } => {
-                put!(self, "{{\\*\\atrfstart {index}}}");
+                if self.res.ranged.contains(index) {
+                    put!(self, "{{\\*\\atrfstart {index}}}");
+                }
                 return Ok(());
             },
             Inline::CommentEnd { index } => {
-                put!(self, "{{\\*\\atrfend {index}}}");
+                if self.res.ranged.contains(index) {
+                    put!(self, "{{\\*\\atrfend {index}}}");
+                }
                 return Ok(());
             },
             _ => {},
@@ -1056,7 +1072,7 @@ impl Writer<'_, '_, '_> {
                     let text = crate::word::compose_blocks_content(
                         &c.blocks,
                         false,
-                        crate::word::Form::Written,
+                        crate::word::Form::Comment,
                     );
                     for (i, p) in text
                         .strip_suffix('\r')
