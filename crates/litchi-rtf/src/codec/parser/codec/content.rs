@@ -452,10 +452,11 @@ impl<'a> Parser<'a> {
                 prefix_end = None;
             }
             if self.current_table.is_none()
-                && matches!(
-                    token,
-                    Token::Text(_) | Token::Control(ControlWord::Unicode(_) | ControlWord::Tab)
-                )
+                && (matches!(token, Token::Text(text) if !text.is_empty())
+                    || matches!(
+                        token,
+                        Token::Control(ControlWord::Unicode(_) | ControlWord::Tab)
+                    ))
                 && self.body_text_len <= self.body_after_last_paragraph_break
                 && matches!(text_buffer.as_slice(), b"" | b"\n")
                 && let Some(end) = self.first_cell_prefix()

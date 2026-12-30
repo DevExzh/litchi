@@ -533,3 +533,16 @@ fn numeric_positions_count_the_table_when_the_section_starts_with_one() {
         Err(error) => assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability),
     }
 }
+
+#[test]
+fn removing_a_table_preserves_physical_line_endings_outside_the_row() {
+    for newline in ["\n", "\r\n"] {
+        let input = format!(
+            "{{\\rtf1{newline}\\trowd\\cellx1000\\pard\\intbl A\\cell\\row{newline}\\pard\\plain\\par}}"
+        );
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let removed = file.remove("/body/tbl[1]").unwrap();
+        let expected = format!("{{\\rtf1{newline}{newline}\\pard\\plain\\par}}");
+        assert_eq!(removed.to_bytes().unwrap(), expected.as_bytes());
+    }
+}
