@@ -455,7 +455,12 @@ fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u
             Token::Number(n)
                 if n.fract() == 0.0 && *n >= 0.0 && *n <= f64::from(litchi_sheet::ROWS) =>
             {
-                *value = *n as u32
+                #[expect(
+                    clippy::cast_sign_loss,
+                    reason = "the guard requires a nonnegative integer within the row limit"
+                )]
+                let literal = *n as u32;
+                *value = literal;
             },
             Token::MissingArg => {},
             _ => return false,

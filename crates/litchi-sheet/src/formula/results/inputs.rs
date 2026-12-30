@@ -572,8 +572,8 @@ fn arithmetic(formula: &str) -> Option<crate::Cell> {
         .position(|b| !b.is_ascii_alphanumeric() && b != b'$')
         .unwrap_or(formula.len());
     let (address, rest) = formula.split_at(n);
-    if !rest.is_empty()
-        && !(rest.len() > 1
+    if !(rest.is_empty()
+        || rest.len() > 1
             && matches!(rest.as_bytes()[0], b'+' | b'-' | b'*' | b'/' | b'^')
             && rest.as_bytes()[1..].iter().all(u8::is_ascii_digit))
     {
