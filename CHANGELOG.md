@@ -1001,6 +1001,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Setting `src` on an SVG picture in XLSX, XLSB, DOCX or PPTX now replaces the image Office displays and updates its PNG fallback.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
