@@ -537,6 +537,11 @@ pub(super) fn frames_fit(items: &[BatchItem<'static>], ordinary: usize, stories:
     }
     let steps = steps(&items[..ordinary]);
     let (main, alone) = separate(&steps);
+    // Keep the existing cutoff for optional frames even when the body
+    // qualifies for grouped replay. It applies before choosing a trial.
+    if trial::far(alone, limit) {
+        return false;
+    }
     let extra = import(main, items.len() - ordinary, stories);
     let together = atomic(&steps);
     if together.saturating_add(extra) <= limit
@@ -544,7 +549,7 @@ pub(super) fn frames_fit(items: &[BatchItem<'static>], ordinary: usize, stories:
     {
         return true;
     }
-    if least_separate(&steps) > limit || trial::far(alone, limit) {
+    if least_separate(&steps) > limit {
         return false;
     }
     crate::create(FileFormat::Docx).is_ok_and(|blank| {
