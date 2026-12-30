@@ -6,6 +6,9 @@ use std::io::{Cursor, Seek, SeekFrom, Write};
 
 use litchi_cfb::writer::OleWriter;
 use litchi_cfb::{OleError, OleFile, OleFileLimits};
+use litchi_ole_common::custom_xml::{
+    MODIFIED_PROMOTION_STORAGE, REDUNDANT_PROMOTION_STORAGE, STORE_STORAGE,
+};
 
 use crate::spaces::{
     self, Definition, ENCRYPTION_ID, ENCRYPTION_NAME, EncryptionTransform, Header, Map, MapEntry,
@@ -289,6 +292,17 @@ pub(super) fn read(bytes: &[u8], limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> 
 }
 
 fn checked_graph(ole: &mut OleFile<Cursor<&[u8]>>, limits: &Limits, mode: Mode) -> Result<bool> {
+    for name in [
+        STORE_STORAGE,
+        MODIFIED_PROMOTION_STORAGE,
+        REDUNDANT_PROMOTION_STORAGE,
+    ] {
+        if ole.exists(&[name]) {
+            return Err(Error::Unsupported(format!(
+                "saving a password-protected file with an outer custom XML store ({name}) is unsupported. Use Office to edit this file"
+            )));
+        }
+    }
     // LibreOffice has emitted otherwise valid encrypted packages without the
     // DataSpaces storage. Retain that narrow read compatibility, but when the
     // graph exists require the complete StrongEncryption profile.
@@ -392,7 +406,6 @@ fn validate_graph(graph: &spaces::Graph, mode: Mode) -> Result<()> {
         || graph.label_info.is_some()
         || graph.summary_information_integrity.is_some()
         || graph.document_summary_information_integrity.is_some()
-        || graph.custom_xml_data_store.is_some()
     {
         return Err(malformed(
             "encrypted OOXML DataSpaces graph contains an unrelated protected-content profile",

@@ -11,6 +11,14 @@ fn outer(bytes: &[u8]) -> OleFile<Cursor<&[u8]>> {
 }
 
 fn with_entries(original: &[u8], change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    with_outer_entry(original, change, |_| {})
+}
+
+fn with_outer_entry(
+    original: &[u8],
+    change: impl FnOnce(&mut Vec<u8>),
+    add: impl FnOnce(&mut OleWriter),
+) -> Vec<u8> {
     let mut source = outer(original);
     let mut writer = OleWriter::new();
     let mut change = Some(change);
@@ -39,6 +47,7 @@ fn with_entries(original: &[u8], change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
         .create_stream(&["\u{5}SummaryInformation"], b"public properties")
         .unwrap();
     writer.create_stream(&["WordDocument"], &[0; 4096]).unwrap();
+    add(&mut writer);
     let mut sink = Cursor::new(Vec::new());
     writer.write_to(&mut sink).unwrap();
     sink.into_inner()
@@ -218,4 +227,41 @@ fn compatibility_only_supplies_a_graph_when_the_storage_is_absent() {
             );
         }
     }
+}
+
+#[test]
+fn custom_xml_is_refused_by_outer_storage_without_parsing_items() {
+    use litchi_ole_common::custom_xml::{
+        MODIFIED_PROMOTION_STORAGE, REDUNDANT_PROMOTION_STORAGE, STORE_STORAGE,
+    };
+
+    let limits = Limits::default();
+    let key = std::process::id().to_string();
+    let source = encrypt(vec![13; 100], &key, Mode::Standard, &limits).unwrap();
+    for name in [
+        STORE_STORAGE,
+        MODIFIED_PROMOTION_STORAGE,
+        REDUNDANT_PROMOTION_STORAGE,
+    ] {
+        let bytes = with_outer_entry(
+            &source,
+            |_| {},
+            |writer| {
+                writer.create_storage(&[name]).unwrap();
+                if name == STORE_STORAGE {
+                    writer.create_stream(&[name, "Invalid"], b"<").unwrap();
+                }
+            },
+        );
+        let error = open(bytes, &key, &limits).unwrap_err();
+        assert!(matches!(error, Error::Unsupported(message) if message.contains(name)));
+    }
+    let bytes = with_outer_entry(
+        &source,
+        |_| {},
+        |writer| {
+            writer.create_storage(&["Foo", STORE_STORAGE]).unwrap();
+        },
+    );
+    assert!(open(bytes, &key, &limits).is_ok());
 }
