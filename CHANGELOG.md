@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - DOCX, XLSX, PPTX and XLSB edits keep the password, encryption settings and other outer streams and storages. Rust, Python and CLI users can change or remove the password when saving.
+- PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
+- XLSX worksheets can be added with a tab position, visibility, view, print and protection settings. Use `ifExists=skip` to leave a matching sheet unchanged.
+- XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
+- ODT tables keep merged cells intact when rows are added or removed. Rows with horizontal merges can move within their table.
+- DOC users can remove list instances and definitions without renumbering unrelated paragraphs. Nested labels stay visible in Word when every upper level restarts the list.
 - `litchi create` makes Word, Excel and PowerPoint templates, and `create --from` starts a document from an Office XML template while preserving its content and any VBA project.
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.
@@ -976,6 +981,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
+- DOCX respects custom default table fonts. PPTX recognizes renamed Office attachments and removes click-triggered effects and grouped zoom previews.
 - PPTX single commands and batches can remove pictures, charts, SmartArt and embedded files without disturbing adjacent equations, embedded objects, zooms or shared media.
 - DOCX conversions to DOC, RTF and ODT preserve table styles’ cell shading, borders, margins, vertical alignment, bold, italics, theme colours and font size. Strict conversion reports circular styles and row layout differences.
 - `capabilities` and `schema` now recognize DOC structural edits and give more accurate reasons and error codes for refused operations across Word, Excel and PowerPoint formats.

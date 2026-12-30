@@ -1,5 +1,7 @@
 //! Copy-on-write formatting for ODF tables, rows and cells.
 
+pub(super) mod rows;
+
 use std::borrow::Cow;
 
 use litchi_odf_common::value::{
@@ -806,9 +808,17 @@ pub(super) fn headers(
     let mut last = None;
     let mut ended = false;
     let mut changed = false;
+    let mut removed_header = false;
     for row in table.children().filter(|c| c.kind() == Kind::Row) {
-        let header = nodes
-            .get(&row.id().0)
+        let edit = nodes.get(&row.id().0);
+        if matches!(
+            edit.and_then(|e| e.replacement.as_ref()),
+            Some(super::Replacement::Remove)
+        ) {
+            removed_header |= body.data(row.id()).header_row;
+            continue;
+        }
+        let header = edit
             .and_then(|e| e.table.iter().find(|(k, _)| *k == TableProperty::Header))
             .map_or(body.data(row.id()).header_row, |(_, v)| v == "true");
         changed |= header != body.data(row.id()).header_row;
@@ -821,7 +831,7 @@ pub(super) fn headers(
             ended = true;
         }
     }
-    if !changed {
+    if !changed && (!removed_header || last.is_some()) {
         return Ok(());
     }
     let mut wrapper = None;
@@ -834,8 +844,9 @@ pub(super) fn headers(
             wrapper = Some(range);
         } else if p.is(name.as_bytes(), Ns::Table, "table-row") {
             first.get_or_insert(start + range.start);
-        } else if p.is(name.as_bytes(), Ns::Table, "table-row-group")
-            || p.is(name.as_bytes(), Ns::Table, "table-rows")
+        } else if changed
+            && (p.is(name.as_bytes(), Ns::Table, "table-row-group")
+                || p.is(name.as_bytes(), Ns::Table, "table-rows"))
         {
             return Err(unsupported(
                 "grouped ODT rows cannot change header membership",

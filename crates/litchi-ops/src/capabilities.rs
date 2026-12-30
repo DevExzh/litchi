@@ -157,16 +157,15 @@ pub struct Capabilities {
     /// For a file report, whether the PPTX owner can add slides.  Source
     /// owners have this capability through the source-native transaction.
     pptx_slide_add: Option<bool>,
-    /// For a file report, whether the PPTX owner can add top-level text-box
-    /// shapes through the native source or eager transaction.
+    /// Whether the PPTX owner admits drawing insertion. Each command also
+    /// resolves the target slide, group, master or layout.
     pptx_shape_add: Option<bool>,
     /// For a file report, whether the PPTX owner can remove dependency-free
     /// slides. Removal and slide or top-level text-box insertion have
     /// source-native paths.
     pptx_slide_remove: Option<bool>,
-    /// For a file report, whether the PPTX owner can remove top-level slide
-    /// shapes. The native path still refuses grouped, master/layout, and
-    /// dependency-bearing shapes during operation admission.
+    /// Whether the PPTX owner admits drawing removal. Placeholder use and
+    /// drawing dependencies are checked against the selected owner.
     pptx_shape_remove: Option<bool>,
     coverage: Coverage,
     ordinary_output_protected: bool,
@@ -2174,7 +2173,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 14] = [
+static XLSX_WRITE_GAPS: [GapSpec; 13] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2286,16 +2285,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 14] = [
         code: Code::UnsupportedType,
         follow_up: "XLSX non-worksheet tab removal",
         reason: "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "officecli-sheet-input-conventions",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSX sheet creation property and replay conventions",
-        reason: "Sheet creation cannot apply ifExists, so check existing names before adding a sheet.",
     },
 ];
 
@@ -3565,7 +3554,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 12] = [
+static PPTX_WRITE_GAPS: [GapSpec; 9] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3586,16 +3575,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 12] = [
         "unrepresentable-metadata",
         "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Shape,
-            context: "non-slide-parent",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX group/master/layout shape creation",
-        reason: "A shape cannot be inserted into a group, master or layout, so add it directly to a slide.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Move,
@@ -3635,26 +3614,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 12] = [
         code: Code::UnsupportedCapability,
         follow_up: "PPTX equivalent relationship-target spellings",
         reason: "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Shape,
-            context: "dependency-topology",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX dependency-aware shape removal",
-        reason: "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Shape,
-            context: "master-or-layout",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX master and layout shape removal",
-        reason: "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint.",
     },
     GapSpec {
         subject: Subject::Operation {

@@ -607,9 +607,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .remove(tab)
                 .map(drop)
         },
-        ("add", "sheet", "officecli-sheet-input-conventions") => {
-            insert(f, "/", "sheet", &["name=Example", "ifExists=skip"])
-        },
         _ => panic!("{:?} {element} {verb} {context}", f.format()),
     }
 }

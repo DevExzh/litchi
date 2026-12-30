@@ -55,7 +55,7 @@ struct Cost {
 fn cost(item: &BatchItem<'_>) -> Cost {
     let mut kind = Kind::Single;
     let mut text = "";
-    let mut formula_bytes = 0;
+    let mut extra_bytes = 0;
     let props = item
         .props
         .as_ref()
@@ -80,10 +80,15 @@ fn cost(item: &BatchItem<'_>) -> Cost {
             },
             "quotePrefix" if props.len() == 1 => Kind::Feature,
             "height" if kind != Kind::Feature => Kind::Height,
+            "evenHeader" | "evenFooter" | "firstHeader" | "firstFooter" => {
+                // The string and its length fields, including room for a new HeaderFooter.
+                extra_bytes += 42 + 2 * value.as_text().map_or(0, str::len);
+                kind
+            },
             "formula" => {
                 // A formula can expand into several BIFF token bytes per
                 // source character and each formula is a separate edit.
-                formula_bytes = 8 * value.as_text().map_or(0, str::len);
+                extra_bytes = 8 * value.as_text().map_or(0, str::len);
                 kind
             },
             "value" | "runs" => {
@@ -108,7 +113,7 @@ fn cost(item: &BatchItem<'_>) -> Cost {
         stored: if item.command.as_str() == "add" {
             SHEET
         } else {
-            stored + formula_bytes + RECORD
+            stored + extra_bytes + RECORD
         },
     }
 }
@@ -222,7 +227,7 @@ fn remembered(items: &[BatchItem<'_>], source: usize, memo: &mut Memo) -> (usize
     {
         return (history, size);
     }
-    let (history, size) = estimate(items, source);
+    let (history, size) = estimate(items, source, true);
     *memo = Some((items.len(), history, size));
     (history, size)
 }
@@ -230,11 +235,26 @@ fn remembered(items: &[BatchItem<'_>], source: usize, memo: &mut Memo) -> (usize
 /// The history charge of all `items`, for a source file of `source` bytes.
 #[cfg(test)]
 fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
-    estimate(items, source).0
+    estimate(items, source, true).0
+}
+
+/// Best effort may publish each value separately. Reserve those snapshots
+/// before putting optional sheet settings after the cells.
+pub(super) fn separate_limit(
+    items: &[BatchItem<'_>],
+    source: usize,
+    metadata: usize,
+) -> Option<&'static str> {
+    let limits = SemanticLimits::default();
+    if items.len().saturating_add(metadata) > limits.max_operations() {
+        return Some("batch item limit");
+    }
+    (estimate(items, source, false).0 > limits.max_snapshot_bytes() / 8 * 7)
+        .then_some("replay history limit")
 }
 
 /// Estimated history and resulting workbook size.
-fn estimate(items: &[BatchItem<'_>], source: usize) -> (usize, usize) {
+fn estimate(items: &[BatchItem<'_>], source: usize, grouped: bool) -> (usize, usize) {
     let mut size = EMPTY_BOOK;
     // The sizes of the workbook at each edit, and all patches.
     let mut sizes = 0_usize;
@@ -248,8 +268,10 @@ fn estimate(items: &[BatchItem<'_>], source: usize) -> (usize, usize) {
             stored,
         } = cost(item);
         let bytes = CHANGE + TEXT_COPIES * escaped;
-        let joins =
-            kind == run && run != Kind::Single && !(run == Kind::Value && patch + bytes > RUN);
+        let joins = grouped
+            && kind == run
+            && run != Kind::Single
+            && !(run == Kind::Value && patch + bytes > RUN);
         if !joins && patch > 0 {
             sizes = sizes.saturating_add(size);
             patches = patches.saturating_add(patch);
@@ -265,7 +287,7 @@ fn estimate(items: &[BatchItem<'_>], source: usize) -> (usize, usize) {
     }
     // Repeated texts are stored once. The file bounds the replayed size,
     // unless it holds less than the empty workbook does.
-    let ratio = if source > EMPTY_BOOK && source < size {
+    let ratio = if grouped && source > EMPTY_BOOK && source < size {
         source as f64 / size as f64
     } else {
         1.0

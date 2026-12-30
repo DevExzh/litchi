@@ -1,5 +1,4 @@
 //! Typed text-box additions through the native immutable edit.
-use super::node::Item;
 use super::spec::{Kind, SHAPE_WRITE_TABLE, ShapeSetter};
 use super::structure::{bound, error};
 use super::write::text::TextValues;
@@ -13,7 +12,7 @@ use crate::transaction::{Error as TxError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 use crate::{Code, NewNode, Placement, Result};
 use litchi_core::Position;
-use litchi_core::selector::{Path, Predicate, Step};
+use litchi_core::selector::Path;
 use std::sync::Arc;
 
 pub(super) struct Addition {
@@ -153,12 +152,7 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let Item::Slide(slide) = parent.item() else {
-            return Err(error(
-                Code::UnsupportedType,
-                "text boxes require a slide parent",
-            ));
-        };
+        let owner = super::node::TreeContainer::drawing_parent(parent.item())?;
         let Addition {
             text,
             name,
@@ -166,17 +160,15 @@ impl Pptx {
             mut format,
             click,
         } = Addition::parse(&node, limits)?;
-        let slide = slide.position as usize;
         // Validate the original shape graph, including the cached admission
         // path. Only the native result identifies the drawing we may edit.
-        if let Some(revision) = &self.0.revision {
+        if let (Some(revision), Some(slide)) = (&self.0.revision, owner.slide()) {
             revision
                 .presentation()?
-                .slide(slide)?
+                .slide(slide as usize)?
                 .strict_shape_counts()?;
         } else {
-            self.slide_scene(slide)?
-                .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
+            owner.scene(self)?;
         }
         let preset = format.take_geometry();
         let assignment = |shape| {
@@ -189,10 +181,15 @@ impl Pptx {
         let text = text.as_deref().unwrap_or("");
         let multiline = text.contains(['\n', '\u{b}']);
         let initial = if multiline { "" } else { text };
-        let splice = link.is_none() && name.is_none() && !multiline && !format.edits_images(b"");
-        let direct = match &source {
+        let splice = owner.slide().is_some()
+            && link.is_none()
+            && name.is_none()
+            && !multiline
+            && !format.edits_images(b"");
+        let direct = match (&source, owner.slide()) {
             // Multiline text uses the same paragraph writer as a shape text set.
-            Editable::Source(package) if splice => {
+            (Editable::Source(package), Some(slide)) if splice => {
+                let slide = slide as usize;
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
@@ -246,6 +243,7 @@ impl Pptx {
             let mut edit = package
                 .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
                 .map_err(super::write::native_error)?;
+            let slide = owner.select(&mut edit)?;
             let id = if let Some(preset) = preset {
                 edit.add_auto_shape(Position::new(slide), preset, initial, bounds)?
             } else {
@@ -287,10 +285,7 @@ impl Pptx {
                 id,
             )
         };
-        let path = Path::from_steps([
-            Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("shape").with(Predicate::Index(ordinal)),
-        ]);
+        let path = owner.drawing("shape", ordinal)?;
         after.verify_inserted_drawing(&path, Kind::Shape, id, 0)?;
         Ok((
             Commit::new(
