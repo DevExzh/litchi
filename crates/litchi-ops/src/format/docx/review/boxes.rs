@@ -236,6 +236,7 @@ pub(super) fn settle(
                         if targets.is_empty() {
                             continue;
                         }
+                        trial.blocked.clear();
                         let xml = review
                             .doc
                             .review_xml(&s.xml, limits, &targets, accept, trial)?;

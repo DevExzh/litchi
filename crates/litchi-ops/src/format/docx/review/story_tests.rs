@@ -167,7 +167,8 @@ fn dependent_marks_stay_together_without_blocking_other_changes() {
 fn dense_conflicts_in_a_header_leave_the_body_and_other_stories_editable() {
     let mark = marked("del", "<w:r><w:t>A</w:t></w:r>");
     let paragraph = format!("<w:p>{REV}</w:p>");
-    let header = format!("{mark}{CONTROL}{}", paragraph.repeat(3)).repeat(30);
+    let join = marked("del", "<w:r><w:t>safe</w:t></w:r>");
+    let header = format!("{mark}{CONTROL}{join}{}", paragraph.repeat(3)).repeat(70);
     let file = crate::open_bytes(package_with_header(&paragraph, REV, Some(&header))).unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let result = file.batch(&[action("accept")], mode).unwrap();
@@ -184,7 +185,10 @@ fn dense_conflicts_in_a_header_leave_the_body_and_other_stories_editable() {
         assert!(super::doc_xml(result.file()).contains(">new<"));
         assert!(part(result.file(), 1).contains(">new<"));
         let hdr = part(result.file(), 0);
-        assert_eq!(hdr.matches(&mark).count(), 30);
+        assert_eq!(hdr.matches(&mark).count(), 70);
+        assert_eq!(applied.warnings.len(), 70);
+        assert_eq!(hdr.matches(">safe</w:t></w:r><w:r><w:t>new<").count(), 70);
+        assert!(!hdr.contains(&join));
         assert!(!hdr.contains(REV));
         assert_eq!(
             result

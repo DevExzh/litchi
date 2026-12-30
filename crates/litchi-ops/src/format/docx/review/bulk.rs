@@ -9,7 +9,8 @@ use std::sync::Arc;
 /// ordinary paragraph marks so an unsafe chain can be left intact.
 pub(super) struct Trial {
     pub budget: usize,
-    pub chain: Vec<usize>,
+    pub blocked: Vec<(usize, Error)>,
+    pub collect: bool,
 }
 
 pub(super) struct Review<'a> {
@@ -46,7 +47,8 @@ impl<'a> Review<'a> {
         let doc = self.doc;
         let mut trial = Trial {
             budget,
-            chain: Vec::new(),
+            blocked: Vec::new(),
+            collect: false,
         };
         let prepared = super::boxes::settle(
             self,
@@ -62,7 +64,7 @@ impl<'a> Review<'a> {
             return Ok(before.clone());
         }
         let plan = |selection: &HashMap<usize, R>, trial: &mut Trial| {
-            trial.chain.clear();
+            trial.blocked.clear();
             doc.review_xml(before, limits, selection, accept, trial)
         };
         let original = match plan(&selected, &mut trial) {
@@ -104,11 +106,6 @@ impl<'a> Review<'a> {
                     continue;
                 }
                 if remaining == 0 {
-                    // Reserve the final verification for the rest of the
-                    // story, without any unresolved paragraph joins.
-                    unresolved = Some(super::unsupported(
-                        "the review could not isolate all conflicting changes within its trial limit",
-                    ));
                     break 'isolate;
                 }
                 remaining -= 1;
@@ -122,32 +119,51 @@ impl<'a> Review<'a> {
         // Two individually safe joins can carry text across a boundary
         // together. Replan without the entire offending chain, never
         // joining results from independent probes.
-        selected.retain(|at, kind| {
-            let joins = matches!(
-                (kind, accept),
-                (R::ParagraphMarkDelete, true) | (R::ParagraphMarkInsert, false)
-            );
-            !(failed.contains_key(at) || unresolved.is_some() && joins)
-        });
+        selected.retain(|at, _| !failed.contains_key(at));
+        // On exhaustion, collect every blocked chain in one pass. Reserve
+        // one recheck for the rest, and one for a story with unsafe moves.
+        let mut rechecks = 2;
         let after = loop {
             if selected.is_empty() {
                 break before.clone();
             }
+            trial.collect = remaining == 0;
             match plan(&selected, &mut trial) {
                 Ok(after) => break after,
                 Err(error) if error.code() == Code::UnsupportedCapability => {
-                    if trial.chain.is_empty() || remaining == 0 {
+                    if trial.collect && rechecks > 0 {
+                        rechecks -= 1;
+                        if trial.blocked.is_empty() {
+                            // A move is reviewed with its partner. Do not
+                            // let an unisolated pair block ordinary joins.
+                            let count = selected.len();
+                            selected.retain(|_, kind| {
+                                !matches!(
+                                    kind,
+                                    R::MoveFrom
+                                        | R::MoveTo
+                                        | R::ParagraphMarkMoveFrom
+                                        | R::ParagraphMarkMoveTo
+                                )
+                            });
+                            if count != selected.len() {
+                                unresolved = Some(error);
+                                continue;
+                            }
+                        }
+                    } else if remaining == 0 {
+                        trial.blocked.clear();
+                    } else {
+                        remaining -= 1;
+                    }
+                    if trial.blocked.is_empty() {
                         unresolved = Some(error);
                         selected.clear();
                         break before.clone();
                     }
-                    remaining -= 1;
-                    for at in &trial.chain {
-                        selected.remove(at);
-                        failed.insert(
-                            *at,
-                            Error::new(Code::UnsupportedCapability, error.message().to_owned()),
-                        );
+                    for (at, reason) in trial.blocked.drain(..) {
+                        selected.remove(&at);
+                        failed.insert(at, reason);
                     }
                 },
                 Err(error) => return Err(error),
