@@ -158,7 +158,7 @@ pub fn resolve(
                 cell.row, cell.column
             )));
         };
-        *formula = translate_formula(
+        *formula = crate::raw::formula::expand_shared(
             &master.formula,
             master.row,
             master.column,
@@ -203,4 +203,41 @@ fn decode_column(value: &str) -> Option<u32> {
             .checked_add(u32::from(byte.to_ascii_uppercase() - b'A' + 1))?;
     }
     (column != 0).then_some(column)
+}
+
+#[test]
+fn shared_ranges_wrap_each_relative_endpoint() {
+    let members = [
+        Member {
+            row: 8,
+            column: 6,
+            index: 1,
+            reference: Some("F8:G9".into()),
+            formula:
+                "SUM(XFC1048575:XFD1048576,$A1048576,XFD$1,$XFD$1048576,XFC:XFD,1048575:1048576)"
+                    .into(),
+        },
+        Member {
+            row: 9,
+            column: 7,
+            index: 1,
+            reference: None,
+            formula: String::new(),
+        },
+    ];
+    let follower = CellValue::Formula {
+        formula: String::new(),
+        cached_value: None,
+        is_array: false,
+        array_range: None,
+    };
+    let mut cells = HashMap::from([(9, HashMap::from([(7, follower)]))]);
+    resolve(&mut cells, &members).unwrap();
+    let CellValue::Formula { formula, .. } = &cells[&9][&7] else {
+        panic!("missing shared formula");
+    };
+    assert_eq!(
+        formula,
+        "SUM(XFD1048576:A1,$A1,A$1,$XFD$1048576,XFD:A,1048576:1)"
+    );
 }

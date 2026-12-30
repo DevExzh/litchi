@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::formula::{Range as FormulaRange, translate};
+use super::super::formula::{Range as FormulaRange, expand_shared};
 use super::super::strings::decode_spreadsheet_text;
 use super::model::{
     MAX_CELL_CHARACTERS, RawCell, RawFormula, RawFormulaKind, SharedMaster, SharedMember,
@@ -398,7 +398,7 @@ pub(super) fn resolve_shared_formulas(
         let text = if is_master {
             master.text.clone()
         } else {
-            translate(
+            expand_shared(
                 &master.text,
                 master.row,
                 master.column,
@@ -479,4 +479,31 @@ fn orphan(cells: &mut [RawCell<'_>], cell_index: usize) -> Result<()> {
         .ok_or_else(|| invalid("shared formula membership lost its cell"))?
         .formula = None;
     Ok(())
+}
+
+#[test]
+fn shared_formulas_wrap_relative_axes_at_the_grid_edges() {
+    let xml = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="3">
+            <c r="C3"><f t="shared" ref="B2:D8" si="0">A3*2+$A$1</f></c>
+            <c r="E3"><f t="shared" ref="E3:F4" si="1">XFD3*2+A1048576</f></c>
+            <c r="F3"><f t="shared" si="1"/></c>
+        </row>
+        <row r="4">
+            <c r="B4"><f t="shared" si="0"/><v>1</v></c>
+            <c r="E4"><f t="shared" si="1"/></c>
+            <c r="F4"><f t="shared" si="1"/></c>
+        </row></sheetData></worksheet>"#;
+    let store = super::parse(xml, || Ok(None)).unwrap();
+    for (at, expected) in [
+        ("B4", "XFD4*2+$A$1"),
+        ("F3", "A3*2+B1048576"),
+        ("E4", "XFD4*2+A1"),
+        ("F4", "A4*2+B1"),
+    ] {
+        let Some(Cell::Formula(f)) = store.get(Address::from_a1(at).unwrap()) else {
+            panic!("missing formula at {at}");
+        };
+        assert_eq!(f.text(), expected, "{at}");
+    }
 }

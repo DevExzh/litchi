@@ -117,6 +117,12 @@ struct ParsedReference<'a> {
     end: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Offset {
+    Checked(i64),
+    Shared(i64),
+}
+
 pub(crate) fn translate(
     formula: &str,
     origin_row: u32,
@@ -124,8 +130,30 @@ pub(crate) fn translate(
     target_row: u32,
     target_column: u32,
 ) -> String {
-    let row_delta = i64::from(target_row) - i64::from(origin_row);
-    let column_delta = i64::from(target_column) - i64::from(origin_column);
+    translate_by(
+        formula,
+        Offset::Checked(i64::from(target_row) - i64::from(origin_row)),
+        Offset::Checked(i64::from(target_column) - i64::from(origin_column)),
+    )
+}
+
+/// Excel resolves relative shared operands modulo the worksheet dimensions.
+/// Ordinary copies and sort translations still produce reference errors.
+pub(crate) fn expand_shared(
+    formula: &str,
+    origin_row: u32,
+    origin_column: u32,
+    target_row: u32,
+    target_column: u32,
+) -> String {
+    translate_by(
+        formula,
+        Offset::Shared(i64::from(target_row) - i64::from(origin_row)),
+        Offset::Shared(i64::from(target_column) - i64::from(origin_column)),
+    )
+}
+
+fn translate_by(formula: &str, row_delta: Offset, column_delta: Offset) -> String {
     let bytes = formula.as_bytes();
     let mut output = String::with_capacity(formula.len());
     let mut index = 0usize;
@@ -566,17 +594,27 @@ fn parse_row_reference(formula: &str, start: usize) -> Option<(Axis, usize)> {
     (value != 0 && value <= ROWS).then_some((Axis { value, absolute }, index))
 }
 
-fn shifted(axis: Axis, delta: i64, maximum: u32) -> Option<u32> {
+fn shifted(axis: Axis, delta: Offset, maximum: u32) -> Option<u32> {
     if axis.absolute {
         return Some(axis.value);
     }
-    let value = i64::from(axis.value).checked_add(delta)?;
-    u32::try_from(value)
-        .ok()
-        .filter(|value| (1..=maximum).contains(value))
+    let value = i64::from(axis.value);
+    match delta {
+        Offset::Checked(by) => u32::try_from(value + by)
+            .ok()
+            .filter(|value| (1..=maximum).contains(value)),
+        Offset::Shared(by) => {
+            u32::try_from((value - 1 + by).rem_euclid(i64::from(maximum)) + 1).ok()
+        },
+    }
 }
 
-fn render_reference(reference: Reference, row_delta: i64, column_delta: i64, output: &mut String) {
+fn render_reference(
+    reference: Reference,
+    row_delta: Offset,
+    column_delta: Offset,
+    output: &mut String,
+) {
     match reference {
         Reference::Cell(cell) => render_cell(cell, row_delta, column_delta, output),
         Reference::Area(first, last) => {
@@ -597,7 +635,7 @@ fn render_reference(reference: Reference, row_delta: i64, column_delta: i64, out
     }
 }
 
-fn render_cell(cell: CellReference, row_delta: i64, column_delta: i64, output: &mut String) {
+fn render_cell(cell: CellReference, row_delta: Offset, column_delta: Offset, output: &mut String) {
     let Some(column) = shifted(cell.column, column_delta, COLUMNS) else {
         output.push_str("#REF!");
         return;
@@ -616,7 +654,7 @@ fn render_cell(cell: CellReference, row_delta: i64, column_delta: i64, output: &
     output.push_str(&row.to_string());
 }
 
-fn render_column(column: Axis, delta: i64, output: &mut String) {
+fn render_column(column: Axis, delta: Offset, output: &mut String) {
     let Some(value) = shifted(column, delta, COLUMNS) else {
         output.push_str("#REF!");
         return;
@@ -627,7 +665,7 @@ fn render_column(column: Axis, delta: i64, output: &mut String) {
     encode_column(value, output);
 }
 
-fn render_row(row: Axis, delta: i64, output: &mut String) {
+fn render_row(row: Axis, delta: Offset, output: &mut String) {
     let Some(value) = shifted(row, delta, ROWS) else {
         output.push_str("#REF!");
         return;
