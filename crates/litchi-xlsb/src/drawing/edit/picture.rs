@@ -96,7 +96,7 @@ impl Edit {
             let old = litchi_opc::PackURI::new(
                 &picture.image.as_ref().ok_or_else(unsupported_drawing)?.part,
             )
-            .map_err(|_| unsupported_drawing())?;
+            .map_err(|_error| unsupported_drawing())?;
             let preview = (content_type == litchi_ooxml_common::picture::SVG)
                 .then(|| self.staged.free_name("/xl/media/image", ".png"))
                 .transpose()?;
