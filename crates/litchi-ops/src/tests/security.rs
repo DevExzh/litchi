@@ -546,7 +546,7 @@ mod unlock {
         );
     }
 
-    /// The unlocked handle keeps the leaf's eager owner with the encryption
+    /// The unlocked handle keeps the encryption
     /// profile, so a later save keeps the package encrypted.
     #[cfg(feature = "docx")]
     #[test]
@@ -562,18 +562,14 @@ mod unlock {
         let file = locked(crate::open_bytes(encrypted).unwrap())
             .unlock(password("profile"))
             .unwrap();
-        let File::Docx(docx) = &file else {
-            panic!("expected DOCX, got {file:?}");
-        };
-        match docx.owner() {
-            crate::format::docx::DocxOwner::Eager(package) => {
-                assert!(package.encryption().is_some());
-            },
-            crate::format::docx::DocxOwner::Source(_) => panic!("expected the eager owner"),
-        }
+        assert!(file.protection().is_some());
+        assert!(matches!(
+            crate::open_bytes(file.to_bytes().unwrap()).unwrap(),
+            File::Locked(_)
+        ));
     }
 
-    /// Every OOXML eager owner retains the selected outer encryption profile
+    /// Every OOXML owner retains the selected outer encryption profile
     /// across the facade's locked-to-unlocked transition. A deliberately
     /// tight output ceiling must therefore refuse re-encryption for DOCX,
     /// PPTX, and XLSX alike rather than silently reverting to the default.
