@@ -5,6 +5,7 @@ use super::{
     format_copy, op, overlaps, papx_body_without, put, records_of,
 };
 use crate::parts::pap_bin_table::SPRM_P_TABLE_PROPS_LEGACY;
+use crate::tracked_revision::{RevisionEditor, StoryText};
 
 pub(super) const EXTERNAL: Error = Error::Refused(Refusal::ExternalTableProperties);
 const PRC_SIZE: std::ops::RangeInclusive<usize> = 10..=crate::writer::fkp::MAX_PRC_DATA_GRPPRL;
@@ -25,10 +26,7 @@ impl Storage {
     }
 }
 
-pub(super) fn row_mark(
-    editor: &crate::tracked_revision::RevisionEditor,
-    mark: u32,
-) -> Result<&[u8]> {
+pub(super) fn row_mark(editor: &RevisionEditor, mark: u32) -> Result<&[u8]> {
     if let Some(body) = editor.row_mark_properties(mark).map_err(Error::Invalid)? {
         return Ok(body);
     }
@@ -102,6 +100,148 @@ pub(super) struct RowProperties {
     huge: bool,
 }
 
+// Word starts a new table when adjacent rows disagree on positioning,
+// direction or style. Preserve the grid, direct formatting and unknown
+// records of the incoming row. The style must precede direct overrides.
+fn table_setting(code: u16) -> bool {
+    use op::*;
+    matches!(
+        code,
+        SPRM_T_ISTD
+            | SPRM_T_TLP
+            | SPRM_T_F_BI_DI
+            | SPRM_T_F_BI_DI90
+            | SPRM_T_PC
+            | SPRM_T_DXA_ABS
+            | SPRM_T_DYA_ABS
+            | SPRM_T_DXA_FROM_TEXT
+            | SPRM_T_DYA_FROM_TEXT
+            | SPRM_T_DXA_FROM_TEXT_RIGHT
+            | SPRM_T_DYA_FROM_TEXT_BOTTOM
+            | SPRM_T_F_NO_ALLOW_OVERLAP
+            | SPRM_T_F_CANT_OVERLAP
+            | SPRM_P_PC
+            | SPRM_P_DXA_ABS
+            | SPRM_P_DYA_ABS
+            | SPRM_P_DXA_WIDTH
+            | SPRM_P_W_HEIGHT_ABS
+            | SPRM_P_WR
+            | SPRM_P_DXA_FROM_TEXT10
+            | SPRM_P_DXA_FROM_TEXT
+            | SPRM_P_DYA_FROM_TEXT
+            | SPRM_P_F_NO_ALLOW_OVERLAP
+    )
+}
+
+fn settings(body: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for r in records_of(body)?.iter().filter(|r| table_setting(r.opcode)) {
+        out.extend_from_slice(&body[r.offset..r.offset + r.size]);
+    }
+    Ok(out)
+}
+
+fn inherit(body: &mut Vec<u8>, target: &[u8]) -> Result<bool> {
+    if settings(body)? == target {
+        return Ok(false);
+    }
+    let mut out = Vec::with_capacity(body.len() + target.len());
+    let mut first = true;
+    for r in records_of(body)?.iter() {
+        if first && (r.opcode >> 10) & 7 == 5 {
+            out.extend_from_slice(target);
+            first = false;
+        }
+        if !table_setting(r.opcode) {
+            out.extend_from_slice(&body[r.offset..r.offset + r.size]);
+        }
+    }
+    if first {
+        out.extend_from_slice(target);
+    }
+    *body = out;
+    Ok(true)
+}
+
+fn property_list(before: &[u8], data: &[u8]) -> Result<(Vec<u8>, bool)> {
+    let mut body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
+    let huge = body.starts_with(&op::SPRM_P_HUGE_PAPX.to_le_bytes());
+    if huge {
+        if before[..2] != [0, 0] || body.len() != 6 {
+            return Err(EXTERNAL);
+        }
+        let pointer = records_of(&body)?.iter().next().ok_or(EXTERNAL)?;
+        body = referenced(data, pointer.operand_dword())?;
+    }
+    Ok((body, huge))
+}
+
+fn layout(style: &[u8], list: Vec<u8>, huge: bool, data: &mut Data<'_>) -> Result<Vec<u8>> {
+    let mut layout = style.to_vec();
+    let overflow = layout == [0, 0] && list.len() + 2 > super::super::MAX_PAPX_BYTES;
+    layout.extend(RowProperties::store(huge || overflow, data, list)?);
+    if layout.len() > super::super::MAX_PAPX_BYTES {
+        return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+    }
+    Ok(layout)
+}
+
+pub(super) fn place_row(
+    editor: &mut RevisionEditor,
+    text: &mut StoryText,
+    source: u32,
+    target: u32,
+) -> Result<()> {
+    let before = row_mark(editor, source)?;
+    let mut data = Data {
+        source: editor.data(),
+        appended: Vec::new(),
+    };
+    let mut row = RowProperties::read(before, data.source)?;
+    let dest = RowProperties::read(row_mark(editor, target)?, data.source)?;
+    let mut changed = inherit(&mut row.primary, &settings(&dest.primary)?)?;
+    if let Some((inline, at)) = &mut row.compatibility {
+        let old = dest
+            .compatibility
+            .as_ref()
+            .map_or(&dest.primary, |(list, _)| list);
+        if changed {
+            inline[*at..*at + 4].copy_from_slice(&data.append(&row.primary)?);
+        }
+        changed |= inherit(inline, &settings(old)?)?;
+    }
+    // Word repeats the floating frame on every direct cell paragraph.
+    // A stale frame alone splits off the incoming row even when both
+    // copies of its table properties now agree with the destination.
+    let cell = editor
+        .paragraph_grpprl(target.checked_sub(1).ok_or(COMPLEX)?)
+        .map_err(Error::Invalid)?;
+    let frame = settings(&property_list(&cell, data.source)?.0)?;
+    for paragraph in text.cell_layouts_mut() {
+        let (mut body, huge) = property_list(paragraph, data.source)?;
+        if records_of(&body)?.iter().any(|r| {
+            r.opcode == op::SPRM_P_ITAP && r.operand_dword().is_some_and(|depth| depth > 1)
+        }) {
+            continue;
+        }
+        if inherit(&mut body, &frame)? {
+            *paragraph = layout(&paragraph[..2], body, huge, &mut data)?;
+        }
+    }
+    if !changed && data.appended.is_empty() {
+        return Ok(());
+    }
+    let layout = if changed {
+        let list = row.compatibility.map_or(row.primary, |(list, _)| list);
+        layout(&before[..2], list, row.huge, &mut data)?
+    } else {
+        before.to_vec()
+    };
+    editor
+        .install_row_layout(text, layout, &data.appended)
+        .map_err(Error::Invalid)
+}
+
 fn check_mark(prefix: &[u8], body: &[u8]) -> Result<()> {
     let (mut table, mut end) = (false, false);
     for s in records_of(prefix)?.iter().chain(records_of(body)?.iter()) {
@@ -119,14 +259,8 @@ fn check_mark(prefix: &[u8], body: &[u8]) -> Result<()> {
 
 impl RowProperties {
     pub(super) fn read(before: &[u8], data: &[u8]) -> Result<Self> {
-        let mut body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
-        let huge = body.starts_with(&op::SPRM_P_HUGE_PAPX.to_le_bytes());
+        let (mut body, huge) = property_list(before, data)?;
         if huge {
-            if before[..2] != [0, 0] || body.len() != 6 {
-                return Err(EXTERNAL);
-            }
-            let pointer = records_of(&body)?.iter().next().ok_or(EXTERNAL)?;
-            body = referenced(data, pointer.operand_dword())?;
             check_mark(&[], &body)?;
         }
         let mut compatibility = None;
