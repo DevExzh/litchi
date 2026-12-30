@@ -58,7 +58,20 @@ impl<'a> Original<'a> {
 }
 
 impl Properties {
-    fn format<'a>(&self, xml: &'a [u8], mark: bool) -> Result<Option<Cow<'a, str>>> {
+    pub(super) fn current_format<'a>(&self, xml: &'a [u8]) -> Result<Option<Cow<'a, str>>> {
+        self.properties_xml(xml, false, true)
+    }
+
+    pub(super) fn format<'a>(&self, xml: &'a [u8], mark: bool) -> Result<Option<Cow<'a, str>>> {
+        self.properties_xml(xml, mark, false)
+    }
+
+    fn properties_xml<'a>(
+        &self,
+        xml: &'a [u8],
+        mark: bool,
+        current: bool,
+    ) -> Result<Option<Cow<'a, str>>> {
         let (range, omit, prior) = if mark {
             (&self.mark, &self.inserted, &self.mark_history)
         } else {
@@ -66,7 +79,9 @@ impl Properties {
         };
         let Some(range) = range else { return Ok(None) };
         let mut offset = range.start;
-        let original = if let Some(history) = prior {
+        let original = if let Some(history) = prior
+            && !current
+        {
             // A second insertion by the same author must restore the
             // formatting from before their first insertion.
             let mut reader = Reader::from_reader(&xml[history.clone()]);
@@ -79,13 +94,15 @@ impl Properties {
             Cow::Borrowed(std::str::from_utf8(raw).map_err(|_| unsupported())?)
         } else {
             let text = std::str::from_utf8(&xml[range.clone()]).map_err(|_| unsupported())?;
-            if let Some(span) = omit {
-                let mut kept = text.to_owned();
-                kept.replace_range(span.start - range.start..span.end - range.start, "");
-                Cow::Owned(kept)
-            } else {
-                Cow::Borrowed(text)
+            let mut kept = Cow::Borrowed(text);
+            if matches!((prior, omit), (Some(a), Some(b)) if a.start < b.end) {
+                return Err(unsupported());
             }
+            for span in [prior, omit].into_iter().flatten() {
+                kept.to_mut()
+                    .replace_range(span.start - range.start..span.end - range.start, "");
+            }
+            kept
         };
         // An empty property set and an omitted one have the same value.
         if !original.contains("</") || original.matches('<').count() <= 2 {

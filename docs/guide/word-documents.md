@@ -290,7 +290,8 @@ IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
 To track a DOCX insertion, add a paragraph to `/body` or a run to a
-direct body paragraph without hyperlinks. Tracking is unavailable in cells,
+direct body paragraph without hyperlinks. A tracked addition cannot go
+inside a smart tag. Tracking is unavailable in cells,
 headers, footers, notes and content controls. Supply `revision.author`
 alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
@@ -329,8 +330,41 @@ that can still add the text without tracking warns when it does so.
 When the new final paragraph has different formatting, Word 2024 can
 leave a formatting revision pending after Reject All removes the inserted
 text, even with one author. If that happens, use Reject All again to
-restore the original formatting. Litchi rejects both together with
+restore the original formatting. Changes by several authors at the end
+can require more than two passes. Litchi rejects both together with
 `action=reject` on `/revision`.
+
+To track a removal, supply revision metadata on a direct body paragraph
+or one of its runs. These commands mark a run and a paragraph for deletion
+and list Ada's deletions.
+
+```sh
+litchi remove draft.docx '/body/p[1]/r[2]' --prop revision.author=Ada --prop revision.id=42
+litchi remove draft.docx '/body/p[2]' --prop revision.author=Ada --prop revision.type=del --prop revision.date=2026-05-25T10:20:00Z
+litchi query draft.docx 'revision[@author=Ada][@type=del]'
+```
+
+The same author, date and ID rules apply as on add. The default type for
+removal is `del`. A lone empty author requests an untracked removal.
+An explicit ID goes to the first deletion. A paragraph
+can have separate revisions for its runs and its break. At the end of the
+document the preceding break is deleted and the final mark stays in place.
+If the last two paragraphs have different formatting, Word 2024 can leave
+a formatting change pending after Accept All. Check the revisions again.
+A deletion inside your own pending insertion cancels the inserted text.
+Another author's insertion keeps its own revision.
+
+Runs in hyperlinks and smart tags, picture and note references and complete
+fields can be deleted. Select the whole field, including its delimiters.
+Rejecting a simple field deletion restores it as a field with delimiters.
+A pending change on a break or a section boundary can prevent removal.
+With `--unsupported warn`, if all tracking properties are skipped, the
+target stays in the document.
+
+Litchi's acceptance removes picture and note references from the document
+body. The package can still contain their data. Before converting a DOCX
+to binary DOC, settle its deletions. That conversion can expose deleted
+text as ordinary text.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
@@ -647,6 +681,28 @@ use `remove` on its path. A template row or copy source must have no nested
 table or merged cells. Edits that would split a vertical merge or detach a
 bookmark, note, comment, drawing or tracked change fail before the file is saved.
 A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
+
+Add a `cell` to a DOC row or a `column` to a table. The optional `text`
+goes into each new cell. The default width is one inch (1440 twips), or
+the space left before the row reaches the DOC width limit. For a fixed
+layout, an explicit table width in twips follows the widest row so Word
+preserves cell widths. AutoFit keeps its preferred table width.
+The new cell inherits the layout of the next cell, or the last cell when
+appending. `--index` starts at zero. Cell and column paths start at one.
+
+```sh
+litchi add report.doc '/body/tbl[1]/tr[2]' --type cell --index 1 --prop text=Tea --prop width=900
+litchi remove report.doc '/body/tbl[1]/tr[2]/tc[2]'
+litchi add report.doc '/body/tbl[1]' --type column --before '/body/tbl[1]/col[2]' --prop width=45pt
+litchi remove report.doc '/body/tbl[1]/col[2]'
+```
+
+Column edits require the same number of cells in every row. A column
+reports a width when the cells agree. In rows with merged cells or nested
+tables, resolve the merge or nesting in Word before changing the cell count.
+Removing the only cell removes its row. To create a table with different
+grids, separate the rows in both `data` and `colWidths` with semicolons,
+for example `data=Item,Qty;Total` and `colWidths=2400,3600;6000`.
 
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
