@@ -73,7 +73,7 @@ fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<
         None => xml == rebuilt,
     };
     if !matches(&built.xml) {
-        differences(&chart, &item(0, None, built.xml), &mut props);
+        differences(&chart, &item(0, None, built.xml), xml, &mut props);
         built = build(&props)?;
         if !matches(&built.xml) {
             return None;
@@ -134,10 +134,20 @@ fn block(categories: &str, last: &str) -> Option<String> {
 }
 
 /// Add the settings of `chart` that `plain` does not have.
-fn differences(chart: &ChartItem, plain: &ChartItem, props: &mut Props<'static>) {
+fn differences(chart: &ChartItem, plain: &ChartItem, xml: &[u8], props: &mut Props<'static>) {
+    let Ok(summary) = chart.summary() else { return };
+    let separate_fill =
+        memchr::memmem::find(xml, b"<c:dPt>").is_some() && summary.dump_point_style(props);
+    let numbered = summary.series.len() <= 3
+        && (0..summary.series.len()).any(|i| summary.series_value(i, "marker").is_some());
     for (index, spec) in CHART_TABLE.props.iter().enumerate() {
         let known = matches!(spec.name, "categories" | "legend");
         if known
+            || (spec.name == "lineWidth" && props.get(Key::wire("seriesOutline")).is_some())
+            || (numbered && spec.name == "markerSize" && summary.automatic_size())
+            || (numbered && matches!(spec.name, "marker" | "showMarker" | "showMarkers"))
+            || (!numbered && spec.name.starts_with("series") && spec.name.ends_with(".marker"))
+            || (spec.name == "colors" && (separate_fill || summary.individual_slices(xml)))
             || matches!(spec.name, "plotLayout" | "titleLayout" | "legendLayout")
             || !(spec.access.add && spec.access.get)
             || props.get(Key::wire(spec.name)).is_some()
@@ -151,10 +161,14 @@ fn differences(chart: &ChartItem, plain: &ChartItem, props: &mut Props<'static>)
             props.push(Key::wire(spec.name), value);
         }
     }
+    summary.finish_point_dump(xml, props);
     let Some(color) = SERIES_PROPS.iter().position(|spec| spec.name == "color") else {
         return;
     };
-    for child in 0..chart.summary().map_or(0, |summary| summary.series.len()) {
+    for child in 0..summary.series.len() {
+        if child == 0 && separate_fill {
+            continue;
+        }
         let read = |chart: &ChartItem| {
             let series = chart.with_child(child);
             series.value(Kind::Series, color).map(|v| v.to_string())
