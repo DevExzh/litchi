@@ -16,6 +16,7 @@
 //! refuses encrypted sources.
 
 mod assignment;
+pub(super) mod comments;
 pub(crate) mod decoration;
 pub(crate) mod headers;
 pub(super) mod lists;
@@ -1365,6 +1366,9 @@ impl Doc {
             }
             if let Some(added) = self.add_header(&parent, &node, limits)? {
                 return Ok(added);
+            }
+            if node.kind_name().eq_ignore_ascii_case("comment") {
+                return comments::add(&parent, &node, limits);
             }
             if let Some(added) = self.add_note(&parent, &node, limits)? {
                 return Ok(added);

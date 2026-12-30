@@ -77,7 +77,9 @@ impl Edit {
                 .saturating_sub(self.snapshot_bytes),
         );
         let first = items.first()?;
-        let definitions = if first.is_section_add() {
+        let definitions = if self.doc_replay && first.doc_comment().is_some() {
+            Some(doc.comment_group(items, &limits, report)?)
+        } else if first.is_section_add() {
             Some(doc.section_group(items, &limits, skip, report)?)
         } else if first.doc_style_change().is_some() {
             Some(doc.style_group(items, &limits, skip, report)?)

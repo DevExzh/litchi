@@ -172,16 +172,17 @@ impl Pivots {
         !self.sheets.is_empty() && !self.controls.is_empty()
     }
 
-    pub(super) fn emit(self, out: &mut Out, file: &File, room: Option<xlsx::Room>) {
+    pub(super) fn emit(self, out: &mut Out, file: &File, room: Option<xlsx::Room>) -> usize {
         if self.sheets.is_empty() && self.controls.is_empty() {
-            return;
+            return 0;
         }
         let plans = if room.is_some() {
             self.prepare(out, file)
         } else {
             Vec::new()
         };
-        let kept = !plans.is_empty() && room.is_some_and(|r| apply(out, &plans, r));
+        let growth = plans.iter().map(|p| p.growth).max().unwrap_or(0);
+        let kept = !plans.is_empty() && room.is_some_and(|r| apply(out, &plans, r, growth));
         for index in self.sheets {
             if !kept || !plans.iter().any(|p| p.index == index) {
                 skipped(out, index, "pivot tables");
@@ -196,6 +197,7 @@ impl Pivots {
                 skipped(out, index, "slicers");
             }
         }
+        if kept { growth } else { 0 }
     }
 
     #[cold]
@@ -262,9 +264,8 @@ fn unique_name(names: &mut Vec<Box<str>>, props: &Props<'_>) -> bool {
 }
 
 #[cold]
-fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
+fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room, growth: usize) -> bool {
     let count: usize = plans.iter().map(|p| 1 + p.views.len()).sum();
-    let growth = plans.iter().map(|p| p.growth).max().unwrap_or(0);
     // Charts are already admitted, but the worksheet bound predates
     // their addition. Price the combined commands before keeping reports.
     let charts = out
