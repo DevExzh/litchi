@@ -69,11 +69,17 @@ pub(super) fn apply_item(
         if !warnings.is_empty() {
             // The action is supported. Pending markers are a limitation of
             // this document, distinct from an ignored chart default.
+            // A text box disagreement is already a capability warning, even
+            // when that box is the only pending work in the document.
+            let blocked = !changed
+                && warnings
+                    .iter()
+                    .any(|w| w.code() == Code::UnsupportedProperty);
             warnings = warnings
                 .into_iter()
                 .map(|issue| issue.caused_by_argument(Code::UnsupportedCapability))
                 .collect();
-            if !changed && edit.find("/revision[1]")?.is_some() {
+            if blocked && edit.find("/revision[1]")?.is_some() {
                 return Err(warnings
                     .remove(0)
                     .with_warnings(warnings.into_boxed_slice()));

@@ -270,11 +270,16 @@ impl Ods {
     /// properties in one leaf edit.
     pub(crate) fn set_with_limits<'p, 'v>(
         &self,
-        target: TargetArg<'p>,
+        mut target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         self.admit_edit()?;
+        if target.is_selector()
+            && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(self), &target)?
+        {
+            target = tab;
+        }
         let props = Props::from_props(props)?;
         if props.len() > limits.max_operations() {
             return Err(limit(
@@ -306,10 +311,15 @@ impl Ods {
     /// spans in one leaf edit.
     pub(crate) fn remove_with_limits<'p>(
         &self,
-        target: TargetArg<'p>,
+        mut target: TargetArg<'p>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         self.admit_edit()?;
+        if target.is_selector()
+            && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(self), &target)?
+        {
+            target = tab;
+        }
         if let Some(commit) = super::feature_write::try_remove(self, &target, limits)? {
             self.check_source()?;
             return Ok(commit);
