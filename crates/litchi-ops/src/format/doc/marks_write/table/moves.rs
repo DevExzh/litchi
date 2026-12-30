@@ -88,16 +88,15 @@ pub(in crate::format::doc) fn move_row(
     };
     let count = table.row_count()?;
     let local = same_table(node, table)?;
+    let last = count.saturating_sub(usize::from(local));
     let gap = match (anchor, numbered) {
         (Some(i), _) => i,
         (_, None) => count,
-        (_, Some(p)) if p.get() <= count.saturating_sub(usize::from(local)) => {
-            p.get() + usize::from(local && from < p.get())
-        },
+        (_, Some(p)) if p.get() <= last => p.get() + usize::from(local && from < p.get()),
         _ => {
             return Err(Error::new(
                 Code::OutOfRange,
-                "row position outside the destination DOC table",
+                format!("DOC row index must be in the range 0 to {last}"),
             )
             .with_format(FileFormat::Doc));
         },
@@ -173,10 +172,14 @@ pub(in crate::format::doc) fn move_table(
         },
     };
     if gap > blocks.len() {
-        return Err(
-            Error::new(Code::OutOfRange, "table position outside the DOC body")
-                .with_format(FileFormat::Doc),
-        );
+        return Err(Error::new(
+            Code::OutOfRange,
+            format!(
+                "DOC table index must be in the range 0 to {}",
+                blocks.len().saturating_sub(1)
+            ),
+        )
+        .with_format(FileFormat::Doc));
     }
     limit(LimitKind::Operations, 1, limits.max_operations())?;
     let mut edit = doc.native_edit(limits)?;

@@ -664,3 +664,21 @@ fn word_tables_move_by_body_block_or_sibling() {
     let err = file.move_to(TABLE, Placement::End).unwrap_err();
     assert!(err.message().contains("comment"), "{err}");
 }
+
+#[test]
+fn move_ranges_count_remaining_siblings() {
+    let doc = two_tables();
+    for (node, place, last) in [
+        (FIRST, Placement::Position(litchi_core::Position::new(9)), 2),
+        (
+            FIRST,
+            Placement::inside_at(OTHER, litchi_core::Position::new(9)).unwrap(),
+            2,
+        ),
+        (TABLE, Placement::Position(litchi_core::Position::new(9)), 4),
+    ] {
+        let e = doc.move_to(node, place).unwrap_err();
+        assert_eq!(e.code(), litchi_ops::Code::OutOfRange);
+        assert!(e.message().contains(&format!("0 to {last}")), "{e}");
+    }
+}
