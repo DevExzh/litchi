@@ -1024,10 +1024,8 @@ fn remove_sheets_with_limits(
 
 /// Reorder one complete-catalog XLSB tab with the shared placement vocabulary.
 ///
-/// The public resolver addresses every tab kind in workbook order.  A native
-/// edit receives the resulting permutation in one operation, so relationship
-/// identity, active-view state, and opaque tab payloads remain owned by the
-/// binary leaf rather than being reconstructed by the facade.
+/// Pass the source tab and destination together. Opposite moves of adjacent
+/// tabs have the same final order but different effects on 3-D ranges.
 pub(crate) fn move_to_with_limits<'p, 'q>(
     file: &Xlsb,
     path: PathArg<'p>,
@@ -1042,8 +1040,10 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     let count = file.tab_count()?;
     let destination = move_destination(file, source, count, &placement)?;
     admit_order_targets(1, count, limits)?;
-    let order = move_permutation(count, source, destination)?;
-    reorder_with_limits(file, order, limits)
+    reorder_with_limits(file, limits, &|edit| {
+        edit.move_sheet(Position::new(source), Position::new(destination))
+            .map_err(native_error)
+    })
 }
 
 /// Exchange two complete-catalog XLSB tabs in one native structural edit.
@@ -1064,12 +1064,22 @@ pub(crate) fn swap_with_limits<'p, 'q>(
         );
     }
     admit_order_targets(usize::from(left != right).saturating_add(1), count, limits)?;
-    let mut order = identity_permutation(count)?;
-    order.swap(left, right);
-    reorder_with_limits(file, order, limits)
+    let mut selectors = Vec::new();
+    selectors
+        .try_reserve_exact(count)
+        .map_err(|_| allocation("XLSB sheet-order selectors"))?;
+    selectors.extend((0..count).map(|i| NativeSelector::Position(Position::new(i))));
+    selectors.swap(left, right);
+    reorder_with_limits(file, limits, &|edit| {
+        edit.reorder_sheets(&selectors).map_err(native_error)
+    })
 }
 
-fn reorder_with_limits(file: &Xlsb, order: Vec<usize>, limits: &SemanticLimits) -> Result<Commit> {
+fn reorder_with_limits(
+    file: &Xlsb,
+    limits: &SemanticLimits,
+    stage: &dyn Fn(&mut NativeStructureEdit) -> Result<bool>,
+) -> Result<Commit> {
     let editor = file.editor_for_write()?;
     let package = package_from_editor(editor);
     let native_limits = TransferLimits::new(
@@ -1081,20 +1091,7 @@ fn reorder_with_limits(file: &Xlsb, order: Vec<usize>, limits: &SemanticLimits) 
     let mut edit = package
         .edit_with_options(NativeStructureOptions::new().transfer_limits(native_limits))
         .map_err(native_error)?;
-    // `reorder_sheets` borrows semantic selectors for the complete
-    // permutation. The native owner validates them against its immutable base
-    // catalog before staging, and retains exact no-op patches when the
-    // permutation is the identity.
-    let mut selectors = Vec::new();
-    selectors
-        .try_reserve_exact(order.len())
-        .map_err(|_| allocation("XLSB sheet-order selectors"))?;
-    selectors.extend(
-        order
-            .into_iter()
-            .map(|position| NativeSelector::Position(Position::new(position))),
-    );
-    edit.reorder_sheets(&selectors).map_err(native_error)?;
+    stage(&mut edit)?;
     let native = edit.commit().map_err(native_error)?;
     let commit = Commit::from_native(file, native, limits.max_snapshot_bytes())?;
     Ok(commit)
@@ -1166,40 +1163,14 @@ fn move_destination(
     Ok(position)
 }
 
-fn move_permutation(count: usize, source: usize, destination: usize) -> Result<Vec<usize>> {
-    if source >= count || destination >= count {
-        return Err(Error::new(
-            Code::OutOfRange,
-            "the XLSB sheet move position is outside the workbook",
-        )
-        .with_format(FileFormat::Xlsb));
-    }
-    let mut order = identity_permutation(count)?;
-    if source != destination {
-        let tab = order.remove(source);
-        order.insert(destination, tab);
-    }
-    Ok(order)
-}
-
-fn identity_permutation(count: usize) -> Result<Vec<usize>> {
-    let mut order = Vec::new();
-    order
-        .try_reserve_exact(count)
-        .map_err(|_| allocation("XLSB sheet-order permutation"))?;
-    order.extend(0..count);
-    Ok(order)
-}
-
 fn admit_order_targets(targets: usize, catalog_tabs: usize, limits: &SemanticLimits) -> Result<()> {
     if targets > limits.max_expanded_targets() {
         return Err(expanded_limit(targets, limits.max_expanded_targets()));
     }
     // The semantic charge is the selected tab count (one for a move and one
     // or two for a swap), while the native permutation itself is catalog-wide.
-    // Account for the complete facade permutation and selector vectors before
-    // allocating either vector. Native transfer limits independently bound its
-    // encoded patch history.
+    // Account for catalog-wide selectors and replay storage. Native transfer
+    // limits independently bound the encoded patch history.
     let permutation_bytes = catalog_tabs
         .checked_mul(size_of::<usize>())
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
