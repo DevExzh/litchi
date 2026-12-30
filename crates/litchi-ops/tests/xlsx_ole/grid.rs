@@ -195,3 +195,21 @@ fn a_taller_row_changes_the_far_marker_but_not_the_objects_height() {
     assert_eq!(prop(&edited, PATH, "anchor"), "B2:F6");
     assert!(xml(&edited, "/xl/drawings/vmlDrawing1.vml").contains("height:90pt"));
 }
+
+#[test]
+fn an_inserted_column_is_visible_at_all_three_placements() {
+    let source = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    for (book, expected) in [
+        (placement(&source, true), "C2:G7"),
+        (placement(&source, false), "B2:F7"),
+        (source, "C2:G7"),
+    ] {
+        let moved = run(&book, &format!("[{INSERT_COL}]"), BatchMode::Atomic);
+        let sheet = xml(&moved, "/xl/worksheets/sheet1.xml");
+        assert!(
+            sheet.contains(r#"<col min="1" max="1" width="9.140625"/>"#),
+            "{sheet}"
+        );
+        assert_eq!(prop(&moved, PATH, "anchor"), expected);
+    }
+}
