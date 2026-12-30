@@ -4376,15 +4376,19 @@ fn sheet_xml_replacements(
                     other => other.into(),
                 })
         };
-        if !refers(&xml)? {
+        let affected = refers(&xml)?;
+        let chart = content_type == litchi_opc::constants::content_type::DML_CHART;
+        // The shared formula scan covers c:f. Filtered titles use c15:sqref.
+        let filtered = chart && memchr::memmem::find(&xml, b"formulaRef").is_some();
+        if !affected && !filtered {
             continue;
         }
-        if content_type == litchi_opc::constants::content_type::DML_CHART
-            && matches!(xml, std::borrow::Cow::Borrowed(_))
-        {
+        if chart && matches!(xml, std::borrow::Cow::Borrowed(_)) {
             let output = charts::remove_sources(&xml, &renames)?;
-            if !refers(&output)? {
-                replacements.push((part.partname().clone(), output));
+            if !affected || !refers(&output)? {
+                if output != xml.as_ref() {
+                    replacements.push((part.partname().clone(), output));
+                }
                 continue;
             }
         }
