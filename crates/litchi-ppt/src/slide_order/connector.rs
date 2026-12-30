@@ -5,6 +5,7 @@ use geometry::Frame;
 use litchi_odraw::rule::{self, Connector, Rule};
 use std::collections::{BTreeSet, HashMap};
 
+mod adjustments;
 mod geometry;
 mod group;
 

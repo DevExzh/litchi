@@ -596,3 +596,6 @@ fn replay_counts_a_group_once_beside_an_object_a_picture_and_a_table() {
         }
     }
 }
+
+#[path = "ppt_groups/adjustments.rs"]
+mod adjustments;

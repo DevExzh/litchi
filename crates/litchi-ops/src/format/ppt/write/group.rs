@@ -22,6 +22,7 @@ fn named(key: &str, error: Error) -> Error {
                 Some(litchi_ppt::package::edit::Error::Native(
                     litchi_ppt::slide_order::Error::Refused(
                         litchi_ppt::slide_order::Refusal::UnsupportedElement { .. }
+                            | litchi_ppt::slide_order::Refusal::GroupAdjustment { .. }
                     )
                 ))
             )

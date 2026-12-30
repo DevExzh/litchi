@@ -25,7 +25,7 @@ fn relocate(
     shape: &Shape<'_>,
     anchor: &[u8],
     mirrors: Flags,
-    rotation: Option<i32>,
+    rotation: Option<(i32, Vec<DrawingChange>)>,
 ) -> Result<Vec<u8>> {
     let group = wire::record_type(record)? == 0xf003;
     let header = if group {
@@ -63,16 +63,22 @@ fn relocate(
         return Err(ambiguous());
     }
     let mut moved = wire::rebuild(header, &data)?;
-    if let Some(angle) = rotation
-        && angle != shape.props().get_int(Id::Rotation).unwrap_or_default()
-    {
-        moved = drawing::rewrite(
-            &moved,
-            &[DrawingChange::Scalar(Id::Rotation, angle)],
-            odraw::Limits::default(),
-            &Default::default(),
-            false,
-        )?;
+    if let Some((angle, mut changes)) = rotation {
+        changes.retain(
+            |c| matches!(c,DrawingChange::Scalar(id,n) if shape.props().get_int(*id)!=Some(*n)),
+        );
+        if angle != shape.props().get_int(Id::Rotation).unwrap_or_default() {
+            changes.push(DrawingChange::Scalar(Id::Rotation, angle));
+        }
+        if !changes.is_empty() {
+            moved = drawing::rewrite(
+                &moved,
+                &changes,
+                odraw::Limits::default(),
+                &Default::default(),
+                false,
+            )?;
+        }
     }
     wire::finish_drawing_edit(header, &mut moved, 0)?;
     if group {
@@ -112,7 +118,7 @@ pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) ->
             shape,
             &anchor.to_bytes(),
             flips,
-            Some(angle),
+            Some((angle, DrawingChange::member_adjustments(group, shape)?)),
         )?);
     }
     if members.next().is_some() {
