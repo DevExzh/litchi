@@ -15,7 +15,7 @@ use crate::elements::xml::{OFFICE_NAMESPACE, TEXT_NAMESPACE, XLINK_NAMESPACE, is
 use crate::note::Note;
 use crate::note::{NoteClass, Notes};
 
-/// The text content outside `office:annotation` elements. Text selected by a
+/// Text outside review annotations and tracked change declarations. Text selected by a
 /// ranged annotation belongs to the document and stays in this projection.
 pub struct TextContent<'a> {
     content: Cow<'a, str>,
@@ -51,8 +51,8 @@ impl SourceBackedDocument {
 impl<'a> TextContent<'a> {
     fn new(content: &'a str, styles: Option<&'a str>, owner: Owner<'a>) -> Result<Self> {
         Ok(Self {
-            content: without_annotations(content)?,
-            styles: styles.map(without_annotations).transpose()?,
+            content: without_review_history(content)?,
+            styles: styles.map(without_review_history).transpose()?,
             owner,
         })
     }
@@ -300,23 +300,27 @@ fn has_unambiguous_link(xml: &str) -> bool {
         .any(|attr| attr.is_ok_and(|attr| attr.key.as_ref() == b"xlink:href"))
 }
 
-fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
-    if find(content.as_bytes(), b"annotation").is_none() {
+fn without_review_history(content: &str) -> Result<Cow<'_, str>> {
+    if find(content.as_bytes(), b"annotation").is_none()
+        && find(content.as_bytes(), b"tracked-changes").is_none()
+    {
         return Ok(Cow::Borrowed(content));
     }
     let offsets = crate::core::private::XmlOffsets::new(content);
     let mut reader = NsReader::from_str(content);
     let mut output = String::new();
     let mut copied = 0;
-    let xml_error = |error| Error::InvalidFormat(format!("invalid ODT annotation XML: {error}"));
+    let xml_error = |error| Error::InvalidFormat(format!("invalid ODT review XML: {error}"));
     loop {
         let start = offsets.position(reader.buffer_position())?;
         let (ns, event) = reader.read_resolved_event().map_err(xml_error)?;
         match event {
             Event::Eof => break,
             Event::Start(ref tag) | Event::Empty(ref tag)
-                if is_bound(&ns, OFFICE_NAMESPACE)
-                    && matches!(tag.local_name().as_ref(), b"annotation" | b"annotation-end") =>
+                if (is_bound(&ns, OFFICE_NAMESPACE)
+                    && matches!(tag.local_name().as_ref(), b"annotation" | b"annotation-end"))
+                    || (is_bound(&ns, TEXT_NAMESPACE)
+                        && tag.local_name().as_ref() == b"tracked-changes") =>
             {
                 if matches!(event, Event::Start(_)) {
                     reader.read_to_end(tag.name()).map_err(xml_error)?;
@@ -330,9 +334,9 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
                     })?;
                 }
                 output.push_str(
-                    content.get(copied..start).ok_or_else(|| {
-                        Error::InvalidFormat("invalid ODT annotation range".into())
-                    })?,
+                    content
+                        .get(copied..start)
+                        .ok_or_else(|| Error::InvalidFormat("invalid ODT review range".into()))?,
                 );
                 copied = offsets.position(reader.buffer_position())?;
             },
@@ -345,7 +349,7 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
         output.push_str(
             content
                 .get(copied..)
-                .ok_or_else(|| Error::InvalidFormat("invalid ODT annotation suffix".into()))?,
+                .ok_or_else(|| Error::InvalidFormat("invalid ODT review suffix".into()))?,
         );
         Ok(Cow::Owned(output))
     }
@@ -354,6 +358,28 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_is_never_a_display_block() {
+        let xml = r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:c="urn:oasis:names:tc:opendocument:xmlns:text:1.0" o:version="1.3" o:mimetype="application/vnd.oasis.opendocument.text">
+            <o:body><o:text><c:tracked-changes><c:changed-region c:id="d"><c:deletion><c:p>Deleted</c:p></c:deletion></c:changed-region></c:tracked-changes>
+            <c:p>Current<c:change c:change-id="d"/></c:p></o:text></o:body></o:document>"#;
+        let document = crate::flat::Document::from_bytes(xml.as_bytes())
+            .unwrap()
+            .to_package()
+            .unwrap()
+            .document()
+            .unwrap();
+        let content = document.text_content().unwrap();
+        for images in [false, true] {
+            let mut blocks = content.display_blocks(images).unwrap();
+            let (OrderElement::Paragraph(p), ..) = blocks.next().unwrap() else {
+                panic!("expected current paragraph")
+            };
+            assert_eq!(p.text().unwrap(), "Current");
+            assert!(blocks.next().is_none());
+        }
+    }
 
     #[test]
     fn independent_note_slots_keep_host_order_and_item_labels() {
