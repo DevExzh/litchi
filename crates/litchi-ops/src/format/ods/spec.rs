@@ -926,7 +926,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "sheet",
         "producer-table-markup",
-        "renames refuse unsupported reference owners, forms and protection",
+        "Litchi cannot rename a sheet if it cannot update a reference, form or protection setting.",
     ),
     operation_gap(
         "move",
@@ -938,13 +938,13 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "add",
         "row",
         "logical-row-shift",
-        "row shifts refuse unsupported references, merges, annotations and unsupported range owners",
+        "Litchi cannot insert a row if it cannot move a reference, merged cell or comment safely.",
     ),
     operation_gap(
         "add",
         "col",
         "logical-column-shift",
-        "column shifts refuse unsupported references, merges, annotations and unsupported range owners",
+        "Litchi cannot insert a column if it cannot move a reference, merged cell or comment safely.",
     ),
     operation_gap(
         "set",
