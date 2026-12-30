@@ -91,13 +91,16 @@ impl<'a> Planner<'a> {
                         )
                         && self.xml.contains(":targetElement") =>
                 {
-                    ids(
-                        &self.xml[self.text_range(from)?.0],
-                        &mut targets.moved,
-                        true,
-                    )?;
-                    if *action == super::TextAction::Swap {
-                        ids(&self.xml[self.text_range(to)?.0], &mut targets.moved, true)?;
+                    for pos in [from, to] {
+                        let range = if pos.paragraph.is_some() {
+                            self.text_range(pos)?.0
+                        } else {
+                            self.paragraph(&pos.story, pos.index)?.removal.clone()
+                        };
+                        ids(&self.xml[range], &mut targets.moved, true)?;
+                        if *action != super::TextAction::Swap {
+                            break;
+                        }
                     }
                 },
                 Change::RemoveParagraph { .. }
@@ -448,23 +451,11 @@ fn animation(scope: &Bindings<'_>, name: quick_xml::name::QName<'_>) -> bool {
 }
 
 fn ids(raw: &str, ids: &mut std::collections::HashSet<String>, add: bool) -> Result<()> {
-    let mut reader = Reader::from_str(raw);
-    loop {
-        match reader.read_event().map_err(|e| invalid(e.to_string()))? {
-            Event::Start(t) | Event::Empty(t) => {
-                for (key, value) in parts::raw_attributes(&t) {
-                    if key.ends_with(b":id") {
-                        let id = parts::unescape(value);
-                        if add {
-                            ids.insert(id);
-                        } else {
-                            ids.remove(&id);
-                        }
-                    }
-                }
-            },
-            Event::Eof => return Ok(()),
-            _ => {},
+    parts::references(raw, b":id", &mut |id| {
+        if add {
+            ids.insert(id.to_owned());
+        } else {
+            ids.remove(id);
         }
-    }
+    })
 }

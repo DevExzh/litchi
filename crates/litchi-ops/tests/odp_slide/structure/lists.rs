@@ -85,3 +85,51 @@ fn a_transfer_to_another_frame_keeps_the_source_list() {
         }
     }
 }
+
+#[test]
+fn splits_keep_each_wrapper_id_once() {
+    let raw = source()
+        .replace(
+            "text:style-name=\"Bullet\"",
+            "xml:id=\"bullets\" text:style-name=\"Bullet\"",
+        )
+        .replace(
+            "<text:list-item><text:p>B",
+            "<text:list-item xml:id=\"parent\"><text:p>B",
+        );
+    for file in presentations(&raw) {
+        let path = "/slide[1]/shape[1]/paragraph[2]";
+        let child = "/slide[1]/shape[1]/paragraph[3]";
+        for after in [
+            file.move_to(path, litchi_ops::Placement::inside(SECOND).unwrap())
+                .unwrap(),
+            file.swap(path, "/slide[2]/shape[1]/paragraph[1]").unwrap(),
+            file.move_to(child, litchi_ops::Placement::Start).unwrap(),
+        ] {
+            for id in ["bullets", "parent"] {
+                assert_eq!(xml(&after).matches(&format!("xml:id=\"{id}\"")).count(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn effects_on_a_moved_item_do_not_follow_it_to_another_slide() {
+    let raw=source().replace("<text:list-item><text:p>C","<text:list-item xml:id=\"item\"><text:p>C").replace("<p:notes>",r#"<a:par xmlns:a="urn:oasis:names:tc:opendocument:xmlns:animation:1.0"><a:set m:targetElement="item" m:attributeName="visibility" m:to="visible"/></a:par><p:notes>"#);
+    let mut item = BatchItem::new("move");
+    item.path = Some(format!("{BOX}/paragraph[4]").into());
+    item.to = Some(SECOND.into());
+    for file in presentations(&raw) {
+        let after = exercise(&file, std::slice::from_ref(&item));
+        assert!(!xml(&after).contains("targetElement=\"item\""));
+        assert_eq!(xml(&after).matches("xml:id=\"item\"").count(), 1);
+        assert!(
+            file.apply(&item)
+                .unwrap()
+                .value()
+                .warnings
+                .iter()
+                .any(|w| w.message().contains("animation"))
+        );
+    }
+}

@@ -146,27 +146,28 @@ impl<'a> Planner<'a> {
             }
             for (level, w) in current.iter().enumerate().skip(common) {
                 let raw = &self.xml[w.start_tag.clone()];
-                let duplicate = copy && i == dest.index || !opened.insert(w.start_tag.start);
-                if w.item && level + 1 < current.len() {
-                    // An orphaned sublist needs a structural parent, not
-                    // the former parent's restart or identity.
+                // A shared ancestor stays in the old story. Keep its ID
+                // there, and on just one half when splitting it locally.
+                let retained = i == dest.index
+                    && (copy
+                        || !story.range.contains(&w.start_tag.start)
+                            && !order[i].removal.contains(&w.start_tag.start));
+                let duplicate = retained || !opened.insert(w.start_tag.start);
+                let parent = w.item && level + 1 < current.len();
+                if duplicate || parent {
                     let tag = StartTag::parse(raw)?;
-                    let skip = tag
-                        .key_of_local("start-value")
-                        .map(|k| (k.to_owned(), None));
-                    out.push_str(&tag.write(skip.as_slice(), false, true));
-                } else if duplicate {
-                    let tag = StartTag::parse(raw)?;
-                    let cont = (!w.item && !(copy && i == dest.index)).then(|| {
-                        (
-                            format!(
-                                "{}:continue-numbering",
-                                self.scene.prefixes.text.as_deref().unwrap_or("text")
-                            ),
+                    let change = if parent {
+                        tag.key_of_local("start-value")
+                            .map(|k| (k.to_owned(), None))
+                    } else if !w.item && !retained && tag.key_of_local("continue-list").is_none() {
+                        Some((
+                            format!("{}:continue-numbering", self.text_prefix()?),
                             Some("true".into()),
-                        )
-                    });
-                    out.push_str(&tag.write(cont.as_slice(), false, true));
+                        ))
+                    } else {
+                        None
+                    };
+                    out.push_str(&tag.write(change.as_slice(), false, duplicate));
                 } else {
                     out.push_str(raw);
                 }
