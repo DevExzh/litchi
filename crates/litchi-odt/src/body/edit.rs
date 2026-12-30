@@ -275,6 +275,8 @@ struct NodeEdit {
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
     cell_value: Option<Box<value::CellValue>>,
+    stale: bool,
+    cell_label: bool,
     update_headers: bool,
     update_merges: bool,
     /// Raw replacement of the whole element (move source, swap).
@@ -313,6 +315,8 @@ enum Fragment {
 pub(crate) struct BodyEdits {
     pictures: Option<Box<drawing::Pictures>>,
     cell_formats: Vec<NodeId>,
+    sequence: usize,
+    inputs: std::collections::HashMap<NodeId, usize>,
     nodes: BTreeMap<u32, NodeEdit>,
     claims: Claims,
     /// Inserted fragments per offset, in final order.
@@ -539,6 +543,7 @@ impl BodyEdits {
         edit.text = Some(text);
         edit.cell_value = None;
         edit.kept = kept;
+        self.changed_input(target);
         Ok(())
     }
 
@@ -740,6 +745,7 @@ impl BodyEdits {
                 self.edit_mut(table.id()).update_headers = true;
             }
         }
+        self.changed_input(target);
         self.removed_pictures(target);
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
@@ -789,7 +795,20 @@ impl BodyEdits {
         } else {
             Fragment::Markup(markup)
         };
-        self.place(body, parent, location.placement, fragment)
+        self.place(body, parent, location.placement, fragment)?;
+        if matches!(
+            new.kind(),
+            Kind::Text
+                | Kind::Paragraph
+                | Kind::Heading
+                | Kind::Span
+                | Kind::Hyperlink
+                | Kind::List
+                | Kind::ListItem
+        ) {
+            self.changed_input(parent);
+        }
+        Ok(())
     }
 
     /// Preserve the style allocation order of separately committed paragraph
@@ -875,6 +894,13 @@ impl BodyEdits {
             self.claims.pop(start);
             return Err(error);
         }
+        self.changed_input(target);
+        if !matches!(
+            target.kind(),
+            Kind::Annotation | Kind::Footnote | Kind::Endnote | Kind::Frame | Kind::Bookmark
+        ) {
+            self.changed_input(parent);
+        }
         if merged_row {
             self.edit_mut(parent.id()).update_merges = true;
         }
@@ -920,6 +946,8 @@ impl BodyEdits {
         self.check_claim(body, right, &rb, Claim::Whole)?;
         self.claims.push(left.0, ra.clone(), Claim::Whole);
         self.claims.push(right.0, rb.clone(), Claim::Whole);
+        self.changed_input(a);
+        self.changed_input(b);
         self.edit_mut(left).replacement = Some(Replacement::Bytes(rb));
         self.edit_mut(right).replacement = Some(Replacement::Bytes(ra));
         Ok(())
@@ -2038,6 +2066,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         comment::bind_extension(body, &mut splices);
     }
     splices.append(&mut edits.flat_page);
+    edits.refresh_results(body)?;
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();
     let node_edits = std::mem::take(&mut edits.nodes);
@@ -2441,7 +2470,15 @@ fn node_splices(
     }
     if let Some(value) = &edit.cell_value {
         value.attributes(&mut changes);
-    } else if kind == Kind::Cell && edit.text.is_some() {
+    }
+    if edit.stale {
+        for &local in value::VALUE_ATTRIBUTES {
+            changes.push((Ns::Office, local, None));
+        }
+    } else if kind == Kind::Cell
+        && edit.cell_value.is_none()
+        && (edit.text.is_some() || edit.cell_label)
+    {
         changes.push((Ns::Office, "value-type", Some("string".to_owned())));
         changes.push((Ns::Office, "currency", None));
         for &local in value::VALUE_ATTRIBUTES {

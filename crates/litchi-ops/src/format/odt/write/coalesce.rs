@@ -459,6 +459,20 @@ impl Run {
         {
             return true;
         }
+        // An earlier input edit can have invalidated this cached result
+        // without touching the formula's own path.
+        if staged.reads_paragraph
+            && staged.value.is_none()
+            && !self.touched.is_empty()
+            && self
+                .base
+                .body()
+                .ok()
+                .and_then(|body| body.node(*id))
+                .is_some_and(|node| node.kind() == LeafKind::Cell && node.has_cell_formula())
+        {
+            return true;
+        }
         // An equal-value check must see the previous set on this paragraph.
         if (staged.reads_paragraph
             || staged.frame.is_some()

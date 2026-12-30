@@ -349,3 +349,88 @@ fn writer_formula_warnings_keep_the_cache_but_never_store_foreign_syntax() {
         }
     }
 }
+
+fn linked() -> super::File {
+    let src = super::flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell office:value-type="float" office:value="10"><text:p>10</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="20"><text:p>20</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell table:formula="ooow:SUM &lt;A1:B1&gt;" office:value-type="float" office:value="30"><text:p>30</text:p></table:table-cell><table:table-cell table:formula="ooow:&lt;A2&gt;*2" office:value-type="float" office:value="60"><text:p>60</text:p></table:table-cell></table:table-row>"#,
+    );
+    let xml=flat_xml(&src).replace("</office:text>",r#"<table:table table:name="Other"><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell table:formula="ooow:&lt;T.B2&gt;*2" office:value-type="float" office:value="120"><text:p>120</text:p></table:table-cell><table:table-cell table:formula="ooow:&lt;T.B1&gt;*2" office:value-type="float" office:value="40"><text:p>40</text:p></table:table-cell></table:table-row></table:table></office:text>"#);
+    super::open_bytes(xml.into_bytes()).unwrap()
+}
+
+#[test]
+fn writer_drops_dependent_results_across_tables_and_keeps_unrelated_formulas() {
+    let file = linked();
+    for path in [
+        CELL,
+        "/body/tbl[1]/tr[1]/tc[1]/p[1]",
+        "/body/tbl[1]/tr[1]/tc[1]/p[1]/r[1]",
+    ] {
+        for mode in MODES {
+            let edit = file.batch([set(path, &[("text", "100")])], mode).unwrap();
+            let f = edit.file();
+            for p in [
+                "/body/tbl[1]/tr[2]/tc[1]",
+                "/body/tbl[1]/tr[2]/tc[2]",
+                "/body/tbl[2]/tr[1]/tc[1]",
+            ] {
+                assert_eq!(prop(f, p, "value"), None, "{p}");
+                assert_eq!(text(f, p), "");
+                assert!(prop(f, p, "formula").is_some());
+            }
+            assert_eq!(prop(f, CELL, "value"), None);
+            check(f, "/body/tbl[2]/tr[1]/tc[2]", &[("value", "40")]);
+            assert_eq!(
+                edit.patch().inverse().apply(f).unwrap().to_bytes().unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn writer_dependencies_see_the_order_of_changes_and_explicit_recaching() {
+    let file = linked();
+    let total = "/body/tbl[1]/tr[2]/tc[1]";
+    let input = set(CELL, &[("value", "100")]);
+    let result = set(total, &[("value", "120"), ("formula", "SUM <A1:B1>")]);
+    for mode in MODES {
+        let a = file.batch([input.clone(), result.clone()], mode).unwrap();
+        check(a.file(), total, &[("text", "120"), ("value", "120")]);
+        let b = file.batch([result.clone(), input.clone()], mode).unwrap();
+        assert!(prop(b.file(), total, "value").is_none());
+        assert_eq!(text(b.file(), total), "");
+        assert!(prop(b.file(), total, "formula").is_some());
+        let c = file
+            .batch(
+                [
+                    input.clone(),
+                    set(CELL, &[("value", "10")]),
+                    set(total, &[("value", "30"), ("formula", "SUM <A1:B1>")]),
+                ],
+                mode,
+            )
+            .unwrap();
+        check(c.file(), total, &[("text", "30"), ("value", "30")]);
+    }
+    let outer = file
+        .set(
+            "/body/tbl[2]/tr[1]/tc[1]",
+            cli([("formula", "<T.A1>*2"), ("value", "20")]),
+        )
+        .unwrap();
+    assert!(
+        prop(
+            &outer.set(CELL, cli([("value", "200")])).unwrap(),
+            "/body/tbl[2]/tr[1]/tc[1]",
+            "value"
+        )
+        .is_none()
+    );
+    let style = file
+        .set(CELL, props! {Key::wire("fill")=>"#336699"})
+        .unwrap();
+    check(&style, total, &[("value", "30")]);
+}

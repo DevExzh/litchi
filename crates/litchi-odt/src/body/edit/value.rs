@@ -2,6 +2,7 @@
 
 mod decimal;
 pub(in crate::body) mod formula;
+mod results;
 
 use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, StyleAllocator, node, start_tag_range,
@@ -374,6 +375,7 @@ impl BodyEdits {
         } else {
             self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
         }
+        self.changed_input(target);
         self.edit_mut(id).cell_value = Some(Box::new(value.clone()));
         Ok(())
     }
