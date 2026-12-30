@@ -114,7 +114,7 @@ impl TableChange<'_> {
         matches!(self, Self::Remove(targets) if targets.binary_search(&r.map_or(Target::Table(t), |r| Target::Row(t, r))).is_ok())
     }
 
-    pub(super) fn write_table(
+    pub(in crate::edit) fn write_table(
         &self,
         edit: &Edit,
         out: &mut Vec<u8>,
@@ -485,32 +485,47 @@ impl TableChange<'_> {
                 return false;
             }
         }
-        if let Self::Append(n, widths, data, _) = *self {
-            let Some(table) = tables.next() else {
-                return false;
-            };
-            if table.row_count() != n {
+        if matches!(self, Self::Append(..)) && !tables.next().is_some_and(|t| self.matches_cells(t))
+        {
+            return false;
+        }
+        tables.next().is_none()
+    }
+
+    pub(in crate::edit) fn matches_inserted(
+        &self,
+        table: &crate::Table<'_>,
+        position: &super::TableFormat,
+    ) -> bool {
+        self.matches_cells(table)
+            && super::replay::position_matches(table, position.alignment, position.indent)
+    }
+
+    fn matches_cells(&self, table: &crate::Table<'_>) -> bool {
+        let Self::Append(n, widths, data, _) = *self else {
+            return false;
+        };
+        if table.row_count() != n {
+            return false;
+        }
+        for (i, row) in table.rows().iter().enumerate() {
+            if row.cell_count() != widths.len() {
                 return false;
             }
-            for (i, row) in table.rows().iter().enumerate() {
-                if row.cell_count() != widths.len() {
+            for (j, (cell, &w)) in row.cells().iter().zip(widths).enumerate() {
+                if cell.text()
+                    != data
+                        .get(i)
+                        .and_then(|r| r.get(j))
+                        .copied()
+                        .unwrap_or_default()
+                    || cell.preferred_width().and_then(|v| v.value()) != Some(w)
+                {
                     return false;
-                }
-                for (j, (cell, &w)) in row.cells().iter().zip(widths).enumerate() {
-                    if cell.text()
-                        != data
-                            .get(i)
-                            .and_then(|r| r.get(j))
-                            .copied()
-                            .unwrap_or_default()
-                        || cell.preferred_width().and_then(|v| v.value()) != Some(w)
-                    {
-                        return false;
-                    }
                 }
             }
         }
-        tables.next().is_none()
+        true
     }
 }
 

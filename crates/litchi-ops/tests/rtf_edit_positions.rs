@@ -1,0 +1,146 @@
+#![cfg(feature = "rtf")]
+
+use litchi_core::FileFormat;
+use litchi_ops::{
+    BatchItem, BatchMode, File, Key, NewNode, Placement, Props, create, open_bytes, view::Mode,
+};
+
+const MIXED: &str = concat!(
+    r"{\rtf1\ansi{\*\private untouched}\pard First\par",
+    r"\trowd\cellx1000\pard\intbl A\cell\row",
+    r"{\pard\v\par }\trowd\cellx1000\pard\intbl B\cell\row",
+    r"\pard Second\par\pard Third\par}",
+);
+
+fn check(file: &File, item: BatchItem<'_>, expected: &str) {
+    let single = file.apply(&item).unwrap();
+    assert_eq!(single.file().view(Mode::Text).unwrap(), expected);
+    let bytes = single.file().to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file.batch([item.clone()], mode).unwrap();
+        assert_eq!(batch.file().to_bytes().unwrap(), bytes);
+        let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+        let dump = single.file().dump().unwrap();
+        let replay = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(replay.file().view(Mode::Text).unwrap(), expected);
+    }
+}
+
+#[test]
+fn mixed_siblings_resolve_both_sides_of_a_shared_paragraph_position() {
+    let f = open_bytes(MIXED.as_bytes()).unwrap();
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("p".into());
+    item.props = Some(Props::new().with(Key::wire("text"), "New"));
+    item.after = Some("/body/p[1]".into());
+    check(&f, item.clone(), "First\nNew\nA\nB\nSecond\nThird\n");
+    item.after = Some("/body/tbl[1]".into());
+    check(&f, item.clone(), "First\nA\nNew\nB\nSecond\nThird\n");
+    item.kind = Some("table".into());
+    item.props = Some(Props::new().with(Key::wire("data"), "New"));
+    check(&f, item.clone(), "First\nA\nNew\nB\nSecond\nThird\n");
+    item.kind = None;
+    item.props = None;
+    item.from = Some("/body/tbl[2]".into());
+    check(&f, item.clone(), "First\nA\nB\nB\nSecond\nThird\n");
+    item.from = Some("/body/p[3]".into());
+    check(&f, item, "First\nA\nThird\nB\nSecond\nThird\n");
+    let mut mov = BatchItem::new("move");
+    mov.path = Some("/body/p[1]".into());
+    mov.before = Some("/body/p[2]".into());
+    check(&f, mov.clone(), "A\nB\nFirst\nSecond\nThird\n");
+    mov.path = Some("/body/p[3]".into());
+    check(&f, mov.clone(), "First\nA\nB\nThird\nSecond\n");
+    mov.path = Some("/body/tbl[2]".into());
+    mov.before = Some("/body/p[1]".into());
+    check(&f, mov, "B\nFirst\nA\nSecond\nThird\n");
+}
+
+#[test]
+fn placements_at_body_edges_and_next_to_nested_rows() {
+    let src = concat!(
+        r"{\rtf1\ansi\trowd\cellx5000\pard\intbl\itap1 Outer\par",
+        r"{\pard\intbl\itap2 Inner\nestcell}{\*\nesttableprops\itap2\trowd\cellx800\nestrow}",
+        r"{\nonesttables\par}\pard\intbl\itap1 Last\cell\row\pard Finish\par}",
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let first = file
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .at(Placement::Start)
+                .prop(Key::wire("text"), "Start")
+                .prop(Key::wire("bold"), true),
+        )
+        .unwrap();
+    assert_eq!(first.path.to_string(), "/body/p[1]");
+    let text = |f: &File| {
+        f.view(Mode::Text)
+            .unwrap()
+            .split_whitespace()
+            .collect::<String>()
+    };
+    assert_eq!(text(&first.file), "StartOuterInnerLastFinish");
+    let end = first.file.move_to("/body/tbl[1]", Placement::End).unwrap();
+    assert_eq!(text(&end), "StartFinishOuterInnerLast");
+    let swap = end.swap("/body/tbl[1]", "/body/p[1]").unwrap();
+    assert_eq!(text(&swap), "OuterInnerLastFinishStart");
+    let added = swap
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .at(Placement::Start)
+                .prop(Key::wire("data"), "Top"),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), "/body/tbl[1]");
+    assert_eq!(text(&added.file), "TopOuterInnerLastFinishStart");
+}
+
+#[test]
+fn native_word_rows_move_as_one_and_keep_their_source() {
+    let src = include_bytes!("../../../test-data/microsoft-office/word/word-rtf-table-grid.rtf");
+    let file = open_bytes(src.as_slice()).unwrap();
+    let table = "/body/tbl[1]";
+    let inserted = file
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("text"), "Next")
+                .at(Placement::after("/body/p[2]").unwrap()),
+        )
+        .unwrap();
+    assert!(
+        inserted
+            .file
+            .view(Mode::Text)
+            .unwrap()
+            .contains("Next\nKey\tValue")
+    );
+    let moved = file.move_to(table, Placement::Start).unwrap();
+    assert!(
+        moved
+            .view(Mode::Text)
+            .unwrap()
+            .starts_with("Key\tValue\nRTF_CELL_006\t42\n")
+    );
+    let copy = file
+        .add(
+            "/body",
+            NewNode::copy_from(table).at(Placement::before(table).unwrap()),
+        )
+        .unwrap();
+    assert_eq!(
+        copy.file
+            .view(Mode::Text)
+            .unwrap()
+            .matches("RTF_CELL_006")
+            .count(),
+        2
+    );
+}

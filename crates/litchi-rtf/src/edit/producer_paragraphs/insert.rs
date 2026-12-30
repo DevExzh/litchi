@@ -45,7 +45,33 @@ impl edit::Edit {
         properties: &appearance::ParagraphAppearance,
         run: edit::RunFormatPatch,
     ) -> Result<Commit, Error> {
-        self.commit_sequence(position, text, properties, run, &[])
+        self.commit_sequence(position, text, properties, run, &[], None)
+    }
+
+    /// Insert a paragraph immediately before a top-level body table.
+    ///
+    /// # Errors
+    /// Refuses a missing or ambiguous table and the same inputs as
+    /// [Self::commit_styled_paragraph].
+    pub fn commit_paragraph_before_table(
+        self,
+        table: litchi_core::Position,
+        text: &str,
+        properties: &appearance::ParagraphAppearance,
+        run: edit::RunFormatPatch,
+    ) -> Result<Commit, Error> {
+        let (p, _) = self
+            .source
+            .table_replay_position(table.get())
+            .ok_or_else(super::order::boundary)?;
+        self.commit_sequence(
+            litchi_core::Position::new(p),
+            text,
+            properties,
+            run,
+            &[],
+            Some(table.get()),
+        )
     }
 
     /// Append a sequence of paragraphs with numbering and plain text.
@@ -65,6 +91,7 @@ impl edit::Edit {
             properties,
             edit::RunFormatPatch::new(),
             rest,
+            None,
         )
     }
 
@@ -75,10 +102,11 @@ impl edit::Edit {
         properties: &appearance::ParagraphAppearance,
         run: edit::RunFormatPatch,
         rest: &[(String, appearance::ParagraphAppearance)],
+        before_table: Option<usize>,
     ) -> Result<Commit, Error> {
         if self.framed() {
             return self.edit_frame(&mut |edit| {
-                edit.commit_sequence(position, text, properties, run, rest)
+                edit.commit_sequence(position, text, properties, run, rest, before_table)
             });
         }
         let alignment = properties.alignment;
@@ -104,7 +132,10 @@ impl edit::Edit {
         edit::ensure_changed_publication_allowed(&source)?;
         let index = position.get();
         let count = source.paragraph_count();
-        let (bytes, offset, terminate) = if count == 0 {
+        let (bytes, offset, terminate) = if let Some(table) = before_table {
+            let (bytes, cut) = paragraph_segments(&source)?;
+            (bytes, cut.before_table(&source, table)?, false)
+        } else if count == 0 {
             let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
                 "snapshot has no exact RTF source",
             ))?;
@@ -209,6 +240,11 @@ impl edit::Edit {
             snapshot
         };
         verify(&source, &snapshot, &order, None)?;
+        if let Some(t) = before_table
+            && snapshot.table_replay_position(t).map(|p| p.0) != Some(index + 1)
+        {
+            return Err(super::order::boundary());
+        }
         let inserted = snapshot
             .body()
             .paragraphs()

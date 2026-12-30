@@ -43,6 +43,7 @@ mod control_names;
 mod controls;
 mod insert;
 pub(super) mod labels;
+pub(super) mod order;
 mod scope;
 pub(super) mod style;
 use std::borrow::Cow;
@@ -1355,7 +1356,7 @@ pub(super) fn commit_properties(
             }
         })
         .collect();
-    verify_with_copies(&source, &snapshot, &order, None, copied_unknown)?;
+    verify_with_copies(&source, &snapshot, &order, None, copied_unknown, false)?;
     Ok(snapshot)
 }
 
@@ -2453,6 +2454,11 @@ fn segment_tokens(
                     }
                     continue;
                 },
+                // Word writes the direction of the following row at the end
+                // of the group that holds the preceding paragraph or row.
+                Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_)) => {
+                    continue;
+                },
                 Token::Text(text) if text.trim().is_empty() => continue,
                 _ if inner_boundaries && !ends_row => {
                     boundaries.push(pending_boundary);
@@ -3112,6 +3118,10 @@ fn splice(
     Ok(output)
 }
 
+fn same_table(left: &crate::Table<'_>, right: &crate::Table<'_>) -> bool {
+    format!("{left:?}") == format!("{right:?}")
+}
+
 /// The candidate must read back as the source's paragraphs in `order`, each
 /// with its text, paragraph properties and runs, and with every collection
 /// the body can anchor unchanged.
@@ -3121,7 +3131,7 @@ fn verify(
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
 ) -> Result<(), Error> {
-    verify_with_copies(source, candidate, order, removed, 0)
+    verify_with_copies(source, candidate, order, removed, 0, false)
 }
 
 /// [`verify`], where the splice wrote `copied_unknown` more control words
@@ -3132,6 +3142,7 @@ fn verify_with_copies(
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
     copied_unknown: isize,
+    tables_checked: bool,
 ) -> Result<(), Error> {
     let expected: Vec<_> = source.body().paragraphs().collect();
     let observed: Vec<_> = candidate.body().paragraphs().collect();
@@ -3220,12 +3231,13 @@ fn verify_with_copies(
     };
     // Table rows are copied whole (with the state before them replayed
     // when their predecessor changed); they must read back unchanged.
-    let same_tables = source.tables().len() == candidate.tables().len()
-        && source
-            .tables()
-            .iter()
-            .zip(candidate.tables())
-            .all(|(left, right)| format!("{left:?}") == format!("{right:?}"));
+    let same_tables = tables_checked
+        || source.tables().len() == candidate.tables().len()
+            && source
+                .tables()
+                .iter()
+                .zip(candidate.tables())
+                .all(|(left, right)| same_table(left, right));
     if !same_tables {
         return Err(Error::unsupported_source(
             "a table of the body does not read back unchanged",
@@ -3242,8 +3254,7 @@ fn verify_with_copies(
             "a section of the body does not read back unchanged",
         ));
     }
-    let same_collections = source.tables().len() == candidate.tables().len()
-        && kept(source.fields().len(), candidate.fields().len())
+    let same_collections = kept(source.fields().len(), candidate.fields().len())
         && kept(source.objects().len(), candidate.objects().len())
         && kept(source.pictures().len(), candidate.pictures().len())
         && kept(source.shapes().len(), candidate.shapes().len())

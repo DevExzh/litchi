@@ -39,6 +39,7 @@ mod paragraph_format;
 mod paragraph_layout;
 mod picture_payload;
 mod producer_paragraphs;
+pub use producer_paragraphs::order::BodyChange;
 mod resources;
 mod run_boundary;
 mod run_fields;
