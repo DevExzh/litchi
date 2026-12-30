@@ -584,11 +584,20 @@ pub struct Element<C> {
     /// The image of a picture.
     pub image: Option<Image>,
     span: Range<usize>,
-    embed: Option<String>,
+    embed: Option<Box<str>>,
+    svg: Option<Box<scan::Svg>>,
     link: Option<String>,
 }
 
 impl<C> Element<C> {
+    /// The native image part. An unresolved SVG never silently yields its preview.
+    pub fn original_image_part(&self) -> Option<&str> {
+        match &self.svg {
+            Some(svg) => svg.target.as_ref().map(PackURI::as_str),
+            None => self.image.as_ref().map(|image| image.part.as_str()),
+        }
+    }
+
     /// Whether a direct gradient is present, even when its stops cannot be projected.
     pub fn has_gradient(&self) -> bool {
         self.paint.as_ref().is_some_and(|p| p.gradient)
@@ -641,6 +650,7 @@ impl<C> Element<C> {
             image: None,
             span,
             embed: None,
+            svg: None,
             link: None,
         }
     }
@@ -876,6 +886,13 @@ fn resolve<C>(
     limits: Limits,
 ) -> Result<()> {
     for element in elements {
+        if let Some(svg) = &mut element.svg {
+            use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
+            svg.target = relationships
+                .get(&svg.id)
+                .filter(|r| !r.is_external() && matches!(r.reltype(), IMAGE | STRICT_IMAGE))
+                .and_then(|r| r.target_partname().ok());
+        }
         if let Some(id) = element.embed.as_deref()
             && let Some(relationship) = relationships.get(id)
             && !relationship.is_external()

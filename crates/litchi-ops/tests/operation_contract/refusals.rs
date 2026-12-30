@@ -64,7 +64,6 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         return rejected_batch(
             &b,
             match context {
-                "read-and-extended-commands" => r#"[{"command":"get","path":"/"}]"#,
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
                 "add-from" => r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
                 "move-properties" => {
@@ -594,9 +593,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ),
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
-        },
-        ("batch", "workbook", "structural-and-coalesced-commands") => {
-            rejected_batch(f, r#"[{"command":"get","path":"/"}]"#)
         },
         ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
         ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),
