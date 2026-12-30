@@ -585,3 +585,84 @@ fn autofit_rejects_ambiguous_widths_and_invalid_flags() {
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("AutoFit"));
 }
+
+/// The first worksheet with `head` in front of its rows.
+fn with_head(head: &str) -> File {
+    let bytes = litchi_ops::create(litchi_core::FileFormat::Xlsx)
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    let at = xml.find("<sheetData").unwrap();
+    let xml = [&xml[..at], head, &xml[at..]].concat();
+    part.set_blob(xml.into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+fn columns(file: &File) -> String {
+    let package =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let xml = String::from_utf8(package.get_part(&uri).unwrap().blob().to_vec()).unwrap();
+    let start = xml.find("<cols>").map_or(0, |at| at + 6);
+    let end = xml.find("</cols>").unwrap_or(start);
+    xml[start..end].to_owned()
+}
+
+#[test]
+fn columns_without_a_width_of_their_own_state_the_default_of_the_sheet() {
+    use litchi_ops::{Key, NewNode};
+    // Excel hides the columns of a record without a width.
+    let defaults = r#"<sheetFormatPr defaultColWidth="20.5" defaultRowHeight="15"/>"#;
+    let base = r#"<sheetFormatPr baseColWidth="10" defaultRowHeight="15"/>"#;
+    for (head, width) in [("", "9.140625"), (base, "11.42578125"), (defaults, "20.5")] {
+        let file = with_head(head);
+        let added = file
+            .add(
+                "/sheet[1]",
+                NewNode::wire("column").prop(Key::wire("hidden"), false),
+            )
+            .unwrap()
+            .file;
+        assert!(columns(&added).contains(&format!(r#"width="{width}"/>"#)));
+
+        let outlined = file
+            .set(COL_B, props! { Key::wire("outline") => 1 })
+            .unwrap();
+        let record = columns(&outlined);
+        assert!(record.contains(&format!(r#"width="{width}""#)), "{record}");
+        assert!(!record.contains("customWidth"), "{record}");
+    }
+}
+
+#[test]
+fn showing_a_column_gives_it_a_visible_width() {
+    use litchi_ops::Key;
+    for record in [
+        r#"<col min="2" max="2" width="0" hidden="1" customWidth="1"/>"#,
+        r#"<col min="2" max="2" hidden="1"/>"#,
+        r#"<col min="2" max="2"/>"#,
+    ] {
+        let file = with_head(&format!("<cols>{record}</cols>"));
+        let shown = file
+            .set(COL_B, props! { Key::wire("hidden") => false })
+            .unwrap();
+        let after = columns(&shown);
+        assert!(after.contains(r#"width="9.140625""#), "{record} {after}");
+        for gone in ["hidden", "customWidth"] {
+            assert!(!after.contains(gone), "{record} {after}");
+        }
+    }
+    let own = r#"<col min="2" max="2" width="30" hidden="1" customWidth="1"/>"#;
+    let shown = with_head(&format!("<cols>{own}</cols>"))
+        .set(COL_B, props! { Key::wire("hidden") => false })
+        .unwrap();
+    let after = columns(&shown);
+    assert!(after.contains(r#"width="30""#), "{after}");
+    assert!(after.contains("customWidth"), "{after}");
+}
