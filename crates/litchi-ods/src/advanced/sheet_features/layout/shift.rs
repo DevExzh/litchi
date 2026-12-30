@@ -120,6 +120,20 @@ pub(in crate::advanced) struct Grid<'a> {
 }
 
 impl Grid<'_> {
+    fn cell_position(
+        &self,
+        index: usize,
+        positions: &mut Option<std::collections::BTreeMap<usize, (u32, u32)>>,
+    ) -> Result<(u32, u32)> {
+        if positions.is_none() {
+            *positions = Some(sf::cell_positions(self.xml, self.spans, self.table)?);
+        }
+        positions
+            .as_ref()
+            .and_then(|p| p.get(&index).copied())
+            .ok_or_else(|| sf::invalid_error("missing ODS anchor cell"))
+    }
+
     /// A workbook without Calc views can have the same dependencies as one
     /// with settings.xml. Use the reference planner for either layout.
     pub(in crate::advanced) fn has_references(xml: &str, spans: &[Span]) -> bool {
@@ -396,8 +410,19 @@ impl Grid<'_> {
                     "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,
                     "office:name" | "office:display" | "draw:style-name" | "draw:text-style-name"
+                    | "draw:caption-point-x" | "draw:caption-point-y"
                     | "svg:width" | "svg:height" if note => continue,
-                    "svg:x" | "svg:y" if note => return invalid("the ODS note has an absolute position. Remove its position before shifting cells"),
+                    "svg:x" | "svg:y" if note => {
+                        if selected && change.rows() == Some(key == "svg:y") {
+                            let cell = s.parent.ok_or_else(|| sf::invalid_error("missing ODS note cell"))?;
+                            let (row, col) = self.cell_position(cell, &mut positions)?;
+                            let at = if key == "svg:y" { row } else { col };
+                            if change.range(at, at).is_some_and(|(to, _)| to != at) {
+                                return invalid("the ODS note has an absolute position. Remove its position before shifting cells");
+                            }
+                        }
+                        continue;
+                    },
                     _ if validation && includes_name(
                         b"table:allow-empty-cell table:display-list table:title table:message-type table:display",
                         key.as_bytes(),

@@ -138,7 +138,10 @@ fn calculated_lines_include_their_formula_edits_in_the_move() {
     assert!(out.contains("of:=[.B2]+[.A2]"), "{out}");
     assert!(!xml(&f.remove("/S/row[4]").must()).contains("[.A6]"));
     assert!(!xml(&f.remove("/S/col[B]").must()).contains("table:formula"));
-    assert!(f.remove("/S/col[A]").is_err());
+    let out = xml(&f.remove("/S/col[A]").must());
+    for i in 1..=6 {
+        assert!(out.contains(&format!("of:=[.#REF!]+[.A{i}]")), "{out}");
+    }
 }
 
 #[test]
@@ -234,5 +237,42 @@ fn merged_cells_follow_row_and_column_edits() {
                 file.to_bytes().must()
             );
         }
+    }
+}
+
+#[test]
+fn disjoint_merges_keep_separate_covered_runs_in_a_batch() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let file = super::workbook()
+        .set(
+            "/Sheet1/C5",
+            props! { Key::wire("merge")=>"C5:D8,F4:H7,C10:D13" },
+        )
+        .must();
+    let items = [("row", 5), ("row", 6), ("col", 3), ("col", 7)].map(|(kind, index)| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Sheet1".into());
+        item.kind = Some(kind.into());
+        item.index = Some(index);
+        item
+    });
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(items.clone(), mode).must();
+        for (addr, merge) in [
+            ("D6", Some("C5:E10")),
+            ("E7", Some("C5:E10")),
+            ("F6", None),
+            ("H6", Some("G4:J9")),
+            ("D13", Some("C12:E15")),
+        ] {
+            assert_eq!(
+                super::prop(edit.file(), &format!("/Sheet1/{addr}"), "merge").as_deref(),
+                merge
+            );
+        }
+        assert!(xml(edit.file()).split("</table:table-row>").any(|row| {
+            row.contains(r#"table:number-rows-repeated="2""#)
+                && row.matches("<table:covered-table-cell").count() >= 4
+        }));
     }
 }

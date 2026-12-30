@@ -90,13 +90,7 @@ impl Grid<'_> {
         if length == 1 {
             return Ok(None);
         }
-        if positions.is_none() {
-            *positions = Some(sf::cell_positions(self.xml, self.spans, self.table)?);
-        }
-        let &(r, c) = positions
-            .as_ref()
-            .and_then(|p| p.get(&index))
-            .ok_or_else(|| invalid_error("missing ODS merge anchor"))?;
+        let (r, c) = self.cell_position(index, positions)?;
         let (first, start) = if rows { (r, c) } else { (c, r) };
         let last = first.saturating_add(length - 1);
         let split = || invalid_error("the edit would split an ODS merge. Unmerge the cells first");
