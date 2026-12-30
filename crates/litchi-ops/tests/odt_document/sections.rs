@@ -316,3 +316,48 @@ fn headings_keep_their_anchors_around_a_section_and_cached_index() {
         copy.get("/body/h[2]/bookmark[1]").unwrap();
     });
 }
+
+#[test]
+fn section_words_cannot_overflow_best_effort_history() {
+    let words = "ten words ".repeat(1000);
+    let mut seed = 7u64;
+    let mut body = "<text:p>Keep</text:p>".repeat(5);
+    for index in 0..80 {
+        let content: String = (0..100_000)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (b'a' + ((seed >> 32) % 26) as u8) as char
+            })
+            .collect();
+        body.push_str(&format!(r#"<text:section text:name="Large{index}"><text:p>{words}{content}</text:p></text:section>"#));
+    }
+    let file = source(&body, "");
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.to_string().contains("limit"))
+    );
+    check(&file, |copy| {
+        assert!(copy.text().unwrap().starts_with("Keep"))
+    });
+}
+
+#[test]
+fn a_shorter_section_representation_retains_its_boundary() {
+    let mut body = String::new();
+    for i in 0..300 {
+        body.push_str(&format!(
+            r#"<text:section text:name="S{i}">{}</text:section>"#,
+            r#"<text:p>t <text:span text:style-name="Red">red</text:span></text:p>"#.repeat(3)
+        ));
+    }
+    let dump = source(&body, RED).dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("section"))
+            .count(),
+        300
+    );
+}

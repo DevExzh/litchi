@@ -25,6 +25,17 @@ pub(in crate::batch::dump) struct Marks {
     pub(super) lists: Vec<(usize, usize)>,
 }
 
+impl Marks {
+    pub(super) fn checkpoint(&self) -> (usize, usize) {
+        (self.comments.len(), self.breaks.len())
+    }
+
+    pub(super) fn rollback(&mut self, (comments, breaks): (usize, usize)) {
+        self.comments.truncate(comments);
+        self.breaks.truncate(breaks);
+    }
+}
+
 fn warn(out: &mut Out, bit: u16, message: &'static str) {
     if out.marks.warned & bit == 0 {
         out.marks.warned |= bit;

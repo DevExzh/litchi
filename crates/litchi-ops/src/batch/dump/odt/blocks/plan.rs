@@ -75,20 +75,28 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         return Ok(());
     };
     let limit = SemanticLimits::default().max_operations();
+    let mut budget = super::super::metadata::limits::Estimate::default();
+    let mut room = budget.take(&out.items);
     out.marks.blocks.writing = true;
     let mut parents = std::collections::HashMap::<String, Blocks>::new();
-    let mut omitted = false;
-    for extra in pending {
+    let mut compact = false;
+    let mut queue = pending.into_iter();
+    while let Some(extra) = queue.next() {
+        if !room || out.items.len() >= limit {
+            skipped(out, &extra, source)?;
+            continue;
+        }
         let start = out.items.len();
         let mut section = None;
-        match extra {
+        let marks = out.marks.checkpoint();
+        match &extra {
             Extra::Field(path, gaps) => {
-                for (i, (before, text)) in gaps.into_iter().enumerate() {
+                for (i, (before, text)) in gaps.iter().enumerate() {
                     out.add(
-                        &path,
+                        path,
                         K::Run,
                         Props::new()
-                            .with(Key::wire("text"), super::super::super::break_lines(&text)),
+                            .with(Key::wire("text"), super::super::super::break_lines(text)),
                     );
                     out.items.last_mut().unwrap().index = Some((i + before) as i32);
                 }
@@ -99,7 +107,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                 }
                 let node = saved.resolve(source)?;
                 out.remove(&format!("{path}/p[1]"));
-                Blocks::default().walk(out, &node, &path, doc, 0)?;
+                Blocks::default().walk(out, &node, path, doc, 0)?;
             },
             Extra::Block {
                 source: saved,
@@ -110,6 +118,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             } => {
                 let node = saved.resolve(source)?;
                 let at = parents.entry(parent.clone()).or_default();
+                let (paragraphs, tables) = (*paragraphs, *tables);
                 if node.kind() == K::Section {
                     section = Some(format!("{parent}/section[{}]", at.sections + 1));
                 }
@@ -120,13 +129,13 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                 let (mut p, mut t) = (at.paragraphs + paragraphs, at.tables + tables);
                 at.paragraphs = p;
                 at.tables = t;
-                at.block(out, &node, &parent, doc, 0)?;
+                at.block(out, &node, parent, doc, 0)?;
                 at.paragraphs -= paragraphs;
                 at.tables -= tables;
-                if let Some(anchor) = before {
+                if let Some(anchor) = *before {
                     // Only promoted blocks change a required sibling's ordinal.
                     for item in &mut out.items[start..] {
-                        if item.parent.as_deref() != Some(&parent) {
+                        if item.parent.as_deref() != Some(parent.as_str()) {
                             continue;
                         }
                         let (kind, n) = if anchor == K::Paragraph {
@@ -141,27 +150,67 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                 }
             },
         }
-        if out.items.len() > limit
-            && let Some(path) = section
+        let safe = !out.marks.blocks.oversized;
+        let mut next = budget;
+        if safe
+            && out.items.len() <= limit
+            && next.take(&out.items[start..])
+            && (section.is_none() || !compact && next.reserves(queue.len()))
         {
-            simplify(out, start, &path);
+            budget = next;
+            continue;
         }
-        if out.items.len() > limit || out.marks.blocks.oversized {
-            out.items.truncate(start);
-            omitted = true;
-            break;
+        out.marks.rollback(marks);
+        if safe
+            && let Some(path) = section
+            && simplify(out, start, &path)
+            && out.items.len() <= limit
+            && budget.take(&out.items[start..])
+        {
+            compact = true;
+            continue;
         }
+        out.items.truncate(start);
+        skipped(out, &extra, source)?;
+        room = false;
     }
-    if omitted {
+    let start = out.items.len();
+    super::super::marks::finish(out);
+    if out.items.len() > limit || !budget.take(&out.items[start..]) {
+        out.items.truncate(start);
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped ODT sections, headings or fields at the replay limit",
+            "dump skipped additional ODT comments and breaks at the replay limit",
         ));
-    } else {
-        super::super::marks::finish(out);
     }
     Ok(())
 }
+
+fn skipped(out: &mut Out, extra: &Extra, root: &crate::format::odt::Node<'_>) -> Result<()> {
+    let place = match extra {
+        Extra::Block { source, .. } => {
+            let node = source.resolve(root)?;
+            let name = node
+                .as_odt()
+                .and_then(|n| n.leaf())
+                .and_then(|n| n.attribute(litchi_odt::body::Attribute::Name));
+            format!(
+                "{} {:?} at {}",
+                node.kind(),
+                name.unwrap_or_default(),
+                node.positional_path()
+            )
+        },
+        Extra::Field(path, _) => format!("field results at {path}"),
+        Extra::Note(_, path) => format!("section structure at {path}"),
+    };
+    out.warnings.push(Error::new(
+        Code::UnsupportedElement,
+        format!("dump skipped ODT {place} at the replay limit"),
+    ));
+    Ok(())
+}
+
 /// Keep the section, text and outline when the individual edits would
 /// consume too much history. Use the already emitted runs, never a replay.
 fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
@@ -181,7 +230,7 @@ fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
         .and_then(PropValue::as_text)
         .unwrap_or_default();
     out.warnings.push(Error::new(Code::UnsupportedProperty,format!(
-        "dump combined paragraphs of ODT section {name:?} without formatting, table and list layout, drawings or marks to stay within replay limits")));
+        "dump combined paragraphs of ODT section {name:?} without formatting, tables, list structure, drawings, notes or marks to stay within replay limits")));
     let mut original = out.items.split_off(start + 1);
     let flags = if original
         .last()
@@ -191,7 +240,8 @@ fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
     } else {
         None
     };
-    out.remove(&format!("{path}/p[1]"));
+    let blank = format!("{path}/p[1]");
+    out.remove(&blank);
     let mut heading = None;
     let mut words = String::new();
     let flush = |out: &mut Out, words: &mut String, heading: &mut Option<BatchItem<'static>>| {
@@ -253,6 +303,16 @@ fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
     }
     if !flush(out, &mut words, &mut heading) {
         return false;
+    }
+    // A single paragraph can use the section's initial empty paragraph.
+    if let [remove, add] = &mut out.items[start + 1..]
+        && add.kind.as_deref() == Some("paragraph")
+    {
+        *remove = BatchItem::new("add");
+        remove.parent = Some(blank.into());
+        remove.kind = Some("run".into());
+        remove.props = add.props.take();
+        out.items.pop();
     }
     out.items.extend(flags);
     true

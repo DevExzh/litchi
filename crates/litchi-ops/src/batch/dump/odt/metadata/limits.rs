@@ -86,12 +86,48 @@ fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
 /// Best effort can keep a snapshot for every run, including the images
 /// already written. Only a real replay can decide to omit anything.
 fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    charge(&mut Estimate::default(), items)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::batch::dump::odt) struct Estimate {
+    file: usize,
+    total: usize,
+    blank: bool,
+}
+
+impl Estimate {
+    /// Accept the entire addition or leave the preceding estimate intact.
+    pub(in crate::batch::dump::odt) fn take(&mut self, items: &[BatchItem<'static>]) -> bool {
+        let mut next = *self;
+        if charge(&mut next, &mut items.iter()) > SemanticLimits::default().max_snapshot_bytes() {
+            return false;
+        }
+        *self = next;
+        true
+    }
+
+    /// Keep space for later section boundaries and short text, which each
+    /// require at least two publications. Still charge their actual sizes
+    /// as they arrive.
+    pub(in crate::batch::dump::odt) fn reserves(self, later: usize) -> bool {
+        let bytes = self.file.saturating_add(later.saturating_mul(768));
+        self.total
+            .saturating_add(bytes.saturating_mul(later.saturating_mul(4)))
+            <= SemanticLimits::default().max_snapshot_bytes()
+    }
+}
+
+fn charge(estimate: &mut Estimate, items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     // The empty package is under 2 KiB. Keep room for the first styles,
     // namespace declarations, archive headers and compression variation.
     const EMPTY: usize = 6144;
-    let mut file = EMPTY;
-    let mut total = 0usize;
-    let mut blank = false;
+    let Estimate {
+        mut file,
+        mut total,
+        mut blank,
+    } = *estimate;
+    file = file.max(EMPTY);
     for item in items {
         let kind = item.kind.as_deref();
         let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
@@ -158,6 +194,7 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         file = file.saturating_add(overhead).saturating_add(bytes);
         total = total.saturating_add(file.saturating_mul(2));
     }
+    *estimate = Estimate { file, total, blank };
     if file > SemanticLimits::default().max_staged_bytes() {
         usize::MAX
     } else {
