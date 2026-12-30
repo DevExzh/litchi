@@ -389,6 +389,7 @@ class CapabilityProperty(TypedDict):
     add: bool
     get: bool
     set: bool
+    clearable: NotRequired[bool]
     values: NotRequired[List[str]]
     """The enumeration values of an ``enum`` property."""
 
