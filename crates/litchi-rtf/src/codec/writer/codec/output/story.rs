@@ -1,5 +1,7 @@
 //! RTF story event and legacy drawing output.
 
+mod tables;
+
 use super::super::{
     Annotation, BodyEvent, BodyEventKind, BodyStoryEvent, BookmarkTable, CustomXmlTag,
     DrawingStoryTextMode, EditableRegion, EmbeddedObject, Field, FieldOwner, FormField,
@@ -65,6 +67,7 @@ impl<W: Write + ?Sized> Writer<W> {
         sections: &[Section<'_>],
         body_story_events: &[BodyStoryEvent],
         opaque_nodes: &[crate::opaque::Node],
+        table_source: Option<&crate::raw::Tree<'_>>,
     ) -> io::Result<()> {
         if form_statuses.len() != form_fields.len() {
             return Err(io::Error::new(
@@ -96,6 +99,7 @@ impl<W: Write + ?Sized> Writer<W> {
                 .all(|field| !matches!(field.owner, FieldOwner::Body))
             && body_story_events.is_empty()
             && opaque_nodes.is_empty()
+            && table_source.is_none_or(|doc| doc.tables().is_empty())
         {
             let mut boundary = 0usize;
             let mut body_position = 0usize;
@@ -141,7 +145,9 @@ impl<W: Write + ?Sized> Writer<W> {
         let event_count = event_count.saturating_add(legacy_drawings.len());
         let event_count = event_count.saturating_add(form_fields.len().saturating_mul(2));
         let event_count = event_count.saturating_add(body_story_events.len());
-        let event_count = event_count.saturating_add(opaque_nodes.len());
+        let event_count = event_count
+            .saturating_add(opaque_nodes.len())
+            .saturating_add(table_source.map_or(0, |doc| doc.tables().len()));
         let mut events = Vec::new();
         events.try_reserve(event_count).map_err(|_err| {
             io::Error::new(
@@ -896,7 +902,11 @@ impl<W: Write + ?Sized> Writer<W> {
         } else {
             usize::from(!sections.is_empty())
         };
-        for story_event in body_story_events {
+        let mut tables = table_source.into_iter().flat_map(tables::events).peekable();
+        for (ordinal, story_event) in body_story_events.iter().enumerate() {
+            while let Some((_, table)) = tables.next_if(|(before, _)| *before <= ordinal) {
+                events.push(table);
+            }
             let (position, kind) = match *story_event {
                 BodyStoryEvent::Drawing(StoryDrawing::Shape(index)) => {
                     let shape = take_story_item(shapes, &mut saw_shapes, index)?;
@@ -1189,6 +1199,7 @@ impl<W: Write + ?Sized> Writer<W> {
             });
             previous_story_position = Some(position);
         }
+        events.extend(tables.map(|(_, table)| table));
         let complete = ordered_drawings == drawing_order
             && saw_shapes
                 .iter()
@@ -1353,6 +1364,7 @@ impl<W: Write + ?Sized> Writer<W> {
         fields: &[Field<'_>],
     ) -> io::Result<()> {
         match event.kind {
+            BodyEventKind::Table(doc, i) => self.write_body_table(doc, i),
             BodyEventKind::Shape(shape) => self.write_root_shape(shape),
             BodyEventKind::ShapeGroup(group) => self.write_shape_group(group, true),
             BodyEventKind::Object(object, pictures) => self.write_object(object, pictures),

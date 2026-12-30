@@ -88,7 +88,6 @@ fn tables_rows_and_cells_read_through_paths_and_queries() {
     );
     assert_eq!(paths(&file, "tbl").len(), 1);
     assert_eq!(paths(&file, "tc[text=A2]"), ["/body/tbl[1]/tr[2]/tc[1]"]);
-    // Body children list paragraphs before tables.
     let body = file.get("/body").unwrap();
     assert_eq!(body.children().count(), 5);
     assert_eq!(
