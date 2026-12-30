@@ -10040,15 +10040,6 @@
       "subject": "operation",
       "verb": "remove",
       "element": "slide",
-      "context": "dependency-topology",
-      "code": "unsupported_capability",
-      "followUp": "PPTX dependency-aware slide removal",
-      "reason": "A slide targeted by a jump cannot be removed, so redirect or remove the jump first."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
       "context": "canonical-target",
       "code": "unsupported_capability",
       "followUp": "PPTX equivalent relationship-target spellings",

@@ -437,3 +437,101 @@ fn source_removal_keeps_retained_slide_notes_and_removes_all_selected_slides() {
     assert!(texts(&empty).is_empty());
     assert_eq!(source.to_bytes().unwrap(), original);
 }
+
+#[test]
+fn deleting_a_jump_target_follows_the_next_slide_or_disables_the_action() {
+    let deck = fixture()
+        .set(
+            "/slide[1]/shape[1]",
+            props! {litchi_ops::Key::wire("link") => "slide[2]"},
+        )
+        .unwrap();
+    let bytes = deck.to_bytes().unwrap();
+    for source in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(source))
+                .unwrap();
+        let remove = batch_remove("/slide[2]");
+        let first = file.apply(&remove).unwrap();
+        assert!(
+            first
+                .value()
+                .warnings
+                .iter()
+                .any(|w| w.message().contains("slide 1") && w.message().contains("slide 2"))
+        );
+        let after = litchi_ops::open_bytes(first.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(texts(&after), ["A", "C"]);
+        assert_eq!(after.query("shape[link='slide[2]']").unwrap().count(), 1);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changes = file.batch([remove.clone(), remove.clone()], mode).unwrap();
+            let reopened = litchi_ops::open_bytes(changes.file().to_bytes().unwrap()).unwrap();
+            assert_eq!(texts(&reopened), ["A"]);
+            assert_eq!(reopened.query("shape[link='slide[2]']").unwrap().count(), 0);
+            let restored = changes.patch().inverse().apply(changes.file()).unwrap();
+            assert!(restored.to_bytes().unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
+fn powerpoint_custom_shows_and_zoom_fallbacks_share_a_destination() {
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-master-motion.pptx"
+    );
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let remove = batch_remove("/slide[6]");
+    let single = file.apply(&remove).unwrap();
+    let warnings = &single.value().warnings;
+    for what in [
+        "SHOW_ALPHA_003",
+        "SECTION_BETA_003",
+        "Slide Zoom",
+        "summary",
+        "section",
+    ] {
+        assert!(
+            warnings.iter().any(|w| w.message().contains(what)),
+            "{what}: {warnings:?}"
+        );
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch([remove.clone()], mode).unwrap();
+        let saved = result.file().to_bytes().unwrap();
+        assert!(saved == single.file().to_bytes().unwrap());
+        let reopened = litchi_ops::open_bytes(saved.clone()).unwrap();
+        assert_eq!(reopened.query("zoom").unwrap().count(), 2);
+        let opc = litchi_opc::OpcPackage::from_bytes(&saved, Default::default()).unwrap();
+        let root = std::str::from_utf8(opc.main_document_part().unwrap().blob()).unwrap();
+        assert!(!root.contains(r#"<p:sld r:id="rId7""#));
+        assert!(!root.contains(r#"<p14:sldId id="260""#));
+        for (part, id) in [
+            ("/ppt/slides/slide1.xml", "rId5"),
+            ("/ppt/slides/slide3.xml", "rId3"),
+        ] {
+            let owner = opc
+                .get_part(&litchi_opc::PackURI::new(part).unwrap())
+                .unwrap();
+            assert_eq!(
+                owner
+                    .rels()
+                    .get(id)
+                    .unwrap()
+                    .target_partname()
+                    .unwrap()
+                    .as_str(),
+                "/ppt/slides/slide7.xml"
+            );
+        }
+        assert!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}

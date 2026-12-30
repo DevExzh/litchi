@@ -24,6 +24,7 @@ mod picture;
 mod picture_fill;
 mod placeholders;
 mod settings;
+mod slide_links;
 pub(super) mod shape_batch;
 mod smartart;
 mod splice;

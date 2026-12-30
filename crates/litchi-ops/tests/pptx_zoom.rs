@@ -205,8 +205,8 @@ fn shared_relationships_follow_slide_order() {
     let f = f.set(FIRST, wire_entries(["target=2"])).unwrap();
     assert_eq!(get(&f, second, "target"), "3");
     assert_eq!(get(&f, "/slide[1]/picture[2]", "link"), "slide[3]");
-    assert!(f.remove("/slide[3]").is_err());
-    let f = f.remove(second).unwrap().remove("/slide[3]").unwrap();
+    let f = f.remove("/slide[3]").unwrap();
+    assert!(f.get(second).is_err());
     assert_eq!(get(&f, FIRST, "target"), "2");
 }
 
@@ -567,9 +567,32 @@ fn removing_either_grouped_picture_after_grouping_matches_a_reopened_slide() {
 }
 
 #[test]
-fn shared_target_refusal_mentions_zooms() {
-    let e = zoomed().remove("/slide[2]").unwrap_err();
-    assert!(e.message().contains("zoom"), "{e}");
+fn removing_a_slide_removes_its_zoom_and_fallback() {
+    let original = zoomed().to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(original.clone()).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/slide[2]".into());
+    let result = file.apply(&remove).unwrap();
+    assert!(
+        result
+            .value()
+            .warnings
+            .iter()
+            .any(|w| w.message().contains("zoom"))
+    );
+    let saved = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+    assert!(saved.get(FIRST).is_err());
+    assert!(saved.get("/slide[1]/picture[1]").is_err());
+    assert!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == original
+    );
 }
 
 #[test]

@@ -389,19 +389,6 @@ fn pptx(f: &File, (verb, element, context): Operation) -> Result<()> {
             deck.add(parent, node).map(drop)
         },
         ("remove", "master-or-layout") => deck.remove("/slideMaster[1]/shape[1]").map(drop),
-        ("remove", "dependency-topology") if element == "slide" => {
-            let second = add(&deck, "/", "slide", &["layout=Blank"]);
-            let link = add(
-                &second,
-                "/slide[1]",
-                "shape",
-                &["width=1in", "height=1in", "text=Jump", "link=slide[2]"],
-            );
-            open_bytes(link.to_bytes()?)
-                .unwrap()
-                .remove("/slide[2]")
-                .map(drop)
-        },
         ("move" | "swap", "positional-owner") => {
             let second = add(&deck, "/", "slide", &["layout=Blank"]);
             let deck = xml(

@@ -1906,6 +1906,7 @@ fn pptx_reports_selection_and_structural_writes() {
     for (verb, element, context) in [
         ("add", "shape", "non-append-placement"),
         ("remove", "shape", "dependency-topology"),
+        ("remove", "slide", "dependency-topology"),
         ("remove", "shape", "master-or-layout"),
         ("add", "shape", "non-slide-parent"),
         ("set", "table", "merged-table-dividers"),
@@ -1951,11 +1952,6 @@ fn pptx_reports_selection_and_structural_writes() {
             .is_none()
     );
     for (context, follow_up, reason) in [
-        (
-            "dependency-topology",
-            "PPTX dependency-aware slide removal",
-            "A slide targeted by a jump cannot be removed, so redirect or remove the jump first.",
-        ),
         (
             "canonical-target",
             "PPTX equivalent relationship-target spellings",

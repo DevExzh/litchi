@@ -222,6 +222,13 @@ Query `zoom` to list frames. The read-only `type` identifies `slide`,
 `section` and `summary` zooms. Only slide zooms can be edited, removed
 or recreated by a dump. A replay creates a new preview.
 
+When you remove a slide, jumps to it follow the slide that takes its
+place. If you remove the last slide, those jumps become inactive. A slide
+zoom targeting the deleted slide leaves with its fallback picture.
+Section and summary zooms keep their section, and their fallback links
+follow its new first slide. Empty sections and custom shows keep their
+names. The command reports affected links, zooms, sections and shows.
+
 ## Equations in PPTX
 
 With the `equation` feature, add Office Math to a slide to create a text

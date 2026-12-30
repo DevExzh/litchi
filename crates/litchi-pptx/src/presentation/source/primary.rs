@@ -1889,6 +1889,18 @@ impl Edit {
         Ok(shape_id)
     }
 
+    /// Name the section that would lose this slide in the current order.
+    #[doc(hidden)]
+    pub fn slide_section_warning(&self, index: usize) -> Result<Option<String>> {
+        let Some(key) = self.working.order.get(index) else {
+            return Ok(None);
+        };
+        Ok(
+            crate::opened::sections::removing(self.working.root.as_bytes(), key.slide_id, index)?
+                .map(|(message, _)| message),
+        )
+    }
+
     /// Remove one slide from the currently staged logical order, with the
     /// Parts it owns exclusively: its notes slide, pictures, diagrams, VML
     /// drawings, comments and embedded objects. A Part that another owner still
