@@ -9,6 +9,7 @@ pub(in crate::body) struct Grid {
     names: HashMap<String, Option<NodeId>>,
     rows: HashMap<NodeId, Vec<Vec<NodeId>>>,
     positions: HashMap<NodeId, Address>,
+    levels: std::sync::OnceLock<HashMap<NodeId, usize>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -216,5 +217,86 @@ impl Node<'_> {
             }
         }
         (!operand && depth == 0 && out.len() <= 8192).then_some(out)
+    }
+}
+
+// A later formula can be an input of an earlier one. Compute levels only
+// for dumps that need them. A cycle has no valid cache publication order.
+impl Grid {
+    fn levels(&self, body: Body<'_>) -> HashMap<NodeId, usize> {
+        let formulas = body
+            .nodes()
+            .filter(|n| {
+                n.kind() == Kind::Cell && n.start_tag().contains(":formula") && n.has_cell_formula()
+            })
+            .filter_map(|n| {
+                let at = self.address(n.id())?;
+                Some(((at.table, at.row, at.col), n.id()))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut readers = HashMap::<NodeId, Vec<NodeId>>::new();
+        let mut counts = HashMap::new();
+        let mut ready = Vec::new();
+        let mut budget = 1_000_000_usize;
+        for (&(table, _, _), &id) in &formulas {
+            let mut count = 0usize;
+            let Some(expr) = body.node(id).and_then(Node::cell_formula) else {
+                continue;
+            };
+            for reference in expr.split('<').skip(1).filter_map(|s| s.split_once('>')) {
+                let Some(area) = self.area(table, reference.0) else {
+                    continue;
+                };
+                let a = area.first;
+                let b = area.last;
+                for (&(_, _, c), &input) in
+                    formulas.range((a.table, a.row, a.col)..=(b.table, b.row, b.col))
+                {
+                    if budget == 0 {
+                        return HashMap::new();
+                    }
+                    budget -= 1;
+                    if c >= a.col && c <= b.col {
+                        readers.entry(input).or_default().push(id);
+                        count += 1;
+                    }
+                }
+            }
+            if count == 0 {
+                ready.push(id);
+            }
+            counts.insert(id, count);
+        }
+        let mut levels = HashMap::new();
+        let mut depth = 1;
+        while !ready.is_empty() {
+            for id in std::mem::take(&mut ready) {
+                levels.insert(id, depth);
+                for input in readers.remove(&id).unwrap_or_default() {
+                    if let Some(n) = counts.get_mut(&input) {
+                        *n -= 1;
+                        if *n == 0 {
+                            ready.push(input);
+                        }
+                    }
+                }
+            }
+            depth += 1;
+        }
+        levels
+    }
+}
+
+impl Node<'_> {
+    /// The order of this cell's cached formula relative to its inputs.
+    /// Missing for cycles or an unresolvable formula graph.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn formula_level(self) -> Option<usize> {
+        let grid = Grid::of(self.body());
+        grid.levels
+            .get_or_init(|| grid.levels(self.body()))
+            .get(&self.id())
+            .copied()
     }
 }

@@ -528,3 +528,26 @@ fn writer_dump_keeps_large_typed_grids_within_the_item_limit() {
         1500
     );
 }
+
+#[test]
+fn writer_replay_orders_forward_formulas_after_their_inputs() {
+    let f = open("corpus/writer-table.odt");
+    let input = "/body/tbl[1]/tr[2]/tc[1]";
+    let f = f
+        .set(input, cli([("value", "5")]))
+        .unwrap()
+        .set(SECOND, cli([("value", "10"), ("formula", "<A2>*2")]))
+        .unwrap()
+        .set(CELL, cli([("value", "20"), ("formula", "<B1>*2")]))
+        .unwrap();
+    for mode in MODES {
+        let blank = create(FileFormat::Odt).unwrap();
+        let dump = f.dump().unwrap();
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        check(
+            copy.file(),
+            CELL,
+            &[("formula", "<B1>*2"), ("value", "20"), ("text", "20")],
+        );
+    }
+}

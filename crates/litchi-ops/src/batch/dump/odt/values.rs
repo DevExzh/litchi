@@ -8,6 +8,7 @@ pub(in crate::batch::dump) struct Values {
     sets: Vec<(String, Props<'static>)>,
     omitted: bool,
     direct: usize,
+    levels: std::collections::HashMap<String, usize>,
 }
 
 pub(in crate::batch::dump) fn collect(
@@ -41,9 +42,11 @@ pub(in crate::batch::dump) fn collect(
     if cell.has_cell_formula() {
         if let Some(formula) = cell
             .cell_formula()
-            .filter(|s| !flattened && !s.contains('.'))
+            .filter(|_| !flattened)
             .and_then(|s| cell.writer_formula(&s))
+            && let Some(level) = cell.formula_level()
         {
+            out.values.levels.insert(path.to_owned(), level);
             props.push(Key::wire("formula"), formula);
         } else {
             out.values.omitted = true;
@@ -99,11 +102,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         direct.truncate(room);
         omitted = true;
     }
-    direct.sort_by_key(|item| {
-        item.props
-            .as_ref()
-            .is_some_and(|p| p.get(Key::wire("formula")).is_some())
-    });
+    let start = out.items.len();
     out.items.extend(direct);
     let before = out.items.len();
     let count = sets.len();
@@ -112,6 +111,15 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
             out.set(&path, props);
         }
         metadata::limits::settle_tail(out, before);
+    }
+    if !out.values.levels.is_empty() {
+        out.items[start..].sort_by_key(|item| {
+            item.path
+                .as_deref()
+                .and_then(|path| out.values.levels.get(path))
+                .copied()
+                .unwrap_or(0)
+        });
     }
     if omitted || out.items.len() - before < count {
         metadata::warn(
