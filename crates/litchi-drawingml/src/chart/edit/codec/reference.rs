@@ -1,5 +1,6 @@
 //! A constant series sharing the primary category and value axes.
 //! An Office series identifier distinguishes it from a user's constant data.
+mod slot;
 use super::{Document, NamespaceKind::Chart as C, insert_at, remove_node, validation};
 use crate::chart::data::{NumericData, TitleText};
 use crate::chart::plot_area::{LineTypeGroup, TypeGroup};
@@ -8,6 +9,7 @@ use crate::chart::{Chart, ExtensionList, Limits, Series, ShapeProperties};
 use crate::color::Argb;
 use crate::line::PresetDash;
 use crate::{Error, Result};
+pub use slot::{ReferenceSlot, SavedLine};
 
 /// An independent, constant line across a category chart.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,54 +101,64 @@ fn axis_ids(xml: &[u8], doc: &Document) -> Result<[Vec<u8>; 2]> {
     Ok([read(a)?, read(b)?])
 }
 
+fn layout(xml: &[u8], chart: &Chart, doc: &Document) -> Result<(u32, usize)> {
+    let groups = &chart.plot_area.type_groups;
+    let first = groups.first().ok_or_else(unsupported)?;
+    if !groups.iter().all(|g| match g {
+        TypeGroup::Area(_) | TypeGroup::Line(_) => true,
+        TypeGroup::Bar(b) => b.direction == BarDirection::Column,
+        _ => false,
+    }) {
+        return Err(unsupported());
+    }
+    let mut next = 0;
+    let mut count = 0;
+    let mut size = 0;
+    for s in groups.iter().flat_map(|g| &g.common().series) {
+        next = next.max(s.index).max(s.order);
+        size = size
+            .max(s.categories.as_ref().map_or(0, |c| c.values.len()))
+            .max(s.values.as_ref().map_or(0, |v| v.values.len()));
+        for source in [
+            s.categories.as_ref().and_then(|v| v.source_ref.as_ref()),
+            s.values.as_ref().and_then(|v| v.source_ref.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            // A simple range also determines the size when the cell cache is absent.
+            if let Some(n) = super::range_points(&source.formula) {
+                size = size.max(n);
+            }
+        }
+        count += 1;
+    }
+    size = size.max(positions(xml, doc)?);
+    if !(2..=Limits::DEFAULT.max_points).contains(&size)
+        || count >= Limits::DEFAULT.max_series
+        || first.common().axis_ids.len() != 2
+    {
+        return Err(unsupported());
+    }
+    Ok((next.checked_add(1).ok_or_else(unsupported)?, size))
+}
+
 impl ReferenceLine {
     /// Series identity reserved for the auxiliary line.
     pub const ID: &'static str = "{4C495443-4849-4000-8000-5245464C494E}";
 
     fn group(&self, xml: &[u8], chart: &Chart, doc: &Document, room: usize) -> Result<Vec<u8>> {
         validation::validate_text(&self.label, "reference label")?;
-        let groups = &chart.plot_area.type_groups;
-        let first = groups.first().ok_or_else(unsupported)?;
-        if !(1..=1_270_000).contains(&self.width)
-            || !self.value.is_finite()
-            || !groups.iter().all(|g| match g {
-                TypeGroup::Area(_) | TypeGroup::Line(_) => true,
-                TypeGroup::Bar(b) => b.direction == BarDirection::Column,
-                _ => false,
-            })
-        {
+        if !(1..=1_270_000).contains(&self.width) || !self.value.is_finite() {
             return Err(unsupported());
         }
-        let mut next = 0;
-        let mut count = 0;
-        let mut size = 0;
-        for s in groups.iter().flat_map(|g| &g.common().series) {
-            next = next.max(s.index).max(s.order);
-            size = size
-                .max(s.categories.as_ref().map_or(0, |c| c.values.len()))
-                .max(s.values.as_ref().map_or(0, |v| v.values.len()));
-            for source in [
-                s.categories.as_ref().and_then(|v| v.source_ref.as_ref()),
-                s.values.as_ref().and_then(|v| v.source_ref.as_ref()),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                // A simple range also determines the size when the cell cache is absent.
-                if let Some(n) = super::range_points(&source.formula) {
-                    size = size.max(n);
-                }
-            }
-            count += 1;
-        }
-        size = size.max(positions(xml, doc)?);
-        if !(2..=Limits::DEFAULT.max_points).contains(&size)
-            || count >= Limits::DEFAULT.max_series
-            || first.common().axis_ids.len() != 2
-        {
-            return Err(unsupported());
-        }
-        let mut target = Series::new(next.checked_add(1).ok_or_else(unsupported)?);
+        let (next, size) = layout(xml, chart, doc)?;
+        let first = chart
+            .plot_area
+            .type_groups
+            .first()
+            .ok_or_else(unsupported)?;
+        let mut target = Series::new(next);
         target.title = Some(TitleText::from_string(self.label.clone()));
         target.marker_symbol = Some(MarkerStyle::None);
         target.values = Some(NumericData::from_values(vec![self.value; size]));
@@ -240,57 +252,6 @@ impl ReferenceLine {
             doc.node(last).end,
             &self.group(xml, chart, &doc, maximum.saturating_sub(xml.len()))?,
         )
-    }
-
-    /// Remove a previously identified line. If Office merged it into a
-    /// data plot, keep that plot and its other series.
-    ///
-    /// # Errors
-    /// Returns an error when the series identity or parent is ambiguous.
-    pub fn detach(xml: &[u8]) -> Result<Vec<u8>> {
-        let doc = Document::parse(xml)?;
-        let mut target = None;
-        // Office can reuse c:idx between plot groups. Only the extension
-        // on the direct series child identifies the requested line.
-        let plot = doc.plot_area()?;
-        for (id, node) in doc.nodes.iter().enumerate() {
-            if node.local != b"uniqueId"
-                || doc.attribute_from(xml, id, b"val")?.as_deref() != Some(Self::ID.as_bytes())
-                || !doc.in_scope(
-                    xml,
-                    id,
-                    b"http://schemas.microsoft.com/office/drawing/2014/chart",
-                )?
-            {
-                continue;
-            }
-            let parent = |i| doc.node(i).parent.ok_or_else(unsupported);
-            let ext = parent(id)?;
-            let list = parent(ext)?;
-            let series = parent(list)?;
-            let group = parent(series)?;
-            for (i, name) in [
-                (ext, "ext"),
-                (list, "extLst"),
-                (series, "ser"),
-                (group, "lineChart"),
-            ] {
-                let n = doc.node(i);
-                if n.local != name.as_bytes() || !doc.matches_namespace(n, C) {
-                    return Err(unsupported());
-                }
-            }
-            if parent(group)? != plot || target.replace((group, series)).is_some() {
-                return Err(unsupported());
-            }
-        }
-        let (group, series) = target.ok_or_else(unsupported)?;
-        let remove = if doc.children(group, b"ser", C).len() == 1 {
-            group
-        } else {
-            series
-        };
-        remove_node(xml, &doc, remove)
     }
 }
 

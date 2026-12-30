@@ -1707,7 +1707,7 @@ pub(crate) struct AxisSummary {
 /// The read projection of one chart part.
 #[derive(Debug, Clone)]
 pub(crate) struct Summary {
-    reference: Option<Box<reference::Target>>,
+    reference: std::result::Result<Option<Box<reference::Target>>, ()>,
     header: Header,
     formatting: std::sync::OnceLock<std::sync::Arc<Formatting>>,
     pub(crate) variant: Option<Variant>,
@@ -1857,7 +1857,7 @@ impl Summary {
             header: Header::default(),
             formatting: Default::default(),
             extended: true,
-            reference: None,
+            reference: Ok(None),
         }
     }
 
@@ -2005,7 +2005,12 @@ impl Summary {
             });
         }
         match key {
-            FormatKey::ReferenceLine => self.reference.as_deref().map(reference::display),
+            FormatKey::ReferenceLine => self
+                .reference
+                .as_ref()
+                .ok()?
+                .as_deref()
+                .and_then(reference::display),
             FormatKey::Detail(i) => points::value(self, i),
             FormatKey::Axis(i) => self.chart_axis_value(i),
             FormatKey::Series(i) => match FORMAT_PROPS[usize::from(i)].1.name {
@@ -2266,7 +2271,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
-    pub(crate) reference: Option<Option<Box<ReferenceLine>>>,
+    pub(crate) reference: Option<Box<reference::Change>>,
     pub(crate) requested: Vec<FormatKey>,
     pub(crate) markers: defaults::Markers,
     pub(crate) formatting: Option<Box<formatting::Changes>>,
@@ -3008,7 +3013,7 @@ pub(crate) fn embedded_spec(xml: &[u8]) -> Option<Spec> {
     let mut chart =
         litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
             .ok()?;
-    reference::take(&mut chart);
+    reference::take(&mut chart).ok()?;
     // Recover series order and axis membership exactly as for a rebuild.
     // Only the data and worksheet layout are needed for the embedded file.
     let spec = Spec::of(&chart)

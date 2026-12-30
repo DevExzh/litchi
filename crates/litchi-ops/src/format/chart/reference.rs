@@ -1,11 +1,11 @@
 //! A target line is a separate plot. Keep it out of data edits and the
 //! embedded workbook and resize it after the data series have changed.
 use super::{
-    Chart, ChartEdit, Edited, Kind, ReferenceLine, Result, Scalar, Summary, TypeGroup, Variant,
+    Chart, ChartEdit, Edited, Kind, ReferenceLine, Result, Scalar, Summary, Variant,
     admission::unsupported, invalid, points, series, title_text,
 };
 use crate::format::chart_attr::get;
-use litchi_drawingml::chart::Limits;
+use litchi_drawingml::chart::{Limits, edit::ReferenceSlot};
 use litchi_drawingml::line::PresetDash;
 
 pub(super) const KEY: &str = "referenceline";
@@ -152,58 +152,44 @@ pub(super) fn parse(
 
 #[derive(Clone, Debug)]
 pub(super) struct Target {
+    slot: ReferenceSlot,
     index: u32,
     size: usize,
-    line: ReferenceLine,
+    value: f64,
+    line: Option<ReferenceLine>,
 }
 
-fn marked(series: &litchi_drawingml::chart::Series) -> Option<bool> {
-    let xml = series.extension_list.as_ref()?.as_xml();
-    memchr::memmem::find(xml, ReferenceLine::ID.as_bytes())?;
-    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
-    let mut found = false;
-    use quick_xml::{events::Event, name::ResolveResult};
-    loop {
-        match reader.read_resolved_event().ok()? {
-            (ResolveResult::Bound(ns), Event::Start(e) | Event::Empty(e))
-                if e.local_name().as_ref() == b"uniqueId"
-                    && ns.as_ref() == b"http://schemas.microsoft.com/office/drawing/2014/chart" =>
-            {
-                if found
-                    || e.try_get_attribute("val").ok()??.value.as_ref()
-                        != ReferenceLine::ID.as_bytes()
-                {
-                    return None;
-                }
-                found = true;
-            },
-            (_, Event::Eof) => return Some(found),
-            _ => {},
-        }
-    }
+#[derive(Debug)]
+pub(crate) struct Change {
+    source: Option<Box<Target>>,
+    next: Option<Box<ReferenceLine>>,
 }
 
-pub(super) fn take(chart: &mut Chart) -> Option<Box<Target>> {
+pub(super) fn take(chart: &mut Chart) -> std::result::Result<Option<Box<Target>>, ()> {
+    let Some(slot) = ReferenceSlot::find(chart).map_err(|_| ())? else {
+        return Ok(None);
+    };
+    let (g, i) = slot.position();
     let groups = &mut chart.plot_area.type_groups;
-    let mut found = None;
-    for (g, group) in groups.iter().enumerate() {
-        if let TypeGroup::Line(group) = group {
-            for (i, series) in group.common.series.iter().enumerate() {
-                if marked(series) == Some(true) && found.replace((g, i)).is_some() {
-                    return None;
-                }
-            }
-        }
+    let group = groups[g].common_mut();
+    let line = group.series.remove(i);
+    if group.series.is_empty() {
+        groups.remove(g);
     }
-    let (g, i) = found?;
-    let line = &groups[g].common().series[i];
-    let data = line.values.as_ref()?;
-    let value = *data.values.first()?;
-    if data.source_ref.is_some() || !data.values.iter().all(|&x| x == value) {
-        return None;
-    }
+    let data = line.values.as_ref().ok_or(())?;
+    let value = *data.values.first().ok_or(())?;
+    Ok(Some(Box::new(Target {
+        slot,
+        index: line.index,
+        size: data.values.len(),
+        value,
+        line: read_style(&line, value),
+    })))
+}
+
+fn read_style(line: &litchi_drawingml::chart::Series, value: f64) -> Option<ReferenceLine> {
     let shape = line.shape_properties.as_ref()?.as_xml();
-    let result = ReferenceLine {
+    Some(ReferenceLine {
         value,
         label: title_text(line.title.as_ref())?,
         color: points::color(shape, true)?,
@@ -216,31 +202,17 @@ pub(super) fn take(chart: &mut Chart) -> Option<Box<Target>> {
             None if !shape.windows(8).any(|w| w == b"custDash") => PresetDash::Solid,
             None => return None,
         },
-    };
-    let target = Target {
-        index: line.index,
-        size: data.values.len(),
-        line: result,
-    };
-    if groups[g].common().series.len() == 1 {
-        if groups.len() == 1 {
-            return None;
-        }
-        groups.remove(g);
-    } else {
-        groups[g].common_mut().series.remove(i);
-    }
-    Some(Box::new(target))
+    })
 }
 
-pub(super) fn display(target: &Target) -> crate::node::Value<'static> {
-    let line = &target.line;
+pub(super) fn display(target: &Target) -> Option<crate::node::Value<'static>> {
+    let line = target.line.as_ref()?;
     let dash = match line.dash {
         PresetDash::SystemDash => "dash",
         PresetDash::SystemDot => "dot",
         other => other.as_str(),
     };
-    super::text_value(
+    Some(super::text_value(
         if line.width == 19_050 && !line.label.contains(':') && line.label.parse::<f64>().is_err() {
             format!("{}:{}:{}:{dash}", line.value, line.color, line.label)
         } else {
@@ -250,7 +222,16 @@ pub(super) fn display(target: &Target) -> crate::node::Value<'static> {
                 line.value, line.color, line.label
             )
         },
-    )
+    ))
+}
+
+fn unchanged_data(xml: Vec<u8>) -> Edited {
+    Edited {
+        xml,
+        data_changed: false,
+        names_changed: false,
+        spec: None,
+    }
 }
 
 impl ChartEdit {
@@ -261,38 +242,30 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         let mut next = parse(value, variant)?;
-        if let (Some(old), Some(line)) = (&summary.reference, &mut next)
-            && matches!(
-                (old.line.dash, line.dash),
+        let unavailable = || {
+            unsupported(
+                KEY,
+                "the reference series is ambiguous or has unsupported formatting",
+            )
+        };
+        let source = summary.reference.as_ref().map_err(|_| unavailable())?;
+        if let (Some(old), Some(line)) = (source, &mut next) {
+            if summary.series.iter().any(|s| s.index == old.index) {
+                return Err(unavailable());
+            }
+            let previous = old.line.as_ref().ok_or_else(unavailable)?;
+            if matches!(
+                (previous.dash, line.dash),
                 (PresetDash::Dash, PresetDash::SystemDash)
                     | (PresetDash::Dot, PresetDash::SystemDot)
-            )
-        {
-            line.dash = old.line.dash;
-        }
-        if let Some(chart) = &summary.chart {
-            for s in chart
-                .plot_area
-                .type_groups
-                .iter()
-                .flat_map(|g| &g.common().series)
-            {
-                if s.extension_list.as_ref().is_some_and(|e| {
-                    memchr::memmem::find(e.as_xml(), ReferenceLine::ID.as_bytes()).is_some()
-                }) || next.is_some()
-                    && summary
-                        .reference
-                        .as_ref()
-                        .is_some_and(|t| t.index == s.index)
-                {
-                    return Err(unsupported(
-                        KEY,
-                        "the reference series is ambiguous or has unsupported formatting",
-                    ));
-                }
+            ) {
+                line.dash = previous.dash;
             }
         }
-        self.reference = Some(next);
+        self.reference = Some(Box::new(Change {
+            source: source.clone(),
+            next,
+        }));
         Ok(())
     }
 
@@ -306,10 +279,6 @@ impl ChartEdit {
             && self.formats.iter().all(|(id, _, _)| id.is_some())
             && self.formatting.is_none();
         if local && self.reference.is_none() {
-            return self.apply_plain(xml, embedded);
-        }
-        let marked = memchr::memmem::find(&xml, ReferenceLine::ID.as_bytes()).is_some();
-        if !marked && self.reference.is_none() {
             return self.apply_plain(xml, embedded);
         }
         let key = if self.reference.is_some() {
@@ -331,92 +300,104 @@ impl ChartEdit {
                 "the reference line needs two or more categories and a compatible plot",
             )
         };
-        let old = if marked {
-            Summary::read(&xml)?.reference
+        let (old, next, remove) = if let Some(change) = self.reference.take() {
+            let remove = change.next.is_none();
+            (change.source, change.next, remove)
         } else {
-            None
-        };
-        let desired = self
-            .reference
-            .take()
-            .unwrap_or_else(|| old.as_ref().map(|t| Box::new(t.line.clone())));
-        if desired.as_deref() == old.as_ref().map(|t| &t.line) && self.is_empty() {
-            return Ok(None);
-        }
-        // Keep Office's series formatting and other extensions on an in-place
-        // change. Literal target values never update the embedded worksheet.
-        if let (Some(target), Some(next)) = (&old, &desired)
-            && local
-        {
-            if target.line == **next {
+            if memchr::memmem::find(&xml, ReferenceLine::ID.as_bytes()).is_none() {
                 return self.apply_plain(xml, embedded);
             }
-            let names = !self.series_names.is_empty();
+            let Some(old) = Summary::read(&xml)?.reference.map_err(|_| unavailable())? else {
+                return self.apply_plain(xml, embedded);
+            };
+            (Some(old), None, false)
+        };
+        let mut xml = xml;
+        let mut line_changed = false;
+        // The line's own literal values and label never edit the embedded workbook.
+        if let (Some(target), Some(next)) = (&old, &next)
+            && let Some(previous) = &target.line
+            && *previous != **next
+        {
+            let mut change = Self::default();
             let id = target.index;
-            if target.line.label != next.label {
-                self.series_names.push((id, Some(next.label.clone())));
+            if previous.label != next.label {
+                change.series_names.push((id, Some(next.label.clone())));
             }
-            if target.line.value != next.value {
-                self.series_values.push((id, vec![next.value; target.size]));
+            if previous.value != next.value {
+                change
+                    .series_values
+                    .push((id, vec![next.value; target.size]));
             }
-            if target.line.color != next.color {
-                self.series_colors.push((id, Some(next.color)));
+            if previous.color != next.color {
+                change.series_colors.push((id, Some(next.color)));
             }
-            if target.line.width != next.width {
-                self.formats
+            if previous.width != next.width {
+                change
+                    .formats
                     .push((Some(id), KEY, super::SeriesFormat::Width(next.width)));
             }
-            if target.line.dash != next.dash {
-                self.formats
+            if previous.dash != next.dash {
+                change
+                    .formats
                     .push((Some(id), KEY, super::SeriesFormat::Dash(next.dash)));
             }
-            // The shared line writer uses compact leaves in every host.
-            let mut result = self.apply_plain(xml, true)?;
-            if let Some(edit) = &mut result {
-                edit.data_changed = false;
-                edit.names_changed = names;
-            }
-            return Ok(result);
+            let edited = change
+                .apply_plain(xml, true)
+                .map_err(|e| {
+                    if e.code() == crate::Code::InvalidValue {
+                        unavailable()
+                    } else {
+                        e
+                    }
+                })?
+                .ok_or_else(unavailable)?;
+            xml = edited.xml;
+            line_changed = true;
         }
-        let plain = if let Some(target) = old {
-            let data = ReferenceLine::detach(&xml).map_err(|_| unavailable())?;
-            if desired.is_some() {
-                let chart =
-                    litchi_drawingml::chart::reader::read(data.as_slice(), &Limits::DEFAULT)
-                        .map_err(|e| super::parsed(e, "chart part"))?;
-                if target.line.attach(&data, &chart).ok().as_deref() != Some(xml.as_slice()) {
-                    return Err(unsupported(
-                        key,
-                        "the reference line contains additional formatting",
-                    ));
-                }
+        if old.is_some() != remove && local {
+            let mut changed = if self.is_empty() {
+                None
+            } else {
+                self.apply_plain(xml.clone(), embedded)?
+            };
+            if line_changed {
+                changed.get_or_insert_with(|| unchanged_data(xml));
             }
-            data
+            return Ok(changed);
+        }
+        let (plain, saved) = if let Some(target) = &old {
+            let (data, saved) = target.slot.split(&xml).map_err(|_| unavailable())?;
+            (data, Some(saved))
         } else {
-            xml.clone()
+            (xml.clone(), None)
         };
         let mut result = if self.is_empty() {
             None
         } else {
             self.apply_plain(plain.clone(), embedded)?
         }
-        .unwrap_or(Edited {
-            xml: plain,
-            data_changed: false,
-            names_changed: false,
-            spec: None,
-        });
-        if let Some(line) = desired {
+        .unwrap_or_else(|| unchanged_data(plain));
+        if !remove {
             let chart =
                 litchi_drawingml::chart::reader::read(result.xml.as_slice(), &Limits::DEFAULT)
                     .map_err(|e| super::parsed(e, "chart part"))?;
-            result.xml = line
-                .attach(&result.xml, &chart)
-                .map_err(|_| unavailable())?;
+            result.xml = match saved {
+                Some(original) => {
+                    let value = next
+                        .as_ref()
+                        .map(|t| t.value)
+                        .or_else(|| old.as_ref().map(|t| t.value))
+                        .ok_or_else(unavailable)?;
+                    original.restore(&result.xml, &chart, value)
+                },
+                None => next.ok_or_else(unavailable)?.attach(&result.xml, &chart),
+            }
+            .map_err(|_| unavailable())?;
             litchi_drawingml::chart::reader::read(result.xml.as_slice(), &Limits::DEFAULT)
                 .map_err(|_| unavailable())?;
         }
-        Ok((result.xml != xml).then_some(result))
+        Ok((line_changed || result.xml != xml).then_some(result))
     }
 }
 

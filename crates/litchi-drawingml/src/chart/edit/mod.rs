@@ -20,7 +20,7 @@ mod tests;
 
 pub use crate::Error;
 pub use codec::layout::LayoutReset;
-pub use codec::reference::ReferenceLine;
+pub use codec::reference::{ReferenceLine, ReferenceSlot, SavedLine};
 pub use codec::series::format_worksheet_series;
 pub use model::{DataLabelFlag, SeriesData, SeriesFormat};
 pub use transaction::{

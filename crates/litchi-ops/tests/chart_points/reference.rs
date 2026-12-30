@@ -536,3 +536,70 @@ fn percent_scale_warning_keeps_the_line() {
         assert!(read_line(edit.file(), &path).starts_with(value));
     }
 }
+
+#[test]
+fn office_plot_markup_survives_data_and_style_edits() {
+    for format in HOSTS {
+        let (plain, path) = column(format);
+        let original = plain
+            .apply(set(&path, &[("refline", "9:008800:Goal")]))
+            .unwrap();
+        let saved = replace_xml(original.file(), |s| {
+            s.replace("<c:marker val=\"0\"/>", "<c:marker val=\"1\"/>")
+                .replace(
+                    "<c:smooth val=\"0\"/><c:extLst",
+                    "<c:smooth val=\"0\"/><!--retained--><c:extLst",
+                )
+                .replace("w=\"19050\"", "w=\"25400\"")
+        });
+        let group = |s: &str| {
+            s.split_once("<c:lineChart")
+                .unwrap()
+                .1
+                .split_once("</c:lineChart>")
+                .unwrap()
+                .0
+                .to_owned()
+        };
+        let before = group(&xml(&saved));
+        assert!(before.contains("retained"));
+        for change in [
+            "series1.values",
+            "categories",
+            "preset",
+            "lineWidth",
+            "lineDash",
+        ] {
+            let input = match change {
+                "series1.values" => "8,6,1",
+                "categories" => "D,E,F",
+                "preset" => "dark",
+                "lineWidth" => "3",
+                _ => "dot",
+            };
+            let command = set(&path, &[(change, input)]);
+            let control = plain.apply(&command).unwrap();
+            let edit = saved
+                .apply(&command)
+                .unwrap_or_else(|e| panic!("{format:?} {change}: {e}"));
+            assert_eq!(group(&xml(edit.file())), before);
+            let removed = edit
+                .file()
+                .apply(set(&path, &[("refline", "none")]))
+                .unwrap();
+            assert_eq!(
+                xml(removed.file()),
+                xml(control.file()),
+                "{format:?} {change}"
+            );
+        }
+        let grow = set(
+            &path,
+            &[("categories", "A,B,C,D"), ("data", "Sales:1,4,2,7")],
+        );
+        let grown = saved.apply(&grow).unwrap();
+        let after = group(&xml(grown.file()));
+        assert_eq!(after.matches("<c:v>9</c:v>").count(), 4);
+        assert!(after.contains("retained") && after.contains("w=\"25400\""));
+    }
+}
