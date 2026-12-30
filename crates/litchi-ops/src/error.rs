@@ -3630,6 +3630,8 @@ impl Classify for crate::format::iwork::LeafError {
     }
 }
 
+mod batch;
+
 #[cfg(test)]
 mod tests;
 
