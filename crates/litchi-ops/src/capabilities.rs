@@ -2256,7 +2256,7 @@ static DOCX_BATCH_GAPS: [GapSpec; 2] = [
     ),
     batch_gap(
         "add-from-related-content",
-        "Copy drawings, ranges, notes, revisions and vertically merged rows in Word. Copy other rows within their table and blocks into the body.",
+        "Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges.",
     ),
 ];
 #[cfg(feature = "docx")]
