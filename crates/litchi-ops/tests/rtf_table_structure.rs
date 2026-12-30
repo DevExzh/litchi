@@ -435,7 +435,7 @@ fn paragraph_edits_after_adjacent_tables() {
 }
 
 #[test]
-fn removal_keeps_a_delimiter_before_following_text() {
+fn removal_keeps_the_empty_paragraph_before_following_text() {
     for path in [TABLE, ROW] {
         let source =
             br"{\rtf1\ansi\pard prev\par\trowd\cellx1440\intbl A\cell\row\pard\par next\par}";
@@ -443,7 +443,7 @@ fn removal_keeps_a_delimiter_before_following_text() {
         let result = file.remove(path).unwrap();
         assert_eq!(
             result.to_bytes().unwrap(),
-            br"{\rtf1\ansi\pard prev\par\pard next\par}"
+            br"{\rtf1\ansi\pard prev\par\pard\par next\par}"
         );
     }
 }
