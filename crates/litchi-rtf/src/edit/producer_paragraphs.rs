@@ -1910,7 +1910,7 @@ const DOCUMENT_CONTROLS: [&[u8]; 420] = [
 /// Whether the control word at `raw` sets document-level state (encoding,
 /// default fonts and languages, document and section formatting) that
 /// neither a `\pard` nor a `\plain` resets.
-fn is_document_level(raw: &[u8]) -> bool {
+pub(super) fn is_document_level(raw: &[u8]) -> bool {
     let name = control_name(raw);
     super::header::HEADER_CONTROLS.contains(&name) || DOCUMENT_CONTROLS.binary_search(&name).is_ok()
 }

@@ -72,11 +72,15 @@ impl Anchors {
         plan: &SegmentPlan,
         mut text: &str,
     ) -> Result<Vec<u8>, Error> {
-        let groups = &self.groups[..self.crossed];
+        let groups = self
+            .groups
+            .get(..self.crossed)
+            .ok_or(Error::PatchConflict)?;
         if groups.iter().any(|(_, reason)| *reason == CUSTOM_NOTE) {
             return Err(Self::refusal(CUSTOM_NOTE));
         }
-        let blocked = || Self::refusal(groups[0].1);
+        let reason = groups.first().ok_or(Error::PatchConflict)?.1;
+        let blocked = || Self::refusal(reason);
         let map = mapped_run_sources(source, None).map_err(|error| match error {
             Error::Refused(_) => blocked(),
             _ => error,

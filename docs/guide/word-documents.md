@@ -167,8 +167,9 @@ supports.
 In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
 cell, a field result and a line break do not take run numbers. You can
 change text or formatting, insert or remove a run, and move or swap runs
-within or between body paragraphs. A move must preserve the run's formatting and stay
-within the same bookmark and comment ranges.
+within or between body paragraphs. The runs must stay within the same
+bookmark and comment ranges. Choose paragraphs with the same style so the
+run keeps its inherited formatting.
 
 ```sh
 litchi set report.rtf '/body/p[2]/r[1]' --prop text=Summary --prop bold=true
@@ -182,9 +183,8 @@ picture after the fourth character, between `Blue` and `Green`. For a custom
 note mark, edit the runs on each side separately.
 
 Body edits preserve the transport of compressed RTF documents.
-Cell, header and note text
-can span several character formatting groups. Replacement text takes
-the first group's formatting.
+Cell, header and note text can span several character formatting groups.
+Replacement text takes the first group's formatting.
 
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each

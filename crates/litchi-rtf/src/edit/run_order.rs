@@ -4,6 +4,7 @@ use super::{
     Commit, Edit, Error, Package, Position, RunFormatPatch, encoded_run_text_replacement,
     ensure_changed_publication_allowed, run_fields, splice_body_ranges,
 };
+use crate::opaque::{Anchor, Kind};
 use crate::text::{Inline, Paragraph, Run};
 
 /// Where a body run goes in the destination paragraph.
@@ -182,6 +183,30 @@ impl Edit {
                 "choose runs inside the same bookmark and comment ranges",
             ));
         }
+        if !same {
+            if p.format().raw().paragraph_style.unwrap_or(0)
+                != q.format().raw().paragraph_style.unwrap_or(0)
+            {
+                return Err(Error::unsupported_source(
+                    "the runs inherit different paragraph styles, choose paragraphs with the same style",
+                ));
+            }
+            // A destination is self-contained. An unknown formatting control
+            // before either endpoint can change what the following text inherits.
+            // Word's \noqfpromote is a document option before the style sheet.
+            if source.opaque().iter().any(|node| {
+                matches!(node.anchor(), Anchor::Body(pos)
+                    if (p.text_range().start..=a).contains(&pos)
+                        || (q.text_range().start..=b).contains(&pos))
+                    && node.kind() == Kind::ControlWord
+                    && !super::producer_paragraphs::is_document_level(node.source())
+                    && node.source().trim_ascii_end() != br"\noqfpromote"
+            }) {
+                return Err(Error::unsupported_source(
+                    "an unknown RTF control may format a selected run, choose runs with independent formatting",
+                ));
+            }
+        }
         self.admit_replacement(
             first.text().len()
                 + if swap {
@@ -218,6 +243,13 @@ impl Edit {
                 RunFormatPatch::from_run(context),
                 RunFormatPatch::from_run(run),
             );
+            if !same {
+                let mut projected = *context.format().raw();
+                patch.apply_to(&mut projected);
+                if projected != *run.format().raw() {
+                    return exact(run);
+                }
+            }
             encoded_run_text_replacement(run.text(), patch, source.limits())
         };
         let mut expected = p.inlines().collect::<Vec<_>>();
@@ -231,7 +263,10 @@ impl Edit {
             if same {
                 expected.swap(i, j);
             } else {
-                std::mem::swap(&mut expected[i], &mut other[j]);
+                std::mem::swap(
+                    expected.get_mut(i).ok_or(Error::PatchConflict)?,
+                    other.get_mut(j).ok_or(Error::PatchConflict)?,
+                );
             }
             vec![
                 (left, encode(second, first)?),
@@ -281,6 +316,11 @@ impl Edit {
         let same = source.paragraph_count() == next.paragraph_count()
             && (same
                 || (source.opaque().len() == next.opaque().len()
+                    && source
+                        .opaque()
+                        .iter()
+                        .zip(next.opaque())
+                        .all(|(a, b)| a.kind() == b.kind() && a.source() == b.source())
                     && source.pictures().len() == next.pictures().len()
                     && source.notes().len() == next.notes().len()
                     && source.model().bookmarks().bookmarks().len()
