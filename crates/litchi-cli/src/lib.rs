@@ -10,6 +10,7 @@
 //! |---|---|
 //! | `create <file> [--type T] [--force]` | `create`, then `File::save_with` (refusing an existing file unless `--force`) |
 //! | `get <file> [<path>] [--depth N]` | `open`, `File::get`, `Node::view_with` |
+//! | `get <file> <target> --save <path> [--force] [--max-extract-bytes N]` | `File::extract` |
 //! | `query <file> <selector> [--limit N] [--depth N]` | `File::query`, `Matches::limit` |
 //! | `view <file> [<mode> \| --mode M]` | `File::view` or `File::view_json` |
 //! | `set <file> <path> [--prop k=v]... [--clear k]... [--find T] [--replace T] [--unsupported P]` | `File::apply_with` with a `set` item (`--clear k` supplies a null value, `--find T` is `--prop find=T`, `--replace T` is `--prop replace=T`) |
@@ -59,7 +60,8 @@
 //! Text output is for people. `--json` output is for programs:
 //!
 //! - `get`: the `litchi-ops` node view (OfficeCLI's `DocumentNode`), exactly
-//!   what serializing `Node::view_with` produces.
+//!   what serializing `Node::view_with` produces. With `--save`, the report
+//!   lists `saved` and `skipped` nodes and any error in `stopped`.
 //! - `query`: OfficeCLI's `NodesResult`, `{"matches": N, "results": [...]}`,
 //!   each result the node view.
 //! - `view`: `File::view_json`.
@@ -97,7 +99,7 @@
 //! | 6 | I/O | `file_not_found`, `file_locked`, `file_exists`, `file_required`, `io_error` |
 //! | 7 | corrupt input | `corrupt_file`, `invalid_input` |
 //! | 8 | protected | `document_protected` |
-//! | 9 | A best-effort batch had failures, a write skipped properties, or a saved PPT chart needs its preview refreshed | Per-item errors and warnings, including `stale_preview` |
+//! | 9 | An extraction skipped nodes, a best-effort batch had failures, a write skipped properties, or a saved PPT chart needs its preview refreshed | Per-item errors and warnings, including `stale_preview` |
 //!
 //! A closed stdout pipe (`litchi get ... | head`) ends the run quietly.
 

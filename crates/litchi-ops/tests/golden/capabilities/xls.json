@@ -4071,6 +4071,147 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "xls",
+      "element": "metadata",
+      "parent": "workbook",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/metadata",
+          "/metadata/<property>"
+        ]
+      },
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "keywords": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subject": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastModifiedBy": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "language": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "category": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "company": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "manager": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "created": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "modified": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastPrinted": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "revisionNumber": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "version": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "template": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "application": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "contentStatus": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -4151,21 +4292,12 @@
     },
     {
       "subject": "operation",
-      "verb": "get",
-      "element": "metadata",
-      "context": "path-read",
-      "code": "path_not_found",
-      "followUp": "File::metadata()",
-      "reason": "Use File::metadata() to read properties because get treats /metadata as a sheet name."
-    },
-    {
-      "subject": "operation",
       "verb": "remove",
       "element": "cell",
-      "context": "native-dependency-closure",
+      "context": "formula-groups",
       "code": "unsupported_capability",
-      "followUp": "XLS dependency-complete cell removal",
-      "reason": "A formula cell cannot be removed independently, so replace its value or edit the formula in Excel."
+      "followUp": "Select the entire range named in the error.",
+      "reason": "Excel requires the entire output range when removing an array or a what-if data table."
     },
     {
       "subject": "operation",
@@ -4181,9 +4313,9 @@
       "verb": "set",
       "element": "cell",
       "context": "existing-formula-cells",
-      "code": "unsupported_capability",
-      "followUp": "XLS dependency-aware formula replacement",
-      "reason": "Shared, array and data table formulas cannot be edited one cell at a time, so change the whole group in Excel."
+      "code": "unsupported_property",
+      "followUp": "Select the entire range named in the error.",
+      "reason": "Excel requires the entire output range when changing an array or a what-if data table."
     },
     {
       "subject": "operation",

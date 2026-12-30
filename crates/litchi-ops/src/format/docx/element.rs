@@ -7,10 +7,9 @@
 //! [`ElementPath`] counts raw direct children. A node's path is converted
 //! only when every step is proven to address the same element:
 //!
-//! - blocks use the leaf's [`IndexedBlock::transaction_position`], which
-//!   refuses wrapped or unproven blocks;
-//! - rows and cells use their visible ordinals, which the leaf refuses when
-//!   a row- or cell-level wrapper would make them differ from raw positions;
+//! - blocks use the parser's direct ordinal or the complete custom XML path;
+//! - rows and cells use their visible ordinals, which the table reader
+//!   resolves against the raw part for edits inside a cell;
 //! - a run must be a direct run of its paragraph or a direct run of a direct
 //!   hyperlink. The reader counts physical siblings and excluded runs separately;
 //! - a hyperlink must be resolved, with no unresolved direct hyperlink in its
@@ -67,9 +66,6 @@ impl State {
 }
 
 /// The leaf element path of `node`, proven against the visible view.
-///
-/// Row and cell positions are the visible ordinals; the leaf refuses a row-
-/// or cell-level wrapper that would make them differ from raw positions.
 ///
 /// # Errors
 ///
@@ -199,6 +195,8 @@ fn walk(
                     indexed
                         .direct_position()
                         .ok_or_else(|| refusal("the DOCX story block has no direct position"))?
+                } else if indexed.is_wrapped() {
+                    wrapped_position(node.docx, &indexed, &mut path)?
                 } else {
                     raw_position(node.docx, &indexed)?
                 };
@@ -275,6 +273,22 @@ fn walk(
         };
     }
     Ok(ElementPath::new(path))
+}
+
+pub(super) fn wrapped_position(
+    docx: &Docx,
+    block: &IndexedBlock,
+    path: &mut Vec<ElementStep>,
+) -> Result<Position> {
+    if nav::load_body(docx)?.raw_positions_proven()
+        && let Some((wrappers, position)) = block.wrapped_position()
+    {
+        path.extend(wrappers.into_iter().map(ElementStep::CustomXml));
+        return Ok(position);
+    }
+    Err(refusal(
+        "resolve markup compatibility branches in Word before editing the wrapped block",
+    ))
 }
 
 /// The raw position of a visible block: the leaf's transaction position for

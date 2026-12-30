@@ -375,23 +375,45 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     } else {
         Overwrite::Refuse
     };
+    let initial = if args.props.is_empty() {
+        None
+    } else {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/metadata".into());
+        item.props = Some(props(&args.props)?);
+        Some(file.apply_with(item, &options(args.policy.unsupported))?)
+    };
+    let (file, warnings) = initial.as_ref().map_or((&file, &[][..]), |commit| {
+        (commit.file(), commit.value().warnings.as_ref())
+    });
     let saved = file.save_with(
         SaveTo::Path(&path),
         &crate::limits::save_options().overwrite(overwrite),
     )?;
     if json {
-        render::json(
-            out,
-            &serde_json::json!({
-                "path": saved.path.display().to_string(),
-                "type": kind,
-                "bytes": saved.bytes,
-            }),
-        )?;
+        let mut result = serde_json::json!({
+            "path": saved.path.display().to_string(),
+            "type": kind,
+            "bytes": saved.bytes,
+        });
+        if !warnings.is_empty() {
+            result["warnings"] = serde_json::json!(
+                warnings
+                    .iter()
+                    .map(render::ErrorJson::of)
+                    .collect::<Vec<_>>()
+            );
+        }
+        render::json(out, &result)?;
     } else {
+        render::warnings(warnings);
         writeln!(out, "created {}", saved.path.display()).map_err(|error| render::io(&error))?;
     }
-    Ok(exit::OK)
+    Ok(if partial(args.policy.unsupported, warnings) {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    })
 }
 
 // Worksheet effects and ODT labels add several lines per node.
@@ -425,6 +447,59 @@ fn view_warning(file: &File) {
 
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
+    if let Some(path) = &args.save {
+        if path == Path::new("-") {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "--save requires a filename or directory. Use ./- to name a file literally -",
+            ));
+        }
+        let mode = if args.force {
+            Overwrite::Replace
+        } else {
+            Overwrite::Refuse
+        };
+        let report = file.extract_with_limit(
+            &args.path,
+            path,
+            mode,
+            args.max_extract_bytes
+                .unwrap_or(litchi_ops::extraction::DEFAULT_MAX_BYTES),
+        )?;
+        if json {
+            render::json(out, &report)?;
+        } else {
+            for file in &report.saved {
+                writeln!(out, "saved {} to {}", file.node, file.path.display())
+                    .map_err(|e| render::io(&e))?;
+            }
+            for issue in &report.skipped {
+                writeln!(
+                    out,
+                    "skipped {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
+            }
+            if let Some(issue) = &report.stopped {
+                writeln!(
+                    out,
+                    "stopped at {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
+            }
+        }
+        return Ok(match report.stopped {
+            Some(issue) => exit::of(issue.code),
+            None if !report.skipped.is_empty() => exit::PARTIAL,
+            None => exit::OK,
+        });
+    }
     let node = file.get(args.path.as_str())?;
     let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));
@@ -542,6 +617,24 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
         .as_deref()
         .or(args.mode.as_deref())
         .unwrap_or("text");
+    if name
+        .split('/')
+        .nth(1)
+        .is_some_and(|step| name.starts_with('/') && step.eq_ignore_ascii_case("metadata"))
+    {
+        return get(
+            &cli::Get {
+                file: args.file.clone(),
+                path: name.to_owned(),
+                depth: 0,
+                save: None,
+                max_extract_bytes: None,
+                force: false,
+            },
+            json,
+            out,
+        );
+    }
     let mode = Mode::parse(name).ok_or_else(|| {
         Error::new(Code::InvalidArgument, format!("unknown view mode `{name}`"))
             .with_suggestion("use text, annotated, outline, stats or issues")

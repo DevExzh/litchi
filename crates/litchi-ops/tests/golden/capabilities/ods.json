@@ -3706,6 +3706,75 @@
         "followUp": "header-row table detection in queries",
         "reason": "ODS needs a detector over repeated rows and columns"
       }
+    },
+    {
+      "format": "ods",
+      "element": "metadata",
+      "parent": "workbook",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/metadata",
+          "/metadata/<property>"
+        ]
+      },
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "keywords": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subject": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastModifiedBy": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "language": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -3790,15 +3859,6 @@
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
       "reason": "ODS formulas use OpenFormula syntax; `File::evaluate` covers the Excel-syntax workbook formats only"
-    },
-    {
-      "subject": "operation",
-      "verb": "get",
-      "element": "metadata",
-      "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "`set(\"/metadata\", ..)` writes meta.xml; the path is set-only, and reads go through File::metadata() and the workbook root"
     },
     {
       "subject": "operation",
