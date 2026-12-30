@@ -10503,14 +10503,9 @@ impl SourceBackedPackage {
                     )?;
                     if canonical_relationship_source_matches(&original, source_relationships)? {
                         true
-                    } else if canonical_removals && original.len() == source_canonical_len {
-                        // Only the order may differ. A producer's other XML
-                        // (including comments) still needs the lossless splice.
-                        let mut ordered = source_relationships.clone();
-                        ordered.keep_source_order();
-                        canonical_relationship_source_matches(&original, &ordered)?
                     } else {
-                        false
+                        canonical_removals
+                            && removal::same_in_source_order(&original, source_relationships)?
                     }
                 };
                 if original_is_canonical {

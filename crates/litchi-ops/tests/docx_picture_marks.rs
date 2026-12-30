@@ -780,3 +780,25 @@ fn source_removal_keeps_opaque_relationship_markup() {
     assert!(xml.contains("<!-- other producer -->"));
     assert!(!xml.contains("image1.png"));
 }
+
+#[test]
+fn an_owning_edit_after_removals_does_not_restore_deleted_links() {
+    let file = add(&picture(&[]), "/body", "p", &[("text", "note")]);
+    let file = add(&file, "/body/p[1]", "chart", &[("data", "Old:42,7")]);
+    let file = add(&file, "/body/p[2]", "footnote", &[("text", "Old note")]);
+    let source = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let items = litchi_ops::batch::from_bytes(
+        br#"[{"command":"remove","path":"/body/p[1]"},
+             {"command":"remove","path":"/footnotes/footnote[1]"}]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let before = source.batch(&items[..1], mode).unwrap();
+        assert!(matches!(before.file(), File::Docx(doc) if doc.is_source_backed()));
+        let after = source.batch(&items, mode).unwrap();
+        for name in ["word/_rels/document.xml.rels", "[Content_Types].xml"] {
+            assert_eq!(part(after.file(), name), part(before.file(), name));
+        }
+    }
+}
