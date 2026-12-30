@@ -54,6 +54,12 @@ fn handles(kind: u16) -> Option<&'static [(u16, usize, i32, i32)]> {
 }
 
 impl DrawingChange {
+    /// Whether a native shape preset can carry adjustment slots in a replay.
+    #[must_use]
+    pub fn restorable_preset(kind: u16) -> bool {
+        !matches!(kind, 20 | 32..=40 | 75 | 202) && handles(kind).is_some()
+    }
+
     /// The OfficeArt preset adjustments of a group member placed on the slide.
     /// Explicit adjustments are included even when scaling leaves them intact.
     ///

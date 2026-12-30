@@ -23,6 +23,58 @@ pub(crate) const DRAWINGS: usize = 4096;
 /// presentation that it is made in.
 const BLOCK: usize = 64;
 
+/// Group replay uses a native preset and sparse, zero-based adjustment
+/// slots on creation. Ordinary geometry names still go through the registry.
+fn shape_values(props: &Props<'_>, limits: &SemanticLimits) -> Result<ShapeValues> {
+    let Some((key, geometry)) = props.iter().find_map(|(k, v)| {
+        if !k.eq_ignore_ascii_case("geometry") {
+            return None;
+        }
+        Some((k.as_str(), v.as_text()?.strip_prefix("ppt:")?))
+    }) else {
+        return admit_shape_props(props, Kind::Shape, limits);
+    };
+    let mut fields = geometry.split(',');
+    let invalid = || invalid_geometry("invalid PPT preset adjustments").with_property_wire(key);
+    let preset = fields
+        .next()
+        .and_then(|v| v.parse::<u16>().ok())
+        .filter(|&kind| DrawingChange::restorable_preset(kind))
+        .ok_or_else(invalid)?;
+    let rest: Props<'_> = props
+        .iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("geometry"))
+        .map(|(k, v)| (k.reborrow(), v.reborrow()))
+        .collect();
+    if rest.len() + 1 != props.len() {
+        return Err(invalid());
+    }
+    let mut values = admit_shape_props(&rest, Kind::Shape, limits)?;
+    use litchi_ppt::slide_order::DrawingChange;
+    values.drawing.push(DrawingChange::Preset(preset));
+    let mut seen = 0u16;
+    for field in fields {
+        let (i, n) = field.split_once('=').ok_or_else(invalid)?;
+        let i = i
+            .parse::<u16>()
+            .ok()
+            .filter(|i| *i < 10)
+            .ok_or_else(invalid)?;
+        if seen & (1 << i) != 0 {
+            return Err(invalid());
+        }
+        seen |= 1 << i;
+        values.drawing.push(DrawingChange::Scalar(
+            litchi_ppt::odraw::prop::Id::from(327 + i),
+            n.parse().map_err(|_| invalid())?,
+        ));
+    }
+    if seen == 0 {
+        return Err(invalid());
+    }
+    Ok(values)
+}
+
 /// A checked shape or connector for the end or another position of a slide.
 struct Drawing {
     slide: Position,
@@ -158,7 +210,8 @@ impl Drawing {
             }
             let (props, style, language) =
                 elements::body_values(file, &[], Operation::Set, props, limits, fonts)?;
-            (admit_shape_props(&props, element, limits)?, style, language)
+            let values = shape_values(&props, limits)?;
+            (values, style, language)
         };
         bound(
             LimitKind::StagedBytes,

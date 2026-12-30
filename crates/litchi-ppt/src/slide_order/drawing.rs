@@ -872,7 +872,8 @@ fn rewrite_fill(
                 continue;
             }
             if !matches!(preset,1..=13|15|16|21..=23)
-                || !matches!(kind,1..=13|15|16|21..=23)
+                || !(matches!(kind,1..=13|15|16|21..=23)
+                    || preset == 1 && DrawingChange::restorable_preset(*kind))
                 || fields.0.range(320..=382).next().is_some()
             {
                 return Err(unsupported(

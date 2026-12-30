@@ -13,7 +13,7 @@ use crate::{NewNode, node::Node, transaction::SemanticLimits};
 use litchi_ppt::shapes::ShapeEnum;
 use litchi_ppt::text_edit::TextRuns;
 use litchi_ppt::{Presentation, Slide, odraw};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// What `get` reports, without the values that depend on the deck.
 type Format = BTreeMap<String, String>;
@@ -118,7 +118,7 @@ impl Drawings {
         let parent = source.get(&format!("/slide[{}]", index + 1))?;
         // The shapes first: the paths of connected shapes count them all.
         let mut nodes = [Vec::new(), Vec::new()];
-        let mut members = HashMap::new();
+        let mut grouped = false;
         for node in children(&parent) {
             let node = node?;
             let Some(ppt) = node.as_ppt() else { continue };
@@ -127,11 +127,14 @@ impl Drawings {
             };
             if supported(shape) {
                 let at = target.shape().get();
+                let native = art.as_ref().and_then(|drawing| {
+                    let records = drawing.shapes();
+                    records
+                        .get(at)
+                        .filter(|s| s.id() == shape.id())
+                        .or_else(|| records.iter().find(|s| s.id() == shape.id()))
+                });
                 if shape.as_group().is_some() {
-                    let native = art
-                        .iter()
-                        .flat_map(|d| d.shapes())
-                        .find(|s| s.id() == shape.id());
                     let Some(native) = native else {
                         losses.add(Loss::Shapes);
                         continue;
@@ -158,34 +161,51 @@ impl Drawings {
                     {
                         losses.add(Loss::Drawings);
                     }
-                    members.extend(native.children().iter().map(|s| (s.id(), s)));
+                    grouped = true;
+                    let mut physical = native.children().iter();
                     for (i, child) in children(&node).enumerate() {
                         let child = child?;
                         if let Some(s) = child.as_ppt().and_then(|n| n.shape()) {
                             let connector = is_connector(s) || matches!(s, ShapeEnum::Line(_));
-                            nodes[usize::from(connector)].push((connector, at, i, child));
+                            let Some(member) = physical.find(|m| m.id() == s.id()) else {
+                                losses.add(Loss::Shapes);
+                                continue;
+                            };
+                            let geometry = match adjusted(native, member) {
+                                Ok(value) => value,
+                                Err(error) => {
+                                    super::losses::warning(
+                                        out,
+                                        crate::Code::UnsupportedElement,
+                                        error.to_string(),
+                                    );
+                                    continue;
+                                },
+                            };
+                            nodes[usize::from(connector)].push((
+                                connector,
+                                at,
+                                i,
+                                child,
+                                Some(member),
+                                geometry,
+                            ));
                         }
                     }
                 } else {
                     // A plain line becomes a straight connector without ends.
                     let connector = is_connector(shape) || matches!(shape, ShapeEnum::Line(_));
-                    nodes[usize::from(connector)].push((connector, at, 0, node));
+                    nodes[usize::from(connector)].push((connector, at, 0, node, native, None));
                 }
             }
         }
         let mut linked = Vec::new();
-        for (connector, at, member, node) in nodes.iter().flatten() {
+        for (connector, at, member, node, native, geometry) in nodes.iter().flatten() {
             let Some(shape) = node.as_ppt().and_then(|n| n.shape()) else {
                 continue;
             };
             let id = shape.id();
-            let native = if shapes[*at].as_group().is_some() {
-                members.get(&id).copied()
-            } else {
-                art.iter()
-                    .flat_map(|art| art.shapes())
-                    .find(|s| s.id() == id)
-            };
+            let native = *native;
             let (kind, element) = match shape {
                 _ if *connector => ("connector", ElementKind::Connector),
                 ShapeEnum::TextBox(_) => ("textbox", ElementKind::Shape),
@@ -196,6 +216,10 @@ impl Drawings {
             if out.warnings.len() > warned {
                 out.warnings.truncate(warned);
                 losses.add(Loss::Drawings);
+            }
+            if let Some(geometry) = geometry {
+                props = keep(props, &|k| k != "geometry");
+                push(&mut props, "geometry", geometry.clone().into());
             }
             let runs = reader.shared_shape_text_runs(index, id).ok().flatten();
             let text = match &runs {
@@ -222,7 +246,11 @@ impl Drawings {
                 losses.add(Loss::Shapes);
                 continue;
             };
-            if native.is_none_or(unknown) {
+            if geometry.is_some() && props.get(crate::Key::wire("geometry")).is_none() {
+                losses.add(Loss::Shapes);
+                continue;
+            }
+            if native.is_none_or(|s| unknown(s, geometry.is_some())) {
                 losses.add(Loss::Drawings);
             }
             let click = reader.shape_click(index, id).ok().flatten();
@@ -268,7 +296,7 @@ impl Drawings {
                 self.links.push((slide, path, props, Kept::Link));
             }
         }
-        if !members.is_empty() {
+        if grouped {
             // Number the replayed drawings without placeholders.
             // Group from front to back so earlier ordinals stay unchanged.
             let mut number = 0;
@@ -602,9 +630,30 @@ fn varies(runs: &TextRuns) -> bool {
         || runs.has_ruler()
 }
 
+/// A replay creates the individual shapes in slide coordinates.
+/// Carry their adjusted preset, including gaps in its property slots.
+fn adjusted(
+    parent: &odraw::Shape<'_>,
+    shape: &odraw::Shape<'_>,
+) -> litchi_ppt::slide_order::Result<Option<String>> {
+    use litchi_ppt::slide_order::DrawingChange;
+    use std::fmt::Write as _;
+    let changes = DrawingChange::member_adjustments(parent, shape)?;
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    let mut value = format!("ppt:{}", shape.native_kind().raw());
+    for change in changes {
+        if let DrawingChange::Scalar(id, n) = change {
+            let _ = write!(&mut value, ",{}={n}", id.raw() - 327);
+        }
+    }
+    Ok(Some(value))
+}
+
 /// Whether a drawing has an Office Art property that neither a value of
 /// `get` nor a default covers.
-fn unknown(shape: &odraw::Shape<'_>) -> bool {
+fn unknown(shape: &odraw::Shape<'_>, restored: bool) -> bool {
     // [MS-ODRAW] 2.3: rotation, text box, fill, line, shadow, connector
     // style, black and white modes, name, description and the copy for
     // PowerPoint 2007.
@@ -630,6 +679,7 @@ fn unknown(shape: &odraw::Shape<'_>) -> bool {
     props.iter().any(|prop| match prop.id().raw() {
         // Arrowheads of medium size.
         0x01d2..=0x01d5 => props.get_int(prop.id()) != Some(1),
+        327..=336 if restored => false,
         0x0388 | 0x03a9 | 0x03bf => false,
         id => !KNOWN.iter().any(|&(a, b)| (a..=b).contains(&id)),
     })

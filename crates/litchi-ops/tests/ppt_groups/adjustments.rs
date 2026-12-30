@@ -1,4 +1,6 @@
+use super::BatchMode;
 use super::{File, Props};
+use litchi_core::FileFormat;
 use litchi_ppt::odraw::Native;
 use litchi_ppt::writer::{Builder, ShapeOptions, ShapeProperties};
 
@@ -68,6 +70,18 @@ fn ungroup_converts_explicit_and_implicit_handles() {
 #[test]
 fn uncertain_adjustments_name_the_affected_drawing() {
     let src = stretched(203, vec![4500]);
+    let dump = src.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("203") && w.message().contains("adjustment"))
+    );
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|it| it.kind.as_deref() == Some("group"))
+    );
     let err = src
         .set(
             "/slide[1]/group[1]",
@@ -80,4 +94,23 @@ fn uncertain_adjustments_name_the_affected_drawing() {
         err.message().contains("203") && err.message().contains("adjustment"),
         "{err}"
     );
+}
+
+#[test]
+fn replay_uses_the_same_adjustment_as_ungroup() {
+    for (kind, original, expected) in [(13, 18000, 19800), (2, 2592, 2592), (66, 3600, 1800)] {
+        let src = stretched(kind, vec![original]);
+        let dump = src.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let copy = litchi_ops::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(
+                adjustment(copy.file(), true, 0),
+                Some(expected),
+                "kind {kind}"
+            );
+        }
+    }
 }
