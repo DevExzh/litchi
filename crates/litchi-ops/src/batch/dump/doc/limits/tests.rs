@@ -329,7 +329,19 @@ fn row_overrides_do_not_add_trial_replays() {
         let baseline = if paras == 700 {
             trial::REPLAYS.set(0);
             file.dump().unwrap();
-            trial::REPLAYS.get()
+            let baseline = trial::REPLAYS.get();
+            let uneven = file.remove("/body/tbl[1]/tr[2]/tc[2]").unwrap();
+            trial::REPLAYS.set(0);
+            let dump = uneven.dump().unwrap();
+            assert_eq!(trial::REPLAYS.get(), baseline);
+            assert_eq!(
+                dump.items()
+                    .iter()
+                    .filter(|item| item.kind.as_deref() == Some("table"))
+                    .count(),
+                1
+            );
+            baseline
         } else {
             0
         };

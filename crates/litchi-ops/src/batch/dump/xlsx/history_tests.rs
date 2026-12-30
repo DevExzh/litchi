@@ -380,6 +380,76 @@ fn charts_and_slicers_share_the_formatted_grid_budget() {
 }
 
 #[test]
+fn oversized_formatted_grids_go_straight_to_imports() {
+    for name in [
+        "poi/test-data/spreadsheet/49609",
+        "poi/test-data/spreadsheet/Excel_file_with_trash_item",
+        "ooxml/xlsx/Tables",
+    ] {
+        let path = format!("{}/../../test-data/{name}.xlsx", env!("CARGO_MANIFEST_DIR"));
+        let source = open_bytes(std::fs::read(path).unwrap()).unwrap();
+        trial::REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert!(
+            dump.items()
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("cells"))
+        );
+        assert!(
+            trial::REPLAYS.get() <= 2,
+            "{name} used {} trials",
+            trial::REPLAYS.get()
+        );
+    }
+}
+
+#[test]
+fn typed_dates_in_a_pivot_source_fit_beside_the_amounts() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    for row in 1..=300 {
+        for (col, props) in [
+            ("A", Props::new().with(Key::wire("value"), "South")),
+            ("B", Props::new().with(Key::wire("value"), "G")),
+            (
+                "C",
+                Props::from_wire([
+                    ("numberformat", "yyyy-mm-dd"),
+                    ("type", "date"),
+                    ("value", "2024-01-02"),
+                ]),
+            ),
+            ("D", Props::new().with(Key::wire("value"), 2)),
+            (
+                "E",
+                Props::new()
+                    .with(Key::wire("numberformat"), "0.00")
+                    .with(Key::wire("value"), 10),
+            ),
+        ] {
+            out.set(&format!("/sheet[1]/{col}{row}"), props);
+        }
+    }
+    check_charge(&out.items[..100], false);
+    assert!(history::estimate(&out.items).fits());
+}
+
+#[test]
+fn multiple_series_and_their_drawing_fit_the_chart_estimate() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    for n in 0..12 {
+        let mut props = Props::from_wire([("chartType", "boxWhisker")]);
+        for i in 1..=20 {
+            props.push(Key::wire(format!("series{i}.name")), format!("Series {i}"));
+            props.push(Key::wire(format!("series{i}.values")), "1,2,3");
+        }
+        props.push(Key::wire("name"), format!("Box {n}"));
+        out.add("/sheet[1]", crate::ElementKind::Chart, props);
+    }
+    check_charge(&out.items, false);
+    check_charge(&out.items[..6], false);
+}
+
+#[test]
 fn attachment_beside_formatted_cells_needs_no_trial() {
     let sheet = workbook(1600, 8, |_, _| true, 0);
     let added = sheet

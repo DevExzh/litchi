@@ -35,6 +35,17 @@ impl Node<'_> {
         grid(table, true)
     }
 
+    pub(in super::super) fn row_owner(&self) -> Result<Option<litchi_doc::Table>> {
+        let [_, table, _] = self.steps.positions[..self.steps.len()] else {
+            return Ok(None);
+        };
+        Ok(self
+            .doc
+            .reader()?
+            .body_blocks()?
+            .table(Position::new(table))?)
+    }
+
     /// Recover the owning table and coordinates without cloning its rows.
     pub(in super::super) fn cell_owner(&self) -> Result<Option<(litchi_doc::Table, usize, u8)>> {
         let [_, table, row, cell] = self.steps.positions[..self.steps.len()] else {
@@ -166,6 +177,20 @@ pub(super) fn table_value(table: &litchi_doc::Table, index: usize) -> Option<Val
             .map(Value::Int),
         _ => None,
     }
+}
+
+pub(super) fn column_width(table: &litchi_doc::Table, c: usize) -> Option<Value<'_>> {
+    let width = uniform(table, |p| {
+        if let Some(w) = p.cell_properties.get(c)?.preferred_width {
+            return Some(w);
+        }
+        let edges = p.cell_boundaries.get(c..=c + 1)?;
+        Some(litchi_doc::parts::tap::TableWidth {
+            width_type: litchi_doc::parts::tap::WidthType::Twips,
+            value: edges[1].checked_sub(edges[0])?,
+        })
+    })?;
+    Some(width_value(width))
 }
 
 pub(super) fn row_value(row: &litchi_doc::Row, index: usize) -> Option<Value<'_>> {

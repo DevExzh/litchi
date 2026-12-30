@@ -79,6 +79,8 @@ pub enum Kind {
     Revision,
     /// A stored legacy text, check box or drop-down form field.
     FormField,
+    /// The same cell ordinal across the rows of a table.
+    Column,
 }
 
 impl Kind {
@@ -97,6 +99,7 @@ impl Kind {
             Self::Run => "run",
             Self::Table => "table",
             Self::Row => "row",
+            Self::Column => "column",
             Self::Cell => "cell",
             Self::Header => "header",
             Self::Footer => "footer",
@@ -147,6 +150,7 @@ impl ElementKind for Kind {
             "r" | "run" => Some(Self::Run),
             "tbl" | "table" => Some(Self::Table),
             "tr" | "row" => Some(Self::Row),
+            "col" | "column" => Some(Self::Column),
             "tc" | "cell" => Some(Self::Cell),
             "header" => Some(Self::Header),
             "footer" => Some(Self::Footer),
@@ -185,6 +189,7 @@ impl ElementKind for Kind {
             Self::Run => "r",
             Self::Table => "tbl",
             Self::Row => "tr",
+            Self::Column => "col",
             Self::Cell => "tc",
             Self::Header => "header",
             Self::Footer => "footer",
@@ -326,7 +331,7 @@ pub(crate) use run::RUN_PROPS;
 mod table;
 /// First text shortcut after the cell layout properties.
 pub(super) const CELL_TEXT: usize = 21;
-pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
+pub(crate) use table::{CELL_PROPS, COLUMN_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
 pub(crate) const STORY_PROPS: &[PropSpec] = &[
@@ -668,7 +673,7 @@ const TABLE: ElementSpec<Kind> = ElementSpec {
     element: crate::vocab::kind_of("table"),
     aliases: &["table", "tbl"],
     parents: &[Kind::Body],
-    children: &[Kind::Row],
+    children: &[Kind::Row, Kind::Column],
     identities: &[],
     paths: &["/body/tbl[N]"],
     props: TABLE_PROPS,
@@ -1078,6 +1083,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         PICTURE,
         REVISION,
         FORM_FIELD,
+        table::COLUMN,
     ],
     // Concepts the native `litchi-doc` reader models but the unified adapter
     // does not yet project, under their OfficeCLI DOCX type names.
@@ -1131,11 +1137,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "ptab",
             "not supported yet",
             "positional tabs are not projected as nodes",
-        ),
-        word_family_gap(
-            "col",
-            "not supported yet",
-            "table columns are not nodes; cell widths are read on each cell",
         ),
         word_family_gap(
             "fieldChar",
@@ -1197,6 +1198,8 @@ pub(crate) const ADDABLE: &[&str] = &[
     "picture",
     "tbl",
     "tr",
+    "tc",
+    "col",
     "section",
     "footnote",
     "endnote",
@@ -1223,6 +1226,8 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "num",
     "tbl",
     "tr",
+    "tc",
+    "col",
     "section",
     "footnote",
     "endnote",
