@@ -246,3 +246,44 @@ fn canonical_writer_offsets_revision_authors_once_including_structural_marks() {
         output = write(&reopened);
     }
 }
+
+#[test]
+fn replacing_visible_story_text_preserves_the_original_deletion_bytes() {
+    use litchi_rtf::{
+        HeaderFooterType, Package, edit::HeaderFooterParagraph, review::DeletionStory,
+    };
+    let deletion = r"{\deleted\revauthdel1\revdttmdel132500111 Old{\b \u945?}\tab end}";
+    let input = format!(
+        r"{{\rtf1\ansi{{\*\revtbl{{Unknown;}}{{Ada;}}}}{{\header A{deletion}B}}Body{{\footnote C{deletion}D}}{{\*\atnid A}}{{\*\atnauthor Ada}}\chatn{{\*\annotation E{deletion}F}}}}"
+    );
+    let p = Package::from_bytes(input.as_bytes()).unwrap();
+    assert_eq!(p.to_bytes().unwrap(), input.as_bytes());
+    assert_eq!(p.sections()[0].headers_footers[0].text(), "AB");
+    assert_eq!(p.notes()[0].content, "CD");
+    assert_eq!(p.annotations()[0].text, "EF");
+    for story in [
+        DeletionStory::HeaderFooter(0, 0),
+        DeletionStory::Note(0),
+        DeletionStory::Comment(0),
+    ] {
+        let runs = p.story_deletions(story);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].text, "Oldα\tend");
+        assert_eq!(runs[0].position, 1);
+    }
+    let mut edit = p.edit();
+    edit.set_header_footer_text(
+        HeaderFooterParagraph::new(0, HeaderFooterType::Header, 0),
+        "Top",
+    )
+    .unwrap();
+    edit.set_note_text(0, "Note").unwrap();
+    edit.set_annotation_text(0, "Comment").unwrap();
+    let changed = edit.commit().unwrap();
+    let saved = changed.package().to_bytes().unwrap();
+    assert_eq!(String::from_utf8_lossy(&saved).matches(deletion).count(), 3);
+    let after = Package::from_bytes(&saved).unwrap();
+    assert_eq!(after.sections()[0].headers_footers[0].text(), "Top");
+    assert_eq!(after.notes()[0].content, "Note");
+    assert_eq!(after.annotations()[0].text, "Comment");
+}

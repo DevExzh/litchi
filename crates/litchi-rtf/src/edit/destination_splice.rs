@@ -61,7 +61,10 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
     let provenance = source.model().text_provenance();
-    let hidden = if input.contains(r"\v") {
+    let hidden = if input.contains(r"\v")
+        || !provenance.deletions.is_empty()
+        || !source.revisions().is_empty()
+    {
         hidden_tokens(&tokens)
     } else {
         Vec::new()
@@ -205,20 +208,27 @@ fn header_footer_source<'p>(
     provenance.header_footer_paragraph((target.section(), story, target.paragraph()))
 }
 
+#[derive(Clone, Copy, Default)]
+struct Visibility {
+    hidden: bool,
+    deleted: bool,
+}
+
 /// The first retained text range can start inside a hidden group. Follow
 /// scopes once for all edits, including groups opened before that range.
-fn hidden_tokens(tokens: &[Token<'_>]) -> Vec<bool> {
+fn hidden_tokens(tokens: &[Token<'_>]) -> Vec<Visibility> {
     use crate::lexer::ControlWord as C;
     let mut stack = Vec::new();
-    let mut hidden = false;
+    let mut state = Visibility::default();
     let mut flags = Vec::with_capacity(tokens.len());
     for token in tokens {
-        flags.push(hidden);
+        flags.push(state);
         match token {
-            Token::OpenBrace => stack.push(hidden),
-            Token::CloseBrace => hidden = stack.pop().unwrap_or_default(),
-            Token::Control(C::Hidden(on)) => hidden = *on,
-            Token::Control(C::Plain) => hidden = false,
+            Token::OpenBrace => stack.push(state),
+            Token::CloseBrace => state = stack.pop().unwrap_or_default(),
+            Token::Control(C::Hidden(on)) => state.hidden = *on,
+            Token::Control(C::Deleted(on)) => state.deleted = *on,
+            Token::Control(C::Plain) => state.hidden = false,
             _ => {},
         }
     }
@@ -230,7 +240,7 @@ fn locate(
     source: &[u8],
     tokens: &[Token<'_>],
     spans: &[Range<usize>],
-    hidden: &[bool],
+    hidden: &[Visibility],
     story: &StorySource,
     after: &str,
     paragraphs: bool,
@@ -319,12 +329,12 @@ fn formatting(
     source: &[u8],
     tokens: &[Token<'_>],
     spans: &[Range<usize>],
-    hidden: &[bool],
+    hidden: &[Visibility],
     range: &Range<usize>,
 ) -> Result<Placement, Error> {
     let first = first_token_at_or_after(spans, range.start);
     let mut at =
-        (range.is_empty() && !hidden.get(first).copied().unwrap_or(false)).then_some(range.start);
+        (range.is_empty() && !hidden.get(first).is_some_and(|v| v.hidden)).then_some(range.start);
     let mut prefix = Vec::new();
     let mut suffix = Vec::new();
     let mut depth = 0isize;
@@ -340,11 +350,17 @@ fn formatting(
         }
         let word = source.get(span.clone()).ok_or(Error::PatchConflict)?;
         let mut observe = || {
-            if !hidden.get(i).copied().unwrap_or(false) {
+            if !hidden.get(i).is_some_and(|v| v.hidden) {
                 at.get_or_insert(span.start);
             }
         };
         match token {
+            // Leave the original tokens, including every Unicode fallback,
+            // inside their deletion. A visible replacement goes beside them.
+            Token::Control(crate::lexer::ControlWord::Deleted(_)) => keep = true,
+            Token::Control(_) | Token::Text(_) if hidden.get(i).is_some_and(|v| v.deleted) => {
+                keep = true
+            },
             Token::Text(text) => {
                 if !text.is_empty() {
                     observe();
