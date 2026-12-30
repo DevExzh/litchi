@@ -429,3 +429,21 @@ fn section_replies_count_required_comments() {
         );
     });
 }
+
+#[test]
+fn a_large_literal_paragraph_fits_without_consuming_a_snapshot_per_small_chunk() {
+    let words = "text ".repeat(1_000_000);
+    let body = format!(
+        r#"<text:p>First</text:p><text:section text:name="Long"><text:p>{words}</text:p></text:section><text:p>Last</text:p>"#
+    );
+    let file = source(&body, "");
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("section"))
+    );
+    check(&file, |copy| {
+        assert_eq!(text(copy, "/body/section[1]/p[1]").len(), words.len())
+    });
+}

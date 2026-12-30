@@ -309,9 +309,16 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
 }
 
 fn run_chunks(out: &mut Out, path: &str, text: &str) {
+    // Plain words need no XML expansion. Larger runs avoid budgeting a
+    // separate best-effort snapshot for every small piece of a long report.
+    let chunk = if literal(text) {
+        marks::MAX_TEXT / 2
+    } else {
+        blocks::CHUNK
+    };
     let mut rest = text;
     while !rest.is_empty() {
-        let (part, tail) = rest.split_at(rest.floor_char_boundary(blocks::CHUNK));
+        let (part, tail) = rest.split_at(rest.floor_char_boundary(chunk));
         out.add(
             path,
             ElementKind::Run,
