@@ -2,7 +2,7 @@
 use super::{
     Change, Code, Error, FileFormat, Item, Kind, Nav, NewPage, Odp, PathArg, Placement, Position,
     Result, SemanticLimits, WriteCommit, add_property, admit, check_link_run, comments,
-    commit_changes, commit_scene, connector, drawing_path, group, insertion_index, link_refusal,
+    commit_changes, commit_scene, connector, drawing_path, group, out_of_range, link_refusal,
     link_values, missing_link, new_text_box, owned_path, picture, shape_click_change, text,
     unsupported_target,
 };
@@ -189,4 +189,40 @@ pub(super) fn run_link(parent: &super::Node<'_>, props: &crate::Props<'_>) -> Re
         href: link,
         title: values.tooltip.filter(|tooltip| !tooltip.is_empty()),
     })
+}
+
+/// The final position an `add` placement names among `count` siblings.
+fn insertion_index(
+    file: &Odp,
+    count: usize,
+    placement: Option<&Placement<'_>>,
+    kind: Kind,
+) -> Result<usize> {
+    let index = match placement {
+        None | Some(Placement::End) => count,
+        Some(Placement::Start) => 0,
+        Some(Placement::Position(position)) => position.get(),
+        Some(Placement::Before(path)) => sibling_index(file, path, kind)?,
+        Some(Placement::After(path)) => sibling_index(file, path, kind)? + 1,
+        Some(Placement::Into(_, position)) => position.map_or(count, Position::get),
+    };
+    if index > count {
+        return Err(out_of_range(
+            "the ODP insertion position is outside its parent",
+        ));
+    }
+    Ok(index)
+}
+
+fn sibling_index(file: &Odp, path: &PathArg<'_>, kind: Kind) -> Result<usize> {
+    let node = crate::path::resolve::get(&Nav::new(file), path)?;
+    match (node.item(), kind) {
+        (Item::Slide(page), Kind::Slide) => Ok(*page),
+        (Item::Paragraph(_, index), Kind::Paragraph) => Ok(*index),
+        _ => Err(Error::new(
+            Code::UnsupportedType,
+            "the ODP placement anchor is not a sibling of the new element",
+        )
+        .with_format(FileFormat::Odp)),
+    }
 }

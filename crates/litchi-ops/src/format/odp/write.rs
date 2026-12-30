@@ -665,42 +665,6 @@ fn new_text_box(
     })
 }
 
-/// The final position an `add` placement names among `count` siblings.
-fn insertion_index(
-    file: &Odp,
-    count: usize,
-    placement: Option<&Placement<'_>>,
-    kind: Kind,
-) -> Result<usize> {
-    let index = match placement {
-        None | Some(Placement::End) => count,
-        Some(Placement::Start) => 0,
-        Some(Placement::Position(position)) => position.get(),
-        Some(Placement::Before(path)) => sibling_index(file, path, kind)?,
-        Some(Placement::After(path)) => sibling_index(file, path, kind)? + 1,
-        Some(Placement::Into(_, position)) => position.map_or(count, Position::get),
-    };
-    if index > count {
-        return Err(out_of_range(
-            "the ODP insertion position is outside its parent",
-        ));
-    }
-    Ok(index)
-}
-
-fn sibling_index(file: &Odp, path: &PathArg<'_>, kind: Kind) -> Result<usize> {
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
-    match (node.item(), kind) {
-        (Item::Slide(page), Kind::Slide) => Ok(*page),
-        (Item::Paragraph(_, index), Kind::Paragraph) => Ok(*index),
-        _ => Err(Error::new(
-            Code::UnsupportedType,
-            "the ODP placement anchor is not a sibling of the new element",
-        )
-        .with_format(FileFormat::Odp)),
-    }
-}
-
 /// Remove slides, drawing objects, paragraphs or runs.
 pub(crate) fn remove_with_limits(
     file: &Odp,
