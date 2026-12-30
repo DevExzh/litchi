@@ -154,12 +154,13 @@ print(commit.value)                 # the new paragraph's Path
 batch = commit.file.batch(
     [
         {"command": "set", "path": "/body/p[1]", "props": {"align": "right"}},
+        {"command": "get", "path": "/body/p[1]", "depth": 0},
         {"command": "add", "parent": "/body", "type": "paragraph", "props": {"text": "End"}},
     ],
     mode=BatchMode.BestEffort,
 )
 for result in batch.results or []:
-    print(result.index, result.success, result.path, result.code)
+    print(result.index, result.success, result.output, result.path, result.code)
 doc = batch.file
 doc.save_as("copy.docx")            # atomic; save() writes back to the opened path
 data = doc.to_bytes()               # or the bytes
@@ -466,7 +467,12 @@ with open("presentation.pptx", "rb") as f:
   drawing path with a slide as the parent. In a batch dictionary use
   `"from"` in place of `"type"`. See [PPTX copies](cli.md#copy-slides-and-drawings-in-a-pptx-presentation).
 - **`File.batch(items, mode=BatchMode.Atomic)`** and **`File.apply(item)`** return
-  a `Commit` with one `ItemResult` per command. Its `warnings` list contains
+  a `Commit` with one `ItemResult` per command. A successful `get`, `query`,
+  `view`, `raw`, `validate` or `dump` has the [standalone JSON value](cli.md#output)
+  in `output` and sees earlier successful edits. Other items have `output=None`.
+  In atomic mode a failed read raises and discards the edits. Best effort
+  reports the failure and continues, subject to the same limits as writes.
+  The `warnings` list contains
   an `ItemWarning` for each notice, with `code`, `message`, `property`,
   `suggestion` and `item`. Changing an embedded PPT chart keeps its old
   preview. `File.set`, `File.apply` and committing an `Edit` also emit a

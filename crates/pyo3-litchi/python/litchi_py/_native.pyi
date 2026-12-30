@@ -62,6 +62,7 @@ from .types import (
     BatchItem,
     Capabilities,
     JsonInput,
+    JsonValue,
     Metadata,
     NodeView,
     OutlineView,
@@ -3218,6 +3219,8 @@ class ItemResult:
     def path(self) -> Optional[Path]: ...
     @property
     def matched(self) -> Optional[int]: ...
+    @property
+    def output(self) -> JsonValue: ...
     @property
     def warnings(self) -> List[ItemWarning]: ...
     @property
