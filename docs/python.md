@@ -429,7 +429,12 @@ with open("presentation.pptx", "rb") as f:
 - **`schema(format)`**: The property registry of a `FileFormat`, as a typed dict
 - **`File.replace(target, find, replacement, *, match_case=True, whole_word=False)`**
   returns a new file with literal matches replaced in the target.
-- **`File.set(target, props)`**: Set properties; returns the new `File`
+- **`File.set(target, props)`** returns the new `File`. For DOCX,
+  `doc.set("/revision", {"action": "accept"})` and the corresponding
+  `"reject"` call require the main story to succeed. Each header, footer,
+  notes or comments part is reviewed in full or left unchanged. Use
+  `doc.query("revision")` on the returned file to list pending main-story
+  changes. Use `File.apply` or `File.batch` for warnings about all stories.
 - **`File.add(parent, type, props=None, index=, after=, before=)`**: Add an element of an `ElementKind`; returns `(File, Path)`
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time
 - **`File.remove(target)`**, **`File.move(path, to=None, index=, after=, before=)`**, **`File.swap(path, path2)`**: Structural edits; each returns the new `File`

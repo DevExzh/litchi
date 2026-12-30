@@ -915,6 +915,10 @@ impl Edit {
     /// at the next barrier or when the outer closure finishes, with the original
     /// mutation index. Any mutation or flush failure poisons the transaction.
     ///
+    /// For DOCX `/revision`, the main story must succeed. Each secondary
+    /// story part is reviewed in full or left unchanged, as in [`File::set`].
+    /// Query `revision` on the result to list pending main-story changes.
+    ///
     /// A `find` property searches the target's subtree, as [`File::set`]
     /// describes, in one native commit that never joins a coalesced run.
     ///
@@ -925,15 +929,16 @@ impl Edit {
         _target: impl IntoTarget<'p>,
         _props: impl IntoProps<'v>,
     ) -> Result<()> {
-        self.set_with_policy(_target, _props, false)
+        self.set_with_policy(_target, _props, false, None)
     }
 
     pub(crate) fn set_command<'p, 'v>(
         &mut self,
         target: impl IntoTarget<'p>,
         props: impl IntoProps<'v>,
+        warnings: Option<(&mut Vec<crate::Error>, usize)>,
     ) -> Result<()> {
-        self.set_with_policy(target, props, true)
+        self.set_with_policy(target, props, true, warnings)
     }
 
     fn set_with_policy<'p, 'v>(
@@ -941,6 +946,7 @@ impl Edit {
         _target: impl IntoTarget<'p>,
         _props: impl IntoProps<'v>,
         _command_text: bool,
+        _warnings: Option<(&mut Vec<crate::Error>, usize)>,
     ) -> Result<()> {
         self.check()?;
         let index = self.operations;
@@ -1027,7 +1033,12 @@ impl Edit {
                 #[cfg(feature = "docx")]
                 File::Docx(handle) => {
                     let commit = if _command_text {
-                        handle.set_command_with_limits(&target, props, &operation_limits)?
+                        handle.set_command_with_limits(
+                            &target,
+                            props,
+                            &operation_limits,
+                            _warnings,
+                        )?
                     } else {
                         handle.set_with_limits(&target, props, &operation_limits)?
                     };
@@ -4198,6 +4209,10 @@ fn docx_step(
     let leaf_operations = commit.operations();
     let (after, main) = commit.into_step();
     let (old, new) = (main.before().len(), main.after().len());
+    let stories = match &main {
+        crate::format::docx::write::StepPatch::Main { story_bytes, .. } => *story_bytes,
+        _ => 0,
+    };
     let delta = inserts && new > old;
     let snapshot_bytes = if delta {
         new - old
@@ -4212,7 +4227,7 @@ fn docx_step(
             main: if delta { 0 } else { snapshot_bytes },
         },
         leaf_operations,
-        snapshot_bytes,
+        snapshot_bytes: snapshot_bytes.saturating_add(stories),
     }
 }
 
