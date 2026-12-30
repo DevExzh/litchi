@@ -96,7 +96,9 @@ impl Tables {
 
     /// Number the tables and leave out those that a replay does not take.
     pub(super) fn finish(&mut self, out: &mut Out) {
-        if self.0.is_empty() {
+        // Even without grids a long sequence of blank slides (add and
+        // name per slide) can exhaust history. The first 600 fit easily.
+        if self.0.is_empty() && out.items.len() < 2 * 600 {
             return;
         }
         let mode = BatchMode::BestEffort;
@@ -123,11 +125,24 @@ impl Tables {
         };
         if near
             && out.items.len() <= crate::transaction::SemanticLimits::default().max_operations()
-            && let Some((kept, join)) = budget::prefix(&out.items, &ranks, by_rank.len())
+            && let Some((kept, join, skipped)) = budget::prefix(&out.items, &ranks, by_rank.len())
         {
             trial::cut(&mut out.items, &mut ranks, kept, &mut omit);
             if join {
                 budget::join_names(&mut out.items);
+            }
+            if skipped > 0 {
+                let first = out.items.len() - skipped;
+                out.items.truncate(first);
+                let plural = if skipped == 1 { "" } else { "s" };
+                super::warn(
+                    out,
+                    FileFormat::Pptx,
+                    Some("slide"),
+                    format!(
+                        "dump omitted {skipped} slide{plural} at the replay history limit, first at /slide[{first}]"
+                    ),
+                );
             }
         } else {
             trial::settle(
