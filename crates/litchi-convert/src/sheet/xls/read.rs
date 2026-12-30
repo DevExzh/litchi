@@ -700,6 +700,10 @@ impl DecodeContext for Context {
     fn scope(&self, ixti: u16) -> Option<SheetScope> {
         let xti = self.xti.get(usize::from(ixti))?;
         let sup_book = self.sup_books.get(usize::from(xti.sup_book))?;
+        // Either endpoint of an internal or external sheet span can be deleted.
+        if xti.first == -1 || xti.last == -1 {
+            return Some(SheetScope::Deleted);
+        }
         match sup_book {
             SupBook::Internal => {
                 if xti.first < 0 {
