@@ -303,3 +303,36 @@ fn a_hidden_start_keeps_its_offset_without_adding_to_the_height() {
         "{vml}"
     );
 }
+
+#[test]
+fn refusals_locate_the_affected_attachment_among_siblings() {
+    let book = run(
+        &blank(),
+        &format!("[{},{}]", ADD.replace("B2:F7", "H10:H11"), ADD),
+        BatchMode::Atomic,
+    );
+    let sized = placement(&book, true);
+    let edge = book
+        .set("/Sheet1/ole[2]", props! {Key::wire("anchor")=>"XFB2:XFD3"})
+        .unwrap();
+    let damaged = worksheet::change_part(&book, "xl/drawings/vmlDrawing1.vml", |s| {
+        s.replace("_x0000_s1026", "_x0000_s1099")
+    });
+    for (file, command) in [
+        (&sized, r#"{"command":"remove","path":"/Sheet1/2:7"}"#),
+        (
+            &sized,
+            r#"{"command":"remove","path":"/Sheet1/B2:F7","props":{"sHiFt":"up"}}"#,
+        ),
+        (&edge, INSERT_COL),
+        (&damaged, INSERT_ROW),
+    ] {
+        let input = format!("[{command}]");
+        let items = batch::from_bytes(input.as_bytes(), &Default::default()).unwrap();
+        let err = file.apply(&items[0]).err().unwrap();
+        assert!(err.message().contains("/Sheet1/ole[2]"), "{err}");
+        if command.contains("sHiFt") {
+            assert_eq!(err.property_wire(), Some("sHiFt"));
+        }
+    }
+}

@@ -369,6 +369,7 @@ impl Package {
             changed |= embedded::relocate(
                 &mut staged,
                 owner,
+                name,
                 self.opc().get_part(owner)?.blob(),
                 drawing.as_ref(),
                 &|anchor| shift.move_attachment(anchor),
