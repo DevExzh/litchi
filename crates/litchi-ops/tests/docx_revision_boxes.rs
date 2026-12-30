@@ -151,3 +151,23 @@ fn group_mismatch_leaves_only_the_disagreeing_member_pending() {
         changed.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn word_can_omit_redundant_space_preservation() {
+    for verb in ["accept", "reject"] {
+        let x = reviewed("spacing", verb);
+        assert_eq!(
+            x.matches(if verb == "accept" { ">NEW<" } else { ">OLD<" })
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn a_space_at_the_edge_still_requires_matching_preservation() {
+    let file = replace(&fixture("spacing"), ">OLD<", "> OLD<");
+    let result = file.apply(action("/revision", "reject")).unwrap();
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+}

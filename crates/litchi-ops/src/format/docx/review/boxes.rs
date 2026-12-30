@@ -97,6 +97,7 @@ impl Story {
 fn attributes<'a>(
     tag: &'a BytesStart<'_>,
     range: bool,
+    redundant_space: bool,
 ) -> impl Iterator<Item = std::result::Result<Attribute<'a>, AttrError>> {
     let name = tag.local_name();
     let marker = matches!(
@@ -112,6 +113,7 @@ fn attributes<'a>(
                 (marker || range)
                     && a.key.local_name().as_ref() == b"id"
                     && a.key.prefix() == tag.name().prefix()
+                    || redundant_space && k == b"xml:space" && a.value.as_ref() == b"preserve"
                     || k.starts_with(b"w:rsid")
                     || matches!(k, b"w14:paraId" | b"w14:textId")
             })
@@ -127,13 +129,22 @@ struct Ranges {
 }
 
 impl Ranges {
-    fn same(&mut self, a: &BytesStart<'_>, b: &BytesStart<'_>, is_word: bool) -> bool {
+    fn same(&mut self, a: &BytesStart<'_>, b: &BytesStart<'_>, is_word: bool, rest: &[u8]) -> bool {
         let local = a.local_name();
         let name = local.as_ref();
         let range = is_word
             && name != b"proofErr"
             && litchi_docx::revision::authoring::is_paragraph_anchor(name);
-        if !attributes(a, range).eq(attributes(b, range)) {
+        // Word can omit xml:space when both ends are literal, non-space
+        // characters. Keep the attribute significant at a reference or CDATA.
+        let plain = |c: &u8| !c.is_ascii_whitespace() && !matches!(c, b'&' | b';');
+        let redundant = is_word
+            && matches!(name, b"t" | b"delText" | b"instrText" | b"delInstrText")
+            && rest.first().is_some_and(plain)
+            && memchr::memchr(b'<', rest).is_some_and(|n| {
+                rest[..n].last().is_some_and(plain) && rest[n..].starts_with(b"</")
+            });
+        if !attributes(a, range, redundant).eq(attributes(b, range, redundant)) {
             return false;
         }
         if !range {
@@ -191,7 +202,12 @@ pub(in crate::format::docx) fn pair(
                 if t.name() == u.name()
                     && left.resolver().resolve_element(t.name()).0
                         == right.resolver().resolve_element(u.name()).0
-                    && ranges.same(t, u, word(left.resolver().resolve_element(t.name()).0)) =>
+                    && ranges.same(
+                        t,
+                        u,
+                        word(left.resolver().resolve_element(t.name()).0),
+                        &a.xml[left.buffer_position() as usize..],
+                    ) =>
             {
                 if let Some(&kind) = selected
                     .get(&a.original(i))
