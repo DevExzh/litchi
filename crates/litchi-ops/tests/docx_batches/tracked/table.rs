@@ -274,3 +274,39 @@ fn review_keeps_rows_and_cells_inside_sibling_wrappers() {
         }
     }
 }
+
+#[test]
+fn tracked_removal_follows_word_namespaces_across_prefix_changes() {
+    for (tag, path, keep) in [
+        ("tr", "/body/tbl[1]/tr[1]", "C"),
+        ("tc", "/body/tbl[1]/tr[1]/tc[1]", "B"),
+    ] {
+        let mixed = TABLE
+            .replacen(&format!("<w:{tag}>"), &format!("<z:{tag}>"), 1)
+            .replacen(&format!("</w:{tag}>"), &format!("</z:{tag}>"), 1)
+            .replace(
+                "<w:tbl>",
+                r#"<w:tbl xmlns:z="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            );
+        for body in [
+            mixed.clone(),
+            mixed.replacen(
+                &format!("<z:{tag}>"),
+                &format!(r#"<x:{tag} xmlns:x="urn:extension"/><z:{tag}>"#),
+                1,
+            ),
+        ] {
+            let file = open(&body);
+            let changed = file.apply(remove(path)).unwrap();
+            let accepted = xml(&review(changed.file(), "accept"));
+            assert!(
+                !accepted.contains(">A<") && accepted.contains(&format!(">{keep}<")),
+                "{accepted}"
+            );
+            assert_eq!(
+                review(changed.file(), "reject").text().unwrap(),
+                file.text().unwrap()
+            );
+        }
+    }
+}

@@ -18,6 +18,7 @@ mod bulk;
 pub(super) mod selection;
 pub(super) mod stories;
 mod structural;
+pub(super) use structural::tables::Grid;
 fn unsupported(message: &'static str) -> Error {
     super::element::refusal(message)
 }

@@ -52,3 +52,100 @@ impl Index<'_> {
         Ok(())
     }
 }
+
+use super::{HashMap, unsupported};
+use litchi_docx::document::{ElementPath, ElementStep, Snapshot};
+
+/// Bind visible row and cell ordinals to the same namespace-aware positions
+/// that review will edit. Resolve each sibling sequence once per selector.
+pub(in crate::format::docx) struct Grid<'a> {
+    index: Index<'a>,
+    siblings: HashMap<usize, Vec<usize>>,
+}
+
+impl<'a> Grid<'a> {
+    pub(in crate::format::docx) fn read(doc: &'a Snapshot) -> Result<Self> {
+        Ok(Self {
+            index: Index::read(doc.xml_bytes(), &HashMap::new(), false)?,
+            siblings: HashMap::new(),
+        })
+    }
+
+    fn locate(&mut self, doc: &Snapshot, path: &ElementPath) -> Result<usize> {
+        let missing = || {
+            unsupported(
+                "the table member has no unambiguous source position. Check the table in Word",
+            )
+        };
+        let steps = path.steps();
+        let root = steps
+            .iter()
+            .rposition(|s| matches!(s, ElementStep::Table(_)))
+            .ok_or_else(missing)?;
+        let table = doc.element_range(&ElementPath::new(&steps[..=root]))?;
+        let mut owner = self
+            .index
+            .elements
+            .binary_search_by_key(&table.start, |e| e.start)
+            .map_err(|_| missing())?;
+        for step in &steps[root + 1..] {
+            let name = match step {
+                ElementStep::Row(_) => "tr",
+                ElementStep::Cell(_) => "tc",
+                _ => return Err(missing()),
+            };
+            let matches = self
+                .siblings
+                .entry(owner)
+                .or_insert_with(|| self.index.members(owner, name).collect());
+            let child = *matches.get(step.position().get()).ok_or_else(missing)?;
+            if self.index.elements[child].parent != Some(owner) {
+                return Err(unsupported(
+                    "the selected table member is wrapped. Review its content control or custom XML in Word first",
+                ));
+            }
+            owner = child;
+        }
+        Ok(owner)
+    }
+
+    pub(in crate::format::docx) fn range(
+        &mut self,
+        doc: &Snapshot,
+        path: &ElementPath,
+    ) -> Result<Range<usize>> {
+        let i = self.locate(doc, path)?;
+        Ok(self.index.elements[i].range())
+    }
+}
+
+impl Grid<'_> {
+    fn member(&self, start: usize) -> Result<usize> {
+        self.index
+            .elements
+            .binary_search_by_key(&start, |e| e.start)
+            .map_err(|_| unsupported("the table member has no physical range"))
+    }
+
+    pub(in crate::format::docx) fn properties(
+        &self,
+        start: usize,
+        name: &str,
+    ) -> Result<Range<usize>> {
+        let i = self.member(start)?;
+        let mut matches = self
+            .index
+            .children(i)
+            .filter(|j| self.index.elements[*j].kind == name);
+        let range = matches.next().map_or(0..0, |j| {
+            let e = &self.index.elements[j];
+            e.start - start..e.end - start
+        });
+        if matches.next().is_some() {
+            return Err(unsupported(
+                "review duplicate table properties before tracking this change",
+            ));
+        }
+        Ok(range)
+    }
+}

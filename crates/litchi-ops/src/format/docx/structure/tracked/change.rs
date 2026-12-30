@@ -130,12 +130,6 @@ fn children(
                 if matches!(
                     name.as_ref(),
                     b"pPr" | b"rPr" | b"pPrChange" | b"rPrChange" | b"sectPr"
-                ) || matches!(
-                    owner.local_name().as_ref(),
-                    b"tr" | b"tc" | b"trPr" | b"tcPr"
-                ) && matches!(
-                    name.as_ref(),
-                    b"trPr" | b"tcPr" | b"tblPrEx" | b"trPrChange" | b"tcPrChange"
                 ) =>
             {
                 return Err(refusal(
@@ -204,7 +198,7 @@ pub(super) fn head(xml: &[u8]) -> Result<usize> {
     Ok(reader.buffer_position() as usize)
 }
 
-pub(super) fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
+fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
     let mut range = 0..0;
     children(namespace, xml, &mut |name, r| {
         if name == key {

@@ -1,11 +1,12 @@
 //! Record row and cell changes at the structural owner's property set.
-use super::change::{head, insert, property};
+use super::change::{head, insert};
 use super::{
     Commit, Docx, ElementPath, ElementStep, HashSet, Insertion, Kind, Metadata, Node, Props,
     Reader, Result, WorkEdit,
     element::{refusal, structural_path},
     identifiers, main_part,
 };
+use crate::format::docx::review::Grid;
 use litchi_core::xml::ReaderOrigin;
 use litchi_docx::revision::{Revision, RevisionType as R};
 use std::{collections::HashMap, ops::Range, sync::Arc};
@@ -13,14 +14,24 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 struct Member<'a> {
     xml: &'a [u8],
     props: Range<usize>,
+    offset: usize,
+    grid: &'a Grid<'a>,
     ns: &'static str,
     row: bool,
 }
 
 impl<'a> Member<'a> {
-    fn new(xml: &'a [u8], ns: &'static str, row: bool) -> Result<Self> {
-        let props = property(ns, xml, if row { b"trPr" } else { b"tcPr" })?;
+    fn new(
+        grid: &'a Grid<'a>,
+        offset: usize,
+        xml: &'a [u8],
+        ns: &'static str,
+        row: bool,
+    ) -> Result<Self> {
+        let props = grid.properties(offset, if row { "trPr" } else { "tcPr" })?;
         Ok(Self {
+            grid,
+            offset,
             xml,
             props,
             ns,
@@ -30,12 +41,12 @@ impl<'a> Member<'a> {
 
     fn mark(&self, add: bool, attributes: &str, id: i64) -> Result<(Range<usize>, Vec<u8>)> {
         let (props, marker, history) = if self.row {
-            ("trPr", if add { "ins" } else { "del" }, b"trPrChange")
+            ("trPr", if add { "ins" } else { "del" }, "trPrChange")
         } else {
             (
                 "tcPr",
                 if add { "cellIns" } else { "cellDel" },
-                b"tcPrChange",
+                "tcPrChange",
             )
         };
         let tag = format!(r#"<w:{marker} {attributes} w:id="{id}"/>"#);
@@ -43,7 +54,7 @@ impl<'a> Member<'a> {
         if xml.is_empty() {
             let mut at = head(self.xml)?;
             if self.row {
-                at = at.max(property(self.ns, self.xml, b"tblPrEx")?.end);
+                at = at.max(self.grid.properties(self.offset, "tblPrEx")?.end);
             }
             let fresh = format!(r#"<w:{props} xmlns:w="{}">{tag}</w:{props}>"#, self.ns);
             return Ok((at..at, fresh.into_bytes()));
@@ -53,7 +64,9 @@ impl<'a> Member<'a> {
             insert(xml, 0..0, tag.as_bytes(), &mut full)?;
             return Ok((self.props.clone(), full));
         }
-        let change = property(self.ns, xml, history)?;
+        let change = self
+            .grid
+            .properties(self.offset + self.props.start, history)?;
         let at = self.props.start
             + if change.is_empty() {
                 memchr::memrchr(b'<', xml)
@@ -123,19 +136,24 @@ pub(in crate::format::docx) fn add(
             WorkEdit::Eager(e) => e.projected()?,
             WorkEdit::Source(e) => e.projected()?,
         };
-        let range = projected.element_range(&parent.child(step))?;
+        let mut grid = Grid::read(&projected)?;
+        let range = grid.range(&projected, &parent.child(step))?;
         // A normal cell addition may also extend the grid and pad other
         // rows. Only the inserted cell belongs to this pending change.
-        let container = projected.element_range(parent)?;
-        let original = doc.element_range(parent)?;
+        let container = grid.range(&projected, parent)?;
+        let original = Grid::read(doc)?.range(doc, parent)?;
         let at = original.start + (range.start - container.start);
         let xml = projected.xml_bytes();
-        if doc.xml_bytes().get(original.start..at) != Some(&xml[container.start..range.start]) {
+        if doc.xml_bytes().get(original.start..at) != Some(&xml[container.start..range.start])
+            || doc.xml_bytes().get(at..original.end) != Some(&xml[range.end..container.end])
+        {
             return Err(refusal(
                 "the insertion would restructure the table. Review the grid first",
             ));
         }
         let member = Member::new(
+            &grid,
+            range.start,
             &xml[range],
             doc.word_namespace(),
             matches!(step, ElementStep::Row(_)),
@@ -145,58 +163,6 @@ pub(in crate::format::docx) fn add(
         added.splice(slot, tag);
         Ok(vec![(at..at, added)])
     })
-}
-
-// A selector can address thousands of cells in one table. The reader
-// retains each fragment as a slice of the visible block. Reuse those
-// offsets only after proving that the block is the exact source table.
-fn ranges(
-    docx: &Docx,
-    doc: &super::Snapshot,
-    nodes: &[Node<'_>],
-) -> Result<Vec<(Range<usize>, bool)>> {
-    use crate::format::docx::{nav, node::Value};
-    use litchi_core::Position;
-    let mut ranges = Vec::with_capacity(nodes.len());
-    let mut table = None;
-    for node in nodes {
-        let path = structural_path(node)?;
-        if nodes.len() > 1
-            && let [ElementStep::Table(pos), ElementStep::Row(_), rest @ ..] = path.steps()
-            && matches!(rest, [] | [ElementStep::Cell(_)])
-        {
-            let ordinal = Position::new(node.address.steps()[1].ordinal as usize);
-            if !matches!(&table,Some((id,_)) if id==pos) {
-                let raw = doc.element_range(&ElementPath::new([ElementStep::Table(*pos)]))?;
-                let block = nav::load_body(docx)?
-                    .nth(litchi_docx::BlockKind::Table, ordinal)
-                    .ok_or_else(|| refusal("the selected table has no source block"))?;
-                let bytes = block.xml_bytes();
-                let same = bytes == &doc.xml_bytes()[raw.clone()]
-                    && memchr::memmem::find(bytes, b"sdt").is_none()
-                    && memchr::memmem::find(bytes, b"customXml").is_none();
-                table = Some((*pos, same.then_some((block, raw.start))));
-            }
-            if let Some((_, Some((block, start)))) = &table {
-                let child = match &node.value {
-                    Value::Row(r) => r.xml_bytes(),
-                    Value::Cell(c) => c.xml_bytes(),
-                    _ => unreachable!(),
-                };
-                let bytes = block.xml_bytes();
-                if let Some(offset) = child.as_ptr().addr().checked_sub(bytes.as_ptr().addr())
-                    && offset.saturating_add(child.len()) <= bytes.len()
-                {
-                    let at = start + offset;
-                    ranges.push((at..at + child.len(), node.kind == Kind::Row));
-                    continue;
-                }
-            }
-        }
-        ranges.push((doc.element_range(&path)?, node.kind == Kind::Row));
-    }
-    ranges.sort_unstable_by_key(|(r, _)| r.start);
-    Ok(ranges)
 }
 
 pub(super) fn remove(
@@ -215,13 +181,21 @@ pub(super) fn remove(
     let mut ids = identifiers(records);
     let mut requested = meta.id.as_ref();
     let attributes = meta.attributes(doc);
-    let ranges = ranges(docx, doc, nodes)?;
+    let mut grid = Grid::read(doc)?;
+    let mut ranges = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        ranges.push((
+            grid.range(doc, &structural_path(node)?)?,
+            node.kind == Kind::Row,
+        ));
+    }
+    ranges.sort_unstable_by_key(|(r, _)| r.start);
     let mut cancel = HashMap::new();
     let mut added = HashSet::new();
     let mut edits = Vec::new();
     let mut shift = 0;
     for (range, row) in ranges {
-        let member = Member::new(&xml[range.clone()], ns, row)?;
+        let member = Member::new(&grid, range.start, &xml[range.clone()], ns, row)?;
         let props = range.start + member.props.start..range.start + member.props.end;
         let first = records.partition_point(|r| offset(r).is_some_and(|at| at < props.start));
         let mut inserted = false;

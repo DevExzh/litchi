@@ -79,6 +79,8 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"sectPr" => "sectPr",
         b"pPrChange" => "pPrChange",
         b"tcPrChange" => "tcPrChange",
+        b"trPrChange" => "trPrChange",
+        b"tblPrEx" => "tblPrEx",
         b"sdtContent" => "sdtContent",
         b"sdt" => "sdt",
         b"customXml" => "customXml",
