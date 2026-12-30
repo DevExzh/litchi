@@ -275,6 +275,9 @@ impl RunFormatPatch {
     // Different selected runs may already use variants of the requested
     // role. Keep the original charset of each matching run.
     pub(super) fn for_run(mut self, source: &Package, f: &Formatting) -> Self {
+        if f.character_style.is_none() && self.style == super::slot(0) {
+            self.style = None;
+        }
         if self.style.is_some() && self.style != f.character_style.and_then(super::slot) {
             self = self.style_defaults(source);
             if let Some(old) = f.character_style.and_then(super::slot) {

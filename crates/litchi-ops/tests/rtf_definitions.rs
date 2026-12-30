@@ -471,3 +471,57 @@ fn setting_the_displayed_label_preserves_literal_percent_digits() {
     let g = f.set(path, Props::from_wire([("lvlText", text)])).unwrap();
     assert_eq!(g.to_bytes().unwrap(), source);
 }
+
+#[test]
+fn empty_character_style_detaches_only_the_selected_run() {
+    let f = open_bytes(
+        br"{\rtf1{\stylesheet{\*\cs1\additive\b Ink;}}\pard{\cs1\b First}{\cs1\b\i Next}\par}"
+            .as_slice(),
+    )
+    .unwrap();
+    let path = "/body/p[1]/r[1]";
+    let props = Props::from_wire([("rStyle", "")]);
+    let edit = f.edit(|e| e.set(path, props.clone())).unwrap();
+    let g = edit.file();
+    assert!(
+        g.get(path)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .all(|p| p.key() != "rStyle")
+    );
+    assert_eq!(value(g, "/body/p[1]/r[2]", "rStyle"), "Ink");
+    assert_eq!(
+        g.set(path, props).unwrap().to_bytes().unwrap(),
+        g.to_bytes().unwrap()
+    );
+    assert_eq!(
+        edit.patch().inverse().apply(g).unwrap().to_bytes().unwrap(),
+        f.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn clearing_a_run_style_keeps_explicit_formatting_in_either_order() {
+    let f = open_bytes(
+        br"{\rtf1{\stylesheet{\*\cs1\additive\b Ink;}}\pard{\cs1\b First} Plain\par}".as_slice(),
+    )
+    .unwrap();
+    let path = "/body/p[1]/r[1]";
+    for props in [
+        props! {Key::wire("rStyle")=>"",Key::wire("bold")=>true},
+        props! {Key::wire("bold")=>true,Key::wire("rStyle")=>""},
+    ] {
+        let g = f.set(path, props).unwrap();
+        assert_eq!(value(&g, path, "bold"), "true");
+        assert_eq!(value(&g, "/body/p[1]/r[2]", "bold"), "false");
+    }
+    assert_eq!(
+        f.to_bytes().unwrap(),
+        f.set("/body/p[1]/r[2]", Props::from_wire([("rStyle", "")]))
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+    );
+}

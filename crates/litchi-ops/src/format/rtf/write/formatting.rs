@@ -110,7 +110,7 @@ pub(super) fn run_format_patch(
         .iter()
         .filter(|(k, _)| k.as_str().eq_ignore_ascii_case("rStyle"))
     {
-        let name = value.as_text().filter(|s| !s.is_empty()).ok_or_else(|| {
+        let name = value.as_text().ok_or_else(|| {
             Error::new(Code::InvalidValue, "expected an RTF character style name")
                 .with_property_wire(key.as_str())
         })?;

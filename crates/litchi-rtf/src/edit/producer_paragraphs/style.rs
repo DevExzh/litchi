@@ -278,10 +278,16 @@ impl Characters {
 impl RunFormatPatch {
     /// Apply an additive character style and its declared formatting.
     /// Word expects the effective controls alongside the style number.
+    /// An empty name removes the character style.
     ///
     /// # Errors
     /// Refuses a missing or ambiguous character style.
     pub fn character_style(source: &Package, name: &str) -> Result<Self, Error> {
+        if name.is_empty() {
+            let mut run = Self::new();
+            run.style = edit::slot(0);
+            return Ok(run);
+        }
         let invalid = || Error::unsupported_source("choose a unique RTF character style by name");
         let mut matches = source
             .styles()

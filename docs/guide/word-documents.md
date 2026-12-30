@@ -191,8 +191,9 @@ Renaming keeps references intact. Removing an unlocked non-default style
 leaves the direct formatting in place. Detach dependent styles in Word
 before removing their parent.
 
-On a body run, `rStyle` selects a character style by name. An explicit
-run setting in the same command takes precedence. Changing a style
+On a body run, `rStyle` selects a character style by name. Set `rStyle` to
+an empty string to clear it. Explicit run settings in the same command
+take precedence. Changing a style
 definition leaves the direct formatting of existing text intact.
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
