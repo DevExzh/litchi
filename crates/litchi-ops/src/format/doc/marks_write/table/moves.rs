@@ -1,0 +1,128 @@
+//! Resolve DOC move destinations against the original body.
+
+use super::{
+    Code, Error, FileFormat, Item, LimitKind, Node, Result, SemanticLimits, limit, rows,
+    unsupported,
+};
+use crate::Placement;
+use crate::format::doc::{Nav, WriteCommit};
+use litchi_core::Position;
+
+fn ordinal(node: &Node<'_>) -> Result<usize> {
+    node.own_position()
+        .map(Position::get)
+        .ok_or_else(|| unsupported("missing DOC table or row position"))
+}
+
+fn owner(node: &Node<'_>) -> Result<litchi_doc::Table> {
+    if !matches!(node.item(), Item::Row(_)) {
+        return Err(unsupported("choose a DOC row as the anchor"));
+    }
+    node.row_owner()?
+        .ok_or_else(|| unsupported("select a row in a DOC body table"))
+}
+
+fn same_table(source: &Node<'_>, target: &litchi_doc::Table) -> Result<bool> {
+    let Item::Row(row) = source.item() else {
+        return Err(unsupported("select a DOC row"));
+    };
+    if target
+        .cp_range()
+        .zip(row.cp_range())
+        .is_some_and(|(t, r)| t.encloses(r))
+    {
+        return Ok(true);
+    }
+    if super::cells::columns(target.iter_rows().as_slice())?
+        != super::cells::columns(owner(source)?.iter_rows().as_slice())?
+    {
+        return Err(
+            unsupported("DOC rows in different tables must have matching cell counts")
+                .with_suggestion("choose a table with the same number of columns"),
+        );
+    }
+    Ok(false)
+}
+
+pub(in crate::format::doc) fn move_row(
+    node: &Node<'_>,
+    placement: &Placement<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let doc = node.doc;
+    let nav = Nav::new(doc);
+    let Item::Row(row) = node.item() else {
+        return Err(unsupported("select a DOC row"));
+    };
+    let from = ordinal(node)?;
+    let parent;
+    let owned;
+    // An anchor refers to the original row. A numeric index refers to
+    // the remaining rows once the source has been detached.
+    let (table, numbered, anchor) = match placement {
+        Placement::Before(path) | Placement::After(path) => {
+            let target = crate::path::resolve::get(&nav, path)?;
+            owned = owner(&target)?;
+            (
+                &owned,
+                None,
+                Some(ordinal(&target)? + usize::from(matches!(placement, Placement::After(_)))),
+            )
+        },
+        Placement::Into(path, position) => {
+            parent = crate::path::resolve::get(&nav, path)?;
+            let Item::Table(table) = parent.item() else {
+                return Err(unsupported("move a DOC row into a body table"));
+            };
+            (table.as_ref(), *position, None)
+        },
+        _ => {
+            owned = owner(node)?;
+            let position = match placement {
+                Placement::Start => Some(Position::new(0)),
+                Placement::Position(p) => Some(*p),
+                _ => None,
+            };
+            (&owned, position, None)
+        },
+    };
+    let count = table.row_count()?;
+    let local = same_table(node, table)?;
+    let gap = match (anchor, numbered) {
+        (Some(i), _) => i,
+        (_, None) => count,
+        (_, Some(p)) if p.get() <= count.saturating_sub(usize::from(local)) => {
+            p.get() + usize::from(local && from < p.get())
+        },
+        _ => {
+            return Err(Error::new(
+                Code::OutOfRange,
+                "row position outside the destination DOC table",
+            )
+            .with_format(FileFormat::Doc));
+        },
+    };
+    limit(LimitKind::Operations, 1, limits.max_operations())?;
+    let mut edit = doc.native_edit(limits)?;
+    edit.move_table_row(row, table, Position::new(gap))
+        .map_err(rows::failure)?;
+    doc.publish(edit, 1, limits)
+}
+
+pub(in crate::format::doc) fn swap(
+    first: &Node<'_>,
+    second: &Node<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    limit(LimitKind::Operations, 2, limits.max_operations())?;
+    let mut edit = first.doc.native_edit(limits)?;
+    match (first.item(), second.item()) {
+        (Item::Row(a), Item::Row(b)) => {
+            same_table(first, &owner(second)?)?;
+            edit.swap_table_rows(a, b)
+        },
+        _ => return Err(unsupported("select two DOC rows to swap")),
+    }
+    .map_err(rows::failure)?;
+    first.doc.publish(edit, 2, limits)
+}

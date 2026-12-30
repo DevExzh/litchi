@@ -675,6 +675,16 @@ litchi add report.doc '/body/tbl[1]' --from '/body/tbl[1]/tr[2]' --after '/body/
 litchi remove report.doc '/body/tbl[1]/tr[1]'
 ```
 
+Move a row by its zero-based index after removing it, or place it before
+or after another row. Use `--to` to move it to another table. To move or
+swap rows across tables, both tables must have the same column count
+throughout. The row keeps its cell widths, formatting and complete fields.
+
+```sh
+litchi move report.doc '/body/tbl[1]/tr[2]' --to '/body/tbl[2]' --index 0
+litchi swap report.doc '/body/tbl[2]/tr[1]' '/body/tbl[2]/tr[2]'
+```
+
 Removing the last row removes its table. To remove a whole table directly,
 use `remove` on its path. A template row or copy source must have no nested
 table or merged cells. Edits that would split a vertical merge or detach a

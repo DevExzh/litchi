@@ -1,0 +1,85 @@
+//! Relocate whole row marks with their text, formatting and field characters.
+
+use super::{COMPLEX, Edit, Error, Refusal, Result, rows};
+use crate::body_text::stories;
+use crate::tracked_revision::{Splices, StorySlot, StoryText};
+use crate::{CpRange, Row, Table};
+use litchi_core::Position;
+
+impl Edit {
+    pub(crate) fn move_table_row(&mut self, row: &Row, table: &Table, gap: Position) -> Result<()> {
+        let source = self.row_range(row)?;
+        let (_, at) = self.row_insertion(table, gap)?;
+        if at == source.start || at == source.end {
+            return Ok(());
+        }
+        rows::check_merge(row)?;
+        if self
+            .editor
+            .exposes_nested_table(source)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::NestedTable));
+        }
+        self.exchange_rows(source, CpRange { start: at, end: at })
+    }
+
+    pub(crate) fn swap_table_rows(&mut self, a: &Row, b: &Row) -> Result<()> {
+        rows::check_merge(a)?;
+        rows::check_merge(b)?;
+        self.exchange_rows(self.row_range(a)?, self.row_range(b)?)
+    }
+
+    // An empty range denotes an insertion. Capture both sides in the
+    // original coordinates, then splice from right to left in one editor.
+    fn exchange_rows(&mut self, a: CpRange, b: CpRange) -> Result<()> {
+        if a == b {
+            return Ok(());
+        }
+        let (left, right) = (a.min(b), a.max(b));
+        if left.end > right.start {
+            return Err(COMPLEX);
+        }
+        self.ensure_structural_capacity()?;
+        let added = left.len() as usize + right.len() as usize;
+        self.ensure_replacement_capacity(added)?;
+        let mut editor = self.editor.table_candidate().map_err(Error::Invalid)?;
+        let capture = |range: CpRange| {
+            self.check_row_content(range)?;
+            if range.is_empty() {
+                Ok(StoryText::default())
+            } else {
+                // Inserting the replacement must not extend a bookmark
+                // ending at this row's first character.
+                if !a.is_empty() && !b.is_empty() {
+                    self.check_row_boundaries(CpRange {
+                        start: range.start,
+                        end: range.start,
+                    })?;
+                }
+                editor.capture_row(range).map_err(stories::anchored)
+            }
+        };
+        let first = capture(left)?;
+        let last = capture(right)?;
+        let effects = editor.pending_effects.detach(left);
+        let other = editor.pending_effects.detach(right);
+        let mut work = Splices::default();
+        for (range, text) in [(right, &first), (left, &last)] {
+            editor
+                .splice_story(
+                    &mut work,
+                    StorySlot::Main,
+                    0,
+                    (range.start, range.end),
+                    text,
+                )
+                .map_err(stories::anchored)?;
+        }
+        editor
+            .pending_effects
+            .attach(effects, right.end - left.len())?;
+        editor.pending_effects.attach(other, left.start)?;
+        self.adopt_stories(editor, work, added)
+    }
+}

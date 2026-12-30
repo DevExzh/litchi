@@ -1674,6 +1674,9 @@ impl Doc {
             if node.element_kind() == super::spec::Kind::Section {
                 return super::marks_write::section::move_break(&node, &nav, &placement, limits);
             }
+            if node.element_kind() == super::spec::Kind::Row {
+                return super::marks_write::table::moves::move_row(&node, &placement, limits);
+            }
             let from = paragraph_position(&node)?;
             let count = self.body_paragraph_count()?;
             let to = move_destination(self, from, count, &placement)?;
@@ -1697,8 +1700,13 @@ impl Doc {
         self.check_source()?;
         let result = (|| {
             let nav = Nav::new(self);
-            let left = paragraph_position(&crate::path::resolve::get(&nav, &left)?)?;
-            let right = paragraph_position(&crate::path::resolve::get(&nav, &right)?)?;
+            let left = crate::path::resolve::get(&nav, &left)?;
+            let right = crate::path::resolve::get(&nav, &right)?;
+            if left.element_kind() == super::spec::Kind::Row {
+                return super::marks_write::table::moves::swap(&left, &right, limits);
+            }
+            let left = paragraph_position(&left)?;
+            let right = paragraph_position(&right)?;
             limit(LimitKind::Operations, 2, limits.max_operations())?;
             let mut edit = self.native_edit(limits)?;
             edit.swap_paragraphs(

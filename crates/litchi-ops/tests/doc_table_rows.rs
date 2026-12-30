@@ -451,3 +451,122 @@ fn copy_reports_the_source_kind_before_the_destination() {
     let err = file.add("/body", NewNode::copy_from(FIRST)).unwrap_err();
     assert!(err.message().contains("under its table"), "{err}");
 }
+
+const OTHER: &str = "/body/tbl[2]";
+const DRINK: &str = "/body/tbl[2]/tr[1]";
+
+fn two_tables() -> File {
+    new_table()
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .with_props(Props::from_wire([
+                    ("data", "Drink,Price;Tea🍵,2"),
+                    ("colWidths", "2400,3600"),
+                ]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file
+}
+
+fn check_sequence(source: &File, items: &[BatchItem<'_>], expected: &File) {
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source
+            .batch_with(
+                items,
+                &litchi_ops::batch::Options::new()
+                    .mode(mode)
+                    .unsupported(litchi_ops::batch::Unsupported::Warn),
+            )
+            .unwrap();
+        assert!(result.file().to_bytes().unwrap() == expected.to_bytes().unwrap());
+        let undone = result.patch().inverse().apply(result.file()).unwrap();
+        assert!(undone.to_bytes().unwrap() == source.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn move_and_swap_rows_keep_their_cells_and_formatting() {
+    let source = two_tables()
+        .set(
+            "/body/tbl[1]/tr[2]/tc[1]",
+            Props::from_wire([("fill", "#AABBCC")]),
+        )
+        .unwrap();
+    let moved = source
+        .move_to(SECOND, Placement::after(DRINK).unwrap())
+        .unwrap();
+    assert_eq!(cell(&moved, 2), "Pears");
+    assert_eq!(
+        property(&moved, "/body/tbl[2]/tr[2]/tc[1]", "fill"),
+        property(&source, "/body/tbl[1]/tr[2]/tc[1]", "fill")
+    );
+    let swapped = moved.swap(FIRST, "/body/tbl[2]/tr[3]").unwrap();
+    assert_eq!(cell(&swapped, 1), "Tea🍵");
+    let mut move_row = BatchItem::new("move");
+    move_row.path = Some(SECOND.into());
+    move_row.to = Some(OTHER.into());
+    move_row.index = Some(1);
+    let mut swap = BatchItem::new("swap");
+    swap.path = Some(FIRST.into());
+    swap.path2 = Some("/body/tbl[2]/tr[3]".into());
+    check_sequence(&source, &[move_row, swap], &swapped);
+    let dump = swapped.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(cell(replay.file(), 1), "Tea🍵");
+    }
+}
+
+#[test]
+fn move_and_swap_within_word_table() {
+    let source = open_bytes(WORD.to_vec()).unwrap();
+    let moved = source.move_to(FIRST, 1usize).unwrap();
+    assert_eq!(cell(&moved, 1), "Apples");
+    assert_eq!(cell(&moved, 2), "Item");
+    let mut item = BatchItem::new("move");
+    item.path = Some(FIRST.into());
+    item.after = Some(SECOND.into());
+    check_sequence(&source, &[item], &moved);
+    let swapped = moved.swap(SECOND, FIRST).unwrap();
+    assert_eq!(cell(&swapped, 1), "Item");
+    assert_eq!(cell(&swapped, 2), "Apples");
+    assert_eq!(
+        property(&source, FIRST, "header"),
+        property(&swapped, FIRST, "header")
+    );
+}
+
+#[test]
+fn row_moves_refuse_bad_shapes_anchors_and_vertical_merges() {
+    let different = new_table()
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .with_props(Props::from_wire([("data", "Only")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    for err in [
+        different.swap(FIRST, DRINK).unwrap_err(),
+        different
+            .move_to(FIRST, Placement::inside(OTHER).unwrap())
+            .unwrap_err(),
+    ] {
+        assert!(err.message().contains("cell counts"), "{err}");
+    }
+    assert!(
+        different
+            .move_to(FIRST, Placement::before("/body/tbl[1]/col[1]").unwrap())
+            .is_err()
+    );
+    let merged = include_bytes!("../../../test-data/ole/doc/table-merged-cells.doc");
+    let file = open_bytes(merged.to_vec()).unwrap();
+    let err = file.swap(FIRST, SECOND).unwrap_err();
+    assert!(err.message().contains("vertical merge"), "{err}");
+}
