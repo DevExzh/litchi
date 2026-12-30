@@ -19,6 +19,7 @@ use std::collections::HashSet;
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     Set(NativeScalar, Option<super::DateFormat>),
+    Formula(String),
     Remove,
     Format {
         targets: Vec<CellTarget>,
@@ -71,6 +72,12 @@ impl Plan {
                     changed |= edit.set_format(at, &format).map_err(native_error)?;
                 }
                 Ok(changed)
+            },
+            Action::Formula(text) => {
+                edit.set_formula_text(self.target.reference, text)
+                    .map_err(|e| {
+                        super::cell::assignment_error(e, self.key.as_deref().unwrap_or("formula"))
+                    })
             },
             Action::Remove => edit.remove(self.target.reference).map_err(native_error),
             Action::Format { targets, format } => {
@@ -138,9 +145,8 @@ impl Xlsb {
             }
             let assignments = cell_assignments(self, props, limits)
                 .map_err(|error| super::content::spelled(error, props))?;
-            if assignments.formula.is_some()
-                || (assignments.date.is_some()
-                    && self.signature() == crate::format::signature::Signature::Signed)
+            if ((assignments.formula.is_some() || assignments.date.is_some())
+                && self.signature() == crate::format::signature::Signature::Signed)
                 || assignments.retype.is_some()
                 || props.cell_decimal().is_some()
             {
@@ -150,6 +156,7 @@ impl Xlsb {
                 // Mixed writes and the signed-package cancellation proof use
                 // the ordinary cell route.
                 if assignments.value.is_some()
+                    || assignments.formula.is_some()
                     || self.signature() == crate::format::signature::Signature::Signed
                 {
                     return Ok(None);
@@ -175,12 +182,14 @@ impl Xlsb {
             if range.is_some() {
                 return Ok(None);
             }
-            let Some(value) = assignments.value.as_ref().cloned() else {
-                // Empty property sets retain XLSX's admitted no-op
-                // behavior, but do not enter a payload run.
+            check_cell_limits(1, &assignments, limits)?;
+            let action = if let Some(text) = assignments.formula {
+                Action::Formula(text)
+            } else if let Some(value) = assignments.value {
+                Action::Set(value, assignments.date)
+            } else {
                 return Ok(None);
             };
-            check_cell_limits(1, &assignments, limits)?;
             let Some(targets) = resolve_cell_targets(self, target, limits)? else {
                 return Ok(None);
             };
@@ -197,7 +206,7 @@ impl Xlsb {
             };
             Ok(Some(Plan {
                 target,
-                action: Action::Set(value, assignments.date),
+                action,
                 staged_bytes: assignments.staged_bytes,
                 original,
                 original_known,
@@ -334,7 +343,7 @@ impl Run {
 
     fn needs_flush(&self, plan: &Plan, max_staged_bytes: usize) -> bool {
         plan.target.sheet != self.sheet
-            || (matches!(plan.action, Action::Set(..))
+            || (matches!(plan.action, Action::Set(..) | Action::Formula(_))
                 && self.edit.is_removed(plan.target.reference))
             || self
                 .items
@@ -354,8 +363,9 @@ impl Run {
     fn rename(&mut self, plan: &mut Plan) -> Result<Option<Renamed>> {
         let mut blank = NativeScalar::Blank;
         let (value, date) = match &mut plan.action {
-            Action::Set(value, date) => (value, *date),
-            Action::Remove => (&mut blank, None),
+            Action::Set(value, date) => (Some(value), *date),
+            Action::Formula(_) => (None, None),
+            Action::Remove => (Some(&mut blank), None),
             Action::Format { .. } => return Ok(None),
         };
         let headers = match &mut self.headers {
@@ -374,7 +384,7 @@ impl Run {
         } else {
             None
         };
-        let old = headers.take(&self.base, at, Some(value), code, key)?;
+        let old = headers.take(&self.base, at, value, code, key)?;
         if let Err(error) = headers.check(key) {
             old.map(|old| headers.rename(old));
             return Err(error);
@@ -529,7 +539,7 @@ fn logical_noop(items: &[Item]) -> bool {
             Action::Set(value, _) => Some(value.clone()),
             Action::Remove if plan.present => None,
             Action::Remove => plan.original.clone(),
-            Action::Format { .. } => return false,
+            Action::Formula(_) | Action::Format { .. } => return false,
         };
         final_values.insert(plan.key(), final_value);
     }

@@ -920,3 +920,35 @@ fn removing_a_group_then_writing_a_different_member_observes_the_removal() {
         Some("(empty)")
     );
 }
+
+#[test]
+fn consecutive_shared_formula_writes_share_one_snapshot() {
+    use litchi_ops::{Key, props};
+    let file = open_owner(OWNERS, false);
+    let edit = file
+        .edit(|tx| {
+            for row in 6..66 {
+                tx.set(
+                    format!("Sheet1!D{row}").as_str(),
+                    props! {Key::wire("formula")=>"1+2"},
+                )?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert_eq!(edit.diagnostics().commits(), 1);
+    assert_eq!(edit.diagnostics().operations(), 60);
+    assert_eq!(
+        cell_property(edit.file(), "Sheet1!D65", "formula").as_deref(),
+        Some("(1+2)")
+    );
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}
