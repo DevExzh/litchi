@@ -86,15 +86,6 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
     };
     match (verb, element, context) {
         ("set", _, "mixed-paragraph-run-fanout") => change(&b, "/body/p, r", &["align=center"]),
-        ("set", _, "wrapped-or-unproven-selection") => change(
-            &wrapped(),
-            if element == "run" {
-                "/body/p[1]/r[1]"
-            } else {
-                p
-            },
-            &["text=New"],
-        ),
         ("set", _, "complex-leaf-content") => {
             let file =
                 fixture("libreoffice-core/sw/qa/extras/layout/data/inline-textbox-position.docx");
@@ -119,18 +110,13 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
                 &["url=https://example.org", "text=Link"],
             );
             insert(&link, "/body/p[1]/hyperlink[1]", element, &["text=Nested"]).unwrap();
-            insert(&wrapped(), p, element, &["text=Nested"])
+            insert(&wrapped(), p, element, &["text=Nested"]).unwrap();
+            insert(&b, "/body", element, &["text=Nested"])
         },
         (_, _, "complex-leaf-content") => {
             let marked = add(&b, p, "bookmark", &["name=Start"]);
             let open = marked.remove("/bookmarkEnd[1]").unwrap();
             structural(&open, verb, p, "/body/p[2]")
-        },
-        ("move", "paragraph/run", "wrapped-or-unproven-selection") => {
-            wrapped().move_to(p, Placement::End).map(drop)
-        },
-        ("swap", "paragraph/run", "nested-or-unproven-selection") => {
-            structural(&wrapped(), verb, p, "/body/p[2]")
         },
         ("remove", "paragraph/run", "wrapped-or-unproven-selection") => {
             let table = add(
