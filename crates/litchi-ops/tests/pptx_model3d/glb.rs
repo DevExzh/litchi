@@ -300,3 +300,18 @@ fn only_incompatible_vertex_encodings_prevent_export() {
         }
     }
 }
+
+#[test]
+fn draco_without_a_fallback_names_the_compression() {
+    let (mut j, b) = triangle();
+    j["meshes"][0]["primitives"][0]["extensions"] =
+        json!({"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}});
+    j["accessors"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("bufferView");
+    let data = source(&serde_json::to_vec(&j).unwrap(), &b);
+    let error = add_glb(&new(), &data).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert!(error.message().contains("Draco"), "{error}");
+}

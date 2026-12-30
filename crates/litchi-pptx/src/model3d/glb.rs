@@ -53,8 +53,27 @@ fn offset(obj: &Value) -> Result<usize> {
 // An extension declaration alone does not tell us how vertices are stored.
 fn vertex_attributes(doc: &Value) -> Result<()> {
     let accessors = list(doc, "accessors")?;
+    let draco = "KHR_draco_mesh_compression";
+    let required = list(doc, "extensionsRequired")?.iter().any(|v| v == draco);
+    let missing = |id: &Value| {
+        index(id)
+            .ok()
+            .and_then(|i| accessors.get(i))
+            .is_none_or(|a| a.get("bufferView").is_none() && a.get("sparse").is_none())
+    };
     for mesh in list(doc, "meshes")? {
         for primitive in list(mesh, "primitives")? {
+            if primitive["extensions"].get(draco).is_some()
+                && (required
+                    || primitive["attributes"]
+                        .as_object()
+                        .is_none_or(|attrs| attrs.values().any(missing))
+                    || primitive.get("indices").is_some_and(missing))
+            {
+                return Err(invalid(
+                    "PowerPoint needs uncompressed vertex data. Export the GLB without Draco compression.",
+                ));
+            }
             for attributes in
                 std::iter::once(&primitive["attributes"]).chain(list(primitive, "targets")?)
             {
