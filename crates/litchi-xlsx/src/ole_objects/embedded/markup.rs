@@ -184,13 +184,11 @@ impl Grid {
             };
             match (depth, element.local_name().as_ref()) {
                 (1, b"sheetFormatPr") => {
-                    let base = number(element, b"baseColWidth").unwrap_or(8.0);
-                    grid.default_column_px = match number(element, b"defaultColWidth") {
-                        Some(width) => column_pixels(width),
-                        // `baseColWidth` digits and 5 pixels of padding,
-                        // rounded up to a multiple of 8 pixels.
-                        None => ((base * 7.0 + 5.0) / 8.0).ceil() * 8.0,
-                    };
+                    let width = crate::Width::sheet_default(
+                        attribute(element, b"baseColWidth").and_then(|value| value.parse().ok()),
+                        number(element, b"defaultColWidth"),
+                    );
+                    grid.default_column_px = column_pixels(width.get());
                     if let Some(height) = number(element, b"defaultRowHeight") {
                         grid.default_row_pt = height.max(0.0);
                     }

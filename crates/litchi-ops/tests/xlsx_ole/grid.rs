@@ -442,3 +442,28 @@ fn default_row_heights_are_rounded_before_summing() {
         "{vml}"
     );
 }
+
+#[test]
+fn zero_base_column_width_uses_the_same_default_for_anchors_and_insertions() {
+    let book = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    let book = worksheet::change_part(&book, "xl/worksheets/sheet1.xml", |s| {
+        s.replace(
+            "<sheetData",
+            r#"<sheetFormatPr baseColWidth="0" defaultRowHeight="15"/><sheetData"#,
+        )
+    });
+    for file in [&book, &placement(&book, false)] {
+        let moved = run(
+            file,
+            r#"[{"command":"add","parent":"/Sheet1","type":"column","index":3}]"#,
+            BatchMode::Atomic,
+        );
+        assert_eq!(prop(&moved, PATH, "anchor"), "B2:F7");
+    }
+    let fixed = run(
+        &placement(&book, false),
+        &format!("[{INSERT_COL}]"),
+        BatchMode::Atomic,
+    );
+    assert_eq!(prop(&fixed, PATH, "anchor"), "B2:F7");
+}
