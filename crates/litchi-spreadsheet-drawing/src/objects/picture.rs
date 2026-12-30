@@ -3,7 +3,7 @@
 
 mod effects;
 mod media;
-pub use media::{add_preview, replace_source, replace_source_by_id};
+pub use media::{add_preview, replace_source, replace_source_by_id, visit_relationships};
 pub(super) mod source;
 pub use effects::{Effects, Gradient};
 
@@ -454,6 +454,15 @@ enum Selection {
     DrawingId(u32),
 }
 
+// NsReader retains character references in namespace declarations.
+fn is_relationship(ns: ResolveResult<'_>) -> Result<bool> {
+    let ResolveResult::Bound(n) = ns else {
+        return Ok(false);
+    };
+    let uri = lexical::spanned_string(n.as_ref())?;
+    Ok(uri == STRICT_REL || uri == super::RELATIONSHIP_NS)
+}
+
 // Match expanded names within the selected anchor. Count references throughout
 // the part, including extensions and objects that have no public projection.
 fn locate<'a>(
@@ -609,19 +618,7 @@ fn locate<'a>(
                 continue;
             }
             let (ns, key) = reader.resolver().resolve_attribute(attr.key);
-            let relationship = if let ResolveResult::Bound(n) = ns {
-                // NsReader retains references in namespace declarations. A
-                // second use of the same relationship can have an aliased prefix.
-                if n.as_ref().contains(&b'&') {
-                    let uri = lexical::spanned_string(n.as_ref())?;
-                    uri == STRICT_REL || uri == super::RELATIONSHIP_NS
-                } else {
-                    n.as_ref() == STRICT_REL.as_bytes()
-                        || n.as_ref() == super::RELATIONSHIP_NS.as_bytes()
-                }
-            } else {
-                false
-            };
+            let relationship = is_relationship(ns)?;
             if slot == CLICK && key.as_ref() == b"id" {
                 if !relationship || std::mem::replace(&mut has_id, true) {
                     return Err(ambiguous());

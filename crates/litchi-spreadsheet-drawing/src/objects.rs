@@ -17,7 +17,7 @@ mod scan;
 pub use picture::source::DrawingSource;
 pub use picture::{
     Effects, Gradient, PictureFormat, add_preview, format_picture, format_shape, replace_source,
-    replace_source_by_id,
+    replace_source_by_id, visit_relationships,
 };
 use scan::scan;
 
@@ -1967,12 +1967,17 @@ pub fn detach(xml: &[u8], kind: ElementKind, index: usize, limits: &Limits) -> R
     let span = select(xml, kind, index, limits)?;
     let mut out = Vec::with_capacity(xml.len());
     out.extend_from_slice(xml);
-    let fragment: Vec<u8> = out.drain(span).collect();
-    let rest = String::from_utf8_lossy(&out).into_owned();
-    let released = relationship_ids(&fragment)
-        .into_iter()
-        .filter(|id| !rest.contains(&format!("\"{id}\"")))
-        .collect();
+    out.drain(span.clone());
+    let mut released = Vec::new();
+    let mut retained = std::collections::HashSet::new();
+    visit_relationships(xml, &mut |pos, id| {
+        if span.contains(&pos) {
+            released.push(id.to_owned());
+        } else {
+            retained.insert(id.to_owned());
+        }
+    })?;
+    released.retain(|id| !retained.contains(id));
     Ok(Detached { xml: out, released })
 }
 

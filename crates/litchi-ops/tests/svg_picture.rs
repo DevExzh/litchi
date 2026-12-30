@@ -309,22 +309,66 @@ fn worksheet_replacement_resolves_encoded_preview_ids() {
         let (before, second) = xml.rsplit_once("<xdr:pic>").unwrap();
         let changed = second.replacen("r:embed=\"rId", "r:embed=\"rI&#100;", 1);
         assert_ne!(changed, second);
-        let bytes = file.to_bytes().unwrap();
-        let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
-        let path = litchi_opc::PackURI::new(name).unwrap();
-        package
-            .replace_part_payloads(vec![(
-                path,
-                format!("{before}<xdr:pic>{changed}").into_bytes(),
-            )])
-            .unwrap();
-        let mut bytes = Vec::new();
-        package.write_to(&mut bytes).unwrap();
-        let original = open_bytes(bytes).unwrap();
+        let original = with_part(
+            &file,
+            name,
+            format!("{before}<xdr:pic>{changed}").into_bytes(),
+        );
         let replaced = original
             .set("/sheet[1]/picture[2]", props! {Key::wire("src")=>src(PNG)})
             .unwrap();
         assert_eq!(image(&replaced, "/sheet[1]/picture[2]"), PNG);
         assert!(member(&replaced, name).starts_with(before));
+    }
+}
+
+fn with_part(file: &File, name: &str, data: Vec<u8>) -> File {
+    let bytes = file.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let path = litchi_opc::PackURI::new(name).unwrap();
+    package.replace_part_payloads(vec![(path, data)]).unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    open_bytes(bytes).unwrap()
+}
+
+#[test]
+fn removing_one_shared_picture_keeps_the_survivors_decoded_references() {
+    let fixture = sample("libreoffice-core/sc/qa/unit/data/xlsx/tdf169496_hidden_graphic.xlsx");
+    let first = "/sheet[1]/picture[1]";
+    let expected = image(&fixture, "/sheet[1]/picture[2]");
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some(first.into());
+    let mut caption = BatchItem::new("set");
+    caption.path = Some(first.into());
+    caption.props = Some(litchi_ops::Props::from_wire([("alt", "keep")]));
+    for quote in ["'", "\""] {
+        let part = "/xl/drawings/drawing1.xml";
+        let xml = member(&fixture, part);
+        let (before, second) = xml.rsplit_once("<xdr:pic>").unwrap();
+        let changed = second
+            .replace(
+                "r:embed=\"rId1\"",
+                &format!("r:embed={quote}rI&#100;1{quote}"),
+            )
+            .replace(
+                "r:embed=\"rId2\"",
+                &format!("r:embed={quote}rI&#x64;2{quote}"),
+            );
+        assert_ne!(second, changed);
+        let file = with_part(
+            &fixture,
+            part,
+            format!("{before}<xdr:pic>{changed}").into_bytes(),
+        );
+        let single = file.remove(first).unwrap();
+        assert_eq!(image(&single, first), expected);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch([&remove, &caption], mode).unwrap();
+            let saved = open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+            assert_eq!(image(&saved, first), expected);
+            let original = batch.patch().inverse().apply(batch.file()).unwrap();
+            assert!(file.to_bytes().unwrap() == original.to_bytes().unwrap());
+        }
     }
 }

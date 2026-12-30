@@ -4,7 +4,7 @@
 use litchi_ooxml_common::picture::{Blip, SVG, TRANSPARENT_PNG};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, constants::relationship_type as rt};
-use quick_xml::{Reader, XmlVersion, events::Event};
+use quick_xml::{NsReader, events::Event};
 
 use super::{BLIP, ElementKind, Error, Limits, Result, STRICT_REL, Selection, locate};
 
@@ -141,28 +141,14 @@ fn replace(
     // Keep a relationship referenced anywhere else, also by an unprojected
     // object, through another prefix or a character reference.
     let mut released = [blip.raster(), blip.svg()];
-    let mut reader = Reader::from_reader(next.as_slice());
-    loop {
-        match reader.read_event().map_err(|_| ambiguous())? {
-            Event::Start(tag) | Event::Empty(tag) => {
-                for attr in tag.checked_attributes() {
-                    let attr = attr.map_err(|_| ambiguous())?;
-                    if attr.key.prefix().is_some() {
-                        let value = attr
-                            .normalized_value(XmlVersion::Explicit1_0)
-                            .map_err(|_| ambiguous())?;
-                        for id in &mut released {
-                            if *id == Some(value.as_ref()) {
-                                *id = None;
-                            }
-                        }
-                    }
-                }
-            },
-            Event::Eof => break,
-            _ => {},
+    visit_relationships(&next, &mut |_, value| {
+        for id in &mut released {
+            if *id == Some(value) {
+                *id = None;
+            }
         }
-    }
+    })
+    .map_err(|_| ambiguous())?;
     for id in released.into_iter().flatten() {
         rels.remove(id);
     }
@@ -192,4 +178,32 @@ fn replace(
         }
     }
     Ok(touched)
+}
+
+/// Visit each relationship reference with the byte offset of its start tag.
+/// Read the whole drawing so that inherited bindings and extensions count.
+///
+/// # Errors
+/// Returns an error for malformed drawing markup or relationship values.
+pub fn visit_relationships(xml: &[u8], visit: &mut dyn FnMut(usize, &str)) -> Result<()> {
+    let mut reader = NsReader::from_reader(xml);
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
+    loop {
+        let pos = reader.buffer_position();
+        match reader.read_event().map_err(|_| super::ambiguous())? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attr in tag.checked_attributes() {
+                    let attr = attr.map_err(|_| super::ambiguous())?;
+                    if attr.key.prefix().is_some()
+                        && super::is_relationship(reader.resolver().resolve_attribute(attr.key).0)?
+                    {
+                        let value = litchi_drawingml::lexical::string(&attr, tag.decoder())?;
+                        visit(origin.offset(pos).ok_or_else(super::ambiguous)?, &value);
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
 }

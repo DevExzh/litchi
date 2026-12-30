@@ -74,8 +74,10 @@ impl Edit {
         if rels.iter().any(|r| r.r_id().starts_with("rId0")) {
             return Err(unsupported_drawing());
         }
-        let mut references: HashMap<_, _> = rels.iter().map(|r| (r.r_id().to_owned(), 0)).collect();
-        quotes(&mut references, xml, true);
+        let mut references = HashMap::new();
+        objects::visit_relationships(xml, &mut |_, id| {
+            *references.entry(id.to_owned()).or_default() += 1;
+        })?;
         let mut owners = HashMap::new();
         for link in crate::part_edit::internal_links(self.staged.opc()) {
             if let Ok(target) = link.target_partname() {
@@ -110,20 +112,6 @@ impl Edit {
             owners,
             removed: 0,
         })
-    }
-}
-
-// Match the full-part quoted-value test in objects::detach, including
-// references inside unprojected anchors and extension content.
-fn quotes(counts: &mut HashMap<String, usize>, data: &[u8], add: bool) {
-    for value in data.split(|b| *b == b'"') {
-        if let Ok(value) = std::str::from_utf8(value) {
-            if let Some(n) = counts.get_mut(value) {
-                *n = if add { *n + 1 } else { n.saturating_sub(1) };
-            } else if add && value.starts_with("rId") {
-                counts.insert(value.to_owned(), 1);
-            }
-        }
     }
 }
 
@@ -177,7 +165,6 @@ impl Batch {
             return Err(unsupported_drawing());
         }
         self.ids.push((self.next_id(), self.anchors.len()));
-        quotes(&mut self.references, fragment.as_bytes(), true);
         let slots = if kind == ElementKind::Picture {
             &mut self.pictures
         } else {
@@ -274,6 +261,8 @@ impl Batch {
         let image = BlobPart::new(media.clone(), mime.to_owned(), data.to_vec());
         self.changes.push(BlobChange::Put(Box::new(image)));
         self.owners.insert(media.as_str().to_owned(), 1);
+        // The new picture names each allocated image exactly once.
+        *self.references.entry(id.clone()).or_default() += 1;
         Ok(id)
     }
 
@@ -351,12 +340,7 @@ impl Batch {
             let slot = self.indices(kind)?[index];
             let anchor = &mut self.anchors[slot];
             self.bytes = bytes;
-            let old = anchor
-                .replacement
-                .as_deref()
-                .unwrap_or(&self.edit.staged.blob(&self.drawing)?[anchor.span.clone()]);
-            quotes(&mut self.references, old, false);
-            quotes(&mut self.references, body, true);
+            // Geometry and formatting edits leave image and click IDs intact.
             anchor.replacement = Some(body.to_vec());
             anchor.placement = change.placement.or(anchor.placement);
         }
@@ -371,9 +355,13 @@ impl Batch {
     pub fn remove(&mut self, kind: ElementKind, index: usize) -> Result<()> {
         let (xml, range) = self.single(kind, index)?;
         let detached = objects::detach(&xml, kind, 0, &self.limits)?;
-        quotes(&mut self.references, &xml[range.clone()], false);
         for id in detached.released {
-            if self.references.get(&id).copied().unwrap_or(0) == 0 {
+            let count = self
+                .references
+                .get_mut(&id)
+                .ok_or_else(unsupported_drawing)?;
+            *count = count.checked_sub(1).ok_or_else(unsupported_drawing)?;
+            if *count == 0 {
                 self.release(&id)?;
             }
         }
