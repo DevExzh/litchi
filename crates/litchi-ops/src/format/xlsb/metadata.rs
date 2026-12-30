@@ -123,6 +123,14 @@ impl Xlsb {
         if !(metadata::is_target(target) || metadata::is_root(target) && !props.is_empty()) {
             return Ok(None);
         }
+        // Let worksheet assignments reach the tab editor on a sheet named metadata.
+        if metadata::is_target(target)
+            && metadata::sheet_assignment(props, super::spec::SHEET_PROPS)
+            && let Some(path) = target.path()
+            && crate::path::resolve::find(&super::Nav::new(self), path)?.is_some()
+        {
+            return Ok(None);
+        }
         let assignments = metadata::admit(props, FileFormat::Xlsb)?;
         self.set_metadata(&assignments, props.len(), limits)
             .map(Some)

@@ -107,6 +107,10 @@ impl MetadataNode {
     }
 
     pub(crate) fn find<'f>(file: &'f File, key: Option<&str>) -> Result<Option<Node<'f>>> {
+        let file = match file {
+            File::Signed(signed) => signed.file(),
+            file => file,
+        };
         let Some(format) = file.format() else {
             return Ok(None);
         };
@@ -214,7 +218,16 @@ pub(crate) fn resolve<'f>(
     if (key.is_none() && native(format)) || key.is_some_and(|k| !property_name(format, k)) {
         return None;
     }
-    Some(crate::path::arg::validate(path).and_then(|()| MetadataNode::find(file, key)))
+    Some(crate::path::arg::validate(path).and_then(|()| {
+        // An existing worksheet owns its name, including its ordinary child paths.
+        if key.is_none()
+            && file.family() == Some(crate::Family::Workbook)
+            && let Some(sheet) = file.find_content(path.reborrow())?
+        {
+            return Ok(Some(sheet));
+        }
+        MetadataNode::find(file, key)
+    }))
 }
 
 /// Check aliases before staging the first assignment, including when

@@ -139,7 +139,11 @@ impl<'q> Plan<'q> {
         if let Some(subject) = super::metadata::selector(query, format)
             && crate::read::Adapter::of(format).is_some()
         {
-            return Ok(super::metadata::compile(format, subject));
+            return Ok(super::metadata::compile(
+                format,
+                subject,
+                query.scope().is_some(),
+            ));
         }
         // Each format adapter adds an arm compiling for its `Inspect`
         // implementation.

@@ -76,6 +76,14 @@ impl Xlsx {
         if !(metadata::is_target(target) || root) {
             return Ok(None);
         }
+        // Let worksheet assignments reach the tab editor on a sheet named metadata.
+        if metadata::is_target(target)
+            && metadata::sheet_assignment(props, super::SHEET_CAPABILITY_PROPS)
+            && let Some(path) = target.path()
+            && crate::path::resolve::find(&super::Nav::new(self), path)?.is_some()
+        {
+            return Ok(None);
+        }
         if root
             && (props.iter().any(|(key, _)| {
                 super::spec::WORKBOOK_WRITE_TABLE

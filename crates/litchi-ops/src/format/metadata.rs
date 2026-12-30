@@ -193,6 +193,16 @@ pub(crate) fn is_root(target: &TargetArg<'_>) -> bool {
     })
 }
 
+/// A worksheet named metadata can still be renamed or configured by name.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) fn sheet_assignment(props: &Props<'_>, fields: &[crate::node::spec::PropSpec]) -> bool {
+    props.iter().any(|(key, _)| {
+        fields
+            .iter()
+            .any(|field| field.access.set && key.eq_ignore_ascii_case(field.name))
+    })
+}
+
 /// Whether any of `props` is a metadata key or `custom.<name>`.
 #[cfg(feature = "pptx")]
 pub(crate) fn names_metadata(props: &Props<'_>) -> bool {

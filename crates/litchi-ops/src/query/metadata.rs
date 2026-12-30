@@ -62,10 +62,11 @@ pub(super) fn selector<'a, 'q>(
 #[derive(Debug, Clone)]
 pub(crate) struct Selection<'q> {
     key: Option<String>,
+    rooted: bool,
     predicates: Vec<Predicate<'q>>,
 }
 
-pub(super) fn compile<'q>(format: FileFormat, subject: &Compound<'q>) -> Plan<'q> {
+pub(super) fn compile<'q>(format: FileFormat, subject: &Compound<'q>, rooted: bool) -> Plan<'q> {
     let mut plan = Plan::empty(format, &[], 0);
     let key = subject
         .element()
@@ -74,6 +75,7 @@ pub(super) fn compile<'q>(format: FileFormat, subject: &Compound<'q>) -> Plan<'q
         .map(str::to_owned);
     plan.scope = ScopePlan::Metadata(Box::new(Selection {
         key,
+        rooted,
         predicates: subject.predicates().to_vec(),
     }));
     plan
@@ -85,7 +87,7 @@ pub(super) fn prepare<'q>(format: FileFormat, arg: &QueryArg<'q>) -> Result<Opti
             return Ok(None);
         };
         super::bounds::validate(query)?;
-        compile(format, subject)
+        compile(format, subject, query.scope().is_some())
     } else if let Some(plan) = arg.plan()
         && matches!(plan.scope, ScopePlan::Metadata(_))
     {
@@ -108,7 +110,12 @@ pub(super) fn read<'f>(file: &'f File, plan: &Plan<'_>) -> Result<Option<Node<'f
         return Ok(None);
     };
     let key = subject.key.as_deref();
-    let Some(node) = MetadataNode::find(file, key)? else {
+    let found = if subject.rooted && key.is_none() {
+        file.find("/metadata")?
+    } else {
+        MetadataNode::find(file, key)?
+    };
+    let Some(node) = found else {
         return Ok(None);
     };
     for predicate in &subject.predicates {

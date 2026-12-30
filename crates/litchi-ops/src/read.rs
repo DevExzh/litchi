@@ -373,9 +373,12 @@ impl File {
         }
         let path = path.into_path()?;
         if let Some(found) = crate::node::metadata::resolve(self, &path) {
-            let found = found?;
-            return Ok(found);
+            return found;
         }
+        self.find_content(path)
+    }
+
+    pub(crate) fn find_content(&self, path: crate::path::PathArg<'_>) -> Result<Option<Node<'_>>> {
         match self {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => handle

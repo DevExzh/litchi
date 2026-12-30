@@ -325,3 +325,7 @@ fn word_body_edits_keep_the_property_parts_visible() {
     assert_eq!(props["custom.Region"], "East");
     assert!(changed.dump().unwrap().warnings().is_empty());
 }
+
+#[cfg(feature = "numbers")]
+#[path = "metadata_read/sheets.rs"]
+mod sheets;

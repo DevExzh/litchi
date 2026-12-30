@@ -15,7 +15,7 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
                 .with_format(format),
         )
     };
-    let Ok(node) = file.get("/metadata") else {
+    let Ok(Some(node)) = crate::node::MetadataNode::find(file, None) else {
         warn(out, "dump skipped unreadable document properties");
         return;
     };
