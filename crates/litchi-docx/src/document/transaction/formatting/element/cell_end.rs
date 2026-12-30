@@ -66,7 +66,8 @@ impl Edit {
                 self.insert_paragraph_at(cell, ElementAnchor::End, &NewParagraph::new())?;
                 Ok(())
             },
-            Some(BlockKind::Table) | None => Err(crate::Error::refused(
+            None => Err(super::refusal(super::Refusal::ComplexContent)),
+            Some(BlockKind::Table) => Err(crate::Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit cell contents",
                 "a table cell must end with a paragraph. Add a paragraph at the end of the cell first",
