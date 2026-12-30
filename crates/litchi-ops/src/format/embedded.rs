@@ -4,6 +4,11 @@
 //! Office Open XML. PowerPoint keeps those bytes in a native object. A
 //! Package stores the file name and original bytes in its `Ole10Native` stream.
 
+#[cfg(feature = "ppt")]
+mod ppt;
+#[cfg(feature = "ppt")]
+pub(crate) use ppt::stored_program;
+
 use litchi_core::FileFormat;
 use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
 use litchi_ooxml_common::embedded::{OFFICE, ObjectContent, Office};
@@ -70,6 +75,7 @@ pub(super) fn content_type(text: &str) -> Result<String> {
     }
 }
 
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 pub(super) fn extension(text: &str) -> Result<String> {
     let extension = text.strip_prefix('.').unwrap_or(text);
     if ObjectContent::accepts_extension(extension) {
@@ -88,6 +94,10 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     let bytes = input.0;
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
+    }
+    #[cfg(feature = "ppt")]
+    if format == FileFormat::Ppt {
+        return ppt::store(source, bytes).map(Some);
     }
     // Decide before validating a native file. Word can carry even a damaged
     // compound file as an opaque attachment.
@@ -268,6 +278,7 @@ fn office_archive(bytes: Vec<u8>) -> (Vec<u8>, Option<&'static Office>) {
     .and_then(|package| {
         let part = package.main_document_part().ok()?;
         let ty = part.content_type();
+        #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
         crate::detect::ooxml::format_for_main_content_type(ty)?;
         // A ZIP part's media type omits the main-part suffix. Macro-enabled
         // packages use .12 instead, with a distinct Word template spelling.

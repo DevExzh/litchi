@@ -451,7 +451,13 @@ impl Checks {
         if self.format == Ppt {
             let other = fixture("poi/test-data/slideshow/bug61881.ppt");
             self.check("group", &other, "/slide[3]/group[1]", &[], "name=Group");
-            self.check("ole", &other, "/slide[27]/ole[1]", &[], "name=Object");
+            self.check(
+                "ole",
+                &deck,
+                S,
+                &["src=data:text/plain;base64,TGl0Y2hp"],
+                "name=Object",
+            );
             self.check(
                 "picture",
                 &fixture("ole/ppt/ppt_with_png.ppt"),

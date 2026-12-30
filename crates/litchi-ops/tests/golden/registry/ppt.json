@@ -3343,7 +3343,7 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3357,15 +3357,18 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "progId": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": true
+          "add": true,
+          "set": true,
+          "get": true,
+          "constraint": {
+            "notEmpty": true
+          }
         },
         "linked": {
           "type": "bool",
@@ -3376,14 +3379,14 @@
         "x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3394,7 +3397,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3405,13 +3408,13 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3424,6 +3427,24 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false,
+          "constraint": {
+            "notEmpty": true
+          }
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false,
+          "constraint": {
+            "notEmpty": true
+          }
         }
       },
       "predicates": {
@@ -5252,24 +5273,6 @@
       "code": "unsupported_capability",
       "followUp": "Use separate set operations in one transaction",
       "reason": "Metadata cannot be combined with presentation preferences, so set them separately."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "ole",
-      "context": "object-storage",
-      "code": "unsupported_type",
-      "followUp": "PPT OLE object writes",
-      "reason": "Embedded objects cannot be added to PPT, so insert the object in PowerPoint."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "ole",
-      "context": "object-storage",
-      "code": "unsupported_property",
-      "followUp": "PPT OLE object writes",
-      "reason": "An embedded object cannot be replaced by editing its frame, so replace the object in PowerPoint."
     },
     {
       "subject": "operation",

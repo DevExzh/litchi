@@ -97,6 +97,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "ole",
     "table",
     "paragraph",
     "run",
@@ -275,26 +276,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedCapability,
         follow_up: "Use separate set operations in one transaction",
         reason: "Metadata cannot be combined with presentation preferences, so set them separately.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "add",
-            element: "ole",
-            context: "object-storage",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPT OLE object writes",
-        reason: "Embedded objects cannot be added to PPT, so insert the object in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "ole",
-            context: "object-storage",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "PPT OLE object writes",
-        reason: "An embedded object cannot be replaced by editing its frame, so replace the object in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {

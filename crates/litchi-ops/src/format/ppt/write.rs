@@ -23,6 +23,7 @@ mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
 mod notes;
+mod ole;
 mod paragraph;
 pub(super) mod picture;
 use text::native_edit_error;
@@ -192,6 +193,7 @@ struct SlideTextPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Ole(Box<ole::Input>),
     Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
     Paragraphs {
@@ -751,6 +753,7 @@ pub(crate) fn add_with_limits(
         return add_shape(file, &parent, &node, limits);
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
+        Some(Kind::Ole) => return ole::add(file, &parent, &node, limits),
         Some(Kind::Table) => return add_table::add(file, &parent, &node, limits),
         Some(Kind::Run) => return elements::add_run(file, &parent, &node, limits),
         Some(Kind::Paragraph) => return paragraph::add(file, &parent, &node, limits),
@@ -1456,6 +1459,9 @@ fn build_plans(
     }
     if nodes.iter().all(|n| n.element() == Kind::SlideMaster) {
         return presentation::master_plans(&nodes, props, limits);
+    }
+    if nodes.iter().any(|n| n.element() == Kind::Ole) && ole::requested(props) {
+        return ole::plans(nodes, props, limits);
     }
     let class = nodes.first().map_or(TargetClass::Shape, TargetClass::of);
     if nodes.iter().any(|node| TargetClass::of(node) != class) {
@@ -2487,6 +2493,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
+            Plan::Ole(input) => input.targets.len(),
             Plan::Picture(..) | Plan::Paragraphs { .. } => 1,
             Plan::SlideName(_)
             | Plan::Title(_)
@@ -2563,6 +2570,7 @@ fn stage_plans(
             }) if batch_shapes => {
                 replacements.push(ShapeTextReplacement::new(target, text));
             },
+            Plan::Ole(input) => input.stage(&mut edit, limits)?,
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
