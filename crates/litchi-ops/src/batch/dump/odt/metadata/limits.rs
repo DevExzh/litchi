@@ -1,7 +1,9 @@
 //! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
+use crate::BatchMode;
 use crate::batch::dump::odt::toc::{Cache, large_comment};
-use crate::batch::dump::trial;
+use crate::batch::dump::trial::{self, Uncertain};
+use crate::format::odt::write::coalesce::starts_outline;
 
 pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set: bool) {
     // A history check can have moved body inlines past the document set.
@@ -28,11 +30,12 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
     let mut ranks = vec![0; out.items.len()];
     ranks[at] = 1;
     let mut removed = None;
+    let near = near(out, &ranks);
     trial::settle(
         out.format,
         &mut out.items,
         &mut ranks,
-        true,
+        near,
         &|items, _| retained(items),
         &mut |_, _, item| removed = Some(item),
     );
@@ -74,14 +77,38 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
     }
     let mut ranks = vec![0; required];
     ranks.extend(1..=(out.items.len() - required) as u32);
+    let near = near(out, &ranks);
     trial::settle(
         out.format,
         &mut out.items,
         &mut ranks,
-        true,
+        near,
         &|items, _| retained(items),
         &mut |_, _, _| {},
     );
+}
+
+/// The modes that the optional commands have to replay in. In best effort, the
+/// text beside an index shares publications and leaves some room, but far too
+/// little when each command would need its own. The optional commands do need
+/// their own, so most of them would go to keep that mode. Give it up then, as
+/// for a text that never shares.
+fn near(out: &mut Out, ranks: &[u32]) -> Uncertain {
+    if !out.marks.atomic_only && out.items.iter().any(starts_outline) {
+        let blank = crate::create(out.format);
+        // Only a declaration in front lets commands share a publication.
+        let required = out.items.iter().zip(ranks).skip(1);
+        let required = required.filter(|(_, rank)| **rank == 0);
+        out.marks.atomic_only = blank.is_ok_and(|blank| {
+            blank
+                .batch(required.map(|(item, _)| item), BatchMode::BestEffort)
+                .is_err()
+        });
+    }
+    Uncertain {
+        atomic: true,
+        best_effort: !out.marks.atomic_only,
+    }
 }
 
 /// The wire item limit counts the declaration. Staging applies within an

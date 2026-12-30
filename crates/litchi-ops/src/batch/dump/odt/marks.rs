@@ -15,6 +15,8 @@ pub(in crate::batch::dump) struct Marks {
     /// How to dump the document again, because the outline has no room.
     pub(in crate::batch::dump) retry: Option<super::toc::Cache>,
     pub(super) emitted: bool,
+    /// Without shared publications, best effort cannot replay the text alone.
+    pub(super) atomic_only: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
     comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
@@ -253,6 +255,7 @@ impl Marks {
 /// Every reply depends only on an earlier comment, so any prefix is valid.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
+        super::compact(out);
         return super::toc::finish(out);
     }
     // A flattened native list inserts paragraphs in the replay. Shift

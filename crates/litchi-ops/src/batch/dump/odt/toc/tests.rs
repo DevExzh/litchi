@@ -3,6 +3,7 @@ use super::{Props, room};
 use crate::batch::dump::trial::REPLAYS;
 use crate::batch::{Dump, ItemResult, SourceLimits, from_bytes};
 use crate::{BatchItem, BatchMode, File, create};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use litchi_core::FileFormat;
 use serde_json::json;
 
@@ -591,4 +592,57 @@ fn a_table_at_the_command_limit_leaves_room_for_headings() {
         dump.items(),
         "cell boundary",
     );
+}
+
+#[test]
+fn comments_stay_when_only_shared_publications_leave_room_for_the_text() {
+    const CHAPTERS: usize = 200;
+    let add = |parent: String, kind: &'static str, props: &[(&'static str, String)]| {
+        let mut add = BatchItem::new("add");
+        add.parent = Some(parent.into());
+        add.kind = Some(kind.into());
+        let mut wire = Props::new();
+        for (key, value) in props {
+            wire.push(crate::Key::wire(*key), value.clone());
+        }
+        add.props = Some(wire);
+        add
+    };
+    let body = || "/body".to_owned();
+    // A picture that does not compress weighs down each later publication.
+    let mut image =
+        include_bytes!("../../../../../../../test-data/images/jpg/abstract4.jpg").to_vec();
+    let noise = (0u64..180_000).flat_map(|n| {
+        let word = (n + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (word ^ word >> 29)
+            .wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            .to_le_bytes()
+    });
+    image.extend(noise);
+    let src = format!("data:image/jpeg;base64,{}", STANDARD.encode(image));
+    let texts = (0..CHAPTERS).map(|i| add(body(), "paragraph", &[("text", format!("Text {i}"))]));
+    let headings = (0..CHAPTERS).map(|i| {
+        let mut heading = add(body(), "heading", &[("text", format!("Title {i}"))]);
+        heading.before = Some(format!("/body/p[{}]", i + 1).into());
+        heading
+    });
+    let comments = (1..=CHAPTERS).map(|i| {
+        let props = [("author", "A".into()), ("text", format!("Comment {i}"))];
+        add(format!("/body/p[{i}]"), "comment", &props)
+    });
+    let mut toc = add(body(), "toc", &[]);
+    toc.index = Some(0);
+    let first = format!("/body/p[{}]", CHAPTERS + 1);
+    let picture = add(first, "picture", &[("src", src)]);
+    let items: Vec<_> = texts.chain(headings).chain(comments).collect();
+    let file = create(FileFormat::Odt).unwrap();
+    let file = file.batch(&items, BatchMode::Atomic).unwrap().into_file();
+    let file = file.apply(toc).unwrap().into_file();
+    let file = file.apply(picture).unwrap().into_file();
+
+    let dump = file.dump().unwrap();
+    assert_eq!(count(&dump, "picture"), 1);
+    assert_eq!(count(&dump, "comment"), CHAPTERS);
+    let blank = create(FileFormat::Odt).unwrap();
+    assert!(blank.batch(dump.items(), BatchMode::Atomic).is_ok());
 }
