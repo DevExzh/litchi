@@ -148,6 +148,31 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Embedded files in binary PPT
+
+Add an `ole` directly to a slide. Supply a local file or base64 data URI
+in `src`. Word, Excel and PowerPoint files use the program detected from
+the file, even if the name or `progId` suggests another type. For other
+compound objects with a registered class, supply the server's `progId`
+with `src`. Ordinary files use Windows Package.
+
+```sh
+litchi add deck.ppt "/slide[1]" --type ole --prop src=sales.xlsx --prop name=Sales --prop preview=sales.png --prop width=10cm --prop height=6cm
+litchi get deck.ppt "/slide[1]/ole[1]"
+litchi set deck.ppt "/slide[1]/ole[1]" --prop src=summary.docx --prop preview=summary.png
+litchi remove deck.ppt "/slide[1]/ole[1]"
+```
+
+A new object defaults to a one-inch square with a page icon. Use `x`,
+`y`, `width`, `height`, `name` and `alt` for the frame. A `preview` can
+be a PNG, JPEG, BMP or TIFF. Replacing only the file keeps the old preview.
+Use `query` with `ole` to find frames and see their programs. A dump can
+refer to an earlier object with `ppt:/slide[1]/ole[1]` to reuse its file
+or preview. It warns about objects and previews it cannot restore.
+
+Removing the last frame releases its file from the current presentation.
+Earlier incremental saves can still contain the original bytes.
+
 ## Embedded files in PPTX
 
 Add an `ole` to a slide with a local file path or a base64 `data:` URI in

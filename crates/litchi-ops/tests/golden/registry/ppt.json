@@ -3363,12 +3363,12 @@
         },
         "progId": {
           "type": "string",
-          "add": true,
-          "set": true,
-          "get": true,
           "constraint": {
             "notEmpty": true
-          }
+          },
+          "add": true,
+          "set": true,
+          "get": true
         },
         "linked": {
           "type": "bool",
@@ -3430,21 +3430,21 @@
         },
         "src": {
           "type": "string",
-          "add": true,
-          "set": true,
-          "get": false,
           "constraint": {
             "notEmpty": true
-          }
+          },
+          "add": true,
+          "set": true,
+          "get": false
         },
         "preview": {
           "type": "string",
-          "add": true,
-          "set": true,
-          "get": false,
           "constraint": {
             "notEmpty": true
-          }
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
