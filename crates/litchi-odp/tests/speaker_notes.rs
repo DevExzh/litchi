@@ -45,10 +45,10 @@ fn powerpoint_notes_geometry_stays_with_its_shape() {
     let equations = r#"<draw:enhanced-geometry><draw:equation draw:name="a" draw:formula="width"/></draw:enhanced-geometry>"#;
     let deck = |notes: &str| {
         package_with(&format!(
-            r#"<draw:page xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
-            <presentation:notes>{notes}<text:p>Speaker</text:p></presentation:notes>
-            <draw:custom-shape>{labels}<text:p>Visible</text:p>{empty}</draw:custom-shape>
-            </draw:page>"#
+            "<draw:page xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\">\
+            <presentation:notes>{notes}<text:p>Speaker</text:p></presentation:notes>\
+            <draw:custom-shape>{labels}<text:p>Visible</text:p>{empty}</draw:custom-shape>\
+            </draw:page>"
         ))
     };
     for children in [
@@ -78,7 +78,9 @@ fn powerpoint_notes_geometry_stays_with_its_shape() {
         format!("<draw:custom-shape></draw:custom-shape><draw:rect>{empty}</draw:rect>"),
         "<draw:custom-shape><draw:enhanced-geometry><text:p/></draw:enhanced-geometry></draw:custom-shape>".to_owned(),
     ] {
-        assert!(Package::from_bytes(&deck(&invalid)).unwrap().presentation().and_then(|p| p.slides().map(|_| ())).is_err(), "{invalid}");
+        let package = Package::from_bytes(&deck(&invalid)).unwrap();
+        let slides = package.presentation().and_then(|p| p.slides());
+        assert!(slides.is_err(), "{invalid}");
     }
 }
 
