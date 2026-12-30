@@ -293,3 +293,18 @@ fn reconnect_an_office_poster_without_a_movie() {
     assert_eq!(read(&edited, "/slide[3]/audio[1]", "volume"), "80");
     assert!(edited.remove(path).unwrap().get(path).is_err());
 }
+
+#[test]
+fn equal_wave_keeps_the_producers_duration() {
+    use base64::Engine as _;
+    let file = litchi_ops::open_bytes(SOUND.to_vec()).unwrap();
+    let original = include_bytes!("../../../test-data/poi/test-data/slideshow/ringin.wav");
+    let src = format!(
+        "data:audio/wav;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(original)
+    );
+    let unchanged = file
+        .set(CLIP, Props::from_wire([("src", src.as_str())]))
+        .unwrap();
+    assert_eq!(unchanged.to_bytes().unwrap(), SOUND);
+}

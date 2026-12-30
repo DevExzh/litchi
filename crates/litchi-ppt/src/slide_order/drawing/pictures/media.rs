@@ -22,7 +22,12 @@ fn missing() -> Error {
     unsupported("select a direct media frame with an audio or movie definition, or add a new clip")
 }
 
-fn sound(reader: &Presentation, doc: &mut Vec<u8>, data: &[u8]) -> Result<(u32, u32)> {
+fn sound(
+    reader: &Presentation,
+    doc: &mut Vec<u8>,
+    data: &[u8],
+    old: Option<&Object>,
+) -> Result<(u32, u32)> {
     let duration = crate::sound_collection::inspect_wave(data)
         .filter(|wave| wave.0 <= i32::MAX as u32)
         .ok_or(Error::Refused(Refusal::InvalidElementValue {
@@ -31,6 +36,17 @@ fn sound(reader: &Presentation, doc: &mut Vec<u8>, data: &[u8]) -> Result<(u32, 
         }))?
         .0;
     let sounds = reader.sound_inventory()?;
+    // PowerPoint can round the duration up to the next millisecond.
+    // Reusing the same samples must keep that duration and sound ID.
+    if let Some(Object::EmbeddedWav(wav)) = old
+        && let Some(id) = wav.sound_id
+        && sounds
+            .as_ref()
+            .and_then(|c| c.get(id))
+            .is_some_and(|s| s.data == data)
+    {
+        return Ok((id, wav.duration_ms));
+    }
     if let Some(found) = sounds
         .as_ref()
         .and_then(|c| c.sounds.iter().find(|s| s.data == data))
@@ -91,7 +107,7 @@ fn definition(
     };
     let mut obj = match source {
         Some(Source::Wave(data)) => {
-            let (id, duration_ms) = sound(reader, doc, data)?;
+            let (id, duration_ms) = sound(reader, doc, data, old)?;
             Object::EmbeddedWav(EmbeddedWav {
                 media,
                 sound_id: Some(id),
