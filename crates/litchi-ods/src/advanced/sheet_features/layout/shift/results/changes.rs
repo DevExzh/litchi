@@ -59,7 +59,21 @@ pub(crate) fn independent(book: &crate::Workbook, sheets: &[Sheet], writes: &[In
 }
 
 /// Whether changing the sheet list cannot affect any formula in this workbook.
-pub(crate) fn stable_tabs(book: &crate::Workbook) -> bool {
+pub(crate) fn stable_tabs(book: &crate::Workbook, removed: Option<&str>) -> bool {
+    // Removing a sheet can also delete a name from the workbook.
+    if let Some(sheet) = removed
+        && (book
+            .layout_index()
+            .database_inputs()
+            .iter()
+            .any(|(_, owner, _)| owner == sheet)
+            || book
+                .definitions()
+                .iter()
+                .any(|d| d.scope().sheet_name() == Some(sheet)))
+    {
+        return false;
+    }
     check(book, book.sheets(), Scan::Sheets)
 }
 

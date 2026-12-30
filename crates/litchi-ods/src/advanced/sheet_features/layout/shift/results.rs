@@ -592,7 +592,13 @@ impl Results<'_> {
                         links.entry(n).or_default().push(index);
                         continue;
                     }
-                } else if !matches!(scan, Scan::Splice) && !token.starts_with('[') {
+                } else if (!matches!(scan, Scan::Splice)
+                    || self
+                        .tabs
+                        .as_ref()
+                        .is_some_and(|tabs| tabs.count && tabs.added.is_none()))
+                    && !token.starts_with('[')
+                {
                     // Even a cell-shaped word can be an unknown database name.
                     pending.push(index);
                     break;

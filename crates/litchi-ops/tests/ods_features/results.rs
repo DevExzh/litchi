@@ -859,3 +859,11 @@ fn an_intersection_reads_only_its_operands() {
         assert_eq!(cache(edited.file(), "/Refs/A1").is_none(), at == "/Data/B1");
     }
 }
+
+#[test]
+fn removing_a_sheet_removes_its_database_input() {
+    let file = sales(&(cell("SUM(Sales)", 3663) + &cell("[.A1]+1", 3664)), "");
+    let out = file.remove("/Data").must();
+    assert_eq!(cache(&out, "/Refs/A1"), None);
+    assert_eq!(cache(&out, "/Refs/B1"), None);
+}

@@ -1987,7 +1987,11 @@ impl Edit {
             sheet,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("sheet.insert", &sheet.name, self.sheet_results(bytes)?)
+        self.stage_spliced_family(
+            "sheet.insert",
+            &sheet.name,
+            self.sheet_results(bytes, None)?,
+        )
     }
 
     /// Remove one worksheet by exact name.
@@ -2018,7 +2022,11 @@ impl Edit {
             charts,
             self.before.limits.package_bytes,
         )?;
-        self.stage_structure("sheet.remove", sheet, self.sheet_results(bytes)?)
+        self.stage_structure(
+            "sheet.remove",
+            sheet,
+            self.sheet_results(bytes, Some(sheet))?,
+        )
     }
 
     /// Move one complete, dependency-free worksheet to a checked final position.
@@ -2059,7 +2067,7 @@ impl Edit {
             final_position,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("sheet.move", sheet, self.sheet_results(bytes)?)
+        self.stage_spliced_family("sheet.move", sheet, self.sheet_results(bytes, None)?)
     }
 
     /// Copy one complete, dependency-free worksheet to a checked final position and name.
@@ -2114,7 +2122,7 @@ impl Edit {
         self.stage_structure(
             "sheet.copy",
             &format!("sha256:{source_id}->sha256:{destination_id}@{final_position}"),
-            self.sheet_results(bytes)?,
+            self.sheet_results(bytes, None)?,
         )
     }
 
@@ -2160,7 +2168,7 @@ impl Edit {
             &format!(
                 "source:{source_id}/sheet:{source_sheet_id}->sha256:{destination_id}@{position_id}"
             ),
-            self.sheet_results(bytes)?,
+            self.sheet_results(bytes, None)?,
         )
     }
 

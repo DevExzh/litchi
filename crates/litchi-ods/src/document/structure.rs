@@ -45,7 +45,11 @@ impl Edit {
             .transpose()
     }
 
-    pub(super) fn sheet_results(&self, bytes: Vec<u8>) -> litchi_core::Result<Vec<u8>> {
+    pub(super) fn sheet_results(
+        &self,
+        bytes: Vec<u8>,
+        removed: Option<&str>,
+    ) -> litchi_core::Result<Vec<u8>> {
         let xml = self.package.content_xml();
         if !xml.contains(":formula")
             || bytes == *self.candidate
@@ -54,7 +58,7 @@ impl Edit {
                     .before
                     .workbook
                     .get()
-                    .is_some_and(shift::results::stable_tabs)
+                    .is_some_and(|book| shift::results::stable_tabs(book, removed))
         {
             return Ok(bytes);
         }
@@ -123,6 +127,6 @@ impl Edit {
             None,
             self.before.limits.package_bytes,
         )?;
-        self.stage_structure("sheet.rename", sheet, self.sheet_results(bytes)?)
+        self.stage_structure("sheet.rename", sheet, self.sheet_results(bytes, None)?)
     }
 }
