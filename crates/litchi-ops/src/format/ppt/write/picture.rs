@@ -126,3 +126,47 @@ pub(crate) fn render_pict(data: &[u8], maximum: usize) -> Result<Vec<u8>> {
     .with_format(FileFormat::Ppt)
     .with_property_wire("src"))
 }
+
+/// Use the same inheritance, numeric units and input limits as get and add.
+pub(crate) fn appearance(
+    props: &mut crate::Props<'static>,
+    native: &litchi_ppt::odraw::Shape<'_>,
+    defaults: &litchi_ppt::slide_order::DrawingDefaults,
+    anchor: litchi_ppt::Anchor,
+) -> Option<()> {
+    use crate::{Key, node::Value};
+    use litchi_ppt::odraw::{Flags, prop::Id};
+    let fields = native.props();
+    let scalar = |id| fields.get_int(id).or_else(|| defaults.scalar(id));
+    anchor.for_rotation(0, scalar(Id::Rotation)?).ok()?;
+    let values = super::super::styles::read(fields, defaults);
+    // An out-of-domain brightness or contrast is absent from the projection.
+    for key in [
+        "rotation",
+        "brightness",
+        "contrast",
+        "cropLeft",
+        "cropTop",
+        "cropRight",
+        "cropBottom",
+    ] {
+        let (_, value) = values.iter().find(|(k, _)| *k == key)?;
+        if !matches!(value, Value::Int(0) | Value::Number(0.0)) {
+            props.push(Key::wire(key), value.to_string());
+        }
+    }
+    for (key, bit) in [("flipH", Flags::FLIP_H), ("flipV", Flags::FLIP_V)] {
+        if native.flags().contains(bit) {
+            props.push(Key::wire(key), "true");
+        }
+    }
+    if let Some((_, shadow)) = values.iter().find(|(k, _)| *k == "shadow") {
+        if !matches!(shadow, Value::Text(s) if s == "none") {
+            props.push(Key::wire("shadow"), shadow.to_string());
+        }
+    } else if fields.get_bool(Id::Shadow) == Some(true) {
+        return None;
+    }
+    super::admit_shape_props(props, super::Kind::Picture, &SemanticLimits::default()).ok()?;
+    Some(())
+}

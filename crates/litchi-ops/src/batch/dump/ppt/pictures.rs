@@ -13,6 +13,7 @@ use base64::Engine as _;
 use litchi_ppt::{
     Presentation, odraw,
     shapes::{PictureFrameKind, ShapeEnum},
+    slide_order::DrawingDefaults,
     writer::{PictureId, PictureKind, blip},
 };
 
@@ -31,13 +32,12 @@ impl Pictures {
         &mut self,
         (slide, source_slide): (usize, usize),
         shape: &ShapeEnum<'static>,
-        native: Option<&odraw::Shape<'_>>,
-        losses: &mut Losses,
+        native: Option<(&odraw::Shape<'_>, &DrawingDefaults)>,
     ) {
         self.0.push(Frame {
             slide,
             source_slide,
-            picture: frame(shape, native, losses),
+            picture: native.and_then(|(native, defaults)| frame(shape, native, defaults)),
         });
     }
 
@@ -95,6 +95,7 @@ impl Pictures {
                 omitted(out, Code::UnsupportedElement);
                 continue;
             };
+            let text = super::placeholder::text_bytes(&props);
             let (src, size) = if let Some(path) = path.as_ref() {
                 (path.clone(), 0)
             } else {
@@ -108,7 +109,7 @@ impl Pictures {
                     continue;
                 };
                 if blip::picture_payload(&bytes).is_err()
-                    || bytes.len().div_ceil(3) * 4 + 65536 > limits.max_staged_bytes()
+                    || bytes.len().div_ceil(3) * 4 + 65536 + 2 * text > limits.max_staged_bytes()
                 {
                     omitted(out, Code::UnsupportedElement);
                     continue;
@@ -119,8 +120,14 @@ impl Pictures {
             };
             // The frame, anchor, generated name and up to 22 six-byte
             // properties, plus the requested labels in UTF-16.
-            let extra = 240 + 2 * super::placeholder::text_bytes(&props);
-            if !history.picture(slide, extra, size) {
+            let extra = 240 + 2 * text;
+            if !history.picture(
+                slide,
+                extra,
+                size,
+                props.get(crate::Key::wire("flipH")).is_some()
+                    || props.get(crate::Key::wire("flipV")).is_some(),
+            ) {
                 full = true;
                 omitted(out, Code::LimitExceeded);
                 continue;
@@ -155,10 +162,9 @@ fn standalone(
 
 fn frame(
     shape: &ShapeEnum<'static>,
-    native: Option<&odraw::Shape<'_>>,
-    losses: &mut Losses,
+    native: &odraw::Shape<'_>,
+    defaults: &DrawingDefaults,
 ) -> Option<(PictureId, Props<'static>)> {
-    use odraw::prop::Id;
     let picture = shape.as_picture()?;
     let p = picture.properties();
     if picture.frame_kind() != PictureFrameKind::Picture || p.width <= 0 || p.height <= 0 {
@@ -173,35 +179,25 @@ fn frame(
     ] {
         push(&mut props, key, shown(length(value)).into());
     }
-    for n in [
-        p.x,
-        p.y,
-        p.x.checked_add(p.width)?,
-        p.y.checked_add(p.height)?,
-    ] {
-        i16::try_from(n).ok()?;
+    let anchor = litchi_ppt::Anchor::small(
+        p.x.try_into().ok()?,
+        p.y.try_into().ok()?,
+        p.x.checked_add(p.width)?.try_into().ok()?,
+        p.y.checked_add(p.height)?.try_into().ok()?,
+    )
+    .ok()?;
+    for (key, label) in [("name", shape.name()), ("alt", shape.description())] {
+        if let Some(s) = label.filter(|s| !s.is_empty()) {
+            if s.contains('\0') || s.encode_utf16().count() > 32_767 {
+                return None;
+            }
+            push(&mut props, key, s.to_owned().into());
+        }
     }
-    super::placeholder::label(&mut props, "name", shape.name(), losses);
-    super::placeholder::label(&mut props, "alt", shape.description(), losses);
     if p.hidden {
         push(&mut props, "hidden", "true".into());
     }
-    if let Some(native) = native {
-        for (key, id) in [
-            ("cropLeft", Id::BlipCropFromLeft),
-            ("cropTop", Id::BlipCropFromTop),
-            ("cropRight", Id::BlipCropFromRight),
-            ("cropBottom", Id::BlipCropFromBottom),
-        ] {
-            if let Some(raw) = native.props().get_int(id) {
-                if !(-65536..=65535).contains(&raw) {
-                    continue;
-                }
-                let percent = f64::from(raw) * 100.0 / 65536.0;
-                push(&mut props, key, percent.to_string().into());
-            }
-        }
-    }
+    crate::format::ppt::write::picture::appearance(&mut props, native, defaults, anchor)?;
     Some((picture.blip_id()?, props))
 }
 
@@ -256,7 +252,17 @@ fn a_picture_on_the_first_rejected_slide_has_no_replay_command() {
     let required = out.items.len();
     let mut pictures = Pictures::default();
     let mut losses = Losses::default();
-    pictures.collect((required, required), picture, None, &mut losses);
+    let drawing = page.officeart_drawing().unwrap().unwrap();
+    let native = drawing
+        .shapes()
+        .iter()
+        .find(|s| s.id() == picture.id())
+        .unwrap();
+    pictures.collect(
+        (required, required),
+        picture,
+        Some((native, &DrawingDefaults::default())),
+    );
     assert_eq!(pictures.0.len(), 1);
     pictures.write(&reader, &mut out, &mut history, &mut losses);
     assert_eq!(out.items.len(), required);
@@ -288,7 +294,11 @@ fn pictures_stop_at_the_history_limit_without_trying_the_dump() {
     let mut pictures = Pictures::default();
     let mut losses = Losses::default();
     for _ in 0..3 {
-        pictures.collect((1, 1), picture, native, &mut losses);
+        pictures.collect(
+            (1, 1),
+            picture,
+            Some((native.unwrap(), &DrawingDefaults::default())),
+        );
     }
     trial::REPLAYS.set(0);
     pictures.write(&reader, &mut out, &mut history, &mut losses);

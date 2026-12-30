@@ -361,3 +361,96 @@ fn conservative_history_estimates_do_not_truncate_a_replayable_picture_sequence(
         72
     );
 }
+
+#[test]
+fn replay_keeps_picture_orientation_and_tone() {
+    let src = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/equations/x-squared.png"
+    );
+    let mut file = blank();
+    for modifiers in [
+        &[("rotation", "90"), ("flipH", "true")][..],
+        &[("flipV", "true"), ("rotation", "-27.5")],
+        &[
+            ("contrast", "35"),
+            ("brightness", "-25"),
+            ("shadow", "#123456-0-45-4-50"),
+        ],
+    ] {
+        let mut props = Props::from_wire([
+            ("src", src),
+            ("width", "3in"),
+            ("height", "1in"),
+            ("x", "2in"),
+        ]);
+        for &(k, v) in modifiers {
+            props.push(Key::wire(k), v);
+        }
+        file = file
+            .add(SLIDE, NewNode::wire("picture").with_props(props).unwrap())
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    batch(
+        &litchi_ops::create(FileFormat::Ppt).unwrap(),
+        dump.items(),
+        |copy| {
+            for (n, keys) in [
+                (1, &["rotation", "flipH", "width", "height", "x"][..]),
+                (2, &["flipV", "rotation"]),
+                (3, &["brightness", "contrast", "shadow"]),
+            ] {
+                let path = format!("{SLIDE}/picture[{n}]");
+                for key in keys {
+                    assert_eq!(
+                        property(copy, &path, key),
+                        property(&file, &path, key),
+                        "{path} {key}"
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn an_unrepresentable_picture_does_not_hide_a_later_user_of_its_image() {
+    let src = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/equations/x-squared.png"
+    );
+    let mut file = blank();
+    for light in ["25", "50"] {
+        let node = NewNode::wire("picture")
+            .prop(Key::wire("src"), src)
+            .prop(Key::wire("brightness"), light);
+        file = file.add(SLIDE, node).unwrap().file;
+    }
+    // Set the first picture's OfficeArt brightness to twice the maximum.
+    let mut bytes = file.to_bytes().unwrap();
+    let field = [9, 1, 0, 32, 0, 0];
+    for at in bytes
+        .windows(field.len())
+        .enumerate()
+        .filter_map(|(i, w)| (w == field).then_some(i))
+        .collect::<Vec<_>>()
+    {
+        bytes[at + 2..at + 6].copy_from_slice(&65536i32.to_le_bytes());
+    }
+    let dump = litchi_ops::open_bytes(bytes).unwrap().dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.message().contains(FRAME))
+    );
+    batch(
+        &litchi_ops::create(FileFormat::Ppt).unwrap(),
+        dump.items(),
+        |copy| {
+            assert_eq!(property(copy, FRAME, "brightness"), "50");
+            assert!(copy.get("/slide[1]/picture[2]").is_err());
+        },
+    );
+}

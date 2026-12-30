@@ -16,7 +16,7 @@ use history::History;
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
-use litchi_ppt::{Presentation, Slide};
+use litchi_ppt::{Presentation, Slide, odraw};
 use losses::{Kept, Loss, Losses};
 use placeholder::{Command, Placed, push};
 
@@ -263,6 +263,7 @@ fn bodies(
     let mut bodies: [Option<Placed>; 2] = [None, None];
     let drawing = page.officeart_drawing().ok().flatten();
     let frames = std::cell::OnceCell::new();
+    let mut defaults = std::collections::HashMap::new();
     for (source, shape) in page.shapes()?.iter().enumerate() {
         if slide != 0 && shape.as_picture().is_some() {
             let native = frames.get_or_init(|| {
@@ -272,12 +273,14 @@ fn bodies(
                     .map(|s| (s.id(), s))
                     .collect::<std::collections::HashMap<_, _>>()
             });
-            pictures.collect(
-                (slide, index + 1),
-                shape,
-                native.get(&shape.id()).copied(),
-                losses,
-            );
+            let style = native.get(&shape.id()).and_then(|&frame| {
+                let master = frame.props().get_int(odraw::prop::Id::ShapeMaster);
+                let defaults = defaults
+                    .entry(master)
+                    .or_insert_with(|| reader.drawing_defaults(page, frame.props()).ok());
+                defaults.as_ref().map(|d| (frame, d))
+            });
+            pictures.collect((slide, index + 1), shape, style);
             continue;
         }
         let ShapeEnum::Placeholder(p) = shape else {
