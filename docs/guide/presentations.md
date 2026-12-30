@@ -102,7 +102,10 @@ With either property, the default layout is Title and Content. Otherwise,
 the default is Blank. The `layout` property accepts
 a name, type or binary layout number. For example, `Title Slide`,
 `titleSlide` and `0` select a centered title and subtitle. Set `title`
-separately on an existing slide with an editable outline title. PPT dumps
+on its own to change an existing slide's title. Litchi restores a missing
+title placeholder from the slide master when the title slot is unambiguous.
+Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
+manual line break (a vertical tab). PPT dumps
 restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
 uniform text formatting. Shapes, text boxes and connectors that stand
