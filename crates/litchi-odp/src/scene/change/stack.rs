@@ -38,16 +38,40 @@ impl<'a> Planner<'a> {
         }
         let range = |object: &Object| {
             object
-                .drawing_range(self.xml)
+                .page_link
+                .as_ref()
+                .map(|link| link.bytes.clone())
+                .or_else(|| object.drawing_range(self.xml))
                 .ok_or_else(|| unsupported("cannot move part of a drawing link"))
         };
+        // A link can cover several drawing positions but occupies just
+        // one XML slot. Keep its children together in their original order.
+        let mut slots = source.iter().enumerate().filter(|(i, object)| {
+            object
+                .page_link
+                .as_ref()
+                .is_none_or(|link| *i == link.members.start)
+        });
         let mut edits = Vec::new();
         for (i, &j) in order.iter().enumerate() {
             if j >= source.len() || std::mem::replace(&mut used[j], true) {
                 return Err(invalid("invalid slide stacking order"));
             }
-            if i != j {
-                edits.push((range(&source[i])?, Fragment::Relocated(range(&source[j])?)));
+            if let Some(members) = source[j].shared_link_members() {
+                if j != members.start {
+                    continue;
+                }
+                if !order[i..].iter().copied().take(members.len()).eq(members) {
+                    return Err(unsupported(
+                        "choose a position before or after the drawings that share a link",
+                    ));
+                }
+            }
+            let (slot, old) = slots
+                .next()
+                .ok_or_else(|| invalid("invalid slide stacking order"))?;
+            if slot != j {
+                edits.push((range(old)?, Fragment::Relocated(range(&source[j])?)));
             }
         }
         self.edits.extend(edits);
@@ -103,6 +127,11 @@ impl<'a> Planner<'a> {
             return Ok(());
         }
         let (moved, anchor) = self.pair(objects, object, &objects[to]);
+        if (object.wrapped && moved == object.range())
+            || (objects[to].wrapped && anchor == objects[to].range())
+        {
+            return Err(unsupported("cannot move part of a drawing link"));
+        }
         let at = if to > from { anchor.end } else { anchor.start };
         self.push(moved.clone(), Fragment::Delete);
         self.push(at..at, Fragment::Relocated(moved));
@@ -122,11 +151,12 @@ impl<'a> Planner<'a> {
         if first == second {
             return Ok(());
         }
-        let (left, right) = self.pair(
-            self.objects(first)?,
-            self.object(first)?,
-            self.object(second)?,
-        );
+        let a = self.object(first)?;
+        let b = self.object(second)?;
+        if a.shared_link_members() != b.shared_link_members() {
+            return Err(unsupported("cannot exchange drawings across a shared link"));
+        }
+        let (left, right) = self.pair(self.objects(first)?, a, b);
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())

@@ -239,3 +239,157 @@ fn an_impress_table_is_an_anchor_and_keeps_its_bytes() {
         );
     }
 }
+
+#[test]
+fn additions_beside_the_last_link_never_inherit_it() {
+    let linked = format!(
+        r#"<d:a xlink:type="simple" xlink:href="https://example.org/">{}</d:a>"#,
+        drawing("A", None)
+    );
+    let deck = page(&linked);
+    let mut first = add("connector", "X");
+    first.before = Some(A.into());
+    let last = add("shape", "Y");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = deck.batch([&first, &last], mode).unwrap();
+        assert_eq!(tree(edit.file()), "X,A,Y");
+        assert!(xml(edit.file()).contains(&linked));
+        check(edit.file(), A, "link", "https://example.org/");
+        replays_as(edit.file(), "X,A,Y");
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            deck.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn shared_links_move_as_whole_ranges_in_both_containers() {
+    let linked = format!(
+        r#"<d:a xlink:type="simple" xlink:href="https://example.org/" xml:id="link"><!-- before -->{}<!-- between -->{}<!-- after --></d:a>"#,
+        drawing("A", None),
+        drawing("B", None)
+    );
+    let body = format!("{}{}{linked}", drawing("C", None), drawing("D", None));
+    let source = FLAT.replace(
+        r#"<d:page d:name="Two" d:style-name="dp" d:master-page-name="Default"/>"#,
+        &format!(r#"<d:page d:name="Two">{body}<p:notes/></d:page>"#),
+    );
+    for deck in presentations(&source) {
+        let mut first = add("shape", "X");
+        first.index = Some(0);
+        let mut last = group("G", "1,2");
+        last.after = Some("/slide[2]/shape[@name=B]".into());
+        let grouped = deck.apply(last).unwrap();
+        assert_eq!(tree(grouped.file()), "A,B,G(C,D)");
+        assert!(xml(grouped.file()).contains(&linked));
+        let mut middle = add("shape", "M");
+        middle.before = Some(A.into());
+        let end = add("shape", "Y");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = deck.batch([&first, &middle, &end], mode).unwrap();
+            assert_eq!(tree(edit.file()), "X,C,D,M,A,B,Y");
+            let xml = xml(edit.file());
+            assert!(xml.contains(&linked));
+            assert!(xml.find("name=\"Y\"") < xml.rfind("<p:notes"));
+            replays_as(edit.file(), "X,C,D,M,A,B,Y");
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                deck.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_placement_cannot_split_a_shared_link_even_with_warnings() {
+    let body = format!(
+        r#"<d:a xlink:type="simple" xlink:href="https://example.org/">{}{}</d:a>{}"#,
+        drawing("A", None),
+        drawing("B", None),
+        drawing("C", None)
+    );
+    let deck = page(&body);
+    let mut split = add("shape", "X");
+    split.after = Some(A.into());
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let err = deck.apply_with(&split, &warn).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.to_string().contains("link"));
+    let end = add("shape", "Y");
+    assert!(
+        deck.batch_with([&end, &split], &warn.mode(BatchMode::Atomic))
+            .is_err()
+    );
+    let edit = deck
+        .batch_with([&end, &split], &warn.mode(BatchMode::BestEffort))
+        .unwrap();
+    assert!(matches!(&edit.value()[1], ItemResult::Failed(_)));
+    assert_eq!(tree(edit.file()), "A,B,C,Y");
+    assert!(xml(edit.file()).contains(&body));
+
+    // When only the property chooses the blocked gap, the other keys
+    // still describe a valid addition at the end.
+    let mut indexed = add("shape", "X");
+    indexed
+        .props
+        .as_mut()
+        .unwrap()
+        .push(Key::wire("ZoRdEr"), "1");
+    let edit = deck.apply_with(indexed, &warn).unwrap();
+    assert_eq!(edit.value().warnings[0].property_wire(), Some("ZoRdEr"));
+    assert_eq!(tree(edit.file()), "A,B,C,X");
+}
+
+#[test]
+fn an_indexed_link_keeps_its_children_in_paint_order() {
+    let body = format!(
+        r#"<d:a xlink:type="simple" xlink:href="https://example.org/">{}</d:a>{}{}"#,
+        drawing("A", Some(1)) + &drawing("B", Some(0)),
+        drawing("C", Some(2)),
+        drawing("D", Some(3)),
+    );
+    let deck = page(&body);
+    for (mut item, want) in [
+        (add("shape", "X"), "X,B,A,C,D"),
+        (group("G", "3,4"), "G(C,D),B,A"),
+    ] {
+        item.index = Some(0);
+        let edit = deck.apply(item).unwrap();
+        replays_as(edit.file(), want);
+        let raw = xml(edit.file());
+        let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+        let objects = scene.pages()[1].objects();
+        assert_eq!(objects[1].name(), Some("A"));
+        assert_eq!(objects[1].z_index(), Some("2"));
+        assert_eq!(objects[2].name(), Some("B"));
+        assert_eq!(objects[2].z_index(), Some("1"));
+    }
+}
+
+#[test]
+fn changing_one_target_cannot_redirect_a_shared_link() {
+    let body = format!(
+        r#"<d:a xlink:type="simple" xlink:href="https://example.org/">{}</d:a>"#,
+        drawing("A", None) + &drawing("B", None),
+    );
+    let deck = page(&body);
+    let mut item = BatchItem::new("set");
+    item.path = Some(A.into());
+    item.props = Some(Props::from_wire([("LiNk", "none"), ("name", "X")]));
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let applied = deck.apply_with(&item, &warn).unwrap();
+    assert_eq!(applied.value().warnings[0].property_wire(), Some("LiNk"));
+    assert_eq!(tree(applied.file()), "X,B");
+    assert!(xml(applied.file()).contains(&body.replace("name=\"A\"", "name=\"X\"")));
+}
