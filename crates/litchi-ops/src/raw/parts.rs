@@ -354,10 +354,15 @@ fn opc(file: &File, operation: &str) -> Result<(FileFormat, OpcPackage)> {
 }
 
 /// Publish `package` and open the result as the new handle.
-fn reopen(package: &OpcPackage) -> Result<File> {
+fn reopen(_source: &File, package: &OpcPackage) -> Result<File> {
     let mut bytes = Vec::new();
     package.write_to(&mut bytes)?;
-    crate::open_bytes(bytes)
+    let file = crate::open_bytes(bytes)?;
+    #[cfg(encrypted_ooxml)]
+    if let Some(protection) = _source.protection() {
+        return file.protect(protection.edited());
+    }
+    Ok(file)
 }
 
 pub(super) fn add_part(file: &File, parent: &str, part: NewPart) -> Result<AddedPart> {
@@ -461,7 +466,7 @@ pub(super) fn add_part(file: &File, parent: &str, part: NewPart) -> Result<Added
         },
     };
     Ok(AddedPart {
-        file: reopen(&package)?,
+        file: reopen(file, &package)?,
         part: name.as_str().to_owned(),
         relationship_id,
     })
@@ -506,7 +511,7 @@ pub(super) fn raw_set(
     }
     package.try_replace_owned_xml_part_bytes(&name, &original, Arc::new(edited))?;
     Ok(Edited {
-        file: reopen(&package)?,
+        file: reopen(file, &package)?,
         matched,
     })
 }
