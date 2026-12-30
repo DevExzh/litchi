@@ -149,11 +149,7 @@ impl Band {
             binary::read_u16_le_at(p, 2)?,
             p[5].into(),
         );
-        // The row rebuild drops the owner along with its anchor.
-        if self.deletes(a) {
-            return Ok(a);
-        }
-        if self.touches(a) {
+        if self.touches(a) && !self.deletes(a) {
             if !self.whole(a) {
                 return Err(refused(if kind == ARRAY {
                     "shift would split an array formula"
@@ -282,6 +278,11 @@ impl Band {
                     } else {
                         None
                     };
+                    // The row rebuild drops the complete group. Its inputs
+                    // no longer need translating, even for relative offsets.
+                    if group.is_some_and(|area| self.deletes(area)) {
+                        continue;
+                    }
                     let mut patch = |tokens: &mut [u8]| {
                         self.tokens(tokens, &xti, tab, local, k, group, &mut results)
                     };

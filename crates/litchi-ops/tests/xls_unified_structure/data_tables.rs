@@ -475,3 +475,38 @@ fn deleting_all_outputs_with_a_shift_removes_only_the_selected_owner() {
         }
     }
 }
+
+#[test]
+fn deleting_a_table_with_a_separate_owner_must_include_that_owner() {
+    use litchi_xls::{DataTable, DataTableInputCell, DataTableRange};
+
+    let mut builder = litchi_xls::Builder::new();
+    let sheet = builder.add_worksheet("Model").unwrap();
+    let table = DataTable::one_variable(
+        DataTableRange::new(2, 5, 8, 8).unwrap(),
+        false,
+        DataTableInputCell::Present { row: 0, col: 0 },
+    );
+    builder.add_data_table(sheet, 1, 7, table).unwrap();
+    builder.write_number(sheet, 6, 8, 101.).unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = open_owner(&bytes, true);
+    let err = source.apply(shift("/Model/I3:I6", "up")).unwrap_err();
+    assert_eq!(err.property_wire(), Some("Shift"));
+    assert!(err.message().contains("data table"));
+    let result = source.apply(shift("/Model/H2:I6", "up")).unwrap();
+    let output = result.file().to_bytes().unwrap();
+    let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(output)).unwrap();
+    assert!(reader.xls_worksheet(0).unwrap().data_tables().is_empty());
+    assert_eq!(text(result.file(), "/Model/I2"), "101");
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}

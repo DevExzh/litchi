@@ -353,6 +353,11 @@ fn intact_shared_formulas_rebase_the_mixed_reference() {
         let expression = property(&book, path, "formula").unwrap();
         assert!(expression.contains(reference), "{path} {expression}");
     }
+    let deleted = source.apply(shift("/Data/B2:B3", "up")).unwrap();
+    let cleared = reopen(deleted.file());
+    for path in ["/Data/B2", "/Data/B3"] {
+        assert!(property(&cleared, path, "formula").is_none());
+    }
     for (at, direction, first, last) in [
         ("/Data/B3", "down", ("/Data/B2", "$A2"), ("/Data/B4", "$A3")),
         ("/Data/A3", "down", ("/Data/B2", "$A2"), ("/Data/B3", "$A4")),

@@ -42,6 +42,9 @@ impl Splits {
                 rect.end().row,
                 rect.end().column.into(),
             );
+            if band.deletes(area) {
+                return Ok(None);
+            }
             let len = usize::from(binary::read_u16_le_at(owner, 12)?);
             let Some(tokens) = owner.get(14..14 + len) else {
                 return Err(refused("truncated XLS shared formula"));
