@@ -73,7 +73,7 @@ impl Anchors {
         Some((index, offset + count(&self.restored)))
     }
 
-    pub(super) fn emit(mut self, doc: &Doc, out: &mut Out) {
+    pub(super) fn emit(mut self, doc: &Doc, out: &mut Out, pictures: bool) {
         if !self.pictures.is_empty() {
             // Check the commands still present after the table budget
             // decision, using the paragraph recorded at emission.
@@ -187,7 +187,11 @@ impl Anchors {
             &omitted,
             "because their text or anchors could not be restored",
         );
-        let cut = super::limits::fit_comments(&mut out.items, emitted.len());
+        let cut = if pictures {
+            0
+        } else {
+            super::limits::fit_comments(&mut out.items, emitted.len())
+        };
         skipped(
             out,
             cut,
@@ -246,7 +250,7 @@ fn a_full_batch_reports_the_source_positions_of_the_cut_comments() {
         .unwrap()
         .unwrap();
     anchors.record(&doc, p.text().unwrap(), p.content_cp_range(), 5);
-    anchors.emit(&doc, &mut out);
+    anchors.emit(&doc, &mut out, false);
     assert_eq!(out.items.len(), cap);
     assert!(out.warnings.iter().any(|w|w.message().contains("skipped 2 DOC comments to keep replay within its limits. /comments/comment[1] /comments/comment[2]")));
 }

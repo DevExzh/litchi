@@ -20,7 +20,10 @@ pub(in crate::batch::dump) fn settle(
 ) -> Result<Dump> {
     // Comment commands have already passed the limit check with their
     // original source positions available for warnings.
-    if dump.items.last().is_some_and(comment)
+    if matches!(
+        dump.doc_pictures,
+        super::pictures::Plan::Checked | super::pictures::Plan::Retry
+    ) || dump.items.last().is_some_and(comment)
         || certainly_fits(&dump.items)
         || super::pictures::plain_body(&dump.items)
     {
@@ -201,6 +204,10 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
             }
         },
     );
+    if picture && (skipped || lost) {
+        dump.doc_pictures = super::pictures::Plan::Retry;
+        return None;
+    }
     if picture {
         dump.warnings.push(
             Error::new(

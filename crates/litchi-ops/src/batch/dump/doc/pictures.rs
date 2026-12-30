@@ -1,12 +1,27 @@
 //! Inline pictures replay at their marker in the text. The image payload
 //! belongs to the Data block, which several characters can share.
-use super::{Key, Out, Props, SemanticLimits, warn};
+use super::super::{Dump, File, FileFormat, Result, trial};
+use super::{Code, Error, Key, Out, Props, SemanticLimits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_doc::{Document, Run, image::PictureFields};
 use std::collections::HashSet;
 
+/// Retry only if the full plan would displace another command. Count
+/// the markers left out on the second walk, without decoding them again.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::batch::dump) enum Plan {
+    #[default]
+    Include,
+    Checked,
+    Retry,
+    Without(usize),
+}
+
 #[derive(Default)]
 pub(super) struct Pictures {
+    // Even an undecodable picture can make a table available once its
+    // marker is stripped from the cell text.
+    pub(super) pictured_cell: bool,
     offsets: HashSet<u32>,
     bytes: usize,
 }
@@ -79,7 +94,7 @@ impl Pictures {
     }
 
     pub(super) fn any(&self) -> bool {
-        self.bytes != 0
+        self.pictured_cell || self.bytes != 0
     }
 }
 
@@ -119,35 +134,92 @@ pub(super) fn plain_body(items: &[crate::batch::BatchItem<'static>]) -> bool {
         && super::limits::within_limits(items, limits)
 }
 
-pub(super) fn settle(out: &mut Out) {
-    if !super::limits::tables_fit(&out.items) && !plain_body(&out.items) {
-        let mut rank = 0;
-        let mut ranks = out
-            .items
-            .iter()
-            .map(|item| {
-                if item.kind.as_deref() == Some("picture") {
-                    rank += 1;
-                    rank
-                } else {
-                    0
-                }
-            })
-            .collect();
-        let mut skipped = false;
-        super::super::trial::settle(
-            litchi_core::FileFormat::Doc,
-            &mut out.items,
-            &mut ranks,
-            true,
-            &|items, _| super::limits::retained(items),
-            &mut |_, _, _| skipped = true,
-        );
-        if skipped {
-            warn(
-                out,
-                "dump skipped DOC pictures to stay within replay limits",
-            );
+/// A picture can make a whole table or a comment anchor writable. Test
+/// these together before cutting any of the commands they depend on.
+pub(super) fn all_fit(out: &mut Out) -> bool {
+    let mut ranks = vec![0; out.items.len()];
+    trial::settle_with(
+        FileFormat::Doc,
+        &mut out.items,
+        &mut ranks,
+        true,
+        true,
+        &|items, _| super::limits::retained(items),
+        &mut |_, _, _| (),
+    )
+}
+
+/// Recover the same tables, comment offsets and formatting as the dump
+/// without pictures. Only independent picture appends can spend the rest
+/// of its budget. Their original parent paths are already in the commands.
+pub(in crate::batch::dump) fn retry(file: &File, mut full: Dump) -> Result<Dump> {
+    // A section or an inserted contents field can change paragraph indices.
+    let changes_positions = full.items.iter().any(|i| {
+        i.kind.as_deref() == Some("section")
+            || i.parent.as_deref() == Some("/body") && i.kind.as_deref() == Some("field")
+    });
+    // A run after a marker can merge with the preceding text when the
+    // marker is missing. Never append a picture after such a run.
+    let mut later = HashSet::new();
+    let mut pictures = Vec::new();
+    let mut first = None;
+    for item in full.items.drain(..).rev() {
+        let Some(parent) = item.parent.as_deref() else {
+            continue;
+        };
+        if item.kind.as_deref() == Some("picture") && !parent.starts_with("/body/tbl[") {
+            if !changes_positions && parent.starts_with("/body/p[") && !later.contains(parent) {
+                pictures.push(item);
+            } else {
+                first = item.parent;
+            }
+            continue;
+        }
+        if parent.starts_with("/body/p[") && item.kind.as_deref() != Some("comment") {
+            later.insert(parent.to_owned());
         }
     }
+    drop(later);
+    drop(full);
+    let without = |sections| file.dump_content(true, Some(sections), false);
+    let mut base = super::limits::settle(without(usize::MAX)?, &without)?;
+    let Plan::Without(count) = base.doc_pictures else {
+        return Ok(base);
+    };
+    if count == 0 {
+        return Ok(base);
+    }
+    let start = base.items.len();
+    if !pictures.is_empty() {
+        let mut ranks = vec![0; base.items.len()];
+        ranks.extend(1..=pictures.len() as u32);
+        base.items.extend(pictures.into_iter().rev());
+        trial::settle_with(
+            FileFormat::Doc,
+            &mut base.items,
+            &mut ranks,
+            true,
+            true,
+            &|items, _| super::limits::retained(items),
+            &mut |_, _, item| {
+                if first.is_none() {
+                    first = item.parent;
+                }
+            },
+        );
+    }
+    let omitted = count.saturating_sub(base.items.len() - start);
+    if omitted != 0 {
+        use std::fmt::Write;
+        let noun = if omitted == 1 { "picture" } else { "pictures" };
+        let mut message = format!(
+            "dump skipped {omitted} inline DOC {noun} to keep the other commands replayable"
+        );
+        if let Some(parent) = first {
+            let _ = write!(message, ", including one at {parent}");
+        }
+        base.warnings
+            .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
+    }
+    Ok(base)
 }

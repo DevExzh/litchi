@@ -3,6 +3,7 @@
 //! the paragraphs of the body. The rest of the paragraph, the notes, and the
 //! headers and footers follow it in reading order.
 use super::super::{Command, Doc, ElementKind, doc_layout, paragraph_excluded};
+use super::pictures::Plan;
 use super::runs::{Fonts, properties, record_fonts};
 use super::{Key, Node, Out, PropValue, Props, SemanticLimits, warn};
 use crate::batch::BatchItem;
@@ -423,6 +424,10 @@ fn pieces(
                     }
                 },
                 '\u{1}' if nested.is_empty() => {
+                    if let Plan::Without(count) = &mut out.doc_marks.tables.plan {
+                        *count += 1;
+                        continue;
+                    }
                     match out
                         .doc_marks
                         .tables
@@ -749,6 +754,7 @@ pub(in crate::batch::dump) fn group_trailing_breaks(out: &mut Out) {
 /// its replay. One with sections is tried by [`super::limits`] instead.
 pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Doc) -> bool {
     let marks = std::mem::take(&mut out.doc_marks);
+    out.doc_marks.tables.plan = marks.tables.plan;
     if marks.skip {
         if doc.parsed().comment_count() != 0 {
             super::comments::skipped(
@@ -804,11 +810,16 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
         && (out.items.len() > limits.max_operations()
             || super::estimated_history(out, &Props::new(), &limits) > limits.max_snapshot_bytes())
     {
+        if marks.tables.pictures.any() {
+            out.doc_marks.tables.plan = Plan::Retry;
+            return true;
+        }
         return false;
     }
     marks.paragraphs.emit(out, start, appended);
-    marks.tables.finish(out);
-    if doc.parsed().comment_count() != 0 {
+    let pictures = marks.tables.pictures.any();
+    let check = marks.tables.finish(out);
+    if doc.parsed().comment_count() != 0 && out.doc_marks.tables.plan != Plan::Retry {
         if has_contents || appended != 0 || marks.breaks + 1 != doc.parsed().sections().len().max(1)
         {
             super::comments::skipped(
@@ -818,7 +829,20 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
                 "because the body paragraph positions changed",
             );
         } else {
-            marks.anchors.emit(doc, out);
+            marks.anchors.emit(doc, out, pictures);
+        }
+    }
+    if pictures && out.doc_marks.tables.plan != Plan::Retry {
+        let comments = out
+            .items
+            .last()
+            .is_some_and(|i| i.kind.as_deref() == Some("comment"));
+        if check || comments && !super::limits::certainly_fits(&out.items) {
+            out.doc_marks.tables.plan = if super::pictures::all_fit(out) {
+                Plan::Checked
+            } else {
+                Plan::Retry
+            };
         }
     }
     for (bit, message) in LOST {

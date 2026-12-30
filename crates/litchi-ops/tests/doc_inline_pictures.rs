@@ -445,3 +445,80 @@ fn best_effort_replay_keeps_mixed_runs_and_pictures_under_the_history_limit() {
     let undo = done.patch().inverse().apply(done.file()).unwrap();
     assert!(undo.to_bytes().unwrap() == blank.to_bytes().unwrap());
 }
+
+#[test]
+fn pictures_use_only_the_history_left_after_tables_and_comments() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let picture = add(
+        "/body/p[3]",
+        Props::from_wire([("src", monochrome_bmp(4096, 4096))]),
+    );
+    for (tables, comments) in [(24, 20), (48, 0)] {
+        let mut commands = vec![
+            r#"{"command":"add","parent":"/body","type":"p","props":{"text":"comment"}}"#
+                .to_owned(),
+            r#"{"command":"add","parent":"/body","type":"p","props":{"text":"picture"}}"#
+                .to_owned(),
+        ];
+        commands.extend((0..tables).map(|_| {
+            r#"{"command":"add","parent":"/body","type":"table","props":{"data":"a,b;c,d"}}"#
+                .to_owned()
+        }));
+        commands.extend((0..comments).map(|i|format!(
+            r#"{{"command":"add","parent":"/body/p[2]","type":"comment","props":{{"author":"A","text":"C{i}","start":0,"end":2}}}}"#
+        )));
+        let json = format!("[{}]", commands.join(","));
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let source = apply(&blank, &items, BatchMode::Atomic);
+        let expected = source.dump().unwrap();
+        let edited = apply(
+            &source,
+            &[picture.clone(), picture.clone()],
+            BatchMode::Atomic,
+        );
+        let dump = edited.dump().unwrap();
+        let plain = dump
+            .items()
+            .iter()
+            .filter(|i| i.kind.as_deref() != Some("picture"));
+        assert!(
+            plain.eq(expected.items()),
+            "{tables} tables and {comments} comments"
+        );
+        assert!(
+            !dump
+                .warnings()
+                .iter()
+                .any(|e| e.message().contains("picture"))
+        );
+        if comments != 0 {
+            // In the fallback the text on the two sides rejoins. A
+            // picture between them must not turn into a trailing one.
+            let middle = edited
+                .add(
+                    "/body/p[3]",
+                    NewNode::wire("run").prop(Key::wire("text"), "tail"),
+                )
+                .unwrap();
+            let dump = middle.file.dump().unwrap();
+            assert!(
+                !dump
+                    .items()
+                    .iter()
+                    .any(|i| i.kind.as_deref() == Some("picture"))
+            );
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|e| e.message().contains("2 inline DOC pictures")
+                        && e.message().contains("/body/p[3]"))
+            );
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let file = apply(&blank, dump.items(), mode);
+            assert_eq!(file.query("picture").unwrap().count(), 2);
+            assert_eq!(file.query("table").unwrap().count(), tables);
+            assert_eq!(file.query("comment").unwrap().count(), comments);
+        }
+    }
+}

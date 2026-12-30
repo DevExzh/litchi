@@ -8,6 +8,7 @@ use litchi_doc::parts::{chp::CharacterProperties, pap::ParagraphProperties};
 #[derive(Default)]
 pub(in crate::batch::dump) struct Tables {
     pub(super) pictures: super::pictures::Pictures,
+    pub(in crate::batch::dump) plan: super::pictures::Plan,
     pending: Vec<BatchItem<'static>>,
     bytes: usize,
     exhausted: bool,
@@ -256,7 +257,11 @@ impl Tables {
             for (c, cell) in row.cells().ok()?.iter().enumerate() {
                 let value = crate::format::doc::cell_text(node.doc(), cell).ok()?;
                 let pictures = value.contains('\u{1}');
+                if pictures && matches!(self.plan, super::pictures::Plan::Without(_)) {
+                    return None;
+                }
                 let value = if pictures {
+                    self.pictures.pictured_cell = true;
                     std::borrow::Cow::Owned(value.replace('\u{1}', ""))
                 } else {
                     value
@@ -626,15 +631,23 @@ impl Tables {
         self.formatting.push(item);
     }
 
-    pub(super) fn finish(mut self, out: &mut Out) {
+    /// With pictures, check the entire plan together, after the comments.
+    pub(super) fn finish(mut self, out: &mut Out) -> bool {
+        let mut check_pictures = false;
         let start = out.items.len();
         let count = self.pending.len();
-        // Only tables need an earlier decision on pictures. The table
-        // budget gives the preceding commands priority over the grid.
         if count != 0 && self.pictures.any() {
-            super::pictures::settle(out);
-        }
-        if count != 0 && (!self.exhausted || super::limits::certainly_fits(&out.items)) {
+            // Even the set of tables can change when pictures are omitted.
+            // Never choose a prefix of this larger set at the expense of
+            // the tables and cell edits available without pictures.
+            out.items.extend(self.pending.drain(..).rev());
+            out.items.append(&mut self.formatting);
+            out.items.append(&mut self.row_edits);
+            check_pictures = self.check_layout || !super::limits::certainly_fits(&out.items);
+            if self.exhausted {
+                out.doc_marks.tables.plan = super::pictures::Plan::Retry;
+            }
+        } else if count != 0 && (!self.exhausted || super::limits::certainly_fits(&out.items)) {
             out.items.extend(self.pending.drain(..).rev());
             out.items.append(&mut self.formatting);
             // Row overrides are optional. They must never displace a table
@@ -653,7 +666,7 @@ impl Tables {
             if out.items.len() > start + count && !fits {
                 out.items.truncate(start + count);
                 fits = super::limits::tables_fit(&out.items);
-                self.omit("cell borders, pictures or character formatting");
+                self.omit("cell borders or character formatting");
             }
             if self.check_layout || !fits {
                 // Insert backwards to preserve paragraph positions. Keep earlier
@@ -668,9 +681,7 @@ impl Tables {
                     true,
                     &|items, _| super::limits::retained(items),
                     &mut |_, _, item| {
-                        self.omit(if item.kind.as_deref() == Some("picture") {
-                            "cell picture"
-                        } else if item.path.is_some() {
+                        self.omit(if item.path.is_some() {
                             "cell borders or character formatting"
                         } else {
                             "tables beyond replay limits"
@@ -679,13 +690,6 @@ impl Tables {
                 );
             }
         } else if count != 0 {
-            if self
-                .formatting
-                .iter()
-                .any(|i| i.kind.as_deref() == Some("picture"))
-            {
-                self.omit("cell picture");
-            }
             self.omit("tables beyond replay limits");
         }
         if !self.omitted.is_empty() {
@@ -697,5 +701,6 @@ impl Tables {
                 .with_format(FileFormat::Doc),
             );
         }
+        check_pictures
     }
 }
