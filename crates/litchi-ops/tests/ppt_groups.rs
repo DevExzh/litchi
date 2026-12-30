@@ -332,3 +332,22 @@ fn older_groups_can_have_compact_client_anchors_on_their_members() {
         .unwrap();
     assert_eq!(property(&ungrouped, "/slide[16]/shape[3]", "id"), before);
 }
+
+#[test]
+fn grouping_errors_identify_the_member_or_missing_drawing() {
+    let file = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    let e = file
+        .set(
+            "/slide[5]/group[1]/shape[1]",
+            Props::from_wire([("name", "New")]),
+        )
+        .unwrap_err();
+    assert!(e.message().contains("ungroup=true"), "{e}");
+    let e = file
+        .add(
+            "/slide[5]",
+            NewNode::wire("group").prop(Key::wire("shapes"), "1,45"),
+        )
+        .unwrap_err();
+    assert!(e.message().contains("no drawing with this number"), "{e}");
+}

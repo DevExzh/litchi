@@ -99,9 +99,12 @@ pub(super) fn add(
     };
     for item in refs {
         let position = if let Ok(n) = item.parse::<usize>() {
-            *numbers
-                .get(n.checked_sub(1).ok_or_else(invalid)?)
-                .ok_or_else(invalid)?
+            n.checked_sub(1)
+                .and_then(|i| numbers.get(i).copied())
+                .ok_or_else(|| {
+                    invalid_geometry("the parent has no drawing with this number")
+                        .with_property_wire(key)
+                })?
         } else {
             let path = crate::path::raw::path(&*item).map_err(|e| e.with_property_wire(key))?;
             let member = crate::path::resolve::get(&Nav::new(file), &path)

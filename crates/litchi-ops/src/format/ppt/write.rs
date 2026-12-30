@@ -1280,7 +1280,7 @@ fn append_node<'f>(
             },
             _ => {
                 return Err(unsupported_target(
-                    "nested PPT group hyperlink writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             },
         },
@@ -1295,7 +1295,7 @@ fn append_node<'f>(
             },
             _ => {
                 return Err(unsupported_target(
-                    "nested PPT group run writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             },
         },
@@ -1320,7 +1320,7 @@ fn append_node<'f>(
             },
             _ => {
                 return Err(unsupported_target(
-                    "nested PPT group table writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             },
         },
@@ -1346,7 +1346,7 @@ fn append_node<'f>(
         _ => {
             let Some(target) = node.native_shape_target() else {
                 return Err(unsupported_target(
-                    "nested PPT group shape writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             };
             TargetIdentity::Shape {
@@ -1493,7 +1493,9 @@ fn build_plans(
                 picture::check_frame(&node, props)?;
             }
             let target = node.native_shape_target().ok_or_else(|| {
-                unsupported_target("nested PPT group shape writes are not integrated")
+                unsupported_target(
+                    "set ungroup=true on the enclosing group before changing this member",
+                )
             })?;
             if values.text.is_some()
                 && let Some(shape) = node.shape()
