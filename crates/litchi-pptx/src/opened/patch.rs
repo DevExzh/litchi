@@ -1592,18 +1592,23 @@ pub(super) fn applied_with_revision(
     {
         replace_relationships(candidate.rels_mut(), after)?;
     }
+    let removed: Vec<_> = patch
+        .deltas
+        .iter()
+        .filter(|delta| delta.before.is_some() && delta.after.is_none())
+        .map(|delta| delta.name.clone())
+        .collect();
+    if candidate.remove_parts(&removed) != removed.len() {
+        return Err(invalid(
+            "opened-presentation candidate lost a removed resource",
+        ));
+    }
     for delta in &patch.deltas {
         match (&delta.before, &delta.after) {
             (None, Some(state)) => {
                 candidate.try_add_part(Box::new(state.to_part(delta.name.clone())?))?;
             },
-            (Some(_before), None) => {
-                if !candidate.remove_part(&delta.name) {
-                    return Err(invalid(
-                        "opened-presentation candidate lost a removed resource",
-                    ));
-                }
-            },
+            (Some(_), None) => {},
             (Some(_before), Some(state)) => {
                 let part = candidate.get_part_mut(&delta.name)?;
                 if part.content_type() != state.content_type {
