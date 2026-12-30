@@ -56,11 +56,21 @@ impl<'f> Nav<'f> {
         let table_scope = matches!(&plan.scope, crate::query::plan::ScopePlan::Path(path)
             if path.steps().iter().any(|step| step.name().eq_ignore_ascii_case("tbl") || step.name().eq_ignore_ascii_case("table")));
         let tables = named(Kind::Table) | named(Kind::Row) | named(Kind::Cell);
+        // In a union like `p,tbl`, the table is another result, not
+        // an ancestor of the requested paragraphs.
         self.cells = table_scope
-            || plan
-                .compounds
-                .iter()
-                .any(|c| !c.any && c.kinds & tables != 0);
+            || plan.chains.iter().any(|chain| {
+                let start = chain.first as usize;
+                let end = start + chain.len as usize;
+                plan.links[start..end].iter().enumerate().any(|(i, link)| {
+                    let test = &plan.compounds[link.compound as usize];
+                    !test.any
+                        && test.kinds & tables != 0
+                        && (!test.has.is_empty()
+                            || i > 0
+                                && chain.kinds & (named(Kind::Paragraph) | named(Kind::Run)) != 0)
+                })
+            });
         self.skip_tables = !table_scope && plan.compounds.iter().all(|c| c.kinds & tables == 0);
         crate::query::walk::Walk::new(self, plan)
     }
