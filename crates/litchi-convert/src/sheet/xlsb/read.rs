@@ -274,6 +274,12 @@ pub(crate) fn read(
     let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let mut differentials = None;
     use litchi_xlsx::calculation_properties::Mode;
+    objects.set_full_calculation_on_load(
+        source
+            .calc()
+            .opts()
+            .contains(litchi_xlsb::calc::Opts::FULL_ON_LOAD),
+    );
     objects.set_calculation_mode(match source.calc().mode() {
         litchi_xlsb::calc::Mode::Manual => Mode::Manual,
         litchi_xlsb::calc::Mode::Auto => Mode::Automatic,
