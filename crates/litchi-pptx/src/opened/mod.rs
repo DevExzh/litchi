@@ -141,8 +141,8 @@ pub(crate) use properties::stage_shape_properties_with_limits;
 pub(crate) use removal_proof::normalize_shape_removal_pair_with_limits;
 pub(crate) use remove_plan::apply_patch_with_semantic_limits as apply_removal_patch_with_semantic_limits;
 pub(crate) use remove_plan::{
-    NON_POSITIONAL_EXTENSIONS, removal_layout_edge, validate_insertion_owner,
-    validate_removal_presentation_owner, validate_removal_slide_surface,
+    removal_layout_edge, validate_insertion_owner, validate_removal_presentation_owner,
+    validate_removal_slide_surface,
 };
 pub(crate) use sections::SECTION_EXTENSION_URI;
 pub(crate) use slide_properties::{

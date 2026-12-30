@@ -263,7 +263,16 @@ pub(super) fn remove_cells(
             .map_err(native_edit_error)?;
         }
     }
-    let native = edit.commit().map_err(native_edit_error)?;
+    let native = edit.commit().map_err(|error| match error {
+        litchi_xls::package::edit::Error::CellValues(litchi_xls::Error::UnsupportedFeature(
+            reason,
+        )) => Error::new(
+            Code::UnsupportedCapability,
+            reason.replacen("edit the entire", "remove the entire", 1),
+        )
+        .with_format(FileFormat::Xls),
+        other => native_edit_error(other),
+    })?;
     tables.finish(finish_commit(file, native, 1, limits)?, None, limits)
 }
 
