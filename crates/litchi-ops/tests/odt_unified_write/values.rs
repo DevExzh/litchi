@@ -214,3 +214,48 @@ fn writer_notes_block_typed_values_even_when_the_text_matches() {
         }
     }
 }
+
+#[test]
+fn writer_rounds_decimal_digits_and_shares_equal_precision_styles() {
+    let src = one_cell("", "<text:p/>");
+    for (wire, shown) in [
+        ("EUR 5.005", "EUR 5.01"),
+        ("EUR 2.675", "EUR 2.68"),
+        ("USD 0.125", "$0.13"),
+        ("EUR -0.001", "EUR 0.00"),
+        ("USD -101.01", "-$101.01"),
+        ("2.675%", "2.68%"),
+    ] {
+        let edited = src
+            .set(CELL, Props::from_cli(&[format!("value={wire}")]).unwrap())
+            .unwrap();
+        check(&edited, CELL, &[("text", shown)]);
+    }
+    for invalid in ["1582-10-14", "0001-01-01", "123456789012345678"] {
+        assert_eq!(
+            src.set(
+                CELL,
+                Props::from_cli(&[format!("value={invalid}")]).unwrap()
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidValue
+        );
+    }
+    let src = open("corpus/writer-table.odt");
+    let file = src
+        .set(
+            "/body/tbl[1]/tr[1]/tc[covered=false]",
+            props! {Key::wire("value")=>0.001},
+        )
+        .unwrap();
+    let xml = super::list_regressions::part(&file, "content.xml");
+    assert_eq!(xml.matches(r#"number:decimal-places="3""#).count(), 1);
+    let changed = file
+        .set(SECOND, props! {Key::wire("value")=>3.14159265})
+        .unwrap();
+    assert!(
+        super::list_regressions::part(&changed, "content.xml")
+            .contains(r#"number:decimal-places="8""#)
+    );
+}

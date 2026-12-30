@@ -1,5 +1,7 @@
 //! Writer stores the cached value, its number style and the displayed paragraph separately.
 
+mod decimal;
+
 use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, StyleAllocator, node, start_tag_range,
     table::unsupported, xml,
@@ -54,7 +56,16 @@ pub(super) static VALUE_ATTRIBUTES: &[&str] = &[
 ];
 
 fn number(s: &str) -> Option<f64> {
-    s.parse::<f64>().ok().filter(|n| n.is_finite())
+    let n = s.parse::<f64>().ok().filter(|n| n.is_finite())?;
+    // Large integer strings must not quietly change their last digits.
+    let digits = s.trim_start_matches(['+', '-']).trim_start_matches('0');
+    if digits.len() >= 16
+        && digits.bytes().all(|d| d.is_ascii_digit())
+        && digits != n.abs().to_string()
+    {
+        return None;
+    }
+    Some(n)
 }
 
 // Shift the decimal point on the wire. Multiplication by 100 can turn
@@ -80,22 +91,26 @@ impl CellValue {
             if percent(fraction, 2)? != n {
                 return None;
             }
-            (Percentage, fraction.to_string(), format!("{n:.2}%"))
+            let (minus, amount) = decimal::fixed(n, 2);
+            let sign = if minus { "-" } else { "" };
+            (Percentage, fraction.to_string(), format!("{sign}{amount}%"))
         } else if let Some((code, amount)) = value.split_once(' ') {
             if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
                 return None;
             }
             let n = number(amount)?;
             currency = Some(code.to_owned());
+            let (minus, amount) = decimal::fixed(n, 2);
+            let sign = if minus { "-" } else { "" };
             let display = if code == "USD" {
-                format!("${n:.2}")
+                format!("{sign}${amount}")
             } else {
-                format!("{code} {n:.2}")
+                format!("{code} {sign}{amount}")
             };
             (Currency, n.to_string(), display)
         } else if value.len() == 10 && value.as_bytes()[4] == b'-' {
             let date = litchi_core::metadata::WallTime::date(value)?;
-            if date.year < 1 || date.civil().is_none() {
+            if value < "1582-10-15" || date.civil().is_none() {
                 return None;
             }
             (Date, value.to_owned(), value.to_owned())
@@ -374,8 +389,15 @@ fn reserved_names(body: Body<'_>) -> std::collections::HashSet<usize> {
 impl CellValue {
     pub(super) fn data_style(&self, body: Body<'_>, styles: &mut StyleAllocator) -> String {
         use Format::*;
+        let precision = if self.format == Number {
+            self.raw
+                .split_once('.')
+                .map_or(0, |(_, fraction)| fraction.len())
+        } else {
+            2
+        };
         let key = format!(
-            "data\0{}{}",
+            "data\0{}{}:{precision}",
             self.format.name(),
             self.currency.as_deref().unwrap_or_default()
         );
@@ -402,7 +424,7 @@ impl CellValue {
             litchi_odf_common::namespace::STYLENS
         );
         match self.format {
-            Number => out.push_str(r#"<number:number number:min-integer-digits="1"/>"#),
+            Number => out.push_str(&format!(r#"<number:number number:decimal-places="{precision}" number:min-decimal-places="{precision}" number:min-integer-digits="1"/>"#)),
             Date => out.push_str(r#"<number:year number:style="long"/><number:text>-</number:text><number:month number:style="long"/><number:text>-</number:text><number:day number:style="long"/>"#),
             Time => out.push_str(r#"<number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long"/>"#),
             Percentage | Currency => {
