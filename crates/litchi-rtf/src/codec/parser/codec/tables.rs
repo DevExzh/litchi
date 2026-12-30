@@ -38,6 +38,7 @@ impl<'a> Parser<'a> {
             self.body_text_len += 1;
             self.body_after_last_paragraph_break = self.body_text_len;
             self.text_provenance.deleted_table_marks.push(index);
+            self.prepare_body_block_push()?;
             self.push_body_block(separator)?;
         }
         Ok(())

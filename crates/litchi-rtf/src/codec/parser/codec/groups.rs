@@ -206,6 +206,36 @@ impl<'a> Parser<'a> {
                 )
             ])
         );
+        // Word starts an independent story for a floating shape even when
+        // its anchor is inside a deletion. The shape has its own change flags.
+        if self.current_state()?.revision_type == Some(crate::RevisionType::Deletion) {
+            match self.tokens.get(self.pos) {
+                Some(Token::Control(ControlWord::Shape(_) | ControlWord::ShapeGroup(_))) => {
+                    self.current_state_mut()?.revision_type = None;
+                },
+                Some(Token::Control(ControlWord::IgnorableDestination))
+                    if matches!(
+                        self.tokens.get(self.pos + 1),
+                        Some(Token::Control(ControlWord::LegacyDrawingObject))
+                    ) =>
+                {
+                    self.current_state_mut()?.revision_type = None;
+                },
+                Some(Token::Control(ControlWord::Field)) => {
+                    self.parse_field()?;
+                    self.skip_until_close_brace()?;
+                    self.states.pop();
+                    return Ok(());
+                },
+                Some(Token::Control(ControlWord::Footnote | ControlWord::Endnote)) => {
+                    // The deleted reference has no position in the current story.
+                    self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
+                    self.states.pop();
+                    return Ok(());
+                },
+                _ => {},
+            }
+        }
         if self.current_state()?.revision_type.is_some()
             && !inert_move_marker
             && matches!(

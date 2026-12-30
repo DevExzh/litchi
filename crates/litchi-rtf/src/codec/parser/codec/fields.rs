@@ -527,6 +527,17 @@ impl Parser<'_> {
             crate::Error::MalformedDocument("RTF field drawing capture stack underflow".to_string())
         })?;
 
+        // A deleted field has no current target or instruction. Its cached
+        // words belong to the surrounding change at the field's anchor.
+        if inherited.active && enclosing_destination == Destination::DocumentBody {
+            self.current_state_mut()?.destination = enclosing_destination;
+            for run in deletions {
+                self.append_semantic_text(&run.text)?;
+            }
+            self.field_nesting_depth -= 1;
+            return Ok(());
+        }
+
         // Create the generic field record if we have an instruction.
         if !instruction.is_empty()
             && let Ok(inst_str) = std::str::from_utf8(&instruction)

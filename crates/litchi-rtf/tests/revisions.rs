@@ -287,3 +287,27 @@ fn replacing_visible_story_text_preserves_the_original_deletion_bytes() {
     assert_eq!(after.notes()[0].content, "Note");
     assert_eq!(after.annotations()[0].text, "Comment");
 }
+
+#[test]
+fn floating_boxes_have_their_own_revision_scope() {
+    let input = concat!(
+        r"{\rtf1 A{\deleted{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}",
+        r"{\shptxt Start{\deleted Old}Box}}}}",
+        r"{\deleted{\*\do\dptxbx{\dptxbxtext Legacy{\mvf Removed}Box}}}B}",
+    );
+    let file = litchi_rtf::Package::from_bytes(input.as_bytes()).unwrap();
+    assert_eq!(file.shapes()[0].text, "StartBox");
+    assert_eq!(file.raw().legacy_text_boxes()[0].text, "LegacyBox");
+    assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+}
+
+#[test]
+fn removing_a_field_or_note_reference_leaves_no_live_object() {
+    let input = br#"{\rtf1 A{\deleted{\field{\*\fldinst HYPERLINK "http://example.org"}{\fldrslt Gone}}}{\deleted{\footnote Old}}B}"#;
+    let file = litchi_rtf::Package::from_bytes(input).unwrap();
+    assert_eq!(file.text(), "AB");
+    assert!(file.notes().is_empty());
+    assert!(file.fields().is_empty());
+    assert_eq!(file.revisions()[0].content, "Gone");
+    assert_eq!(file.to_bytes().unwrap(), input);
+}
