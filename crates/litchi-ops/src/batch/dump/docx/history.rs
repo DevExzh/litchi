@@ -413,23 +413,24 @@ fn least_separate(steps: &[Step]) -> usize {
 /// particular, if the required prefix already exceeds the best-effort
 /// limit, the import cannot affect that result.
 pub(super) fn fits(
-    items: &mut Vec<BatchItem<'static>>,
+    out: &mut super::Out,
     ordinary: usize,
     stories: usize,
     selection: Selection,
 ) -> bool {
-    fits_with_optional(items, ordinary, stories, selection, items.len() - 1)
+    fits_with_optional(out, ordinary, stories, selection, out.items.len() - 1)
 }
 
 /// Only the named command may be dropped. A language edit, for example,
 /// can sit immediately before an already admitted story import.
 pub(super) fn fits_with_optional(
-    items: &mut Vec<BatchItem<'static>>,
+    out: &mut super::Out,
     ordinary: usize,
     stories: usize,
     selection: Selection,
     optional: usize,
 ) -> bool {
+    let items = &mut out.items;
     let limit = SemanticLimits::default().max_snapshot_bytes();
     if ceiling(items, ordinary, stories) <= limit {
         return true;
@@ -451,8 +452,8 @@ pub(super) fn fits_with_optional(
         return true;
     }
     if selection == Selection::Anchors {
-        return (!near.atomic || replays(items, ordinary, BatchMode::Atomic))
-            && (!near.best_effort || replays(items, ordinary, BatchMode::BestEffort));
+        return (!near.atomic || replays(out, ordinary, BatchMode::Atomic))
+            && (!near.best_effort || replays(out, ordinary, BatchMode::BestEffort));
     }
     // After an atomic refusal a mixed import would need another trial
     // for the original anchors at different positions. Spend that trial
@@ -498,17 +499,24 @@ pub(super) fn fits_with_optional(
 }
 
 /// Run the items as the replay does and see whether the import succeeds.
-fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
+fn replays(out: &mut super::Out, ordinary: usize, mode: BatchMode) -> bool {
     let Ok(blank) = crate::create(FileFormat::Docx) else {
         return false;
     };
-    match blank.batch(items, mode) {
+    match blank.batch(&out.items, mode) {
         Ok(commit) => {
             let failed = |result: &ItemResult| matches!(result, ItemResult::Failed(_));
             let (before, import) = commit.value().split_at(ordinary);
             !import.iter().any(failed) || before.iter().any(failed)
         },
-        Err(error) => error.item().is_some_and(|item| item < ordinary),
+        Err(error) => {
+            let prefix = error.item().is_some_and(|item| item < ordinary);
+            // A later metadata set cannot change the failed prefix.
+            if prefix && mode == BatchMode::Atomic && error.code() == crate::Code::LimitExceeded {
+                out.docx_prefix_full = true;
+            }
+            prefix
+        },
     }
 }
 

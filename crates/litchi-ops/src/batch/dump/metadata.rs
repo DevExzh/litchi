@@ -166,6 +166,11 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
         },
         _ => return,
     };
+    #[cfg(feature = "docx")]
+    if near && out.docx_prefix_full {
+        skipped(out, &props);
+        return;
+    }
     out.set("/metadata", props);
     out.items[position..].rotate_right(1);
     if near || size > 64 * 1024 {

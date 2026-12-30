@@ -496,6 +496,9 @@ struct Out {
     /// Whether footnotes and endnotes travel or are in a warning already.
     #[cfg(feature = "docx")]
     docx_notes: [bool; 2],
+    /// An atomic story trial exhausted history before its final settings.
+    #[cfg(feature = "docx")]
+    docx_prefix_full: bool,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -598,6 +601,8 @@ impl Out {
             docx_stories: None,
             #[cfg(feature = "docx")]
             docx_notes: [false; 2],
+            #[cfg(feature = "docx")]
+            docx_prefix_full: false,
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]

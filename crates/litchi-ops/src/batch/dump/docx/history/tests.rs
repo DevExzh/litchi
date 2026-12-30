@@ -220,13 +220,16 @@ fn a_smart_tag_after_plain_paragraphs_needs_no_trial() {
     commands.push(
         json!({"command":"import","path":"/","type":"wordStories","props":{"block/2001":xml}}),
     );
-    let mut items = parse(&commands);
+    let mut out = crate::batch::dump::Out::new(FileFormat::Docx);
+    out.items = parse(&commands);
     let bytes = "block/2001".len() + xml.len();
-    assert!(ceiling(&items, ordinary, bytes) > SemanticLimits::default().max_snapshot_bytes());
+    assert!(ceiling(&out.items, ordinary, bytes) > SemanticLimits::default().max_snapshot_bytes());
     REPLAYS.set(0);
-    assert!(fits(&mut items, ordinary, bytes, Selection::Independent));
+    assert!(fits(&mut out, ordinary, bytes, Selection::Independent));
     assert_eq!(REPLAYS.get(), 0);
-    assert!(crate::batch::execute::permits_stories(&items[..ordinary]));
+    assert!(crate::batch::execute::permits_stories(
+        &out.items[..ordinary]
+    ));
 }
 
 #[test]
@@ -276,12 +279,13 @@ fn mixed_stories_need_only_the_uncertain_best_effort_replay() {
     let link = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:hyperlink w:anchor="here"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#;
     let tag = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:smartTag w:uri="u" w:element="e"><w:r><w:t>tag</w:t></w:r></w:smartTag></w:p>"#;
     commands.push(json!({"command":"import","path":"/","type":"wordStories","props":{"block/10":link,"block/11":tag}}));
-    let mut items = parse(&commands);
+    let mut out = crate::batch::dump::Out::new(FileFormat::Docx);
+    out.items = parse(&commands);
     let bytes = link.len() + tag.len() + "block/10block/11".len();
     REPLAYS.set(0);
-    assert!(fits(&mut items, ordinary, bytes, Selection::All));
+    assert!(fits(&mut out, ordinary, bytes, Selection::All));
     assert_eq!(REPLAYS.get(), 1);
-    assert_eq!(items.last().unwrap().command, "import");
+    assert_eq!(out.items.last().unwrap().command, "import");
 }
 
 #[test]
@@ -374,4 +378,38 @@ fn tables_between_paragraph_groups_leave_room_for_a_header_and_title() {
             assert!(spent(items, mode) <= super::atomic(&steps(items)));
         }
     }
+}
+
+#[test]
+fn a_title_does_not_retry_a_body_that_exhausted_history() {
+    let file = crate::create(FileFormat::Docx)
+        .unwrap()
+        .set("/metadata", crate::Props::from_wire([("title", "Report")]))
+        .unwrap();
+    let mut out = crate::batch::dump::Out::new(FileFormat::Docx);
+    // Each new table keeps the large paragraph before and after the edit.
+    let mut commands = vec![
+        json!({"command":"meta","dumpVersion":2}),
+        json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"x".repeat(3_800_000)}}),
+    ];
+    commands.extend(std::iter::repeat_n(
+        json!({"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}}),
+        36,
+    ));
+    let ordinary = commands.len();
+    let xml = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:hyperlink w:anchor="here"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#;
+    commands
+        .push(json!({"command":"import","path":"/","type":"wordStories","props":{"block/1":xml}}));
+    out.items = parse(&commands);
+    let bytes = "block/1".len() + xml.len();
+    assert!(fits(&mut out, ordinary, bytes, Selection::Anchors));
+    REPLAYS.set(0);
+    crate::batch::dump::metadata::emit(&mut out, &file, 0);
+    assert_eq!(out.items.len(), ordinary + 1);
+    assert!(
+        out.warnings
+            .iter()
+            .any(|e| e.property_wire() == Some("metadata"))
+    );
+    assert_eq!(REPLAYS.get(), 0);
 }
