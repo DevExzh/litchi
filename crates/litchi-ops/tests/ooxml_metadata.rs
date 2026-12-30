@@ -204,14 +204,12 @@ fn create_time_metadata_is_authored_and_unstorable_fields_are_refused() {
 }
 
 #[test]
-fn capabilities_name_the_set_only_metadata_path_and_the_root_reads() {
+fn capabilities_name_the_readable_metadata_path_and_the_root_reads() {
     for format in FORMATS {
         let report = Capabilities::of(format);
+        let metadata = report.element(litchi_ops::ElementKind::Metadata).unwrap();
         assert!(
-            report
-                .gaps()
-                .any(|gap| format!("{gap:?}").contains("path-read")),
-            "{format:?}"
+            metadata.operations().get && metadata.operations().query && metadata.operations().set
         );
         let root = report
             .elements()
