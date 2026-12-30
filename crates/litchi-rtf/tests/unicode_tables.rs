@@ -43,3 +43,23 @@ fn unicode_table_still_requires_header_scope_and_a_starred_branch() {
         assert!(Tree::parse(&input, Default::default()).is_err(), "{input}");
     }
 }
+
+#[test]
+fn removal_leaves_the_fallback_table_untouched() {
+    let input = concat!(
+        r"{\rtf1{\upr{\stylesheet{\s0 Normal;}{\s1 Wrong;}}",
+        r"{\*\ud\uc0{\stylesheet{\s0 Normal;}{\s1 {\uc1\u31456 ?};}}}}",
+        r"{\upr{\*\listtable{\list\listid7}}",
+        r"{\*\ud{\*\listtable{\list{\listlevel\levelnfc0}\listid7}}}}Body}"
+    );
+    let doc = litchi_rtf::Package::parse(input).unwrap();
+    let doc = doc
+        .remove_style(litchi_core::Position::new(1))
+        .unwrap()
+        .into_package();
+    let doc = doc.remove_list(7, false).unwrap().into_package();
+    let expected = input
+        .replace(r"{\s1 {\uc1\u31456 ?};}", "")
+        .replace(r"{\list{\listlevel\levelnfc0}\listid7}", "");
+    assert_eq!(doc.to_bytes().unwrap(), expected.as_bytes());
+}

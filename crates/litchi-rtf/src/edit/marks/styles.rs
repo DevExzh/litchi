@@ -127,10 +127,11 @@ impl Package {
                 .and_then(|tail| tail.find(';'))
                 .map(|n| n + offset)
                 .filter(|&end| {
-                    !source
-                        .groups
-                        .iter()
-                        .any(|g| (offset..end).contains(&g.range.start))
+                    !source.groups.iter().any(|g| {
+                        (offset..end).contains(&g.range.start)
+                            && (g.range.end > end
+                                || !crate::parser::unicode_text_group(&source.tokens, g.open))
+                    })
                 })
                 .ok_or(Error::unsupported_source(
                     "the RTF style name contains nested data, rename it in Word",
@@ -236,12 +237,9 @@ fn style_entry<'a>(
     use crate::style::Kind;
     let bytes = source.bytes();
     let invalid = || Error::unsupported_source("could not locate a unique RTF style name");
-    let sheet = source
-        .groups_named(b"stylesheet")
-        .find(|g| g.depth == 1)
-        .ok_or_else(invalid)?;
+    let sheet = source.root_table(b"stylesheet").ok_or_else(invalid)?;
     let mut entries = source.groups.iter().filter(|g| {
-        if g.depth != 2 || !sheet.range.contains(&g.range.start) {
+        if g.depth != sheet.depth + 1 || !sheet.range.contains(&g.range.start) {
             return false;
         }
         let first = g.next_word_index(&source.tokens, bytes, &source.spans);
@@ -273,13 +271,17 @@ fn style_entry<'a>(
     }
     // Insert after the last declaration but before the name. A nested
     // extension group may contain text of its own.
-    source
+    let direct = source
         .direct_tokens(entry.open + 1..entry.close)
         .find_map(|(token, span)| match token {
             Token::Text(text) if text.trim().is_empty() => None,
             Token::Text(_) | Token::Control(C::Unicode(_)) => Some(span.start),
             _ => None,
-        })
+        });
+    direct
+        .into_iter()
+        .chain(source.scoped_text(entry).next().map(|g| g.range.start))
+        .min()
         .filter(|&offset| offset >= entry.word_span.end)
         .map(|offset| (entry, offset))
         .ok_or_else(invalid)
@@ -309,11 +311,11 @@ impl<'s> Source<'s> {
 fn has_symbol_code_page(source: &Source<'_>, id: u16) -> bool {
     use crate::lexer::ControlWord as C;
 
-    let mut in_table = false;
+    let Some(table) = source.root_table(b"fonttbl") else {
+        return false;
+    };
     for group in &source.groups {
-        if group.depth == 1 {
-            in_table = group.word == b"fonttbl";
-        } else if in_table && group.depth == 2 {
+        if group.depth == table.depth + 1 && table.range.contains(&group.range.start) {
             let mut selected = false;
             let mut symbol = false;
             for (token, _) in source.direct_tokens(group.open + 1..group.close) {
@@ -537,7 +539,7 @@ impl Package {
             range: entry.range.clone(),
             bytes: String::new(),
         }];
-        for (token, span) in source.tokens.iter().zip(&source.spans) {
+        for (_, (token, span)) in source.active_tokens() {
             let id = match token {
                 Token::Control(C::ParagraphStyle(Some(id))) if style.is_paragraph_style() => *id,
                 Token::Control(C::CharacterStyle(Some(id))) if style.is_character_style() => *id,
