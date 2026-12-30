@@ -107,3 +107,47 @@ fn a_deleted_subtitle_recovers_its_own_outline_entry() {
         assert_eq!(bodies[1].text().unwrap(), expected);
     }
 }
+
+const MODERN: &str = "microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt";
+
+#[test]
+fn warning_mode_never_turns_a_refused_copy_into_a_new_slide() {
+    use litchi_ops::Code;
+    use litchi_ops::batch::{ItemResult, Options, Unsupported};
+
+    for path in [super::SAMPLE, MODERN] {
+        let original = fixture(path);
+        let source = eager(&original);
+        let copy = ("DuPlicateFrom", "1");
+        for field in [("title", "T"), ("text", "B"), ("layout", "blank")] {
+            for props in [[copy, field], [field, copy]] {
+                let mut item = BatchItem::new("add");
+                item.kind = Some("slide".into());
+                item.parent = Some("/".into());
+                item.props = Some(Props::from_wire(props));
+                let warn = Options::new().unsupported(Unsupported::Warn);
+                let strict = source.apply(&item).unwrap_err();
+                let single = source.apply_with(&item, &warn).unwrap_err();
+                let atomic = source
+                    .batch_with([&item], &warn.mode(BatchMode::Atomic))
+                    .unwrap_err();
+                let partial = source
+                    .batch_with([&item], &warn.mode(BatchMode::BestEffort))
+                    .unwrap();
+                let ItemResult::Failed(failed) = &partial.value()[0] else {
+                    panic!("a refused copy was published on {path}");
+                };
+                for error in [&strict, &single, &atomic, failed] {
+                    assert_eq!(
+                        error.code(),
+                        Code::UnsupportedCapability,
+                        "{path} {props:?}"
+                    );
+                    assert_eq!(error.property_wire(), None);
+                    assert_eq!(error.item(), Some(0));
+                }
+                assert!(partial.file().to_bytes().unwrap() == original);
+            }
+        }
+    }
+}

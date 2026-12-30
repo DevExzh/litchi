@@ -129,17 +129,6 @@ impl Slide {
         Ok(slide)
     }
 
-    pub(super) fn add_error(&self, mut error: Error, props: &Props<'_>) -> Error {
-        if self.duplicate.is_some()
-            && props.len() > 1
-            && error.property_wire().is_none()
-            && error.code() == Code::UnsupportedCapability
-        {
-            error = super::presentation::named_error(error, "duplicateFrom");
-        }
-        super::text::authored_key(error, props)
-    }
-
     pub(super) fn insert(
         &self,
         edit: &mut edit::Edit,
