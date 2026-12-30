@@ -89,3 +89,27 @@ fn first_insertion_after_removing_the_last_cell_starts_a_new_used_range() {
     let removed = edit.commit().unwrap();
     assert_eq!(insert(&source, true), insert(removed.package(), false));
 }
+
+#[test]
+fn collecting_ordinary_inputs_does_not_reload_the_worksheet() {
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    ))
+    .unwrap();
+    let mut edit = source
+        .edit_cell_values("Sheet1")
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    edit.set_scalar(Reference::new(0, 701).unwrap(), Scalar::Number(7.0))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let book = commit.package().workbook().unwrap();
+    // Validation loads the edited worksheet once. A second lookup is a
+    // full parse when the worksheet exceeds the retention budget.
+    let stats = book.semantic_cache_diagnostics();
+    assert_eq!((stats.hits, stats.builds), (0, 1), "{stats:?}");
+    let sheet = book.worksheet_by_name("Sheet1").unwrap();
+    assert!(sheet.get_cell(1, 3).unwrap().cached_value().is_some());
+}

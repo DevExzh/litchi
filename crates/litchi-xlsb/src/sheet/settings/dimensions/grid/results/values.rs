@@ -8,7 +8,7 @@ use super::{
 };
 use crate::cell_values::worksheet::Change;
 use crate::formula::TableRowType;
-use litchi_core::sheet::{Cell as _, WorkbookTrait};
+use litchi_core::sheet::WorkbookTrait;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -132,28 +132,30 @@ impl crate::Workbook {
         }
         for i in 0..self.worksheet_count() {
             let part = self.package.get_part(&self.worksheet_uri(i)?)?;
-            if !Records::new(part.blob(), limits).any(|r| {
-                r.is_ok_and(|r| {
-                    matches!(
-                        r.kind(),
-                        kind::FMLA_STRING | kind::FMLA_NUM | kind::FMLA_ERROR | kind::FMLA_BOOL
-                    )
-                })
-            }) {
-                continue;
-            }
             let sheet = self.catalog_position_for_worksheet(i)?;
-            let ws = self.cached_worksheet(i)?;
-            for cell in ws.ordered_cells().filter(|c| c.is_formula()) {
-                let (row, col) = (cell.row(), cell.column());
-                let key = pack(sheet, row, col);
-                if authored.contains(&key) {
+            let mut row = 0;
+            let mut grouped = None;
+            // Validation may already have dropped a worksheet larger than
+            // the cache budget. Read operands in place, materializing only
+            // for shared or array pointers that need a group definition.
+            for item in Records::new(part.blob(), limits) {
+                let record = item?;
+                let p = record.payload();
+                if record.kind() == kind::ROW_HDR {
+                    row = super::get(p, 0)?;
                     continue;
                 }
-                let body = cell
-                    .formula_definition_bytes()
-                    .or_else(|| cell.formula_bytes())
-                    .unwrap_or_default();
+                let Some(flags) = super::flags_at(record.kind(), p)? else {
+                    continue;
+                };
+                let col = super::get(p, 0)?;
+                if authored.contains(&pack(sheet, row, col)) {
+                    continue;
+                }
+                let mut cursor = crate::raw::Cursor::new(p, "cell formula", limits);
+                cursor.skip(flags + 2)?;
+                let length = cursor.read_u32()? as usize;
+                let body = cursor.read_bytes(length)?;
                 if let Some((r, c)) = arithmetic(body) {
                     let start = graph.areas.len();
                     graph.areas.push((sheet, sheet, [r, r, c, c]));
@@ -167,10 +169,23 @@ impl crate::Workbook {
                     });
                     continue;
                 }
-                let extra = cell
-                    .formula_definition_extra_bytes()
-                    .or_else(|| cell.formula_extra_bytes())
-                    .unwrap_or_default();
+                let length = cursor.read_u32()? as usize;
+                let extra = cursor.read_bytes(length)?;
+                let (body, extra) = if body.first() == Some(&crate::formula::ptg_types::PTG_EXP) {
+                    let ws = match &grouped {
+                        Some(ws) => ws,
+                        None => grouped.insert(self.cached_worksheet(i)?),
+                    };
+                    let cell = ws.get_cell(row, col);
+                    (
+                        cell.and_then(|c| c.formula_definition_bytes())
+                            .unwrap_or(body),
+                        cell.and_then(|c| c.formula_definition_extra_bytes())
+                            .unwrap_or(extra),
+                    )
+                } else {
+                    (body, extra)
+                };
                 let mut parser = Parser::with_base_cell_and_extra(body, extra, row, col, limits);
                 inputs.record(
                     &mut graph,
