@@ -177,7 +177,11 @@ impl Blocks {
         }
         match kind {
             K::Paragraph => {
-                out.marks.blocks.oversized |= leaf.content_range().len() > super::marks::MAX_TEXT;
+                if leaf.content_range().len() > super::marks::MAX_TEXT
+                    && !leaf.children().all(|c| c.kind() == Kind::Text)
+                {
+                    out.marks.blocks.oversized = true;
+                }
                 self.paragraphs += 1;
                 let target = format!("{path}/p[{}]", self.paragraphs);
                 let at = out.items.len();
@@ -394,7 +398,7 @@ pub(in crate::batch::dump) fn compact(
     Ok(())
 }
 
-const CHUNK: usize = 64 * 1024;
+pub(super) const CHUNK: usize = 64 * 1024;
 
 fn flush(out: &mut Out, text: &mut String) {
     let mut rest = text.as_str();

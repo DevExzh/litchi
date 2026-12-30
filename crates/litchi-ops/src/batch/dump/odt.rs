@@ -291,6 +291,20 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
+    if raw.len() >= blocks::CHUNK && out.marks.blocks.expanded {
+        let text = super::text(paragraph)?;
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let (part, tail) = rest.split_at(rest.floor_char_boundary(blocks::CHUNK));
+            out.add(
+                path,
+                ElementKind::Run,
+                Props::new().with(crate::Key::wire("text"), super::break_lines(part)),
+            );
+            rest = tail;
+        }
+        return Ok(true);
+    }
     if literal(raw) {
         props.push(crate::Key::wire("text"), raw.to_owned());
     } else {

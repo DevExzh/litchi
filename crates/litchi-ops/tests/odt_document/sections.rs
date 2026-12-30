@@ -150,11 +150,17 @@ fn long_blocks_and_more_paragraphs_than_commands_keep_their_text() {
             dump.items().len()
                 <= litchi_ops::transaction::SemanticLimits::default().max_operations()
         );
-        assert!(
-            dump.warnings()
-                .iter()
-                .any(|w| w.to_string().contains("Large") && w.to_string().contains("hidden"))
-        );
+        if !dump
+            .items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("section"))
+        {
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.to_string().contains("Large") && w.to_string().contains("hidden"))
+            );
+        }
         let text = |doc: &File| doc.text().unwrap().split_whitespace().collect::<String>();
         let expected = text(&file);
         check(&file, |copy| assert_eq!(text(copy), expected));

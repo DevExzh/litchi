@@ -26,7 +26,12 @@ struct Charge {
 }
 
 impl Charge {
-    fn of(body: Body<'_>, item: &BatchItem<'_>, next: Option<&BatchItem<'_>>) -> Self {
+    fn of(
+        body: Body<'_>,
+        item: &BatchItem<'_>,
+        next: Option<&BatchItem<'_>>,
+        limited: bool,
+    ) -> Self {
         let props = item.props.as_ref().map_or(&[][..], |p| p.as_slice());
         let mut group = match item.kind.as_deref() {
             Some("paragraph") if item.parent.as_deref() == Some("/body") => Group::Paragraphs,
@@ -55,6 +60,15 @@ impl Charge {
             match (key.as_str(), value) {
                 ("rows", PropValue::Int(n)) => rows = *n as usize,
                 ("cols", PropValue::Int(n)) => columns = *n as usize,
+                // Embedded image bytes are not XML. Their base64 spelling already
+                // exceeds the size stored in the ZIP member.
+                ("src", PropValue::Text(text))
+                    if limited
+                        && item.kind.as_deref() == Some("picture")
+                        && text.starts_with("data:") =>
+                {
+                    bytes = bytes.saturating_add(2048).saturating_add(text.len());
+                },
                 ("text", PropValue::Text(text)) => {
                     bytes = bytes.saturating_add(text_size(body, text));
                 },
@@ -201,7 +215,7 @@ pub(super) fn fits(out: &mut Out, blank: &File, metadata: usize, limit: usize) -
     let mut grouped = Budget::new();
     let mut inlines = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        let charge = Charge::of(body, item, items.get(i + 1));
+        let charge = Charge::of(body, item, items.get(i + 1), out.marks.blocks.limited);
         original.push(charge);
         if i >= prefix && body_inline(item) {
             inlines.push(charge);
