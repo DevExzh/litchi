@@ -913,3 +913,20 @@ fn intersections_of_names_keep_unrelated_results() {
         assert_eq!(cache(out.file(), "/Refs/A1").is_none(), at == "/Data/A3");
     }
 }
+
+#[test]
+fn moving_a_sheet_can_change_which_part_of_a_cycle_calc_evaluates_first() {
+    let subtotal = r#"<table:table-cell table:formula="of:=SUBTOTAL(109;Sales)" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>Err:522</text:p></table:table-cell>"#;
+    let file = sales(
+        &format!("{subtotal}{}{}", cell("COUNT([.A1])", 0), cell("2+3", 5)),
+        "",
+    );
+    let xml =
+        part(&file, "content.xml").replacen(&cell("", 3), &cell("MATCH(5;[Refs.A1:.C1];0)", 3), 1);
+    let book = packed(&xml).must();
+    let moved = book.move_to("/Refs", pos(0)).must();
+    for path in ["/Refs/A1", "/Refs/B1", "/Data/A3"] {
+        assert_eq!(cache(&moved, path), None, "{path}");
+    }
+    assert_eq!(cache(&moved, "/Refs/C1").as_deref(), Some("5"));
+}

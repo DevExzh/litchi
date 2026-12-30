@@ -790,7 +790,10 @@ impl Results<'_> {
             });
         let mut inputs = Vec::new();
         let mut links = HashMap::new();
-        let mut pending = Vec::new();
+        let mut pending = self
+            .tabs
+            .as_mut()
+            .map_or_else(Vec::new, |tabs| std::mem::take(&mut tabs.circular));
         let mut dynamic = Vec::new();
         let mut expressions = self.scan(
             Scan::Splice,

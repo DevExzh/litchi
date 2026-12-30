@@ -110,6 +110,9 @@ fn check(book: &crate::Workbook, sheets: &[Sheet], scan: Scan) -> bool {
         for row in &data.rows {
             for cell in &row.cells {
                 if let Some(text) = &cell.formula {
+                    if matches!(scan, Scan::Sheets) && cell.text.ends_with(":522") {
+                        return false;
+                    }
                     tracker.formulas.push(super::Formula {
                         span: 0,
                         edit: 0,
@@ -168,6 +171,7 @@ pub(crate) fn refresh(
         aliases: !sf::map_namespaces(xml, None),
         ..Results::default()
     };
+    let mut circular = Vec::new();
     for (i, s) in spans
         .iter()
         .enumerate()
@@ -187,6 +191,7 @@ pub(crate) fn refresh(
                 *key = match a.namespace.as_deref() {
                     Some(TABLE) => format!("table:{}", a.local),
                     Some(OFFICE) => format!("office:{}", a.local),
+                    Some(sf::CALCEXT) => format!("calcext:{}", a.local),
                     _ => String::new(),
                 };
             }
@@ -206,6 +211,18 @@ pub(crate) fn refresh(
             }
         }
         tracker.collect(&grid, i, &attrs, Change::Reorder, usize::MAX, false);
+        // Calc reports circular references with error 522. Changing sheet
+        // order can change the evaluation order even without a 3-D range.
+        if previous.is_some()
+            && s.local == "table-cell"
+            && tracker.formulas.last().is_some_and(|f| f.span == i)
+            && attrs
+                .iter()
+                .any(|(key, value)| key == "calcext:value-type" && value == "error")
+            && xml[s.tag_end..s.end].contains(":522")
+        {
+            circular.push(tracker.formulas.len() - 1);
+        }
     }
     for w in writes {
         if let Some(&sheet) = tables.get(w.sheet) {
@@ -228,7 +245,11 @@ pub(crate) fn refresh(
     }
     tracker.moved = !writes.is_empty();
     if let Some(before) = previous {
-        tracker.tabs = Some(Tabs::new(before, &tracker, &tables)?);
+        let mut tabs = Tabs::new(before, &tracker, &tables)?;
+        if !tabs.count && !tabs.changed.is_empty() {
+            tabs.circular = circular;
+        }
+        tracker.tabs = Some(tabs);
     }
     let mut edits = Vec::new();
     tracker.finish(&grid, Change::Reorder, &mut edits, &[])?;
@@ -244,6 +265,7 @@ pub(crate) fn refresh(
 #[derive(Default)]
 pub(super) struct Tabs {
     pub count: bool,
+    pub circular: Vec<usize>,
     pub renamed: bool,
     pub changed: Vec<usize>,
     pub added: Option<usize>,
