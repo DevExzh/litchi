@@ -368,18 +368,9 @@ impl Xlsx {
         self.check_source()?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         if left != right {
-            // Each `move_to` resolves its source identity against the
-            // immutable base snapshot and applies its destination to the
-            // projected order. Moving left to right first shifts the right
-            // identity by one when necessary; the second move then places it
-            // at the left slot, giving a true exchange even for non-adjacent
-            // tabs.
-            edit.move_to(left, right)
+            edit.swap_tabs(left, right)
                 .map_err(native_error)?
-                .ok_or_else(|| not_found("the first XLSX sheet disappeared"))?;
-            edit.move_to(right, left)
-                .map_err(native_error)?
-                .ok_or_else(|| not_found("the second XLSX sheet disappeared"))?;
+                .ok_or_else(|| not_found("an XLSX sheet disappeared during the swap"))?;
         }
         let native = edit.commit().map_err(native_error)?;
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())

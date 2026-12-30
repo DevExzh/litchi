@@ -21,6 +21,7 @@ const SML: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const STRICT_SML: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
 const CHART: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/chart";
 const STRICT_CHART: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/chart";
+const CHART_EX: &[u8] = b"http://schemas.microsoft.com/office/drawing/2014/chartex";
 const EXCEL_FORMULA: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const MAX_REFERENCE_DEPTH: usize = 256;
@@ -158,11 +159,12 @@ pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> 
                     .ok_or_else(|| invalid("sheet-dependency text budget underflow"))?;
                 if frame.mode != Mode::Other {
                     for (target, sheet) in sheets.iter().enumerate() {
-                        if formula::depends_on_sheet(
+                        let unmodeled =
+                            frame.mode == Mode::Suspicious || frame.has_markup || frame.alternate;
+                        if formula::references_sheet(
                             &frame.text,
                             sheet.name,
-                            sheet.position,
-                            sheet.catalog,
+                            unmodeled.then_some((sheet.position, sheet.catalog)),
                         ) {
                             return Ok(Some(Hit {
                                 target,
@@ -316,7 +318,14 @@ fn mode(element: &BytesStart<'_>, namespace: &ResolveResult<'_>) -> Result<Mode>
     if formula_element(local)
         && is_namespace(
             namespace,
-            &[SML, STRICT_SML, CHART, STRICT_CHART, EXCEL_FORMULA],
+            &[
+                SML,
+                STRICT_SML,
+                CHART,
+                STRICT_CHART,
+                CHART_EX,
+                EXCEL_FORMULA,
+            ],
         )
     {
         Ok(Mode::Formula)
@@ -422,8 +431,8 @@ mod tests {
         let formula =
             format!(r#"<s:worksheet xmlns:s="{S}"><s:f>One:Three!A1</s:f></s:worksheet>"#);
         assert_eq!(
-            dependency(formula.as_bytes(), &catalog).expect("formula scan"),
-            Some(Dependency::Modeled)
+            dependency(formula.as_bytes(), &catalog).expect("removed interior tab"),
+            None
         );
         for direct in [
             format!(

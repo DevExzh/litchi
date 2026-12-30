@@ -328,7 +328,12 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         .filter(|change| change.source == base.inner.workbook_uri)
         .map(|change| change.relationship.r_id())
         .collect::<Vec<_>>();
-    scan_removal_dependencies(&base, &parts, &removed, &detached_workbook_relationships)?;
+    scan_removal_dependencies(
+        &base,
+        &mut parts,
+        &removed,
+        &detached_workbook_relationships,
+    )?;
 
     let mut strings = super::strings::SharedStrings::new(&base);
     for position in &removed {
@@ -460,7 +465,7 @@ fn ensure_exclusive_sheet_incoming(
 
 fn scan_removal_dependencies(
     workbook: &Workbook,
-    parts: &[PartChange],
+    parts: &mut Vec<PartChange>,
     removed: &BTreeSet<usize>,
     removed_relationship_ids: &[&str],
 ) -> Result<()> {
@@ -485,12 +490,30 @@ fn scan_removal_dependencies(
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let positions = (0..catalog.len())
+        .map(|i| if removed.contains(&i) { usize::MAX } else { i })
+        .collect::<Vec<_>>();
+    let order = raw::reference_edit::SheetOrder::new(&catalog, &positions, None)
+        .map_err(Error::SheetNameDependency)?;
     let reachable = reachable_after_removal(workbook, removed_relationship_ids)?;
     for uri in &reachable {
         let part = workbook.inner.package.get_part(uri)?;
         if !removal_reference_part(part) {
             continue;
         }
+        compose_part_optional(parts, workbook, uri, |content| {
+            raw::reference_edit::rewrite(
+                content,
+                &[],
+                raw::reference_edit::Context {
+                    sheet: targets[0].name,
+                    position: targets[0].position,
+                    order: order.as_ref(),
+                    part: uri.as_str(),
+                    sheet_titles: &[],
+                },
+            )
+        })?;
         let content = parts
             .iter()
             .find(|change| &change.uri == uri)

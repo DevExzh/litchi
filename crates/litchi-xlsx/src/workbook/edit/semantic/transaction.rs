@@ -5293,27 +5293,54 @@ impl Edit {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let sheet_titles = if effective_renames.is_empty() {
-            Vec::new()
+        let sheet_titles =
+            if effective_renames.is_empty() && effective_order.is_none() && created.is_empty() {
+                Vec::new()
+            } else {
+                base.inner
+                    .sheets
+                    .iter()
+                    .map(|sheet| sheet.name.as_str())
+                    .collect::<Vec<_>>()
+            };
+        let moved = effective_order
+            .as_ref()
+            .and_then(|order| match order.moves.as_slice() {
+                [step] if !order.swap => Some(step.sheet),
+                _ => None,
+            });
+        let order = if effective_order.is_some() || !created.is_empty() {
+            raw::reference_edit::SheetOrder::new(&sheet_titles, &final_order.base_positions, moved)
+                .map_err(Error::SheetNameDependency)?
         } else {
-            base.inner
-                .sheets
-                .iter()
-                .map(|sheet| sheet.name.as_str())
-                .collect::<Vec<_>>()
+            None
         };
-        if let Some((position, _)) = effective_renames.first() {
+        let mut referenced_workbook = None;
+        if let Some(position) = effective_renames
+            .first()
+            .map(|&(index, _)| index)
+            .or_else(|| order.as_ref().map(|_| moved.unwrap_or(0)))
+        {
             let sheet = base
                 .inner
                 .sheets
-                .get(*position)
-                .ok_or_else(|| invalid("rename context sheet disappeared"))?;
+                .get(position)
+                .ok_or_else(|| invalid("sheet reference context disappeared"))?;
             let mut reference_parts = base
                 .inner
                 .package
                 .iter_parts()
                 .filter(|part| {
+                    use litchi_opc::constants::content_type as ct;
                     part.partname() != &base.inner.workbook_uri
+                        && (!reference_renames.is_empty()
+                            || !matches!(
+                                part.content_type(),
+                                ct::SML_SHARED_STRINGS
+                                    | ct::SML_PIVOT_CACHE_RECORDS
+                                    | ct::SML_STYLES
+                                    | ct::OFC_EXTENDED_PROPERTIES
+                            ))
                         && codec::reference_part_named(part.partname(), part.content_type())
                 })
                 .map(|part| {
@@ -5327,7 +5354,7 @@ impl Edit {
             reference_parts.sort_unstable_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
             for (uri, extended_properties) in reference_parts {
                 let part_name = uri.to_string();
-                let part_titles = if extended_properties {
+                let part_titles = if extended_properties && !reference_renames.is_empty() {
                     sheet_titles.as_slice()
                 } else {
                     &[]
@@ -5338,13 +5365,34 @@ impl Edit {
                         &reference_renames,
                         raw::reference_edit::Context {
                             sheet: &sheet.name,
-                            position: *position,
+                            position,
+                            order: order.as_ref(),
                             part: &part_name,
                             sheet_titles: part_titles,
                         },
                     )
                 })?;
             }
+            referenced_workbook = raw::reference_edit::rewrite(
+                base.inner
+                    .package
+                    .get_part(&base.inner.workbook_uri)?
+                    .blob(),
+                &reference_renames,
+                raw::reference_edit::Context {
+                    sheet: &sheet.name,
+                    position,
+                    order: order.as_ref(),
+                    part: base.inner.workbook_uri.as_str(),
+                    sheet_titles: &[],
+                },
+            )?;
+            needs_recalculation |= order
+                .as_ref()
+                .is_some_and(raw::reference_edit::SheetOrder::affected);
+        }
+        if let Some((position, _)) = effective_renames.first() {
+            let sheet = &base.inner.sheets[*position];
             for created_sheet in &mut created {
                 let part_name = created_sheet.graph.part.partname().to_string();
                 if let Some(after) = raw::reference_edit::rewrite(
@@ -5353,6 +5401,7 @@ impl Edit {
                     raw::reference_edit::Context {
                         sheet: &sheet.name,
                         position: *position,
+                        order: None,
                         part: &part_name,
                         sheet_titles: &[],
                     },
@@ -5496,25 +5545,6 @@ impl Edit {
         {
             let workbook_part = base.inner.package.get_part(&base.inner.workbook_uri)?;
             let before = workbook_part.blob_arc();
-            let referenced_workbook = if let Some((position, _)) = effective_renames.first() {
-                let sheet = base
-                    .inner
-                    .sheets
-                    .get(*position)
-                    .ok_or_else(|| invalid("rename workbook context disappeared"))?;
-                raw::reference_edit::rewrite(
-                    &before,
-                    &reference_renames,
-                    raw::reference_edit::Context {
-                        sheet: &sheet.name,
-                        position: *position,
-                        part: base.inner.workbook_uri.as_str(),
-                        sheet_titles: &[],
-                    },
-                )?
-            } else {
-                None
-            };
             let workbook_input = referenced_workbook.as_deref().unwrap_or(&before);
             let scope_source = (effective_order.is_some() || !created.is_empty())
                 .then(|| raw::parse_catalog(workbook_input, &base.inner.package.read_limits()))
