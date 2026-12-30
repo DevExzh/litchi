@@ -123,8 +123,8 @@ paragraph and make it bold, use
 `litchi move report.docx '/body/p[1]/r[1]' --to '/body/p[2]' --before '/body/p[2]/r[1]' --prop bold=true`.
 A batch uses `to`, `before` or `after`, and `props`. A failed move leaves
 the element and its properties unchanged, even in a best-effort batch.
-A move cannot be tracked. To track a run's text replacement, move the run first and use a separate
-`set` so the insertion and deletion stay together.
+A move cannot be tracked. To track a run's text replacement, move the run
+first and use a separate `set` so the insertion and deletion stay together.
 
 In a DOCX, `swap` exchanges two paragraphs or two runs, including those
 in table cells and rich text content controls. For example, swapping
@@ -375,7 +375,9 @@ restores the previous paragraph formatting.
 Add one paragraph per command. If an intervening block, pending change
 or new list definition prevents tracking, insert before the last paragraph
 or settle the pending change first. Explicitly tracked insertions also work
-when the document's Track Changes setting is on. With `--unsupported warn`, Litchi treats the revision properties as a group.
+when the document's Track Changes setting is on.
+
+With `--unsupported warn`, Litchi treats the revision properties as a group.
 If it cannot track the edit, it reports each revision property and leaves the
 document unchanged. It still skips independent unsupported properties when
 it can apply the rest of the edit with tracking.
@@ -410,23 +412,30 @@ If a match inside a simple field or control blocks the edit, the error
 identifies its location. Narrow the search to an editable paragraph.
 A search at `/` also examines other stories. If a match lies in a header,
 footer or note, use `/body` to track just the main document. Review another
-author's insertion or pending formatting change before editing it. Tracking is unavailable in headers, footers, notes and directly
-addressed text boxes, even with `--unsupported warn`.
+author's insertion or pending formatting change before editing it. Tracking
+is unavailable in headers, footers, notes and directly addressed text boxes,
+even with `--unsupported warn`.
 
-In a main-document table, add or remove a row or cell with the same
-revision metadata. For example, these commands append a row, insert a
-cell in the first row and mark the second row for deletion.
+Use the same revision metadata for table edits in the main document.
+These commands append a row and mark the second row for deletion.
 
 ```sh
 litchi add draft.docx '/body/tbl[1]' --type row --prop revision.author=Ada
-litchi add draft.docx '/body/tbl[1]/tr[1]' --type cell --prop text=Proposed --prop revision.author=Ada
 litchi remove draft.docx '/body/tbl[1]/tr[2]' --prop revision.author=Ada
 ```
 
-Each change belongs to the entire row or cell. A tracked cell addition
-leaves the other rows and the table grid alone. Pending deletions still
-occupy their positions until acceptance. Removing your own pending
-insertion cancels it. Review another author's insertion before removing it.
+Pending deletions occupy their positions until acceptance. Removing your own
+pending insertion cancels it. Review any changes by other authors inside
+the row or cell first. Review a pending deletion before editing its contents.
+
+To mark one cell for deletion, use its path, such as
+`/body/tbl[1]/tr[1]/tc[2]`. On acceptance, a neighbouring cell usually
+spans the vacated columns. You can track adding a cell at the end of a
+row when the last cell spans two columns and its preferred width still
+matches the first of them, as after accepting a deletion. This requires
+another row in the table. Omit the new cell's width or match the final
+column. If the edit would widen the grid, shift a merge or change skipped
+columns, edit the whole row or make the cell edit without tracking.
 
 To track a text removal, supply revision metadata on a direct body paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
