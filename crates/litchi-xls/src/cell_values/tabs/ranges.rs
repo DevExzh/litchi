@@ -65,6 +65,7 @@ pub(in crate::cell_values) struct Movement {
     legacy: bool,
     restore: Vec<usize>,
     crossed: Vec<usize>,
+    pub(super) deleted: Vec<usize>,
     slot: usize,
     restored: usize,
 }
@@ -200,6 +201,7 @@ pub(super) fn remap_extern_sheet(
         }
         let mut surviving = old_to_new[first..=last].iter().copied().flatten();
         let Some(start) = surviving.next() else {
+            movement.deleted.push(slot);
             output[offset + 2..offset + 6].fill(0xff);
             continue;
         };

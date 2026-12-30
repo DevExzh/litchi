@@ -563,9 +563,10 @@ pub(super) fn rewrite(
         ));
     }
 
+    let mut charts = crate::chart::RemovedSources::new(&movement.deleted, &internal_books);
     for (slot, planned) in plan.iter().enumerate() {
         let start = output.len();
-        output.extend_from_slice(planned.stream);
+        charts.append(&mut output, planned.stream)?;
         if planned.source.is_none()
             && let Some(sheet) = tabs.iter().find(|tab| tab.kind == 0)
         {

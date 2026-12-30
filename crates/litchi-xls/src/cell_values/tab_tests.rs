@@ -776,3 +776,54 @@ fn removing_a_chart_keeps_the_picture_store_of_the_other_tab() {
         source.bytes()
     );
 }
+
+#[test]
+fn surviving_charts_forget_deleted_values_categories_and_linked_text() {
+    for (name, removed, expected) in [
+        ("WithChart.xls", 0, 2),
+        ("WithTwoCharts.xls", 0, 4),
+        ("WithThreeCharts.xls", 0, 5),
+        (
+            "../../microsoft-office/excel/excel-values-formulas-chart.xls",
+            1,
+            6,
+        ),
+    ] {
+        let source = Snapshot::from_bytes(fixture(name), Limits::default()).unwrap();
+        let mut edit = source.edit();
+        edit.remove_sheet(Selector::from(removed)).unwrap();
+        let (after, patch) = edit.commit().unwrap().into_parts();
+        let mut cache = false;
+        let mut count = 0;
+        let mut names = Vec::new();
+        for r in Records::new(after.workbook_stream(), litchi_biff::Limits::default())
+            .unwrap()
+            .map_while(std::result::Result::ok)
+        {
+            use crate::chart::wire::*;
+            let p = r.payload();
+            match r.kind().get() {
+                SERIES_TEXT => names.push(parse_short_text(p).unwrap()),
+                SERIES => assert_eq!(&p[4..8], &[1, 0, 1, 0], "{name}"),
+                SI_INDEX => cache = true,
+                EOF => cache = false,
+                NUMBER | BLANK | LABEL if cache => {
+                    assert_eq!(r.kind().get(), NUMBER);
+                    assert_eq!(&p[6..], &1f64.to_le_bytes());
+                    count += 1;
+                },
+                _ => {},
+            }
+        }
+        assert_eq!(count, expected, "{name}");
+        if removed == 1 {
+            assert_eq!(names, ["#REF!", "#REF!", "#REF!"]);
+        } else {
+            assert!(names.iter().any(|s| s == "1st Column"));
+        }
+        assert_eq!(
+            patch.inverse().apply(&after).unwrap().bytes(),
+            source.bytes()
+        );
+    }
+}

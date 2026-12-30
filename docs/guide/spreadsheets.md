@@ -205,6 +205,8 @@ Mar leaves Jan’s former neighbour at the start of the range. Removing an
 endpoint also shortens the range.
 
 Removing a sheet turns a reference to that sheet alone into `#REF!`.
+In a surviving chart, Excel replaces each lost value or category range
+with one point of value 1 and linked text with `#REF!`, keeping typed labels.
 Internal hyperlinks keep their destination text. Excel can follow them
 again if you recreate the sheet. A local name used by a surviving formula
 becomes a workbook name. If a workbook name already has that spelling,
