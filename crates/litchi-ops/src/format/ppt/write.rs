@@ -25,7 +25,7 @@ mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
 mod notes;
-pub(crate) mod ole;
+mod ole;
 mod paragraph;
 pub(crate) mod picture;
 use text::native_edit_error;

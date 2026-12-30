@@ -2,8 +2,7 @@
 //! the original definition and the preview. The ordinary removal pass releases
 //! each old definition only after the last frame stops using it.
 use super::{
-    DrawingChange, Error, FillStore, Owner, Refusal, Result, Rewrite, Target, Transaction,
-    retarget, wire,
+    Error, FillStore, Owner, Refusal, Result, Rewrite, Target, Transaction, retarget, wire,
 };
 use crate::embedded::object::{ColorFollow, ContainerKind, ExternalObject, ObjectSubtype, editor};
 use crate::package::edit::slides::ObjectFrame;
@@ -34,7 +33,7 @@ impl Transaction {
         slide: Position,
         frame: ObjectFrame,
         file: Option<(&str, &[u8])>,
-        preview: Option<&[u8]>,
+        preview: Option<&crate::package::edit::PictureSource>,
     ) -> Result<Target> {
         let (reader, index) = self.located(slide)?;
         let page = reader.slide_at(index)?.ok_or_else(unsupported)?;
@@ -79,8 +78,13 @@ impl Transaction {
             ObjectFrame::Append(_) => None,
         };
         let store = if let Some(preview) = preview {
-            let image = DrawingChange::image_fill(preview, false).map_err(Error::Refused)?;
-            Some(FillStore::register(&reader, &[&image])?)
+            let anchor = match frame {
+                ObjectFrame::Append(anchor) => anchor,
+                ObjectFrame::Replace(at) => self
+                    .working
+                    .shape_anchor(Target::new(Position::new(index), at))?,
+            };
+            Some(FillStore::for_frame(&reader, anchor, preview)?)
         } else {
             None
         };

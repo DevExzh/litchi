@@ -193,7 +193,7 @@ litchi remove deck.ppt "/slide[1]/ole[1]"
 
 A new object defaults to a one-inch square with a page icon. Use `x`,
 `y`, `width`, `height`, `name` and `alt` for the frame. A `preview` can
-be a PNG, JPEG, BMP or TIFF. Replacing only the file keeps the old preview.
+be a PNG, JPEG, BMP, TIFF, EMF or WMF. Replacing only the file keeps the old preview.
 Use `query` with `ole` to find frames and see their programs. A dump can
 refer to an earlier object with `ppt:/slide[1]/ole[1]` to reuse its file
 or preview. It warns about objects and previews it cannot restore.

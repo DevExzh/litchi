@@ -8,7 +8,10 @@ use super::{
 };
 use crate::format::embedded::ppt as embedded;
 use litchi_ooxml_common::embedded::{PLACEHOLDER, is_prog_id};
-use litchi_ppt::{package::edit::Edit, shapes::PictureFrameKind};
+use litchi_ppt::{
+    package::edit::{Edit, PictureSource},
+    shapes::PictureFrameKind,
+};
 
 #[derive(Default, Debug, Clone)]
 pub(super) struct Input {
@@ -101,23 +104,23 @@ impl Input {
         deck: &Ppt,
         limits: &SemanticLimits,
         count: usize,
-    ) -> Result<(Option<FileData>, Option<Vec<u8>>)> {
+    ) -> Result<(Option<FileData>, Option<PictureSource>)> {
         let maximum = limits.max_staged_bytes();
-        let preview = if let Some(src) = self.preview {
-            let data = match src.strip_prefix("ppt:/") {
-                Some(path) => prior(deck, path, "preview", maximum),
-                None => super::picture::read(&src, maximum),
-            }
+        let preview = self
+            .preview
+            .as_deref()
+            .map(|src| super::picture::source(deck, Some(src), limits))
+            .transpose()
             .map_err(|e| e.with_property_wire("preview"))?;
-            litchi_ppt::writer::blip::replacement_kind(&data).map_err(|e| {
+        let size = if let Some(PictureSource::File(data)) = &preview {
+            litchi_ppt::writer::blip::picture_payload(data).map_err(|e| {
                 native_edit_error(litchi_ppt::slide_order::Error::Refused(e).into())
                     .with_property_wire("preview")
             })?;
-            Some(data)
+            data.len()
         } else {
-            None
+            0
         };
-        let size = preview.as_ref().map_or(0, Vec::len);
         let file = self
             .source
             .as_deref()
@@ -125,7 +128,7 @@ impl Input {
                 let left = maximum.saturating_sub(size);
                 let hint = self.program.as_deref();
                 if let Some(path) = source.strip_prefix("ppt:/") {
-                    let bytes = prior(deck, path, "src", left)?;
+                    let bytes = prior(deck, path, left)?;
                     let program = embedded::stored_program(&bytes, hint)?.ok_or_else(|| {
                         invalid_geometry("select an embedded file with a known program")
                     })?;
@@ -157,7 +160,7 @@ impl Input {
             .as_ref()
             .map(|(program, data)| (program.as_str(), data.as_slice()));
         for target in targets {
-            edit.replace_ole(target, data, preview.as_deref())
+            edit.replace_ole(target, data, preview.as_ref())
                 .map_err(|e| {
                     let e = native_edit_error(e);
                     if data.is_none() && e.property_wire() == Some("src") {
@@ -171,23 +174,9 @@ impl Input {
     }
 }
 
-/// A DIB in the picture store lacks the standalone BMP file header.
-pub(crate) fn preview(
-    kind: litchi_ppt::writer::PictureKind,
-    data: &[u8],
-) -> Option<std::borrow::Cow<'_, [u8]>> {
-    use std::borrow::Cow;
-    let bytes = if kind == litchi_ppt::writer::PictureKind::Dib {
-        Cow::Owned(crate::format::bitmap::bmp(data)?)
-    } else {
-        Cow::Borrowed(data)
-    };
-    (litchi_ppt::writer::blip::replacement_kind(&bytes).ok()? == kind).then_some(bytes)
-}
-
 /// A repeat in a dump points to an earlier accepted frame, never to the
 /// original file's object or image number.
-fn prior(file: &Ppt, path: &str, key: &str, limit: usize) -> Result<Vec<u8>> {
+fn prior(file: &Ppt, path: &str, limit: usize) -> Result<Vec<u8>> {
     let missing =
         || invalid_geometry("select an embedded PPT object with a stored file or preview");
     let s = format!("/{path}");
@@ -198,16 +187,6 @@ fn prior(file: &Ppt, path: &str, key: &str, limit: usize) -> Result<Vec<u8>> {
         .and_then(|s| s.as_picture())
         .ok_or_else(missing)?;
     let reader = file.reader()?;
-    if key == "preview" {
-        let image = reader
-            .image(picture.blip_id().ok_or_else(missing)?)?
-            .ok_or_else(missing)?;
-        let bytes = image.data().map_err(|_| missing())?;
-        bound(LimitKind::StagedBytes, bytes.len(), limit)?;
-        return Ok(preview(image.kind(), bytes)
-            .ok_or_else(missing)?
-            .into_owned());
-    }
     let id = picture.external_object_id().ok_or_else(missing)?;
     let list = reader.ole_objects()?.ok_or_else(missing)?;
     let obj = list.get(id).ok_or_else(missing)?;
@@ -339,7 +318,7 @@ pub(super) fn add(
                 anchor,
                 &file_data.0,
                 &file_data.1,
-                preview.as_deref().unwrap_or(PLACEHOLDER),
+                &preview.unwrap_or_else(|| PictureSource::File(PLACEHOLDER.to_vec())),
             )?;
             at = target.shape().get();
             if !values.drawing.is_empty() {

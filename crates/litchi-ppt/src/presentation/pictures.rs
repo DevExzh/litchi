@@ -80,9 +80,10 @@ impl<'a> FillPictures<'a> {
         }
     }
 
-    /// Resolve a one-based stored image to its native BLIP payload, once per
-    /// slot. Returns `None` for missing, unsupported or damaged pictures.
-    pub fn get(&mut self, id: u32) -> Option<(litchi_odraw::image::Kind, std::sync::Arc<[u8]>)> {
+    pub(crate) fn get(
+        &mut self,
+        id: u32,
+    ) -> Option<(litchi_odraw::image::Kind, std::sync::Arc<[u8]>)> {
         use litchi_odraw::image::Context;
         let index = usize::from(Id::new(id).ok()?.get() - 1);
         let slots = self.slots.get_or_insert_with(|| {

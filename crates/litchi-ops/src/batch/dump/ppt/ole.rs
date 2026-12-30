@@ -82,7 +82,7 @@ impl Objects {
                 files.insert(obj.id(), (obj.persist_id(), name));
             }
         }
-        let mut pictures = litchi_ppt::presentation::FillPictures::new(reader);
+        let pictures = reader.picture_slots().unwrap_or_default();
         let mut previews = HashMap::<u32, String>::new();
         let mut stored = HashMap::<u32, (String, usize)>::new();
         let (mut current, mut ordinal) = (0, 0);
@@ -121,9 +121,10 @@ impl Objects {
             let mut size = data.1;
             let mut saved = None;
             if let Some(slot) = slot
-                && let Some((kind, bytes)) = pictures.get(slot)
-                && bytes.len() <= maximum
-                && let Some(bytes) = crate::format::ppt::write::ole::preview(kind, &bytes)
+                && let Some(Some(image)) = pictures.get(slot as usize - 1)
+                && let Ok(Some(data)) = image.file_data_within(maximum as u64)
+                && let Some((_, bytes)) = super::pictures::standalone(image.kind(), data)
+                && litchi_ppt::writer::blip::picture_payload(&bytes).is_ok()
             {
                 size += bytes.len();
                 if bytes.as_ref() != PLACEHOLDER {

@@ -177,7 +177,7 @@ impl Pictures {
     }
 }
 
-fn standalone(
+pub(super) fn standalone(
     kind: PictureKind,
     data: std::borrow::Cow<'_, [u8]>,
 ) -> Option<(&'static str, std::borrow::Cow<'_, [u8]>)> {
