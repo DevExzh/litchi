@@ -443,9 +443,9 @@ With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
 Litchi's acceptance removes picture and note references from the document
-body. The package can still contain their data. Before converting a DOCX
-to binary DOC, settle its deletions. That conversion can expose deleted
-text as ordinary text.
+body. The package can still contain their data. DOC conversions can
+retain tracked text changes. Accept deletions before sharing a file if
+readers must not be able to restore the deleted text.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change. The unfiltered `/revision` command also reviews
@@ -1394,10 +1394,19 @@ A dump warns about mixed formatting, extra field switches and tracked
 changes. It omits hidden and deleted text and skips links where a drawing
 and a deletion cannot be separated.
 
-Changing the displayed label leaves hidden text in the link intact.
-DOCX, DOC and ODT conversions keep the text and its visibility.
-Markdown includes the full cached label as plain text, so hidden
-characters can appear in the exported Markdown.
+Changing the displayed label leaves hidden text and tracked deletions
+in the link intact. Markdown can include hidden characters in the cached
+label. It leaves out deleted text.
+
+## Tracked changes in RTF documents
+
+Ordinary reads show the current text, including in field results, table
+cells, headers, footers, notes, comments and text boxes. Saving an RTF file
+preserves its change history. A dump replays the current text.
+
+Word conversions can keep deletions as revisions that a reader can reject.
+Text boxes are converted with their current text. Binary DOC also omits
+revision history in headers, footers, notes and comments.
 
 ## Headers and footers in RTF documents
 
