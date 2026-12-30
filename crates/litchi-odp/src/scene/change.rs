@@ -2,6 +2,7 @@
 
 mod attribute;
 mod click;
+mod labels;
 mod connector;
 pub use connector::Connector;
 mod formatting;
