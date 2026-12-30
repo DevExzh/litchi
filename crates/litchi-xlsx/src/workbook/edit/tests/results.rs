@@ -294,3 +294,40 @@ fn source_edits_track_the_formula_text_not_its_cached_value() {
         assert!(cached(&after, 0, "C1"));
     }
 }
+
+#[test]
+fn what_if_tables_follow_their_headers_and_the_formula_under_test() {
+    let workbook = Package::from_bytes(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-formula-owners.xlsx"
+    )))
+    .unwrap();
+    for (at, one, two) in [
+        ("AZX900", true, true),
+        ("I4", false, true),
+        ("M3", true, false),
+        ("H5", false, false),
+    ] {
+        let mut edit = workbook.edit().unwrap();
+        edit.sheet(0usize).unwrap().unwrap().set(at, 42).unwrap();
+        let after = edit.commit().unwrap().into_package();
+        assert_eq!(cached(&after, 0, "J4"), one, "{at}");
+        assert_eq!(cached(&after, 0, "M4"), two, "{at}");
+        for (cell, keep) in [("J5", one), ("N4", two)] {
+            assert_eq!(
+                matches!(
+                    after
+                        .sheet(0usize)
+                        .unwrap()
+                        .unwrap()
+                        .cell(cell)
+                        .unwrap()
+                        .stored(),
+                    Some(Cell::Value(_))
+                ),
+                keep,
+                "{at} {cell}"
+            );
+        }
+    }
+}

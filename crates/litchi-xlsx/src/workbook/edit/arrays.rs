@@ -177,9 +177,27 @@ fn scan(
             graph.array(position, area);
         }
         if matches!(formula.kind(), Kind::DataTable { .. }) && matches!(event, Event::Values) {
-            // What-if tables read local input cells and local formulas,
-            // which can themselves depend on another worksheet.
-            graph.reads((position, entry.address), position, Rect::ALL);
+            // The top and left edges contain the trial values and the
+            // formulas under test, including the corner for two inputs.
+            // Follow those formulas through the ordinary graph.
+            let inputs = formula.kind().result_range().and_then(|range| {
+                let start = range.start();
+                if start != entry.address {
+                    return None;
+                }
+                Rect::at(
+                    start.row().get().checked_sub(1)?,
+                    start.column().get().checked_sub(1)?,
+                    range.end().0,
+                    range.end().1,
+                )
+                .ok()
+            });
+            graph.reads(
+                (position, entry.address),
+                position,
+                inputs.unwrap_or(Rect::ALL),
+            );
             continue;
         }
         if matches!(formula.kind(), Kind::Unknown(_) | Kind::DataTable { .. }) {
