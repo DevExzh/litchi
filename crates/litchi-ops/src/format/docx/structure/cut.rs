@@ -22,11 +22,27 @@ fn possible(xml: &[u8]) -> bool {
         .any(|name| memchr::memmem::find(xml, name).is_some())
 }
 
+// Fully external pairs stay outside the element (a table and an empty
+// paragraph have no run slot). An end paired with an internal start is
+// temporarily inside so native edits can validate the complete range.
+#[derive(Default)]
+struct Boundary {
+    before: Vec<u8>,
+    after: Vec<u8>,
+    temporary: usize,
+}
+
+enum Slot {
+    At(usize),
+    Outside(usize, bool),
+    Tail(usize, usize),
+}
+
 pub(super) struct Cut {
     pub(super) prepared: Commit,
     paths: [ElementPath; 2],
     before: Option<BodyAnchor>,
-    tails: [usize; 2],
+    boundaries: [Boundary; 2],
 }
 
 impl Cut {
@@ -67,11 +83,11 @@ impl Cut {
         } else {
             None
         };
-        let mut tails = [0; 2];
+        let mut boundaries = Default::default();
         let Some(after) = cut(
             &source,
             &paths[..1 + usize::from(second.is_some())],
-            &mut tails,
+            &mut boundaries,
             slot.as_ref().map(|(range, _)| range),
             budget,
         )?
@@ -90,7 +106,7 @@ impl Cut {
         Ok(Some(Self {
             prepared,
             paths,
-            tails,
+            boundaries,
             before: slot.map(|(_, p)| BodyAnchor::Before(BodyBlock::Paragraph(p))),
         }))
     }
@@ -105,7 +121,11 @@ impl Cut {
         to: Option<ElementPath>,
         budget: usize,
     ) -> Result<Commit> {
-        if self.tails == [0, 0] {
+        if self
+            .boundaries
+            .iter()
+            .all(|b| b.temporary == 0 && b.before.is_empty() && b.after.is_empty())
+        {
             return self.prepared.with_overrides(moved);
         }
         if let Some(path) = to {
@@ -120,19 +140,28 @@ impl Cut {
             1,
             |xml, _, snapshot, _| {
                 let mut edits = Vec::new();
-                for (path, n) in self.paths.iter().zip(self.tails) {
-                    if n == 0 {
+                for (path, boundary) in self.paths.iter().zip(self.boundaries) {
+                    if path.steps().is_empty() {
                         continue;
                     }
                     let span = snapshot.element_range(path)?;
-                    let at = span.start
-                        + memchr::memrchr(b'<', &xml[span.clone()]).ok_or_else(invalid)?;
-                    let start = at
-                        .checked_sub(n)
-                        .filter(|i| *i >= span.start)
-                        .ok_or_else(invalid)?;
-                    edits.push((start..at, Vec::new()));
-                    edits.push((span.end..span.end, xml[start..at].to_vec()));
+                    if !boundary.before.is_empty() {
+                        edits.push((span.start..span.start, boundary.before));
+                    }
+                    let n = boundary.temporary;
+                    if n != 0 {
+                        let at = span.start
+                            + memchr::memrchr(b'<', &xml[span.clone()]).ok_or_else(invalid)?;
+                        let start = at
+                            .checked_sub(n)
+                            .filter(|i| *i >= span.start)
+                            .ok_or_else(invalid)?;
+                        edits.push((start..at, Vec::new()));
+                        edits.push((span.end..span.end, xml[start..at].to_vec()));
+                    }
+                    if !boundary.after.is_empty() {
+                        edits.push((span.end..span.end, boundary.after));
+                    }
                 }
                 splice(xml, edits, budget)
             },
@@ -214,7 +243,7 @@ struct Edges {
 fn cut(
     source: &Snapshot,
     paths: &[ElementPath],
-    tails: &mut [usize; 2],
+    boundaries: &mut [Boundary; 2],
     slot: Option<&Range<usize>>,
     budget: usize,
 ) -> Result<Option<Arc<Vec<u8>>>> {
@@ -223,12 +252,12 @@ fn cut(
     for path in paths {
         spans.push(source.element_range(path)?);
     }
-    // Two boundary markers can both sit outside a paragraph. A preceding
-    // closing tag rules out this form even on a document rich in bookmarks.
+    // The preceding tag can also be an explicit closing tag of a marker.
     if !spans.iter().any(|s| {
         possible(&xml[s.clone()])
-            || memchr::memrchr(b'<', &xml[..s.start])
-                .is_some_and(|prev| xml.get(prev + 1) != Some(&b'/'))
+            || memchr::memrchr(b'<', &xml[..s.start]).is_some_and(|prev| {
+                xml.get(prev + 1) != Some(&b'/') || possible(&xml[prev..s.start])
+            })
     }) {
         return Ok(None);
     }
@@ -284,6 +313,10 @@ fn cut(
             }
         }
         match name {
+            b"p" if empty => {
+                last = end;
+                continue;
+            },
             b"p" if !empty => {
                 p_head = Some(end);
                 for (i, s) in spans.iter().enumerate() {
@@ -449,7 +482,7 @@ fn cut(
             return Err(fail());
         }
         let comment = key.starts_with("comment ");
-        let mut move_to = |r: &Range<usize>, at: usize, tail: Option<usize>| -> Result<()> {
+        let mut move_to = |r: &Range<usize>, destination: Slot| -> Result<()> {
             let k = if r == start {
                 0
             } else if r == end {
@@ -463,25 +496,31 @@ fn cut(
                 .make_self_contained(&xml[r.clone()], &Default::default())
                 .map_err(litchi_docx::Error::from)?
                 .into_owned();
-            if let Some(i) = tail {
-                tails[i] += data.len();
-            }
-            moves.push((r.clone(), at, data, tail.is_some()));
+            moves.push((r.clone(), destination, data));
             Ok(())
         };
         if let Some(i) = whole {
             let edge = &edges[i];
+            if !comment && left != Some(i) && right != Some(i) {
+                move_to(start, Slot::Outside(i, true))?;
+                move_to(end, Slot::Outside(i, false))?;
+                continue;
+            }
             if edge.tail == 0 {
-                if left == right {
-                    continue;
-                }
                 return Err(fail());
             }
             if left != Some(i) {
-                move_to(start, edge.head, None)?;
+                move_to(start, Slot::At(edge.head))?;
             }
             if right != Some(i) {
-                move_to(end, edge.tail, (!comment).then_some(i))?;
+                move_to(
+                    end,
+                    if comment {
+                        Slot::At(edge.tail)
+                    } else {
+                        Slot::Tail(i, edge.tail)
+                    },
+                )?;
             }
             if comment && owner(reference) != Some(i) {
                 let run = marks
@@ -489,12 +528,12 @@ fn cut(
                     .as_ref()
                     .filter(|r| r.start >= end.end && r.start < edge.after)
                     .ok_or_else(fail)?;
-                move_to(run, edge.tail, None)?;
+                move_to(run, Slot::At(edge.tail))?;
             }
         } else if comment && (reference.is_none() || owner(reference) != right) {
             return Err(fail());
         } else if comment && right.is_some() {
-            move_to(start, end.start, None)?;
+            move_to(start, Slot::At(end.start))?;
         } else if key.starts_with("bookmark ") || key.starts_with("permission ") || comment {
             if !comment
                 && let Some(slot) = slot
@@ -503,7 +542,7 @@ fn cut(
                 && (slot.start..prefix).contains(&end.start)
             {
                 // A pasted block at the right edge stays outside the range.
-                move_to(end, slot.start, None)?;
+                move_to(end, Slot::At(slot.start))?;
             }
             for (marker, side) in [(start, left), (end, right)] {
                 if let Some(i) = side {
@@ -516,7 +555,7 @@ fn cut(
                             spans[i].start
                         })
                     };
-                    move_to(marker, at, None)?;
+                    move_to(marker, Slot::At(at))?;
                 }
             }
         } else {
@@ -529,14 +568,31 @@ fn cut(
     let mut order: Vec<(usize, usize)> = moves
         .iter()
         .enumerate()
-        .map(|(i, (r, _, _, tail))| (if *tail { xml.len() + r.start } else { r.start }, i))
+        .map(|(i, (r, destination, _))| {
+            (
+                if matches!(destination, Slot::Tail(..)) {
+                    xml.len() + r.start
+                } else {
+                    r.start
+                },
+                i,
+            )
+        })
         .collect();
     order.sort_unstable();
     let mut edits = Vec::with_capacity(moves.len() * 2);
     for (_, i) in order {
-        let (range, at, data, _) = &mut moves[i];
+        let (range, destination, data) = &mut moves[i];
         edits.push((range.clone(), Vec::new()));
-        edits.push((*at..*at, std::mem::take(data)));
+        match *destination {
+            Slot::Outside(k, true) => boundaries[k].before.append(data),
+            Slot::Outside(k, false) => boundaries[k].after.append(data),
+            Slot::Tail(k, at) => {
+                boundaries[k].temporary += data.len();
+                edits.push((at..at, std::mem::take(data)));
+            },
+            Slot::At(at) => edits.push((at..at, std::mem::take(data))),
+        }
     }
     splice(xml, edits, budget).map(Some)
 }

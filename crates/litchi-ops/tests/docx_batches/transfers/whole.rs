@@ -192,3 +192,65 @@ fn a_whole_bookmark_travels_between_cell_paragraphs() {
         "{xml}"
     );
 }
+
+#[test]
+fn external_markers_on_empty_paragraphs_and_explicit_end_tags_travel() {
+    let cases = [
+        (
+            r#"<w:bookmarkStart w:id="4" w:name="BM"></w:bookmarkStart>"#,
+            "<w:p><w:r><w:t>b</w:t></w:r></w:p>",
+        ),
+        (r#"<w:bookmarkStart w:id="4" w:name="BM"/>"#, "<w:p/>"),
+    ];
+    for (open, block) in cases {
+        let f = document(&format!(
+            r#"{}{open}{block}<w:bookmarkEnd w:id="4"/>{}{}"#,
+            paragraph("A"),
+            paragraph("C"),
+            paragraph("D")
+        ));
+        let output = check(
+            &f,
+            r#"[{"command":"move","path":"/body/p[2]","after":"/body/p[3]"}]"#,
+        );
+        let xml = main_document_xml(&output);
+        let start = xml.find("bookmarkStart").unwrap();
+        let end = xml.find("bookmarkEnd").unwrap();
+        assert!(
+            xml.find(">C</w:t>").unwrap() < start
+                && start < end
+                && end < xml.find(">D</w:t>").unwrap(),
+            "{xml}"
+        );
+        assert!(
+            xml[start..end].contains(if block == "<w:p/>" { block } else { ">b</w:t>" }),
+            "{xml}"
+        );
+    }
+}
+
+#[test]
+fn markers_outside_a_table_do_not_enter_its_grid() {
+    let table = r#"<w:tbl><w:tblGrid><w:gridCol w:w="3020"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>One</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let f = document(&format!(
+        r#"{}<w:bookmarkStart w:id="4" w:name="BM"/>{table}<w:bookmarkEnd w:id="4"/>{}{}"#,
+        paragraph("A"),
+        paragraph("C"),
+        paragraph("D")
+    ));
+    let output = check(
+        &f,
+        r#"[{"command":"move","path":"/body/tbl[1]","after":"/body/p[2]"}]"#,
+    );
+    let xml = main_document_xml(&output);
+    assert!(
+        xml.split_once("bookmarkStart")
+            .unwrap()
+            .1
+            .split_once("bookmarkEnd")
+            .unwrap()
+            .0
+            .contains(table),
+        "{xml}"
+    );
+}
