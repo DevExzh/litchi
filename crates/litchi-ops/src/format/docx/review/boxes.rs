@@ -387,7 +387,7 @@ pub(super) fn settle(
         if boxes.last() != Some(&start) {
             boxes.push(start);
         }
-        if !owners.iter().any(|at| selected.contains_key(at))
+        if !owners.iter().any(|at| positions.binary_search(at).is_ok())
             && !copies.iter().any(|s| {
                 !inside(s).is_empty()
                     || hidden

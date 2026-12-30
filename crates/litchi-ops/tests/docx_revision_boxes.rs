@@ -303,3 +303,67 @@ fn range_numbers_are_not_machine_sized() {
     );
     assert!(!after.contains("<w:ins "));
 }
+
+fn tracked_run(file: &File) -> File {
+    let x = xml(file, "document");
+    let start = x.find("<w:r><w:rPr><w:noProof/>").unwrap();
+    let end = x[start..].find("</mc:AlternateContent></w:r>").unwrap()
+        + start
+        + "</mc:AlternateContent></w:r>".len();
+    let run = &x[start..end];
+    replace(
+        file,
+        run,
+        &format!(
+            r#"<w:ins w:id="401" w:author="Kim">{run}</w:ins><w:ins w:id="402" w:author="Kim"><w:r><w:t>outside</w:t></w:r></w:ins>"#
+        ),
+    )
+}
+
+#[test]
+fn each_conflicting_member_names_the_original_tracked_group() {
+    let file = tracked_run(&fixture("group"));
+    let x = xml(&file, "document");
+    let fallback = x.split_once("<mc:Fallback>").unwrap().1;
+    let file = replace(&file, fallback, &fallback.replace(">Wtail<", ">other<"));
+    let result = file
+        .apply(action("/revision[@author=Kim]", "reject"))
+        .unwrap();
+    assert_eq!(result.value().warnings.len(), 2);
+    let x = xml(result.file(), "document");
+    assert!(x.contains(r#"<w:ins w:id="401""#));
+    assert!(!x.contains(">outside<"));
+    assert_eq!(x.matches(">Wtail<").count(), 2);
+    assert_eq!(x.matches(">other<").count(), 2);
+}
+
+#[test]
+fn keeping_a_tracked_box_does_not_claim_its_moves_controls_or_fields() {
+    let extra = r#"<w:p><w:sdt><w:sdtContent><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> DATE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:sdtContent></w:sdt></w:p>"#;
+    let file = replace(
+        &fixture("move"),
+        "<w:txbxContent>",
+        &format!("<w:txbxContent>{extra}"),
+    );
+    let file = tracked_run(&file);
+    let before = xml(&file, "document");
+    let result = file
+        .apply(action("/revision[@author=Kim]", "accept"))
+        .unwrap();
+    let after = xml(result.file(), "document");
+    assert!(result.value().warnings.is_empty());
+    assert!(!after.contains(r#"w:author="Kim""#));
+    let shape = |s: &str| {
+        s.split_once("<mc:AlternateContent")
+            .unwrap()
+            .1
+            .split_once("</mc:AlternateContent>")
+            .unwrap()
+            .0
+            .to_owned()
+    };
+    assert_eq!(shape(&after), shape(&before));
+    let done = result.file().apply(action("/revision", "reject")).unwrap();
+    assert!(done.value().warnings.is_empty());
+    assert_eq!(xml(done.file(), "document").matches(extra).count(), 2);
+}
