@@ -467,14 +467,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 structural(&file, verb, tab, "/sheet[2]")
             }
         },
-        ("remove", "sheet", "removed-scoped-names") => add(
-            &another(),
-            "/",
-            "namedrange",
-            &["name=Total", "ref=Sheet1!A1"],
-        )
-        .remove(tab)
-        .map(drop),
         ("set", "sheet", "sheet-name-markup-compatibility" | "sheet-name-unmodeled-reference") => {
             let data = xml(
                 &another(),
@@ -571,9 +563,6 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
         },
         (Xlsb, ("set", "sheet", "print-area-opaque-name-reference")) => {
             "Requires an opaque name reference after a print area."
-        },
-        (Xlsb, ("add" | "move" | "swap", "sheet", "noncontiguous-3d-dependency")) => {
-            "Requires a three-sheet reference spanning the edited position."
         },
         (Xlsb, ("remove", "cell", "unmodeled-cell-records")) => {
             "Requires a reserved cell record with no known coordinate layout."
