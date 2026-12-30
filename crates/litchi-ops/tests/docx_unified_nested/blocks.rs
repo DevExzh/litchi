@@ -409,3 +409,161 @@ fn a_control_cannot_export_a_paragraph_with_unbound_attributes() {
     assert_eq!(e.code(), litchi_ops::Code::UnsupportedCapability);
     assert!(e.message().contains("namespace"), "{e}");
 }
+
+#[test]
+fn emptying_a_final_control_keeps_a_paragraph_in_the_control() {
+    let first = paragraph("First");
+    let last = paragraph("Last");
+    let end = control(&last);
+    let plain = table(&format!("{first}{end}"));
+    let row = plain
+        .replace("<w:tr>", "<w:customXml><w:tr>")
+        .replace("</w:tr>", "</w:tr></w:customXml>");
+    let marks = r#"<w:bookmarkStart w:id="5" w:name="mark"/><w:bookmarkEnd w:id="5"/>"#;
+    let inner = table(&paragraph("Inside"));
+    let nested = "sdt[1]/sdt[1]";
+    for (body, owner) in [
+        (plain, "sdt[1]"),
+        (row, "sdt[1]"),
+        (table(&custom(&format!("{first}{end}"))), "sdt[1]"),
+        (table(&format!("{first}{}", control(&end))), nested),
+        (table(&control(&format!("{first}{end}"))), nested),
+        (table(&format!("{first}{end}{marks}")), "sdt[1]"),
+        (table(&format!("{first}{inner}{first}{end}")), "sdt[1]"),
+        (table(&format!("{first}{inner}{end}")), "sdt[1]"),
+        (table(&end), "sdt[1]"),
+    ] {
+        let expected = body.replace(&last, "<w:p/>");
+        let target = format!("{CELL}/{owner}/p[1]");
+        for eager in [false, true] {
+            let file = open(eager, document(&format!("{body}{}", paragraph("Outside"))));
+            for change in [
+                format!(r#"{{"command":"remove","path":"{target}"}}"#),
+                format!(r#"{{"command":"move","path":"{target}","after":"/body/p[1]"}}"#),
+            ] {
+                let commands = format!("[{change}]");
+                let edits = litchi_ops::batch::from_bytes(commands.as_bytes(), &Default::default())
+                    .unwrap();
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let result = file.batch(&edits, mode).unwrap();
+                    let saved = reopen(result.file(), eager);
+                    let xml = document_xml(&saved);
+                    assert!(xml.contains(&expected), "{change} gave {xml}");
+                    assert_eq!(xml.contains(&last), change.contains("\"move\""));
+                    assert_eq!(
+                        result
+                            .patch()
+                            .inverse()
+                            .apply(result.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        file.to_bytes().unwrap()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_terminal_control_in_a_cell_needs_the_empty_paragraph() {
+    let first = paragraph("First");
+    let last = paragraph("Last");
+    let end = control(&last);
+    let source = format!("{CELL}/sdt[1]/p[1]");
+    let file = open(false, document(&table(&format!("{first}{end}"))));
+    let moved = file
+        .move_to(
+            source.as_str(),
+            Placement::before(format!("{CELL}/p[1]").as_str()).unwrap(),
+        )
+        .unwrap();
+    assert!(document_xml(&moved).contains(&format!("{last}{first}{}", control("<w:p/>"))));
+
+    let file = open(
+        false,
+        document(&format!("{}{}", table(&format!("{end}{first}")), end)),
+    );
+    let removed = file
+        .remove(source.as_str())
+        .unwrap()
+        .remove("/body/sdt[1]/p[1]")
+        .unwrap();
+    assert_eq!(
+        document_xml(&removed),
+        document_xml(&file).replace(&last, "")
+    );
+    // Removing the following paragraph exposes an existing empty control.
+    // Leave it intact, even when its content element is self-closing.
+    let empty = "<w:sdt><w:sdtPr/><w:sdtContent/></w:sdt>";
+    let file = open(false, document(&table(&format!("{first}{empty}{last}"))));
+    let removed = file.remove(format!("{CELL}/p[2]").as_str()).unwrap();
+    assert_eq!(
+        document_xml(&removed),
+        document_xml(&file).replace(&last, "<w:p/>")
+    );
+}
+
+#[test]
+fn other_stories_keep_their_only_paragraph() {
+    let base = open(false, document(&paragraph("Outside")));
+    for (kind, parent) in [
+        ("header", "/"),
+        ("footer", "/"),
+        ("footnote", "/body/p[1]"),
+        ("endnote", "/body/p[1]"),
+        ("textbox", "/body"),
+        ("comment", "/body/p[1]"),
+    ] {
+        let mut new = NewNode::wire(kind).prop(Key::wire("text"), "Story");
+        if kind == "comment" {
+            new = new.prop(Key::wire("author"), "Author");
+        }
+        let added = base.add(parent, new).unwrap();
+        let path = format!("{}/p[1]", added.path);
+        let file = reopen(&added.file, false);
+        if kind != "comment" {
+            assert!(file.get(path.as_str()).is_ok(), "{path}");
+        }
+        assert!(file.remove(path.as_str()).is_err(), "{path}");
+        assert!(
+            file.move_to(path.as_str(), Placement::after("/body/p[1]").unwrap())
+                .is_err(),
+            "{path}"
+        );
+        assert_eq!(text(&file, &added.path.to_string()), "Story", "{path}");
+    }
+}
+
+#[test]
+fn an_empty_custom_xml_wrapper_still_occupies_the_control() {
+    let last = paragraph("Last");
+    let body = table(&format!(
+        "{}{}",
+        paragraph("First"),
+        control(&custom(&last))
+    ));
+    let file = open(false, document(&body));
+    let removed = file.remove(format!("{CELL}/sdt[1]/p[1]").as_str()).unwrap();
+    assert_eq!(
+        document_xml(&removed),
+        document_xml(&file).replace(&last, "")
+    );
+}
+
+#[test]
+fn removing_or_moving_the_whole_inner_control_cannot_empty_the_outer_one() {
+    let inner = control(&paragraph("Move"));
+    let body = table(&format!("{}{}", paragraph("Keep"), control(&inner)));
+    let file = open(false, document(&format!("{body}{}", paragraph("Outside"))));
+    let target = format!("{CELL}/sdt[1]/sdt[1]");
+    let expected = body.replace(&inner, "<w:p/>");
+    let removed = file.remove(target.as_str()).unwrap();
+    assert!(document_xml(&removed).contains(&expected));
+    let moved = file
+        .move_to(target.as_str(), Placement::after("/body/p[1]").unwrap())
+        .unwrap();
+    assert!(document_xml(&moved).contains(&expected));
+    assert!(document_xml(&moved).contains(&inner));
+}

@@ -716,6 +716,14 @@ pub(super) fn validate_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+impl super::Blocks {
+    /// A custom XML container still has a wrapper link after its last
+    /// child is removed, even though it contributes no visible blocks.
+    pub(in crate::document) fn has_custom_xml_container(&self) -> bool {
+        matches!(&self.index, super::Index::Full(index) if !index.wrapped_steps.is_empty())
+    }
+}
+
 impl super::IndexedBlock {
     /// The enclosing custom XML positions, outermost first, and the block's
     /// position inside its immediate parent. Each counts same-named siblings.

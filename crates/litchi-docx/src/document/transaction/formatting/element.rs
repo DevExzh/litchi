@@ -2590,7 +2590,7 @@ impl Edit {
         if let Some(cell) = cell_end::cell(container) {
             let mut candidate = self.try_clone()?;
             candidate.insert_element(container, Position::new(child), &Arc::new(xml))?;
-            candidate.finish_cell(&cell, Some(ElementStep::Table(position)))?;
+            candidate.finish_cell(&cell, None, Some(ElementStep::Table(position)))?;
             *self = candidate;
         } else {
             self.insert_element(container, Position::new(child), &Arc::new(xml))?;
@@ -2717,7 +2717,7 @@ impl Edit {
         if let Some(cell) = cell_end::cell(&parent) {
             let mut candidate = self.try_clone()?;
             candidate.remove_element(&parent, Position::new(child), &xml)?;
-            candidate.finish_cell(&cell, None)?;
+            candidate.finish_cell(&cell, Some(&parent), None)?;
             *self = candidate;
             Ok(self)
         } else {
@@ -2797,10 +2797,12 @@ impl Edit {
         }
         let mut candidate = self.try_clone()?;
         candidate.remove_element(&parent, Position::new(source_child), &xml)?;
-        if let Some(cell) = cell_end::cell(&parent)
-            && Some(&cell) != cell_end::cell(container).as_ref()
+        let source_cell = cell_end::cell(&parent);
+        let within_cell = source_cell.is_some() && source_cell == cell_end::cell(container);
+        if let Some(cell) = source_cell
+            && !within_cell
         {
-            candidate.finish_cell(&cell, None)?;
+            candidate.finish_cell(&cell, Some(&parent), None)?;
         }
         // The destination path's own positions may shift when the source
         // preceded one of its steps in the same container; re-derive it.
@@ -2831,7 +2833,7 @@ impl Edit {
         };
         candidate.insert_element(&destination, Position::new(target_child), &xml)?;
         if let Some(cell) = cell_end::cell(&destination) {
-            candidate.finish_cell(&cell, Some(step))?;
+            candidate.finish_cell(&cell, within_cell.then_some(&parent), Some(step))?;
         }
         *self = candidate;
         Ok(destination.child(step.with_position(Position::new(position))))

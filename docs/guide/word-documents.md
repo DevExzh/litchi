@@ -118,7 +118,8 @@ in place. For example, you can add a paragraph to
 control surrounds the row or cell. A cell must end with a paragraph.
 Adding or moving a table to the end of a cell adds an empty paragraph after
 it. To remove or move the paragraph that follows the last table, add another
-paragraph at the end of the cell first.
+paragraph at the end of the cell first. If a removal or move empties the
+last content control in a cell, an empty paragraph stays inside the control.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. When the parent is the paragraph, adding
