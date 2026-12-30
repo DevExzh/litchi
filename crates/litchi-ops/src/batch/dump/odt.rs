@@ -76,9 +76,9 @@ fn group(out: &mut Out, first: usize) {
 
 /// Group the commands of a complete body. Take it back when it has too many
 /// for one batch with native lists, or when it takes more room than the whole
-/// dump that keeps text with its paragraphs. Returns whether the next body
-/// writes its lists. `start` holds the numbers of commands and warnings before
-/// the body.
+/// dump that keeps text with its paragraphs and nothing in it can give way.
+/// Returns whether the next body writes its lists. `start` holds the numbers
+/// of commands and warnings before the body.
 pub(super) fn complete(
     out: &mut Out,
     start: (usize, usize),
@@ -91,6 +91,7 @@ pub(super) fn complete(
     let crowded = out.items.len() > limit;
     let lists = if let toc::Cache::Main { rival } = cache
         && rival != usize::MAX
+        && !drawing::gives_way(out)
         && (crowded || body_charge(&out.items) >= rival)
     {
         cache = toc::Cache::Only { last: true };

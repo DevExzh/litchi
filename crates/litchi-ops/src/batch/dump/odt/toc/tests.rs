@@ -467,11 +467,14 @@ fn a_dump_without_room_for_the_outline_keeps_what_one_without_an_index_has() {
         });
         format!("<text:p>{}</text:p>", words.collect::<String>().trim_end())
     };
-    let mixed = r#"<text:p text:style-name="P">Text</text:p><text:p>a <text:span text:style-name="C">red</text:span> b<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>N</text:p></text:note-body></text:note></text:p><text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list><table:table><table:table-column/><table:table-row><table:table-cell><text:p>Cell</text:p></table:table-cell></table:table-row></table:table>"#;
-    for packed in [false, true] {
+    let mixed = r#"<text:p text:style-name="P">Text</text:p><text:p>a <text:span text:style-name="C">red</text:span> b</text:p><text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list><table:table><table:table-column/><table:table-row><table:table-cell><text:p>Cell</text:p></table:table-cell></table:table-row></table:table>"#;
+    // A dump without an index drops notes when they have no room. Whether
+    // they have is for its own checks to say.
+    let noted = r#"<text:p>a<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>N</text:p></text:note-body></text:note></text:p>"#;
+    for (body, packed) in [(None, false), (Some(mixed), true), (Some(noted), false)] {
         let blocks: String = (0..30)
             .map(|i| {
-                let body = if packed { mixed.into() } else { long(i) };
+                let body = body.map_or_else(|| long(i), String::from);
                 format!(r#"<text:h text:outline-level="1">Title {i}</text:h>{body}"#)
             })
             .collect();
