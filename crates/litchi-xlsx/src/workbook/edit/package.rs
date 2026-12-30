@@ -501,24 +501,15 @@ fn scan_removal_dependencies(
         if !removal_reference_part(part) {
             continue;
         }
-        compose_part_optional(parts, workbook, uri, |content| {
-            raw::reference_edit::rewrite(
-                content,
-                &[],
-                raw::reference_edit::Context {
-                    sheet: targets[0].name,
-                    position: targets[0].position,
-                    order: order.as_ref(),
-                    part: uri.as_str(),
-                    sheet_titles: &[],
-                },
-            )
-        })?;
         let content = parts
             .iter()
             .find(|change| &change.uri == uri)
             .map_or(part.blob(), |change| change.after.as_slice());
-        let Some(hit) = raw::reference_scan::scan(content, &targets)? else {
+        let mut edits = raw::reference_scan::Rewrites::new(content, order.as_ref());
+        let Some(hit) = raw::reference_scan::scan(&mut edits, &targets)? else {
+            if let Some(after) = edits.finish() {
+                compose_part(parts, workbook, uri, |_| Ok(after))?;
+            }
             continue;
         };
         let sheet = targets

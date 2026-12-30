@@ -130,6 +130,18 @@ impl<'a> SheetOrder<'a> {
         Some(ordered_endpoints(self.positions, self.moved, first, last))
     }
 
+    /// Rewrite an already decoded formula during a dependency walk.
+    /// Rules with relative references need the original 3-D reference origin.
+    #[must_use]
+    pub fn rewrite_formula(&self, formula: &str, rule: bool) -> Option<String> {
+        let mapping = super::Mapping {
+            renames: &[],
+            order: Some(self),
+            equivalent: &str::eq_ignore_ascii_case,
+        };
+        super::rename_formula_sheets(formula, &mapping, rule).text
+    }
+
     pub(super) fn adjust(&self, left: &str, right: &str) -> Span<'a> {
         let index = self.index.get_or_init(|| {
             self.names
