@@ -36,6 +36,8 @@ struct Open {
     /// Whether children were deleted, and whether any stays.
     dropped: bool,
     kept: bool,
+    parallel: bool,
+    sounds: Vec<Range<usize>>,
 }
 
 impl<'a> Planner<'a> {
@@ -159,11 +161,15 @@ impl<'a> Planner<'a> {
                         // PowerPoint then drops every effect of the slide.
                         let hollow = open.dropped
                             && !open.kept
-                            && tag.name().prefix().is_some_and(|p| {
-                                std::str::from_utf8(p.as_ref())
-                                    .is_ok_and(|p| scope.uri(p) == Some(ANIMNS))
-                            });
+                            && matches!(tag.local_name().as_ref(), b"par" | b"seq" | b"iterate")
+                            && animation(&scope, tag.name());
                         if hollow {
+                            if !open.sounds.is_empty() {
+                                notice(out, "Removed the sound attached to the deleted ODP effect");
+                                for sound in open.sounds {
+                                    self.push(sound, Fragment::Delete);
+                                }
+                            }
                             // Remove just the wrapper tags. Producer comments
                             // between the deleted effects keep their bytes.
                             self.push(open.opening, Fragment::Delete);
@@ -187,6 +193,22 @@ impl<'a> Planner<'a> {
             let mark = scope.enter(raw);
             while removed.peek().is_some_and(|r| r.end <= start) {
                 removed.next();
+            }
+            if tag.local_name().as_ref() == b"audio"
+                && animation(&scope, tag.name())
+                && let Some(group) = stack.last_mut()
+                && group.parallel
+            {
+                // Audio belongs to its parallel effect. It may precede the
+                // target, so decide whether to keep it at the group's end.
+                if !empty {
+                    reader
+                        .read_to_end(tag.name())
+                        .map_err(|e| invalid(e.to_string()))?;
+                }
+                group.sounds.push(start..reader.buffer_position() as usize);
+                scope.0.truncate(mark);
+                continue;
             }
             let mut unwrap = false;
             let mut drop_element = false;
@@ -335,10 +357,7 @@ impl<'a> Planner<'a> {
                     if let Some((_, id)) = attr(SMILNS, "targetElement")
                         && targets.ids.contains(&id)
                     {
-                        if qname
-                            .split_once(':')
-                            .is_none_or(|(p, _)| scope.uri(p) != Some(ANIMNS))
-                        {
+                        if !animation(&scope, tag.name()) {
                             return Err(unsupported(
                                 "remove the timing reference to this target first",
                             ));
@@ -371,11 +390,18 @@ impl<'a> Planner<'a> {
                     opening: start..end,
                     dropped: false,
                     kept: false,
+                    parallel: tag.local_name().as_ref() == b"par" && animation(&scope, tag.name()),
+                    sounds: Vec::new(),
                 });
             }
         }
         Ok(())
     }
+}
+
+fn animation(scope: &Bindings<'_>, name: quick_xml::name::QName<'_>) -> bool {
+    let prefix = name.prefix().map_or(b"".as_slice(), |p| p.into_inner());
+    std::str::from_utf8(prefix).is_ok_and(|p| scope.uri(p) == Some(ANIMNS))
 }
 
 fn ids(raw: &str, ids: &mut std::collections::HashSet<String>, add: bool) -> Result<()> {

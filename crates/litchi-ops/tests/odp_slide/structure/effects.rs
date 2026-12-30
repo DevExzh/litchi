@@ -23,3 +23,26 @@ fn deleting_effects_prunes_only_their_empty_ancestors() {
         assert!(!xml(&after).contains("<a:"));
     }
 }
+
+#[test]
+fn the_sound_of_a_deleted_effect_cannot_hold_its_timing_group_open() {
+    let sound = r#"<a:audio xlink:href="Media/effect.wav"/>"#;
+    for source in [
+        animated(sound),
+        animated("").replacen("<a:set", &format!("{sound}<a:set"), 1),
+    ] {
+        for file in presentations(&source) {
+            let mut remove = BatchItem::new("remove");
+            remove.path = Some(FIRST.into());
+            let after = file.apply(&remove).unwrap();
+            assert!(!xml(after.file()).contains("effect.wav"));
+            assert!(
+                after
+                    .value()
+                    .warnings
+                    .iter()
+                    .any(|w| w.message().contains("sound"))
+            );
+        }
+    }
+}
