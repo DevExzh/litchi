@@ -3860,7 +3860,7 @@ pub(super) fn validate_registered_source_layout(
         presentation,
         xml,
         selected,
-        true,
+        LayoutCheck::CrossCopy,
         execution_context,
     )
 }
@@ -3882,24 +3882,32 @@ pub(super) fn validate_registered_removal_layout(
         presentation,
         xml,
         selected,
-        false,
+        LayoutCheck::Removal,
         execution_context,
     )
 }
 
-fn registered_source_layout(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutCheck {
+    CrossCopy,
+    Duplicate,
+    Removal,
+}
+
+pub(super) fn registered_source_layout(
     package: &SourceBackedPackage,
     presentation: &PartView<'_>,
     xml: &[u8],
     selected: &PackURI,
-    reject_presentation_surfaces: bool,
+    check: LayoutCheck,
     execution_context: Option<&ExecutionContext>,
 ) -> Result<()> {
     const CONTEXT: &str = "source";
 
     check_execution(execution_context)?;
     crate::source_limits::validate_xml_limits(xml, package.read_limits())?;
-    let dialect = validate_xml(
+    let reject_presentation_surfaces = check == LayoutCheck::CrossCopy;
+    let dialect = validate_xml_with_policy(
         xml,
         b"presentation",
         RootNamespace::PresentationMl,
@@ -3908,6 +3916,11 @@ fn registered_source_layout(
         true,
         reject_presentation_surfaces,
         !reject_presentation_surfaces,
+        if check == LayoutCheck::Removal {
+            XmlValidationPolicy::RemovalRoot
+        } else {
+            XmlValidationPolicy::SourceClosure
+        },
         CONTEXT,
         execution_context,
     )?;
@@ -5091,6 +5104,7 @@ impl XmlRootPhase {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum XmlValidationPolicy {
+    RemovalRoot,
     SourceClosure,
     ExistingDestinationAnchor,
     SourceSlideCharts,
@@ -5443,14 +5457,15 @@ fn validate_xml_with_policy(
                                 && pml
                                 && attribute.key.local_name().as_ref() == b"id"
                                 && relationship_namespace == expected_relationship_namespace
-                                && matches!(
+                                && (matches!(
                                     element.local_name().as_ref(),
                                     b"sldId"
                                         | b"sldMasterId"
                                         | b"sldLayoutId"
                                         | b"notesMasterId"
                                         | b"handoutMasterId"
-                                );
+                                ) || (validation_policy == XmlValidationPolicy::RemovalRoot
+                                    && element.local_name().as_ref() == b"sld"));
                         let allowed_image_attribute =
                             allow_source_slide_image_relationship_attributes
                                 && attribute.key.local_name().as_ref() == b"embed"
