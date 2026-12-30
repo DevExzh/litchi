@@ -6,8 +6,8 @@ use super::{
     Added, Arc, BTreeMap, BlobPart, Change, ColumnState, CreatedSheet, Error, GraphAction,
     GraphChange, HashSet, MergePlan, OpcPackage, OptionalAction, PackURI, Part, PartChange, Plan,
     Relationship, Result, RowState, SheetActions, State, TabAction, TargetMode, WebBindings,
-    Workbook, Worksheet, WorksheetKind, allocation, chain, defaults_after, invalid, project_merges,
-    raw,
+    Workbook, Worksheet, WorksheetKind, allocation, chain, default_column_width, defaults_after,
+    invalid, project_merges, raw,
 };
 
 pub(super) fn compose_part(
@@ -332,6 +332,7 @@ pub(super) fn create_sheets<'a>(
             });
         }
         let mut effective_defaults = None;
+        let mut column_width = default_column_width(None);
         if let Some(action) = defaults {
             let after =
                 defaults_after(None, action).map_err(|reason| Error::DefaultsEditBlocked {
@@ -339,6 +340,7 @@ pub(super) fn create_sheets<'a>(
                     reason,
                 })?;
             if after.is_some() {
+                column_width = default_column_width(after.as_ref());
                 effective_defaults = Some(action);
                 changes.push(Change::Defaults {
                     sheet: name.as_str().into(),
@@ -382,6 +384,7 @@ pub(super) fn create_sheets<'a>(
         let mut effective_columns = BTreeMap::new();
         for (column, action) in columns {
             let before = ColumnState::Missing;
+            let action = action.with_default_width(None, column_width);
             let after = ColumnState::after(None, action, workbook);
             if before == after {
                 continue;
