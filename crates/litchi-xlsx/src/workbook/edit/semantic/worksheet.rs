@@ -2167,22 +2167,19 @@ pub(super) fn border_change_matches_source(
     change: &BorderChange,
     source: Option<&cell_format::Border>,
 ) -> bool {
-    [
-        BorderEdge::Start,
-        BorderEdge::End,
-        BorderEdge::Left,
-        BorderEdge::Right,
-        BorderEdge::Top,
-        BorderEdge::Bottom,
-        BorderEdge::Diagonal,
-        BorderEdge::Vertical,
-        BorderEdge::Horizontal,
-    ]
-    .into_iter()
-    .all(|edge| {
-        change
-            .side_change(edge)
-            .is_none_or(|side| border_side_matches(side, source_border_side(source, edge)))
+    let present = source.map_or([false; 4], |border| {
+        [
+            border.start.is_some(),
+            border.end.is_some(),
+            border.left.is_some(),
+            border.right.is_some(),
+        ]
+    });
+    let Ok(sides) = raw::styles_edit::borders::resolve(change, present, false) else {
+        return false;
+    };
+    sides.into_iter().all(|(edge, side)| {
+        side.is_none_or(|side| border_side_matches(side, source_border_side(source, edge)))
     }) && requested_matches(
         change.diagonal_up_change(),
         source

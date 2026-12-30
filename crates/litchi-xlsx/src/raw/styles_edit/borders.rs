@@ -21,6 +21,20 @@ pub(super) fn sides<'a>(
     state: &BorderState,
     change: &'a BorderChange,
 ) -> Result<[(BorderEdge, Option<&'a BorderSideChange>); 9]> {
+    resolve(
+        change,
+        std::array::from_fn(|i| state.sides[i].present),
+        document.elements[0].strict_spreadsheetml,
+    )
+}
+
+/// Comparison and publication must visit every existing spelling of an edge.
+/// The dialect matters only when neither spelling is present yet.
+pub(crate) fn resolve(
+    change: &BorderChange,
+    present: [bool; 4],
+    strict: bool,
+) -> Result<[(BorderEdge, Option<&BorderSideChange>); 9]> {
     let mut sides = EDGES.map(|edge| (edge, change.side_change(edge)));
     // Excel accepts both vocabularies. Preserve the names already in use
     // and follow the stylesheet namespace for a newly created side.
@@ -31,9 +45,8 @@ pub(super) fn sides<'a>(
                 feature: "a border edge was specified by both its physical and logical names",
             });
         }
-        let has_logical = state.sides[logical].present;
-        let has_physical = state.sides[physical].present;
-        let strict = document.elements[0].strict_spreadsheetml;
+        let has_logical = present[logical];
+        let has_physical = present[physical];
         sides[logical].1 = if has_logical || (!has_physical && strict) {
             a.or(b)
         } else {

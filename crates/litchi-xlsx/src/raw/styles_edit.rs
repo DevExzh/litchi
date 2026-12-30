@@ -6,7 +6,7 @@
 //! scans exact byte spans, clones only the referenced `font` and `xf` records,
 //! and changes the requested cell-format properties plus collection counts.
 
-mod borders;
+pub(crate) mod borders;
 mod fill_extensions;
 
 use std::collections::{HashMap, HashSet};

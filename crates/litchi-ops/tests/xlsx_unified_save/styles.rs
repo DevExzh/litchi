@@ -1,6 +1,6 @@
 //! Cell style edits beside extension data owned by the source workbook.
 
-use super::{FileFormat, create, member, open_bytes_owner, settings};
+use super::{File, FileFormat, create, member, open_bytes_owner, settings};
 use litchi_ops::{BatchItem, BatchMode, Code, ItemResult, Props, batch};
 
 const AT: &str = "/Sheet1/A1";
@@ -132,4 +132,144 @@ fn pattern_recolor_preserves_extensions_on_the_foreground() {
         .unwrap();
     let styles = String::from_utf8(member(&colored.to_bytes().unwrap(), STYLES)).unwrap();
     assert!(styles.contains(r#"<fgColor rgb="FF998877" custom='keep'><extra/></fgColor>"#));
+}
+
+const CELL: &str = "/sheet[1]/B2";
+
+fn property(book: &File, key: &str) -> Option<String> {
+    book.get(CELL)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.value().to_string())
+}
+
+fn edit_and_undo(book: &File, props: Props<'static>) -> File {
+    let before = book.to_bytes().unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some(CELL.into());
+    item.props = Some(props);
+    let single = book.apply(&item).unwrap();
+    assert!(single.value().changed);
+    let bytes = single.file().to_bytes().unwrap();
+    assert_eq!(
+        single
+            .patch()
+            .inverse()
+            .apply(single.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = book.batch([&item], mode).unwrap();
+        assert_eq!(batch.file().to_bytes().unwrap(), bytes);
+        let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), before);
+        assert_eq!(
+            batch.patch().apply(&undone).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+    }
+    let after = open_bytes_owner(bytes.clone(), false);
+    assert_eq!(
+        after.apply(&item).unwrap().file().to_bytes().unwrap(),
+        bytes
+    );
+    after
+}
+
+fn with_logical_edges(strict: bool) -> File {
+    let book = if strict {
+        let bytes = include_bytes!("../../../../test-data/ooxml/xlsx/SimpleStrict.xlsx");
+        open_bytes_owner(bytes.to_vec(), false)
+    } else {
+        create(FileFormat::Xlsx).unwrap()
+    };
+    let file = book
+        .set(
+            CELL,
+            Props::from_wire([("border", "thin"), ("border.color", "red")]),
+        )
+        .unwrap();
+    if strict {
+        return file;
+    }
+    let bytes = settings::modify(&file.to_bytes().unwrap(), |parts| {
+        let xml = parts.get_mut(STYLES).unwrap();
+        *xml = xml.replace("left", "start").replace("right", "end");
+    });
+    open_bytes_owner(bytes, false)
+}
+
+#[test]
+fn logical_border_line_and_color_clears_work_independently() {
+    for strict in [true, false] {
+        let book = with_logical_edges(strict);
+        for (name, color, sides) in [
+            ("border", "border.color", [true, true]),
+            ("border.all", "border.all.color", [true, true]),
+            ("border.left", "border.left.color", [true, false]),
+            ("border.start.style", "border.left.color", [true, false]),
+            ("border.start", "border.start.color", [true, false]),
+            ("border.right", "border.right.color", [false, true]),
+            ("border.end.style", "border.right.color", [false, true]),
+            ("border.end", "border.end.color", [false, true]),
+        ] {
+            let no_line = edit_and_undo(&book, Props::from_wire([(name, "none")]));
+            let no_color = edit_and_undo(&book, Props::from_wire([(color, "none")]));
+            for (side, clear) in ["border.left", "border.right"].into_iter().zip(sides) {
+                assert_eq!(
+                    property(&no_line, side).as_deref(),
+                    (!clear).then_some("thin")
+                );
+                assert_eq!(property(&no_color, side).as_deref(), Some("thin"));
+                assert_eq!(
+                    property(&no_color, &format!("{side}.color")).as_deref(),
+                    (!clear).then_some("#FF0000")
+                );
+            }
+        }
+    }
+}
+
+fn mixed_edges() -> File {
+    let bytes = settings::modify(&with_logical_edges(false).to_bytes().unwrap(), |parts| {
+        let xml = parts.get_mut(STYLES).unwrap();
+        *xml = xml.replace("</end>", r#"</end><left style="double"><color rgb="FF0000FF"/></left><right style="double"><color rgb="FF0000FF"/></right>"#);
+    });
+    open_bytes_owner(bytes, false)
+}
+
+#[test]
+fn a_matching_physical_edge_cannot_hide_a_different_logical_edge() {
+    let book = mixed_edges();
+    for (key, value) in [
+        ("border.left", "double"),
+        ("border.end.style", "double"),
+        ("border.start.color", "#0000FF"),
+        ("border.right.color", "#0000FF"),
+    ] {
+        edit_and_undo(&book, Props::from_wire([(key, value)]));
+    }
+}
+
+#[test]
+fn clearing_all_edges_removes_a_lone_start_line() {
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(CELL, Props::from_wire([("border.left", "thin")]))
+        .unwrap();
+    let bytes = settings::modify(&book.to_bytes().unwrap(), |parts| {
+        let xml = parts.get_mut(STYLES).unwrap();
+        *xml = xml.replace("left", "start");
+    });
+    let cleared = edit_and_undo(
+        &open_bytes_owner(bytes, true),
+        Props::from_wire([("border", "none")]),
+    );
+    assert_eq!(property(&cleared, "border.left"), None);
 }
