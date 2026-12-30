@@ -1009,6 +1009,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSB to XLSX conversion keeps the saved value of each formula that needs an omitted table and reports the affected cells. This also fixes workbooks that previously showed `#REF!` after Excel recalculated them.
 - XLSB files from Excel now open when shared formulas start inside their range or conditional formats use extended records. Conversion reports unreadable sheets and formulas kept only as saved values.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
