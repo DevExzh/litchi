@@ -7236,6 +7236,7 @@
       }
     },
     {
+      "format": "doc",
       "element": "metadata",
       "parent": "document",
       "operations": {
