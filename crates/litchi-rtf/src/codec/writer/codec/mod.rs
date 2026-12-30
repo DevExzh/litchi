@@ -280,6 +280,17 @@ impl<W: Write> Writer<W> {
 
 impl Writer<dyn Write + '_> {
     fn serialize(&mut self, doc: &Tree<'_>) -> io::Result<()> {
+        if doc
+            .text_provenance()
+            .equations
+            .iter()
+            .any(|equation| matches!(equation.source, crate::math::ZoneSource::Story(_)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "RTF story equations require their original source, save the source-backed package",
+            ));
+        }
         if doc.has_unmatched_move_bookmarks() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

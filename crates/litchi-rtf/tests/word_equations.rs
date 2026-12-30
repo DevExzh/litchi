@@ -89,3 +89,22 @@ fn math_xml_escapes_text_and_scopes_word_run_properties() {
     assert!(xml.contains(r#"<w:sz w:val="24"/>"#));
     assert!(doc.equation_omml(0, xml.len() - 1).is_none());
 }
+
+#[test]
+fn a_canonical_rewrite_cannot_silently_drop_story_math() {
+    let bytes = br"{\rtf1{\header A{\mmath{\mr x}}B}body}";
+    let doc = Package::from_bytes(bytes).unwrap();
+    let err = litchi_rtf::write::Writer::new(Vec::new())
+        .write_document(doc.raw())
+        .unwrap_err();
+    assert!(err.to_string().contains("story equations"));
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn matrix_projection_keeps_display_mode_and_column_alignment() {
+    let doc = Package::from_bytes(FORMS).unwrap();
+    let xml = doc.equation_omml(4, 4096).unwrap();
+    assert!(xml.starts_with("<m:oMathPara><m:oMath>"));
+    assert!(xml.contains(r#"<m:count m:val="2"/><m:mcJc m:val="center"/>"#));
+}
