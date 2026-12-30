@@ -261,7 +261,7 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .remove("/slide[5]")
                 .map(drop)
         },
-        ("set", "title-placeholder") => change(&deck, s, &["title=New"]),
+        ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
         ("add", "layout-placeholders") => {
