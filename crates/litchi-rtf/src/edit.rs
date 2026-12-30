@@ -8386,7 +8386,8 @@ fn scan_run_sources(
     let mut prefixes = provenance
         .table_starts
         .iter()
-        .filter_map(|t| t.leading_text.map(|s| s.token))
+        .filter_map(|t| t.leading_text)
+        .flat_map(|s| s.token..s.end)
         .peekable();
     let mut separators = provenance
         .table_starts

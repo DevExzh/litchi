@@ -44,6 +44,7 @@ impl<'a> Parser<'a> {
         if let Some(table) = self.text_provenance.table_starts.last_mut() {
             table.leading_text = Some(crate::model::provenance::LeadingText {
                 token: self.pos - 1,
+                end: self.pos,
                 separates_tables: closed,
             });
         }
@@ -753,4 +754,59 @@ fn reserve_final_paragraph(
                 .saturating_add(1)
                 .saturating_mul(size_of::<crate::CellParagraph>()),
         })
+}
+
+impl Parser<'_> {
+    /// Text at the start of a paragraph can precede the row definition.
+    /// Use the cell decoder for that run. Its source must end before the
+    /// row controls, outside any enclosing formatting or bookmark end.
+    pub(super) fn first_cell_prefix(&self) -> Option<usize> {
+        use super::{ControlWord as C, Token};
+        let state = self.current_state().ok()?;
+        if state.destination != Destination::DocumentBody
+            || state.in_table
+            || state.table_nesting_level >= 2
+            || state.revision_type.is_some()
+        {
+            return None;
+        }
+        let mut depth = 0usize;
+        let mut end = self.pos;
+        while let Some(token) = self.tokens.get(end) {
+            match token {
+                Token::Text(_) | Token::Control(C::Tab | C::Unicode(_) | C::Line) => {},
+                Token::OpenBrace
+                    if matches!(
+                        self.tokens.get(end + 1),
+                        Some(Token::Control(C::Bold(_) | C::Italic(_)))
+                    ) =>
+                {
+                    depth += 1
+                },
+                Token::Control(C::Bold(_) | C::Italic(_)) if depth > 0 => {},
+                Token::CloseBrace if depth > 0 => depth -= 1,
+                _ => break,
+            }
+            end += 1;
+        }
+        if depth != 0 {
+            return None;
+        }
+        let mut rest = self.tokens.get(end..)?;
+        while let [Token::CloseBrace, tail @ ..] = rest {
+            rest = tail;
+        }
+        if let [
+            Token::OpenBrace,
+            Token::Control(C::IgnorableDestination),
+            Token::Control(C::BookmarkEnd),
+            Token::Text(_),
+            Token::CloseBrace,
+            tail @ ..,
+        ] = rest
+        {
+            rest = tail;
+        }
+        matches!(rest.first(), Some(Token::Control(C::TableRowDefaults))).then_some(end)
+    }
 }

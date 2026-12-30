@@ -443,8 +443,35 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_content(&mut self) -> crate::Result<()> {
         let mut text_buffer = SmallVec::<[u8; 256]>::new();
 
+        let mut prefix_end = None;
         while let Some(token) = self.tokens.get(self.pos) {
             self.text_origin = self.pos;
+            if prefix_end.is_some_and(|end| self.pos >= end) {
+                self.current_state_mut()?.in_table = false;
+                self.current_cell_text_tokens = None;
+                prefix_end = None;
+            }
+            if self.current_table.is_none()
+                && matches!(
+                    token,
+                    Token::Text(_) | Token::Control(ControlWord::Unicode(_) | ControlWord::Tab)
+                )
+                && self.body_text_len <= self.body_after_last_paragraph_break
+                && matches!(text_buffer.as_slice(), b"" | b"\n")
+                && let Some(end) = self.first_cell_prefix()
+            {
+                self.flush_text_buffer(&mut text_buffer)?;
+                self.start_table_if_needed();
+                self.current_state_mut()?.in_table = true;
+                if let Some(table) = self.text_provenance.table_starts.last_mut() {
+                    table.leading_text = Some(crate::model::provenance::LeadingText {
+                        token: self.pos,
+                        end,
+                        separates_tables: false,
+                    });
+                }
+                prefix_end = Some(end);
+            }
             match token {
                 Token::CloseBrace => {
                     // Flush any buffered text

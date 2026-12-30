@@ -324,7 +324,7 @@ impl TableChange<'_> {
                             && let Some(line) = line
                         {
                             // Keep the prefix with the old first cell, past the new rows.
-                            let span = spans.get(line.token).ok_or_else(unsafe_row)?;
+                            let span = line.span(&spans).ok_or_else(unsafe_row)?;
                             let text = provenance
                                 .cell((t, 0, 0))
                                 .and_then(|s| s.text.as_ref())
@@ -342,7 +342,7 @@ impl TableChange<'_> {
                                     .to_vec()
                             };
                             return Ok(vec![
-                                (span.clone(), line.replacement()),
+                                (span, line.replacement()),
                                 (pos..pos, out),
                                 (text..text, prefix),
                             ]);
@@ -370,11 +370,11 @@ impl TableChange<'_> {
                     },
                     _ => {
                         if let Some(line) = line {
-                            let span = spans.get(line.token).ok_or_else(unsafe_row)?;
+                            let span = line.span(&spans).ok_or_else(unsafe_row)?;
                             let keep_boundary =
                                 !whole && (1..table.row_count()).any(|r| !self.removes(t, Some(r)));
                             edits.push((
-                                span.clone(),
+                                span,
                                 if keep_boundary {
                                     line.replacement()
                                 } else {

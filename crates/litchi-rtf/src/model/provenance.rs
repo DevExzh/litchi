@@ -57,10 +57,15 @@ pub(crate) struct TableSource {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LeadingText {
     pub(crate) token: usize,
+    pub(crate) end: usize,
     pub(crate) separates_tables: bool,
 }
 
 impl LeadingText {
+    pub(crate) fn span(self, spans: &[Range<usize>]) -> Option<Range<usize>> {
+        Some(spans.get(self.token)?.start..spans.get(self.end.checked_sub(1)?)?.end)
+    }
+
     /// Keep adjacent tables distinct when moving or replacing the break.
     pub(crate) fn replacement(self) -> Vec<u8> {
         if self.separates_tables {

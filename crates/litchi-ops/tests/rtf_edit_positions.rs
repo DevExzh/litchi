@@ -436,3 +436,44 @@ fn reordering_blocks_must_not_reverse_paired_bookmark_markers() {
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
 }
+
+#[test]
+fn first_cell_prefixes_keep_their_source_away_from_body_runs() {
+    for (lead, expected) in [
+        (r"{\b Lead}", "Lead"),
+        ("Lead\r\n", "Lead"),
+        (r"One {\b Two} ", "One Two "),
+        (r"Caf\'e9 \u20013? x", "Café 中 x"),
+        (r"\u20013?", "中"),
+        (r"x\tab y", "x\ty"),
+        (r"x\line y", "x\ny"),
+        (r"x\line ", "x\n"),
+        (r"{\*\bkmkstart k}Lead{\*\bkmkend k}", "Lead"),
+    ] {
+        let file = row_after_lead(lead);
+        let shown = format!("Alpha\nBeta\n{expected}Cell\nGamma\nDelta\n");
+        assert_eq!(file.view(Mode::Text).unwrap(), shown, "{lead}");
+        let next = file
+            .set(
+                "/body/p[3]/r[1]",
+                Props::new().with(Key::wire("text"), "After"),
+            )
+            .unwrap();
+        assert_eq!(
+            next.view(Mode::Text).unwrap(),
+            shown.replace("Gamma", "After"),
+            "{lead}"
+        );
+        let cell = file
+            .set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                Props::new().with(Key::wire("text"), "New"),
+            )
+            .unwrap();
+        assert_eq!(
+            cell.view(Mode::Text).unwrap(),
+            "Alpha\nBeta\nNew\nGamma\nDelta\n",
+            "{lead}"
+        );
+    }
+}

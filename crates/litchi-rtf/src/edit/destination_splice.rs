@@ -99,7 +99,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
                         text = rest;
                     } else {
                         splices.push(Splice {
-                            range: spans.get(line.token).ok_or(Error::PatchConflict)?.clone(),
+                            range: line.span(&spans).ok_or(Error::PatchConflict)?,
                             bytes: line.replacement(),
                         });
                     }
