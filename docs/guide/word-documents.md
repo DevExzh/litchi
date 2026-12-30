@@ -109,12 +109,23 @@ Use `litchi add report.docx /body --from '/body/p[1]'` to copy a DOCX
 paragraph with its formatting. You can also copy tables and unbound block
 content controls to the body, runs to paragraphs and rows within their table.
 If the copy would touch another table, Litchi inserts an empty paragraph
-between them so Word keeps the tables separate.
-For a vertical merge, copy the whole table to keep the rows together.
+between them so Word keeps the tables separate. This shifts the paragraph
+numbers in later commands. For a vertical merge, copy the whole table.
+
 Use `from` in a batch in place of `type`. The copy keeps its styles and
-numbering. Any properties you supply apply to the new element. Copy
-drawings, notes, comments, range marks, tracked changes, complex fields,
-section breaks and data-bound controls in Word.
+numbering and inherits formatting from its new parent. Any properties
+you supply apply to the new element.
+
+To copy a chart to the first paragraph and change its title, use
+`litchi add report.docx '/body/p[1]' --from '/body/p[3]/chart[1]' --prop title=Forecast`.
+The copy has its own workbook. You can also copy a picture, hyperlink or
+embedded file into a paragraph. Pictures share the image data. For a
+drawing that shares a run with text, copy its paragraph.
+
+Copy a paragraph with its footnotes, endnotes or complete comment threads
+to give the copy its own annotations. Use Word for partial comments, notes
+with embedded objects, other range marks, tracked changes, complex fields,
+section breaks and data-bound controls.
 
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
@@ -131,6 +142,11 @@ in table cells and rich text content controls. For example, swapping
 `/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`
 exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
+
+When a DOCX paragraph holds just one end of a bookmark or permission
+range, moving or swapping it leaves that boundary at the cut. A comment
+moves with its reference. Cutting only its end and reference turns it into
+a point comment. Keep table column ranges and tracked moves together.
 
 DOCX paths count paragraphs inside block-level custom XML alongside their
 neighbours. Adding a paragraph before or after a wrapped paragraph puts it

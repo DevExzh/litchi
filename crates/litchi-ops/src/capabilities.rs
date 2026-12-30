@@ -2216,7 +2216,7 @@ static DOCX_BATCH_GAPS: [GapSpec; 2] = [
     ),
     batch_gap(
         "add-from-related-content",
-        "Copy blocks to the body, runs to paragraphs and rows within their table. Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges.",
+        "Copy blocks to the body, inline items to paragraphs and rows within their table. Use Word for partial comments, other range markers, tracked changes, complex fields, section breaks, data-bound controls and rows with vertical merges.",
     ),
 ];
 #[cfg(feature = "docx")]
