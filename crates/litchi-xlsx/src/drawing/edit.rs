@@ -765,6 +765,9 @@ impl Edit {
             part.rels_mut().remove(&id);
         }
         self.staged.touch(&drawing);
+        if !targets.is_empty() {
+            self.staged.removed_links();
+        }
         for target in targets {
             let opc = self.staged.opc_mut()?;
             if crate::part_edit::remove_unreferenced(opc, &target) {

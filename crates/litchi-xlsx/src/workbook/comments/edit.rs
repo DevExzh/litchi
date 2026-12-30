@@ -337,6 +337,7 @@ impl Edit {
         let name =
             PackURI::new(part.part_name.as_str()).map_err(|error| invalid(error.to_string()))?;
         if part.comments.len() == 1 {
+            self.staged.removed_links();
             let opc = self.staged.opc_mut()?;
             opc.get_part_mut(&worksheet)?
                 .rels_mut()
