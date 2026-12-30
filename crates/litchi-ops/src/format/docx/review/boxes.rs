@@ -87,6 +87,7 @@ impl Story {
 // original spelling of each copy when applying the resulting selections.
 fn attributes<'a>(
     tag: &'a BytesStart<'_>,
+    range: bool,
 ) -> impl Iterator<Item = std::result::Result<Attribute<'a>, AttrError>> {
     let name = tag.local_name();
     let marker = matches!(
@@ -99,16 +100,65 @@ fn attributes<'a>(
         .filter(move |a| {
             !a.as_ref().is_ok_and(|a| {
                 let k = a.key.as_ref();
-                marker && k == b"w:id"
+                (marker || range)
+                    && a.key.local_name().as_ref() == b"id"
+                    && a.key.prefix() == tag.name().prefix()
                     || k.starts_with(b"w:rsid")
                     || matches!(k, b"w14:paraId" | b"w14:textId")
             })
         })
 }
 
+// Word numbers the range endpoints independently in each branch. Preserve
+// their pairing even for crossing ranges and repeated names in other families.
+#[derive(Default)]
+struct Ranges {
+    left: HashMap<(Vec<u8>, i64), Option<i64>>,
+    right: std::collections::HashSet<(Vec<u8>, i64)>,
+}
+
+impl Ranges {
+    fn same(&mut self, a: &BytesStart<'_>, b: &BytesStart<'_>, is_word: bool) -> bool {
+        let local = a.local_name();
+        let name = local.as_ref();
+        let range = is_word
+            && name != b"proofErr"
+            && litchi_docx::revision::authoring::is_paragraph_anchor(name);
+        if !attributes(a, range).eq(attributes(b, range)) {
+            return false;
+        }
+        if !range {
+            return true;
+        }
+        let id = |tag: &BytesStart<'_>| {
+            let attr = tag.attributes().with_checks(false).find_map(|a| {
+                a.ok().filter(|a| {
+                    a.key.local_name().as_ref() == b"id" && a.key.prefix() == tag.name().prefix()
+                })
+            })?;
+            std::str::from_utf8(&attr.value).ok()?.parse::<i64>().ok()
+        };
+        let (Some(x), Some(y)) = (id(a), id(b)) else {
+            return false;
+        };
+        if let Some(family) = name.strip_suffix(b"Start") {
+            self.left.insert((family.to_vec(), x), Some(y)).is_none()
+                && self.right.insert((family.to_vec(), y))
+        } else {
+            name.strip_suffix(b"End").is_some_and(|family| {
+                self.left
+                    .get_mut(&(family.to_vec(), x))
+                    .and_then(Option::take)
+                    == Some(y)
+            })
+        }
+    }
+}
+
 type Selection = HashMap<usize, R>;
 
 fn pair(a: &Story, b: &Story, selected: &Selection) -> Result<[Selection; 2]> {
+    let mut ranges = Ranges::default();
     let mut left = NsReader::from_reader(a.xml.as_slice());
     let mut right = NsReader::from_reader(b.xml.as_slice());
     left.read_event().map_err(bad_xml)?;
@@ -126,7 +176,7 @@ fn pair(a: &Story, b: &Story, selected: &Selection) -> Result<[Selection; 2]> {
                 if t.name() == u.name()
                     && left.resolver().resolve_element(t.name()).0
                         == right.resolver().resolve_element(u.name()).0
-                    && attributes(t).eq(attributes(u)) =>
+                    && ranges.same(t, u, word(left.resolver().resolve_element(t.name()).0)) =>
             {
                 if let Some(&kind) = selected
                     .get(&a.original(i))
@@ -136,7 +186,9 @@ fn pair(a: &Story, b: &Story, selected: &Selection) -> Result<[Selection; 2]> {
                     y.insert(j, kind);
                 }
             },
-            (Event::Eof, Event::Eof) => return Ok([x, y]),
+            (Event::Eof, Event::Eof) if ranges.left.values().all(Option::is_none) => {
+                return Ok([x, y]);
+            },
             (Event::Start(_) | Event::Empty(_), _) => break,
             _ if l == r => {},
             _ => break,

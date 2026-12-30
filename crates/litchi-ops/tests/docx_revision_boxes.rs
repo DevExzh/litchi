@@ -1,0 +1,111 @@
+//! Word-saved tracked text boxes, including both compatibility branches.
+#![cfg(feature = "docx")]
+
+use litchi_ops::{BatchItem, File, Props};
+use std::io::{Cursor, Read as _};
+
+fn fixture(name: &str) -> File {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/word/review");
+    litchi_ops::open_bytes(std::fs::read(dir.join(format!("{name}.docx"))).unwrap()).unwrap()
+}
+
+fn action(path: &str, verb: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.to_owned().into());
+    item.props = Some(Props::from_wire([("action", verb)]));
+    item
+}
+
+fn xml(file: &File, name: &str) -> String {
+    let mut archive = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut text = String::new();
+    archive
+        .by_name(&format!("word/{name}.xml"))
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+fn reviewed(name: &str, verb: &'static str) -> String {
+    let file = fixture(name);
+    let result = file.apply(action("/revision", verb)).unwrap();
+    assert!(
+        result.value().warnings.is_empty(),
+        "{name} {verb}: {:?}",
+        result.value()
+    );
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    let s = xml(
+        result.file(),
+        if name == "hdr" { "header1" } else { "document" },
+    );
+    for tag in ["<w:ins ", "<w:del ", "<w:moveFrom", "<w:moveTo"] {
+        assert!(!s.contains(tag), "{name} {verb} {tag}");
+    }
+    s
+}
+
+#[test]
+fn paired_ranges_retain_their_local_ids() {
+    for verb in ["accept", "reject"] {
+        for n in ["bookmark", "hdr"] {
+            let x = reviewed(n, verb);
+            assert_eq!(x.matches("<w:bookmarkStart ").count(), 2);
+            assert_eq!(x.matches("<w:bookmarkEnd ").count(), 2);
+        }
+        let x = reviewed("move", verb);
+        assert_eq!(x.matches(">MOV<").count(), 2);
+        for c in x.split("<w:txbxContent>").skip(1) {
+            assert_eq!(
+                c.find(">MOV<").unwrap() > c.find(">d <").unwrap(),
+                verb == "accept"
+            );
+        }
+    }
+}
+
+fn replace(file: &File, old: &str, new: &str) -> File {
+    let mut archive = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..archive.len() {
+        let mut part = archive.by_index(i).unwrap();
+        if part.name().unwrap() == "word/document.xml" {
+            use std::io::Write as _;
+            let mut text = String::new();
+            part.read_to_string(&mut text).unwrap();
+            assert!(text.contains(old));
+            zip.start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(text.replace(old, new).as_bytes()).unwrap();
+        } else {
+            zip.raw_copy_file(part).unwrap();
+        }
+    }
+    litchi_ops::open_bytes(zip.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn different_bookmark_pairings_are_not_equivalent() {
+    let file = replace(
+        &fixture("bookmark"),
+        r#"<w:bookmarkEnd w:id="3""#,
+        r#"<w:bookmarkEnd w:id="5""#,
+    );
+    let out = file.apply(action("/revision", "accept")).unwrap();
+    assert_eq!(out.value().warnings.len(), 1);
+    assert!(out.value().warnings[0].message().contains("text box 1"));
+    assert_eq!(out.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+}

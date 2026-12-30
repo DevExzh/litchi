@@ -1,0 +1,6 @@
+Word 2024 saved these synthetic Litchi documents with Track Changes enabled.
+There is no external upstream path. All files use Litchi’s Apache License 2.0.
+
+- `bookmark.docx` contains a bookmark around edits in a text box.
+- `move.docx` contains a tracked move between two paragraphs in a text box.
+- `hdr.docx` contains five header text boxes, including a bookmarked change.
