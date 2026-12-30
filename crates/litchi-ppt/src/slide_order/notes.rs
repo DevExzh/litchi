@@ -52,7 +52,7 @@ fn page_record(slide_id: u32, text: &str, allocation: blank::Allocation) -> Resu
 
 /// Copy the notes list without changing unrelated entries. If absent, its
 /// slot follows the presentation slide list ([MS-PPT] 2.4.1).
-fn update_list(document: &[u8], id: u32, persist: u32, insert: bool) -> Result<Vec<u8>> {
+pub(super) fn update_list(document: &[u8], id: u32, persist: u32, insert: bool) -> Result<Vec<u8>> {
     let mut slides = None;
     let mut notes = None;
     let mut offset = wire::HEADER_LEN;
@@ -231,12 +231,14 @@ impl Transaction {
         };
         let mut kept = std::collections::HashSet::new();
         for slide in slides {
-            if self.inserted_records.contains_key(&slide.persist_id()) {
-                continue;
-            }
             // SlideAtom.notesIdRef is the forward link. An old NotesAtom
             // can still name a slide ID since reused by a different page.
-            let Some(record) = record_of(slide.persist_id()) else {
+            let Some(record) = self
+                .inserted_records
+                .get(&slide.persist_id())
+                .map(Vec::as_slice)
+                .or_else(|| record_of(slide.persist_id()))
+            else {
                 return Ok(None);
             };
             let Ok(Some(atom)) = blank::find_nested(record, &[T::SlideAtom.as_u16()]) else {

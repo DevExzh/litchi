@@ -275,3 +275,55 @@ fn text_lower_on_the_slide_does_not_squeeze_an_extra_body_against_the_footer() {
         .unwrap();
     assert_eq!((body.top(), body.bottom()), (1008, 3859));
 }
+
+#[test]
+fn notes_are_copied_with_their_own_drawing_and_slide_link() {
+    for path in [
+        super::SAMPLE,
+        "poi/test-data/slideshow/basic_test_ppt_file.ppt",
+        "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+    ] {
+        let original = fixture(path);
+        let file = eager(&original);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let mut item = BatchItem::new("add");
+            item.kind = Some("slide".into());
+            item.parent = Some("/".into());
+            item.props = Some(Props::from_wire([
+                ("duplicateFrom", "1"),
+                ("title", "Copy"),
+            ]));
+            let result = file.batch([item], mode).unwrap();
+            let written = result.file().to_bytes().unwrap();
+            let pkg = litchi_ppt::Package::from_bytes(&written).unwrap();
+            let reader = pkg.presentation().unwrap();
+            let slides = reader.slides().unwrap();
+            let copy = slides.last().unwrap();
+            assert_eq!(
+                value(result.file(), &format!("/slide[{}]", slides.len()), "title").as_deref(),
+                Some("Copy")
+            );
+            let first = slides[0].speaker_notes().unwrap().unwrap();
+            let other = copy.speaker_notes().unwrap().unwrap();
+            assert_eq!(copy.name(), slides[0].name());
+            assert_eq!(other.slide_id_ref(), copy.slide_id());
+            assert_ne!(first.persist_id(), other.persist_id());
+            assert_ne!(first.notes_id(), other.notes_id());
+            assert_eq!(first.text().unwrap(), other.text().unwrap());
+            assert_ne!(
+                first.shapes().unwrap()[0].id(),
+                other.shapes().unwrap()[0].id()
+            );
+            assert!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(&eager(&written))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == original
+            );
+        }
+    }
+}

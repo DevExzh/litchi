@@ -8,6 +8,12 @@ mod resources;
 mod timing;
 use resources::Resources;
 
+fn bad_notes() -> Error {
+    problem(
+        "the speaker notes do not identify one notes page and slide. Repair the notes in PowerPoint",
+    )
+}
+
 fn unsupported() -> Error {
     problem(
         "the slide's drawing or record references are ambiguous. Duplicate the slide in PowerPoint",
@@ -63,9 +69,7 @@ impl Transaction {
         if atom.len() != 32 || atom[..2] != [2, 0] || source.get(8..40) != Some(atom) {
             return Err(unsupported());
         }
-        if super::read_payload_u32(atom, 24)? != 0 {
-            return Err(problem("duplicate slides with speaker notes in PowerPoint"));
-        }
+        let notes = super::read_payload_u32(atom, 24)?;
         let timed = timing::check(source)?;
         let master_id = super::read_payload_u32(atom, 20)?;
         super::require_master(&self.document, master_id)?;
@@ -100,14 +104,71 @@ impl Transaction {
         let allocation = blank::allocate(&self.working, &self.inserted_records)?;
         let record = self.copy_page(bytes, allocation, timed, &mut resources)?;
         let group = owner.working.document.edit().slide_group(index)?;
-        let payload = super::SlidePayload {
+        let mut payload = super::SlidePayload {
             record,
             group,
             master_id,
             pictures: Vec::new(),
         };
+        let mut note_id = 0;
+        if notes != 0 {
+            let doc = &self.working.document;
+            let list = doc
+                .structure()
+                .notes_list_child_index()
+                .ok_or_else(bad_notes)?;
+            for entry in &doc.record().children[list].children {
+                note_id = note_id.max(super::read_payload_u32(&entry.data, 12)?);
+            }
+            note_id = note_id
+                .checked_add(1)
+                .filter(|id| *id <= 0x7fff_ffff)
+                .ok_or_else(bad_notes)?;
+            payload.record[32..36].copy_from_slice(&note_id.to_le_bytes());
+        }
         self.insert_payloads(destination, vec![payload])?;
+        if notes != 0 {
+            let slide_id = self.document.slides()?[destination.get()].slide_id();
+            self.copy_notes(index, notes, note_id, slide_id, &mut resources)?;
+        }
         resources.publish(self)
+    }
+
+    fn copy_notes(
+        &self,
+        index: usize,
+        old: u32,
+        id: u32,
+        slide_id: u32,
+        resources: &mut Resources,
+    ) -> Result<()> {
+        let reader = self.working_presentation()?;
+        let source = reader.slide_at(index)?.ok_or_else(bad_notes)?;
+        let notes = source.speaker_notes()?.ok_or_else(bad_notes)?;
+        if notes.slide_id_ref() != source.slide_id() || notes.notes_id() != old {
+            return Err(bad_notes());
+        }
+        let bytes = reader.record_bytes_in_snapshot(notes.persist_id())?;
+        let atom =
+            blank::find_nested(bytes, &[RecordType::NotesAtom as u16])?.ok_or_else(bad_notes)?;
+        if atom.len() != 16 || bytes.get(8..24) != Some(atom) {
+            return Err(bad_notes());
+        }
+        let allocation = blank::allocate(&self.working, &self.inserted_records)?;
+        let mut page = self.copy_page(bytes, allocation, timing::check(bytes)?, resources)?;
+        page[16..20].copy_from_slice(&slide_id.to_le_bytes());
+        let pid = resources.insert(self, &page)?;
+        let doc = resources
+            .document
+            .as_deref()
+            .unwrap_or(self.working.document.bytes());
+        let doc = super::notes::update_list(doc, id, pid, true)?;
+        let doc = blank::register_inserted_drawings(&doc, &self.inserted_records)?;
+        resources.document = Some(blank::register_inserted_drawings(
+            &doc,
+            &BTreeMap::from([(pid, page)]),
+        )?);
+        Ok(())
     }
 
     fn copy_page(
@@ -118,13 +179,16 @@ impl Transaction {
         resources: &mut Resources,
     ) -> Result<Vec<u8>> {
         let (root, consumed) = crate::Record::parse(source, 0, &self.working.limits)?;
-        if consumed != source.len() || root.record_type != RecordType::Slide {
+        if consumed != source.len()
+            || !matches!(root.record_type, RecordType::Slide | RecordType::Notes)
+        {
             return Err(unsupported());
         }
 
         for record in &root.children {
             match record.record_type {
                 RecordType::SlideAtom
+                | RecordType::NotesAtom
                 | RecordType::SSSlideInfoAtom
                 | RecordType::PPDrawing
                 | RecordType::HeadersFooters => {},
