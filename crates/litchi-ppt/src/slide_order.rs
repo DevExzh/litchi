@@ -7664,7 +7664,7 @@ fn rewrite_slide_relationships(
             hyperlinks,
             sounds,
             external_objects,
-            pictures,
+            Some(pictures),
             drawings,
         )?;
     }
@@ -7759,14 +7759,12 @@ fn rewrite_officeart_dg_records(
     Ok(())
 }
 
-use drawing::references::{rewrite_blip_references, rewrite_linked_shape_references};
-
 fn rewrite_officeart_records(
     bytes: &mut [u8],
     hyperlinks: &BTreeMap<u32, u32>,
     sounds: &BTreeMap<u32, u32>,
     external_objects: &BTreeMap<u32, u32>,
-    pictures: &BTreeMap<u32, u32>,
+    pictures: Option<&BTreeMap<u32, u32>>,
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
     visit_raw_records_mut(
@@ -7776,8 +7774,13 @@ fn rewrite_officeart_records(
             match kind {
                 0xF00A => rewrite_u32_reference(payload, drawings, "OfficeArtSp.spid")?,
                 0xF00B | 0xF121 | 0xF122 => {
-                    rewrite_blip_references(instance, payload, pictures)?;
-                    rewrite_linked_shape_references(instance, payload, drawings)?;
+                    drawing::references::rewrite(
+                        instance,
+                        payload,
+                        pictures,
+                        external_objects,
+                        drawings,
+                    )?;
                 },
                 0xF012 if version == 1 && instance == 0 => {
                     rewrite_connector_rule(payload, drawings)?;
@@ -9879,7 +9882,7 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
-            &BTreeMap::new(),
+            Some(&BTreeMap::new()),
             &BTreeMap::from([(0x0401, 0x0801), (0x0402, 0x0802), (0x0403, 0x0803)]),
         )
         .unwrap();
@@ -9948,7 +9951,7 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
-            &BTreeMap::from([(5, 9)]),
+            Some(&BTreeMap::from([(5, 9)])),
             &drawings,
         )
         .unwrap();

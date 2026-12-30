@@ -2,61 +2,43 @@
 use super::{PackageError, Result};
 use std::collections::BTreeMap;
 
-pub(in crate::slide_order) fn rewrite_linked_shape_references(
+// Only cross-presentation transfers have a BLIP map. Local copies share
+// the picture store and rebind the OLE pictureId with the ExObjRefAtom.
+pub(in crate::slide_order) fn rewrite(
     instance: u16,
     payload: &mut [u8],
+    pictures: Option<&BTreeMap<u32, u32>>,
+    objects: &BTreeMap<u32, u32>,
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
-    let property_bytes = usize::from(instance)
-        .checked_mul(6)
-        .ok_or_else(|| PackageError::Corrupted("OfficeArt property count overflow".into()))?;
     let properties = payload
-        .get_mut(..property_bytes)
+        .get_mut(..usize::from(instance) * 6)
         .ok_or_else(|| PackageError::Corrupted("OfficeArt property table is truncated".into()))?;
-    for property in properties.as_chunks_mut::<6>().0.iter_mut() {
-        let opid = u16::from_le_bytes([property[0], property[1]]) & 0x3fff;
-        if opid != 0x008a {
+    for field in properties.as_chunks_mut::<6>().0 {
+        let opid = u16::from_le_bytes([field[0], field[1]]);
+        let mut id = u32::from_le_bytes([field[2], field[3], field[4], field[5]]);
+        if id == 0 {
             continue;
         }
-        let source_id = u32::from_le_bytes([property[2], property[3], property[4], property[5]]);
-        if source_id == 0 {
-            continue;
+        if let Some(pictures) = pictures {
+            if opid & 0x4000 != 0 {
+                id = *pictures.get(&id).ok_or_else(|| {
+                    PackageError::Corrupted(format!(
+                        "OfficeArt property references unmapped BLIP {id}"
+                    ))
+                })?;
+            }
+        } else if opid == 0x010b
+            && let Some(next) = objects.get(&id)
+        {
+            id = *next;
         }
-        let target_id = drawings.get(&source_id).ok_or_else(|| {
-            PackageError::Corrupted(format!(
-                "OfficeArt hspNext references unmapped shape {source_id}"
-            ))
-        })?;
-        property[2..6].copy_from_slice(&target_id.to_le_bytes());
-    }
-    Ok(())
-}
-
-pub(in crate::slide_order) fn rewrite_blip_references(
-    instance: u16,
-    payload: &mut [u8],
-    pictures: &BTreeMap<u32, u32>,
-) -> Result<()> {
-    let property_bytes = usize::from(instance)
-        .checked_mul(6)
-        .ok_or_else(|| PackageError::Corrupted("OfficeArt property count overflow".into()))?;
-    let properties = payload
-        .get_mut(..property_bytes)
-        .ok_or_else(|| PackageError::Corrupted("OfficeArt property table is truncated".into()))?;
-    for property in properties.as_chunks_mut::<6>().0.iter_mut() {
-        if u16::from_le_bytes([property[0], property[1]]) & 0x4000 == 0 {
-            continue;
+        if opid & 0x3fff == 0x008a && id != 0 {
+            id = *drawings.get(&id).ok_or_else(|| {
+                PackageError::Corrupted(format!("OfficeArt hspNext references unmapped shape {id}"))
+            })?;
         }
-        let source_id = u32::from_le_bytes([property[2], property[3], property[4], property[5]]);
-        if source_id == 0 {
-            continue;
-        }
-        let target_id = pictures.get(&source_id).ok_or_else(|| {
-            PackageError::Corrupted(format!(
-                "OfficeArt property references unmapped BLIP {source_id}"
-            ))
-        })?;
-        property[2..6].copy_from_slice(&target_id.to_le_bytes());
+        field[2..].copy_from_slice(&id.to_le_bytes());
     }
     Ok(())
 }

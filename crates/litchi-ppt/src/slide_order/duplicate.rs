@@ -258,17 +258,11 @@ impl Transaction {
             return Err(unsupported());
         }
         let objects = resources.objects(self, &refs.external_object_ids)?;
-        let pictures = refs
-            .blip_ids
-            .into_iter()
-            .map(|id| (id, id))
-            .collect::<BTreeMap<_, _>>();
-        if !pictures.is_empty() {
+        if !refs.blip_ids.is_empty() {
             resources.pictures(wire::payload(drawing)?)?;
         }
         // HashCode10Atom depends on the low byte of the shape ID. Preserve
         // the offsets within a fresh cluster for slides with timing trees.
-
         if timed
             && refs.shape_ids.first().map(|id| id >> 10) != refs.shape_ids.last().map(|id| id >> 10)
         {
@@ -276,26 +270,24 @@ impl Transaction {
                 "the animation spans multiple drawing clusters. Duplicate the slide in PowerPoint",
             ));
         }
-        let mut ids = refs
-            .shape_ids
-            .into_iter()
-            .enumerate()
-            .map(|(index, id)| {
-                (
-                    id,
-                    allocation.spid_base + if timed { id % 1024 } else { index as u32 },
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
+        let mut ids = BTreeMap::new();
+        for (index, id) in refs.shape_ids.into_iter().enumerate() {
+            let offset = if timed { id % 1024 } else { index as u32 };
+            ids.insert(id, allocation.spid_base + offset);
+        }
         if detached {
             ids.insert(0, 0);
         }
-        let fields = [actual as u32, 0].map(u32::to_le_bytes).concat();
-        let normalized = blank::replace_nested(drawing, &[0xf002, 0xf008], &fields)?;
-        let mut bytes = wire::payload(&normalized)?.to_vec();
+        // All identity fields have fixed widths. Keep one copy of the
+        // complete page, including any unmodelled shape properties.
+        let mut record = source.to_vec();
+        let at = drawing.as_ptr() as usize - source.as_ptr() as usize + 8;
+        let bytes = &mut record[at..at + wire::payload(drawing)?.len()];
+        let count_at = fdg.as_ptr() as usize - drawing.as_ptr() as usize;
+        bytes[count_at..count_at + 4].copy_from_slice(&(actual as u32).to_le_bytes());
         let mut count = 0;
         super::rewrite_officeart_dg_records(
-            &mut bytes,
+            bytes,
             allocation.drawing_id as u16,
             *ids.values().next_back().ok_or_else(unsupported)?,
             &mut count,
@@ -304,11 +296,7 @@ impl Transaction {
             return Err(unsupported());
         }
         let empty = BTreeMap::new();
-        super::rewrite_officeart_records(&mut bytes, &empty, &empty, &objects, &pictures, &ids)?;
-        if !objects.is_empty() {
-            resources::picture_ids(&mut bytes, &objects)?;
-        }
-        let mut record = blank::replace_nested(source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
+        super::rewrite_officeart_records(bytes, &empty, &empty, &objects, None, &ids)?;
         if timed {
             timing::remap(&mut record, &ids)?;
         }

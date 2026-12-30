@@ -183,23 +183,3 @@ pub(super) fn field<'a>(record: &'a mut [u8], path: &[u16]) -> Result<&'a mut [u
     let end = at + child.len();
     Ok(&mut record[at + 8..end])
 }
-
-// The same object number also appears as pictureId on an OLE frame.
-pub(super) fn picture_ids(bytes: &mut [u8], map: &BTreeMap<u32, u32>) -> Result<()> {
-    visit_raw_records_mut(bytes, "drawing", |_, n, t, data| {
-        match t {
-            0xf002..=0xf004 => picture_ids(data, map)?,
-            0xf00b | 0xf121 | 0xf122 => {
-                for field in data.chunks_exact_mut(6).take(usize::from(n)) {
-                    if field[..2] == 0x10bu16.to_le_bytes()
-                        && let Some(next) = map.get(&read_payload_u32(field, 2)?)
-                    {
-                        field[2..].copy_from_slice(&next.to_le_bytes());
-                    }
-                }
-            },
-            _ => {},
-        }
-        Ok(())
-    })
-}

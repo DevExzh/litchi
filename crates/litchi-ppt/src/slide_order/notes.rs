@@ -46,7 +46,7 @@ fn page_record(slide_id: u32, text: &str, allocation: blank::Allocation) -> Resu
         return Err(unsupported());
     }
     let empty = BTreeMap::new();
-    super::rewrite_officeart_records(&mut data, &empty, &empty, &empty, &empty, &ids)?;
+    super::rewrite_officeart_records(&mut data, &empty, &empty, &empty, Some(&empty), &ids)?;
     blank::replace_nested(&record, &[T::PPDrawing.as_u16()], &data)
 }
 
