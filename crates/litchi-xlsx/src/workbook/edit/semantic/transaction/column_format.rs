@@ -31,7 +31,7 @@ impl Edit {
         let code = code
             .map(crate::style::validate_number_format_code)
             .transpose()?;
-        self.finish(Some(Formats { targets, code }))
+        self.finish(Some(Formats { targets, code }), None)
     }
 }
 

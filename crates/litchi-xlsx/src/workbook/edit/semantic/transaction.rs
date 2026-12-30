@@ -6,6 +6,7 @@ mod guard;
 mod order;
 mod scalar;
 mod snapshot;
+mod style_order;
 pub(crate) mod table_heading;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry};
@@ -4096,10 +4097,14 @@ impl Edit {
     /// included; a changed edit of a signed workbook is refused
     /// with [`Error::Signed`].
     pub fn commit(self) -> Result<Commit> {
-        self.finish(None)
+        self.finish(None, None)
     }
 
-    fn finish(mut self, columns: Option<column_format::Formats<'_>>) -> Result<Commit> {
+    fn finish(
+        mut self,
+        columns: Option<column_format::Formats<'_>>,
+        order: Option<&HashMap<Address, usize>>,
+    ) -> Result<Commit> {
         self.normalize_effects()?;
         if columns.is_none() && self.is_empty() {
             let budget = self.capture_budget.clone();
@@ -4172,7 +4177,7 @@ impl Edit {
             requested_defined_names.is_some(),
         )?;
         let (styles_part_changed, projected_style_count) =
-            lower_style_requests(&base, &mut sheets, &mut added, &mut parts, columns)?;
+            lower_style_requests(&base, &mut sheets, &mut added, &mut parts, columns, order)?;
 
         // Commit reads only the ledger's maximum from here on (`check_patch`
         // measures the published patch), so the style lowering above needs no
@@ -7558,6 +7563,7 @@ impl StyleRequestPlan {
         target: StyleTarget,
         actions: &SheetActions,
         store: Option<&crate::cell::Store>,
+        order: Option<&HashMap<Address, usize>>,
     ) -> Result<()> {
         let request_count = actions
             .fonts
@@ -7582,6 +7588,9 @@ impl StyleRequestPlan {
         addresses.extend(actions.number_formats.keys().copied());
         addresses.sort_unstable();
         addresses.dedup();
+        if let Some(order) = order {
+            litchi_core::private::sort_by_key(&mut addresses, |at| order.get(at).copied());
+        }
         self.requests
             .try_reserve(addresses.len())
             .map_err(|source| allocation("style edit requests", source))?;
@@ -7766,6 +7775,7 @@ fn lower_style_requests(
     added: &mut [Added],
     parts: &mut Vec<PartChange>,
     columns: Option<column_format::Formats<'_>>,
+    order: Option<&HashMap<Address, usize>>,
 ) -> Result<(bool, Option<u32>)> {
     for added in added.iter_mut() {
         normalize_added_style_requests(base, &mut added.actions)?;
@@ -7815,11 +7825,16 @@ fn lower_style_requests(
             data: Arc::clone(data),
             policy: None,
         };
-        plan.add_sheet(StyleTarget::Base(*position), actions, Some(sheet.store()?))?;
+        plan.add_sheet(
+            StyleTarget::Base(*position),
+            actions,
+            Some(sheet.store()?),
+            order,
+        )?;
     }
     for (index, added) in added.iter().enumerate() {
         if has_typed_style_requests(&added.actions) {
-            plan.add_sheet(StyleTarget::Added(index), &added.actions, None)?;
+            plan.add_sheet(StyleTarget::Added(index), &added.actions, None, None)?;
         }
     }
     let defaults = column_format::queue(columns, base, sheets, &mut plan)?;
