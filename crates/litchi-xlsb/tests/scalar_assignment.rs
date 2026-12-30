@@ -375,43 +375,43 @@ fn formula_cache_equal_scalars_materialize_direct_typed_values() {
 }
 
 #[test]
-fn scalar_assignment_refuses_grouped_formula_cells() {
+fn scalar_assignment_detaches_shared_formula_cells() {
     let source = package_with_grouped_formula();
-    let original = source.to_bytes().expect("source bytes");
     let mut edit = source
         .edit_cell_values(0)
-        .expect("selector")
+        .unwrap()
         .resolve()
-        .expect("worksheet resolution")
-        .expect("worksheet");
-    assert!(edit.set_scalar(a1(), Scalar::Number(4.0)).is_err());
-    assert!(edit.set_scalar(b1(), Scalar::Blank).is_err());
-    let commit = edit.commit().expect("unchanged commit");
-    assert!(commit.patch().is_noop());
-    assert_eq!(commit.patch().before(), original.as_slice());
-    assert_eq!(commit.patch().after(), original.as_slice());
+        .unwrap()
+        .unwrap();
+    assert!(!edit.set_formula_text(a1(), "1").unwrap());
+    assert!(edit.set_scalar(a1(), Scalar::Number(4.0)).unwrap());
+    assert!(!edit.set_scalar(a1(), Scalar::Number(4.0)).unwrap());
+    assert!(edit.set_scalar(b1(), Scalar::Blank).unwrap());
+    let commit = edit.commit().unwrap();
+    assert_eq!(snapshot_cell(commit.package(), a1()), Value::Number(4.0));
+    assert_eq!(snapshot_cell(commit.package(), b1()), Value::Blank);
 }
 
 #[test]
-fn scalar_assignment_refuses_missing_group_follower() {
+fn scalar_assignment_fills_a_hole_in_a_shared_range() {
     let source = package_with_missing_group_follower();
-    let original = source.to_bytes().expect("source bytes");
     let mut edit = source
         .edit_cell_values(0)
-        .expect("selector")
+        .unwrap()
         .resolve()
-        .expect("worksheet resolution")
-        .expect("worksheet");
-    assert!(edit.set_scalar(b1(), Scalar::Number(4.0)).is_err());
-    assert!(edit.set_scalar(b1(), Scalar::Blank).is_err());
-    let commit = edit.commit().expect("unchanged commit");
-    assert!(commit.patch().is_noop());
-    assert_eq!(commit.patch().before(), original.as_slice());
-    assert_eq!(commit.patch().after(), original.as_slice());
+        .unwrap()
+        .unwrap();
+    assert!(edit.set_scalar(b1(), Scalar::Number(4.0)).unwrap());
+    let commit = edit.commit().unwrap();
+    assert_eq!(snapshot_cell(commit.package(), b1()), Value::Number(4.0));
+    assert_eq!(
+        snapshot_cell(commit.package(), a1()),
+        snapshot_cell(&source, a1())
+    );
 }
 
 #[test]
-fn formula_assignment_refuses_transitional_and_strict_calculation_chains() {
+fn formula_changes_drop_transitional_and_strict_calculation_chains() {
     for relationship_type in [
         litchi_opc::constants::relationship_type::CALC_CHAIN,
         litchi_opc::constants::relationship_type::STRICT_CALC_CHAIN,
@@ -444,10 +444,17 @@ fn formula_assignment_refuses_transitional_and_strict_calculation_chains() {
             .resolve()
             .expect("worksheet resolution")
             .expect("worksheet");
-        let error = edit
-            .set_scalar(a1(), Scalar::Number(2.0))
-            .expect_err("chain guard");
-        assert!(error.to_string().contains("calculation chain"));
+        assert!(edit.set_scalar(a1(), Scalar::Number(2.0)).unwrap());
+        assert!(edit.set_formula_text(b1(), "A1+1").unwrap());
+        let commit = edit.commit().unwrap();
+        assert!(!commit.package().calculation_chain().unwrap().is_present());
+        assert_eq!(snapshot_cell(commit.package(), a1()), Value::Number(2.0));
+        let mut edit = source
+            .edit_cell_values(0)
+            .unwrap()
+            .resolve()
+            .unwrap()
+            .unwrap();
         edit.insert_formula(
             b1(),
             style_zero(),
@@ -548,24 +555,16 @@ fn removal_of_missing_cells_and_cancelled_insertions_is_exact() {
 }
 
 #[test]
-fn removal_refuses_formula_group_members_including_absent_followers() {
-    for source in [
-        package_with_grouped_formula(),
-        package_with_missing_group_follower(),
-    ] {
-        let before = source.to_bytes().expect("bytes");
-        let mut edit = source
-            .edit_cell_values(0)
-            .expect("edit")
-            .resolve()
-            .expect("worksheet resolution")
-            .expect("sheet");
-        for reference in [a1(), b1()] {
-            assert!(edit.remove(reference).is_err());
-        }
-        assert!(edit.commit().expect("unchanged commit").patch().is_noop());
-        assert_eq!(source.to_bytes().expect("source"), before);
-    }
+fn removing_a_missing_shared_follower_does_not_erase_the_anchor() {
+    let source = package_with_missing_group_follower();
+    let mut edit = source
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(!edit.remove(b1()).unwrap());
+    assert!(edit.commit().unwrap().patch().is_noop());
 }
 
 #[test]
