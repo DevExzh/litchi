@@ -29,6 +29,10 @@ pub(in crate::cell_values) fn formula_observer(p: &[u8]) -> Option<bool> {
 }
 
 impl Caches {
+    pub(in crate::cell_values) fn cleared(&self, sheet: usize, at: Reference) -> bool {
+        self.entries.contains_key(&(sheet, at))
+    }
+
     pub(in crate::cell_values) fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.tables.is_empty()
     }
@@ -60,7 +64,14 @@ impl Caches {
         tabs: Option<&TabChangeKind>,
     ) -> Result<Self> {
         let source = &edit.source;
-        if !source.inner.observes_formulas {
+        if !source.inner.observes_formulas
+            && edit.restore_results.is_none()
+            && !edit.structural_changes.iter().any(|change| {
+                matches!(change, StructuralChange::Cell {
+                    before: Some((Storage::Formula, ..)), after, records, ..
+                } if records.is_some() || !matches!(after, Some((Storage::Formula, ..))))
+            })
+        {
             return Ok(Self::default());
         }
         let mut seeds = Vec::new();
@@ -86,6 +97,18 @@ impl Caches {
                         && records.is_none()
                         && (a.0 == Storage::Formula && b.0 == Storage::Formula
                             || values_equal(&a.1, &b.1))
+                    {
+                        continue;
+                    }
+                    // Moving the shared template during patch replay leaves
+                    // every surviving formula and its dependents unchanged.
+                    if records
+                        .as_deref()
+                        .is_some_and(crate::cell_values::groups::is_shared)
+                        && matches!(before, Some((Storage::Formula, ..)))
+                        && crate::cell_values::groups::is_shared(record_group::source(
+                            source, *sheet, *reference,
+                        )?)
                     {
                         continue;
                     }
