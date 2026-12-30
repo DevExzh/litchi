@@ -24,6 +24,18 @@ pub(crate) struct StorySource {
     pub(crate) terminator: Option<usize>,
 }
 
+/// The source of one contiguous stretch of header, footer or note text.
+/// Pictures, fields and formatting controls occupy the spaces between runs.
+#[derive(Debug, Clone)]
+pub(crate) struct StoryRun {
+    pub(crate) range: Range<usize>,
+    pub(crate) chars: usize,
+    pub(crate) delimiter: bool,
+    pub(crate) hidden: bool,
+    pub(crate) line: bool,
+    pub(crate) before_table: bool,
+}
+
 /// Outer table-cell coordinate: table, row and cell positions.
 pub(crate) type CellKey = (usize, usize, usize);
 
@@ -86,6 +98,8 @@ pub(crate) struct TextProvenance {
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
     pub(crate) section_inheritance: Vec<u16>,
+    pub(crate) story_runs: Vec<StoryRun>,
+    pub(crate) story_pictures: usize,
     cells: Vec<(CellKey, StorySource)>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,

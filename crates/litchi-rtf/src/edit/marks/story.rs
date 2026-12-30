@@ -5,6 +5,8 @@
 //! the result replaces the bytes between the braces of the story. Fonts and
 //! colors that the edit adds go to the tables of the whole document.
 
+mod reference;
+
 use super::{Bump, Error, Group, Package, Source, control_name, inline, section};
 use crate::HeaderFooterType;
 use crate::edit::{
@@ -312,6 +314,10 @@ impl StoryPlaces {
     pub fn view(&self, id: StoryId) -> Result<Package, Error> {
         let story = [&self.controls, RESET, self.source(id)?, b"}"].concat();
         self.checked(id, Package::with_tables(&story, &self.package)?)
+    }
+
+    pub(in crate::edit) fn original(&self, id: StoryId) -> Result<(&Package, Range<usize>), Error> {
+        Ok((&self.package, self.place(id)?.1[1].clone()))
     }
 
     /// The bytes between the braces of a story.
@@ -671,6 +677,13 @@ impl Edit {
             }
             if let Some((content, text)) = content {
                 let mut content = content.to_vec();
+                if slot.1.is_none() {
+                    reference::retain(
+                        &package,
+                        bytes.get(place.clone()).ok_or_else(refused)?,
+                        &mut content,
+                    )?;
+                }
                 // The end of a note ends its last paragraph.
                 if slot.1.is_none() && !slot.2.ends_with('\n') {
                     let braced = content.ends_with(b"}");

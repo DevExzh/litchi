@@ -1,0 +1,184 @@
+//! Replace only the tokens that supplied story text. Keep the intervening
+//! objects at their character positions and keep all their source bytes.
+
+use super::{Error, Splice, encode_text};
+use crate::edit::{StoryId, StoryPlaces, byte_offsets, run_transport, splice_body_ranges};
+use crate::model::provenance::{StoryRun, TextProvenance};
+use std::ops::Range;
+
+fn between(provenance: &TextProvenance, range: Range<usize>) -> &[StoryRun] {
+    let runs = &provenance.story_runs;
+    let first = runs.partition_point(|r| r.range.start < range.start);
+    let end = runs.partition_point(|r| r.range.end <= range.end);
+    runs.get(first..end).unwrap_or_default()
+}
+
+pub(super) fn replace(
+    provenance: &TextProvenance,
+    range: Range<usize>,
+    mut text: &str,
+    edits: &mut Vec<Splice>,
+) -> Result<bool, Error> {
+    let mut terminal_table = false;
+    let runs = between(provenance, range.clone());
+    let mut at = range.start;
+    // Match paragraph marks before distributing each line among text slots.
+    // Additional lines belong to the last paragraph.
+    let mut rest = runs;
+    loop {
+        let n = rest.iter().position(|r| r.line).unwrap_or(rest.len());
+        let (paragraph, tail) = rest.split_at(n);
+        let mark = tail.first();
+        let line_end = mark.and_then(|_| text.split_once('\n'));
+        let (mut line, next) = line_end.unwrap_or((text, ""));
+        text = next;
+        let last = paragraph.iter().rposition(|r| !r.hidden).unwrap_or(0);
+        for (index, run) in paragraph.iter().enumerate() {
+            let end = if index == last {
+                line.len()
+            } else if run.hidden {
+                0
+            } else {
+                line.char_indices()
+                    .nth(run.chars)
+                    .map_or(line.len(), |(at, _)| at)
+            };
+            let (part, remaining) = line.split_at(end);
+            line = remaining;
+            let mut bytes = Vec::new();
+            if !part.is_empty() {
+                if run.hidden {
+                    bytes.extend_from_slice(br"{\v0 ");
+                } else if run.delimiter {
+                    bytes.push(b' ');
+                }
+                encode_text(part, true, &mut bytes)?;
+                if run.hidden {
+                    bytes.push(b'}');
+                }
+            }
+            edits.push(Splice {
+                range: run.range.clone(),
+                bytes,
+            });
+        }
+        if !line.is_empty() {
+            let mut bytes = vec![b'{'];
+            encode_text(line, true, &mut bytes)?;
+            bytes.push(b'}');
+            edits.push(Splice {
+                range: at..at,
+                bytes,
+            });
+        }
+        let Some((mark, after)) = tail.split_first() else {
+            break;
+        };
+        if mark.before_table && line_end.is_none() {
+            terminal_table = true;
+        } else if line_end.is_none() {
+            edits.push(Splice {
+                range: mark.range.clone(),
+                bytes: Vec::new(),
+            });
+        }
+        at = mark.range.end;
+        rest = after;
+    }
+    Ok(terminal_table)
+}
+
+impl StoryPlaces {
+    /// Return the source content of a story with its literal text replaced.
+    /// Use with [StoryUpdate::Set](crate::edit::StoryUpdate::Set).
+    ///
+    /// # Errors
+    /// Refuses an unknown story or a missing source boundary.
+    pub fn replaced_text(&self, id: StoryId, text: &str) -> Result<Option<Vec<u8>>, Error> {
+        let (package, content) = self.original(id)?;
+        let source = package.source_bytes().ok_or(Error::PatchConflict)?;
+        let p = package.model().text_provenance();
+        let missing = || Error::unsupported_source("cannot locate the text of this RTF story");
+        let (first, last) = match id {
+            StoryId::HeaderFooter(section, story) => {
+                let header = package
+                    .sections()
+                    .get(section)
+                    .and_then(|s| s.headers_footers.get(story))
+                    .ok_or_else(missing)?;
+                if header.text() == text {
+                    return Ok(None);
+                }
+                let find = |i| {
+                    p.header_footer_paragraph((section, story, i))
+                        .ok_or_else(missing)
+                };
+                (find(0)?, find(header.paragraphs.len().saturating_sub(1))?)
+            },
+            StoryId::Note(index) => {
+                if package
+                    .notes()
+                    .get(index)
+                    .is_some_and(|note| note.content == text)
+                {
+                    return Ok(None);
+                }
+                let note = p.note(index).ok_or_else(missing)?;
+                (note, note)
+            },
+        };
+        let start = first
+            .text
+            .as_ref()
+            .map(|r| r.start)
+            .or(first.terminator)
+            .ok_or_else(missing)?;
+        let end = last
+            .text
+            .as_ref()
+            .map(|r| r.end)
+            .or(last.terminator)
+            .ok_or_else(missing)?;
+        let mut edits = Vec::new();
+        let terminal_table = replace(p, start..end, text, &mut edits)?;
+        if terminal_table
+            && matches!(id, StoryId::HeaderFooter(..))
+            && let Some(at) = last.terminator
+            && let Some(mark) = p
+                .story_runs
+                .get(p.story_runs.partition_point(|r| r.range.start < at))
+            && mark.line
+            && mark.range.start == at
+        {
+            // The preceding paragraph already has its terminating mark.
+            edits.push(Splice {
+                range: mark.range.clone(),
+                bytes: Vec::new(),
+            });
+        }
+        if let Some(input) = run_transport(source)? {
+            byte_offsets(
+                &input,
+                edits
+                    .iter_mut()
+                    .flat_map(|s| [&mut s.range.start, &mut s.range.end]),
+            )?;
+        }
+        let mut patches = Vec::new();
+        for edit in edits {
+            if edit.range.start < content.start || edit.range.end > content.end {
+                return Err(missing());
+            }
+            patches.push((
+                edit.range.start - content.start..edit.range.end - content.start,
+                edit.bytes,
+            ));
+        }
+        splice_body_ranges(
+            source.get(content).ok_or_else(missing)?,
+            &patches,
+            package.limits(),
+        )
+        .map(Some)
+    }
+}

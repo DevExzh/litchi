@@ -69,7 +69,8 @@ impl Parser<'_> {
     }
 
     /// Record that header/footer paragraph text came from `origin..pos`.
-    pub(super) fn observe_header_footer_text(&mut self, origin: usize) {
+    pub(super) fn observe_header_footer_text(&mut self, origin: usize, chars: usize) {
+        self.story_run(origin, chars, false);
         extend(&mut self.current_hf_text_tokens, origin, self.pos);
     }
 

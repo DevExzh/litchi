@@ -1,3 +1,5 @@
+mod inline;
+
 use super::ceiling;
 use super::{
     ControlWord, Cow, Formatting, ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State,
@@ -69,17 +71,26 @@ impl<'a> Parser<'a> {
         let mut text_buffer = SmallVec::<[u8; 256]>::new();
         let mut first_formatting = None;
         let mut pending_paragraph_break = false;
+        let earlier_pictures = self.text_provenance.story_pictures;
         let default_state = State::default();
         let mut inert_section_format = false;
 
-        while let Some(token) = self.tokens.get(self.pos) {
+        while self.pos < self.tokens.len() {
+            if self.story_cell_text()? {
+                continue;
+            }
+            let Some(token) = self.tokens.get(self.pos) else {
+                break;
+            };
             let origin = self.pos;
             match token {
                 Token::CloseBrace => {
                     // A field or drawing can occupy the entire paragraph
                     // without contributing any transport text.
                     if !text_buffer.is_empty()
-                        || (!pending_paragraph_break && !self.current_hf_story_events.is_empty())
+                        || (!pending_paragraph_break
+                            && (!self.current_hf_story_events.is_empty()
+                                || self.text_provenance.story_pictures > earlier_pictures))
                     {
                         if let Ok(text) = std::str::from_utf8(&text_buffer) {
                             self.close_header_footer_paragraph_source(Some(origin));
@@ -109,6 +120,7 @@ impl<'a> Parser<'a> {
                 Token::Control(control @ (ControlWord::Par | ControlWord::Line)) => {
                     let paragraph_break = matches!(control, ControlWord::Par);
                     self.text_provenance.flattened_story_paragraphs |= !paragraph_break;
+
                     inert_section_format = false;
                     self.pos += 1;
                     if pending_paragraph_break {
@@ -120,6 +132,7 @@ impl<'a> Parser<'a> {
                             "invalid UTF-8 in header/footer story: {error}"
                         ))
                     })?;
+                    self.story_run(origin, 1, true);
                     self.close_header_footer_paragraph_source(Some(origin));
                     let state = self.current_state().ok().unwrap_or(&default_state);
                     let text_alloc = self.arena.alloc_str(text);
@@ -166,7 +179,7 @@ impl<'a> Parser<'a> {
                     );
                     text_buffer.push(b'\t');
                     self.current_hf_story_offset = self.current_hf_story_offset.saturating_add(1);
-                    self.observe_header_footer_text(origin);
+                    self.observe_header_footer_text(origin, 1);
                 },
                 Token::Text(_) | Token::Control(ControlWord::Unicode(_)) => {
                     let decoded = self.parse_story_text_run()?;
@@ -191,7 +204,7 @@ impl<'a> Parser<'a> {
                     self.current_hf_story_offset =
                         self.current_hf_story_offset.saturating_add(decoded.len());
                     if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin);
+                        self.observe_header_footer_text(origin, decoded.chars().count());
                     }
                 },
                 Token::Control(control) if control_symbol_text(control).is_some() => {
@@ -218,7 +231,7 @@ impl<'a> Parser<'a> {
                     self.current_hf_story_offset = self
                         .current_hf_story_offset
                         .saturating_add(control_symbol_text(control).unwrap_or_default().len());
-                    self.observe_header_footer_text(origin);
+                    self.observe_header_footer_text(origin, value.chars().count());
                 },
                 Token::Control(ControlWord::SectionDefault) => {
                     self.pos += 1;
@@ -293,12 +306,13 @@ impl<'a> Parser<'a> {
         first_formatting: &mut Option<Formatting>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
-        if self.is_root_drawing_group() {
+        let picture = self.story_picture()?;
+        if picture || self.is_root_drawing_group() {
             if *pending_paragraph_break {
                 self.current_hf_story_offset = self.current_hf_story_offset.saturating_add(1);
                 *pending_paragraph_break = false;
             }
-            return self.parse_group();
+            return if picture { Ok(()) } else { self.parse_group() };
         }
         if matches!(
             self.tokens.get(self.pos + 1),
@@ -333,6 +347,9 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
+            if self.story_cell_text()? {
+                continue;
+            }
             let origin = self.pos;
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
@@ -363,11 +380,12 @@ impl<'a> Parser<'a> {
                     );
                     text_buffer.push(b'\t');
                     self.current_hf_story_offset += 1;
-                    self.observe_header_footer_text(origin);
+                    self.observe_header_footer_text(origin, 1);
                 },
                 Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
                     let paragraph_break = matches!(control, ControlWord::Par);
                     self.text_provenance.flattened_story_paragraphs |= !paragraph_break;
+
                     self.pos += 1;
                     if *pending_paragraph_break {
                         self.current_hf_story_offset =
@@ -378,6 +396,7 @@ impl<'a> Parser<'a> {
                             "invalid UTF-8 in header/footer story: {error}"
                         ))
                     })?;
+                    self.story_run(origin, 1, true);
                     self.close_header_footer_paragraph_source(Some(origin));
                     let state = self.current_state()?.clone();
                     let text_alloc = self.arena.alloc_str(text);
@@ -423,7 +442,7 @@ impl<'a> Parser<'a> {
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset += decoded.len();
                     if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin);
+                        self.observe_header_footer_text(origin, decoded.chars().count());
                     }
                 },
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
@@ -444,7 +463,7 @@ impl<'a> Parser<'a> {
                     text_buffer.extend_from_slice(value.as_bytes());
                     self.current_hf_story_offset += value.len();
                     self.pos += 1;
-                    self.observe_header_footer_text(origin);
+                    self.observe_header_footer_text(origin, value.chars().count());
                 },
                 Some(Token::Control(ControlWord::Unknown(_, _))) => {
                     let token = self.pos;
@@ -593,7 +612,13 @@ impl<'a> Parser<'a> {
         self.current_note_text_tokens = None;
         let mut close_token = None;
 
-        while let Some(token) = self.tokens.get(self.pos) {
+        while self.pos < self.tokens.len() {
+            if self.story_cell_text()? {
+                continue;
+            }
+            let Some(token) = self.tokens.get(self.pos) else {
+                break;
+            };
             let origin = self.pos;
             let before = self.current_note_buffer.len();
             match token {
@@ -666,12 +691,24 @@ impl<'a> Parser<'a> {
             }
             if self.current_note_buffer.len() != before {
                 self.observe_note_text(origin);
+                self.note_run(origin, before);
             }
             ceiling::NOTE_TEXT_BYTES.check(self.current_note_buffer.len())?;
         }
 
         if !is_footnote && !explicit_reference {
             reference = String::from("i");
+        }
+        // A mark before a terminal table ends the preceding paragraph.
+        // There is no empty text paragraph after it.
+        if self.current_note_buffer.ends_with(b"\n")
+            && self
+                .text_provenance
+                .story_runs
+                .last()
+                .is_some_and(|run| run.before_table)
+        {
+            self.current_note_buffer.pop();
         }
         let content = std::str::from_utf8(&self.current_note_buffer).map_err(|error| {
             crate::Error::InvalidUnicode(format!("invalid note Unicode: {error}"))
@@ -730,6 +767,9 @@ impl<'a> Parser<'a> {
         fonts: &mut Vec<(u32, u16)>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
+        if self.story_picture()? {
+            return Ok(());
+        }
         if self.is_root_drawing_group() {
             return self.parse_group();
         }
@@ -758,6 +798,11 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
+            if self.story_cell_text()? {
+                continue;
+            }
+            let origin = self.pos;
+            let before = self.current_note_buffer.len();
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
@@ -830,6 +875,7 @@ impl<'a> Parser<'a> {
                     return Err(crate::Error::UnexpectedEof);
                 },
             }
+            self.note_run(origin, before);
             if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
                 self.states.pop();
                 return Err(ceiling::NOTE_TEXT_BYTES.exceeded(self.current_note_buffer.len()));

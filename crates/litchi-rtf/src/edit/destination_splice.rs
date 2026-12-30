@@ -10,6 +10,8 @@
 //! reparsed with the source's open policy and compared with the source on
 //! every retained story before it is published.
 
+mod story;
+
 use super::{Error, HeaderFooterParagraph, Operation, Package};
 
 use crate::lexer::{Lexer, Token};
@@ -72,6 +74,10 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         .try_reserve_exact(operations.len())
         .map_err(|_error| allocation_error("destination splices", operations.len()))?;
     for operation in operations {
+        if matches!(operation, Operation::HeaderFooterText { before,after,.. } | Operation::NoteText { before,after,.. } if before==after)
+        {
+            continue;
+        }
         let (story, after, paragraphs) = match operation {
             Operation::TableCellText { path, after, .. } => {
                 if !path.nested.is_empty() {
@@ -122,7 +128,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         let story = story.ok_or(Error::unsupported_source(
             "destination text has no exact source provenance",
         ))?;
-        splices.push(locate(
+        let located = locate(
             input.as_bytes(),
             &tokens,
             &spans,
@@ -130,7 +136,20 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             story,
             after,
             paragraphs,
-        )?);
+        );
+        // A simple range keeps the first visible group's formatting. When
+        // it crosses a destination, edit the literal text on either side.
+        if matches!(located, Err(Error::Refused(_)))
+            && matches!(
+                operation,
+                Operation::HeaderFooterText { .. } | Operation::NoteText { .. }
+            )
+            && let Some(range) = &story.text
+        {
+            story::replace(provenance, range.clone(), after, &mut splices)?;
+        } else {
+            splices.push(located?);
+        }
     }
     splices.sort_by_key(|splice| splice.range.start);
     for pair in splices.windows(2) {
@@ -728,7 +747,8 @@ fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Re
             .all(|(left, right)| {
                 left.instruction == right.instruction
                     && left.result == right.result
-                    && left.position == right.position
+                    && (left.owner != crate::FieldOwner::Body || left.position == right.position)
+                    && left.owner == right.owner
             });
     if !annotations_equal
         || !fields_equal
