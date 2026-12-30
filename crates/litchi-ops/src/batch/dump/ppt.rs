@@ -117,7 +117,8 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         let mut has_drawings = false;
-        for shape in page.shapes()? {
+        let shapes = page.shapes()?;
+        for shape in shapes {
             if let ShapeEnum::Table(table) = shape {
                 tables.collect(replayed, table, &mut losses);
             } else {
@@ -125,6 +126,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         if has_drawings {
+            tables.finish_slide(replayed, shapes, &mut losses);
             let drawings = match &mut drawings {
                 Some(drawings) => drawings,
                 slot => slot.insert(Drawings::new(placeholder::crowded(reader))?),

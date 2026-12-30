@@ -1,5 +1,4 @@
-//! Plain tables are independent additions after all the original drawing
-//! commands. Omitting one cannot move a path used by another command.
+//! Restore plain tables first so an optional merge never displaces them.
 use super::{
     ElementKind, FileFormat, History, Loss, Losses, Out, Props, SemanticLimits, push, shown,
 };
@@ -8,31 +7,92 @@ use crate::format::ppt::{node::length, write::add_table::fits};
 use litchi_ppt::shapes::shape_enum::TableShape;
 
 #[derive(Default)]
-pub(super) struct Tables(Vec<(usize, Props<'static>, usize)>);
+pub(super) struct Tables {
+    plain: Vec<Grid>,
+    merged: Vec<Grid>,
+}
+
+struct Grid {
+    slide: usize,
+    props: Props<'static>,
+    extra: usize,
+    merges: Vec<[usize; 4]>,
+}
 
 impl Tables {
     pub(super) fn collect(&mut self, slide: usize, table: &TableShape, losses: &mut Losses) {
-        if let Some((props, extra)) = grid(table) {
-            self.0.push((slide, props, extra));
+        if let Some(grid) = grid(slide, table) {
+            if grid.merges.is_empty() {
+                self.plain.push(grid);
+            } else {
+                self.merged.push(grid);
+            }
             losses.add(Loss::Tables);
         } else {
             losses.add(Loss::Shapes);
         }
     }
 
+    // Connector rules block structural edits on their own slide.
+    pub(super) fn finish_slide(
+        &mut self,
+        slide: usize,
+        shapes: &[litchi_ppt::shapes::ShapeEnum<'_>],
+        losses: &mut Losses,
+    ) {
+        if self.merged.last().is_some_and(|g| g.slide == slide)
+            && shapes.iter().any(crate::format::ppt::is_connector)
+        {
+            for grid in self
+                .merged
+                .iter_mut()
+                .rev()
+                .take_while(|g| g.slide == slide)
+            {
+                grid.merges.clear();
+            }
+            losses.add(Loss::Merges);
+        }
+    }
+
     pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) {
-        if self.0.is_empty() {
+        if self.plain.is_empty() && self.merged.is_empty() {
             return;
         }
         let required = out.items.len();
         let mut weights = vec![history.retained()];
-        for (slide, props, extra) in self.0 {
+        let mut numbers = vec![0; self.merged.last().map_or(0, |g| g.slide)];
+        for Grid {
+            slide,
+            props,
+            extra,
+            merges,
+        } in self.plain.into_iter().chain(self.merged)
+        {
             if !history.revision(&[slide], extra, Some(64 + extra / 1024)) {
                 losses.add(Loss::Shapes);
                 continue;
             }
             weights.push(history.retained());
             out.add(&format!("/slide[{slide}]"), ElementKind::Table, props);
+            let Some(number) = numbers.get_mut(slide - 1) else {
+                continue;
+            };
+            *number += 1;
+            for [r, c, w, h] in merges {
+                if !history.revision(&[slide], 0, Some(0)) {
+                    losses.add(Loss::Merges);
+                    break;
+                }
+                let mut span = Props::new();
+                push(&mut span, "rowspan", h.to_string().into());
+                push(&mut span, "colspan", w.to_string().into());
+                out.set(
+                    &format!("/slide[{slide}]/table[{number}]/tr[{r}]/tc[{c}]"),
+                    span,
+                );
+                weights.push(history.retained());
+            }
         }
         let mut ranks = vec![0; required];
         ranks.extend(1..weights.len() as u32);
@@ -43,12 +103,18 @@ impl Tables {
             &mut ranks,
             near,
             &|items, _| weights[items.count().saturating_sub(required)],
-            &mut |_, _, _| losses.add(Loss::Shapes),
+            &mut |_, _, item| {
+                losses.add(if item.path.is_some() {
+                    Loss::Merges
+                } else {
+                    Loss::Shapes
+                })
+            },
         );
     }
 }
 
-fn grid(table: &TableShape) -> Option<(Props<'static>, usize)> {
+fn grid(slide: usize, table: &TableShape) -> Option<Grid> {
     let cells = table.rows().checked_mul(table.columns())?;
     if cells == 0
         || cells > SemanticLimits::default().max_expanded_targets()
@@ -85,11 +151,32 @@ fn grid(table: &TableShape) -> Option<(Props<'static>, usize)> {
     }
     push(&mut props, "x", shown(length(table.left())).into());
     push(&mut props, "y", shown(length(table.top())).into());
+    let mut merges = Vec::new();
+    let mut covered = Vec::new();
     let mut data = String::new();
     for row in 0..table.rows() {
         for col in 0..table.columns() {
-            if table.cell_span(row, col)? != (1, 1) {
-                return None;
+            let i = row * table.columns() + col;
+            if covered.get(i) == Some(&true) {
+                if table.cell_shape_id(row, col).is_some() {
+                    return None;
+                }
+            } else {
+                let (w, h) = table.cell_span(row, col)?;
+                if (w, h) != (1, 1) {
+                    if cells > 1023 {
+                        return None;
+                    }
+                    covered.resize(cells, false);
+                    for r in row..row + h {
+                        for c in col..col + w {
+                            if std::mem::replace(&mut covered[r * table.columns() + c], true) {
+                                return None;
+                            }
+                        }
+                    }
+                    merges.push([row + 1, col + 1, w, h]);
+                }
             }
             let text = table.cell(row, col)?;
             if text.contains([',', ';', '\0']) || !fits(text) {
@@ -110,7 +197,12 @@ fn grid(table: &TableShape) -> Option<(Props<'static>, usize)> {
         return None;
     }
     push(&mut props, "data", data.into());
-    Some((props, extra))
+    Some(Grid {
+        slide,
+        props,
+        extra,
+        merges,
+    })
 }
 
 #[test]
@@ -132,4 +224,47 @@ fn a_table_beside_a_long_body_needs_no_trial_replay() {
             .iter()
             .any(|i| i.kind.as_deref() == Some("table"))
     );
+}
+
+#[test]
+fn separated_merges_restore_after_plain_tables_without_a_trial() {
+    use crate::{Key, NewNode, props};
+    let slide = NewNode::wire("slide").prop(Key::wire("text"), "Body\n".repeat(700) + "End");
+    let mut source = crate::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", slide)
+        .unwrap()
+        .file;
+    for data in ["top,,c;d,e,f;g,bottom,", "plain"] {
+        let table = NewNode::wire("table").prop(Key::wire("data"), data);
+        source = source.add("/slide[1]", table).unwrap().file;
+    }
+    for path in [
+        "/slide[1]/table[1]/tr[1]/tc[1]",
+        "/slide[1]/table[1]/tr[3]/tc[2]",
+    ] {
+        source = source
+            .set(path, props! {Key::wire("colspan") => 2})
+            .unwrap();
+    }
+    trial::REPLAYS.set(0);
+    let dump = source.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+        let saved = crate::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for path in [
+            "/slide[1]/table[2]/tr[1]/tc[1]",
+            "/slide[1]/table[2]/tr[3]/tc[2]",
+        ] {
+            let cell = saved.file().get(path).unwrap();
+            let mut values = cell.view().format().unwrap();
+            assert_eq!(
+                values.find(|p| p.key() == "colspan").unwrap().to_string(),
+                "2"
+            );
+        }
+    }
 }
