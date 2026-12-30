@@ -203,8 +203,11 @@ impl Grid {
         self.start(token, depth, state);
     }
 
-    pub(crate) fn ends_before(&self, pos: usize) -> bool {
-        self.cursor.is_some_and(|c| c.token as usize + 1 == pos)
+    pub(crate) fn ends_before(&self, pos: usize, depth: usize, empty: bool) -> bool {
+        // Word can put row direction controls between the row mark
+        // and the end of its group. Keep them with the preceding row.
+        self.cursor
+            .is_some_and(|c| c.token as usize + 1 == pos || (empty && depth < usize::from(c.depth)))
     }
 
     pub(crate) fn close(&mut self, pos: usize, depth: usize, state: u32) {
