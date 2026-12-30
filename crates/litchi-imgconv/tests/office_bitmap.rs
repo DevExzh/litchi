@@ -184,3 +184,26 @@ fn unused_alpha_mask_keeps_the_picture_visible() {
         check_png(&bmp, [0, 96]);
     }
 }
+
+#[test]
+fn rle4_runs_and_absolute_pixels_become_png() {
+    for row in [&[4, 0x10][..], &[0, 4, 0x10, 0x10]] {
+        let mut bmp = column(40, 4);
+        let offset = bmp.len() - 8;
+        bmp.truncate(offset);
+        bmp[18] = 4;
+        bmp[22] = 1;
+        bmp[30] = 2;
+        bmp.extend(row);
+        bmp.extend([0, 1]);
+        bmp[34] = (row.len() + 2) as u8;
+        bmp[2] = bmp.len() as u8;
+        for data in [&bmp[..], &bmp[14..]] {
+            let png = office_bitmap(data, 2048).unwrap();
+            let rgb = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+                .unwrap()
+                .into_rgb8();
+            assert_eq!(rgb.as_raw(), &[0, 0, 255, 255, 0, 0].repeat(2));
+        }
+    }
+}

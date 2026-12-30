@@ -1,6 +1,6 @@
 //! BMP files and packed OfficeArt DIBs used by inline Word pictures.
 
-use crate::dib::{Dib, HeaderKind};
+use crate::dib::{Compression, Dib, HeaderKind};
 use std::borrow::Cow;
 
 pub(super) fn prepare(data: &[u8], maximum: usize) -> Option<Cow<'_, [u8]>> {
@@ -46,7 +46,23 @@ pub(super) fn prepare(data: &[u8], maximum: usize) -> Option<Cow<'_, [u8]>> {
     }
     // Word opens other DIBs but can leave the frame blank.
     let info = dib.info();
-    if info.header == HeaderKind::Info && info.bit_count <= 24 && !info.top_down {
+    let supported = match (info.compression, info.bit_count) {
+        (Compression::Rgb, 1 | 4 | 8) | (Compression::Rle8, 8) => true,
+        (Compression::Rgb, 16 | 24) => info.palette_entries == 0,
+        (Compression::Bitfields, 16) => {
+            info.palette_entries == 0
+                && matches!(
+                    info.masks,
+                    [0x7c00, 0x03e0, 0x001f, 0] | [0xf800, 0x07e0, 0x001f, 0]
+                )
+        },
+        _ => false,
+    };
+    if supported
+        && info.header == HeaderKind::Info
+        && !info.top_down
+        && info.tolerances == Default::default()
+    {
         return Some(Cow::Borrowed(bare));
     }
     let mut image = dib.to_dynamic_image().ok()?;

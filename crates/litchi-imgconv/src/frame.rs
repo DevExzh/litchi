@@ -80,8 +80,8 @@ fn gif_end(data: &[u8]) -> Option<()> {
 }
 
 /// Prepare a bitmap for an OfficeArt host. PNG and JPEG retain their
-/// encoding. Word keeps bottom-up DIBs with a 40-byte header and at most
-/// 24 bits per pixel. Other BMPs and the first GIF frame become PNG.
+/// encoding. Word keeps compatible bottom-up RGB, RLE8 and 16-bit bitfield
+/// DIBs. Other BMPs and the first GIF frame become PNG.
 /// PNG rows and TIFF strips must decode under the image limits.
 /// Returns `None` for an unreadable image or a limit violation.
 #[must_use]
