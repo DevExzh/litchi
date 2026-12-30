@@ -4099,7 +4099,7 @@
       "verb": "remove",
       "element": "sheet",
       "context": "native-dependency-closure",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "XLS pivot and embedded object removal",
       "reason": "Use Excel to remove sheets with pivot connections, embedded objects, shared drawing resources or unreadable name references."
     },

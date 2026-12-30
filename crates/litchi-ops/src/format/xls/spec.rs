@@ -645,7 +645,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "Cells on a tab without a worksheet grid cannot be changed, so select an ordinary worksheet.",
     ),
     operation_gap(
-        Code::UnsupportedCapability,
+        Code::UnsupportedType,
         "remove",
         "sheet",
         "native-dependency-closure",

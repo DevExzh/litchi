@@ -486,7 +486,7 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             &["value=New"],
         ),
         ("remove", "sheet", "native-dependency-closure") => {
-            fixture("ole/xls/SimpleWithPrintArea.xls")
+            fixture("ole/xls/WithEmbeddedObjects.xls")
                 .remove(tab)
                 .map(drop)
         },
