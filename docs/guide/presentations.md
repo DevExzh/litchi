@@ -183,21 +183,24 @@ equal rows. An overall `width` or `height` divides that dimension evenly.
 Choose one sizing method per axis. PPT dumps restore plain tables before
 pictures and merged tables afterward. This can change the order of
 overlapping tables. A warning identifies omissions, including tables
-with literal commas or semicolons in their cells.
+with literal commas or semicolons in their cells. A connector attached
+to a drawing prevents merge replay on that slide. A free connector
+leaves merges intact.
 
 On a top-level native PPT table, inserting a row or column inside a
 merged cell extends it. A new row takes the following row’s height and
 a new column shares the existing table width unless you give a size.
 A new row copies horizontal merges from the following row, or the last
 row when appending. A new column copies vertical merges in the same
-way. Only visible cells can take seed text. With `--unsupported warn`, a
+way. New cells inherit the formatting of the neighboring cell’s final
+paragraph mark. Only visible cells can take seed text. With `--unsupported warn`, a
 covered `c2` leaves the other seeds intact. If any cell in a new column
 is covered, the whole `text` assignment is skipped.
 
 Removing a row or column shortens a merge. Deleting the row or column
-that holds its first cell also deletes the text in that cell.
-Each remaining row and column must still have
-a cell starting there. PowerPoint opens a rotated binary table as a
+that holds its first cell clears its text and resets the exposed cell’s
+formatting. Each remaining row and column must still have a cell starting
+there. PowerPoint opens a rotated binary table as a
 group of shapes. Remove rotations and flips and ungroup the table
 before editing its grid. If PowerPoint stored a second copy of the grid
 inside the table, edit that table in PowerPoint.
