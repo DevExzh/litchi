@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- RTF users can edit paragraph and character styles, apply named styles to runs, define and restart lists, and clear inherited tab stops on the first paragraph.
+- RTF users can edit styles, apply or clear a character style, define and restart lists with Unicode labels, and clear inherited tab stops on the first paragraph.
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
 - In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
 - PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
