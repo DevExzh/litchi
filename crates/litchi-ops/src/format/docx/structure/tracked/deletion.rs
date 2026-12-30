@@ -122,10 +122,19 @@ pub(super) fn check_content(
         limits.tracked_revisions_value(),
     )
     .map_err(|e| match e {
-        litchi_docx::Error::InvalidFormat(reason) => crate::Error::new(
-            crate::Code::UnsupportedCapability,
-            format!("rejecting this edit cannot restore the selected content ({reason})"),
-        ),
+        litchi_docx::Error::InvalidFormat(reason) => {
+            let blocked = records.iter()
+                .filter(|r| ids.contains(r.id()))
+                .filter_map(|r| r.native_path())
+                .find(|path| path.contains("/fldSimple[") || path.contains("/sdt[") || path.contains("/sdtContent["));
+            let message = if let Some(path) = blocked {
+                let owner = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
+                format!("the match at {owner} is inside a field or content control. Narrow the search to an editable paragraph")
+            } else {
+                format!("rejecting this edit cannot restore the selected content ({reason})")
+            };
+            crate::Error::new(crate::Code::UnsupportedCapability, message)
+        },
         other => other.into(),
     })?;
     Ok(())
