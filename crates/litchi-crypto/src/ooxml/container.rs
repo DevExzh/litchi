@@ -1,9 +1,14 @@
 //! `StrongEncryptionDataSpace` compound-container adapter.
 
+mod preserve;
+
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
 use litchi_cfb::writer::OleWriter;
 use litchi_cfb::{OleError, OleFile, OleFileLimits};
+use litchi_ole_common::custom_xml::{
+    MODIFIED_PROMOTION_STORAGE, REDUNDANT_PROMOTION_STORAGE, STORE_STORAGE,
+};
 
 use crate::spaces::{
     self, Definition, ENCRYPTION_ID, ENCRYPTION_NAME, EncryptionTransform, Header, Map, MapEntry,
@@ -14,6 +19,8 @@ use super::{Error, Limits, Mode, Result, malformed};
 
 const DATA_SPACE: &str = "StrongEncryptionDataSpace";
 const TRANSFORM: &str = "StrongEncryptionTransform";
+pub(super) const MISSING_DATA_SPACES: &str =
+    "encrypted OOXML container is missing the required DataSpaces graph";
 
 /// A `Write + Seek` sink that refuses growth before allocation.
 struct Bounded {
@@ -138,6 +145,10 @@ pub(super) fn read_info(bytes: &[u8], limits: &Limits) -> Result<Vec<u8>> {
     Limits::bytes("compound input", bytes.len(), limits.max_input_bytes)?;
     let mut ole =
         OleFile::open(Cursor::new(bytes), cfb_limits(limits)?).map_err(map_reader_error)?;
+    read_descriptor(&mut ole, limits)
+}
+
+fn read_descriptor(ole: &mut OleFile<Cursor<&[u8]>>, limits: &Limits) -> Result<Vec<u8>> {
     let info_len = ole
         .stream_len(&["EncryptionInfo"])
         .map_err(map_reader_error)?;
@@ -149,7 +160,17 @@ pub(super) fn read_info(bytes: &[u8], limits: &Limits) -> Result<Vec<u8>> {
 }
 
 /// Wrap one `EncryptionInfo` and `EncryptedPackage` pair in the normative CFB graph.
+#[cfg(test)]
 pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<Vec<u8>> {
+    wrap(info, encrypted, limits, None)
+}
+
+pub(super) fn wrap(
+    info: &[u8],
+    encrypted: Vec<u8>,
+    limits: &Limits,
+    original: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     Limits::bytes("EncryptionInfo", info.len(), limits.max_info_bytes)?;
     Limits::bytes(
         "EncryptedPackage",
@@ -160,8 +181,38 @@ pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<
     // The wrapper can preserve a schema-legal input descriptor that omits
     // Agile dataIntegrity. Public authoring never reaches this path with such
     // a descriptor: `agile::build_info` always emits authenticated metadata.
-    let mode =
+    let profile =
         super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?;
+    let mut writer = OleWriter::new();
+    stream(&mut writer, &["EncryptionInfo"], info)?;
+    writer
+        .create_stream_owned(&["EncryptedPackage"], encrypted)
+        .map_err(map_writer_error)?;
+    let has_graph = match original {
+        Some(bytes) => preserve::copy(&mut writer, bytes, limits, profile)?,
+        None => false,
+    };
+    if !has_graph {
+        add_graph(&mut writer, profile.mode, limits)?;
+    }
+    let mut output = Bounded::new(limits.max_output_bytes);
+    if let Err(error) = writer.write_to(&mut output) {
+        if let Some(failure) = output.take_failure() {
+            return Err(match failure {
+                SinkFailure::Limit { actual, maximum } => Error::Limit {
+                    resource: "compound output",
+                    actual,
+                    maximum,
+                },
+                SinkFailure::Allocation => Error::Allocation("compound output"),
+            });
+        }
+        return Err(map_writer_error(error));
+    }
+    output.finish()
+}
+
+fn add_graph(writer: &mut OleWriter, mode: Mode, limits: &Limits) -> Result<()> {
     let data_spaces_limits = spaces_limits(limits);
     let map = spaces::write_map(&expected_map(), &data_spaces_limits)
         .map_err(|error| map_spaces_error(&error))?;
@@ -200,75 +251,30 @@ pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<
     let version = spaces::write_version_info(&VersionInfo::default(), &data_spaces_limits)
         .map_err(|error| map_spaces_error(&error))?;
 
-    let mut writer = OleWriter::new();
-    stream(&mut writer, &["EncryptionInfo"], info)?;
-    writer
-        .create_stream_owned(&["EncryptedPackage"], encrypted)
-        .map_err(map_writer_error)?;
-    storage(&mut writer, &[STORAGE])?;
-    storage(&mut writer, &[STORAGE, "DataSpaceInfo"])?;
-    storage(&mut writer, &[STORAGE, "TransformInfo"])?;
-    storage(&mut writer, &[STORAGE, "TransformInfo", TRANSFORM])?;
-    stream(&mut writer, &[STORAGE, "DataSpaceMap"], &map)?;
+    storage(writer, &[STORAGE])?;
+    storage(writer, &[STORAGE, "DataSpaceInfo"])?;
+    storage(writer, &[STORAGE, "TransformInfo"])?;
+    storage(writer, &[STORAGE, "TransformInfo", TRANSFORM])?;
+    stream(writer, &[STORAGE, "DataSpaceMap"], &map)?;
+    stream(writer, &[STORAGE, "DataSpaceInfo", DATA_SPACE], &definition)?;
     stream(
-        &mut writer,
-        &[STORAGE, "DataSpaceInfo", DATA_SPACE],
-        &definition,
-    )?;
-    stream(
-        &mut writer,
+        writer,
         &[STORAGE, "TransformInfo", TRANSFORM, PRIMARY],
         &primary,
     )?;
-    stream(&mut writer, &[STORAGE, "Version"], &version)?;
+    stream(writer, &[STORAGE, "Version"], &version)?;
 
-    let mut output = Bounded::new(limits.max_output_bytes);
-    if let Err(error) = writer.write_to(&mut output) {
-        if let Some(failure) = output.take_failure() {
-            return Err(match failure {
-                SinkFailure::Limit { actual, maximum } => Error::Limit {
-                    resource: "compound output",
-                    actual,
-                    maximum,
-                },
-                SinkFailure::Allocation => Error::Allocation("compound output"),
-            });
-        }
-        return Err(map_writer_error(error));
-    }
-    output.finish()
+    Ok(())
 }
 
 /// Read and validate the two encryption streams from a bounded compound file.
-pub(super) fn read(bytes: Vec<u8>, limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> {
+pub(super) fn read(bytes: &[u8], limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> {
     Limits::bytes("compound input", bytes.len(), limits.max_input_bytes)?;
     let mut ole =
         OleFile::open(Cursor::new(bytes), cfb_limits(limits)?).map_err(map_reader_error)?;
 
-    let info_len = ole
-        .stream_len(&["EncryptionInfo"])
-        .map_err(map_reader_error)?;
-    declared_bytes("EncryptionInfo", info_len, limits.max_info_bytes)?;
-    let info = ole
-        .open_stream(&["EncryptionInfo"])
-        .map_err(map_reader_error)?;
-    let mode = super::family_mode(&info)?;
-
-    // LibreOffice has emitted otherwise valid encrypted packages without the
-    // DataSpaces storage. Retain that narrow read compatibility, but when the
-    // graph exists require the complete StrongEncryption profile.
-    let data_spaces_limits = spaces_limits(limits);
-    match spaces::inspect_ooxml(&mut ole, &data_spaces_limits)
-        .map_err(|error| map_spaces_error(&error))?
-    {
-        Some(graph) => validate_graph(&graph, mode)?,
-        None if limits.allow_missing_data_spaces => {},
-        None => {
-            return Err(malformed(
-                "encrypted OOXML container is missing the required DataSpaces graph",
-            ));
-        },
-    }
+    let info = read_descriptor(&mut ole, limits)?;
+    checked_graph(&mut ole, limits, super::family_mode(&info)?)?;
 
     let encrypted_len = ole
         .stream_len(&["EncryptedPackage"])
@@ -283,6 +289,36 @@ pub(super) fn read(bytes: Vec<u8>, limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)
         .map_err(map_reader_error)?;
     drop(ole);
     Ok((info, encrypted))
+}
+
+fn checked_graph(ole: &mut OleFile<Cursor<&[u8]>>, limits: &Limits, mode: Mode) -> Result<bool> {
+    if ole.exists(&[STORAGE, "TransformInfo", "LabelInfo"]) {
+        return Err(Error::Unsupported(
+            "saving password-protected files with sensitivity labels (LabelInfo) is unsupported. Use Office to edit the file and keep its label".into(),
+        ));
+    }
+    for name in [
+        STORE_STORAGE,
+        MODIFIED_PROMOTION_STORAGE,
+        REDUNDANT_PROMOTION_STORAGE,
+    ] {
+        if ole.exists(&[name]) {
+            return Err(Error::Unsupported(format!(
+                "saving a password-protected file with an outer custom XML store ({name}) is unsupported. Use Office to edit this file"
+            )));
+        }
+    }
+    // LibreOffice has emitted otherwise valid encrypted packages without the
+    // DataSpaces storage. Retain that narrow read compatibility, but when the
+    // graph exists require the complete StrongEncryption profile.
+    let data_spaces_limits = spaces_limits(limits);
+    match spaces::inspect_ooxml(ole, &data_spaces_limits)
+        .map_err(|error| map_spaces_error(&error))?
+    {
+        Some(graph) => validate_graph(&graph, mode).map(|()| true),
+        None if limits.allow_missing_data_spaces => Ok(false),
+        None => Err(malformed(MISSING_DATA_SPACES)),
+    }
 }
 
 fn spaces_limits(limits: &Limits) -> spaces::Limits {
@@ -372,10 +408,8 @@ fn validate_graph(graph: &spaces::Graph, mode: Mode) -> Result<()> {
         ));
     }
     if graph.irm.is_some()
-        || graph.label_info.is_some()
         || graph.summary_information_integrity.is_some()
         || graph.document_summary_information_integrity.is_some()
-        || graph.custom_xml_data_store.is_some()
     {
         return Err(malformed(
             "encrypted OOXML DataSpaces graph contains an unrelated protected-content profile",
@@ -502,7 +536,7 @@ mod tests {
     use crate::spaces::{ENCRYPTION_ID, Limits as DataSpacesLimits, inspect_bytes};
 
     fn standard_info(mode: Mode, limits: &Limits) -> Vec<u8> {
-        let compound = super::super::standard::encrypt(
+        let compound = super::super::encrypt(
             b"PK\x03\x04container graph test".to_vec(),
             "container password",
             mode,
@@ -513,7 +547,7 @@ mod tests {
     }
 
     fn agile_info(mode: Mode, limits: &Limits) -> Vec<u8> {
-        let compound = super::super::agile::encrypt(
+        let compound = super::super::encrypt(
             b"PK\x03\x04container graph test".to_vec(),
             "container password",
             mode,
@@ -542,7 +576,7 @@ mod tests {
                 .and_then(|encryption| encryption.encryption_name.as_deref()),
             Some("AES 128")
         );
-        let (parsed_info, parsed_package) = read(bytes, &limits).expect("read wrapper");
+        let (parsed_info, parsed_package) = read(&bytes, &limits).expect("read wrapper");
         assert_eq!(parsed_info, info);
         assert_eq!(parsed_package, encrypted);
     }
@@ -635,7 +669,7 @@ mod tests {
         writer.write_to(&mut bytes).expect("write CFB");
 
         assert!(matches!(
-            read(bytes.get_ref().clone(), &Limits::default()),
+            read(bytes.get_ref(), &Limits::default()),
             Err(Error::Malformed(_))
         ));
 
@@ -644,7 +678,7 @@ mod tests {
             ..Limits::default()
         };
         let (parsed_info, parsed_package) =
-            read(bytes.into_inner(), &limits).expect("read compatibility package");
+            read(bytes.get_ref(), &limits).expect("read compatibility package");
         assert_eq!(parsed_info, info);
         assert_eq!(parsed_package, encrypted);
     }
@@ -752,7 +786,7 @@ mod tests {
             ..Limits::default()
         };
         let (_, parsed_package) =
-            read(bytes.get_ref().clone(), &at_boundary).expect("declared size at limit");
+            read(bytes.get_ref(), &at_boundary).expect("declared size at limit");
         assert_eq!(parsed_package, encrypted);
 
         let over_boundary = Limits {
@@ -761,7 +795,7 @@ mod tests {
             ..Limits::default()
         };
         assert!(matches!(
-            read(bytes.into_inner(), &over_boundary),
+            read(bytes.get_ref(), &over_boundary),
             Err(Error::Limit {
                 resource: "EncryptedPackage",
                 actual: 25,

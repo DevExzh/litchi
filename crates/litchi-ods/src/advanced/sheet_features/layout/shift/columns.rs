@@ -4,7 +4,7 @@
 use super::{
     Action, Change, Grid, MAX_COLUMNS, Result, Splice, compact, invalid, put_lines, set_attr, sf,
 };
-use crate::advanced::{TABLE, audit_logical_row_package};
+use crate::advanced::{Structure, TABLE, audit_structure_package};
 use sf::RowRun;
 
 pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> Result<Vec<u8>> {
@@ -16,7 +16,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         return invalid("ODS column edit exceeds the grid");
     }
     let package = sf::Archive::from_bytes(source.to_vec())?;
-    audit_logical_row_package(&package, true)?;
+    audit_structure_package(&package, Structure::Lines { wrapped: true })?;
     let xml = package.content_xml();
     let spans = sf::scan(xml)?;
     let table = sf::select_sheet(xml, &spans, sheet)?;

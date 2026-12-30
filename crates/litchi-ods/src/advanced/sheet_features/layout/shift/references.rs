@@ -176,8 +176,29 @@ fn name_length(text: &str) -> usize {
     0
 }
 
+/// Interpret missing coordinates in a whole row or column as the full grid.
+pub(super) fn whole_axis(raw: &str) -> Option<(Option<String>, sf::Rect)> {
+    let parts = sf::split_unquoted(raw, ':');
+    let [first, last] = parts.as_slice() else {
+        return None;
+    };
+    let read = |s: &str| Cell::read(s.rsplit_once('.').map_or(s, |(_, c)| c));
+    let (a, b) = (read(first)?, read(last)?);
+    if a.shape() != b.shape() || a.shape() == [true, true] {
+        return None;
+    }
+    let sheet = first.rsplit_once('.').and_then(|(s, _)| owner(s));
+    let [r, c] = [0, 1].map(|i| a.at[i].min(b.at[i]).unwrap_or(0));
+    let [y, x] = [0, 1].map(|i| {
+        a.at[i]
+            .max(b.at[i])
+            .unwrap_or([MAX_ROWS, MAX_COLUMNS][i] - 1)
+    });
+    Some((sheet, (r, c, y, x)))
+}
+
 /// The sheet that a prefix like `$'It''s'` stands for.
-fn owner(prefix: &str) -> Option<String> {
+pub(super) fn owner(prefix: &str) -> Option<String> {
     let name = prefix.trim_start_matches('$');
     let quoted = name
         .strip_prefix('\'')

@@ -646,7 +646,7 @@ fn signed_xlsx_save_preserves_signature_and_explicit_unsign_removes_it() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn encrypted_xlsx_save_requires_reencryption_and_round_trips() {
+fn encrypted_xlsx_save_keeps_password_and_round_trips() {
     let password = "xlsx-save-password";
     let encrypted = litchi_xlsx::Package::from_bytes(&fixture())
         .expect("open clear XLSX through the native package")
@@ -665,12 +665,8 @@ fn encrypted_xlsx_save_requires_reencryption_and_round_trips() {
     let eager_unlocked = eager_locked
         .unlock(litchi_ops::Password::new(password.to_owned()))
         .expect("unlock eager origin");
-    assert_code(
-        eager_unlocked
-            .save()
-            .expect_err("origin retained but plaintext refused"),
-        Code::DocumentProtected,
-    );
+    eager_unlocked.save().unwrap();
+    assert_eq!(std::fs::read(&origin).unwrap(), encrypted);
 
     let locked = litchi_ops::open(&origin).expect("open encrypted XLSX origin");
     let locked = match locked {
@@ -680,52 +676,26 @@ fn encrypted_xlsx_save_requires_reencryption_and_round_trips() {
     let unlocked = locked
         .unlock(litchi_ops::Password::new(password.to_owned()))
         .expect("unlock encrypted XLSX origin");
-    assert_code(
-        unlocked
-            .to_bytes()
-            .expect_err("ordinary plaintext publication is refused"),
-        Code::DocumentProtected,
+    assert_eq!(unlocked.to_bytes().unwrap(), encrypted);
+    unlocked.save().unwrap();
+    let destination = directory.path().join("default.xlsx");
+    unlocked.save_as(&destination).unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), encrypted);
+    unlocked
+        .save_with(
+            SaveTo::Path(&destination),
+            &SaveOptions::new().xlsx_xml_attribute_limit(1_000_000),
+        )
+        .unwrap();
+    let File::Locked(limited) = litchi_ops::open(&destination).unwrap() else {
+        panic!("raising XML limits must preserve encryption")
+    };
+    assert_data(
+        &limited
+            .unlock(litchi_ops::Password::new(password.into()))
+            .unwrap(),
     );
-    assert_code(
-        unlocked
-            .save()
-            .expect_err("ordinary origin save requires explicit re-encryption"),
-        Code::DocumentProtected,
-    );
-
-    let default_destination = directory.path().join("default.xlsx");
-    std::fs::write(&default_destination, b"default destination remains")
-        .expect("write default destination");
-    assert_code(
-        unlocked
-            .save_as(&default_destination)
-            .expect_err("ordinary encrypted save is refused"),
-        Code::DocumentProtected,
-    );
-    assert_eq!(
-        std::fs::read(&default_destination).expect("read preserved destination"),
-        b"default destination remains"
-    );
-    let limited_destination = directory.path().join("limited.xlsx");
-    std::fs::write(&limited_destination, b"limited destination remains")
-        .expect("write limited destination");
-    assert_code(
-        unlocked
-            .save_with(
-                SaveTo::Path(&limited_destination),
-                &SaveOptions::new().xlsx_xml_attribute_limit(1_000_000),
-            )
-            .expect_err("a limit must not bypass encrypted-save protection"),
-        Code::DocumentProtected,
-    );
-    assert_eq!(
-        std::fs::read(&limited_destination).expect("read preserved limited destination"),
-        b"limited destination remains"
-    );
-    assert_eq!(
-        std::fs::read(&origin).expect("read encrypted origin"),
-        encrypted
-    );
+    assert_eq!(std::fs::read(&origin).unwrap(), encrypted);
 
     let reencrypted = directory.path().join("reencrypted.xlsx");
     let saved = unlocked
@@ -747,22 +717,18 @@ fn encrypted_xlsx_save_requires_reencryption_and_round_trips() {
     assert_data(&round_trip);
 
     let weak_destination = directory.path().join("weak.xlsx");
-    std::fs::write(&weak_destination, b"weak destination remains").expect("write weak destination");
-    assert_code(
-        unlocked
-            .save_with(
-                SaveTo::Path(&weak_destination),
-                &SaveOptions::new()
-                    .durability(Durability::FileOnly)
-                    .reencrypt(litchi_ops::Password::new(password.to_owned())),
-            )
-            .expect_err("reencryption requires full durability"),
-        Code::InvalidArgument,
-    );
-    assert_eq!(
-        std::fs::read(&weak_destination).expect("read preserved weak destination"),
-        b"weak destination remains"
-    );
+    unlocked
+        .save_with(
+            SaveTo::Path(&weak_destination),
+            &SaveOptions::new()
+                .durability(Durability::FileOnly)
+                .reencrypt(litchi_ops::Password::new(password.to_owned())),
+        )
+        .unwrap();
+    assert!(matches!(
+        litchi_ops::open(&weak_destination).unwrap(),
+        File::Locked(_)
+    ));
 
     let plain_destination = directory.path().join("plain-reencrypt.xlsx");
     assert_code(
@@ -819,7 +785,7 @@ fn prepared_eager_open_retains_the_exact_source_archive() {
 #[cfg(feature = "encryption")]
 #[test]
 fn signed_encrypted_xlsx_capabilities_keep_output_protection() {
-    use litchi_ops::capabilities::{Support, Verb};
+    use litchi_ops::capabilities::Verb;
     let encrypted = litchi_xlsx::Package::from_bytes(&signed_fixture())
         .unwrap()
         .to_encrypted("protected", litchi_xlsx::encryption::Mode::Agile)
@@ -831,17 +797,12 @@ fn signed_encrypted_xlsx_capabilities_keep_output_protection() {
         .unlock(litchi_ops::Password::new("protected".to_owned()))
         .unwrap();
     assert!(signed.is_signed());
+    assert!(signed.capabilities().verb(Verb::Save).is_supported());
+    assert!(!signed.capabilities().verb(Verb::Set).is_supported());
     assert!(matches!(
-        signed.capabilities().verb(Verb::Save),
-        Support::Unsupported {
-            code: Code::DocumentProtected,
-            ..
-        }
+        litchi_ops::open_bytes(signed.to_bytes().unwrap()).unwrap(),
+        File::Locked(_)
     ));
-    assert_eq!(
-        signed.to_bytes().unwrap_err().code(),
-        Code::DocumentProtected
-    );
 }
 
 #[path = "xlsx_unified_save/settings.rs"]

@@ -21,6 +21,55 @@ pub enum ColumnEdit {
 }
 
 impl Edit {
+    pub(super) fn input_results(
+        &self,
+        package: &crate::package::Archive,
+        sheets: &[crate::Sheet],
+        writes: &[shift::results::Input],
+    ) -> litchi_core::Result<Option<crate::package::Archive>> {
+        if writes.is_empty()
+            || !package.content_xml().contains(":formula")
+            || self.steps.is_empty()
+                && self
+                    .before
+                    .workbook
+                    .get()
+                    .is_some_and(|book| shift::results::independent(book, sheets, writes))
+        {
+            return Ok(None);
+        }
+        shift::results::refresh(package, writes, None, self.before.limits.package_bytes)?
+            .map(|bytes| {
+                crate::package::Archive::from_bytes_with_xml_limits(bytes, self.before.xml_limits)
+            })
+            .transpose()
+    }
+
+    pub(super) fn sheet_results(
+        &self,
+        bytes: Vec<u8>,
+        removed: Option<&str>,
+    ) -> litchi_core::Result<Vec<u8>> {
+        let xml = self.package.content_xml();
+        if !xml.contains(":formula")
+            || bytes == *self.candidate
+            || self.steps.is_empty()
+                && self
+                    .before
+                    .workbook
+                    .get()
+                    .is_some_and(|book| shift::results::stable_tabs(book, removed))
+        {
+            return Ok(bytes);
+        }
+        let after =
+            crate::package::Archive::from_bytes_with_xml_limits(bytes, self.before.xml_limits)?;
+        Ok(
+            shift::results::refresh(&after, &[], Some(xml), self.before.limits.package_bytes)?
+                .unwrap_or_else(|| after.into_bytes()),
+        )
+    }
+
     pub(super) fn stage_structure(
         &mut self,
         op: &str,
@@ -35,6 +84,12 @@ impl Edit {
                 // splices out its file entry, keeping the producer's layout.
                 if effect.starts_with("part:Pictures/") || effect.starts_with("part:media/") {
                     self.spliced_parts.insert("META-INF/manifest.xml".into());
+                }
+                if op == "sheet.rename"
+                    && let Some(path) = effect.strip_prefix("part:")
+                    && path.ends_with("/content.xml")
+                {
+                    self.spliced_parts.insert(path.to_owned());
                 }
                 if let Some(
                     path
@@ -78,6 +133,6 @@ impl Edit {
             None,
             self.before.limits.package_bytes,
         )?;
-        self.stage_structure("sheet.rename", sheet, bytes)
+        self.stage_structure("sheet.rename", sheet, self.sheet_results(bytes, None)?)
     }
 }

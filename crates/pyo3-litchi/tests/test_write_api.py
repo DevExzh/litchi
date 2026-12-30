@@ -87,8 +87,7 @@ READ_ONLY: Tuple[Tuple[str, str], ...] = ()
 ODP_INPUT = "odf/odp/tdf169979.odp"
 #: Python suggestion of a document_protected error on a locked file.
 PROTECTED_SUGGESTION = (
-    "remove the password in the application that created the file; "
-    "litchi_py cannot unlock encrypted documents yet"
+    "open the file with litchi_py.open and call File.unlock(password)"
 )
 SIGNED_SUGGESTION = (
     "remove the signature explicitly with File.unsign() before editing; "
@@ -1249,8 +1248,8 @@ class BatchTests(WriteAssertions):
         self.assertError(error, L.UnsupportedError, E.UnsupportedCommand)
         error = raised(lambda: file.apply(cast(BatchItem, {"command": "set"})))
         self.assertError(error, L.PropertyError, E.MissingArgument)
-        error = raised(lambda: file.apply(cast(BatchItem, {"command": "get", "path": "/"})))
-        self.assertError(error, L.UnsupportedError, E.UnsupportedCapability)
+        read = file.apply({"command": "get", "path": "/"})
+        self.assertEqual(results(read)[0].output, file.get("/"))
 
     def test_operation_limit(self) -> None:
         error = raised(lambda: L.create(F.Xlsx).batch(set_items(10_001)))

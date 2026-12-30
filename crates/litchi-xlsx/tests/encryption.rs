@@ -387,3 +387,29 @@ fn encrypted_source_raw_declassification_is_explicit() {
     let declassified = PackageWriter::to_bytes(&raw).unwrap();
     assert_eq!(&declassified[..2], b"PK");
 }
+
+#[test]
+fn only_nondefault_encryption_limits_add_to_plain_history() {
+    let source = Package::new().unwrap().to_bytes().unwrap();
+    let plain = Package::from_bytes(&source).unwrap();
+    let custom = Package::from_bytes_with_options(
+        &source,
+        litchi_xlsx::OpenOptions::new().encryption_limits(Limits {
+            max_output_bytes: 512,
+            ..Limits::default()
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        custom.retained_bytes(),
+        plain.retained_bytes() + size_of::<Limits>()
+    );
+    let mut edit = custom.edit().unwrap();
+    edit.sheet(0_usize).unwrap().unwrap().set("A1", 1).unwrap();
+    let after = edit.commit().unwrap().into_package();
+    let key = std::process::id().to_string();
+    assert!(matches!(
+        after.to_encrypted(&key, Mode::Standard),
+        Err(Error::Encryption(CryptoError::Limit { .. }))
+    ));
+}
