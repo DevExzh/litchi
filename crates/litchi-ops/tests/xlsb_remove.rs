@@ -952,3 +952,33 @@ fn consecutive_shared_formula_writes_share_one_snapshot() {
         file.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn best_effort_formula_groups_publish_once_and_isolate_a_bad_member() {
+    use litchi_ops::{Key, Props, props};
+    let file = open_owner(OWNERS, false);
+    let item = |row, formula: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(format!("/Sheet1/D{row}").into());
+        item.props = Some(Props::from_props(props! { Key::wire("formula") => formula }).unwrap());
+        item
+    };
+    let batch = file
+        .batch((6..66).map(|row| item(row, "1+2")), BatchMode::BestEffort)
+        .unwrap();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(batch.diagnostics().operations(), 60);
+    let bad = [item(6, "1+1"), item(7, "1+*"), item(8, "2+2")];
+    let batch = file.batch(bad, BatchMode::BestEffort).unwrap();
+    assert!(
+        matches!(&batch.value()[1], ItemResult::Failed(e) if e.item()==Some(1) && e.code()==Code::InvalidValue)
+    );
+    assert_eq!(
+        cell_property(batch.file(), "Sheet1!D6", "formula").as_deref(),
+        Some("(1+1)")
+    );
+    assert_eq!(
+        cell_property(batch.file(), "Sheet1!D8", "formula").as_deref(),
+        Some("(2+2)")
+    );
+}
