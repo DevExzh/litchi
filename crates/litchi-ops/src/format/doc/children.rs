@@ -135,17 +135,24 @@ impl<'f> Children<'f> {
             (Item::AbstractNum(at), _) => {
                 State::List(super::nav::level_nodes(parent, *at).into_iter())
             },
-            (Item::Table(table), _) => State::List(
-                table
-                    .rows()?
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, row)| {
+            (Item::Table(table), _) => {
+                let mut nodes = Vec::new();
+                if wants(Kind::Row) {
+                    nodes.extend(table.rows()?.into_iter().enumerate().map(|(index, row)| {
                         parent.child(Kind::Row, Item::Row(Arc::new(row)), Position::new(index))
-                    })
-                    .collect::<Vec<_>>()
-                    .into_iter(),
-            ),
+                    }));
+                }
+                if wants(Kind::Column) {
+                    nodes.extend((0..table.column_count()?).map(|i| {
+                        parent.child(
+                            Kind::Column,
+                            Item::Column(Arc::clone(table), i),
+                            Position::new(i),
+                        )
+                    }));
+                }
+                State::List(nodes.into_iter())
+            },
             (Item::Row(row), _) => State::List(
                 row.cells()?
                     .into_iter()

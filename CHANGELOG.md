@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
+- In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
 - PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
 - XLSX worksheets can be added with a tab position, visibility, view, print and protection settings. Use `ifExists=skip` to leave a matching sheet unchanged.
 - XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
@@ -610,6 +612,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Large PPTX and XLSX files dump faster. Near the undo history limit, PPTX dumps can keep more tables by setting slide names during creation.
 - ODP decks with transitions, comments and linked speaker notes replay faster, and dumps keep more slide content near the undo history limit.
 - Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
@@ -980,6 +983,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
 - DOCX respects custom default table fonts. PPTX recognizes renamed Office attachments and removes click-triggered effects and grouped zoom previews.
 - PPTX single commands and batches can remove pictures, charts, SmartArt and embedded files without disturbing adjacent equations, embedded objects, zooms or shared media.

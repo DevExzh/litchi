@@ -1,8 +1,10 @@
 //! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
 
+mod cells;
 pub(super) mod compatibility;
 pub(super) mod external;
 mod insert;
+mod resize;
 mod rows;
 mod width;
 use width::{twips, width_is};
@@ -59,6 +61,8 @@ pub enum TableValue {
     Style(u16),
     /// One width per column in this row.
     Columns(Vec<i16>),
+    /// Individual cell widths per row when creating a nonrectangular table.
+    RowWidths(Vec<Vec<i16>>),
 }
 
 const COMPLEX: Error = Error::Refused(Refusal::ComplexTableCell);

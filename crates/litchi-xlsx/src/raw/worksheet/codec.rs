@@ -672,8 +672,9 @@ impl<'c> Parser<'c> {
             .map_err(|source| allocation("sparse worksheet cells", source))?;
         let declared_extent = self.declared_extent;
         let rows = self.rows;
-        let columns = column::resolve(self.columns)?;
+        let mut columns = column::resolve(self.columns)?;
         let defaults = self.defaults;
+        column::mark_standard_widths(&mut columns, defaults.as_ref());
         let merges = self.merges;
         // Cell-level recording sites (crate::leniency) thread `&mut tolerance`
         // through materialization, after the structural sites the event

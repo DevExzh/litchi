@@ -8,9 +8,8 @@ impl RevisionEditor {
         &mut self,
         at: u32,
         units: Vec<u16>,
-        columns: usize,
         cell: &[u8],
-        row: &[u8],
+        marks: &[(usize, Vec<u8>)],
     ) -> Result<()> {
         let length = u32::try_from(units.len()).map_err(|_| corrupted("DOC table too large"))?;
         let copy = ParagraphCopy {
@@ -32,16 +31,24 @@ impl RevisionEditor {
             .ok_or_else(|| corrupted("missing DOC table run"))?;
         let mut start = whole.start;
         let cell_state = papx_table_state(cell)?;
-        let row_state = papx_table_state(row)?;
+        let mut rows = marks.iter();
+        let mut current = rows
+            .next()
+            .ok_or_else(|| corrupted("missing DOC row layout"))?;
+        let row_state = papx_table_state(&current.1)?;
         let mut column = 0;
         for (i, &unit) in copy.units.iter().enumerate() {
             if unit != 7 {
                 continue;
             }
             let end = whole.start + 2 * (i as u32 + 1);
-            let (props, state) = if column == columns {
+            let (props, state) = if column == current.0 {
                 column = 0;
-                (row, row_state)
+                let mark = current.1.as_slice();
+                if let Some(next) = rows.next() {
+                    current = next;
+                }
+                (mark, row_state)
             } else {
                 column += 1;
                 (cell, cell_state)
