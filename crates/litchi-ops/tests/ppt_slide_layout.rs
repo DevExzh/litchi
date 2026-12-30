@@ -317,28 +317,104 @@ fn title_writes_follow_the_title_placeholder_after_a_stacking_change() {
 }
 
 #[test]
-fn a_title_requires_a_real_placeholder_and_a_valid_assignment() {
+fn a_title_requires_a_valid_assignment() {
     for file in owners(MASTERS) {
         let updated = change(&file, &["title=Annual review"]);
         assert_eq!(prop(&updated, "title"), "Annual review");
         for set in [
             &["title=Heading", "hidden=true"][..],
+            &["hidden=true", "Title=Heading"],
             &["title="],
-            &["title=Two\nlines"],
+            &["title=Invalid\0text"],
+            &["title=First", "Title=Second"],
         ] {
             assert!(file.set(SLIDE, wire_entries(set)).is_err());
             assert!(file.to_bytes().unwrap() == MASTERS);
         }
     }
-    let no_title = include_bytes!("../../../test-data/ole/ppt/ppt_with_png.ppt");
-    for file in owners(no_title) {
-        assert_eq!(
-            file.set(SLIDE, wire_entries(&["title=New title"][..]))
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedCapability
-        );
-        assert!(file.to_bytes().unwrap() == no_title);
+}
+
+#[test]
+fn titles_keep_their_spaces_paragraphs_and_owner_across_edits_and_replay() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchItem, BatchMode, Key, NewNode, Props};
+    let empty = || litchi_ops::create(FileFormat::Ppt).unwrap();
+    let blank = empty().add("/", NewNode::wire("slide")).unwrap().file;
+    let blank = blank.to_bytes().unwrap();
+    let missing = include_bytes!("../../../test-data/ole/ppt/ppt_with_png.ppt");
+    let inline =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    let title = "  First\u{b}Second 📊  ";
+    let item = |value: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(SLIDE.into());
+        item.props = Some(Props::new().with(Key::wire("title"), value));
+        item
+    };
+    for (source, local) in [
+        (&blank[..], true),
+        (&missing[..], false),
+        (&inline[..], true),
+        (MASTERS, false),
+    ] {
+        for file in owners(source) {
+            let commit = file
+                .edit(|tx| tx.set(SLIDE, wire_entries(&["title=  First\r\nSecond 📊  "][..])))
+                .unwrap();
+            let bytes = commit.file().to_bytes().unwrap();
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == source
+            );
+            let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+            assert_eq!(prop(&reopened, "title"), title);
+            assert_eq!(prop(&reopened, "layout"), prop(&file, "layout"));
+            assert!(
+                reopened
+                    .set(SLIDE, litchi_ops::props! {Key::wire("title") => title})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+            let native = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+            let reader = native.presentation().unwrap();
+            let slide = reader.slide_at(0).unwrap().unwrap();
+            assert_eq!(slide.has_inline_title().unwrap(), local);
+            let (_, shape) = slide.title_placeholder().unwrap().unwrap();
+            assert_eq!(
+                reader
+                    .shared_shape_text_runs(0, shape.id())
+                    .unwrap()
+                    .unwrap()
+                    .text(),
+                title
+            );
+            let dump = reopened.dump().unwrap();
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let replay = empty().batch(dump.items(), mode).unwrap();
+                assert_eq!(prop(replay.file(), "title"), title);
+                let changes = [item(title), item("Other"), item("  First\nSecond 📊  ")];
+                let batch = file.batch(&changes, mode).unwrap();
+                assert_eq!(prop(batch.file(), "title"), title);
+                assert!(
+                    batch
+                        .patch()
+                        .inverse()
+                        .apply(batch.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == source
+                );
+            }
+        }
     }
 }
 

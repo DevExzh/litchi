@@ -670,7 +670,10 @@ impl<'a> Props<'a> {
                         .title_placeholder()
                         .ok()
                         .flatten()
-                        .and_then(|(_, shape)| shape.text().ok()),
+                        .and_then(|(_, shape)| match shape {
+                            ShapeEnum::Placeholder(p) => Some(p.untrimmed_text().to_owned()),
+                            _ => None,
+                        }),
                     timing: selected.timing(),
                     name: selected.name(),
                     reader: node.file.reader()?,

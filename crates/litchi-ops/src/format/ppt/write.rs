@@ -2098,29 +2098,6 @@ fn admit_slide_props(
                 })
                 .map_err(|e| e.with_property_wire(key.as_str()))?;
         }
-        // Inline titles retain the unknown-property contract. The command
-        // channel can then skip just this assignment in warning mode, even
-        // when the title matches the projection or other properties follow.
-        if key.eq_ignore_ascii_case("title") {
-            for node in nodes {
-                let position = node
-                    .slide_position()
-                    .ok_or_else(|| unsupported_target("slide target has no position"))?;
-                let slide = node
-                    .file()
-                    .reader()?
-                    .slide_at(position)?
-                    .ok_or_else(|| unsupported_target("slide not found"))?;
-                if slide.has_inline_title()? {
-                    return Err(Error::new(
-                        Code::UnsupportedProperty,
-                        "the element has no such property",
-                    )
-                    .with_format(FileFormat::Ppt)
-                    .with_property_wire(key.as_str().to_owned()));
-                }
-            }
-        }
         let (index, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
@@ -2165,6 +2142,11 @@ fn admit_slide_props(
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide title"));
                     };
+                    // Warning mode can skip a conflicting title assignment,
+                    // but a malformed value must still fail the whole call.
+                    if props.len() > 1 && (text.is_empty() || text.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t' | '\u{b}'))) {
+                        return Err(invalid_geometry("expected a nonempty slide title without control characters other than tabs and line breaks"));
+                    }
                     values.title = Some(text.to_owned());
                     Ok(())
                 },
@@ -2671,7 +2653,7 @@ fn stage_plans(
                 .map_err(native_edit_error)?,
             Plan::Title(plan) => edit
                 .set_slide_title(plan.position, &plan.text)
-                .map_err(native_edit_error)?,
+                .map_err(|e| presentation::named_error(native_edit_error(e), "title"))?,
             Plan::NotesStyle(position, style) => {
                 let mut key = "direction";
                 style

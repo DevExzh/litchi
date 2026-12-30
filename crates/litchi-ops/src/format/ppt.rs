@@ -181,9 +181,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "slide",
             context: "title-placeholder",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "Set title separately using one nonempty line without outer whitespace",
-        reason: "A slide without an editable title placeholder cannot accept a title, so edit a text shape or add one.",
+        code: Code::UnsupportedProperty,
+        follow_up: "Set title separately on a slide with an unambiguous master and text body",
+        reason: "Conflicting title placeholders or shared title text need repair in PowerPoint before the title can be changed.",
     },
     GapSpec {
         subject: Subject::OperationWire {

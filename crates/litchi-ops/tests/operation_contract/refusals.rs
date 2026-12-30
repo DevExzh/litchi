@@ -278,7 +278,7 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .remove("/slide[5]")
                 .map(drop)
         },
-        ("set", "title-placeholder") => change(&deck, s, &["title=New"]),
+        ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("set", "stacking-order") => {
             let input = match element {
                 "shape" | "placeholder" => text(),
