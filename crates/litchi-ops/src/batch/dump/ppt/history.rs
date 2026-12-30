@@ -98,6 +98,16 @@ impl History {
         self.rewrite(&slides, text)
     }
 
+    /// Sound data goes into the document, which subsequent additions
+    /// rewrite. Allow space on the slide for both versions of the timing.
+    pub(super) fn media(&mut self, slide: usize, source: usize) {
+        if self.slides > 0 {
+            self.close()
+        }
+        self.list += source;
+        self.sizes[slide - 1] += 2048;
+    }
+
     /// The object definition and storage, picture store and slide flags can
     /// write the document three times. Labels can rewrite the frame once.
     pub(super) fn object(
