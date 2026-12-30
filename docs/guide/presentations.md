@@ -722,7 +722,9 @@ litchi remove talk.ppt '/slide[1]/video[1]'
 
 Set `autoPlay` (also `autoStart`) to start on slide entry or leave it false
 to play on click. `loop` repeats the clip, `rewind` returns it to the start
-and `hide` hides the frame while stopped. `volume` uses the PPTX scale below.
+and `hide` requests that the frame be hidden while stopped. With click
+playback, PowerPoint keeps the hide setting in the file and reports
+the poster as visible through automation. `volume` uses the PPTX scale below.
 Use `playAcrossSlides=true` to continue across slides, or `stopAfterSlides`
 for an explicit count up to 999. Zero stops playback on slide advance.
 Use `/slide[1]/media[1]` for the first clip of either kind. Replacing the

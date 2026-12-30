@@ -260,6 +260,8 @@ fn a_file_among_many_paragraphs_needs_no_trial_replay() {
         .file;
     let ole = NewNode::wire("ole").prop(Key::wire("src"), "data:text/plain;base64,TGl0Y2hp");
     let file = deck.add("/slide[1]", ole).unwrap().file;
+    let video = NewNode::wire("video").prop(Key::wire("src"), "intro.avi");
+    let file = file.add("/slide[1]", video).unwrap().file;
     let file = file
         .set("/metadata", Props::from_wire([("title", "Agenda")]))
         .unwrap();
@@ -270,9 +272,7 @@ fn a_file_among_many_paragraphs_needs_no_trial_replay() {
         dump.items().last().unwrap().path.as_deref(),
         Some("/metadata")
     );
-    assert!(
-        dump.items()
-            .iter()
-            .any(|i| i.kind.as_deref() == Some("ole"))
-    );
+    for kind in ["ole", "media"] {
+        assert!(dump.items().iter().any(|i| i.kind.as_deref() == Some(kind)));
+    }
 }
