@@ -72,7 +72,7 @@ impl<'a> NewNode<'a> {
         self
     }
 
-    /// Copy a DOCX element, DOC table row or PPTX slide or drawing within a file.
+    /// Copy a DOCX element, DOC paragraph, table or row, or PPTX slide or drawing within a file.
     /// The source is resolved when the add is staged.
     #[cfg(any(feature = "pptx", feature = "doc", feature = "docx"))]
     #[must_use]

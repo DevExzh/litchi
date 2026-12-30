@@ -801,8 +801,8 @@ Move a row by its zero-based index after removing it, or place it before
 or after another row. Use `--to` to move it to another table. To move or
 swap rows across tables, both tables must have the same column count
 throughout. Moved, swapped and copied rows take the destination table’s
-position, text direction and table style. They keep their cell widths,
-direct formatting and complete fields.
+position, alignment, indentation, text direction and table style. They keep
+their cell widths and direct formatting.
 
 ```sh
 litchi move report.doc '/body/tbl[1]/tr[2]' --to '/body/tbl[2]' --index 0
@@ -812,18 +812,28 @@ litchi swap report.doc '/body/tbl[2]/tr[1]' '/body/tbl[2]/tr[2]'
 Move a whole table before or after a body paragraph or another table.
 A table move by index counts both paragraphs and tables in body order,
 starting at zero after detaching the table. An empty paragraph separates
-neighboring tables. Use `swap` to exchange two tables in place.
+neighboring tables. Use `swap` to exchange two tables in place. Moving a
+table before the first paragraph of a section places it after the break.
+Copy a paragraph or whole table with `add` under `/body` and `--from`.
 
 ```sh
 litchi move report.doc '/body/tbl[1]' --before '/body/p[2]'
 litchi swap report.doc '/body/tbl[1]' '/body/tbl[2]'
+litchi add report.doc /body --from '/body/tbl[1]' --before '/body/p[2]'
+litchi add report.doc /body --from '/body/p[1]'
 ```
 
+Moving a DOC body paragraph, row or table carries its complete fields,
+bookmarks, comments, notes and picture anchors. Copies get their own
+comments, notes and pictures. The original keeps the bookmark names.
+Removing the block also removes its references. Edits that would split a
+field, comment thread, bookmark or vertical merge fail before saving.
+Resolve tracked text or dependent drawings in Word first.
+
 Removing the last row removes its table. To remove a whole table directly,
-use `remove` on its path. A template row or copy source must have no nested
-table or merged cells. Edits that would split a vertical merge or detach a
-bookmark, note, comment, drawing or tracked change fail before the file is saved.
-A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
+use `remove` on its path. A template row or row copy source must have no
+nested table or merged cells. A new row uses one paragraph per cell.
+Copy the row to keep all its paragraphs.
 
 Add a `cell` to a DOC row or a `column` to a table. The optional `text`
 goes into each new cell. The default width is one inch (1440 twips), or
