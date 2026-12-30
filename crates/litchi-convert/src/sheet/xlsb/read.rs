@@ -242,6 +242,7 @@ pub(crate) fn read(
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<crate::sheet::ir::Model> {
+    recorder.track_xlsb_losses();
     let source = package
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;

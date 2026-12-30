@@ -115,3 +115,15 @@ fn absent_table_invalidates_names_and_rules_using_them() {
     }
     assert!(result.report.findings_in(Category::Cells).next().is_none());
 }
+
+#[test]
+fn xlsb_source_warnings_include_each_affected_sheet_even_without_samples() {
+    let options = Options::new().limits(litchi_convert::Limits::new().max_findings(0));
+    let result = convert(BOOK, FileFormat::Xlsx, &options).unwrap();
+    assert!(result.report.findings().is_empty());
+    for (category, sheet) in [(Category::WorksheetTables, 1), (Category::Formulas, 2)] {
+        assert!(result.report.xlsb_warnings().any(|(f, n)|
+            f.category == category && n == 1 &&
+            matches!(f.location, Location::Cell {sheet: i, ..} | Location::Sheet {sheet: i} if i == sheet)));
+    }
+}
