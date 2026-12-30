@@ -627,10 +627,8 @@ pub(super) fn apply_graph_change(
         for relationship in change.relationships.iter() {
             main.rels_mut().remove(&relationship.id);
         }
-        for name in names.iter().rev() {
-            if !package.remove_part(name) {
-                return Err(TransactionError::SemanticPrecondition);
-            }
+        if package.remove_parts(&names) != names.len() {
+            return Err(TransactionError::SemanticPrecondition);
         }
     }
     Ok(())
