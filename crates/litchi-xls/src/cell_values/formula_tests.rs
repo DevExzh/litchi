@@ -211,3 +211,77 @@ fn sheet_links_replay_and_undo_with_name_links() {
         .0;
     assert_eq!(formula_at(&restored, 6, 2), (None, None));
 }
+
+#[test]
+fn shared_members_retarget_the_template_and_replay_both_ways() {
+    use crate::formula_metadata::{Cell, Range};
+    let mut builder = crate::Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    let members = [
+        Cell::new(0, 1),
+        Cell::new(1, 1),
+        Cell::new(2, 1),
+        Cell::new(3, 1),
+    ];
+    builder
+        .write_shared_formula(
+            sheet,
+            Range::try_new(0, 1, 3, 1).unwrap(),
+            members[0],
+            "B2+1",
+            &members,
+        )
+        .unwrap();
+    let source = Snapshot::from_bytes(
+        builder.build().unwrap().to_bytes().unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    let mut fill = source.edit();
+    for row in 0..4 {
+        fill.set_value(
+            0.into(),
+            reference(row, 1),
+            Value::FormulaCache(FormulaCache::Number((4 - row).into())),
+        )
+        .unwrap();
+    }
+    let source = fill.commit().unwrap().into_parts().0;
+    for row in [0, 1, 3] {
+        let mut edit = source.edit();
+        edit.remove_cell(0.into(), reference(row, 1)).unwrap();
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        assert_eq!(
+            patch.inverse().apply(&target).unwrap().bytes(),
+            source.bytes()
+        );
+        let semantic = patch.semantic();
+        assert_eq!(
+            semantic.apply(&source).unwrap().package().bytes(),
+            target.bytes()
+        );
+        let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+        for r in 0..4 {
+            assert_eq!(formula_at(&restored, r, 1), formula_at(&source, r, 1));
+            if r == row {
+                assert_eq!(formula_at(&target, r, 1), (None, None));
+                continue;
+            }
+            assert_eq!(formula_at(&target, r, 1), formula_at(&source, r, 1));
+            let value = &target
+                .worksheet(0.into())
+                .unwrap()
+                .unwrap()
+                .cell(reference(r, 1))
+                .unwrap()
+                .unwrap()
+                .value;
+            let expected = if r < row {
+                FormulaCache::Empty
+            } else {
+                FormulaCache::Number((4 - r).into())
+            };
+            assert_eq!(value, &Value::FormulaCache(expected));
+        }
+    }
+}
