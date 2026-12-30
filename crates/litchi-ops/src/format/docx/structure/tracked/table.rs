@@ -249,6 +249,21 @@ pub(super) fn remove(
         after = docx.review_table(&after, &cancel, false, budget)?;
     }
     let written = reader.main_xml(&after)?;
+    if !cancel.is_empty() {
+        // Canceling the last cell can consume a row, and the last row
+        // can consume the table. No new marker belongs to another author.
+        let foreign = |records: &[Revision]| {
+            records
+                .iter()
+                .filter(|r| !r.is_historical() && r.author() != Some(meta.author.as_str()))
+                .count()
+        };
+        if foreign(&written) != foreign(records) {
+            return Err(refusal(
+                "review the other author's changes in the containing row or table before canceling this insertion",
+            ));
+        }
+    }
     if !added.is_empty() {
         let selected = written
             .iter()

@@ -476,3 +476,13 @@ fn tracked_insertions_cannot_expand_the_grid_or_pad_another_row() {
         assert!(error.message().contains("grid"), "{error}");
     }
 }
+
+#[test]
+fn cancelling_the_only_cell_must_not_cancel_another_authors_row() {
+    let file = open(
+        r#"<w:tbl><w:tr><w:trPr><w:ins w:author="Rob" w:id="1"/></w:trPr><w:tc><w:tcPr><w:cellIns w:author="Mira" w:id="2"/></w:tcPr><w:p/></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#,
+    );
+    let error = file.apply(remove("/body/tbl[1]/tr[1]/tc[1]")).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.message().contains("author"));
+}
