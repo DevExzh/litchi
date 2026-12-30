@@ -516,7 +516,7 @@ fn ordinary_writes_must_cover_every_result() {
 fn a_partial_table_cannot_be_overwritten_or_combined_across_batch_items() {
     use litchi_ops::{Key, props};
     let file = open_owner(OWNERS, false);
-    for path in ["/sheet[1]/N5", "/sheet[1]/L3:P6"] {
+    for path in ["/sheet[1]/N5", "/sheet[1]/L3:P6", "/sheet[1]/J4:N7"] {
         let err = file.remove(path).unwrap_err();
         assert!(
             err.message()

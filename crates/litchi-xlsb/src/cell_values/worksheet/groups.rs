@@ -114,17 +114,24 @@ impl Draft {
             return Ok(());
         }
         let mut selected = super::BTreeSet::new();
-        let mut groups = super::BTreeMap::new();
+        let mut offsets = super::BTreeSet::new();
         for cell in cells {
             let at = cell?;
             if let Some(group) = self.group_at(at)?
                 && group.kind != Kind::Shared
             {
-                groups.insert(group.offset, group);
+                offsets.insert(group.offset);
                 selected.insert(at);
             }
         }
-        for &group in groups.values() {
+        if offsets.is_empty() {
+            return Ok(());
+        }
+        let metadata = self.metadata.as_ref().ok_or_else(inconsistent)?;
+        for &group in &metadata.formula_groups {
+            if !offsets.contains(&group.offset) {
+                continue;
+            }
             let members = self.members(group)?;
             if members
                 .iter()
@@ -133,10 +140,9 @@ impl Draft {
                 return Err(group.partial());
             }
         }
-        for group in groups.values() {
-            self.source_metadata()?
-                .definitions
-                .insert(group.offset, Vec::new());
+        let metadata = self.source_metadata()?;
+        for offset in offsets {
+            metadata.definitions.insert(offset, Vec::new());
         }
         for at in selected {
             let index = self.required_index(at)?;
