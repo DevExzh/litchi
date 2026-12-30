@@ -68,7 +68,17 @@ impl Drawings {
             &mut self.media,
             &mut self.bytes,
             &mut ids,
-            &mut |number, props, omitted| {
+            &mut |number, item| {
+                let (props, omitted) = match item {
+                    Ok(value) => value,
+                    Err(reason) => {
+                        warnings.push(crate::Error::new(
+                            crate::Code::UnsupportedElement,
+                            format!("dump skipped embedded object /sheet[{index}]/ole[{number}] because {reason}"),
+                        ));
+                        return;
+                    },
+                };
                 if self.attachments.len() < SemanticLimits::default().max_operations() {
                     if !omitted.is_empty() {
                         warnings.push(crate::Error::new(
