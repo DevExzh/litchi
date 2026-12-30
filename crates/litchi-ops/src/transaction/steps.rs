@@ -243,6 +243,13 @@ impl super::Edit {
 
 #[cfg(feature = "ods")]
 impl super::Edit {
+    pub(crate) fn lost_drawings(&self) -> &[String] {
+        match self.steps.last.as_ref().map(|step| &step.after) {
+            Some(File::Ods(file)) => file.cache().lost_drawings.get().map_or(&[], Box::as_ref),
+            _ => &[],
+        }
+    }
+
     pub(crate) fn calc_only_rule(&self) -> Option<&str> {
         let File::Ods(file) = &self.steps.last.as_ref()?.after else {
             return None;

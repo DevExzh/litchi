@@ -97,6 +97,21 @@ pub(super) fn apply_item(
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "ods")]
+    let result = if verb == Verb::Remove && result.changed && !edit.lost_drawings().is_empty() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(edit.lost_drawings().iter().map(|text| {
+            Error::new(Code::UnsupportedElement, text.clone())
+                .with_format(litchi_core::FileFormat::Ods)
+                .with_item(index)
+        }));
+        Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        }
+    } else {
+        result
+    };
     #[cfg(feature = "odp")]
     if matches!(verb, Verb::Remove | Verb::Move | Verb::Swap)
         && result.changed
