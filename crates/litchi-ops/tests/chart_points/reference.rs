@@ -603,3 +603,42 @@ fn office_plot_markup_survives_data_and_style_edits() {
         assert!(after.contains("retained") && after.contains("w=\"25400\""));
     }
 }
+
+#[test]
+fn officecli_line_is_replaced_and_removed_without_touching_data() {
+    for format in HOSTS {
+        let (plain, path) = column(format);
+        let original = plain
+            .apply(set(&path, &[("refline", "5:FF0000:Plan")]))
+            .unwrap();
+        let untagged = replace_xml(original.file(), |s| {
+            let (head, rest) = s.split_once("<c:extLst").unwrap();
+            format!("{head}{}", rest.split_once("</c:extLst>").unwrap().1)
+        });
+        let remove = set(&path, &[("refline", "none")]);
+        let removed = untagged.apply(&remove).unwrap();
+        assert!(removed.value().changed);
+        assert_eq!(xml(removed.file()), xml(&plain));
+        assert_eq!(untagged.query("series").unwrap().count(), 1);
+        let replaced = untagged
+            .apply(set(&path, &[("refline", "7:00AA00:New")]))
+            .unwrap();
+        assert_eq!(xml(replaced.file()).matches("<c:ser>").count(), 2);
+        assert!(read_line(replaced.file(), &path).contains(":New:"));
+        let ambiguous = replace_xml(&untagged, |s| {
+            let at = s.find("<c:lineChart").unwrap();
+            let end = s.find("</c:lineChart>").unwrap() + "</c:lineChart>".len();
+            format!("{}{}{}", &s[..end], &s[at..end], &s[end..])
+        });
+        let err = ambiguous.apply(&remove).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some("refline"))
+        );
+        let data = replace_xml(&untagged, |s| {
+            s.replace("</c:marker><c:val><c:numLit>", "</c:marker><c:cat><c:strLit><c:ptCount val=\"3\"/></c:strLit></c:cat><c:val><c:numLit>")
+        });
+        assert_eq!(data.query("series").unwrap().count(), 2);
+        assert!(!data.apply(&remove).unwrap().value().changed);
+    }
+}

@@ -468,7 +468,9 @@ can stretch the axis and produce a warning.
 Use `none` to remove the line. The chart reports the line separately from
 its data series, so their numbers stay the same when you add or remove it.
 When you replace the data and categories, the line spans the new categories.
-A constant data series you supplied stays a data series.
+An OfficeCLI target is recognized by its constant literal values, hidden
+markers, explicit dash pattern and lack of categories. A constant series
+with categories stays a data series.
 
 ## Chart plot options
 

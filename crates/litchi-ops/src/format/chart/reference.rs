@@ -191,7 +191,7 @@ fn read_style(line: &litchi_drawingml::chart::Series, value: f64) -> Option<Refe
     let shape = line.shape_properties.as_ref()?.as_xml();
     Some(ReferenceLine {
         value,
-        label: title_text(line.title.as_ref())?,
+        label: title_text(line.title.as_ref()).unwrap_or_else(|| format!("Ref ({value})")),
         color: points::color(shape, true)?,
         width: match get(shape, "ln", b"w") {
             Some(w) => w.parse().ok()?,
@@ -304,7 +304,9 @@ impl ChartEdit {
             let remove = change.next.is_none();
             (change.source, change.next, remove)
         } else {
-            if memchr::memmem::find(&xml, ReferenceLine::ID.as_bytes()).is_none() {
+            if memchr::memmem::find(&xml, b"lineChart").is_none()
+                || memchr::memmem::find(&xml, b"numLit").is_none()
+            {
                 return self.apply_plain(xml, embedded);
             }
             let Some(old) = Summary::read(&xml)?.reference.map_err(|_| unavailable())? else {

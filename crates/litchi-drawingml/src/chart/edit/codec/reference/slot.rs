@@ -62,6 +62,32 @@ fn marked(s: &crate::chart::Series) -> Result<bool> {
     }
 }
 
+// OfficeCLI writes an unbound series with no categories, a hidden
+// marker, an explicit dash and a literal value repeated across the plot.
+fn office_line(s: &crate::chart::Series) -> bool {
+    use crate::chart::edit::formatting::{child, fragment};
+    if s.categories.is_some() || s.marker_symbol != Some(crate::chart::types::MarkerStyle::None) {
+        return false;
+    }
+    let Some(data) = s.values.as_ref() else {
+        return false;
+    };
+    if data.source_ref.is_some()
+        || data.values.len() < 2
+        || !data.values.iter().all(|&v| v == data.values[0])
+    {
+        return false;
+    }
+    let Some(mut reader) = s
+        .shape_properties
+        .as_ref()
+        .and_then(|sp| fragment(sp.as_xml()))
+    else {
+        return false;
+    };
+    child(&mut reader, &[b"ln"]).is_some() && child(&mut reader, &[b"prstDash"]).is_some()
+}
+
 impl ReferenceSlot {
     /// Find one auxiliary series in the unedited source model.
     ///
@@ -73,15 +99,16 @@ impl ReferenceSlot {
         for (group, g) in groups.iter().enumerate() {
             let TypeGroup::Line(plot) = g else { continue };
             for (series, s) in plot.common.series.iter().enumerate() {
-                if !marked(s)? {
+                if marked(s)? {
+                    let data = s.values.as_ref().ok_or_else(unsupported)?;
+                    if data.source_ref.is_some()
+                        || data.values.is_empty()
+                        || !data.values.iter().all(|&v| v == data.values[0])
+                    {
+                        return Err(unsupported());
+                    }
+                } else if (groups.len() == 1 && plot.common.series.len() == 1) || !office_line(s) {
                     continue;
-                }
-                let data = s.values.as_ref().ok_or_else(unsupported)?;
-                if data.source_ref.is_some()
-                    || data.values.is_empty()
-                    || !data.values.iter().all(|&v| v == data.values[0])
-                {
-                    return Err(unsupported());
                 }
                 let separate = plot.common.series.len() == 1;
                 let slot = Self {
