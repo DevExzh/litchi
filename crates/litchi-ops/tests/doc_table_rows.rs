@@ -589,6 +589,7 @@ fn moving_the_only_row_removes_its_table_and_nested_prefixes_stay_attached() {
         let doc = open_bytes(nested_at_start(row, 0, 1, 13)).unwrap();
         for err in [
             doc.move_to(FIRST, Placement::End).unwrap_err(),
+            doc.move_to(SECOND, Placement::Start).unwrap_err(),
             doc.swap(FIRST, SECOND).unwrap_err(),
         ] {
             assert!(err.message().contains("nested table"), "{err}");
