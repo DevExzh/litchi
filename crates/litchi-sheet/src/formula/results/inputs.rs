@@ -5,6 +5,7 @@ use super::{Dependencies, Key, overlaps};
 use crate::Rect;
 use crate::formula::{BinaryOp, Expr, Function, SheetScope, Target, UnaryOp, text};
 use crate::names::NameScope;
+use litchi_core::sheet::shift::{Sensitivity, sensitivity};
 
 /// Workbook bindings, borrowed for one transaction.
 pub trait Sources {
@@ -141,6 +142,23 @@ impl Scan<'_> {
             return true;
         }
         let depth = depth + 1;
+        // Computed references can select a different position even if
+        // the caller and every argument move by exactly the same amount.
+        // LET and LAMBDA parameters can themselves hold such references.
+        let structural = matches!(
+            self.event,
+            Event::Shift { .. } | Event::Sort(..) | Event::Region(..)
+        );
+        if structural
+            && matches!(usage, Usage::Address | Usage::Text)
+            && match expr {
+                Expr::Name(n) => n.name.starts_with("_xlpm.") || n.name.starts_with("_xleta."),
+                Expr::Binary(..) | Expr::Call(..) | Expr::Unary(..) | Expr::Percent(..) => true,
+                _ => false,
+            }
+        {
+            return true;
+        }
         match expr {
             Expr::Reference(r) => {
                 if named && relative(r.target) {
@@ -252,14 +270,11 @@ impl Scan<'_> {
                 };
                 let name = name.strip_prefix("_xlfn.").unwrap_or(name);
                 let name = name.strip_prefix("_xlws.").unwrap_or(name);
-                let use_args = match name {
-                    "SHEET" | "SHEETS" => return matches!(self.event, Event::Sheets { .. }),
-                    "FORMULATEXT" | "ISFORMULA" => Usage::Text,
-                    "ROW" | "COLUMN" => {
-                        let along =
-                            !matches!(self.event,Event::Shift{rows,..} if rows!=(name=="ROW"));
+                let rows = !matches!(self.event, Event::Shift { rows: false, .. });
+                let use_args = match sensitivity(name, rows) {
+                    Sensitivity::Position | Sensitivity::Length | Sensitivity::OtherAxis => {
                         if args.is_empty() {
-                            return along
+                            return !matches!(self.event,Event::Shift{rows,..} if rows!=(name=="ROW"))
                                 && self
                                     .event
                                     .translation(self.owner.0, Rect::single(self.owner.1))
@@ -267,12 +282,9 @@ impl Scan<'_> {
                         }
                         Usage::Address
                     },
-                    "ROWS" | "COLUMNS" => Usage::Address,
-                    "SUBTOTAL" | "AGGREGATE" => Usage::Visible,
-                    "SUM" | "COUNT" | "COUNTA" | "AVERAGE" | "MIN" | "MAX" | "PRODUCT" => {
-                        Usage::Aggregate
-                    },
-                    "INDIRECT" => {
+                    Sensitivity::Aggregate => Usage::Aggregate,
+                    Sensitivity::Cell => return true,
+                    Sensitivity::Indirect => {
                         let Some((tab, area)) = self.indirect(args, named) else {
                             return true;
                         };
@@ -280,60 +292,75 @@ impl Scan<'_> {
                         return self.event.translation(tab, area) != Some(0)
                             || self.reference(tab, area, usage);
                     },
-                    "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" | "CELL" | "INFO" => {
-                        return true;
-                    },
-                    "OFFSET" => {
+                    Sensitivity::Offset => {
                         return self
                             .offset(args, named)
                             .is_none_or(|(s, r)| self.reference(s, r, usage));
                     },
-                    "SUMIF" | "AVERAGEIF"
-                        if args.len() == 3
-                            && matches!(
-                                self.event,
-                                Event::Values | Event::Sheets { rewrites: false }
-                            )
-                            && let Some(((_, criteria), (tab, result))) =
-                                self.fixed(&args[0], named).zip(self.fixed(&args[2], named)) =>
-                    {
-                        // Excel sizes the sum range from the criteria range,
-                        // even if only its upper-left cell is written.
-                        let row = result.start().row().get();
-                        let col = result.start().column().get();
-                        let Ok(target) =
-                            Rect::at(row, col, row + criteria.rows(), col + criteria.columns())
-                        else {
-                            return true;
-                        };
-                        return self.reference(tab, target, Usage::Value)
-                            || args[..2]
-                                .iter()
-                                .any(|a| self.visit(a, scope, Usage::Value, depth, named));
-                    },
-                    "SUMIF" | "AVERAGEIF" | "LOOKUP"
-                        if args.len() == 3 && implied_range(&args[0], &args[2]) =>
-                    {
-                        return true;
-                    },
-                    _ => {
-                        if matches!(self.event, Event::DateSystem)
-                            && (crate::formula::functions::biff12_by_name(name)
-                                .is_some_and(|(id, _, _)| date_sensitive(id))
-                                || matches!(
-                                    name,
-                                    "DAYS" | "ISOWEEKNUM" | "WORKDAY.INTL" | "NETWORKDAYS.INTL"
-                                ))
+                    Sensitivity::General => match name {
+                        "SHEET" | "SHEETS" => return matches!(self.event, Event::Sheets { .. }),
+                        "FORMULATEXT" | "ISFORMULA" => Usage::Text,
+                        "ADDRESS"
+                            if structural
+                                && args
+                                    .iter()
+                                    .any(|v| matches!(v, Expr::Call(..) | Expr::Binary(..))) =>
                         {
                             return true;
-                        }
-                        if !name.starts_with("_xlpm.")
-                            && let Some((where_, body)) = self.source.definition(scope, name, true)
-                            && self.expression(body, where_, usage, depth, true)
+                        },
+                        "SUBTOTAL" | "AGGREGATE" => Usage::Visible,
+                        "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" | "INFO" => {
+                            return true;
+                        },
+                        "SUMIF" | "AVERAGEIF"
+                            if args.len() == 3
+                                && matches!(
+                                    self.event,
+                                    Event::Values | Event::Sheets { rewrites: false }
+                                )
+                                && let Some(((_, criteria), (tab, result))) = self
+                                    .fixed(&args[0], named)
+                                    .zip(self.fixed(&args[2], named)) =>
+                        {
+                            // Excel sizes the sum range from the criteria range,
+                            // even if only its upper-left cell is written.
+                            let row = result.start().row().get();
+                            let col = result.start().column().get();
+                            let Ok(target) =
+                                Rect::at(row, col, row + criteria.rows(), col + criteria.columns())
+                            else {
+                                return true;
+                            };
+                            return self.reference(tab, target, Usage::Value)
+                                || args[..2]
+                                    .iter()
+                                    .any(|a| self.visit(a, scope, Usage::Value, depth, named));
+                        },
+                        "SUMIF" | "AVERAGEIF" | "LOOKUP"
+                            if args.len() == 3 && implied_range(&args[0], &args[2]) =>
                         {
                             return true;
-                        }
-                        Usage::Value
+                        },
+                        _ => {
+                            if matches!(self.event, Event::DateSystem)
+                                && (crate::formula::functions::biff12_by_name(name)
+                                    .is_some_and(|(id, _, _)| date_sensitive(id))
+                                    || matches!(
+                                        name,
+                                        "DAYS" | "ISOWEEKNUM" | "WORKDAY.INTL" | "NETWORKDAYS.INTL"
+                                    ))
+                            {
+                                return true;
+                            }
+                            if !name.starts_with("_xlpm.")
+                                && let Some((where_, body)) =
+                                    self.source.definition(scope, name, true)
+                                && self.expression(body, where_, usage, depth, true)
+                            {
+                                return true;
+                            }
+                            Usage::Value
+                        },
                     },
                 };
                 args.iter()

@@ -4,6 +4,7 @@
 mod inputs;
 use crate::{Cell, Rect};
 pub use inputs::{Event, Sources, date_sensitive};
+use litchi_core::sheet::shift::readers::{Area, Readers};
 use std::collections::{HashMap, HashSet};
 
 type Key = (usize, Cell);
@@ -47,26 +48,23 @@ impl Dependencies {
             return seen;
         }
         self.links.sort_unstable_by_key(|&(input, _)| input);
-        let mut ranges = Ranges::default();
-        for &(sheet, area, reader) in &self.ranges {
-            ranges.insert(sheet, area, reader);
+        let mut ranges = Readers::default();
+        for (i, &(sheet, area, _)) in self.ranges.iter().enumerate() {
+            ranges.add(bounds(sheet, area), i);
         }
+        let mut matches = Vec::new();
         while let Some(key @ (sheet, at)) = self.pending.pop() {
             if !seen.insert(key) {
                 continue;
             }
             let first = self.links.partition_point(|&(input, _)| input < key);
-            if let Some(&area) = self.outputs.get(&key) {
+            let output = self.outputs.get(&key).copied();
+            if let Some(area) = output {
                 for &((tab, cell), reader) in &self.links[first..] {
                     if tab != sheet || cell.row().get() >= area.end().0 {
                         break;
                     }
                     if area.contains(cell) {
-                        self.pending.push(reader);
-                    }
-                }
-                for &(tab, input, reader) in &self.ranges {
-                    if tab == sheet && overlaps(input, area) {
                         self.pending.push(reader);
                     }
                 }
@@ -77,7 +75,11 @@ impl Dependencies {
                     }
                     self.pending.push(reader);
                 }
-                ranges.visit(sheet, at, &mut self.pending);
+            }
+            let output = output.unwrap_or(Rect::single(at));
+            ranges.visit(bounds(sheet, output), &mut matches);
+            for i in matches.drain(..) {
+                self.pending.push(self.ranges[i].2);
             }
         }
         seen
@@ -91,50 +93,10 @@ fn overlaps(a: Rect, b: Rect) -> bool {
         && b.start().column().get() < a.end().1
 }
 
-// As in the BIFF8 shift planner, index each rectangle in at most four
-// blocks. Doubled centre coordinates distinguish the power-of-two levels.
-#[derive(Default)]
-struct Ranges {
-    sizes: Vec<(u32, u32)>,
-    blocks: HashMap<(usize, u32, u32), Vec<(Rect, Key)>>,
-}
-
-impl Ranges {
-    fn insert(&mut self, sheet: usize, area: Rect, reader: Key) {
-        let (h, w) = (
-            area.rows().next_power_of_two(),
-            area.columns().next_power_of_two(),
-        );
-        if !self.sizes.contains(&(h, w)) {
-            self.sizes.push((h, w));
-        }
-        for r in area.start().row().get() / h..=(area.end().0 - 1) / h {
-            for c in area.start().column().get() / w..=(area.end().1 - 1) / w {
-                self.blocks
-                    .entry((sheet, (2 * r + 1) * h, (2 * c + 1) * w))
-                    .or_default()
-                    .push((area, reader));
-            }
-        }
-    }
-
-    fn visit(&mut self, sheet: usize, at: Cell, pending: &mut Vec<Key>) {
-        let centre = |v: u32, n: u32| (2 * (v / n) + 1) * n;
-        for &(h, w) in &self.sizes {
-            let key = (
-                sheet,
-                centre(at.row().get(), h),
-                centre(at.column().get(), w),
-            );
-            if let Some(block) = self.blocks.get_mut(&key) {
-                block.retain(|&(area, reader)| {
-                    let hit = area.contains(at);
-                    if hit {
-                        pending.push(reader);
-                    }
-                    !hit
-                });
-            }
-        }
+fn bounds(sheet: usize, rect: Rect) -> Area {
+    Area {
+        sheet,
+        lo: [rect.start().row().get(), rect.start().column().get()],
+        hi: [rect.end().0 - 1, rect.end().1 - 1],
     }
 }

@@ -555,3 +555,6 @@ fn adding_a_sheet_keeps_unmodified_formula_text() {
     assert!(cached(&added, "/Sheet1/B1").is_some());
     assert!(cached(&added, "/Sheet1/C1").is_none());
 }
+
+#[path = "excel_formula_results/positions.rs"]
+mod positions;
