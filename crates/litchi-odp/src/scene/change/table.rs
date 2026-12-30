@@ -180,7 +180,7 @@ impl<'a> Planner<'a> {
             }
             for (key, value) in properties {
                 match key {
-                    Attr::Title => self.frame_title(frame, value, false)?,
+                    Attr::Title => self.labels(frame, [Some(value), None])?,
                     Attr::ColumnWidth | Attr::RowHeight => {
                         let column = *key == Attr::ColumnWidth;
                         let style = self.prefix(prefixes.style.as_ref(), "style")?;
