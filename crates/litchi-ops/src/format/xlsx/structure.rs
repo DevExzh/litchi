@@ -4,6 +4,7 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsx as xlsx;
 
+pub(super) mod create;
 pub(super) mod grid;
 
 use super::node::Node;
@@ -103,17 +104,13 @@ impl Xlsx {
             )
             .with_format(FileFormat::Xlsx));
         }
-        let placement = node.placement().cloned();
-        let (mut tab, mut settings) = crate::format::workbook::settings::split_add(node.props());
-        tab.retain(&mut |key, value| {
-            if super::layout::PAGE.lookup(key).is_some() {
-                settings.push(crate::Key::wire(key.to_owned()), value.clone());
-                return false;
-            }
-            true
-        });
-        let properties = super::sheet_write::admit_sheet_properties(Operation::Add, &tab)?;
-        let name = match properties.name {
+        let create::Creation {
+            mut tab,
+            placement,
+            skip,
+            settings,
+        } = create::parse(&node, self.0.owner.len())?;
+        let name = match tab.name.take() {
             Some(name) => name,
             None => {
                 let next = self.0.owner.len().checked_add(1).ok_or_else(|| {
@@ -133,14 +130,34 @@ impl Xlsx {
                 })?
             },
         };
+        let destination = insertion_destination(self, placement.as_ref())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        let position = add_at(
-            &mut edit,
-            name,
-            placement.as_ref(),
-            properties.hidden.unwrap_or(false),
-            self,
-        )?;
+        if skip && let Some(existing) = source.workbook_ref().sheet(name.as_str())? {
+            create::validate(&settings).map_err(|e| create::spelled(&settings, e))?;
+            let native = edit.commit().map_err(native_error)?;
+            let commit =
+                Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())?;
+            return Ok((commit, sheet_path(existing.position())));
+        }
+        let mut sheet = match destination {
+            MoveDestination::Position(i) if i == self.0.owner.len() => {
+                edit.add(name).map_err(native_error)?
+            },
+            MoveDestination::Before(i) | MoveDestination::Position(i) => edit
+                .add_before(name, i)
+                .map_err(native_error)?
+                .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?,
+            MoveDestination::After(i) => edit
+                .add_after(name, i)
+                .map_err(native_error)?
+                .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?,
+        };
+        if tab.very_hidden {
+            sheet.very_hide();
+        } else if tab.hidden == Some(true) {
+            sheet.hide();
+        }
+        let position = sheet.position();
         let native = edit.commit().map_err(native_error)?;
         let commit =
             Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())?;
@@ -152,7 +169,8 @@ impl Xlsx {
         let (middle, source, _, _) = commit.into_parts();
         let target = crate::IntoTarget::into_target(&path)?;
         let second = middle
-            .try_set_sheet(&target, &settings, limits)?
+            .try_set_sheet(&target, &settings, limits)
+            .map_err(|e| create::settings_error(&middle, &target, &settings, limits, e))?
             .ok_or_else(|| {
                 Error::new(
                     Code::InternalError,
@@ -160,13 +178,14 @@ impl Xlsx {
                 )
             })?;
         let charge = first_charge.max(second.snapshot_bytes());
+        let check_settings_ownership = second.check_settings_ownership;
         let (after, _, target, _) = second.into_parts();
         let excess = charge.saturating_sub(
             source
                 .retained_bytes()
                 .saturating_add(target.retained_bytes()),
         );
-        let result = Commit::from_metadata(
+        let mut result = Commit::from_metadata(
             self,
             after,
             source,
@@ -176,6 +195,7 @@ impl Xlsx {
             excess,
             limits.max_snapshot_bytes(),
         )?;
+        result.check_settings_ownership = check_settings_ownership;
         Ok((result, path))
     }
 
@@ -501,112 +521,33 @@ fn move_destination(file: &Xlsx, placement: &Placement<'_>) -> Result<MoveDestin
     }
 }
 
-fn add_at(
-    edit: &mut xlsx::workbook::Edit,
-    name: xlsx::sheet::Name,
-    placement: Option<&Placement<'_>>,
-    hidden: bool,
+fn insertion_destination(
     file: &Xlsx,
-) -> Result<usize> {
+    placement: Option<&Placement<'_>>,
+) -> Result<MoveDestination> {
+    let count = file.0.owner.len();
     let position = match placement {
-        None | Some(Placement::End) => {
-            let mut sheet = edit.add(name).map_err(native_error)?;
-            set_new_sheet_visibility(&mut sheet, hidden);
-            sheet.position()
-        },
-        Some(Placement::Start) => add_before_or_tail(edit, name, 0, hidden, file)?,
-        Some(Placement::Position(position)) => {
-            let position = position.get();
-            if position > file.0.owner.len() {
-                return Err(out_of_range(
-                    "the XLSX sheet insertion position is outside the workbook",
-                ));
-            }
-            if position == file.0.owner.len() {
-                let mut sheet = edit.add(name).map_err(native_error)?;
-                set_new_sheet_visibility(&mut sheet, hidden);
-                sheet.position()
-            } else {
-                let mut sheet = edit
-                    .add_before(name, position)
-                    .map_err(native_error)?
-                    .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-                set_new_sheet_visibility(&mut sheet, hidden);
-                sheet.position()
-            }
-        },
-        Some(Placement::Before(path)) => {
-            let anchor = sheet_position(&resolve_path(file, path)?)?;
-            let mut sheet = edit
-                .add_before(name, anchor)
-                .map_err(native_error)?
-                .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-            set_new_sheet_visibility(&mut sheet, hidden);
-            sheet.position()
-        },
-        Some(Placement::After(path)) => {
-            let anchor = sheet_position(&resolve_path(file, path)?)?;
-            let mut sheet = edit
-                .add_after(name, anchor)
-                .map_err(native_error)?
-                .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-            set_new_sheet_visibility(&mut sheet, hidden);
-            sheet.position()
+        None | Some(Placement::End) => count,
+        Some(Placement::Start) => 0,
+        Some(Placement::Position(position)) => position.get(),
+        Some(anchor @ (Placement::Before(_) | Placement::After(_))) => {
+            return move_destination(file, anchor);
         },
         Some(Placement::Into(path, position)) => {
-            let parent = resolve_path(file, path)?;
-            if parent.element() != Kind::Workbook {
+            if resolve_path(file, path)?.element() != Kind::Workbook {
                 return Err(refusal(
                     "an XLSX sheet can only be added within the workbook",
                 ));
             }
-            let position = position.map(Position::get).unwrap_or(file.0.owner.len());
-            if position > file.0.owner.len() {
-                return Err(out_of_range(
-                    "the XLSX sheet insertion position is outside the workbook",
-                ));
-            }
-            if position == file.0.owner.len() {
-                let mut sheet = edit.add(name).map_err(native_error)?;
-                set_new_sheet_visibility(&mut sheet, hidden);
-                sheet.position()
-            } else {
-                let mut sheet = edit
-                    .add_before(name, position)
-                    .map_err(native_error)?
-                    .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-                set_new_sheet_visibility(&mut sheet, hidden);
-                sheet.position()
-            }
+            position.map(Position::get).unwrap_or(count)
         },
     };
-    Ok(position)
-}
-
-fn add_before_or_tail(
-    edit: &mut xlsx::workbook::Edit,
-    name: xlsx::sheet::Name,
-    position: usize,
-    hidden: bool,
-    file: &Xlsx,
-) -> Result<usize> {
-    if file.0.owner.len() == 0 {
-        let mut sheet = edit.add(name).map_err(native_error)?;
-        set_new_sheet_visibility(&mut sheet, hidden);
-        return Ok(sheet.position());
+    if position > count {
+        return Err(out_of_range(
+            "the XLSX sheet insertion position is outside the workbook",
+        ));
     }
-    let mut sheet = edit
-        .add_before(name, position)
-        .map_err(native_error)?
-        .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-    set_new_sheet_visibility(&mut sheet, hidden);
-    Ok(sheet.position())
-}
-
-fn set_new_sheet_visibility(sheet: &mut xlsx::workbook::NewSheet<'_>, hidden: bool) {
-    if hidden {
-        sheet.hide();
-    }
+    Ok(MoveDestination::Position(position))
 }
 
 fn sheet_path(position: usize) -> Path<'static> {

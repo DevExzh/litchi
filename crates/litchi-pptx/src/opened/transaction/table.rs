@@ -336,10 +336,10 @@ impl Edit {
         shape: impl Into<crate::shape::Key<'k>>,
         change: impl FnOnce(&mut Properties),
     ) -> Result<bool> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         let key = shape.into();
         let owner = self.working.get_part(&selected.part_name)?;
-        crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
+        crate::parts::validate_content_type(owner, selected.content_type)?;
         let xml = owner.blob();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;
@@ -485,9 +485,9 @@ impl Edit {
         key: crate::shape::Key<'_>,
         change: Change<'_>,
     ) -> Result<(bool, Option<Position>)> {
-        let selected = self.resolve_slide(slide)?;
+        let selected = self.drawing_part(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
-        crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
+        crate::parts::validate_content_type(owner, selected.content_type)?;
         let xml = owner.blob();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;

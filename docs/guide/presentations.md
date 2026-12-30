@@ -153,6 +153,8 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 Add an `ole` to a slide with a local file path or a base64 `data:` URI in
 `src` (also `path`). Word, Excel and PowerPoint files keep their native
 format, including older binary files, macro-enabled files and templates.
+For a renamed Office Open XML file, the main part identifies the program
+and file type. The frame keeps the original file name unless you set `name`.
 Other files, including ZIP archives and OpenDocument files, go inside an
 OLE Package with their file name. Supply a `preview` image for the slide
 or keep the neutral page icon. The file, preview and other properties
@@ -252,11 +254,11 @@ equation leaves other text in the shape intact.
 
 ## Drawing order and connections in PPTX
 
-When adding a text box, shape, picture, table, chart or connector to a slide,
-use `--index`, `--before` or `--after` to choose its place. The index starts
+When adding a text box, shape, picture, table, chart or connector to a
+slide, group, slide master or slide layout, use `--index`, `--before` or `--after` to choose its place. The index starts
 at zero at the back and counts all drawings together. A group counts once.
-The anchor must be a top-level drawing on that slide. Omit placement to
-append at the front. Use only one placement option and leave out `zorder`
+The anchor must have the same parent as the new drawing. Omit placement
+to append at the front. Use only one placement option and leave out `zorder`
 when you supply one.
 
 ```sh
@@ -321,8 +323,27 @@ the connection but leaves that end of an existing line in place.
 On creation, an unresolved numeric site uses a facing edge for missing
 bounds. Explicit frame dimensions and flips take precedence.
 
+Removing a drawing leaves attached connectors in place and detaches only
+the ends bound to that drawing. Its animations and the effects triggered
+by clicking it are removed too. The command reports these changes as
+warnings, including the slide and the affected connectors or animations.
+
 PowerPoint shows no text on a connector, so `text` is refused there. Put a
 text box beside the line for a label.
+
+## Master and layout drawings in PPTX
+
+Use `/slideMaster[1]` as the parent to add a drawing to the first master.
+Use `/slideMaster[1]/slideLayout[2]` for its second layout. Remove a drawing
+by the path returned from the add. If a placeholder supplies a slide's
+title or other content, the error lists the slides that use it. Change
+their layout or remove the corresponding slide placeholders first.
+Dump replay uses the destination presentation’s masters and layouts. A
+warning identifies omitted master and layout drawings.
+
+```sh
+litchi add deck.pptx '/slideMaster[1]' --type textbox --prop text=Draft --prop width=3cm --prop height=1cm --index 0
+```
 
 ## Groups in PPTX
 
@@ -337,10 +358,19 @@ litchi add deck.pptx "/slide[1]" --type group --prop "shapes=1,/slide[1]/picture
 The group needs at least two drawings with the same parent. It takes the
 place of the topmost one in the drawing order, its frame is the box around
 them, and nothing moves on the slide. Animations and connectors of the
-members keep working. Placeholders and tables cannot be in a group, and a drawing with a
-comment is refused. `add` also takes the properties that `set` knows, such as
+members keep working. Grouping existing drawings excludes placeholders,
+tables and drawings with comments. `add` also takes the properties that `set` knows, such as
 `rotation`, `zorder` and `link`. Drawings that are now in the group have paths
 below it, and the numbers of the drawings after them change.
+
+To add a new drawing directly to a group, use the group as the parent.
+Supply coordinates in the group's child coordinate system. The group and
+its ancestors resize around the children while the other members keep
+their positions. A new connector can attach to siblings in the same group.
+
+```sh
+litchi add deck.pptx '/slide[1]/group[1]' --type shape --prop x=1cm --prop y=1cm --prop width=3cm --prop height=2cm --index 0
+```
 
 Set `ungroup=true` on a group, and nothing else, to put its members back in
 its place. They keep the position, size, rotation and mirroring they had in a
@@ -913,7 +943,9 @@ to append an effect. For example, `--prop effect=fade --prop class=exit
 --prop trigger=afterPrevious --prop duration=400` makes the object fade
 out after the preceding effect. Finite `duration` and `delay` are in
 milliseconds. Use `set` or `remove` at the effect path to change or
-delete one main-sequence effect. On a shape, `set` with
+delete one main-sequence effect. You can also remove an effect triggered
+by a click on another shape. Removing the last effect in the sequence
+releases its trigger. On a shape, `set` with
 `--prop animation=fly-in-left-500-after` replaces its main effects with
 one fly-in. Use `--prop animation=none` to clear them. Chart animations
 apply to the whole chart. A dump warns when a target or timing sequence
