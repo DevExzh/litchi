@@ -210,18 +210,22 @@ fn real_fixture_number_commit_reopens_and_preserves_other_streams() {
     let commit = edit.commit().expect("publish Number replacement");
     assert_eq!(commit.diagnostics().changed_number_fields(), 1);
     assert_eq!(commit.diagnostics().touched_streams(), 1);
+    // G3 feeds H3. Its saved "ECART" result owns a twelve-byte
+    // String record, so removing it also relocates both chart sheets.
+    assert_eq!(reference, Reference::new(2, 6).unwrap());
     assert_eq!(
         source.workbook_stream().len(),
-        commit.package().workbook_stream().len()
+        commit.package().workbook_stream().len() + 12
     );
-    assert!(
-        source
-            .workbook_stream()
-            .iter()
-            .zip(commit.package().workbook_stream())
-            .filter(|(left, right)| left != right)
-            .count()
-            <= 8
+    let restored = commit
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(commit.package())
+        .unwrap();
+    assert_eq!(
+        restored.package().workbook_stream(),
+        source.workbook_stream()
     );
 
     assert_other_streams_equal(source.bytes(), commit.package().bytes());
@@ -231,6 +235,13 @@ fn real_fixture_number_commit_reopens_and_preserves_other_streams() {
         .sheet(sheet_position)
         .and_then(litchi_xls::SheetMetadata::parsed_worksheet_index)
         .expect("edited tab remains a parsed worksheet");
+    let dependent = reopened
+        .xls_worksheet(parsed_index)
+        .unwrap()
+        .get_cell(2, 7)
+        .unwrap();
+    assert_eq!(dependent.value(), &CellValue::String(String::new()));
+    assert!(dependent.formula_metadata().unwrap().always_calculate());
     let cell = reopened
         .xls_worksheet(parsed_index)
         .expect("edited worksheet")

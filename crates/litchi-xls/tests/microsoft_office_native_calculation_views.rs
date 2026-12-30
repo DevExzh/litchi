@@ -219,8 +219,21 @@ fn native_cell_edit_preserves_calculation_view_records_and_other_cells() {
                 continue;
             }
             let other = b.get_cell(c.row() - 1, c.column() - 1).unwrap();
-            assert_eq!(c.value(), other.value());
             assert_eq!(c.formula(), other.formula());
+            // D2 uses B2, and the totals and average on both sheets
+            // use either D2 or the quantity range containing B2.
+            if matches!(
+                (name.as_str(), c.row(), c.column()),
+                ("Sheet1", 2, 4) | ("Sheet1", 6, 2 | 4) | ("Sheet1", 23, 2) | ("Sheet2", 3 | 4, 2)
+            ) {
+                assert_eq!(
+                    other.value(),
+                    &litchi_core::sheet::CellValue::String(String::new())
+                );
+                assert!(other.formula_metadata().unwrap().always_calculate());
+            } else {
+                assert_eq!(c.value(), other.value());
+            }
         }
     }
     let a = streams(&bytes);
