@@ -164,18 +164,20 @@ pub(crate) fn new_chart(
     }
     for (number, range, key) in range_series {
         let cache = series_range(host, &range, key, &mut staged)?;
+        if numbers.iter().min() == Some(&number) {
+            props
+                .check_points(&cache.points)
+                .map_err(|e| table.named(e, given))?;
+        }
         let dense = shared::join_values(&cache.numbers(key)?);
         props.dotted_series(number, shared::SeriesField::Values, &dense)?;
         references.push((number, cache, key));
     }
     let binding = match range {
-        Some(range) => Some(read_range(
-            host,
-            &range,
-            &mut props,
-            &mut staged,
-            &mut edits,
-        )?),
+        Some(range) => Some(
+            read_range(host, &range, &mut props, &mut staged, &mut edits)
+                .map_err(|e| table.named(e, given))?,
+        ),
         None => None,
     };
     if !references.is_empty() {

@@ -487,6 +487,7 @@ fn a_publication_index_counts_preflight_misses_but_the_window_does_not() {
         match result {
             ItemResult::Failed(e) => assert_eq!(e.item(), Some(i)),
             ItemResult::Applied(_) => assert!(![0, 2, 3, 10].contains(&i)),
+            ItemResult::Read(_) => panic!("unexpected read in an add-only batch"),
         }
     }
 }

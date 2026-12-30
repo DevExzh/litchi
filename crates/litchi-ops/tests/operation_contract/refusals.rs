@@ -64,7 +64,6 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         return rejected_batch(
             &b,
             match context {
-                "read-and-extended-commands" => r#"[{"command":"get","path":"/"}]"#,
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
                 "add-from" => r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
                 "move-properties" => {
@@ -326,19 +325,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             &["accent1=FF0000"],
         ),
         ("set", "graph-object") => change(&other(), "/slide[27]/chart[1]", &["title=New"]),
-        (_, "text-positions") => {
-            let a = add(
-                &deck,
-                s,
-                "shape",
-                &["text=Hello", "width=1in", "height=1in"],
-            );
-            if verb == "remove" {
-                a.remove("/slide[1]/shape[1]/p[1]/r[1]").map(drop)
-            } else {
-                insert(&a, "/slide[1]/shape[1]/p[1]", element, &[])
-            }
-        },
         (_, "table-layout") => {
             // Rotate the table group by 90 degrees in its OfficeArt properties.
             let mut data = fixture("ole/ppt/table-options.ppt").to_bytes().unwrap();
@@ -595,9 +581,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ),
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
-        },
-        ("batch", "workbook", "structural-and-coalesced-commands") => {
-            rejected_batch(f, r#"[{"command":"get","path":"/"}]"#)
         },
         ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
         ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),

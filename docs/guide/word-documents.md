@@ -182,6 +182,23 @@ the transport of compressed RTF documents. Cell, header and note text
 can span several character formatting groups. Replacement text takes
 the first group's formatting.
 
+Add an RTF `style` under `/styles` with a unique `name` and a `type` of
+`paragraph` (the default) or `character`. Use the same formatting keys
+as on a paragraph or run. For example, `fill` sets paragraph shading on
+a paragraph style and character shading on a character style. Use
+`/styles/Display` to change a style named Display, including its name.
+Renaming keeps references intact. Removing an unlocked non-default style
+leaves the direct formatting in place. Detach dependent styles in Word
+before removing their parent.
+
+On a body run, `rStyle` selects a character style by name. Set `rStyle` to
+an empty string to clear it. Explicit run settings in the same command
+take precedence.
+
+Changing an RTF style leaves existing text looking as it did before.
+Selecting the same style again keeps that formatting. To update the
+text too, set the new formatting on the affected paragraphs or runs.
+
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
@@ -190,7 +207,7 @@ spacing and kerning use the RTF defaults. Sparse styles can inherit them
 from a parent. An outline level of 9 means body text.
 
 Styles that need an undefined list override,
-a character border, patterned character shading, underline color or
+a character border, patterned character shading or
 character scaling cannot be applied. Document protection and paragraph
 boundaries inside a continuing group can also prevent the change.
 With `--unsupported warn` the CLI skips the style and keeps the other
@@ -203,8 +220,7 @@ and `font.hAnsi` separately. Use `font.ea` for East Asian text and
 `kern` is the threshold in half-points. The `lang.latin`, `lang.ea` and
 `lang.cs` properties take a Windows language tag such as `ja-JP` or a
 decimal language identifier. With proofing disabled, language reads retain
-the language Word saved for when proofing resumes. Style edits use fonts
-already in the file.
+the language Word saved for when proofing resumes. Style edits can also add fonts and colours.
 The `font.asciiTheme`, `font.hAnsiTheme`, `font.eaTheme` and `font.csTheme`
 properties select existing theme fonts, for example `majorEastAsia`.
 Reapplying a role preserves the font’s character set. A new selection uses
@@ -290,7 +306,7 @@ the current formatting alone would lose previous settings.
 
 To track a DOCX insertion, add a paragraph to `/body` or a run to a
 direct body paragraph without hyperlinks. A tracked addition cannot go
-inside a smart tag. Tracking is unavailable in cells,
+inside a smart tag. Tracked additions are unavailable in cells,
 headers, footers, notes and content controls. Supply `revision.author`
 alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
@@ -333,6 +349,30 @@ restore the original formatting. Changes by several authors at the end
 can require more than two passes. Litchi rejects both together with
 `action=reject` on `/revision`.
 
+To track a text or formatting change, supply the same revision metadata
+on `set`. Target a paragraph or run in the main document. Use `find`
+with `replace` for just the matching text, or with formatting alone to
+change the appearance of each match.
+
+```sh
+litchi set draft.docx '/body/p[1]/r[1]' --prop text="Revised wording" --prop revision.author=Ada
+litchi set draft.docx /body --prop find=April --prop replace=May --prop revision.author=Ada
+litchi set draft.docx '/body/p[2]' --prop align=center --prop revision.type=format --prop revision.author=Ada
+```
+
+For replacement text, omit `revision.type`. Word can show the new text
+as an insertion and the previous text as a deletion. A single edit can
+create several markers where the text spans runs. An explicit ID goes
+to the first new marker. Read run paths again after replacing text.
+Formatting changes keep the previous properties for rejection.
+`revision.type=format` is optional for formatting alone.
+
+A search at `/` also examines other stories. If a match lies in a header,
+footer or note, use `/body` to track just the main document. Review another
+author's insertion or pending formatting change before editing it. With
+`--unsupported warn`, a skipped tracking property can leave an ordinary
+edit. Use strict mode when tracking is required.
+
 To track a removal, supply revision metadata on a direct body paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
 and list Ada's deletions.
@@ -348,6 +388,11 @@ removal is `del`. A lone empty author requests an untracked removal.
 An explicit ID goes to the first deletion. A paragraph
 can have separate revisions for its runs and its break. At the end of the
 document the preceding break is deleted and the final mark stays in place.
+If you remove the only paragraph, Word keeps the final mark and its
+formatting. Litchi marks only the text for deletion in that case, and
+when a table or a range boundary such as a bookmark separates the final
+paragraph from its predecessor. A break inserted by another author also
+stays in place when you mark a single paragraph for deletion.
 If the last two paragraphs have different formatting, Word 2024 can leave
 a formatting change pending after Accept All. Check the revisions again.
 A deletion inside your own pending insertion cancels the inserted text.
@@ -366,7 +411,23 @@ to binary DOC, settle its deletions. That conversion can expose deleted
 text as ordinary text.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
-to review one DOCX change, or on `/revision` to review the main story atomically.
+to review one DOCX change. The unfiltered `/revision` command also reviews
+headers, footers, footnotes, endnotes and comments. A header or footer
+shared by several sections is reviewed once. Indexed and filtered paths
+still address the main story.
+
+If a change cannot be reviewed safely, a bulk command leaves it in place
+and reports its original position and the reason in a warning. The same
+warnings appear in both batch modes. Use `File::apply` to inspect them in
+Rust.
+
+Direct `File::set` and `Edit::set` calls require the main story to succeed.
+They review each related header, footer, notes or comments part as a unit.
+If any change in that part is unsafe, the entire part stays unchanged.
+Run `query revision` again for the remaining main-story changes and their
+current positions. For pending changes in other parts, use the warnings
+from `File::apply` or a batch, or inspect the document in Word.
+
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
 works with `get` and as a review target in single commands, batches and
 transactions. Keep the XML names and their casing exactly
@@ -383,7 +444,8 @@ joined paragraph takes the style, numbering and other formatting of the
 following paragraph, even if either paragraph is empty. For consecutive
 marks, the last paragraph supplies the formatting. A section break on a
 removed mark disappears. Immediately before a table, the text joins the
-first paragraph of the first cell. Bookmarks and other range boundaries
+first paragraph of the first cell. A bookmark at the start of the cell
+still covers just the original text. Bookmarks and other range boundaries
 between the paragraphs stay between their runs. A single-paragraph content
 control can become an inline control around its own runs.
 
@@ -392,8 +454,8 @@ mark keeps the paragraph in place. Rejecting an inserted final paragraph
 in a cell leaves an empty paragraph. Accepting its full deletion removes
 it if the cell still has a preceding paragraph. A fully removed paragraph
 before a table of contents leaves the contents unchanged. If joining text
-would discard a custom XML block or split a control, review fails without
-changing the document.
+would discard a custom XML block or split a control, the mark stays
+open for review in Word.
 
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
@@ -401,8 +463,8 @@ complete named inline move or a whole-paragraph move reviews both sides,
 including the moved paragraph marks. Text before the move range stays
 at its original location and joins the following paragraph when the mark
 goes. If text inside the outgoing range would spill into another paragraph,
-review names the affected move and leaves the document unchanged. An ambiguous historical list definition also returns
-`unsupported_capability` and preserves the document. Review works while
+review names the affected move. An ambiguous historical list definition
+also needs manual review. Review works while
 Word's Track Changes setting is on. Ordinary untracked content writes are
 refused while tracking is on. Document and write protection still apply to
 review.
@@ -1354,6 +1416,31 @@ For paragraph additions and edits, `listStyle` accepts `bullet`, `ordered` or
 `none`. Use `numId` to select an existing list, `numLevel` for a level from
 zero through eight, and `start` to restart numbering. New tables can take
 `align` and an `indent` in twips.
+
+Add an `abstractNum` under `/numbering` to define a nine-level list.
+Use `format` for the number format, `text` for the first label, `start`
+for its starting value and `indent` for the left indent in twips.
+A new `num` takes the definition’s `id` as `abstractNumId`. Its own
+`id` is the `numId` to use on paragraphs. These IDs can differ from the
+one-based positions in paths. Selecting a list with `numId` copies the
+level’s left indent to the paragraph. A separate paragraph indent takes
+precedence, including an explicit `indent=0pt` in the same command.
+Changing the level later leaves existing paragraph indents in place.
+
+```sh
+litchi add report.rtf /numbering --type abstractNum --prop id=12 --prop format=upperRoman --prop 'text=%1)'
+litchi add report.rtf /numbering --type num --prop id=9 --prop abstractNumId=12
+litchi set report.rtf '/body/p[1]' --prop numId=9
+```
+
+For the first definition and instance, use
+`/numbering/abstractNum[1]/level[1]` to set `numFmt`, `lvlText`, `start`
+or `indent`, and `/numbering/num[1]` to restart the first level with
+`start`. The label can use `%1` through the current level, up to `%9`.
+A bullet takes one character. Remove unused instances before removing
+their definition. Older `\pn` numbering belongs to an individual
+paragraph. It has no shared definition or instance to edit at these paths
+and stays in the source when editing the modern lists.
 
 ## Section settings in binary Word documents
 

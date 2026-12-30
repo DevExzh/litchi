@@ -54,6 +54,7 @@ from ._enums import (
     ViewMode,
 )
 from . import vocabulary as _v
+from ._extract import ExtractionReport as _ExtractionReport
 from .types import (
     AnnotatedView,
     CellValue,
@@ -61,6 +62,7 @@ from .types import (
     BatchItem,
     Capabilities,
     JsonInput,
+    JsonValue,
     Metadata,
     NodeView,
     OutlineView,
@@ -848,6 +850,11 @@ class File:
     def locked(self) -> bool:
         """Whether the File is encrypted and locked: it reads and writes
         nothing. False after ``close()``."""
+        ...
+    def extract(
+        self, target: str, output: StrPath, *, overwrite: bool = False, max_bytes: Optional[int] = None
+    ) -> _ExtractionReport:
+        """Report saved files, skipped nodes and any error that stopped extraction."""
         ...
     def get(
         self, path: PathArg, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
@@ -3212,6 +3219,8 @@ class ItemResult:
     def path(self) -> Optional[Path]: ...
     @property
     def matched(self) -> Optional[int]: ...
+    @property
+    def output(self) -> JsonValue: ...
     @property
     def warnings(self) -> List[ItemWarning]: ...
     @property

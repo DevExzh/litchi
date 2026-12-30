@@ -11,7 +11,7 @@ use litchi_ppt::comments::{CommentChange, DateTime, NewComment};
 use litchi_ppt::text_edit::TextLanguage;
 
 mod insert;
-pub(super) use insert::add_run;
+pub(super) use insert::{add_run, remove_text};
 
 use super::super::Ppt;
 use super::super::elements::Element;

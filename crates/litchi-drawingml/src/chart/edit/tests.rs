@@ -861,3 +861,105 @@ fn reset_layout_preserves_opaque_markup_and_cleans_empty_containers() {
         assert!(!reset(second.package(), [true; 4]).diagnostics().changed());
     }
 }
+
+#[test]
+fn point_edits_follow_sparse_indices_and_keep_the_existing_outline() {
+    use super::SeriesFormat;
+    use crate::color::Argb;
+    let point = concat!(
+        r#"<c:dPt><c:idx val="1"/><c:spPr>"#,
+        r#"<a:solidFill><a:srgbClr val="abcdef"></a:srgbClr></a:solidFill>"#,
+        r#"<a:ln w="20320"><a:prstDash val="dot"/></a:ln></c:spPr>"#,
+        r#"<c:extLst><c:ext uri="other"><x:future/></c:ext></c:extLst></c:dPt>"#
+    );
+    let cache = r#"<c:numCache><c:ptCount val="2"/><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache>"#;
+    let xml = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace("<c:cat>", &format!("{point}<c:cat>"))
+        .replace("</c:numRef>", &format!("{cache}</c:numRef>"))
+        .replace(r#"<c:idx val="0"/>"#, r#"<c:idx val="7"/>"#);
+    let snapshot = Package::from_xml(xml.clone().into_bytes()).unwrap();
+    let mut edit = snapshot.edit();
+    let rgb = Argb::parse("ABCDEF").unwrap();
+    assert!(
+        edit.format_series(Some(7), SeriesFormat::PointColor(0, rgb))
+            .is_err()
+    );
+    edit.format_series(Some(7), SeriesFormat::PointColor(1, rgb))
+        .unwrap();
+    edit.format_series(Some(7), SeriesFormat::PointLine(1, rgb))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let expected = xml.replace(
+        "<a:prstDash",
+        r#"<a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill><a:prstDash"#,
+    );
+    assert_eq!(
+        std::str::from_utf8(commit.package().xml_bytes()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn an_explicit_negative_point_fill_overrides_only_its_own_inversion() {
+    use super::SeriesFormat as F;
+    use crate::chart::authoring::{Kind, Series, Spec, Variant};
+    use crate::color::Argb;
+    let spec =
+        Spec::new(Variant::new(Kind::Column)).with_series(Series::new("Sales", vec![5., -2., -4.]));
+    let red = Argb::parse("FF0000").unwrap();
+    let body = String::from_utf8(
+        spec.with_series_formats(vec![F::Invert(true), F::PointColor(1, red)])
+            .to_xml(None)
+            .unwrap(),
+    )
+    .unwrap();
+    let flag = r#"<c:invertIfNegative val="0"/>"#;
+    assert!(body.contains(r#"<c:invertIfNegative val="1"/><c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/><c:spPr>"#));
+    for existing in ["", flag, r#"<c:invertIfNegative val="1"/>"#] {
+        let xml = body.replace(flag, existing);
+        let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+        edit.format_series(Some(0), F::PointColor(1, red)).unwrap();
+        assert_eq!(
+            edit.commit().unwrap().package().xml_bytes(),
+            body.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_new_point_copies_visuals_without_the_series_extension_lists() {
+    use super::SeriesFormat;
+    use crate::chart::authoring::{Kind, Series, Spec, Variant};
+    use crate::color::Argb;
+    let spec =
+        Spec::new(Variant::new(Kind::Column)).with_series(Series::new("Sales", vec![2., 3.]));
+    let base = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
+    let ext = r#"<a:extLst><a:ext uri="future"/></a:extLst>"#;
+    let line = format!(r#"<a:ln w="25400"><a:prstDash val="dash"/>{ext}</a:ln>"#);
+    let effects = r#"<a:effectLst><a:softEdge rad="38100"/></a:effectLst>"#;
+    let shape = format!("<c:spPr>{line}{effects}{ext}</c:spPr>");
+    let xml = base.replace("<c:val>", &format!("{shape}<c:val>"));
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    edit.format_series(
+        Some(0),
+        SeriesFormat::PointColor(1, Argb::parse("112233").unwrap()),
+    )
+    .unwrap();
+    let result = edit.commit().unwrap();
+    let text = std::str::from_utf8(result.package().xml_bytes()).unwrap();
+    assert!(text.contains(&shape));
+    assert_eq!(text.matches(ext).count(), 2);
+    let point = text
+        .split_once("<c:dPt>")
+        .unwrap()
+        .1
+        .split_once("</c:dPt>")
+        .unwrap()
+        .0;
+    assert!(
+        point.contains(&line.replace(ext, "")) && point.contains(effects),
+        "{point}"
+    );
+    assert!(point.contains(r#"<c:invertIfNegative val="0"/>"#));
+}
