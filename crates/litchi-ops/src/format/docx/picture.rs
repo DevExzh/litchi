@@ -508,14 +508,12 @@ impl Docx {
         });
         targets.dedup();
         self.owner().check_source()?;
-        let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
-        let WorkEdit::Eager(eager) = &mut edit else {
-            return Err(refusal("pictures need the owning package editor"));
-        };
+        let mut edit = WorkEdit::from(editor)?;
         for (paragraph, ordinal) in &targets {
-            eager
-                .remove_picture_at(paragraph, *ordinal)
-                .map_err(Error::from)?;
+            match &mut edit {
+                WorkEdit::Eager(edit) => edit.remove_picture_at(paragraph, *ordinal)?,
+                WorkEdit::Source(edit) => edit.remove_picture_markup(paragraph, *ordinal)?,
+            }
         }
         edit.commit(self)
     }

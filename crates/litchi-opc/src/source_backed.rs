@@ -51,6 +51,7 @@ use std::time::Duration;
 mod artifact_restore;
 mod edit_source;
 mod materialize;
+mod removal;
 mod revision;
 mod view;
 pub use artifact_restore::SourceArtifactRestoreProof;
@@ -3175,6 +3176,8 @@ struct PreparedTopologyTotals {
 }
 
 struct PreparedTopologyRetention {
+    // Only typed deletions can be reconstructed by comparing the catalogs.
+    removals_only: bool,
     _metadata_reservation: Option<Arc<Reservation>>,
     omitted_members: Vec<String>,
     appended: Vec<Arc<soapberry_zip::RegeneratedEntry>>,
@@ -9588,6 +9591,12 @@ impl SourceBackedPackage {
                 no_op: true,
             });
         }
+        let removals_only = plan.additions.is_empty()
+            && plan.raw_relationships.is_empty()
+            && plan.raw_content_types.is_none()
+            && plan.relationships.iter().all(|change| {
+                matches!(change.operation, TopologyRelationshipOperation::Remove { .. })
+            });
         let introduces_signature = plan.introduces_signature_infrastructure();
         self.validate_topology_source_boundary()?;
         if self.has_encrypted_entries() {
@@ -11964,6 +11973,7 @@ impl SourceBackedPackage {
         Ok(PreparedTopologyState {
             changed,
             retained: Some(Arc::new(PreparedTopologyRetention {
+                removals_only,
                 _metadata_reservation: retention_reservation,
                 omitted_members,
                 appended,

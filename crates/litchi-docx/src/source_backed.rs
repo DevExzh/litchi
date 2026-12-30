@@ -1243,7 +1243,7 @@ impl Package {
     /// Returns an error when the source changed, for an external chart
     /// relationship, or for a target that is not a chart part.
     pub fn chart_xml(&self, relationship_id: &str) -> Result<Option<Vec<u8>>> {
-        let package = self.source_backed_package()?;
+        let package = self.document_topology()?;
         let main = package.main_document_part()?;
         let Some(relationship) = main.rels().get(relationship_id) else {
             return Ok(None);

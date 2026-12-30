@@ -97,3 +97,28 @@ impl Edit<Package> {
         Ok(())
     }
 }
+
+impl crate::document::Snapshot {
+    /// Reconcile this main part with a validated successor. Compound edits
+    /// that also release notes still need the owning story editor.
+    #[doc(hidden)]
+    pub fn try_release_main(
+        &self,
+        graph: &litchi_opc::PreparedTopology,
+    ) -> Option<litchi_opc::PreparedTopology> {
+        let strict = self.word_namespace() == stories::word_namespace(true);
+        let main = graph.main_document_part().ok()?;
+        let mut old = references(self.xml_bytes(), strict).ok()?;
+        let current = references(main.data().ok()?.as_bytes(), strict).ok()?;
+        if !old.footnotes.is_subset(&current.footnotes)
+            || !old.endnotes.is_subset(&current.endnotes)
+        {
+            return None;
+        }
+        old.links.retain(|id| !current.links.contains(id));
+        if old.links.is_empty() {
+            return Some(graph.clone());
+        }
+        graph.try_release_relationships(main.partname(), &old.links)
+    }
+}

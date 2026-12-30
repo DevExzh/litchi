@@ -564,6 +564,21 @@ impl Edit<Package> {
     }
 }
 
+impl Edit<crate::source_backed::Package> {
+    /// Stage just the drawing removal. The caller reconciles relationships
+    /// against the complete main part after all selections have been edited.
+    #[doc(hidden)]
+    pub fn remove_picture_markup(
+        &mut self,
+        paragraph: &ElementPath,
+        picture: Position,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .rewrite_picture_at(paragraph, picture, None)?;
+        Ok(())
+    }
+}
+
 // Only validated Word tokens are interpolated into placement markup.
 fn validate_layout(crop: &[Option<i32>; 4], position: Option<&FloatingPosition>) -> Result<()> {
     let invalid = || Error::Refused {

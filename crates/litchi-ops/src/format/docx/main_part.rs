@@ -112,6 +112,23 @@ impl Docx {
         } else if !stories.is_empty() {
             self.check_review_policy()?;
         }
+        if stories.is_empty()
+            && released(&before, &after)
+            && let DocxOwner::Source(package) = self.owner()
+            && self.signature() != crate::format::signature::Signature::RemovalAuthorized
+        {
+            if !review {
+                package.check_document_edit_policy()?;
+            }
+            let graph = package.document_topology()?;
+            let main = graph.main_document_part()?;
+            if let Ok(changed) = graph.apply_xml_bytes(main.partname(), &before, after.clone())
+                && let Some(cleaned) = source.try_release_main(&changed)
+            {
+                let next = self.adopt_source_package(package.with_prepared_topology(cleaned)?)?;
+                return Ok(Commit::from_main(next, before, after, operations));
+            }
+        }
         self.publish_parts(
             before,
             after,
@@ -135,6 +152,7 @@ impl Docx {
     /// operation already maintains its own relationships and resources.
     pub(super) fn release_removed_content(
         &self,
+        candidate: &Docx,
         patch: &litchi_docx::document::Patch,
         operations: usize,
         budget: Option<usize>,
@@ -159,6 +177,20 @@ impl Docx {
         }
         if !check || !released(patch.source().xml_bytes(), patch.target().xml_bytes()) {
             return Ok(None);
+        }
+        // The native edit has already published and validated the XML.
+        if let DocxOwner::Source(package) = candidate.owner()
+            && let Some(cleaned) = patch
+                .source()
+                .try_release_main(&package.document_topology()?)
+        {
+            let next = candidate.adopt_source_package(package.with_prepared_topology(cleaned)?)?;
+            return Ok(Some(Commit::from_main(
+                next,
+                patch.source().shared_xml()?,
+                patch.target().shared_xml()?,
+                operations,
+            )));
         }
         self.publish_parts(
             patch.source().shared_xml()?,
