@@ -111,3 +111,70 @@ fn excel_tables_move_with_both_inputs_and_their_headings() {
     let err = file.remove("/Sheet1/col[H]").unwrap_err();
     assert!(err.message().contains("input"), "{err}");
 }
+
+#[test]
+fn what_if_inputs_require_exact_outputs_and_keep_the_table() {
+    let file = litchi_ops::open_bytes(OWNERS.to_vec()).unwrap();
+    let old = records(&file, kind::TABLE);
+    for (i, path, before, after) in [
+        (0, "/Sheet1/J4:J7", "=TABLE(,$H$4)", "TABLE(,H5)"),
+        (1, "/Sheet1/M4:P7", "TABLE(H5,H4)", "table(H4, H5)"),
+    ] {
+        let set = |file: &File, formula: &str| {
+            file.set(path, props! {Key::wire("formula")=>formula})
+                .unwrap()
+        };
+        assert_eq!(set(&file, before).to_bytes().unwrap(), OWNERS);
+        let changed = set(&file, after);
+        let new = records(&changed, kind::TABLE);
+        let mut expected = old.clone();
+        expected[i][16] = if i == 0 { 4 } else { 3 };
+        if i == 1 {
+            expected[i][24] = 4;
+        }
+        assert_eq!(new, expected);
+        assert_eq!(
+            changed.to_bytes().unwrap(),
+            set(&changed, after).to_bytes().unwrap()
+        );
+        assert_eq!(records(&set(&changed, before), kind::TABLE), old);
+    }
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (path, value) in [
+        ("/Sheet1/J4", "TABLE(,H5)"),
+        ("/Sheet1/J4:J7", "TABLE(H5,)"),
+        ("/Sheet1/J4:J7", "TABLE(,I4)"),
+        ("/Sheet1/J4:J7", "TABLE(,J7)"),
+        ("/Sheet1/M4:P7", "TABLE(,H4)"),
+        ("/Sheet1/H4", "TABLE(,H4)"),
+    ] {
+        for pairs in [
+            props! {Key::wire("FoRmUlA")=>value, Key::wire("bold")=>true},
+            props! {Key::wire("bold")=>true, Key::wire("FoRmUlA")=>value},
+        ] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_props(pairs).unwrap());
+            let result = file.apply_with(item.clone(), &warn).unwrap();
+            assert_eq!(result.value().warnings[0].property_wire(), Some("FoRmUlA"));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+                assert_eq!(records(batch.file(), kind::TABLE), old);
+                assert_eq!(
+                    read(batch.file(), path.split(':').next().unwrap(), "font.bold").as_deref(),
+                    Some("true")
+                );
+                assert!(
+                    matches!(&batch.value()[0],ItemResult::Applied(a) if a.warnings[0].property_wire()==Some("FoRmUlA"))
+                );
+            }
+        }
+    }
+    let err = file
+        .set(
+            "/Sheet1/J4:J7",
+            props! {Key::wire("formula")=>"TABLE(,XFE1)"},
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+}

@@ -3251,7 +3251,7 @@ fn semantic_changes(draft: &Draft, after: &Snapshot, maximum: usize) -> Result<V
             resource: "semantic cell patch changes",
             source,
         })?;
-    let anchors = draft.changed_array_anchors()?;
+    let anchors = draft.changed_group_anchors()?;
     for reference in references {
         let before = before_by_reference.get(&reference);
         let destination = after_by_reference.get(&reference);
