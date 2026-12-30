@@ -3,6 +3,20 @@
 use super::{Command, ElementKind, Error, File, FileFormat, Node, Out, PropValue, trial};
 use crate::{Code, Key, node::Value, transaction::SemanticLimits};
 
+fn skipped(out: &mut Out, props: &crate::Props<'_>) {
+    let mut message = String::from("dump skipped document properties to keep the batch replayable");
+    for (i, (name, _)) in props.iter().enumerate() {
+        message.push_str(if i == 0 { " (" } else { ", " });
+        message.push_str(name.as_str());
+    }
+    message.push(')');
+    out.warnings.push(
+        Error::new(Code::UnsupportedProperty, message)
+            .with_property_wire("metadata")
+            .with_format(out.format),
+    );
+}
+
 pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
     let format = out.format;
     if matches!(format, FileFormat::Odt | FileFormat::Rtf) {
@@ -82,10 +96,7 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
     }
     if size > 1024 * 1024 || out.items.len().saturating_add(props.len()) >= limits.max_operations()
     {
-        warn(
-            out,
-            "dump skipped document properties to keep the batch within its replay limits",
-        );
+        skipped(out, &props);
         return;
     }
     let before = out.items.len();
@@ -162,19 +173,17 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
 
         let mut ranks = vec![0; out.items.len()];
         ranks[position] = 1;
+        let mut omitted = None;
         trial::settle(
             format,
             &mut out.items,
             &mut ranks,
             true,
             &|_, _| limits.max_snapshot_bytes(),
-            &mut |_, _, _| {},
+            &mut |_, _, item| omitted = item.props,
         );
-        if out.items.len() == before {
-            warn(
-                out,
-                "dump skipped document properties that could not replay with the document",
-            );
+        if let Some(props) = omitted {
+            skipped(out, &props);
         }
     }
 }

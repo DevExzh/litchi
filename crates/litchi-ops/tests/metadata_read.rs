@@ -337,3 +337,6 @@ mod privacy;
 
 #[path = "metadata_read/language.rs"]
 mod language;
+
+#[path = "metadata_read/limits.rs"]
+mod limits;
