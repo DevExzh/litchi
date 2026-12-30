@@ -418,3 +418,17 @@ fn a_unicode_control_has_the_same_run_when_read_and_edited() {
     let edited = f.set(path, Props::from_wire([("text", "you")])).unwrap();
     assert_eq!(text(&edited, P), "Textyou End");
 }
+
+#[test]
+fn removing_the_first_paragraph_keeps_the_table_entry_control() {
+    let f = open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/btlr-cell.rtf"
+        )
+        .as_slice(),
+    )
+    .unwrap();
+    let edited = f.remove(P).unwrap();
+    assert_eq!(text(&edited, P), "AAA2.");
+    assert_eq!(text(&edited, NEXT), "BBB1.");
+}

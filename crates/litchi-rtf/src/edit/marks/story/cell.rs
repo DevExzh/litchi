@@ -259,6 +259,7 @@ impl Edit {
             content,
             bytes.get(p.mark.clone()).ok_or_else(boundary)?,
             terminated,
+            properties(&self.source, p.edges.before)?.3,
         )?;
         // An empty cell can start immediately after an undelimited
         // control, including the preceding cell's mark.
@@ -330,18 +331,25 @@ fn needs_space(first: Option<&u8>) -> bool {
     first.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'-'))
 }
 
-fn restore(bytes: &[u8], mark: &[u8], terminated: bool) -> Result<Vec<u8>, Error> {
+fn restore(bytes: &[u8], mark: &[u8], terminated: bool, in_table: bool) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     let mut scanner = Scanner { bytes, pos: 0 };
     let mut last = None;
-    let mut reset = None;
+    // Deleting the first paragraph can also delete the only table
+    // entry control. Supply it if neither the enclosing state nor the
+    // remaining paragraph puts the text in the cell.
+    let mut reset = (!in_table).then_some(0);
+    let enter = |out: &mut Vec<u8>, at: usize| {
+        let control: &[u8] = if at == 0 { br"\intbl " } else { br"\intbl" };
+        out.splice(at..at, control.iter().copied());
+    };
     while let Some((item, span)) = next_item(&mut scanner) {
         let raw = bytes.get(span.clone()).ok_or_else(boundary)?;
         if let Item::Word { word: (a, b), .. } = item {
             match bytes.get(a..b).ok_or_else(boundary)? {
                 b"par" => {
                     if let Some(at) = reset.take() {
-                        out.splice(at..at, br"\intbl".iter().copied());
+                        enter(&mut out, at);
                     }
                     last = Some(out.len()..out.len() + raw.len());
                 },
@@ -366,7 +374,7 @@ fn restore(bytes: &[u8], mark: &[u8], terminated: bool) -> Result<Vec<u8>, Error
         out.extend_from_slice(raw);
     }
     if let Some(at) = reset {
-        out.splice(at..at, br"\intbl".iter().copied());
+        enter(&mut out, at);
     }
     if terminated {
         out.splice(last.ok_or_else(boundary)?, mark.iter().copied());
