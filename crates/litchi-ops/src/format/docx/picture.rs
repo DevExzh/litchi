@@ -458,9 +458,7 @@ impl Docx {
         if let Some(decorative) = p.decorative {
             change = change.with_decorative(decorative);
         }
-        if let Some(src) = p.src {
-            change = change.with_image(image("src", &src)?);
-        }
+        let replacement = p.src.map(|src| image("src", &src)).transpose()?;
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {
             let Value::Picture(picture) = &node.value else {
@@ -471,6 +469,19 @@ impl Docx {
             };
             let (paragraph, ordinal) = picture_target(self, node)?;
             let mut change = change.clone();
+            if let Some(data) = &replacement {
+                let id = picture.r_embed();
+                if picture.original_embed() != id
+                    || !super::parts::source_or(
+                        self,
+                        |p| p.related_part_payload(None, id),
+                        |p| p.related_part_payload(None, id),
+                    )?
+                    .is_some_and(|bytes| bytes.as_slice() == data)
+                {
+                    change = change.with_image(data.clone());
+                }
+            }
             if p.width.is_some() || p.height.is_some() {
                 change = change.with_size(
                     p.width.unwrap_or(picture.width_emu()),
