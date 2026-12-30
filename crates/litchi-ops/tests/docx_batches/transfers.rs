@@ -296,3 +296,35 @@ fn adjacent_table_copies_keep_a_paragraph_between_tables() {
         .count();
     assert_eq!(between, 2);
 }
+
+#[test]
+fn copying_before_a_wrapped_row_preserves_the_wrapper_and_addresses_the_copy() {
+    let row =
+        |text: &str| format!("<w:tr><w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc></w:tr>");
+    let wrapped = format!(
+        "<w:sdt><w:sdtPr/><w:sdtContent>{}</w:sdtContent></w:sdt>",
+        row("wrapped")
+    );
+    let table = format!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid>{}{wrapped}{}</w:tbl>"#,
+        row("first"),
+        row("last")
+    );
+    let file = litchi_ops::open_bytes(super::bytes_with_xml(
+        &super::XML.replace("<w:body>", &format!("<w:body>{table}")),
+    ))
+    .unwrap();
+    let input = items(
+        r#"[{"command":"add","parent":"/body/tbl[1]","from":"/body/tbl[1]/tr[1]","before":"/body/tbl[1]/tr[2]"}]"#,
+    );
+    let result = file.apply(&input[0]).unwrap();
+    let path = result.value().path.as_ref().unwrap();
+    assert_eq!(path.to_string(), "/body/tbl[1]/tr[2]");
+    assert_eq!(
+        content(result.file(), &format!("{path}/tc[1]/p[1]")),
+        "first"
+    );
+    assert!(
+        super::main_document_xml(result.file()).contains(&format!("{}{wrapped}", row("first")))
+    );
+}
