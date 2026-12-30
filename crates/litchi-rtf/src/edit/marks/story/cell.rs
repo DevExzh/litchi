@@ -23,6 +23,7 @@ pub(super) struct Place {
     pub(super) mark: Range<usize>,
     pub(super) prefix: Range<usize>,
     pub(super) lead: Range<usize>,
+    shared: bool,
 }
 
 /// Find each cell by the terminator recorded when it was parsed. A Word
@@ -37,6 +38,7 @@ pub(super) fn locate(
     for (t, table) in package.tables().iter().enumerate() {
         for (r, row) in table.rows().iter().enumerate() {
             let mut inherited = 0..0;
+            let mut continued = false;
             for (c, cell) in row.cells().iter().enumerate() {
                 let key = (t, r, c);
                 let Some(story) = package.model().text_provenance().cell(key) else {
@@ -56,14 +58,31 @@ pub(super) fn locate(
                 }
                 let mut start = before;
                 let mut depth = 0;
+                let mut reset = None;
+                let mut open = None;
                 for (j, token) in source.tokens.iter().enumerate().take(i).skip(before) {
                     match token {
                         Token::Control(C::CellX(_) | C::TableRow) => {
                             start = j + 1;
                             depth = 0;
+                            reset = None;
+                            continued = false;
                         },
-                        Token::OpenBrace => depth += 1,
-                        Token::CloseBrace if depth == 0 => start = j + 1,
+                        Token::Control(C::Pard | C::InTable) if depth == 0 && reset.is_none() => {
+                            reset = Some(j)
+                        },
+                        Token::Control(C::Pard) if depth == 0 => reset = Some(j),
+                        Token::OpenBrace => {
+                            if depth == 0 {
+                                open = Some(j);
+                            }
+                            depth += 1;
+                        },
+                        Token::CloseBrace if depth == 0 => {
+                            start = j + 1;
+                            continued = false;
+                            reset = None;
+                        },
                         Token::CloseBrace => depth -= 1,
                         _ => {},
                     }
@@ -73,7 +92,7 @@ pub(super) fn locate(
                     depth -= 1;
                     end += 1;
                 }
-                if depth != 0 {
+                if depth > 1 || (continued && depth != 0) {
                     continue;
                 }
                 cursor = end;
@@ -111,6 +130,26 @@ pub(super) fn locate(
                 } else {
                     inherited.clone()
                 };
+                // Word can leave a run group open across cell marks. Close
+                // it only in the temporary document, and carry its opening
+                // controls to the next cell.
+                let shared = continued || depth == 1;
+                if depth == 1 {
+                    let Some(group) = open else { continue };
+                    let mut stop = group + 1;
+                    while stop < i
+                        && matches!(source.tokens.get(stop),Some(Token::Control(c)) if c.is_character_formatting())
+                    {
+                        stop += 1;
+                    }
+                    inherited = source
+                        .spans
+                        .get(reset.unwrap_or(group))
+                        .ok_or_else(boundary)?
+                        .start
+                        ..source.spans.get(stop).ok_or_else(boundary)?.start;
+                    continued = true;
+                }
                 places.push((
                     key,
                     Place {
@@ -118,6 +157,7 @@ pub(super) fn locate(
                         mark,
                         prefix,
                         lead,
+                        shared,
                     },
                 ));
             }
@@ -196,6 +236,9 @@ impl StoryPlaces {
         )?;
         content.extend_from_slice(br"\par ");
         content.extend_from_slice(bytes.get(p.mark.end..p.range.end).ok_or_else(boundary)?);
+        if p.shared {
+            content.push(b'}');
+        }
         let doc = if editable {
             self.assemble(&content, None)?
         } else {
@@ -256,6 +299,9 @@ impl Edit {
             bytes.get(p.mark.clone()).ok_or_else(boundary)?,
             terminated,
         )?;
+        if p.shared && (changed_prefix || new.pop() != Some(b'}')) {
+            return Err(boundary());
+        }
         // A cell may set state inherited by its neighbour. If an edit
         // changes those initial controls, keep them outside a fresh scope.
         let original = bytes.get(p.lead.clone()).ok_or_else(boundary)?;

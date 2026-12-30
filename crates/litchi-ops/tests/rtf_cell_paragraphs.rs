@@ -140,3 +140,40 @@ fn cell_warnings_keep_supported_properties() {
         }
     }
 }
+
+#[test]
+fn body_queries_and_cell_resets_keep_their_scope() {
+    let source = br"{\rtf1\ansi\pard Body\par\trowd\cellx2000\cellx4000\pard\intbl A\par\pard\intbl B\cell\pard\intbl\qr Caf\'e9\par Second\cell\row\pard End\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    for query in ["p", "/body/p"] {
+        assert_eq!(file.query(query).unwrap().count(), 2);
+    }
+    assert_eq!(file.query("tc > p").unwrap().count(), 4);
+    let next = "/body/tbl[1]/tr[1]/tc[2]";
+    for (path, value) in [(next, "Café\nSecond"), (NEXT, "Café")] {
+        let same = file.set(path, Props::from_wire([("text", value)])).unwrap();
+        assert!(same.to_bytes().unwrap() == source);
+    }
+    let changed = file
+        .set(CELL, Props::from_wire([("text", "New\nLines\nHere")]))
+        .unwrap();
+    assert_eq!(text(&changed, CELL), "New\nLines\nHere");
+    assert_eq!(text(&changed, next), "Café\nSecond");
+    assert_eq!(prop(&changed, NEXT, "align"), "right");
+    assert_eq!(prop(&changed, &format!("{next}/p[2]"), "align"), "right");
+}
+
+#[test]
+fn word_can_share_a_run_group_across_two_cell_marks() {
+    let src=br"{\rtf1\ansi\trowd\cellx1400\cellx3000\pard\intbl\qc One\par\pard\intbl\ql {\b Two\cell Three\cell }\row}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    assert_eq!(text(&file, CELL), "One\nTwo");
+    assert_eq!(text(&file, &format!("{CELL}/p[2]/r[1]")), "Two");
+    assert_eq!(prop(&file, NEXT, "align"), "left");
+    assert_eq!(prop(&file, &format!("{NEXT}/r[1]"), "bold"), "true");
+    for file in inputs() {
+        let cleared = file.remove(P).unwrap();
+        assert_eq!(text(&cleared, P), "");
+        assert_eq!(text(&cleared, NEXT), "Value");
+    }
+}

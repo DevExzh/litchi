@@ -89,6 +89,26 @@ pub(super) fn edit(
             Change::Set(props) => {
                 super::set_properties(&doc, target.into_target()?, props.clone(), limits)?
             },
+            // Word needs a final paragraph in every cell. Clearing its
+            // text keeps the mark, including any producer-specific controls.
+            Change::Remove
+                if target.path().steps().len() == 2 && doc.0.package.paragraph_count() == 1 =>
+            {
+                let p = super::resolve_exact(&doc, &target)?;
+                if p.body_paragraph().is_some_and(|p| p.is_empty()) {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        "an RTF cell must keep its last empty paragraph",
+                    )
+                    .with_format(FileFormat::Rtf));
+                }
+                super::set_properties(
+                    &doc,
+                    target.into_target()?,
+                    Props::from_wire([("text", "")]),
+                    limits,
+                )?
+            },
             Change::Remove => super::remove_with_limits(&doc, target.into_target()?, limits)?,
             Change::Add(node, replay) => {
                 let place = |sibling: &PathArg<'_>| {
