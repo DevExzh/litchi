@@ -422,9 +422,12 @@ in a workbook with VBA, use Excel so it can update the sheet modules.
 Connections, the data model, slicers and timelines can stay in place when
 you insert or reorder sheets.
 
-Removing a sheet also removes its own printer settings, notes and simple
-drawings, including charts with no further dependencies. If another sheet
-uses one of those parts or the sheet owns a table, detach it in Excel first.
+Removing a sheet also removes its own printer settings, notes, pictures
+and simple charts. Pictures and printer settings used by another sheet stay
+in the workbook. You can remove a sheet with an unreferenced table, including
+a table backed by a query. The workbook keeps its connections. Use Excel
+for standalone queries, connections with cell parameters and tables that
+other formulas still use.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
@@ -435,8 +438,11 @@ endpoint shortens the span to the remaining tabs. Excel recalculates affected re
 Removing a sheet leaves references to its cells in formulas and workbook
 names as `#REF!`, with the original addresses. Unused local names and print
 areas disappear with the sheet. A local name still needed by a formula
-becomes a workbook name if its spelling is available. Redirect chart
-formulas and internal hyperlinks before removing their target sheet.
+becomes a workbook name if its spelling is available. If a workbook name
+already has that spelling, the formula uses the existing workbook definition.
+Internal hyperlinks keep their original destination text, so a link to a
+deleted sheet stops working. Redirect chart formulas before removing their
+target sheet.
 
 An XLSB dump warns when a formula needs sheet links or defined names that
 replay cannot create. It keeps the cached value when available.
