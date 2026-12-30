@@ -133,20 +133,20 @@ fn wrapped_runs_retain_namespace_and_warning_retries_only_valid_properties() {
     ] {
         let mut item = remove(path);
         item.props = Some(Props::from_wire([
-            ("Revision.Type", "ins"),
+            ("independentKey", "ignored"),
             ("revision.author", "Ada"),
         ]));
         let changed = file.apply_with(&item, &options).unwrap();
         assert_eq!(
             changed.value().warnings[0].property_wire(),
-            Some("Revision.Type")
+            Some("independentKey")
         );
         assert_eq!(changed.file().text().unwrap().trim(), remaining);
         assert_eq!(accept(changed.file()).text().unwrap().trim(), remaining);
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let commit = file.batch_with([&item], &options.mode(mode)).unwrap();
             let result = applied(&commit.value()[0]);
-            assert_eq!(result.warnings[0].property_wire(), Some("Revision.Type"));
+            assert_eq!(result.warnings[0].property_wire(), Some("independentKey"));
             assert_eq!(xml(commit.file()), xml(changed.file()));
         }
         assert_eq!(

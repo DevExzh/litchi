@@ -62,45 +62,29 @@ pub(crate) fn retry<'a>(
     (warnings.len() != before).then_some(rest)
 }
 
-/// A refused revision type cannot be inferred again from the remaining
-/// metadata. Preserve the pre-existing warn fallback for an ordinary add.
-pub(crate) fn added<'a>(
-    error: Error,
-    mut rest: Props<'a>,
+/// A retry with different metadata could take ownership of an insertion
+/// or silently turn a tracked command into an ordinary one.
+pub(crate) fn blocked_tracking(
+    props: &Props<'_>,
+    error: &Error,
     index: usize,
     warnings: &mut Vec<Error>,
-) -> (Error, Props<'a>) {
-    let Some(name) = error.property_wire() else {
-        return (error, rest);
-    };
-    let revision = |key: &str| {
-        key.get(..9)
-            .is_some_and(|p| p.eq_ignore_ascii_case("revision."))
-    };
-    if !revision(name) {
-        return (error, rest);
+) -> bool {
+    use super::structure::tracked::revision;
+    if error.code() != Code::UnsupportedProperty || !error.property_wire().is_some_and(revision) {
+        return false;
     }
-    let skipped = |key: &str| {
-        Error::new(
-            Code::UnsupportedProperty,
-            format!("{}. The addition is untracked", error.message()),
-        )
-        .with_format(litchi_core::FileFormat::Docx)
-        .with_property_wire(key)
-    };
-    if name.eq_ignore_ascii_case("revision.type") {
-        rest.retain(&mut |key, _| {
-            if revision(key) {
-                warnings.push(skipped(key).with_item(index));
-                false
-            } else {
-                true
-            }
-        });
+    let before = warnings.len();
+    for (key, _) in props.iter().filter(|(k, _)| revision(k.as_str())) {
+        warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("The tracked edit was not applied. {}", error.message()),
+            )
+            .with_property_wire(key.as_str())
+            .with_format(litchi_core::FileFormat::Docx)
+            .with_item(index),
+        );
     }
-    if rest.iter().any(|(k, _)| revision(k.as_str())) {
-        (error, rest)
-    } else {
-        (skipped(name), rest)
-    }
+    warnings.len() != before
 }

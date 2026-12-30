@@ -1,3 +1,6 @@
+#[path = "tracked/warnings.rs"]
+mod warnings;
+
 #[path = "tracked/set.rs"]
 mod set;
 
@@ -134,27 +137,17 @@ fn warn_never_turns_a_deletion_into_an_insertion() {
         item.parent = Some("/body".into());
         item.kind = Some("paragraph".into());
         item.props = Some(Props::from_wire(keys.iter().copied()).with(Key::wire("text"), "NEW"));
-        let plain = file
-            .add(
-                "/body",
-                NewNode::wire("paragraph").prop(Key::wire("text"), "NEW"),
-            )
-            .unwrap()
-            .file;
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
             let result = file.batch_with([&item], &options).unwrap();
-            assert_eq!(xml(result.file()), xml(&plain));
+            assert_eq!(xml(result.file()), xml(&file));
             let ItemResult::Applied(done) = &result.value()[0] else {
-                panic!("expected the main warning fallback")
+                panic!("expected a skipped edit")
             };
             for (key, _) in &keys {
-                assert!(
-                    done.warnings
-                        .iter()
-                        .any(|e| e.property_wire() == Some(*key)
-                            && e.message().contains("untracked"))
-                );
+                assert!(done.warnings.iter().any(
+                    |e| e.property_wire() == Some(*key) && e.message().contains("not applied")
+                ));
             }
         }
     }

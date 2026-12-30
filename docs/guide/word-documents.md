@@ -375,9 +375,10 @@ restores the previous paragraph formatting.
 Add one paragraph per command. If an intervening block, pending change
 or new list definition prevents tracking, insert before the last paragraph
 or settle the pending change first. Explicitly tracked insertions also work
-when the document's Track Changes setting is on. Use the default strict
-mode if the addition must be tracked. With `--unsupported warn`, a command
-that can still add the text without tracking warns when it does so.
+when the document's Track Changes setting is on. With `--unsupported warn`, Litchi treats the revision properties as a group.
+If it cannot track the edit, it reports each revision property and leaves the
+document unchanged. It still skips independent unsupported properties when
+it can apply the rest of the edit with tracking.
 
 When the new final paragraph has different formatting, Word 2024 can
 leave a formatting revision pending after Reject All removes the inserted
@@ -409,9 +410,8 @@ If a match inside a simple field or control blocks the edit, the error
 identifies its location. Narrow the search to an editable paragraph.
 A search at `/` also examines other stories. If a match lies in a header,
 footer or note, use `/body` to track just the main document. Review another
-author's insertion or pending formatting change before editing it. With
-`--unsupported warn`, a skipped tracking property can leave an ordinary
-edit. Use strict mode when tracking is required.
+author's insertion or pending formatting change before editing it. Tracking is unavailable in headers, footers, notes and directly
+addressed text boxes, even with `--unsupported warn`.
 
 In a main-document table, add or remove a row or cell with the same
 revision metadata. For example, these commands append a row, insert a

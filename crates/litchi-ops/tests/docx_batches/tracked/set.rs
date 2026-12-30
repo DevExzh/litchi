@@ -199,7 +199,7 @@ fn warning_retries_keep_the_other_key_and_bad_metadata_is_atomic() {
             let warning = &applied(&edit.value()[0]).warnings[0];
             assert_eq!(warning.property_wire(), Some("Revision.TYPE"));
             assert_eq!(warning.code(), Code::UnsupportedProperty);
-            assert_eq!(edit.file().text().unwrap().trim(), "two");
+            assert_eq!(edit.file().text().unwrap().trim(), "one");
         }
     }
     for keys in [
