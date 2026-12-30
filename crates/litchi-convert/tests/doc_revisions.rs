@@ -441,40 +441,42 @@ fn word_rtf_author_zero_is_reserved_for_unknown() {
 
 #[cfg(feature = "rtf")]
 #[test]
-fn rtf_warns_about_removed_text_in_flattened_stories_and_cached_results() {
-    use litchi_convert::Reason;
-    for (fragment, exposed) in [
-        (r"{\header A{\deleted X}B}", true),
-        (r"{\footer A{\deleted X}B}", true),
-        (r"{\footnote A{\deleted X}B}", true),
-        (r"{\footnote\ftnalt A{\deleted X}B}", true),
-        (
-            r"{\field{\*\fldinst QUOTE value}{\fldrslt A{\deleted X}B}}",
-            true,
-        ),
-        (
-            r#"{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt {\deleted X}B}}"#,
-            true,
-        ),
-        (r"{\footer A{\deleted0 X}B}", false),
-        (r"{\deleted X}", false),
+fn rtf_deletions_keep_their_story_in_docx() {
+    let input = concat!(
+        r"{\rtf1\ansi{\*\revtbl{Unknown;}{Ada;}}",
+        r"{\header A{\deleted OldHeader}B}{\footer C{\deleted OldFooter}D}",
+        r"Body{\footnote X{\deleted OldNote}Y}{\footnote\ftnalt E{\deleted OldEnd}F}",
+        r"{\*\atnid AM}{\*\atnauthor Ada}\chatn{\*\annotation C{\deleted OldComment}Z}",
+        r#"{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt A{\deleted\revauthdel1 OldLink}B}}"#,
+        r"{\field{\*\fldinst QUOTE value}{\fldrslt X{\deleted OldField}Y}}}",
+    );
+    let out = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    let zip = litchi_opc::OpcPackage::from_bytes(&out.output, Default::default()).unwrap();
+    for (part, old) in [
+        ("header1", "OldHeader"),
+        ("footer1", "OldFooter"),
+        ("footnotes", "OldNote"),
+        ("endnotes", "OldEnd"),
+        ("comments", "OldComment"),
+        ("document", "OldLink"),
+        ("document", "OldField"),
     ] {
-        let input = format!(r"{{\rtf1\ansi {fragment}Body}}");
-        for target in [FileFormat::Doc, FileFormat::Docx, FileFormat::Odt] {
-            if !litchi_convert::is_supported(FileFormat::Rtf, target) {
-                continue;
-            }
-            let output = convert(input.as_bytes(), target, &Options::new()).unwrap();
-            let warnings = output.report.findings_in(Category::TrackedChanges).filter(|finding| {
-                matches!(finding.reason, Reason::UnresolvedDeletion { warning } if warning.contains("deleted text"))
-            });
-            assert_eq!(
-                warnings.count(),
-                usize::from(exposed),
-                "{fragment} {target:?}"
-            );
-        }
+        let uri = litchi_opc::PackURI::new(&format!("/word/{part}.xml")).unwrap();
+        let xml = std::str::from_utf8(zip.get_part(&uri).unwrap().blob()).unwrap();
+        assert!(
+            xml.contains(&format!("<w:delText>{old}</w:delText>")),
+            "{part}: {xml}"
+        );
+        assert_eq!(xml.matches(old).count(), 1);
     }
+    let package = doc(input.as_bytes());
+    let current = review(&package, true);
+    let original = review(&package, false);
+    assert!(!current.contains("Old"), "{current:?}");
+    assert!(
+        original.contains("OldLink") && original.contains("OldField"),
+        "{original:?}"
+    );
 }
 
 #[test]

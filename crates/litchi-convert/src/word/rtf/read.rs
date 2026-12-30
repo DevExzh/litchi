@@ -16,6 +16,8 @@ use crate::word::{
 };
 use litchi_core::{FileFormat, Metadata};
 use litchi_rtf::raw as r;
+use litchi_rtf::review::DeletionStory;
+use revisions::StoryItem;
 use std::collections::{HashMap, VecDeque};
 
 pub(in crate::word) fn read(
@@ -104,16 +106,16 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
 }
 
 /// The RTF reader keeps a note's first format and the changes to its font.
-/// Interleave links at their native note offsets, including at a font change.
-fn note_blocks(
+/// Interleave links and deletions at their story offsets, including at a font change.
+fn story_blocks(
     raw: &r::Tree<'_>,
-    index: usize,
+    fonts: &[(u32, u16)],
     text: &str,
     mut props: RunProps,
     links: Vec<(usize, Vec<Inline>)>,
     budget: &mut Budget,
 ) -> Result<Vec<Block>> {
-    let mut changes = raw.note_font_changes(index).iter().peekable();
+    let mut changes = fonts.iter().peekable();
     if changes.peek().is_none() && links.is_empty() {
         return plain(text, &props, budget);
     }
@@ -285,11 +287,11 @@ pub(super) fn lower(
             },
         ));
     }
-    if let Some(warning) = source.deletion_warning() {
+    if source.has_deleted_drawing_text() {
         rec.degraded(
             Category::TrackedChanges,
             Location::Document,
-            Reason::UnresolvedDeletion { warning },
+            Reason::FlattenedToText,
         )?;
     }
     if source.has_formatted_cell_text() || source.has_flattened_story_formatting() {
@@ -561,11 +563,17 @@ pub(super) fn lower(
     for (idx, a) in source.annotations().iter().enumerate() {
         budget.reserve(&mut doc.comments, 1)?;
         budget.charge(a.author.len() + a.initials.len())?;
+        let mut removed = Vec::new();
+        for run in source.story_deletions(DeletionStory::Comment(idx)) {
+            budget.reserve(&mut removed, 1)?;
+            let (position, items) = revisions::removed(source, run, rec, budget)?;
+            removed.push((position.min(a.text.len()), items));
+        }
         doc.comments.push(Comment {
             author: a.author.to_string(),
             initials: a.initials.to_string(),
             date: packed_date(a.date.as_deref(), rec, Category::Comments)?,
-            blocks: plain(&a.text, &p, budget)?,
+            blocks: story_blocks(raw, &[], &a.text, p.clone(), removed, budget)?,
         });
         if a.has_reference || a.position != a.range_end {
             push_event(
@@ -652,8 +660,12 @@ pub(super) fn lower(
             rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
         }
         let mut links = Vec::new();
-        for event in &note.story_events {
-            if let r::StoryEvent::Field(f) = event
+        for event in revisions::events(source, DeletionStory::Note(note_index), &note.story_events)
+        {
+            if let StoryItem::Deleted(run) = event {
+                budget.reserve(&mut links, 1)?;
+                links.push(revisions::removed(source, run, rec, budget)?);
+            } else if let StoryItem::Event(r::StoryEvent::Field(f)) = event
                 && source
                     .fields()
                     .get(f.field_index)
@@ -665,14 +677,13 @@ pub(super) fn lower(
                     f.position,
                     field(f.field_index, source, &styles, rec, 0, budget)?,
                 ));
+            } else {
+                unsupported(rec, Category::FootnotesEndnotes)?;
             }
         }
-        if links.len() != note.story_events.len() {
-            unsupported(rec, Category::FootnotesEndnotes)?;
-        }
-        let mut blocks = note_blocks(
+        let mut blocks = story_blocks(
             raw,
-            note_index,
+            raw.note_font_changes(note_index),
             &note.content,
             styles.run(&note.formatting, raw),
             links,
@@ -1178,7 +1189,7 @@ pub(super) fn lower(
         if let Some(i) = index
             && let Some(s) = source.sections().get(i)
         {
-            section_props(s, &mut section, source, &styles, rec, budget)?;
+            section_props(i, s, &mut section, source, &styles, rec, budget)?;
             // Word-compatible import uses one inch for omitted horizontal
             // margins. An explicit 1.25 inches equals the native parser
             // fallback, so preserve control presence separately.
@@ -1790,6 +1801,7 @@ fn table(
 }
 
 fn section_props(
+    section: usize,
     s: &r::Section<'_>,
     out: &mut Section,
     source: &litchi_rtf::Package,
@@ -1902,7 +1914,7 @@ fn section_props(
         },
         text_direction: None,
     };
-    for hf in &s.headers_footers {
+    for (index, hf) in s.headers_footers.iter().enumerate() {
         use r::HeaderFooterType as H;
         let slot = match hf.header_type {
             H::Header | H::HeaderRight => &mut out.headers.default,
@@ -1915,10 +1927,17 @@ fn section_props(
         let mut blocks = Vec::new();
         let mut cursor = 0usize;
         let mut additions = Vec::new();
-        for e in &hf.story_events {
+        for e in revisions::events(
+            source,
+            DeletionStory::HeaderFooter(section, index),
+            &hf.story_events,
+        ) {
             budget.reserve(&mut additions, 1)?;
-            match *e {
-                r::StoryEvent::Field(f) => {
+            match e {
+                StoryItem::Deleted(run) => {
+                    additions.push(revisions::removed(source, run, rec, budget)?)
+                },
+                StoryItem::Event(r::StoryEvent::Field(f)) => {
                     if f.field_index < raw.fields().len() {
                         additions.push((
                             f.position,
@@ -1926,7 +1945,7 @@ fn section_props(
                         ));
                     }
                 },
-                r::StoryEvent::PageBreak(b) => {
+                StoryItem::Event(r::StoryEvent::PageBreak(b)) => {
                     budget.charge(size_of::<Inline>())?;
                     additions.push((
                         b.position,
@@ -1936,7 +1955,7 @@ fn section_props(
                         }],
                     ));
                 },
-                r::StoryEvent::Drawing(_) => unsupported(rec, Category::Shapes)?,
+                StoryItem::Event(r::StoryEvent::Drawing(_)) => unsupported(rec, Category::Shapes)?,
             }
         }
         let mut additions = additions.into_iter().peekable();

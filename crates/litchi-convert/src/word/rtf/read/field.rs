@@ -101,13 +101,14 @@ pub(super) fn field(
         unsupported(rec, Category::Fields)?;
         append(&mut items, f.result.len(), budget, rec)?;
     } else {
-        for event in &f.result_events {
+        for event in revisions::events(source, DeletionStory::Field(index), &f.result_events) {
             let (position, inlines) = match event {
-                r::StoryEvent::Field(nested) => (
+                StoryItem::Deleted(run) => revisions::removed(source, run, rec, budget)?,
+                StoryItem::Event(r::StoryEvent::Field(nested)) => (
                     nested.position,
                     field(nested.field_index, source, styles, rec, depth + 1, budget)?,
                 ),
-                r::StoryEvent::PageBreak(b) => {
+                StoryItem::Event(r::StoryEvent::PageBreak(b)) => {
                     budget.charge(size_of::<Inline>() + retained::run_heap(p))?;
                     (
                         b.position,
@@ -117,9 +118,9 @@ pub(super) fn field(
                         }],
                     )
                 },
-                r::StoryEvent::Drawing(_) => {
+                StoryItem::Event(event @ r::StoryEvent::Drawing(_)) => {
                     unsupported(rec, Category::Shapes)?;
-                    let Some((position, text)) = f.hyperlink_drawing(*event) else {
+                    let Some((position, text)) = f.hyperlink_drawing(event) else {
                         continue;
                     };
                     let mut label = Vec::new();

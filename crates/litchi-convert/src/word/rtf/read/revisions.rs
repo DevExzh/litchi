@@ -57,3 +57,55 @@ pub(super) fn cell(
     }
     Ok(())
 }
+
+pub(super) enum StoryItem<'a> {
+    Event(r::StoryEvent),
+    Deleted(&'a litchi_rtf::review::DeletedRun),
+}
+
+// Text offsets alone cannot order a field and a deletion at the same
+// position. Merge them using the event count at the time the text was read.
+pub(super) fn events<'a>(
+    source: &'a litchi_rtf::Package,
+    owner: DeletionStory,
+    events: &'a [r::StoryEvent],
+) -> impl Iterator<Item = StoryItem<'a>> {
+    let mut deleted = source.story_deletions(owner).iter().peekable();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        if let Some(run) = deleted.next_if(|run| run.preceding_events <= at) {
+            return Some(StoryItem::Deleted(run));
+        }
+        let event = *events.get(at)?;
+        at += 1;
+        Some(StoryItem::Event(event))
+    })
+}
+
+pub(super) fn removed(
+    source: &litchi_rtf::Package,
+    run: &litchi_rtf::review::DeletedRun,
+    rec: &mut Recorder<'_>,
+    budget: &mut Budget,
+) -> Result<(usize, Vec<Inline>)> {
+    let author = run
+        .author
+        .and_then(|id| source.raw().revision_authors().get(id as usize))
+        .map(|a| a.name.to_string())
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    let props = RunProps {
+        revision: Some(Revision {
+            kind: RevisionKind::Deleted,
+            author,
+            date: packed_date(
+                run.date.map(|date| date.to_string()).as_deref(),
+                rec,
+                Category::TrackedChanges,
+            )?,
+        }),
+        ..Default::default()
+    };
+    text_items(&mut items, &run.text, &props, budget)?;
+    Ok((run.position, items))
+}
