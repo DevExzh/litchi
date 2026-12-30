@@ -280,9 +280,13 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "tbl",
                 "tr",
                 "tc",
+                "col",
+                "column",
                 "table",
                 "row",
                 "cell",
+                "comment",
+                "comments",
                 "footnote",
                 "header",
                 "footer",
@@ -343,6 +347,9 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
+        if kind == Kind::Comment {
+            return super::edit::comments::set(&node, props, limits).map(Some);
+        }
         if matches!(kind, Kind::Header | Kind::Footer) {
             return super::edit::headers::set(&node, props, limits).map(Some);
         }
@@ -517,6 +524,12 @@ impl Doc {
             || kind.eq_ignore_ascii_case("row")
         {
             return table::rows::add(parent, node, limits).map(Some);
+        }
+        if kind.eq_ignore_ascii_case("cell") || kind.eq_ignore_ascii_case("tc") {
+            return table::cells::add(parent, node, Kind::Cell, limits).map(Some);
+        }
+        if kind.eq_ignore_ascii_case("column") || kind.eq_ignore_ascii_case("col") {
+            return table::cells::add(parent, node, Kind::Column, limits).map(Some);
         }
         if kind.eq_ignore_ascii_case("table") || kind.eq_ignore_ascii_case("tbl") {
             if parent.element_kind() != Kind::Body {
@@ -838,7 +851,12 @@ impl Doc {
             return super::edit::story_text::remove(&node, limits).map(Some);
         }
         let mut edit = match node.element_kind() {
-            Kind::Table | Kind::Row => return table::rows::remove(&node, limits).map(Some),
+            Kind::Comment | Kind::Comments => {
+                return super::edit::comments::remove(&node, limits).map(Some);
+            },
+            Kind::Table | Kind::Row | Kind::Cell | Kind::Column => {
+                return table::rows::remove(&node, limits).map(Some);
+            },
             Kind::Header | Kind::Footer => {
                 return super::edit::headers::remove(&node, limits).map(Some);
             },

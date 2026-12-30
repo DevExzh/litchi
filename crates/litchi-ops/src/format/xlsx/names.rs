@@ -270,6 +270,9 @@ pub(super) fn table_changes<'a>(
     let mut rest = Props::new();
     for (key, value) in props.iter() {
         let spelling = key.as_str();
+        if super::tables::totals::slot(spelling).is_some() {
+            continue;
+        }
         let Some(index) = super::tables::PROPS[..2]
             .iter()
             .position(|prop| spelling.eq_ignore_ascii_case(prop.name))

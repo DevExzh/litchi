@@ -1047,6 +1047,10 @@ impl Writer<'_, '_, '_> {
             comment.author.clone(),
             comment.initials.clone(),
         );
+        entry.extended_metadata = comment.date.and_then(notes::comment_date);
+        if comment.date.is_some() && entry.extended_metadata.is_none() {
+            self.loss_once(Category::Comments, location, Reason::NotRepresentable)?;
+        }
         let paragraphs = self.cell_paragraphs(&comment.blocks, location)?;
         let mut runs = Vec::new();
         for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {

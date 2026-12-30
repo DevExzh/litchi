@@ -1182,6 +1182,7 @@ impl<'d, K: FakeKind> Inspect<'d> for &Nav<'d, K> {
             )
             .with_suggestion("select a table with the requested columns")),
             [(table, columns)] => Ok(HeaderBinding {
+                source: None,
                 sheet: Position::new(table.sheet),
                 rows: (
                     table.header_row + 1,
