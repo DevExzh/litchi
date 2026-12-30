@@ -2,6 +2,7 @@
 - `stories.rtf` contains equations in a table, header, footnote and text box saved by Microsoft Word 2024.
 - `zero.rtf`, `break.rtf` and `left.rtf` contain a zero exponent, a line break and a left-aligned display saved by Microsoft Word 2024.
 - `tracked.rtf` contains whole and partial tracked math insertions and deletions saved by Microsoft Word 2024.
+- `comment.rtf` and `comment-range.rtf` contain math in a comment and a comment on math saved by Microsoft Word 2024.
 - Source project [Litchi](https://github.com/DevExzh/litchi).
 - Upstream path `test-data/equations/word/`.
 - License Apache-2.0.

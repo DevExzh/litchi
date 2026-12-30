@@ -201,3 +201,21 @@ fn word_tracked_math_shows_insertions_and_omits_deletions() {
         assert_eq!(doc.to_bytes().unwrap(), source.as_bytes());
     }
 }
+
+#[test]
+fn word_comments_can_contain_or_span_math() {
+    for (name, expected) in [("comment.rtf", "c"), ("comment-range.rtf", "q")] {
+        let file = word(name);
+        assert_eq!(file.raw().annotations().len(), 1);
+        assert!(
+            file.equation_omml(0, 4096)
+                .unwrap()
+                .contains(&format!("<m:t>{expected}</m:t>"))
+        );
+        assert!(
+            !file.raw().annotations()[0]
+                .text
+                .contains(&format!(" {expected} "))
+        );
+    }
+}

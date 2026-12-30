@@ -77,6 +77,10 @@ impl Parser<'_> {
             observed_len = text.len();
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
+                    if self.is_story_math() {
+                        self.parse_story_math(text.len())?;
+                        continue;
+                    }
                     if self.is_root_drawing_group() {
                         let order_start = drawing_order.len();
                         self.parse_story_drawing_group(

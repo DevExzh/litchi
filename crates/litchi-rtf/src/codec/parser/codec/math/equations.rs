@@ -3,6 +3,17 @@ use super::{ControlWord, Parser, Token, ceiling};
 use crate::math::{Equation, ZoneSource};
 
 impl Parser<'_> {
+    pub(super) fn is_math_comment_marker(&self) -> bool {
+        matches!(
+            self.tokens.get(self.pos..self.pos + 3),
+            Some([
+                Token::OpenBrace,
+                Token::Control(ControlWord::IgnorableDestination),
+                Token::Control(ControlWord::AnnotationRangeStart | ControlWord::AnnotationRangeEnd)
+            ])
+        )
+    }
+
     pub(in super::super) fn is_story_math(&self) -> bool {
         matches!(
             self.tokens.get(self.pos + 1),
@@ -35,6 +46,24 @@ impl Parser<'_> {
             return Err(crate::Error::MalformedDocument(
                 "RTF protection controls cannot occur inside an equation".into(),
             ));
+        }
+        // A comment can start inside a math run and end outside the
+        // equation. Resolve the markers even if the formula stays opaque.
+        if story.is_none() {
+            let end = super::super::group_end(self.tokens, start.saturating_sub(1));
+            while self.pos < end {
+                if self.is_math_comment_marker() {
+                    self.pos += 1;
+                    let first = matches!(
+                        self.tokens.get(self.pos + 1),
+                        Some(Token::Control(ControlWord::AnnotationRangeStart))
+                    );
+                    self.parse_annotation_range_marker(first)?;
+                } else {
+                    self.pos += 1;
+                }
+            }
+            self.pos = start;
         }
         let depth = self.states.len();
         let equations = &mut self.text_provenance.equations;

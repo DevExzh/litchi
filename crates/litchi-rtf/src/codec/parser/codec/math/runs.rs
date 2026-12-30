@@ -39,6 +39,7 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
+                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) => self.append_math_content_group(content, depth + 1)?,
                 Some(Token::Control(control)) if Self::math_character_control(control) => {
                     let control = *control;
@@ -184,6 +185,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 },
+                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) => {
                     if properties.is_some()
                         || !matches!(
