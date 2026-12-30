@@ -76,11 +76,13 @@ impl Package {
             };
             owner = edge.target_partname()?;
             if kind == "slideLayout" && drawing.is_none() {
-                crate::presentation::source_cross_copy::validate_registered_removal_layout(
+                use crate::presentation::source_cross_copy::{self, LayoutCheck};
+                source_cross_copy::registered_source_layout(
                     opc,
                     &opc.part(root)?,
                     raw,
                     &owner,
+                    LayoutCheck::Duplicate,
                     None,
                 )?;
                 break;
