@@ -148,6 +148,10 @@ impl Context {
                 ))?;
         let (first_index, last_index) = match supporting_link {
             SupportingLink::SelfWorkbook => {
+                if (xti.first_sheet, xti.last_sheet) == (-1, -1) {
+                    // The renderer supplies the separator before the address.
+                    return Ok("#REF".to_owned());
+                }
                 if xti.first_sheet < 0 || xti.last_sheet < xti.first_sheet {
                     return Err(Error::InvalidFormula(
                         "Xti index has invalid self-reference sheet range",

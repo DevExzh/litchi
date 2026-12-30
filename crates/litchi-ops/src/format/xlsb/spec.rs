@@ -1419,7 +1419,7 @@ static GAPS: &[GapSpec] = &[
             element: "sheet",
             context: "print-area-opaque-name-reference",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "XLSB name indices in additional formula carriers",
         reason: "Clearing the print area can change name indexes used by unreadable formulas, so clear it in Excel.",
     },
