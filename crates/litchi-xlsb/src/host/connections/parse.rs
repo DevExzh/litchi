@@ -416,11 +416,19 @@ fn parse_param(walker: &mut RecordWalker<'_, '_>, data: &[u8]) -> Result<Paramet
         None
     };
     let name = cursor.read_wide_string()?;
-    let prompt = cursor.read_wide_string()?;
-    let prompt = if prompt.is_empty() {
+    // Excel can put the complete PtgRef3d formula directly after the
+    // name. Its nine token bytes and empty ancillary stream occupy less
+    // space than a nine-unit prompt, so the layouts are unambiguous.
+    let tail = &data[cursor.position()..];
+    let prompt = if pbt == PBT_CELL_REFERENCE
+        && tail.len() == 17
+        && tail.starts_with(&[9, 0, 0, 0, crate::formula::ptg_types::PTG_REF_3D])
+        && tail.ends_with(&[0; 4])
+    {
         None
     } else {
-        Some(prompt)
+        let prompt = cursor.read_wide_string()?;
+        (!prompt.is_empty()).then_some(prompt)
     };
     let value = match pbt {
         PBT_VALUE => match data_type {
