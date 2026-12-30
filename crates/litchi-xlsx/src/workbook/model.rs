@@ -478,9 +478,7 @@ pub(crate) struct Inner {
     pub(super) chart_inventories: Arc<crate::chart::edit::InventoryCache>,
     /// Repairs made while the workbook catalog was parsed at open time.
     pub(super) tolerance: ToleranceReport,
-    /// The ingress policies this workbook retains after open (its leniency,
-    /// semantic limits and encryption limits); snapshots derived from it by
-    /// edits re-open under the same policies.
+    /// Leniency and semantic limits used to reopen derived snapshots.
     pub(super) options: WorkbookOptions,
 }
 
@@ -495,8 +493,6 @@ pub(crate) struct Inner {
 pub(crate) struct WorkbookOptions {
     pub(super) leniency: Leniency,
     pub(super) semantic_limits: crate::SemanticLimits,
-    #[cfg(feature = "encryption")]
-    pub(super) encryption_limits: crate::encryption::Limits,
 }
 
 impl WorkbookOptions {
@@ -504,8 +500,6 @@ impl WorkbookOptions {
         Self {
             leniency: options.leniency,
             semantic_limits: options.semantic_limits,
-            #[cfg(feature = "encryption")]
-            encryption_limits: options.encryption_limits,
         }
     }
 }
@@ -526,7 +520,7 @@ pub struct Workbook {
     /// semantic defaults from `Inner::options`.  An override (or encrypted
     /// provenance) installs the shared policy lazily; this keeps the common
     /// eager open path allocation-free for policy state.
-    policy: Option<Arc<Policy>>,
+    pub(super) policy: Option<Arc<Policy>>,
 }
 
 /// The semantic budgets and encryption provenance of a workbook snapshot.
@@ -535,6 +529,10 @@ pub(super) struct Policy {
     semantic_limits: crate::SemanticLimits,
     #[cfg(feature = "encryption")]
     encryption: PackageEncryption,
+    // Plain workbooks with default limits retain no encryption data. Inlining
+    // the limits in every Inner would charge every ordinary history entry.
+    #[cfg(feature = "encryption")]
+    encryption_limits: crate::encryption::Limits,
 }
 
 impl Workbook {
@@ -550,6 +548,14 @@ impl Workbook {
         package: OpcPackage,
         options: crate::OpenOptions,
     ) -> Result<Self> {
+        #[cfg(feature = "encryption")]
+        if options.encryption_limits != crate::encryption::Limits::DEFAULT {
+            return Self::from_package_with_encryption(
+                package,
+                PackageEncryption::plain(),
+                options,
+            );
+        }
         Self::open_package(package, None, WorkbookOptions::from_open_options(&options))
     }
 
@@ -569,6 +575,8 @@ impl Workbook {
             semantic_limits: self.inner.options.semantic_limits,
             #[cfg(feature = "encryption")]
             encryption: PackageEncryption::plain(),
+            #[cfg(feature = "encryption")]
+            encryption_limits: crate::encryption::Limits::DEFAULT,
         });
         policy.semantic_limits = limits;
         Self {
@@ -579,7 +587,11 @@ impl Workbook {
 
     #[cfg(feature = "encryption")]
     pub(crate) fn encryption_limits(&self) -> crate::encryption::Limits {
-        self.inner.options.encryption_limits
+        self.policy
+            .as_deref()
+            .map_or(crate::encryption::Limits::DEFAULT, |policy| {
+                policy.encryption_limits
+            })
     }
 
     /// The lineage's memo of worksheet drawing chart inventories.
@@ -603,6 +615,7 @@ impl Workbook {
             Self::open_package(package, None, WorkbookOptions::from_open_options(&options))?;
         workbook.policy = Some(Arc::new(Policy {
             encryption,
+            encryption_limits: options.encryption_limits,
             semantic_limits: workbook.semantic_limits().to_owned(),
         }));
         Ok(workbook)
@@ -757,6 +770,8 @@ impl Workbook {
                         semantic_limits,
                         #[cfg(feature = "encryption")]
                         encryption: PackageEncryption::plain(),
+                        #[cfg(feature = "encryption")]
+                        encryption_limits: crate::encryption::Limits::DEFAULT,
                     })
                 })
             });
