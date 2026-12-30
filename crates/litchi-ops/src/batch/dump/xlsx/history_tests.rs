@@ -403,8 +403,15 @@ fn oversized_formatted_grids_go_straight_to_imports() {
                 .iter()
                 .any(|item| item.kind.as_deref() == Some("cells"))
         );
+        // Two trials settle the grid. Optional document properties near the
+        // limit may take one more in each mode.
+        let properties = dump
+            .items()
+            .iter()
+            .any(|item| item.path.as_deref() == Some("/metadata"));
+        let allowed = if properties { 4 } else { 2 };
         assert!(
-            trial::REPLAYS.get() <= 2,
+            trial::REPLAYS.get() <= allowed,
             "{name} used {} trials",
             trial::REPLAYS.get()
         );

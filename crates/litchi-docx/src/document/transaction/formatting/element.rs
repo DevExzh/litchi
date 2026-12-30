@@ -41,6 +41,7 @@ use super::{
 use crate::properties;
 
 mod breaks;
+mod cell_end;
 mod cell_text;
 mod embedded_object;
 mod equation;
@@ -53,6 +54,7 @@ mod paragraph_runs;
 mod picture;
 mod row;
 mod shape;
+mod wrappers;
 
 use cell_text::is_plain_text_block;
 pub(crate) use embedded_object::{DECIMALS, EmbeddedRewrite};
@@ -84,6 +86,8 @@ pub enum ElementStep {
     /// A block or inline `w:sdt`. A later step selects a child of its single
     /// `w:sdtContent`.
     ContentControl(Position),
+    /// A block-level `w:customXml` wrapper.
+    CustomXml(Position),
     /// The body-final `w:sectPr`: only position 0, and only as the first
     /// step.
     SectionProperties(Position),
@@ -100,6 +104,7 @@ impl ElementStep {
             Self::Row(_) => b"tr",
             Self::Cell(_) => b"tc",
             Self::ContentControl(_) => b"sdt",
+            Self::CustomXml(_) => b"customXml",
             Self::SectionProperties(_) => b"sectPr",
         }
     }
@@ -115,6 +120,7 @@ impl ElementStep {
             | Self::Row(position)
             | Self::Cell(position)
             | Self::ContentControl(position)
+            | Self::CustomXml(position)
             | Self::SectionProperties(position) => position,
         }
     }
@@ -128,6 +134,7 @@ impl ElementStep {
             Self::Row(_) => Self::Row(position),
             Self::Cell(_) => Self::Cell(position),
             Self::ContentControl(_) => Self::ContentControl(position),
+            Self::CustomXml(_) => Self::CustomXml(position),
             Self::SectionProperties(_) => Self::SectionProperties(position),
         }
     }
@@ -138,8 +145,8 @@ impl ElementStep {
         matches!(
             (container, self),
             (
-                b"body" | b"tc" | b"sdtContent",
-                Self::Paragraph(_) | Self::Table(_) | Self::ContentControl(_)
+                b"body" | b"tc" | b"sdtContent" | b"customXml",
+                Self::Paragraph(_) | Self::Table(_) | Self::ContentControl(_) | Self::CustomXml(_)
             ) | (b"tbl", Self::Row(_))
                 | (b"tr", Self::Cell(_))
                 | (
@@ -161,6 +168,7 @@ impl ElementStep {
             Self::Row(_) => "tr",
             Self::Cell(_) => "tc",
             Self::ContentControl(_) => "sdt",
+            Self::CustomXml(_) => "customXml",
             Self::SectionProperties(_) => "sectPr",
         };
         (name, self.position().get())
@@ -175,6 +183,7 @@ impl ElementStep {
             "tr" => Self::Row(position),
             "tc" => Self::Cell(position),
             "sdt" => Self::ContentControl(position),
+            "customXml" => Self::CustomXml(position),
             "sectPr" => Self::SectionProperties(position),
             _ => return None,
         })
@@ -428,12 +437,14 @@ impl NewTable {
 /// A located element and the content root its children live in.
 #[derive(Clone, Copy)]
 struct Located {
+    wrapped: bool,
     start: usize,
     end: usize,
 }
 
 /// The direct element children of a container.
 struct Children {
+    wrapped: bool,
     /// Offset of the container's end tag; insertion at the end goes here.
     close_start: usize,
     /// The prefix the container's element name is written with.
@@ -527,6 +538,10 @@ pub(in crate::document::transaction) fn locate_element(
 
 /// Locate the element `path` names in `snapshot`.
 fn locate(snapshot: &Snapshot, path: &[ElementStep]) -> Result<Located> {
+    locate_path(snapshot, path, false)
+}
+
+fn locate_path(snapshot: &Snapshot, path: &[ElementStep], container_path: bool) -> Result<Located> {
     let (first, rest) = path.split_first().ok_or_else(not_found)?;
     let (mut start, mut end) = match *first {
         ElementStep::Paragraph(position) => {
@@ -555,6 +570,7 @@ fn locate(snapshot: &Snapshot, path: &[ElementStep]) -> Result<Located> {
                 checked_end(range, "content control")?,
             )
         },
+        ElementStep::CustomXml(position) => wrappers::body_wrapper(snapshot, position)?,
         ElementStep::SectionProperties(position) if position.get() == 0 && rest.is_empty() => {
             let body = super::body_of_snapshot(snapshot)?;
             let index = body.section.ok_or_else(not_found)?;
@@ -564,8 +580,11 @@ fn locate(snapshot: &Snapshot, path: &[ElementStep]) -> Result<Located> {
         _ => return Err(not_found()),
     };
     let mut local: &[u8] = first.local();
+    let mut wrapped = path.iter().any(|s| matches!(s, ElementStep::CustomXml(_)));
+    let mut controls = Vec::new();
     for step in rest {
         let (container_start, container_end, container) = if local == b"sdt" {
+            controls.push((start, end));
             let (content_start, content_end) =
                 select_single_control_content(snapshot, start, end, 0)?;
             (content_start, content_end, b"sdtContent".as_slice())
@@ -583,14 +602,31 @@ fn locate(snapshot: &Snapshot, path: &[ElementStep]) -> Result<Located> {
         )?;
         let (relative_start, relative_end) =
             if matches!(step, ElementStep::Row(_) | ElementStep::Cell(_)) {
-                select_grid_child(container_xml, step.local(), step.position())?
+                // A grid edit still requires direct rows and cells. Only paths
+                // into a cell's contents may traverse row or cell wrappers.
+                let content = path.last().is_some_and(|last| {
+                    !matches!(last, ElementStep::Row(_) | ElementStep::Cell(_))
+                }) || container_path
+                    && matches!(path.last(), Some(ElementStep::Cell(_)));
+                select_grid_child(
+                    container_xml,
+                    *step,
+                    content.then_some((snapshot, container_start, container)),
+                    &mut wrapped,
+                )?
             } else {
-                let range = select_direct_child(
+                let scope = if wrapped || !controls.is_empty() {
+                    bindings_at(snapshot.xml_bytes(), container_start)?
+                } else {
+                    Vec::new()
+                };
+                let range = super::super::select_direct_child_with_context(
                     container_xml,
                     container,
                     step.local(),
                     step.position(),
                     Refusal::BlockNotFound,
+                    &scope,
                 )
                 .map_err(refusal)?;
                 (
@@ -606,7 +642,19 @@ fn locate(snapshot: &Snapshot, path: &[ElementStep]) -> Result<Located> {
             .ok_or_else(|| invalid("element offset overflows"))?;
         local = step.local();
     }
-    Ok(Located { start, end })
+    if wrapped {
+        if container_path && local == b"sdt" {
+            controls.push((start, end));
+        }
+        for (start, end) in controls {
+            wrappers::check_control(snapshot, start, end)?;
+        }
+    }
+    Ok(Located {
+        start,
+        end,
+        wrapped,
+    })
 }
 
 /// The range of the `position`-th direct `child` (a row of a table or a cell
@@ -614,10 +662,16 @@ fn locate(snapshot: &Snapshot, path: &[ElementStep]) -> Result<Located> {
 ///
 /// Readers count every row or cell of the grid, including ones inside a
 /// row- or cell-level content control or custom-XML wrapper; such a wrapper
-/// before the target would make the reader's position differ from the
-/// direct-child position, so it is refused. Children are matched by the
-/// root's own prefix.
-fn select_grid_child(xml: &[u8], child: &[u8], position: Position) -> Result<(usize, usize)> {
+/// before the target requires the table reader's parser. Grid structure
+/// changes still need direct children.
+fn select_grid_child(
+    xml: &[u8],
+    step: ElementStep,
+    contents: Option<(&Snapshot, usize, &[u8])>,
+    wrapped: &mut bool,
+) -> Result<(usize, usize)> {
+    let child = step.local();
+    let position = step.position();
     let mut reader = quick_xml::Reader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
@@ -655,6 +709,15 @@ fn select_grid_child(xml: &[u8], child: &[u8], position: Position) -> Result<(us
             .map_or_else(Vec::new, |prefix| prefix.into_inner().to_vec());
         if depth == 0 {
             root_prefix = Some(prefix);
+        } else if depth == 1
+            && let Some((snapshot, offset, container)) = contents
+            && (matches!(element.local_name().as_ref(), b"sdt" | b"customXml")
+                || element.local_name().as_ref() == child
+                    && (root_prefix.as_ref() != Some(&prefix)
+                        || element.attributes_raw().windows(5).any(|s| s == b"xmlns")))
+        {
+            *wrapped = true;
+            return wrappers::grid_child(snapshot, offset, xml, container, step);
         } else if depth == 1 && root_prefix.as_ref() == Some(&prefix) {
             match element.local_name().as_ref() {
                 b"sdt" | b"customXml" => return Err(refusal(Refusal::ComplexContent)),
@@ -679,36 +742,27 @@ fn select_grid_child(xml: &[u8], child: &[u8], position: Position) -> Result<(us
 /// The namespace bindings in scope at the element starting at `offset`,
 /// including the element's own declarations.
 fn bindings_at(xml: &[u8], offset: usize) -> Result<Vec<(Option<Vec<u8>>, Vec<u8>)>> {
-    let mut reader = NsReader::from_reader(xml);
-    let origin = ReaderOrigin::of(xml);
-    loop {
-        let start = origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("document offset overflow"))?;
-        let event = reader
-            .read_event()
-            .map_err(|_| Error::Document(crate::Error::Xml("invalid Word document XML".into())))?;
-        if start >= offset {
-            if !matches!(event, Event::Start(_) | Event::Empty(_)) || start != offset {
-                return Err(invalid("element offset is not an element start"));
-            }
-            break;
-        }
-        if matches!(event, Event::Eof) {
-            return Err(invalid("element offset is outside the document"));
-        }
+    let scope =
+        litchi_ooxml_common::mce::InScopeNamespaces::at_offset(xml, offset, &Default::default())
+            .map_err(crate::Error::from)?;
+    let inherited: Vec<_> = scope
+        .iter()
+        .map(|(p, uri)| ((!p.is_empty()).then(|| p.to_vec()), uri.to_vec()))
+        .collect();
+    // The common lookup stops before the start tag. Only resolve it again
+    // when the element itself introduces or shadows a binding.
+    let fragment = &xml[offset..];
+    let (end, _) = super::root_tag(fragment)?;
+    if !fragment[..end].windows(5).any(|bytes| bytes == b"xmlns") {
+        return Ok(inherited);
     }
-    Ok(reader
-        .resolver()
-        .bindings()
-        .map(|(declaration, namespace)| {
-            let prefix = match declaration {
-                quick_xml::name::PrefixDeclaration::Default => None,
-                quick_xml::name::PrefixDeclaration::Named(prefix) => Some(prefix.to_vec()),
-            };
-            (prefix, namespace.into_inner().to_vec())
-        })
-        .collect())
+    let mut reader = NsReader::from_reader(&fragment[..end]);
+    super::seed_namespaces(&mut reader, &inherited)
+        .map_err(|()| invalid("invalid inherited Word namespace"))?;
+    reader
+        .read_event()
+        .map_err(|_| invalid("invalid Word start tag"))?;
+    Ok(crate::namespace::resolver_bindings(reader.resolver())?.to_vec())
 }
 
 /// The direct element children of the element fragment `xml`, whose root
@@ -718,6 +772,17 @@ fn element_children(
     root: &[u8],
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<Children> {
+    scan_children(xml, root, inherited, None)
+}
+
+// When the parser already located a row or cell, keep only the child
+// covering its end. The remainder of the table cannot affect its ancestry.
+fn scan_children(
+    xml: &[u8],
+    root: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    through: Option<usize>,
+) -> Result<Children> {
     let mut reader = NsReader::from_reader(xml);
     super::seed_namespaces(&mut reader, inherited)
         .map_err(|()| invalid("invalid inherited Word namespace"))?;
@@ -725,6 +790,7 @@ fn element_children(
     let mut fragment_prefix = FragmentPrefix::Unseen;
     let mut depth = 0usize;
     let mut layout = Children {
+        wrapped: false,
         close_start: 0,
         prefix: None,
         children: Vec::new(),
@@ -794,12 +860,22 @@ fn element_children(
             Event::Eof => return Err(invalid("Word fragment is unterminated")),
             _ => {},
         }
+        if depth == 1
+            && let Some(stop) = through
+            && !layout.children.is_empty()
+        {
+            if end >= stop {
+                return Ok(layout);
+            }
+            layout.children.clear();
+        }
     }
 }
 
 /// The content root of the container `path` names: its absolute range,
 /// local name and inherited namespaces.
 struct ContainerRoot {
+    wrapped: bool,
     start: usize,
     end: usize,
     local: &'static [u8],
@@ -809,16 +885,18 @@ fn container_root(snapshot: &Snapshot, path: &ElementPath) -> Result<Option<Cont
     let Some((_, last)) = path.split_last() else {
         return Ok(None);
     };
-    let located = locate(snapshot, path.steps())?;
+    let located = locate_path(snapshot, path.steps(), true)?;
     Ok(Some(if matches!(last, ElementStep::ContentControl(_)) {
         let (start, end) = select_single_control_content(snapshot, located.start, located.end, 0)?;
         ContainerRoot {
+            wrapped: located.wrapped,
             start,
             end,
             local: b"sdtContent",
         }
     } else {
         ContainerRoot {
+            wrapped: located.wrapped,
             start: located.start,
             end: located.end,
             local: last.local(),
@@ -849,6 +927,7 @@ fn container_children(
                 .collect();
             Ok((
                 Children {
+                    wrapped: false,
                     close_start: body.body_end,
                     prefix: body.prefix,
                     children,
@@ -861,6 +940,7 @@ fn container_children(
             let xml = checked_slice(snapshot.xml_bytes(), root.start, root.end, "container")?;
             let inherited = bindings_at(snapshot.xml_bytes(), root.start)?;
             let mut children = element_children(xml, root.local, &inherited)?;
+            children.wrapped = root.wrapped;
             children.close_start += root.start;
             for child in &mut children.children {
                 child.0 += root.start;
@@ -936,6 +1016,16 @@ impl Edit {
         child: Position,
         xml: &Arc<Vec<u8>>,
     ) -> Result<&mut Self> {
+        self.insert_element_as(container, child, xml, None)
+    }
+
+    fn insert_element_as(
+        &mut self,
+        container: &ElementPath,
+        child: Position,
+        xml: &Arc<Vec<u8>>,
+        expected: Option<ElementStep>,
+    ) -> Result<&mut Self> {
         self.ensure_unmanaged("insert_element")?;
         self.reserve_operation()?;
         if element_len(xml)? != xml.len() {
@@ -964,6 +1054,17 @@ impl Edit {
                 != Some(xml.as_slice())
         {
             return Err(invalid("element insertion failed exact readback"));
+        }
+        // If the moved root lost its Word binding, looking it up by
+        // paragraph or run ordinal would report a missing or different sibling.
+        if let Some(step @ (ElementStep::Paragraph(_) | ElementStep::Run(_))) = expected
+            && after.children[child.get()].2.as_deref() != Some(step.local())
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "move",
+                "the moved element loses its Word namespace. Choose a destination with the same binding",
+            ).into());
         }
         self.operations.push(Operation::InsertElement {
             container: container.clone(),
@@ -2441,6 +2542,22 @@ impl Edit {
             return Err(not_found());
         }
         let child = child_index(&children, local, anchor)?;
+        self.insert_paragraph_child(container, &children, child, paragraph)
+    }
+
+    fn insert_paragraph_child(
+        &mut self,
+        container: &ElementPath,
+        children: &Children,
+        child: usize,
+        paragraph: &NewParagraph,
+    ) -> Result<Position> {
+        if children.wrapped {
+            self.projected.check_field_boundary(
+                Position::new(child),
+                children.insertion_offset(child).ok_or_else(not_found)?,
+            )?;
+        }
         let strict = matches!(self.projected.conformance, Conformance::Strict);
         let xml = paragraph_markup(
             children.prefix.as_deref(),
@@ -2456,7 +2573,7 @@ impl Edit {
 
     /// Insert a table into the body, a table cell or a block content control
     /// at `anchor`, and return its position among the container's direct
-    /// tables.
+    /// tables. At the end of a cell a new paragraph follows the table.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -2491,9 +2608,20 @@ impl Edit {
         let child = child_index(&children, local, anchor)?;
         let prefix = children.prefix.clone();
         let xml = self.table_markup(prefix.as_deref(), table)?;
-        let position = children.count_before(b"tbl", child);
-        self.insert_element(container, Position::new(child), &Arc::new(xml))?;
-        Ok(Position::new(position))
+        let position = Position::new(children.count_before(b"tbl", child));
+        if let Some(cell) = cell_end::cell(container) {
+            let mut candidate = self.try_clone()?;
+            candidate.insert_element(container, Position::new(child), &Arc::new(xml))?;
+            if local == b"tc" && child == children.children.len() {
+                candidate.insert_paragraph_at(&cell, ElementAnchor::End, &NewParagraph::new())?;
+            } else {
+                candidate.finish_cell(&cell, None, Some(ElementStep::Table(position)))?;
+            }
+            *self = candidate;
+        } else {
+            self.insert_element(container, Position::new(child), &Arc::new(xml))?;
+        }
+        Ok(position)
     }
 
     /// Insert a row of `cells` empty-paragraph cells (holding `texts`, in
@@ -2590,6 +2718,10 @@ impl Edit {
         let located = locate(&self.projected, path.steps())?;
         let inherited = bindings_at(self.projected.xml_bytes(), located.start)?;
         let xml = self.element_bytes(located)?;
+        if located.wrapped {
+            self.projected
+                .check_field_boundary(step.position(), located.start)?;
+        }
         match step {
             ElementStep::Run(_) => run_dependencies(&xml, &inherited).map_err(refusal)?,
             _ => paragraph_dependencies(&xml, &inherited)
@@ -2601,7 +2733,6 @@ impl Edit {
             .index_of(step.local(), step.position())
             .ok_or_else(not_found)?;
         let last_required = match (local, step) {
-            (b"tc", ElementStep::Paragraph(_)) => children.count(b"p") == 1,
             (b"tr", ElementStep::Cell(_)) => children.count(b"tc") == 1,
             (b"tbl", ElementStep::Row(_)) => children.count(b"tr") == 1,
             _ => false,
@@ -2609,15 +2740,28 @@ impl Edit {
         if last_required {
             return Err(refusal(Refusal::ComplexContent));
         }
-        self.remove_element(&parent, Position::new(child), &xml)
+        let fill = children.empties_control(&parent, child);
+        let cell = cell_end::cell(&parent).filter(|_| !children.has_later_block(child));
+        if !fill && cell.is_none() {
+            return self.remove_element(&parent, Position::new(child), &xml);
+        }
+        let mut candidate = self.try_clone()?;
+        candidate.remove_element(&parent, Position::new(child), &xml)?;
+        if fill {
+            candidate.insert_paragraph_child(&parent, &children, child, &NewParagraph::new())?;
+        } else if let Some(cell) = cell {
+            candidate.finish_cell(&cell, Some(self), None)?;
+        }
+        *self = candidate;
+        Ok(self)
     }
 
     /// Move the element at `path` into `container` at `anchor` (evaluated
     /// before the move), and return its new path.
     ///
-    /// The element's bytes move unchanged, so references and ranges travel
-    /// with it; it is refused for an element holding one end of a range
-    /// whose other end is outside it.
+    /// References and ranges travel with the element. A table or its
+    /// structural children retain inherited bindings on their root when the
+    /// new parent would change them. A move cannot split an open range.
     ///
     /// # Errors
     ///
@@ -2637,6 +2781,10 @@ impl Edit {
         let located = locate(&self.projected, path.steps())?;
         let inherited = bindings_at(self.projected.xml_bytes(), located.start)?;
         let xml = self.element_bytes(located)?;
+        if located.wrapped {
+            self.projected
+                .check_field_boundary(step.position(), located.start)?;
+        }
         match step {
             ElementStep::Run(_) => run_dependencies(&xml, &inherited).map_err(refusal)?,
             _ => paragraph_dependencies(&xml, &inherited)
@@ -2648,12 +2796,14 @@ impl Edit {
             .index_of(step.local(), step.position())
             .ok_or_else(not_found)?;
         let last_required = match (source_local, step) {
-            (b"tc", ElementStep::Paragraph(_)) => source_children.count(b"p") == 1,
             (b"tr", ElementStep::Cell(_)) => source_children.count(b"tc") == 1,
             (b"tbl", ElementStep::Row(_)) => source_children.count(b"tr") == 1,
             _ => false,
         };
         let (target_children, target_local) = container_children(&self.projected, container)?;
+        if !target_children.wrapped && (located.wrapped || path.body_paragraph().is_some()) {
+            wrappers::check_destination(&self.projected, container)?;
+        }
         if !step.fits(target_local) {
             return Err(not_found());
         }
@@ -2662,6 +2812,14 @@ impl Edit {
             return Err(refusal(Refusal::ComplexContent));
         }
         let mut target_child = child_index(&target_children, target_local, anchor)?;
+        if located.wrapped || target_children.wrapped {
+            self.projected.check_field_boundary(
+                step.position(),
+                target_children
+                    .insertion_offset(target_child)
+                    .ok_or_else(not_found)?,
+            )?;
+        }
         if same && target_child > source_child {
             target_child -= 1;
         }
@@ -2670,12 +2828,54 @@ impl Edit {
         }
         let mut candidate = self.try_clone()?;
         candidate.remove_element(&parent, Position::new(source_child), &xml)?;
+        let source_cell =
+            cell_end::cell(&parent).filter(|_| !source_children.has_later_block(source_child));
+        let within_cell = source_cell.is_some() && source_cell == cell_end::cell(container);
+        if !same && source_children.empties_control(&parent, source_child) {
+            candidate.insert_paragraph_child(
+                &parent,
+                &source_children,
+                source_child,
+                &NewParagraph::new(),
+            )?;
+        } else if let Some(cell) = source_cell
+            && !within_cell
+        {
+            candidate.finish_cell(&cell, Some(self), None)?;
+        }
         // The destination path's own positions may shift when the source
         // preceded one of its steps in the same container; re-derive it.
         let destination = shifted_after_removal(container, &parent, step);
         let (moved_children, _) = container_children(&candidate.projected, &destination)?;
         let position = moved_children.count_before(step.local(), target_child);
-        candidate.insert_element(&destination, Position::new(target_child), &xml)?;
+        let xml = if !same
+            && matches!(
+                step,
+                ElementStep::Table(_)
+                    | ElementStep::Row(_)
+                    | ElementStep::Cell(_)
+                    | ElementStep::ContentControl(_)
+                    | ElementStep::CustomXml(_)
+            ) {
+            let at = moved_children
+                .insertion_offset(target_child)
+                .ok_or_else(not_found)?;
+            wrappers::retain_bindings(
+                &self.projected,
+                located.start,
+                &candidate.projected,
+                at,
+                xml,
+            )?
+        } else {
+            xml
+        };
+        candidate.insert_element_as(&destination, Position::new(target_child), &xml, Some(step))?;
+        if let Some(cell) = cell_end::cell(&destination)
+            && (within_cell || !matches!(step, ElementStep::Paragraph(_)))
+        {
+            candidate.finish_cell(&cell, within_cell.then_some(self), Some(step))?;
+        }
         *self = candidate;
         Ok(destination.child(step.with_position(Position::new(position))))
     }
@@ -2814,7 +3014,7 @@ impl Edit {
 /// [`ElementAnchor::Start`].
 fn content_children(container: &[u8]) -> &'static [&'static [u8]] {
     match container {
-        b"body" | b"tc" | b"sdtContent" => &[b"p", b"tbl", b"sdt"],
+        b"body" | b"tc" | b"sdtContent" | b"customXml" => &[b"p", b"tbl", b"sdt"],
         b"tbl" => &[b"tr"],
         b"tr" => &[b"tc"],
         b"p" => &[b"r", b"hyperlink", b"sdt"],

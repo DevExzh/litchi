@@ -221,8 +221,8 @@ class RtfReadTests(unittest.TestCase):
         self.assertEqual(len(tables), 1)
         self.assertEqual(tables[0].row_count(), 1)
         self.assertEqual(table_grid(tables[0]), [["A1", ""]])
-        # Unlike DOCX, DOC and ODT, RTF paragraphs() leaves out table-cell paragraphs.
-        self.assertEqual([p.text() for p in document.paragraphs()], [""])
+        # The table has an empty body paragraph on each side.
+        self.assertEqual([p.text() for p in document.paragraphs()], ["", ""])
 
 
 class OdtReadTests(unittest.TestCase):

@@ -1,6 +1,7 @@
 //! Build the rectangular grid in one item. Only cells containing the
 //! data delimiters need separate text assignments.
 
+pub(super) mod definitions;
 pub(super) mod objects;
 pub(super) mod stories;
 
@@ -16,7 +17,7 @@ pub(super) struct Tables {
     warned: bool,
     warned_indent: bool,
     lists: std::collections::HashMap<i32, (&'static str, u8, i32)>,
-    warned_numbering: bool,
+    custom_numbering: bool,
     room_for_info: bool,
 }
 
@@ -251,16 +252,21 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     exact
 }
 
-// Body children expose paragraphs first. Merge the two ordered streams,
-// keeping delimiter-bearing cell assignments after all the adds.
+// Keep cells containing delimiters after every body add. A set between
+// tables would close the group and cost a new snapshot on each replay.
 pub(super) fn order(out: &mut Out, first: usize) {
     let mut pending = std::mem::take(&mut out.rtf_tables.pending)
         .into_iter()
         .peekable();
     let mut paragraphs = 0;
+    let mut cells = Vec::new();
     for item in out.items.split_off(first) {
+        if item.command.as_str() == "set" {
+            cells.push(item);
+            continue;
+        }
         let paragraph = item.kind.as_deref() == Some("paragraph");
-        if paragraph || item.command.as_str() == "set" {
+        if paragraph {
             while let Some((_, table)) = pending.next_if(|(n, _)| *n <= paragraphs) {
                 out.items.push(table);
             }
@@ -271,6 +277,7 @@ pub(super) fn order(out: &mut Out, first: usize) {
     for (_, table) in pending {
         out.items.push(table);
     }
+    out.items.extend(cells);
 }
 
 /// Replay the first use of each list with a new definition. Later uses
@@ -300,16 +307,7 @@ pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>)
             props.push(Key::wire("numLevel"), level.to_string());
         }
     }
-    if !exact && !out.rtf_tables.warned_numbering {
-        out.rtf_tables.warned_numbering = true;
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                "dump omitted unsupported RTF list definitions or levels",
-            )
-            .with_property_wire("numId"),
-        );
-    }
+    out.rtf_tables.custom_numbering |= !exact;
 }
 
 /// One command per paragraph for bodies whose ordinary run script would

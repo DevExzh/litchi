@@ -480,3 +480,60 @@ fn only_a_custom_default_table_style_sets_the_text_size() {
         assert_eq!(controls.contains("\\fs36"), kept, "{name}: {controls}");
     }
 }
+
+#[test]
+fn rtf_style_names_have_no_fallback_bytes() {
+    let mut doc = Document::default();
+    let mut title = style("Überschrift 日本😀", StyleKind::Paragraph);
+    title.id = "Head".to_owned();
+    doc.styles.push(title);
+    doc.body.push(text(
+        "Styled",
+        ParaProps {
+            style: Some(0),
+            ..Default::default()
+        },
+    ));
+    let source = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+    let out = convert(&source, FileFormat::Rtf, &Options::new())
+        .unwrap()
+        .output;
+    let rtf = String::from_utf8(out).unwrap();
+    assert!(
+        rtf.contains(r"\uc0 \u220 berschrift \u26085 \u26412 \u-10179 \u-8704 ;"),
+        "{rtf}"
+    );
+}
+
+#[test]
+fn unicode_number_labels_from_word_formats_use_the_rtf_table_encoding() {
+    let mut doc = list_document();
+    doc.numbering.definitions[0].levels[0].text = vec![
+        LevelText::Literal("第".into()),
+        LevelText::Level(0),
+        LevelText::Literal("章".into()),
+    ];
+    let source = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+    for from in [FileFormat::Docx, FileFormat::Doc, FileFormat::Odt] {
+        let input = if from == FileFormat::Docx {
+            source.clone()
+        } else {
+            convert(&source, from, &Options::new()).unwrap().output
+        };
+        let out = convert(&input, FileFormat::Rtf, &Options::new())
+            .unwrap()
+            .output;
+        let rtf = String::from_utf8(out).unwrap();
+        assert!(
+            rtf.contains(r"\'03\uc0\u31532 \'00\u31456 ;"),
+            "{from:?} {rtf}"
+        );
+        assert_eq!(
+            litchi_rtf::Package::from_bytes(rtf.as_bytes())
+                .unwrap()
+                .text()
+                .trim(),
+            "item"
+        );
+    }
+}

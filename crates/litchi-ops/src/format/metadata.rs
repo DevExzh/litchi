@@ -10,8 +10,8 @@
 //! property. `keywords` takes a list, or text split at `;` and `,`. A key no OOXML part
 //! stores (`contentType`) is refused by the leaf with a typed `UnsupportedProperty`
 //! refusal whose reason is fixed and content-free. Unlike OfficeCLI, a set never stamps
-//! `modified` (determinism). The path is set-only; reads go through
-//! `File::metadata()` and the root node's properties.
+//! `modified` (determinism). The explicit path also reads the extended and
+//! custom properties omitted by the ordinary root view.
 
 #![cfg_attr(
     not(any(feature = "pptx", feature = "xlsx", feature = "xlsb")),
@@ -31,6 +31,28 @@ use std::mem::size_of;
 use crate::error::{Code, Error, Result};
 use crate::props::{PropValue, Props};
 use crate::target::TargetArg;
+
+pub(crate) fn source_custom(
+    package: &litchi_opc::SourceBackedPackage,
+    format: FileFormat,
+    out: &mut crate::node::properties::Custom,
+) -> Result<()> {
+    if package
+        .rels()
+        .iter()
+        .any(|rel| rel.reltype() == litchi_opc::constants::relationship_type::CUSTOM_PROPERTIES)
+    {
+        let host = match format {
+            FileFormat::Docx => custom::Host::Word,
+            FileFormat::Pptx => custom::Host::PowerPoint,
+            _ => custom::Host::Excel,
+        };
+        let snapshot = properties::Snapshot::read_source_backed(package, host)
+            .map_err(|e| native_error(e, format))?;
+        crate::node::properties::ooxml(out, snapshot.custom_props());
+    }
+    Ok(())
+}
 
 /// The path segment of the metadata node.
 const SEGMENT: &str = "metadata";
@@ -168,6 +190,16 @@ pub(crate) fn is_root(target: &TargetArg<'_>) -> bool {
     target.path().is_some_and(|path| {
         let path = path.path();
         path.is_absolute() && path.steps().is_empty()
+    })
+}
+
+/// A worksheet named metadata can still be renamed or configured by name.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) fn sheet_assignment(props: &Props<'_>, fields: &[crate::node::spec::PropSpec]) -> bool {
+    props.iter().any(|(key, _)| {
+        fields
+            .iter()
+            .any(|field| field.access.set && key.eq_ignore_ascii_case(field.name))
     })
 }
 
@@ -380,6 +412,23 @@ impl Assignments {
         for (name, value) in &self.custom {
             match value {
                 Some(value) => {
+                    // The JSON view prints an integral float as an integer.
+                    // Preserve the original native type on a read-back set.
+                    use custom::Value as V;
+                    let same = match (props.get(name), value) {
+                        (Some(V::F64(n)), V::I32(i)) => *n == f64::from(*i),
+                        (Some(V::F64(n)), V::I64(i)) => crate::node::integral(*n) == Some(*i),
+                        (Some(V::F32(n)), V::I32(i)) => f64::from(*n) == f64::from(*i),
+                        (Some(V::F32(n)), V::I64(i)) => {
+                            crate::node::integral(f64::from(*n)) == Some(*i)
+                        },
+                        (Some(V::F32(n)), V::F64(x)) => f64::from(*n) == *x,
+                        (Some(V::I64(n)), V::I32(i)) => *n == i64::from(*i),
+                        _ => false,
+                    };
+                    if same {
+                        continue;
+                    }
                     props
                         .insert(name.clone(), value.clone())
                         .map_err(|_| invalid(&format!("{CUSTOM_PREFIX}{name}"), format))?;
@@ -604,7 +653,7 @@ pub(crate) fn with_app_props(mut metadata: Metadata, package: &litchi_opc::OpcPa
 }
 
 /// [`with_app_props`] over a source-backed package.
-#[cfg(any(test, feature = "xlsb", feature = "pptx"))]
+#[cfg(any(test, feature = "docx", feature = "pptx", feature = "xlsb"))]
 pub(crate) fn with_source_app_props(
     mut metadata: Metadata,
     package: &litchi_opc::SourceBackedPackage,

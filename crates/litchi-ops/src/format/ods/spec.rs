@@ -897,13 +897,7 @@ const fn operation_gap(
 /// Write families that remain element- or property-level gaps. The
 /// integrated verbs are listed by [`SETTABLE`], [`ADDABLE`] and
 /// [`REMOVABLE`]; these rows keep the rest visible.
-pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
-    operation_gap(
-        "get",
-        "metadata",
-        "path-read",
-        "`set(\"/metadata\", ..)` writes meta.xml; the path is set-only, and reads go through File::metadata() and the workbook root",
-    ),
+pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
     operation_gap(
         "set",
         "metadata",
