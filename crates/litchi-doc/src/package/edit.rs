@@ -320,13 +320,15 @@ impl Diagnostics {
         self.changed
     }
 
-    /// Number of semantic body changes represented by the patch.
+    /// Number of numbered semantic changes in [Patch::changes].
+    /// Edits to whole tables and paragraphs with references can change
+    /// only the snapshot. Check [Self::changed] to detect these edits.
     #[must_use]
     pub const fn operation_count(self) -> usize {
         self.operation_count
     }
 
-    /// Whether the commit included an inert auxiliary-table change.
+    /// Whether the commit includes changes outside the numbered operations.
     #[must_use]
     pub const fn has_auxiliary_changes(self) -> bool {
         self.auxiliary_changed

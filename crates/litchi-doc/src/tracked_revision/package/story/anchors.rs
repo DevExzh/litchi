@@ -107,7 +107,7 @@ impl RevisionEditor {
         copy: bool,
     ) -> Result<usize> {
         let owner = |cp| spans.iter().position(|(r, _)| r.contains(cp));
-        let mut added = 0;
+        let mut companions = Vec::new();
         let mut tags = HashMap::new();
         let mut comments = None;
         // Range tags must be assigned before their comment references.
@@ -237,9 +237,17 @@ impl RevisionEditor {
                         work.blocks.push((112, bytes));
                     }
                 }
-                added += self.carry_notes(work, slot, old.len(), &order)?;
             }
             self.replace_anchors(index, order.iter().map(|e| e.at).collect(), records)?;
+            if slot != StorySlot::Main {
+                companions.push((slot, old.len(), order));
+            }
+        }
+        // A removed marker at the end of the body would otherwise appear
+        // at the first CP of the following story during its dependency check.
+        let mut added = 0;
+        for (slot, count, order) in companions {
+            added += self.carry_notes(work, slot, count, &order)?;
         }
         Ok(added)
     }
@@ -271,7 +279,7 @@ impl RevisionEditor {
         }
         let mut entries = Vec::with_capacity(count);
         let mut cursor = 6;
-        let mut next_tag = 1u32;
+        let mut free_tags = 1..=i32::MAX as u32;
         for _ in 0..count {
             let n = usize::from(u16_at(raw, cursor)?);
             let end = cursor + 2 + 2 * n + extra;
@@ -305,14 +313,12 @@ impl RevisionEditor {
             bytes.extend_from_slice(entries[e.index]);
             if e.duplicate {
                 // Only nonnegative signed tags identify ranges in ATRD.
-                // There can be at most 0x3FFB tags.
-                while tags.contains_key(&next_tag) {
-                    next_tag += 1;
-                }
+                let next_tag = free_tags
+                    .find(|id| !tags.contains_key(id))
+                    .ok_or_else(invalid)?;
                 let at = bytes.len() - 8;
                 tags.insert(u32_at(&bytes, at)?, next_tag);
                 bytes[at..at + 4].copy_from_slice(&next_tag.to_le_bytes());
-                next_tag += 1;
             }
         }
         bytes.extend_from_slice(&raw[cursor..]);

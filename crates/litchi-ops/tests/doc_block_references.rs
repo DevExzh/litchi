@@ -208,8 +208,16 @@ fn first_block_in_second_section_follows_the_break() {
     let doc = Package::from_bytes(&moved.to_bytes().unwrap())
         .unwrap()
         .document();
-    let text = doc.text().unwrap();
-    assert!(text.contains("\u{c}Item\u{7}"));
+    let table = doc.tables().unwrap().remove(0);
+    assert_eq!(
+        table.cp_range().unwrap().start(),
+        doc.sections()[1].start_cp
+    );
+    // The break now stands alone before the moved table.
+    let error = moved
+        .add("/body", litchi_ops::NewNode::copy_from("/body/p[7]"))
+        .unwrap_err();
+    assert!(error.message().contains("section break"), "{error}");
 }
 
 #[test]
@@ -224,7 +232,7 @@ fn copied_word_reply_points_to_the_copy_even_after_moving_it() {
         &copied
             .file
             .move_to("/body/p[10]", litchi_ops::Placement::Start)
-            .unwrap(),
+            .unwrap_or_else(|e| panic!("{e}")),
     ] {
         let doc = Package::from_bytes(&file.to_bytes().unwrap())
             .unwrap()

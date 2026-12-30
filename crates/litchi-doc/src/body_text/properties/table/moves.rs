@@ -133,13 +133,20 @@ impl Edit {
             external::row_mark(&self.editor, source.end.checked_sub(1).ok_or(COMPLEX)?)?;
             self.table_separator(at, source.len(), before)?
         } else {
-            source.start = self.block_start(Some(block))?;
-            if source.is_empty()
-                || self
-                    .editor
-                    .main_units(source.end - 1, source.end)
-                    .map_err(Error::Invalid)?
-                    != [13]
+            source.start = self
+                .editor
+                .after_section_breaks(source.start, source.end)
+                .map_err(Error::Invalid)?;
+            if source.is_empty() {
+                return Err(Error::Refused(Refusal::TransferDependency {
+                    dependency: "section break",
+                }));
+            }
+            if self
+                .editor
+                .main_units(source.end - 1, source.end)
+                .map_err(Error::Invalid)?
+                != [13]
             {
                 return Err(Error::Refused(Refusal::StructuralContent));
             }

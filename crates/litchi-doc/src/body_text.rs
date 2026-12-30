@@ -2875,14 +2875,13 @@ impl Edit {
         Ok(())
     }
 
-    /// Removes the ordinary main-story paragraph at `position`, its mark
-    /// included.
+    /// Removes the ordinary main-story paragraph at `position`. When taking
+    /// anchored content out of the only paragraph, retain its final mark.
     ///
     /// # Errors
     ///
-    /// Returns a typed refusal when the paragraph is absent or the only one,
-    /// holds structural or tracked content or an anchored range, or when its
-    /// removal would join two tables or end the story in a table.
+    /// Refuses a missing paragraph, a sole ordinary paragraph without
+    /// anchors, and edits that would split references or tracked content.
     pub(crate) fn remove_paragraph(&mut self, position: Position) -> Result<()> {
         let paragraphs = source_paragraphs(&self.editor)?;
         if paragraphs.get(position.get()).is_none() {
