@@ -58,7 +58,10 @@ pub(super) fn missing_line(props: &Props<'_>, side: &str) -> Error {
     let mut wire = side;
     for (key, _) in props.iter() {
         let name = key.as_str();
-        if name.eq_ignore_ascii_case(side) {
+        if super::CELL_WRITE_TABLE
+            .lookup(name)
+            .is_some_and(|(_, e)| e.spec.name == side)
+        {
             wire = name;
             break;
         }
@@ -70,7 +73,7 @@ pub(super) fn missing_line(props: &Props<'_>, side: &str) -> Error {
     }
     Error::new(
         Code::UnsupportedProperty,
-        "a border color needs a visible line. Set a line style such as thin on each affected side",
+        "a border color conflicts with clearing the line. Set a line style or omit the color",
     )
     .with_format(FileFormat::Xlsx)
     .with_property_wire(wire)
