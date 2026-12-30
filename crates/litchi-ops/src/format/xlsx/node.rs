@@ -2179,10 +2179,10 @@ fn format_value(format: &CellFormat, key: CellKey) -> Option<Value<'_>> {
             }
             pattern.background().and_then(style_color)
         },
-        CellKey::BorderLeft => side_line(border?.left.as_ref()),
-        CellKey::BorderLeftColor => side_color(border?.left.as_ref()),
-        CellKey::BorderRight => side_line(border?.right.as_ref()),
-        CellKey::BorderRightColor => side_color(border?.right.as_ref()),
+        CellKey::BorderLeft => side_line(border?.left.as_ref().or(border?.start.as_ref())),
+        CellKey::BorderLeftColor => side_color(border?.left.as_ref().or(border?.start.as_ref())),
+        CellKey::BorderRight => side_line(border?.right.as_ref().or(border?.end.as_ref())),
+        CellKey::BorderRightColor => side_color(border?.right.as_ref().or(border?.end.as_ref())),
         CellKey::BorderTop => side_line(border?.top.as_ref()),
         CellKey::BorderTopColor => side_color(border?.top.as_ref()),
         CellKey::BorderBottom => side_line(border?.bottom.as_ref()),
