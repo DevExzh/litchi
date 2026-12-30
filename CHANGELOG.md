@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PPT users can group slide drawings, ungroup them with rotation and mirroring preserved, and replay simple groups of shapes and connectors. Picture batches now release superseded undo data.
+- PPT users can group and ungroup slide drawings, replay simple groups and add more pictures in a batch. `get` now reports the correct position and size of rotated group members.
 - DOC supports moving and swapping tables and rows. Moving, swapping or copying rows between tables preserves the destination’s position, direction and style. Column edits preserve shading in wide tables.
 - `set --clear KEY` and batch JSON `null` reset properties marked `clearable` in schema and capabilities, including 17 more DOCX table, row and cell properties. Clearing a solid cell fill in XLSX or XLSB leaves the cell unfilled in Excel.
 - DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.
