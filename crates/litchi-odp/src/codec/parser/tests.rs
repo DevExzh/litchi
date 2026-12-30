@@ -561,6 +561,24 @@ fn preserves_shape_groups_and_identifies_opaque_frames() {
 }
 
 #[test]
+fn a_page_link_shares_its_target_but_has_one_xml_id() {
+    let xml = r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">
+        <o:body><o:presentation><d:page>
+        <d:a xlink:href="https://example.org/" xlink:type="simple" xml:id="target">
+        <d:rect/><d:rect></d:rect></d:a><d:rect/>
+        </d:page></o:presentation></o:body></o:document-content>"#;
+    let slides = Parser::parse_slides(xml).unwrap();
+    let drawings = &slides[0].shapes;
+    let a = drawings[0].hyperlink().unwrap();
+    let b = drawings[1].hyperlink().unwrap();
+    assert!(std::ptr::eq(a.href(), b.href()));
+    assert_eq!(a.xml_id(), Some("target"));
+    assert_eq!(b.xml_id(), None);
+    assert!(drawings[2].hyperlink().is_none());
+}
+
+#[test]
 fn bounds_nested_shape_group_depth() {
     let mut xml = String::from(
         r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><o:body><o:presentation><d:page>"#,
@@ -841,7 +859,7 @@ fn rejects_invalid_shape_hyperlinks_and_event_bindings() {
     let invalid = [
         r##"<d:a x:href="#p"><d:rect/></d:a>"##,
         r##"<d:a x:type="simple" x:href="#p"/>"##,
-        r##"<d:a x:type="simple" x:href="#p"><d:rect/><d:rect/></d:a>"##,
+        r##"<d:g><d:a x:type="simple" x:href="#p"><d:rect/><d:rect/></d:a></d:g>"##,
         r#"<p:event-listener sc:event-name="dom:click" p:action="next-page"/>"#,
         r#"<d:rect><o:event-listeners><sc:event-listener sc:event-name="dom:click" sc:language="ooo:script" sc:macro-name="M" x:type="simple" x:href="S"/></o:event-listeners></d:rect>"#,
         r#"<d:rect><o:event-listeners><p:event-listener sc:event-name="dom:click" p:action="sound"><p:sound x:href="a" x:type="extended"/></p:event-listener></o:event-listeners></d:rect>"#,

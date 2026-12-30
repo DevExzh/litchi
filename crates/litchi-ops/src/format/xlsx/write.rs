@@ -565,7 +565,7 @@ impl PreparedCells {
             operation.inferred = numeric::prepare(file, &targets, &operation, number)?;
         }
         let fill_changes = prepare_fill_changes(file, &targets, &operation)?;
-        let border_change = prepare_border_change(file, &targets, &operation, props)?;
+        let border_change = border_change_for_operation(&operation);
         Ok(Self {
             operation,
             targets,
@@ -1018,14 +1018,13 @@ pub(super) fn admit_number_format(
 ) -> Result<Box<str>> {
     let normalized = number_format_alias(value).unwrap_or(value);
     check_format_text_staging(normalized.len(), limits)?;
-    if xlsx::style::stylesheet::NumberFormat::validate_code(normalized).is_ok() {
+    let Err(error) = xlsx::style::stylesheet::NumberFormat::validate_code(normalized) else {
         return Ok(normalized.into());
-    }
+    };
     let closed = format_input::close_suffix(normalized).ok_or_else(|| {
-        invalid_property(
-            key,
-            "invalid number format. Add a missing closing quote or check brackets, escapes and section separators",
-        )
+        Error::new(Code::InvalidValue, error.to_string())
+            .with_format(FileFormat::Xlsx)
+            .with_property_wire(key)
     })?;
     check_format_text_staging(closed.len(), limits)?;
     Ok(closed)
@@ -1072,6 +1071,7 @@ fn admit_properties(props: &Props<'_>) -> Result<CellAssignments> {
 
 fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellAssignments> {
     let mut operation = CellAssignments::default();
+    let mut border_resets = 0_u64;
     let mut payload_setter = None;
     let mut script_setter = None;
     for (key, value) in props.iter() {
@@ -1079,10 +1079,19 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
             .resolve(key.as_str())
             .map_err(|error| property_error(error, key))?;
         let entry = *entry;
-        let normalized_fill_pattern = (entry.spec.name == "fillPattern")
-            .then(|| crate::format::workbook::fill::normalize_fill_pattern_value(value))
-            .flatten();
-        let prepared_value = normalized_fill_pattern.as_ref().unwrap_or(value);
+        let normalized = if entry.spec.name == "fillPattern" {
+            crate::format::workbook::fill::normalize_fill_pattern_value(value)
+        } else if entry.spec.name.starts_with("border.")
+            && entry.spec.name.ends_with(".color")
+            && value
+                .as_text()
+                .is_some_and(|s| s.eq_ignore_ascii_case("none"))
+        {
+            Some(crate::PropValue::Null)
+        } else {
+            None
+        };
+        let prepared_value = normalized.as_ref().unwrap_or(value);
         entry
             .prepare(Operation::Set, prepared_value, |current, value| {
                 match current {
@@ -1723,6 +1732,9 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
                             return Err(duplicate_property(entry.spec.name));
                         }
                         *line = Some(admit_border_line(value, entry.spec.name)?);
+                        if value.is_none() {
+                            border_resets |= 1 << current as usize;
+                        }
                         return Ok(());
                     },
                     CellSetter::BorderAllColor
@@ -1819,6 +1831,9 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
     }
 
     validate_border_assignments(&operation, props)?;
+    if border_resets != 0 {
+        format_input::clear_border_details(&mut operation, border_resets);
+    }
     resolve_cell_type(&mut operation).map_err(|e| cell_type::spelled(props, e))?;
 
     Ok(operation)
@@ -2508,118 +2523,6 @@ fn existing_fill(sheet: &SheetHandle, address: Address) -> Result<ExistingFill> 
     })
 }
 
-fn prepare_border_change(
-    file: &Xlsx,
-    targets: &[CellTarget],
-    operation: &CellAssignments,
-    props: &Props<'_>,
-) -> Result<xlsx::style::BorderChange> {
-    if !operation.has_border() {
-        return Ok(xlsx::style::BorderChange::new());
-    }
-
-    // A non-null color must have a typed line either in this operation or in
-    // the effective source format.  The native granular change preserves the
-    // source side, but deliberately does not invent a side for color-only
-    // requests; doing this check here gives the facade a stable, attributed
-    // refusal before the native edit is staged.
-    if border_source_validation_needed(operation) {
-        let mut sheet_position = None;
-        let mut sheet = None;
-        for target in targets {
-            if sheet_position != Some(target.sheet) {
-                sheet = SheetHandle::at(file, target.sheet)?;
-                sheet_position = Some(target.sheet);
-            }
-            let sheet = sheet.as_ref().ok_or_else(|| {
-                Error::new(
-                    Code::OutOfRange,
-                    "the XLSX worksheet position is out of range",
-                )
-                .with_format(FileFormat::Xlsx)
-            })?;
-            validate_border_target(sheet, target.address, operation, props)?;
-        }
-    }
-
-    // Every admitted target uses the same native change; retain one value and
-    // let the leaf stage it, without a second per-cell clone array.
-    Ok(border_change_for_operation(operation))
-}
-
-fn border_source_validation_needed(operation: &CellAssignments) -> bool {
-    [
-        (
-            operation.border_left.or(operation.border_all),
-            operation.border_left_color.or(operation.border_all_color),
-        ),
-        (
-            operation.border_right.or(operation.border_all),
-            operation.border_right_color.or(operation.border_all_color),
-        ),
-        (
-            operation.border_top.or(operation.border_all),
-            operation.border_top_color.or(operation.border_all_color),
-        ),
-        (
-            operation.border_bottom.or(operation.border_all),
-            operation.border_bottom_color.or(operation.border_all_color),
-        ),
-        (operation.border_diagonal, operation.border_diagonal_color),
-    ]
-    .into_iter()
-    .any(|(line, color)| color.is_some_and(|value| value.is_some()) && line.is_none())
-}
-
-fn validate_border_target(
-    sheet: &SheetHandle,
-    address: Address,
-    operation: &CellAssignments,
-    props: &Props<'_>,
-) -> Result<()> {
-    let format = sheet.effective_format(address)?;
-    let border = format.as_ref().and_then(|format| format.border());
-    for (line, color, color_key, current) in [
-        (
-            operation.border_left.or(operation.border_all),
-            operation.border_left_color.or(operation.border_all_color),
-            "border.left.color",
-            border.and_then(|border| border.left.as_ref()),
-        ),
-        (
-            operation.border_right.or(operation.border_all),
-            operation.border_right_color.or(operation.border_all_color),
-            "border.right.color",
-            border.and_then(|border| border.right.as_ref()),
-        ),
-        (
-            operation.border_top.or(operation.border_all),
-            operation.border_top_color.or(operation.border_all_color),
-            "border.top.color",
-            border.and_then(|border| border.top.as_ref()),
-        ),
-        (
-            operation.border_bottom.or(operation.border_all),
-            operation.border_bottom_color.or(operation.border_all_color),
-            "border.bottom.color",
-            border.and_then(|border| border.bottom.as_ref()),
-        ),
-        (
-            operation.border_diagonal,
-            operation.border_diagonal_color,
-            "border.diagonal.color",
-            border
-                .and_then(|border| border.diagonal.as_ref())
-                .and_then(|value| value.side()),
-        ),
-    ] {
-        if color.is_some_and(|value| value.is_some()) && line.is_none() && current.is_none() {
-            return Err(format_input::missing_line(props, color_key));
-        }
-    }
-    Ok(())
-}
-
 fn border_change_for_operation(operation: &CellAssignments) -> xlsx::style::BorderChange {
     let mut change = xlsx::style::BorderChange::new();
 
@@ -2803,13 +2706,19 @@ fn fill_change_for_target(
 
     let mut change = xlsx::style::FillChange::new();
     if let Some(foreground) = operation.fill {
-        if foreground.is_some() && !non_solid {
-            change = change.pattern(Some(xlsx::style::FillPattern::Solid));
-        } else if foreground.is_some() && non_solid {
-            // Keep the current non-solid pattern and its background.
-            change = change.pattern(current);
+        if foreground.is_some() {
+            let pattern = if non_solid {
+                current
+            } else {
+                Some(xlsx::style::FillPattern::Solid)
+            };
+            change = change.pattern(pattern).foreground(foreground);
+        } else if current == Some(xlsx::style::FillPattern::Solid) {
+            // Excel paints a solid pattern with no foreground in automatic black.
+            change = change.pattern(None).foreground(None).background(None);
+        } else {
+            change = change.foreground(None);
         }
-        change = change.foreground(foreground);
     }
     if let Some(background) = operation.fill_bg {
         if background.is_some() {
@@ -3081,12 +2990,26 @@ pub(super) fn invalid_property(key: &str, message: &'static str) -> Error {
 }
 
 pub(super) fn native_error(error: xlsx::Error) -> Error {
+    if matches!(&error, xlsx::Error::Refused(r) if r.operation() == "replace_fill") {
+        return Error::from(error)
+            .with_format(FileFormat::Xlsx)
+            .with_property_wire("fill");
+    }
     Error::from(error).with_format(FileFormat::Xlsx)
 }
 
 /// Name the key that supplies the content of a cell whose content is refused.
 #[cold]
 pub(crate) fn payload_error(error: Error, props: &Props<'_>) -> Error {
+    if error.property_wire() == Some("fill")
+        && let Some((key, _)) = props.iter().find(|(k, _)| {
+            CELL_WRITE_TABLE
+                .lookup(k.as_str())
+                .is_some_and(|(_, entry)| matches!(entry.spec.name, "fill" | "fillPattern"))
+        })
+    {
+        return error.with_property_wire(key.as_str());
+    }
     if error.code() != Code::UnsupportedProperty || error.property_wire().is_some() {
         return error;
     }

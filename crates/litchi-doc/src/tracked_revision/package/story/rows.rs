@@ -4,6 +4,14 @@ use super::{PLCFFLD_MOM, Result, RevisionEditor, StoryText};
 use crate::CpRange;
 
 impl StoryText {
+    /// The paragraphs before the final outer row mark, including nested cells.
+    pub(crate) fn cell_layouts_mut(&mut self) -> impl Iterator<Item = &mut Vec<u8>> {
+        let cells = self.paragraphs.len().saturating_sub(1);
+        self.paragraphs[..cells]
+            .iter_mut()
+            .map(|(_, layout)| layout)
+    }
+
     /// Both cell and row terminators are paragraphs ending in a bell.
     pub(crate) fn table_mark(&mut self, editor: &RevisionEditor, cp: u32) -> Result<()> {
         self.text("\u{7}", &editor.character_grpprl_at(cp)?);
@@ -16,6 +24,25 @@ impl StoryText {
 }
 
 impl RevisionEditor {
+    /// Update only the final row mark of a captured span. External property
+    /// lists belong to this candidate and are published with the splice.
+    pub(crate) fn install_row_layout(
+        &mut self,
+        text: &mut StoryText,
+        layout: Vec<u8>,
+        appended: &[u8],
+    ) -> Result<()> {
+        let (_, mark) = text
+            .paragraphs
+            .last_mut()
+            .ok_or_else(|| super::corrupted("missing row mark"))?;
+        *mark = layout;
+        if !appended.is_empty() {
+            self.data_mut().extend_from_slice(appended);
+        }
+        Ok(())
+    }
+
     /// Resolve the depth of a boundary in the staged pieces. A nested row can
     /// end in a CR or a bell, and its depth may be stored in the Data stream.
     pub(crate) fn table_depth_at_mark(&self, cp: u32) -> Result<u32> {
@@ -42,13 +69,13 @@ impl RevisionEditor {
         Ok(ParagraphProperties::direct_table_marks(direct, papx_grpprl(&[])?)?.table_depth())
     }
 
-    /// Removing the first row can leave an inner paragraph before the
-    /// first visible outer row. Resolve its depth at its own paragraph mark.
-    pub(crate) fn exposes_nested_table(&self, range: CpRange) -> Result<bool> {
-        if range.start != 0 && self.table_depth_at_mark(range.start - 1)? != 0 {
+    /// Determine whether the paragraph coming to `at` from `next` would
+    /// leave a nested table before the first visible outer row.
+    pub(crate) fn exposes_nested_table(&self, at: u32, next: u32) -> Result<bool> {
+        if at != 0 && self.table_depth_at_mark(at - 1)? != 0 {
             return Ok(false);
         }
-        let Some(mark) = self.story_mark_after(range.end)? else {
+        let Some(mark) = self.story_mark_after(next)? else {
             return Ok(false);
         };
         Ok(self.table_depth_at_mark(mark)? > 1)

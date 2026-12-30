@@ -13,6 +13,8 @@ mod cell_format;
 mod fields;
 #[path = "docx_batches/frames.rs"]
 mod frames;
+#[path = "docx_batches/property_reset.rs"]
+mod property_reset;
 #[path = "docx_batches/sections.rs"]
 mod sections;
 #[path = "docx_batches/spellings.rs"]
@@ -23,6 +25,8 @@ mod table_format;
 mod table_merge_replay;
 #[path = "docx_batches/tracked.rs"]
 mod tracked;
+#[path = "docx_batches/transfers.rs"]
+mod transfers;
 
 const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><!--between--><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
 
@@ -336,19 +340,11 @@ fn every_known_pending_command_and_transfer_option_is_explicit() {
             Code::UnsupportedCapability
         );
     }
-    for json in [
-        r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
-        r#"[{"command":"move","path":"/body/p[1]","props":{"text":"ignored"}}]"#,
-        r#"[{"command":"move","path":"/body/p[1]","props":{}}]"#,
-        r#"[{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}]"#,
-    ] {
-        assert_eq!(
-            file.batch(items(json), BatchMode::Atomic)
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedCapability
-        );
-    }
+    let copy_body = items(r#"[{"command":"add","parent":"/body","from":"/body"}]"#);
+    assert_eq!(
+        file.batch(copy_body, BatchMode::Atomic).unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
     assert_eq!(
         file.apply(BatchItem::new("move")).unwrap_err().code(),
         Code::MissingArgument
@@ -1950,8 +1946,8 @@ const MALFORMED: &[(&str, Code, &str)] = &[
     ),
     (
         r#"{"command":"add","from":"/body/p[1]"}"#,
-        Code::UnsupportedCapability,
-        "add-from copying is not integrated",
+        Code::MissingArgument,
+        "add requires parent or path",
     ),
     (
         r#"{"command":"add","parent":"/body","type":"paragraph","index":0,"after":"/body/p[1]"}"#,
@@ -1981,8 +1977,8 @@ const MALFORMED: &[(&str, Code, &str)] = &[
     ),
     (
         r#"{"command":"move","props":{"bold":true}}"#,
-        Code::UnsupportedCapability,
-        "move-time property assignments are not integrated",
+        Code::MissingArgument,
+        "move requires path",
     ),
     (
         r#"{"command":"move","path":"/body/p[1]","type":"paragraph"}"#,
@@ -1990,9 +1986,9 @@ const MALFORMED: &[(&str, Code, &str)] = &[
         "this batch command does not accept the type field",
     ),
     (
-        r#"{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}"#,
-        Code::UnsupportedCapability,
-        "move to a parent combined with a relative anchor is not integrated",
+        r#"{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]/r[1]"}"#,
+        Code::InvalidArgument,
+        "choose a before or after anchor directly under the move parent",
     ),
     (
         r#"{"command":"move","path":"/body/p[1]","before":"/body/p[2]","after":"/body/p[2]"}"#,
