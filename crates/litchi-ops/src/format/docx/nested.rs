@@ -822,7 +822,7 @@ pub(super) fn new_table(
                     Setter::TableLayout(key) => key.apply(layout, value)?,
                     Setter::TableRows => rows = Some(count(&text)?),
                     Setter::TableColumns => columns = Some(count(&text)?),
-                    Setter::TableStyle => style = Some(text),
+                    Setter::TableStyle => style = value.map(|_| text),
                     Setter::TableColumnWidths => {
                         widths = Some(
                             text.split(',')

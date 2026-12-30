@@ -1,9 +1,9 @@
 //! Replay a sparse worksheet block in one native edit. The keys are
 //! ordinary cell properties qualified with the cell's A1 address.
 use super::super::{
-    CellOperation, CellTarget, Commit, Xlsx, apply_operation, edit_with_snapshot_limit,
-    expanded_target_limit, for_workbook, import, native_error, per_target_charge,
-    prepare_border_change, prepare_fill_changes, staged_bytes_limit,
+    CellOperation, CellTarget, Commit, Xlsx, apply_operation, border_change_for_operation,
+    edit_with_snapshot_limit, expanded_target_limit, for_workbook, import, native_error,
+    per_target_charge, prepare_fill_changes, staged_bytes_limit,
 };
 use crate::{
     Code, Error, Key, PropValue, Props, Result, path::PathArg, transaction::SemanticLimits,
@@ -164,8 +164,7 @@ fn write(
         }
         let fill =
             prepare_fill_changes(file, &target, &op).map_err(|e| qualify(e, group, props))?;
-        let border = prepare_border_change(file, &target, &op, &fields)
-            .map_err(|e| qualify(e, group, props))?;
+        let border = border_change_for_operation(&op);
         apply_operation(file, &mut edit, &target, &op, &fill, &border).map_err(|mut e| {
             // Admission already checked the type and any supplied value.
             // Only the stored content can refuse this conversion now.

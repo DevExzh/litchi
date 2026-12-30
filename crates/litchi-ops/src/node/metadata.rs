@@ -12,7 +12,7 @@ use crate::value::ValueType;
 use crate::{ElementKind, File, Result};
 
 const fn field(name: &'static str) -> PropSpec {
-    let mut spec = PropSpec::new(name, ValueType::Text);
+    let mut spec = PropSpec::new(name, ValueType::Text).clearable();
     spec.access.set = true;
     spec
 }
@@ -47,8 +47,8 @@ static IWORK: [PropSpec; IWORK_INDEX.len()] = {
     let mut fields = [FIELDS[0]; IWORK_INDEX.len()];
     let mut i = 0;
     while i < fields.len() {
-        fields[i] = FIELDS[IWORK_INDEX[i]];
-        fields[i].access.set = false;
+        let field = FIELDS[IWORK_INDEX[i]];
+        fields[i] = PropSpec::new(field.name, field.ty);
         i += 1;
     }
     fields
