@@ -83,3 +83,52 @@ fn nonmember_removal_and_slide_copy_preserve_custom_shows() {
         }
     }
 }
+
+pub(super) fn check_paths(slide_target: &str, root_target: &str) {
+    let file = linked();
+    use std::io::{Cursor, Read, Write};
+    let bytes = file.to_bytes().unwrap();
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let mut m = input.by_index(i).unwrap();
+        let mut data = Vec::new();
+        m.read_to_end(&mut data).unwrap();
+        let name = m.name().unwrap();
+        if name.ends_with(".rels") {
+            data = std::str::from_utf8(&data)
+                .unwrap()
+                .replace(
+                    r#"Target="../slideLayouts/"#,
+                    r#"Target="./../slideLayouts/"#,
+                )
+                .replace(
+                    r#"Target="slide2.xml""#,
+                    &format!(r#"Target="{slide_target}""#),
+                )
+                .replace(
+                    r#"Target="slides/slide2.xml""#,
+                    &format!(r#"Target="{root_target}""#),
+                )
+                .into_bytes();
+        }
+        output
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        output.write_all(&data).unwrap();
+    }
+    let source = open_bytes(output.finish().unwrap().into_inner()).unwrap();
+    let removed = check_removal(&source);
+    assert_eq!(removed.query("shape[link='slide[2]']").unwrap().count(), 1);
+}
+
+#[test]
+fn case_equivalent_jump_and_presentation_targets() {
+    for (jump, root) in [
+        ("SLIDE2.xml", "slides/slide2.xml"),
+        ("slide2.xml", "Slides/Slide2.xml"),
+        ("SLIDE2.xml", "Slides/Slide2.xml"),
+    ] {
+        check_paths(jump, root);
+    }
+}
