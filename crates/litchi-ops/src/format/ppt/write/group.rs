@@ -174,10 +174,12 @@ pub(super) fn ungroup(
     if keys.next().is_some() {
         return Err(invalid_geometry("specify ungroup once").with_property_wire(key));
     }
-    let requested = value.with_coerced(ValueType::Bool, |v| match v {
-        Some(Scalar::Bool(b)) => Ok(b),
-        _ => Err(invalid_geometry("ungroup is true or false").with_property_wire(key)),
-    })?;
+    let requested = value
+        .with_coerced(ValueType::Bool, |v| match v {
+            Some(Scalar::Bool(b)) => Ok(b),
+            _ => Err(invalid_geometry("ungroup is true or false")),
+        })
+        .map_err(|e| e.with_property_wire(key))?;
     let [node] = nodes else {
         return Err(unsupported(key, "ungroup one PPT group at a time"));
     };

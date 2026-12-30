@@ -48,7 +48,9 @@ fn relocate(
                 data.extend_from_slice(&flags.bits().to_le_bytes());
             },
             0xf00f | 0xf010 => {
-                if anchored || (wire::record_type(field)? == 0xf010) != rotation.is_none() {
+                // Older versions of PowerPoint also write compact
+                // ClientAnchors in the group's coordinate system.
+                if anchored || (rotation.is_none() && wire::record_type(field)? != 0xf010) {
                     return Err(ambiguous());
                 }
                 anchored = true;
@@ -133,6 +135,11 @@ impl Transaction {
             if s.as_placeholder().is_some() {
                 return Err(fixed(
                     "choose drawings other than placeholders for the group",
+                ));
+            }
+            if s.as_table().is_some() {
+                return Err(fixed(
+                    "PowerPoint moves tables out of groups. Leave the table on the slide and group the other drawings",
                 ));
             }
             members.insert(crate::text_edit::native_shape_id(s), None);
