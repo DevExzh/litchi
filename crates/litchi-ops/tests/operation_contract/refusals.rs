@@ -470,6 +470,11 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .get("/sheet[2]/A1")
                 .map(drop)
         },
+        ("remove", "cell", "formula-groups") => {
+            fixture("microsoft-office/excel/excel-formula-owners.xls")
+                .remove("/sheet[1]/J5")
+                .map(drop)
+        },
         ("set", "cell", "non-scalar-properties") => {
             change(&set(f, a, &["value=Hi"]), a, &["font.color=123456"])
         },

@@ -116,3 +116,36 @@ fn array_and_what_if_outputs_must_be_edited_together() {
         );
     }
 }
+
+#[test]
+fn partial_group_warnings_leave_the_formatting_in_either_order() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let book = open_owner(GROUPS, false);
+    for (path, content) in [
+        ("/Sheet1/C5", ("VaLuE", "9")),
+        ("/Sheet1/J5", ("ClEaR", "true")),
+    ] {
+        let bold = ("font.bold", "true");
+        for keys in [[content, bold], [bold, content]] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire(keys));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let commit = book
+                    .batch_with(std::slice::from_ref(&item), &options)
+                    .unwrap();
+                let litchi_ops::ItemResult::Applied(applied) = &commit.value()[0] else {
+                    panic!("the formatting should be applied");
+                };
+                assert_eq!(applied.warnings.len(), 1);
+                assert_eq!(applied.warnings[0].property_wire(), Some(content.0));
+                assert_eq!(text(commit.file(), path), text(&book, path));
+                assert_eq!(
+                    property(commit.file(), path, "font.bold").as_deref(),
+                    Some("true")
+                );
+            }
+        }
+    }
+}
