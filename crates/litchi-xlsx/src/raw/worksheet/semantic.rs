@@ -282,7 +282,7 @@ fn parse_shared_string_index(value: &str) -> Result<usize> {
 /// plain cells for an unusable shared reference:
 ///
 /// * a would-be master that cannot anchor a group — no `ref`, no expression,
-///   not the first cell of its `ref`, or a second master for the same `si`
+///   outside its `ref`, or a second master for the same `si`
 ///   (first wins) — keeps its own expression verbatim as an ordinary
 ///   formula when it has one, and otherwise reads as a plain cell holding
 ///   its cached value;
@@ -446,9 +446,12 @@ fn shared_master(
     }
     let range = FormulaRange::parse(range_text)?;
     let rect = formula_range_rect(range)?;
-    if (member.row, member.column) != (range.first_row, range.first_column) {
+    // Excel can leave holes in a group's bounding rectangle. The cell
+    // carrying the expression is the origin, even if another group occupies
+    // the top left corner.
+    if !range.contains(member.row, member.column) {
         return Err(invalid(format!(
-            "shared formula master at ({}, {}) is not first in '{range_text}'",
+            "shared formula master at ({}, {}) lies outside '{range_text}'",
             member.row, member.column
         )));
     }

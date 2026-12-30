@@ -96,9 +96,9 @@ pub fn resolve(
             )));
         }
         let range = CellRange::parse(reference)?;
-        if (cell.row, cell.column) != (range.first_row, range.first_column) {
+        if !range.contains(cell.row, cell.column) {
             return Err(invalid(format!(
-                "shared formula master at row {}, column {} is not the first cell of ref '{reference}'",
+                "shared formula master at row {}, column {} lies outside ref '{reference}'",
                 cell.row, cell.column
             )));
         }
