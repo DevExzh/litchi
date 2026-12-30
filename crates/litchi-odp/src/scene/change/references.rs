@@ -14,6 +14,14 @@ struct Targets<'a> {
     ids: std::collections::HashSet<String>,
 }
 
+fn rename_refusal(reason: &'static str) -> litchi_core::Error {
+    litchi_core::Error::Refused(litchi_core::edit::Refusal::new(
+        litchi_core::edit::RefusalKind::UnsupportedOperation,
+        "odp.rename",
+        reason,
+    ))
+}
+
 fn notice(out: &mut Vec<&'static str>, value: &'static str) {
     if !out.contains(&value) {
         out.push(value);
@@ -77,6 +85,10 @@ impl<'a> Planner<'a> {
         // Most decks have no internal references. Only inspect candidate
         // attributes when the part can actually contain one.
         if !self.xml.contains(":href")
+            && !self.xml.contains("target")
+            && !self.xml.contains("idref")
+            && !self.xml.contains(":begin")
+            && !self.xml.contains(":end")
             && (targets.pages.is_empty() || !self.xml.contains(":settings"))
             && (!removal || !(self.xml.contains("-shape") || self.xml.contains(":targetElement")))
         {
@@ -152,6 +164,10 @@ impl<'a> Planner<'a> {
             let mut drop_element = false;
             if !removed.peek().is_some_and(|r| r.contains(&start))
                 && (raw.contains(":href")
+                    || raw.contains("target")
+                    || raw.contains("idref")
+                    || raw.contains(":begin")
+                    || raw.contains(":end")
                     || !targets.pages.is_empty()
                         && (raw.contains(":settings")
                             || raw.contains(":pages")
@@ -167,6 +183,38 @@ impl<'a> Planner<'a> {
                         .attribute(raw, uri, local)
                         .map(|(key, text)| (key, parts::unescape(text.as_bytes())))
                 };
+                // Producers can add reference attributes outside the modeled
+                // vocabulary. Leave those targets in place rather than guess
+                // whether deleting the attribute or its owner is safe.
+                for (key, value) in parts::raw_attributes(&raw.as_bytes()[1..]) {
+                    let key = std::str::from_utf8(key).map_err(|e| invalid(e.to_string()))?;
+                    if scope.matches(key, SMILNS, "targetElement") {
+                        continue;
+                    }
+                    let local = key.rsplit(':').next().unwrap_or(key);
+                    let timing = matches!(local, "begin" | "end");
+                    if timing || local.contains("target") || local.contains("idref") {
+                        let value = parts::unescape(value);
+                        for token in value.split([' ', ',', ';']) {
+                            let token = token.trim_start_matches('#');
+                            let target = if timing {
+                                token.split('.').next().unwrap_or(token)
+                            } else {
+                                token
+                            };
+                            if targets.ids.contains(target) || targets.names.contains_key(target) {
+                                let reason = "unlink the unrecognized ODP target reference before changing its owner";
+                                return Err(
+                                    if targets.names.get(target).is_some_and(Option::is_some) {
+                                        rename_refusal(reason)
+                                    } else {
+                                        unsupported(reason)
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
                 if raw.contains('#')
                     && let Some((key, href)) = attr(XLINKNS, "href")
                     && let Some(target) = href.strip_prefix('#')
@@ -219,7 +267,7 @@ impl<'a> Planner<'a> {
                     for name in pages.split(',') {
                         match targets.pages.get(name.trim()) {
                             Some(Some(next)) if next.contains(',') => {
-                                return Err(unsupported(
+                                return Err(rename_refusal(
                                     "a custom show cannot use a slide name containing a comma",
                                 ));
                             },

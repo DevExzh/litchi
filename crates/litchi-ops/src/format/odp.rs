@@ -83,6 +83,7 @@ struct OdpState {
     layouts: OnceLock<Vec<litchi_odp::layout::Layout>>,
     annotations: OnceLock<Vec<litchi_odp::annotation::Info>>,
     presentation_names: OnceLock<bool>,
+    reference_names: OnceLock<bool>,
     /// The formula objects and charts, read on first use.
     parts: OnceLock<parts::Index>,
     /// The package a source-backed owner materializes for its first write.
@@ -220,6 +221,7 @@ impl Odp {
             layouts: OnceLock::new(),
             annotations: OnceLock::new(),
             presentation_names: OnceLock::new(),
+            reference_names: OnceLock::new(),
             parts: OnceLock::new(),
             materialized: OnceLock::new(),
         }))
@@ -266,6 +268,7 @@ impl Odp {
                 layouts: OnceLock::new(),
                 annotations: OnceLock::new(),
                 presentation_names: OnceLock::new(),
+                reference_names: OnceLock::new(),
                 parts: OnceLock::new(),
                 materialized: OnceLock::new(),
             },

@@ -268,6 +268,20 @@ impl Odp {
             return Ok(None);
         }
         let mut plan = plan_set(&nodes, props, limits, replay)?;
+        // Resolve a rename separately when the link or show can reject it,
+        // so warning mode can retry the remaining keys on the right item.
+        if let Some((_, name)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("name")) {
+            let xml = self.content_xml()?;
+            if name.as_text().is_some_and(|s| s.contains(','))
+                || *self.0.reference_names.get_or_init(|| {
+                    ["target=", "target ", "idref", ":begin=", ":end="]
+                        .iter()
+                        .any(|s| xml.contains(s))
+                })
+            {
+                return Ok(None);
+            }
+        }
         plan.placeholder_path = path.path().steps().iter().any(|step| {
             step.name().eq_ignore_ascii_case("ph")
                 || step.name().eq_ignore_ascii_case("placeholder")

@@ -171,7 +171,14 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return commit_changes(file, &changes, limits);
     }
     let plan = plan_set(&nodes, &props, limits, replay)?;
-    commit_scene(file, &plan.cell_text, &plan.changes, limits)
+    commit_scene(file, &plan.cell_text, &plan.changes, limits).map_err(|error| {
+        if error.property_wire() == Some("name")
+            && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("name"))
+        {
+            return error.with_property_wire(key.as_str());
+        }
+        error
+    })
 }
 
 /// Metadata and slide-show settings live in different package members.
@@ -600,6 +607,9 @@ fn finish(
 /// overlap or reference conflict) is `invalid_argument`.
 fn leaf_error(error: litchi_odf_common::Error) -> Error {
     match error {
+        litchi_odf_common::Error::Refused(r) if r.operation() == "odp.rename" => {
+            add_property("name", r.reason())
+        },
         litchi_odf_common::Error::Core(error @ litchi_core::Error::InvalidFormat(_)) => {
             core_error(error).caused_by_argument(Code::InvalidArgument)
         },

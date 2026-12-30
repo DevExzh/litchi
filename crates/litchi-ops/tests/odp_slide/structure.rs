@@ -276,3 +276,50 @@ fn removing_an_animated_shape_detaches_its_connector_and_keeps_other_actions() {
         }
     }
 }
+
+#[test]
+fn an_unmodeled_reference_keeps_its_owner_and_names_the_refused_key() {
+    use litchi_ops::{
+        Props,
+        batch::{Options, Unsupported},
+    };
+    let path = "/slide[1]/shape[1]";
+    let source = FLAT
+        .replace(
+            "<d:frame p:class=\"title\"",
+            r#"<d:frame d:name="Goal" xml:id="goal" p:class="title""#,
+        )
+        .replace(
+            "<p:notes>",
+            r#"<custom xmlns="urn:other" target="goal" d:custom-target="Goal"/><p:notes>"#,
+        );
+    for file in presentations(&source) {
+        assert!(
+            file.remove(path)
+                .unwrap_err()
+                .message()
+                .contains("target reference")
+        );
+        for props in [
+            [("NaMe", "Next"), ("x", "3cm")],
+            [("x", "3cm"), ("NaMe", "Next")],
+        ] {
+            let mut set = BatchItem::new("set");
+            set.path = Some(path.into());
+            set.props = Some(Props::from_wire(props));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let result = file
+                .apply_with(&set, &warn)
+                .unwrap_or_else(|e| panic!("{}", e.message()));
+            assert_eq!(result.value().warnings[0].property_wire(), Some("NaMe"));
+            assert!(xml(result.file()).contains("svg:x=\"3cm\""));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch_with([&set], &warn.mode(mode)).unwrap();
+                assert!(
+                    matches!(&batch.value()[0],ItemResult::Applied(a) if a.warnings[0].property_wire()==Some("NaMe"))
+                );
+                assert_eq!(xml(batch.file()), xml(result.file()));
+            }
+        }
+    }
+}
