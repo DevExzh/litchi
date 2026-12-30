@@ -541,3 +541,48 @@ fn picture_without_a_source_names_the_missing_property() {
         assert_eq!(error.code(), litchi_ops::Code::MissingProperty);
     }
 }
+
+#[test]
+fn wmf_header_is_independent_of_the_frame_size() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/metafiles/wmf/govdocs1-946494-wp-66afa99562.wmf"
+    );
+    let uri = |doc: &File| {
+        let dump = doc.dump().unwrap();
+        let pic = dump
+            .items()
+            .iter()
+            .find(|i| i.kind.as_deref() == Some("picture"))
+            .unwrap();
+        pic.props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("src"))
+            .unwrap()
+            .as_text()
+            .unwrap()
+            .to_owned()
+    };
+    let source = |width: &str| {
+        let doc = blank()
+            .add(
+                SLIDE,
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), path)
+                    .prop(Key::wire("width"), width),
+            )
+            .unwrap()
+            .file;
+        let dump = doc.dump().unwrap();
+        let copy = litchi_ops::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let src = uri(&doc);
+        assert!(uri(&copy) == src);
+        src
+    };
+    assert!(source("1in") == source("3in"));
+}

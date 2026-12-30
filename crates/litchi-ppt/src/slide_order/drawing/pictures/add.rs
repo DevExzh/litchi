@@ -128,12 +128,26 @@ fn geometry(kind: image::Kind, data: &[u8], anchor: Anchor) -> (image::Rect, ima
         },
         Kind::Wmf if data.starts_with(&[0xd7, 0xcd, 0xc6, 0x9a]) => {
             let word = |i| i32::from(i16::from_le_bytes([data[i], data[i + 1]]));
-            Rect {
+            let bounds = Rect {
                 left: word(6),
                 top: word(8),
                 right: word(10),
                 bottom: word(12),
+            };
+            // The placeable header defines the image's physical size before
+            // any resizing on the slide. OfficeArt stores it in EMUs.
+            let inch = i64::from(u16::from_le_bytes([data[14], data[15]]));
+            let extent = |units: i32| {
+                let n = (i64::from(units) * 914_400).checked_div(inch)?;
+                i32::try_from(n).ok().filter(|&v| v > 0)
+            };
+            if let (Some(x), Some(y)) = (
+                extent(bounds.right - bounds.left),
+                extent(bounds.bottom - bounds.top),
+            ) {
+                size = Point { x, y };
             }
+            bounds
         },
         _ => Rect::default(),
     };
