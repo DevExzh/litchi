@@ -1005,6 +1005,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel opens XLS fill patterns with automatic colours. XLSX replay keeps table totals and standard-width column formats, Word honours DOC row revision decisions, and template creation protects the source file. PowerPoint click effects, RTF style and font names, and extracted picture extensions also retain their intended values.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - RTF files saved by Word with Unicode style names now open and keep their names and list labels through edits. Numbered paragraphs follow both list indents, and Markdown shows saved `QUOTE` field results.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
