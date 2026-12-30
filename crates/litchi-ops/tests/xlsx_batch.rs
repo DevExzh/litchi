@@ -489,6 +489,8 @@ fn format_runs_keep_style_order_noops_and_failure_positions() {
         cell("row[1]", Props::from_wire([("height", 24)])),
         cell("col[A]", Props::from_wire([("width", 16)])),
         cell("col[B]", Props::from_wire([("width", 16)])),
+        cell("col[E]", Props::from_wire([("width", 18)])),
+        cell("col[D]", Props::from_wire([("width", 18)])),
     ];
     for book in [
         create(FileFormat::Xlsx).unwrap(),

@@ -77,7 +77,7 @@ pub(crate) fn layout_batch(
         }
     }
     *at = items.len();
-    let native = edit.commit().ok()?;
+    let native = edit.commit_individual_columns().ok()?;
     for change in native.patch().changes() {
         if let Some((row, ..)) = change.row() {
             results[*positions.get(&row.get())?].0 = true;
