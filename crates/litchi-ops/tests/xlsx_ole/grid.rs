@@ -370,3 +370,36 @@ fn picture_shift_refusals_name_the_drawing_part() {
     assert_eq!(err.property_wire(), Some("sHiFt"));
     assert!(err.message().contains("/xl/drawings/drawing1.xml"), "{err}");
 }
+
+#[test]
+fn legacy_placement_respects_explicit_false_flags() {
+    let source = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/poi/test-data/spreadsheet/WithEmbeded.xlsx"
+    ))
+    .unwrap();
+    for (flags, after) in [
+        (
+            "<x:MoveWithCells>False</x:MoveWithCells><x:SizeWithCells>True</x:SizeWithCells>",
+            "A6:F12",
+        ),
+        (
+            "<x:MoveWithCells>False</x:MoveWithCells><x:SizeWithCells>False</x:SizeWithCells>",
+            "A6:F13",
+        ),
+        (
+            "<x:MoveWithCells>True</x:MoveWithCells><x:SizeWithCells/>",
+            "A5:F11",
+        ),
+    ] {
+        let book = worksheet::change_part(&source, "xl/drawings/vmlDrawing1.vml", |s| {
+            s.replace("<x:SizeWithCells/>", flags)
+        });
+        let edited = run(
+            &book,
+            &format!("[{INSERT_ROW},{}]", INSERT_ROW.replace(":0", ":7")),
+            BatchMode::Atomic,
+        );
+        assert_eq!(prop(&edited, PATH, "anchor"), after, "{flags}");
+    }
+}

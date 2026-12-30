@@ -21,6 +21,38 @@ fn ambiguous() -> crate::Error {
     )
 }
 
+// In VML ClientData the flags disable movement and sizing. An empty
+// element means true, but a producer can also spell out a false value.
+fn legacy_placement(shape: &[u8], anchor: &mut OleObjectAnchor) -> Result<()> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(shape);
+    anchor.move_with_cells = Some(true);
+    anchor.size_with_cells = Some(true);
+    loop {
+        let event = reader.read_event().map_err(|_| ambiguous())?;
+        let empty = matches!(event, Event::Empty(_));
+        let tag = match event {
+            Event::Start(tag) | Event::Empty(tag) => tag,
+            Event::Eof => return Ok(()),
+            _ => continue,
+        };
+        let field = match tag.name().as_ref() {
+            b"x:MoveWithCells" => &mut anchor.move_with_cells,
+            b"x:SizeWithCells" => &mut anchor.size_with_cells,
+            _ => continue,
+        };
+        *field = Some(
+            !empty && {
+                let text = reader.read_text(tag.name()).map_err(|_| ambiguous())?;
+                let value = text.trim_ascii();
+                value == b"0"
+                    || value.eq_ignore_ascii_case(b"f")
+                    || value.eq_ignore_ascii_case(b"false")
+            },
+        );
+    }
+}
+
 // A fixed object keeps both physical coordinates. For move-only objects
 // only the near corner follows the grid. Keeping an index delta would
 // resize an object across unequal row heights or column widths.
@@ -209,13 +241,12 @@ pub(crate) fn relocate(
         let picture = pictures.remove(&id).ok_or_else(missing)?;
         let shape = &vml[picture.clone()];
         let mut legacy_anchor = vml_anchor(shape).ok_or_else(missing)?;
-        // In legacy ClientData the flags mean the corresponding action is disabled.
-        legacy_anchor.move_with_cells = Some(!vml::contains(shape, b"<x:MoveWithCells"));
-        legacy_anchor.size_with_cells = Some(!vml::contains(shape, b"<x:SizeWithCells"));
-        let anchor = object
-            .properties
-            .as_ref()
-            .map_or(&legacy_anchor, |p| &p.anchor);
+        let anchor = if let Some(properties) = &object.properties {
+            &properties.anchor
+        } else {
+            legacy_placement(shape, &mut legacy_anchor).map_err(at_object)?;
+            &legacy_anchor
+        };
         let drawing_span = hidden.remove(&id);
         let Some(frame) = place(&old, &new, anchor, shift).map_err(at_object)? else {
             continue;
