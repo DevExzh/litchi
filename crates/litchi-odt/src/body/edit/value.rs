@@ -301,6 +301,23 @@ impl BodyEdits {
     ) -> Result<()> {
         let target = node(body, id)?;
         target.check_value_target()?;
+        // Writer drops a note on import of a numeric cell, even when its
+        // anchor and body are still in the XML.
+        for child in target.cell_nodes() {
+            match child.kind() {
+                Kind::Footnote => {
+                    return Err(unsupported(
+                        "move the footnote out of this Writer cell before setting a value",
+                    ));
+                },
+                Kind::Endnote => {
+                    return Err(unsupported(
+                        "move the endnote out of this Writer cell before setting a value",
+                    ));
+                },
+                _ => {},
+            }
+        }
         if target
             .table_base()
             .and_then(|base| body.table_attribute(&base, "table-cell", Ns::Style, "cell-protect"))

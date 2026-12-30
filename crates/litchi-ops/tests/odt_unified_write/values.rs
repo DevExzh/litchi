@@ -180,3 +180,37 @@ fn formula_namespace_conflict_does_not_suppress_the_supplied_result() {
         }
     }
 }
+
+#[test]
+fn writer_notes_block_typed_values_even_when_the_text_matches() {
+    for kind in ["footnote", "endnote"] {
+        let src = one_cell(
+            "",
+            &format!(
+                r#"<text:p><text:span>8<text:note text:id="a" text:note-class="{kind}"><text:note-citation>1</text:note-citation><text:note-body><text:p>keep</text:p></text:note-body></text:note></text:span></text:p>"#
+            ),
+        );
+        let err = src.set(CELL, props! {Key::wire("VaLue")=>8}).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert!(err.message().contains(kind), "{err}");
+        for mode in MODES {
+            let mut item = set(CELL, &[]);
+            item.props = Some(
+                Props::from_props(props! {Key::wire("VaLue")=>8,Key::wire("fill")=>"#332211"})
+                    .unwrap(),
+            );
+            let result = src
+                .batch_with(
+                    [item],
+                    &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                )
+                .unwrap();
+            let ItemResult::Applied(a) = &result.value()[0] else {
+                panic!()
+            };
+            assert_eq!(a.warnings[0].property_wire(), Some("VaLue"));
+            check(result.file(), CELL, &[("fill", "#332211")]);
+            assert!(flat_xml(result.file()).contains("keep"));
+        }
+    }
+}
