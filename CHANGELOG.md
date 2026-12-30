@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- RTF users can query and edit paragraphs and runs in table cells, replace text across paragraph resets, and format merged cells and outer tables that contain nested tables.
+- RTF users can query and edit cell paragraphs and runs while preserving formatting inherited by neighbouring cells, replace text across paragraph resets, and format merged cells and outer tables containing nested tables.
 - DOC supports moving and swapping tables and rows. Moving, swapping or copying rows between tables preserves the destination’s position, direction and style. Column edits preserve shading in wide tables.
 - `set --clear KEY` and batch JSON `null` reset properties marked `clearable` in schema and capabilities, including 17 more DOCX table, row and cell properties. Clearing a solid cell fill in XLSX or XLSB leaves the cell unfilled in Excel.
 - DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.
