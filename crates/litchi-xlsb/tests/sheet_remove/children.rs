@@ -101,3 +101,68 @@ fn utf16_xml_still_blocks_deleting_a_referenced_sheet() {
         assert!(edit.commit().unwrap().patch().is_noop());
     }
 }
+
+#[test]
+fn surviving_table_formulas_follow_the_sheet_and_name_indexes() {
+    use litchi_xlsb::package::table::{Column, Formula, Range, Table, TotalsRowFunction};
+    let mut builder = super::Builder::new();
+    builder.add_worksheet(super::builder::Worksheet::new("Old"));
+    let mut keep = super::builder::Worksheet::new("Keep");
+    let formula = |tokens| Formula {
+        tokens,
+        ..Formula::default()
+    };
+    // A reference to Old!$A$1 and a reference to the second defined name.
+    let address = vec![0x5a, 2, 0, 0, 0, 0, 0, 0, 0];
+    keep.add_table(Table {
+        id: 1,
+        display_name: Some("Sales".into()),
+        range: Range {
+            last_row: 2,
+            ..Range::default()
+        },
+        header_row_count: 1,
+        totals_row_count: 1,
+        columns: vec![Column {
+            id: 1,
+            caption: Some("Total".into()),
+            calculated_column_formula: Some(formula(address.clone())),
+            totals_row_function: TotalsRowFunction::Custom,
+            totals_row_formula: Some(formula(vec![0x43, 2, 0, 0, 0])),
+            ..Column::default()
+        }],
+        ..Table::default()
+    })
+    .unwrap();
+    builder.add_worksheet(keep);
+    for (name, scope) in [("Unused", Some(0)), ("Rate", None)] {
+        builder.add_named_range(
+            super::NamedRange::new(name.into(), scope).with_formula(vec![0x1e, 24, 0]),
+        );
+    }
+    let source = builder.build().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Old").unwrap();
+    let commit = edit.commit().unwrap();
+    let book = commit.package().workbook().unwrap();
+    let column = &book.structured_tables()[0].1.columns[0];
+    assert_eq!(
+        column.calculated_column_formula.as_ref().unwrap().tokens,
+        address
+    );
+    assert_eq!(
+        column.totals_row_formula.as_ref().unwrap().tokens,
+        [0x43, 1, 0, 0, 0]
+    );
+    let part = commit.package().opc_package().main_document_part().unwrap();
+    let xti = super::Records::new(part.blob(), Default::default())
+        .map(Result::unwrap)
+        .find(|r| r.kind() == super::kind::EXTERN_SHEET)
+        .unwrap();
+    assert_eq!(&xti.payload()[32..40], &[0xff; 8]);
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(
+        undo.package().to_bytes().unwrap(),
+        source.to_bytes().unwrap()
+    );
+}

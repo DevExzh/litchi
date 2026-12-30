@@ -99,6 +99,7 @@ pub(super) fn check_sources(
     book: &Workbook,
     removed: &HashSet<PackURI>,
     tabs: &[bool],
+    names: &mut crate::cell_values::names::Scoped,
 ) -> Result<HashSet<u32>> {
     let mut tables = HashSet::new();
     for table in book.tables() {
@@ -125,13 +126,43 @@ pub(super) fn check_sources(
             book.package.get_part(part.partname())?.blob(),
             book.raw_limits_value(),
         ) {
-            if matches!(
-                item?.kind(),
-                kind::LIST_CC_FMLA | kind::LIST_TR_FMLA | kind::FRT_BEGIN
-            ) {
+            let item = item?;
+            if item.kind() == kind::FRT_BEGIN {
                 return Err(unsupported(
-                    "a table formula or extension may use this sheet. Check the table in Excel before deleting the sheet",
+                    "a table extension may use this sheet. Check the table in Excel before deleting the sheet",
                 ));
+            }
+            if matches!(item.kind(), kind::LIST_CC_FMLA | kind::LIST_TR_FMLA) {
+                // The column template can outlive every formula cell in it.
+                // Its 3-D operands share the workbook's sheet index just as
+                // cell formulas do, but its name operands need their own edit.
+                let payload = item.payload();
+                let limits = book.raw_limits_value();
+                for [body, extra] in crate::sheet::settings::formulas(item.kind(), payload, limits)?
+                {
+                    let tokens = super::Parser::with_base_cell_and_extra(
+                        &payload[body],
+                        &payload[extra],
+                        0,
+                        0,
+                        limits,
+                    )
+                    .parse()
+                    .map_err(|_error| {
+                        unsupported("a table formula cannot be read. Remove the sheet in Excel")
+                    })?;
+                    names.retain_references(&tokens);
+                    if tokens.iter().any(|token| {
+                        matches!(token, super::Token::TableReference(r)
+                        if r.list_index.is_some_and(|id| tables.contains(&id)))
+                    }) || super::check_formula_targets(tokens, tabs, &book.formula_context, None)
+                        .is_err()
+                    {
+                        return Err(unsupported(
+                            "a table formula may use a deleted table or name. Redirect the formula in Excel before deleting the sheet",
+                        ));
+                    }
+                }
             }
         }
     }

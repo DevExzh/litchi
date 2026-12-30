@@ -3801,8 +3801,8 @@ fn removal_candidate(
         .collect::<Vec<_>>();
     let (roots, modeled_parts) =
         modeled_sheet_removal_parts(&workbook.package, &workbook_uri, &selected_rel_ids)?;
-    let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed)?;
     let mut names = super::names::Scoped::new(workbook, &removed);
+    let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed, &mut names)?;
     reject_surviving_binary_sheet_dependencies(
         &workbook.package,
         &modeled_parts,

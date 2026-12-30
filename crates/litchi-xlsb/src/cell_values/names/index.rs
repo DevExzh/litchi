@@ -212,7 +212,9 @@ impl Removal<'_> {
                 | kind::CFVO
                 | kind::D_VAL14
                 | kind::BEGIN_CF_RULE14
-                | kind::CFVO14 => {
+                | kind::CFVO14
+                | kind::LIST_CC_FMLA
+                | kind::LIST_TR_FMLA => {
                     for [tokens, extra] in self.grammar.rules(self, kind, payload)? {
                         let at = base + tokens.start;
                         self.operands(
@@ -317,6 +319,8 @@ impl<'a> Removal<'a> {
             if ty == "application/vnd.ms-excel.worksheet"
                 || ty == "application/vnd.ms-excel.macrosheet"
                 || ty == "application/vnd.ms-excel.intlmacrosheet"
+                || (self.remap.is_some()
+                    && ty.eq_ignore_ascii_case("application/vnd.ms-excel.table"))
             {
                 let bytes = package.get_part(part.partname())?.blob();
                 let removal = Removal {
