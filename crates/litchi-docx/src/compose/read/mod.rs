@@ -960,7 +960,6 @@ impl<'p> Reader<'p, '_> {
         for node in parent.elements() {
             match node.name() {
                 "r" => self.run(node, context, location, inlines)?,
-                "hyperlink" | "fldSimple" if context.deleted() => self.accepted_deletion(),
                 "hyperlink" => {
                     if node.attr("tooltip").is_some_and(|text| !text.is_empty()) {
                         self.ids
@@ -1053,9 +1052,8 @@ impl<'p> Reader<'p, '_> {
                         });
                     }
                 },
-                "oMath" | "oMathPara" if context.deleted() => self.accepted_deletion(),
                 "oMath" | "oMathPara" => {
-                    self.math(node, location, inlines)?;
+                    self.math(node, context, location, inlines)?;
                 },
                 _ => {},
             }
@@ -1088,15 +1086,22 @@ impl<'p> Reader<'p, '_> {
     }
 
     /// Office Math is lowered to the neutral LaTeX equation representation.
-    fn math(&mut self, node: Node<'_>, location: Place, inlines: &mut Vec<Inline>) -> Result<()> {
+    fn math(
+        &mut self,
+        node: Node<'_>,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        let props = RunProps {
+            revision: context.revision.cloned(),
+            ..Default::default()
+        };
         #[cfg(feature = "equation")]
         {
             let source = node.find("oMath").unwrap_or(node).xml_fragment();
             if let Ok(latex) = litchi_equation::omml_to_latex(&source, &self.equation_limits) {
-                inlines.push(Inline::Equation {
-                    latex,
-                    props: RunProps::default(),
-                });
+                inlines.push(Inline::Equation { latex, props });
                 return Ok(());
             }
         }
@@ -1105,10 +1110,7 @@ impl<'p> Reader<'p, '_> {
         self.recorder
             .degraded(Aspect::Equations, location, Cause::Flattened)?;
         if !text.is_empty() {
-            inlines.push(Inline::Text {
-                text,
-                props: RunProps::default(),
-            });
+            inlines.push(Inline::Text { text, props });
         }
         Ok(())
     }
@@ -1147,12 +1149,6 @@ impl<'p> Reader<'p, '_> {
                 std::mem::take(&mut props)
             };
             match child.name() {
-                "drawing" | "pict" | "object" | "footnoteReference" | "endnoteReference"
-                | "commentReference" | "fldChar" | "instrText" | "delInstrText"
-                    if context.deleted() =>
-                {
-                    self.accepted_deletion()
-                },
                 "delText" | "delInstrText" if !context.deleted() => self.accepted_deletion(),
                 "t" | "delText" => {
                     let text = child.text();

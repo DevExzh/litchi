@@ -181,6 +181,12 @@ fn changes_in_other_stories_settle_before_binary_publication() {
         ..Default::default()
     };
     let bytes = write(&source).unwrap().package.to_bytes().unwrap();
+    #[cfg(feature = "rtf")]
+    {
+        let rtf = convert(&bytes, FileFormat::Rtf, &Options::new()).unwrap();
+        let text = String::from_utf8_lossy(&rtf.output);
+        assert!(text.contains("newcomment") && !text.contains("oldcomment"));
+    }
     let output = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
     assert_eq!(
         output.report.findings_in(Category::TrackedChanges).count(),
@@ -236,6 +242,12 @@ fn removed_structures_are_not_flattened_into_the_story() {
         .unwrap();
     let mut bytes = Vec::new();
     source.write_to(&mut bytes).unwrap();
+    #[cfg(feature = "rtf")]
+    {
+        let rtf = convert(&bytes, FileFormat::Rtf, &Options::new()).unwrap();
+        let text = litchi_rtf::Package::from_bytes(&rtf.output).unwrap();
+        assert!(!text.text().contains("secret"));
+    }
     let package = doc(&bytes);
     let text = package.document().text().unwrap();
     assert!(!text.contains("secret"), "{text}");

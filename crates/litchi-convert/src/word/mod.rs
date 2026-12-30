@@ -698,6 +698,9 @@ enum Form {
     /// The text as the DOCX writer lays it out: a text box joins the story
     /// at its anchor.
     Written,
+    /// Only current text is copied into a plain RTF comment.
+    #[cfg(feature = "rtf")]
+    Comment,
 }
 
 fn compose_story_content(document: &model::Document, story: Story) -> String {
@@ -786,6 +789,10 @@ fn append_model_blocks(
                     }
                 }
                 for inline in &paragraph.inlines {
+                    #[cfg(feature = "rtf")]
+                    if form == Form::Comment && revision::deleted(inline) {
+                        continue;
+                    }
                     match inline {
                         model::Inline::FieldBegin(_) => in_field_code.push(true),
                         model::Inline::FieldSeparator(_) => {

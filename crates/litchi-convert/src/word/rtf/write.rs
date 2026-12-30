@@ -886,6 +886,9 @@ impl Writer<'_, '_, '_> {
     }
 
     fn inline(&mut self, i: &Inline) -> Result<()> {
+        if crate::word::revision::omit_from_rtf(i, &mut self.lost) {
+            return Ok(());
+        }
         match i {
             Inline::FieldBegin(_) => {
                 self.fields.push(false);
@@ -1065,7 +1068,7 @@ impl Writer<'_, '_, '_> {
                     let text = crate::word::compose_blocks_content(
                         &c.blocks,
                         false,
-                        crate::word::Form::Written,
+                        crate::word::Form::Comment,
                     );
                     for (i, p) in text
                         .strip_suffix('\r')
