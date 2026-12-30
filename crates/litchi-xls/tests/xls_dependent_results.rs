@@ -210,3 +210,44 @@ fn source_backed_number_edits_clear_results_and_replay_in_both_directions() {
         assert_eq!(restored, original);
     }
 }
+
+#[test]
+fn relative_names_use_each_callers_row() {
+    let mut builder = Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    builder.add_worksheet("Calc").unwrap();
+    builder.write_number(data, 0, 0, 10.).unwrap();
+    builder.write_number(data, 1, 0, 20.).unwrap();
+    let mut names = builder.build().unwrap().edit_sheet_features().unwrap();
+    names
+        .add_defined_name("CurrentRate", "Data!$A1", None)
+        .unwrap();
+    let package = names.commit().unwrap().into_package();
+    let mut edit = package.edit().unwrap();
+    let second = Reference::new(1, 0).unwrap();
+    for cell in [at(0), second] {
+        edit.insert_formula("Calc", cell, "CurrentRate+1").unwrap();
+    }
+    let package = edit.commit().unwrap().into_package();
+    let mut refresh = package.edit().unwrap();
+    for (cell, value) in [(at(0), 11.), (second, 21.)] {
+        refresh
+            .set_value(
+                "Calc",
+                cell,
+                Value::FormulaCache(FormulaCache::Number(value)),
+            )
+            .unwrap();
+    }
+    let book = refresh.commit().unwrap().into_package();
+    let mut edit = book.edit().unwrap();
+    edit.set_value("Data", second, Value::Number(100.)).unwrap();
+    let changed = edit.commit().unwrap().into_package();
+    assert_eq!(cache(&changed, "Calc", 0), FormulaCache::Number(11.));
+    let cells = changed.cell_values().unwrap();
+    let sheet = cells.worksheet("Calc".into()).unwrap().unwrap();
+    assert_eq!(
+        sheet.cell(second).unwrap().unwrap().value(),
+        &Value::FormulaCache(FormulaCache::Empty)
+    );
+}

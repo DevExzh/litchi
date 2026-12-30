@@ -69,6 +69,10 @@ enum Usage {
     Returned,
 }
 
+// Shared formulas and relative names use offsets from each caller.
+// An unqualified reference uses the caller's sheet as well.
+struct Template(Option<usize>, [u16; 4], Usage);
+
 #[derive(Default)]
 pub(super) struct Results {
     pub(super) track_text: bool,
@@ -93,7 +97,8 @@ pub(super) struct Results {
     pub(super) cells_moved: bool,
     links: Vec<(Source, Source)>,
     ranges: Vec<(usize, Area, Source)>,
-    templates: HashMap<Source, Vec<([u16; 4], Usage)>>,
+    templates: HashMap<Source, Vec<Template>>,
+    group_names: HashMap<Source, Vec<Source>>,
     participants: Vec<(Source, Source)>,
 }
 
@@ -227,8 +232,9 @@ impl Results {
         band: Band,
     ) -> Option<ShiftFormula> {
         // Workbook certification admits relative offsets only in templates.
-        let ordinary =
-            self.whole_lines && matches!(self.owner, Some(Source::Cell(..) | Source::Name(_)));
+        let ordinary = self.whole_lines
+            && (matches!(self.owner, Some(Source::Cell(..)))
+                || self.target != usize::MAX && matches!(self.owner, Some(Source::Name(_))));
         let local_name = |index: Option<u16>| {
             index.is_none_or(|i| {
                 xti.entries
@@ -307,11 +313,6 @@ impl Results {
             _ => owner,
         };
         let named = matches!(owner, Source::Name(_));
-        // An unqualified name is resolved on its caller's sheet. The
-        // globals substream containing the Lbl is never that sheet.
-        if named && !formula.same.is_empty() {
-            self.dynamic.push(owner);
-        }
         let value_class = |at: usize| {
             tokens[at] & 0x60 == 0x40
                 || formula.implicit(at)
@@ -324,7 +325,16 @@ impl Results {
             if self.renamed_name == Some(n) {
                 self.changed_text(owner);
             }
-            self.links.push((Source::Name(n), owner));
+            let name = Source::Name(n);
+            self.links.push((name, owner));
+            if self.templates.contains_key(&name) {
+                match owner {
+                    Source::Cell(..) => self.participants.push((name, owner)),
+                    Source::Group(..) if self.array => self.participants.push((name, owner)),
+                    Source::Group(..) => self.group_names.entry(owner).or_default().push(name),
+                    _ => {},
+                }
+            }
             if let Source::Name(m) = owner {
                 self.links.push((Source::Address(n), Source::Address(m)));
                 for caller in [false, true] {
@@ -390,6 +400,14 @@ impl Results {
             }
         };
         for &span in &formula.same {
+            if named && writes {
+                self.templates.entry(owner).or_default().push(Template(
+                    None,
+                    dependencies::values(tokens, span),
+                    usage(span, 1),
+                ));
+                continue;
+            }
             self.input(
                 band,
                 owner,
@@ -413,11 +431,6 @@ impl Results {
                 // A reference spanning unedited sheets can still read
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
-                if named && (values[2] | values[3]) & 0xc000 != 0 {
-                    // In Lbl, relative coordinates are offsets from the caller.
-                    self.dynamic.push(owner);
-                    continue;
-                }
                 let how = usage(span, 3);
                 if self.renamed.contains(&(first as usize))
                     || self.renamed.contains(&(last as usize))
@@ -425,6 +438,14 @@ impl Results {
                     self.changed_text(owner);
                 }
                 for sheet in first.min(last)..=first.max(last) {
+                    if named && writes && (values[2] | values[3]) & 0xc000 != 0 {
+                        self.templates.entry(owner).or_default().push(Template(
+                            Some(self.positions[sheet as usize]),
+                            values,
+                            how,
+                        ));
+                        continue;
+                    }
                     self.input(
                         band,
                         owner,
@@ -437,10 +458,11 @@ impl Results {
             }
         }
         for &span in &formula.offsets {
-            self.templates
-                .entry(owner)
-                .or_default()
-                .push((dependencies::values(tokens, span), usage(span, 1)));
+            self.templates.entry(owner).or_default().push(Template(
+                None,
+                dependencies::values(tokens, span),
+                usage(span, 1),
+            ));
         }
         Some(formula)
     }
@@ -540,33 +562,58 @@ impl Results {
 
     fn follow_groups(&mut self, band: Band) {
         let templates = std::mem::take(&mut self.templates);
+        let group_names = std::mem::take(&mut self.group_names);
         for (anchor, member) in std::mem::take(&mut self.participants) {
-            self.links.push((anchor, member));
-            self.substitutions.member(anchor, member);
+            if matches!(anchor, Source::Group(..)) {
+                self.links.push((anchor, member));
+                self.substitutions.member(anchor, member);
+            }
             if self.track_text
                 && let (Source::Group(s, r, c), Source::Cell(_, row, col)) = (anchor, member)
             {
                 self.links
                     .push((Source::GroupText(s, r, c), Source::Text(s, row, col)));
             }
-            let Some(offsets) = templates.get(&anchor) else {
+            let (Source::Cell(sheet, row, col) | Source::Group(sheet, row, col)) = member else {
                 continue;
             };
-            let Source::Cell(sheet, row, col) = member else {
-                continue;
-            };
-            for &([a, b, x, y], usage) in offsets {
+            let names = group_names.get(&anchor).into_iter().flatten();
+            let offsets = std::iter::once(&anchor)
+                .chain(names)
+                .filter_map(|key| templates.get(key))
+                .flatten();
+            for &Template(tab, [a, b, x, y], usage) in offsets {
                 if let (Ok((r, c)), Ok((s, d))) = (
                     resolve_shared_reference(a, x, Some((row, col))),
                     resolve_shared_reference(b, y, Some((row, col))),
                 ) {
-                    self.input(band, member, sheet, [r, s, c, d], usage, member);
+                    self.input(
+                        band,
+                        member,
+                        tab.unwrap_or(sheet),
+                        [r, s, c, d],
+                        usage,
+                        member,
+                    );
                 }
             }
         }
     }
 
     pub(super) fn affected(mut self, band: Band) -> Vec<usize> {
+        // A nested name can pass on a relative reference, including via
+        // a forward reference. Its caller cannot be resolved in the Lbl.
+        if self
+            .templates
+            .keys()
+            .any(|key| matches!(key, Source::Name(_)))
+        {
+            for &(input, reader) in &self.links {
+                if matches!(reader, Source::Name(_)) && self.templates.contains_key(&input) {
+                    self.dynamic.push(reader);
+                }
+            }
+        }
         if self.cells_moved || self.name_changed || !self.tab_order.is_empty() {
             self.pending.append(&mut self.dynamic);
         }
