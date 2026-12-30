@@ -640,7 +640,7 @@ fn indexed_names(
     // same name. Route a conflicting user name through the projection's
     // reserved-name escaping so every indexed operand gets its new spelling.
     let mut reserved = NameTable::default();
-    if target == FileFormat::Xlsx {
+    if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb) {
         for name in reader.defined_name_records() {
             if matches!(name.kind, litchi_xls::DefinedNameKind::BuiltIn(_)) {
                 reserved.push_binding(name.binding(0));
