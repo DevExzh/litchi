@@ -456,29 +456,8 @@ fn table_and_media_frame_names_use_the_same_drawing_property() {
     same(&changed, table, &edits);
 }
 
-#[test]
-fn root_refusals_are_described_in_capabilities() {
-    let report =
-        serde_json::to_value(litchi_ops::capabilities::Capabilities::of(FileFormat::Ppt)).unwrap();
-    let gaps = report["gaps"].as_array().unwrap();
-    for context in ["print-options-creation", "metadata-and-preferences"] {
-        assert!(
-            gaps.iter()
-                .any(|g| g["element"] == "presentation" && g["context"] == context),
-            "{context}"
-        );
-    }
-    let file = open(PREFS);
-    for values in [
-        &["print.what=notes"][..],
-        &["title=Test", "firstSlideNum=7"][..],
-    ] {
-        assert_eq!(
-            file.set("/", wire_entries(values)).unwrap_err().code(),
-            Code::UnsupportedCapability
-        );
-    }
-}
+#[path = "ppt_property_roundtrip/preferences.rs"]
+mod preferences;
 
 /// Generate assignments from the actual PPT schema and from the values displayed
 /// by the reader. Include mixed text, nested groups, aliases and scheme colors.

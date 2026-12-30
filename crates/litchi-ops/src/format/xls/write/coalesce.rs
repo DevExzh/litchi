@@ -231,7 +231,14 @@ impl Xls {
                 {
                     return Ok(None);
                 }
-                admit_cell_property(props, limits)?
+                match admit_cell_property(props, limits) {
+                    // The individual handler can identify a partial array
+                    // or what-if edit and name its content property.
+                    Err(e) if props.len() > 1 && e.code() == Code::InvalidArgument => {
+                        return Ok(None);
+                    },
+                    result => result?,
+                }
             };
             // Formula writes keep the ordinary handler: each one is a
             // removal and an authored Formula, not a scalar staging.

@@ -11,6 +11,7 @@ pub(crate) mod add_shape;
 pub(crate) mod add_slide;
 pub(crate) mod add_table;
 mod chart;
+mod combined;
 mod connector;
 mod presentation;
 mod remove;
@@ -27,6 +28,7 @@ pub(crate) mod fonts;
 mod notes;
 mod paragraph;
 pub(crate) mod picture;
+mod stacking;
 use text::native_edit_error;
 mod table;
 mod text;
@@ -67,6 +69,10 @@ pub(crate) type StepPatch = crate::format::ole_metadata::StepPatch<litchi_ppt::P
 pub(crate) enum SidePatch {
     /// A document-property transaction.
     Metadata(litchi_ppt::package::metadata::Patch),
+    Combined {
+        before: Vec<u8>,
+        after: Vec<u8>,
+    },
     Chart {
         before: Vec<u8>,
         after: Vec<u8>,
@@ -83,7 +89,7 @@ impl crate::format::ole_metadata::Endpoints for SidePatch {
     fn before_image(&self) -> &[u8] {
         match self {
             Self::Metadata(patch) => patch.before_bytes(),
-            Self::Chart { before, .. } => before,
+            Self::Chart { before, .. } | Self::Combined { before, .. } => before,
             #[cfg(feature = "equation")]
             Self::Equation { before, .. } => before,
         }
@@ -92,7 +98,7 @@ impl crate::format::ole_metadata::Endpoints for SidePatch {
     fn after_image(&self) -> &[u8] {
         match self {
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Chart { after, .. } => after,
+            Self::Chart { after, .. } | Self::Combined { after, .. } => after,
             #[cfg(feature = "equation")]
             Self::Equation { after, .. } => after,
         }
@@ -225,12 +231,13 @@ enum Plan {
     NotesStyle(Position, notes::Style),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum TargetIdentity {
     Master(u32),
     Theme,
     Presentation,
     Slide(usize),
+    Member(usize, std::sync::Arc<[usize]>),
     Shape {
         slide: usize,
         shape: usize,
@@ -318,11 +325,11 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     }
     let mut nodes = resolve_nodes(file, &target, limits, pending)?;
     let authored = authored_charge(&props, nodes.len(), limits)?;
-    if nodes.iter().any(|node| node.element() == Kind::Chart) && chart::requested(&props) {
-        return chart::set(file, &nodes, &props, limits, snapshot_budget);
+    let mixed = combined::Storage::split(&nodes, &props);
+    let props = mixed.as_ref().map_or(&props, |(_, _, primary)| primary);
+    if nodes.iter().any(|node| node.element() == Kind::Chart) && chart::requested(props) {
+        return chart::set(file, &nodes, props, limits, snapshot_budget);
     }
-    // Metadata and equation inputs are validated in full by their own
-    // typed owners. Neither permits mixing with primary record changes.
     let root_metadata = matches!(nodes.as_slice(), [root] if root.element() == Kind::Presentation)
         && props.iter().any(|(key, _)| {
             super::spec::METADATA_KEYS
@@ -337,10 +344,10 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     }
     if props.len() > 1 {
         if root_metadata {
-            return file.set_root_metadata(&props, limits);
+            return file.set_root_metadata(props, limits);
         }
         if equations {
-            return equations::set_equations(file, &nodes, &props, limits);
+            return equations::set_equations(file, &nodes, props, limits);
         }
     }
     // A matching property can still be part of an invalid combination.
@@ -355,7 +362,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     let complete = if root_metadata || equations {
         None
     } else {
-        match plan_set(file, &nodes, &props, &masks, limits) {
+        match stacking::plan(file, &nodes, props, &masks, limits) {
             Ok(batch) => {
                 admit_plans(&batch.plans, &batch.spans, authored, limits)?;
                 Some(batch)
@@ -365,7 +372,8 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
             // selection and require exact identity on every target. Never
             // discard a compound conflict or a resource error this way.
             Err(error)
-                if props.len() == 1
+                if mixed.is_none()
+                    && props.len() == 1
                     && matches!(
                         error.code(),
                         Code::InvalidValue
@@ -380,7 +388,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
                     limits.max_staged_bytes(),
                 )?;
                 for node in &nodes {
-                    if remaining(node, &props, limits)? != 0 {
+                    if remaining(node, props, limits)? != 0 {
                         return Err(error);
                     }
                 }
@@ -390,13 +398,20 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         }
     };
     for (mask, node) in masks.iter_mut().zip(&nodes) {
-        *mask = remaining(node, &props, limits)? & all;
+        *mask = remaining(node, props, limits)? & all;
     }
+    let first = mixed
+        .as_ref()
+        .map(|(owner, side, _)| owner.apply(file, &nodes, side, limits, snapshot_budget))
+        .transpose()?;
     if masks.iter().all(|&m| m == 0) {
-        return identity_commit(file, limits, snapshot_budget);
+        return match first {
+            Some(commit) => Ok(commit),
+            None => identity_commit(file, limits, snapshot_budget),
+        };
     }
     if root_metadata {
-        return file.set_root_metadata(&props, limits);
+        return file.set_root_metadata(props, limits);
     }
     let prepared = if let Some(batch) = complete.filter(|_| masks.iter().all(|&m| m == all)) {
         batch
@@ -405,25 +420,30 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         nodes.retain(|_| active.next() != Some(&0));
         masks.retain(|m| *m != 0);
         if equations {
-            return equations::set_equations(file, &nodes, &props, limits);
+            return equations::set_equations(file, &nodes, props, limits);
         }
-        plan_set(file, &nodes, &props, &masks, limits)?
+        stacking::plan(file, &nodes, props, &masks, limits)?
     };
     // The prepared targets own their data. Release the query's slide and
     // shape projections before opening the native edit.
     drop(nodes);
     drop(masks);
+    let input = first.as_ref().map_or(file, |commit| &commit.after);
     let native = stage_plans(
-        file,
+        input,
         prepared.plans,
         &prepared.spans,
         &prepared.fonts,
         limits,
         snapshot_budget,
     )
-    .map_err(|e| connector::annotate(e, &props))?;
+    .map_err(|e| connector::annotate(e, props))?;
     file.check_source_for_write()?;
-    finish_commit(file, native, limits)
+    let last = finish_commit(input, native, limits)?;
+    if let (Some((storage, _, _)), Some(first)) = (mixed, first) {
+        return storage.join(first, last, snapshot_budget);
+    }
+    Ok(last)
 }
 
 /// Direct shape and coalesced text writes must observe the same style
@@ -497,7 +517,9 @@ fn admit_plans(
                 actions = actions.saturating_add(size_of::<BackgroundEdit>());
                 change.paint.as_slice()
             },
-            Plan::Element(Action::CellDrawing(_, _, _, drawing)) => drawing.as_slice(),
+            Plan::Element(
+                Action::CellDrawing(_, _, _, drawing) | Action::Member(_, _, drawing, _),
+            ) => drawing.as_slice(),
             _ => &[],
         };
         actions = actions.saturating_add(size_of_val(drawing));
@@ -555,25 +577,13 @@ struct Prepared {
     spans: Vec<elements::FormatSpan>,
 }
 
-fn plan_set(
+fn ordinary(
     file: &Ppt,
     nodes: &[Node<'_>],
     props: &Props<'_>,
     masks: &[u128],
     limits: &SemanticLimits,
 ) -> Result<Prepared> {
-    if let Some((key, _)) = props
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("zorder"))
-        && (props.len() != 1 || nodes.len() != 1)
-    {
-        return Err(Error::new(
-            Code::UnsupportedProperty,
-            "set zorder separately on one top-level shape",
-        )
-        .with_format(FileFormat::Ppt)
-        .with_property_wire(key.as_str()));
-    }
     let pending = Assignments { props, masks };
     let mut fonts = fonts::NewFonts::default();
     if let Some(result) = elements::plan(file, nodes, &pending, limits, &mut fonts) {
@@ -1315,6 +1325,11 @@ fn append_node<'f>(
                 paragraph,
             }
         },
+        _ if let Some(item) = node.shape_item()
+            && item.path.len() > 1 =>
+        {
+            TargetIdentity::Member(item.slide, item.path.clone())
+        },
         _ => {
             let Some(target) = node.native_shape_target() else {
                 return Err(unsupported_target(
@@ -1464,10 +1479,6 @@ fn build_plans(
             let target = node.native_shape_target().ok_or_else(|| {
                 unsupported_target("nested PPT group shape writes are not integrated")
             })?;
-            if let Some(position) = values.order {
-                plans.push(Plan::Element(elements::Action::Order(target, position)));
-                continue;
-            }
             if values.text.is_some()
                 && let Some(shape) = node.shape()
                 && super::node::has_text_body(shape)
