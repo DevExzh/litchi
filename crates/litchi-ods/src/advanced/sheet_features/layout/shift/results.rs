@@ -36,6 +36,7 @@ struct Formula<'a> {
     matrix: bool,
     text: std::borrow::Cow<'a, str>,
     named: bool,
+    repeated: bool,
 }
 
 // LOOKUP can read past its result vector. SUMIF and AVERAGEIF always
@@ -144,6 +145,7 @@ impl Results<'_> {
             )
             .into(),
             named: true,
+            repeated: false,
         });
     }
 
@@ -160,6 +162,7 @@ impl Results<'_> {
             matrix: false,
             text: text.into(),
             named: true,
+            repeated: false,
         });
     }
 
@@ -253,6 +256,7 @@ impl Results<'_> {
                         matrix: at.hi != self.here.hi,
                         text: text.to_owned().into(),
                         named: false,
+                        repeated: self.here.lo != self.here.hi,
                     });
                 }
             },
@@ -646,9 +650,7 @@ impl Results<'_> {
                 // A relative name denotes a displacement from its base cell.
                 // Its operand can point at a different cell at every call site.
                 // Repeated formulas likewise have only one shared cache.
-                if (named || addr != token || (!f.matrix && f.at.lo != f.at.hi))
-                    && super::references::relative(addr)
-                {
+                if (named || addr != token || f.repeated) && super::references::relative(addr) {
                     dynamic.push(index);
                 }
                 let Some((mut area, last)) = self.area(f.at.sheet, addr) else {

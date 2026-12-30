@@ -115,13 +115,12 @@ fn check(book: &crate::Workbook, sheets: &[Sheet], scan: Scan) -> bool {
                         edit: 0,
                         at: Area {
                             sheet: sheet + 1,
-                            // Only the extent matters for repeated relative inputs.
-                            hi: [row.repeat() as u32 - 1, cell.repeat() as u32 - 1],
                             ..Area::default()
                         },
                         matrix: false,
                         text: text.as_str().into(),
                         named: false,
+                        repeated: row.repeat() > 1 || cell.repeat() > 1,
                     });
                 }
             }
