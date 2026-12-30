@@ -1,6 +1,9 @@
+use litchi_opc::{BlobPart, OpcPackage, PackURI, TargetMode};
+use litchi_xlsx::Package;
+
 #[test]
 fn edit_transaction_removes_a_worksheet_from_the_new_snapshot() {
-    let workbook = litchi_xlsx::Package::new().unwrap();
+    let workbook = Package::new().unwrap();
     let mut add = workbook.edit().unwrap();
     add.add("Second").unwrap();
     let added = add.commit().unwrap().into_package();
@@ -20,9 +23,6 @@ fn edit_transaction_removes_a_worksheet_from_the_new_snapshot() {
         "Second"
     );
 }
-
-use litchi_opc::{BlobPart, OpcPackage, PackURI, TargetMode};
-use litchi_xlsx::Package;
 
 fn uri(name: &str) -> PackURI {
     PackURI::new(name).unwrap()
@@ -202,7 +202,7 @@ fn replacing_a_note_in_one_edit_releases_its_old_dependencies() {
     )));
     let name = graph
         .iter_parts()
-        .find(|p| p.content_type().ends_with(".comments+xml"))
+        .find(|p| p.partname().ext() == "vml")
         .unwrap()
         .partname()
         .to_string();

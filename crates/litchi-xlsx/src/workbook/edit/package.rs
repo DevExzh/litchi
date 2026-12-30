@@ -452,7 +452,7 @@ fn ensure_exclusive_sheet_incoming(
             expected_source,
             expected_id,
         ))
-        .matches(litchi_opc::BrokenTarget::Report)
+        .matches(BrokenTarget::Report)
         .next()
         .transpose()?
     {
