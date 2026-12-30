@@ -26,6 +26,7 @@ mod groups;
 mod layout;
 mod patch_size;
 mod rename;
+mod result_history;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
 pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
 pub(crate) use rename::LinkSpellings;
@@ -1976,7 +1977,7 @@ pub(crate) struct Edit {
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
     formula_links: Option<Box<crate::sheet_features::edit::CellLinks>>,
-    restore_results: Option<Box<PatchOperation>>,
+    restore_results: Option<Box<(PatchOperation, BlobBundle)>>,
 }
 
 /// Hash index of one immutable source SST, for exact text membership.
@@ -4448,7 +4449,7 @@ impl Edit {
         start: u16,
         count: u16,
         insert: bool,
-        restore: Option<&PatchOperation>,
+        restore: Option<result_history::Restore<'_>>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4488,7 +4489,7 @@ impl Edit {
         start: u8,
         count: u8,
         insert: bool,
-        restore: Option<&PatchOperation>,
+        restore: Option<result_history::Restore<'_>>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -6004,6 +6005,7 @@ impl SemanticPatch {
     ) -> Result<Self> {
         patch_size::check_texts(snapshot, changes, structural_changes, resource_changes)?;
         let limits = semantic_patch_limits();
+        let mut history = result_history::Bundles::new();
         let mut operations = Vec::new();
         operations
             .try_reserve(
@@ -6073,6 +6075,7 @@ impl SemanticPatch {
                 resource_changes,
                 limits,
                 &mut operations,
+                &mut history,
             )?;
         }
         for change in resource_changes {
@@ -6091,7 +6094,7 @@ impl SemanticPatch {
                 )
             })
         {
-            caches.attach(pair);
+            caches.attach(pair, &mut history)?;
         }
         operations.sort_by(|left, right| {
             semantic_operation_order(left.forward())
@@ -6099,17 +6102,7 @@ impl SemanticPatch {
                 .then_with(|| left.forward().target.cmp(&right.forward().target))
                 .then_with(|| left.forward().op.cmp(&right.forward().op))
         });
-        let blobs = BlobBundle::new(limits.blobs());
-        let reverse_blobs = BlobBundle::new(limits.blobs());
-        let inner = CorePatch::<Reversible>::new(
-            limits,
-            "litchi-xls.cell-values",
-            operations,
-            blobs,
-            reverse_blobs,
-        )
-        .map_err(patch_error)?;
-        Ok(Self { inner })
+        history.finish(operations)
     }
 
     fn from_tab_change(change: &tabs::TabChange) -> Result<Self> {
@@ -6203,17 +6196,9 @@ impl SemanticPatch {
         };
         let mut pair =
             ReversibleOperation::new(forward.map_err(patch_error)?, inverse.map_err(patch_error)?);
-        change.caches.attach(&mut pair);
-        let operations = vec![pair];
-        let inner = CorePatch::<Reversible>::new(
-            limits,
-            "litchi-xls.cell-values",
-            operations,
-            BlobBundle::new(limits.blobs()),
-            BlobBundle::new(limits.blobs()),
-        )
-        .map_err(patch_error)?;
-        Ok(Self { inner })
+        let mut history = result_history::Bundles::new();
+        change.caches.attach(&mut pair, &mut history)?;
+        history.finish(vec![pair])
     }
 
     /// Parses canonical deterministic JSON under the XLS cell-patch bounds.
@@ -6222,9 +6207,11 @@ impl SemanticPatch {
     ///
     /// Returns a bounded wire, canonicality, schema, or operation error.
     pub fn from_deterministic_json(bytes: &[u8]) -> Result<Self> {
-        let inner =
-            CorePatch::<Reversible>::from_deterministic_json(bytes, semantic_patch_limits())
-                .map_err(patch_error)?;
+        let inner = CorePatch::<Reversible>::from_deterministic_json(
+            bytes,
+            result_history::read_limits(bytes),
+        )
+        .map_err(patch_error)?;
         if inner.format() != "litchi-xls.cell-values" {
             return Err(Error::InvalidData(
                 "durable patch has the wrong format namespace".into(),
@@ -6292,7 +6279,13 @@ impl SemanticPatch {
         let mut transaction = source.edit();
         let mut sheet_names = semantic_sheet_names(source);
         for operation in self.inner.operations() {
-            apply_semantic_operation(source, &mut transaction, operation, &mut sheet_names)?;
+            apply_semantic_operation(
+                source,
+                &mut transaction,
+                operation,
+                self.inner.blobs(),
+                &mut sheet_names,
+            )?;
         }
         Ok(transaction)
     }
@@ -6328,9 +6321,13 @@ impl SemanticPatch {
         let mut transaction = target.edit();
         let mut sheet_names = semantic_sheet_names(target);
         for operation in self.inner.operations() {
-            if let Err(error) =
-                apply_semantic_operation(target, &mut transaction, operation, &mut sheet_names)
-            {
+            if let Err(error) = apply_semantic_operation(
+                target,
+                &mut transaction,
+                operation,
+                self.inner.blobs(),
+                &mut sheet_names,
+            ) {
                 refusals.push(TransferRefusal {
                     target: operation.target.clone(),
                     reason: error.to_string(),
@@ -6480,6 +6477,7 @@ fn append_structural_semantic(
     resources: &[ResourceChange],
     limits: PatchLimits,
     operations: &mut Vec<ReversibleOperation>,
+    results: &mut result_history::Bundles,
 ) -> Result<()> {
     let sheet_data = &snapshot.inner.sheets[operation_sheet_index(change)];
     let target = structural_target(snapshot, change);
@@ -6653,7 +6651,12 @@ fn append_structural_semantic(
         ..
     } = change
     {
-        history.write(*insert, &mut preconditions, &mut inverse_preconditions);
+        history.write(
+            *insert,
+            &mut preconditions,
+            &mut inverse_preconditions,
+            results,
+        )?;
     }
     let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
         .map_err(patch_error)?;
@@ -7065,7 +7068,13 @@ fn preflight_semantic(source: &Snapshot, patch: &SemanticPatch) -> Result<()> {
     let mut transaction = source.edit();
     let mut sheet_names = semantic_sheet_names(source);
     for operation in patch.inner.operations() {
-        apply_semantic_operation(source, &mut transaction, operation, &mut sheet_names)?;
+        apply_semantic_operation(
+            source,
+            &mut transaction,
+            operation,
+            patch.inner.blobs(),
+            &mut sheet_names,
+        )?;
     }
     Ok(())
 }
@@ -7106,18 +7115,18 @@ fn build_three_way_plan(left: &SemanticPatch, right: &SemanticPatch) -> Result<T
             .then_with(|| left.0.target.cmp(&right.0.target))
             .then_with(|| left.0.op.cmp(&right.0.op))
     });
-    let inner = CorePatch::<Reversible>::new(
-        semantic_patch_limits(),
-        "litchi-xls.cell-values",
-        merged
-            .into_iter()
-            .map(|(forward, inverse)| ReversibleOperation::new(forward, inverse)),
-        BlobBundle::new(semantic_patch_limits().blobs()),
-        BlobBundle::new(semantic_patch_limits().blobs()),
-    )
-    .map_err(patch_error)?;
+    let mut history = result_history::Bundles::new();
+    history.include(left)?;
+    history.include(right)?;
     Ok(ThreeWayPlan {
-        merged: Some(SemanticPatch { inner }),
+        merged: Some(
+            history.finish(
+                merged
+                    .into_iter()
+                    .map(|(f, i)| ReversibleOperation::new(f, i))
+                    .collect(),
+            )?,
+        ),
         conflicts: Box::default(),
     })
 }
@@ -7222,6 +7231,7 @@ fn apply_semantic_operation(
     source: &Snapshot,
     transaction: &mut Edit,
     operation: &PatchOperation,
+    blobs: &BlobBundle,
     sheet_names: &mut [String],
 ) -> Result<()> {
     if !matches!(
@@ -7229,7 +7239,7 @@ fn apply_semantic_operation(
         "rows.insert" | "rows.delete" | "columns.insert" | "columns.delete"
     ) && operation.preconditions.contains_key("formula_results")
     {
-        transaction.restore_results = Some(Box::new(operation.clone()));
+        transaction.restore_results = Some(Box::new((operation.clone(), blobs.clone())));
     }
     match operation.op.as_str() {
         "sst.intern" | "sst.remove" => apply_sst_semantic(transaction, operation),
@@ -7252,7 +7262,7 @@ fn apply_semantic_operation(
                 start,
                 count,
                 operation.op == "rows.insert",
-                Some(operation),
+                Some((operation, blobs)),
             )
         },
         "columns.insert" | "columns.delete" => {
@@ -7267,7 +7277,7 @@ fn apply_semantic_operation(
                 start,
                 count,
                 operation.op == "columns.insert",
-                Some(operation),
+                Some((operation, blobs)),
             )
         },
         "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" => {

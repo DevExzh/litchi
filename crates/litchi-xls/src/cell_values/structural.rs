@@ -1125,7 +1125,7 @@ pub(super) fn certify_shift(
     source: &super::Snapshot,
     sheet: usize,
     shift: AxisShift,
-    restore: Option<&litchi_core::patch::PatchOperation>,
+    restore: Option<super::result_history::Restore<'_>>,
 ) -> Result<Option<Box<History>>> {
     let workbook = &source.inner.workbook_stream;
     let workbook_index = source
@@ -1143,7 +1143,7 @@ pub(super) fn certify_shift(
         .map_err(|_error| Error::Allocation("certifying workbook dependencies"))?;
     candidate.extend_from_slice(workbook);
     let limits = source.raw_record_limits()?;
-    let mut history = History::read(restore)?;
+    let mut history = History::read(restore.map(|(op, _)| op))?;
     let mut book = history.book.record();
     let records = raw_records(workbook)?;
     let bounds = bound_sheets_in(workbook, &records)?;
@@ -1187,7 +1187,7 @@ pub(super) fn certify_shift(
     )?;
     sheet.finish()?;
     let expected = restore
-        .and_then(|op| op.preconditions.get("edge_merges"))
+        .and_then(|(op, _)| op.preconditions.get("edge_merges"))
         .and_then(serde_json::Value::as_str);
     history.merges = ranges::check_restore(shift, &merges, expected)?;
     Ok((history != History::default()).then(|| Box::new(history)))

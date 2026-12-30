@@ -4,8 +4,8 @@
 
 mod writes;
 use super::*;
+use crate::cell_values::result_history;
 use crate::cell_values::{Snapshot, parse_reference, record_group};
-use litchi_core::patch::PatchOperation;
 pub(crate) use writes::InputChange;
 pub(in crate::cell_values) use writes::formula_observer;
 
@@ -202,25 +202,25 @@ impl Caches {
         &self,
         forward: &mut BTreeMap<String, serde_json::Value>,
         inverse: &mut BTreeMap<String, serde_json::Value>,
-    ) {
-        for (target, data) in [(forward, &self.forward), (inverse, &self.inverse)] {
-            if !data.is_empty() {
-                target.insert("formula_results".into(), record_group::encode_patch(data));
-            }
-        }
+        blobs: &mut result_history::Bundles,
+    ) -> Result<()> {
+        result_history::write(forward, &self.forward, &mut blobs.forward)?;
+        result_history::write(inverse, &self.inverse, &mut blobs.inverse)
     }
 
     pub(in crate::cell_values::structural) fn prepare(
         source: &Snapshot,
         scan: Scan,
         sheet: Option<usize>,
-        restore: Option<&PatchOperation>,
+        restore: Option<result_history::Restore<'_>>,
         records: &[RawRecord],
         bounds: &[BoundSheet],
     ) -> Result<Self> {
         let mut plan = Self::default();
-        if let Some(field) = restore.and_then(|op| op.preconditions.get("formula_results")) {
-            plan.forward = record_group::decode_patch(field)?;
+        if let Some((op, blobs)) = restore
+            && let Some(field) = op.preconditions.get("formula_results")
+        {
+            plan.forward = result_history::read(field, blobs)?;
         }
         let Scan {
             mut results,
@@ -261,7 +261,7 @@ impl Caches {
         }
         // A translated range may now look pinned. Its edge history
         // restores both endpoints, so it has no result to restore.
-        let restoring_edges = restore.is_some_and(|op| {
+        let restoring_edges = restore.is_some_and(|(op, _)| {
             op.preconditions.contains_key("sheet_edges")
                 || op.preconditions.contains_key("workbook_edges")
         });

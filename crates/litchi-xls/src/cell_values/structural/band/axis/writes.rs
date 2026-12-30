@@ -124,13 +124,22 @@ impl Caches {
     }
 
     // The saved results belong to the same atomic change as their inputs.
-    pub(in crate::cell_values) fn attach(&self, pair: &mut ReversibleOperation) {
+    pub(in crate::cell_values) fn attach(
+        &self,
+        pair: &mut ReversibleOperation,
+        blobs: &mut result_history::Bundles,
+    ) -> Result<()> {
         if !self.is_empty() {
             let mut forward = pair.forward().clone();
             let mut inverse = pair.inverse().clone();
-            self.write(&mut forward.preconditions, &mut inverse.preconditions);
+            self.write(
+                &mut forward.preconditions,
+                &mut inverse.preconditions,
+                blobs,
+            )?;
             *pair = ReversibleOperation::new(forward, inverse);
         }
+        Ok(())
     }
 
     pub(in crate::cell_values) fn for_writes(
@@ -248,7 +257,9 @@ impl Caches {
             source,
             scan,
             None,
-            edit.restore_results.as_deref(),
+            edit.restore_results
+                .as_deref()
+                .map(|(op, blobs)| (op, blobs)),
             &records,
             &bounds,
         )
