@@ -1660,9 +1660,19 @@ impl Patch {
                 conflicts,
             });
         }
+        // Reusing the same operations must preserve the endpoint of an
+        // already verified patch, including its original cache policy.
+        let saved = if merged == self.operations {
+            Some(self.after())
+        } else if merged == other.operations {
+            Some(other.after())
+        } else {
+            None
+        };
         let after = Arc::new(replay(
             self.before.as_slice(),
             &merged,
+            saved,
             self.external_link_limits,
             self.drawing_load_policy,
             self.raw_limits,
@@ -1907,6 +1917,7 @@ impl Patch {
             && replay(
                 &before,
                 &operations,
+                Some(&after),
                 external_link_limits,
                 drawing_load_policy,
                 raw_limits,
@@ -2176,6 +2187,7 @@ impl History {
 fn replay(
     before: &[u8],
     operations: &[Operation],
+    saved: Option<&[u8]>,
     external_link_limits: ExternalLinkLimits,
     drawing_load_policy: DrawingLoadPolicy,
     raw_limits: RawLimits,
@@ -2186,7 +2198,7 @@ fn replay(
         drawing_load_policy,
         raw_limits,
     )?;
-    replay_workbook(workbook, before, operations).map(|(bytes, _)| bytes)
+    replay_workbook(workbook, before, operations, saved).map(|(bytes, _)| bytes)
 }
 
 fn replay_package(
@@ -2200,7 +2212,7 @@ fn replay_package(
     let graph = litchi_opc::OpcPackage::from_bytes(before, limits)?;
     let workbook = base.project_candidate(graph)?;
     validate_all_worksheets(&workbook)?;
-    let (bytes, mut workbook) = replay_workbook(workbook, before.as_slice(), operations)?;
+    let (bytes, mut workbook) = replay_workbook(workbook, before.as_slice(), operations, None)?;
     let bytes = if bytes == before.as_slice() {
         return Ok((Arc::clone(before), base.clone()));
     } else {
@@ -2414,6 +2426,7 @@ fn replay_workbook(
     mut workbook: Workbook,
     before: &[u8],
     operations: &[Operation],
+    saved: Option<&[u8]>,
 ) -> Result<(Vec<u8>, Workbook)> {
     if operations.is_empty() {
         return Ok((before.to_vec(), workbook));
@@ -2575,6 +2588,15 @@ fn replay_workbook(
         validate_sheet_state_invariants(&workbook)?;
     }
     if tabs || !definitions.is_empty() {
+        // Older patches stopped just before result invalidation. Accept
+        // their after image only if the operations reproduce every byte.
+        if let Some(saved) = saved {
+            let prior = workbook_bytes(&workbook)?;
+            if saved == prior {
+                validate_all_worksheets(&workbook)?;
+                return Ok((prior, workbook));
+            }
+        }
         let links = links.map_or_else(Vec::new, |before| {
             catalog::changed_links(&before, &catalog::linked_tabs(&workbook))
         });
