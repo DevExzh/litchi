@@ -83,7 +83,7 @@ impl<'a> Parser<'a> {
                             && s.revision_type.is_none()
                     })
                 {
-                    self.start_table_if_needed();
+                    self.start_table_if_needed()?;
                     self.append_table_text(b"\n", 1)?;
                     self.current_cell_text_tokens = None;
                     if let Some(table) = self.text_provenance.table_starts.last_mut() {
@@ -136,6 +136,13 @@ impl<'a> Parser<'a> {
                             self.append_table_text(b"\n", table_level)?;
                         }
                     } else {
+                        if matches!(control, ControlWord::Par)
+                            && self.current_state()?.revision_type
+                                == Some(crate::RevisionType::Deletion)
+                        {
+                            self.text_provenance.pending_deleted_mark =
+                                self.current_state()?.revision_event_id;
+                        }
                         text_buffer.push(b'\n');
                     }
                 }

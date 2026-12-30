@@ -10,12 +10,48 @@ impl<'a> Parser<'a> {
             + usize::from(self.body_text_len > self.body_after_last_paragraph_break)
     }
 
+    // A deleted paragraph mark joins adjacent paragraphs, but cannot join
+    // the text on opposite sides of a table. Keep a structural separator
+    // and identify the deletion that owns the mark for Word conversion.
+    fn separate_table(&mut self) -> crate::Result<()> {
+        let Some(event) = self.text_provenance.pending_deleted_mark.take() else {
+            return Ok(());
+        };
+        let Some(index) = self.revision_event_indices.get(event).copied().flatten() else {
+            return Ok(());
+        };
+        let Some(mark) = self.revisions.get(index) else {
+            return Ok(());
+        };
+        if mark.position == self.body_text_len
+            && mark.content.ends_with('\n')
+            && self.body_text_len > self.body_after_last_paragraph_break
+            && let Some(last) = self.blocks.last()
+        {
+            let separator =
+                super::StyleBlock::new(Cow::Borrowed("\n"), last.formatting, last.paragraph);
+            self.body_boundaries.push(crate::story::Boundary::new(
+                mark.position,
+                crate::text::Break::Paragraph,
+            ));
+            self.body_paragraph_breaks += 1;
+            self.body_text_len += 1;
+            self.body_after_last_paragraph_break = self.body_text_len;
+            self.text_provenance.deleted_table_marks.push(index);
+            self.push_body_block(separator)?;
+        }
+        Ok(())
+    }
+
     /// Start a table if not already started.
-    pub(super) fn start_table_if_needed(&mut self) {
+    pub(super) fn start_table_if_needed(&mut self) -> crate::Result<()> {
         let in_body = self
             .current_state()
             .is_ok_and(|s| s.destination == Destination::DocumentBody);
         if self.current_table.is_none() {
+            if in_body && self.text_provenance.pending_deleted_mark.is_some() {
+                self.separate_table()?;
+            }
             let paragraphs = self.preceding_body_paragraphs();
             self.text_provenance
                 .set_table_start(self.tables.len(), in_body.then_some(paragraphs));
@@ -35,6 +71,7 @@ impl<'a> Parser<'a> {
         if self.current_row.is_none() {
             self.current_row = Some(super::super::super::table::Row::new());
         }
+        Ok(())
     }
 
     pub(super) fn ensure_nested_builder(
@@ -55,7 +92,7 @@ impl<'a> Parser<'a> {
         }
         if self.nested_table_builders.len() == index {
             if level == 2 {
-                self.start_table_if_needed();
+                self.start_table_if_needed()?;
             }
             self.nested_table_builders
                 .push(NestedTableBuilder::new(level));

@@ -105,6 +105,8 @@ pub(crate) struct TextProvenance {
     pub(crate) cell_annotations: Vec<usize>,
     pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
     pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
+    pub(crate) pending_deleted_mark: Option<usize>,
+    pub(crate) deleted_table_marks: Vec<usize>,
     /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
     pub(crate) deleted_breaks: Vec<(usize, usize, usize)>,
     deleted_formats: Vec<(usize, usize, crate::Formatting)>,
@@ -349,6 +351,16 @@ impl crate::Package {
             ),
             _ => None,
         }
+    }
+
+    /// Whether the deletion ends at the paragraph boundary before a body table.
+    #[must_use]
+    pub fn deleted_table_mark(&self, revision: usize) -> bool {
+        self.model()
+            .text_provenance()
+            .deleted_table_marks
+            .binary_search(&revision)
+            .is_ok()
     }
 
     /// Names of unsupported character controls and destinations in body link labels.

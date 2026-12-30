@@ -2890,7 +2890,7 @@ impl Parser<'_> {
                     {
                         self.finish_cell_pictures();
                     }
-                    self.start_table_if_needed();
+                    self.start_table_if_needed()?;
                     if let Some(row) = &mut self.current_row {
                         row.set_table_style(None);
                         row.set_direction(None);
@@ -3162,7 +3162,7 @@ impl Parser<'_> {
                         .table
                         .set_direction(direction);
                 } else {
-                    self.start_table_if_needed();
+                    self.start_table_if_needed()?;
                     if let Some(table) = &mut self.current_table {
                         table.set_direction(direction);
                     }
@@ -3364,7 +3364,7 @@ impl Parser<'_> {
             },
             ControlWord::TableCell => {
                 // Cell break - finalize current cell
-                self.start_table_if_needed();
+                self.start_table_if_needed()?;
                 self.finalize_cell(true)?;
             },
             ControlWord::TableRow => {

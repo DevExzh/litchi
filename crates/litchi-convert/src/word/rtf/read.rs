@@ -2,6 +2,7 @@
 //! before projecting paragraphs into Word blocks.
 
 mod field;
+mod revisions;
 
 use self::field::field;
 use super::format::{Styles, page_numbers, rgb};
@@ -46,6 +47,7 @@ pub(in crate::word) fn read_model(
 }
 
 enum Event {
+    Mark(Revision),
     Inline(Inline),
     Table(Table),
     Section(Option<usize>),
@@ -59,7 +61,7 @@ fn push_event<K>(
 ) -> Result<()> {
     let heap = match &entry.1 {
         Event::Inline(i) => retained::inline_heap(i),
-        Event::Revision(Some(r)) => r.author.capacity(),
+        Event::Mark(r) | Event::Revision(Some(r)) => r.author.capacity(),
         _ => 0,
     };
     budget.reserve(events, 1)?;
@@ -772,6 +774,12 @@ pub(super) fn lower(
     }
     let mut breaks = raw.deleted_breaks().iter().copied().peekable();
     for (index, change) in source.revisions().iter().enumerate() {
+        // Cell offsets are local to their cell, including in nested tables.
+        if !orders.contains_key(&(Anchor::Deletion, index))
+            && !orders.contains_key(&(Anchor::RevisionStart, index))
+        {
+            continue;
+        }
         let kind = match change.revision_type {
             r::RevisionType::Insertion => RevisionKind::Inserted,
             r::RevisionType::Deletion => RevisionKind::Deleted,
@@ -786,12 +794,16 @@ pub(super) fn lower(
             date: packed_date(change.date.as_deref(), rec, Category::TrackedChanges)?,
         };
         if kind == RevisionKind::Deleted && change.position == change.range_end {
+            let table_mark = source.deleted_table_mark(index);
             let mut start = 0;
             let mut props = RunProps::default();
             for (end, next) in source
                 .deleted_character_formats(index)
                 .map(|(at, f)| (at, Some(f)))
-                .chain(std::iter::once((change.content.len(), None)))
+                .chain(std::iter::once((
+                    change.content.len() - usize::from(table_mark),
+                    None,
+                )))
             {
                 // A deletion occupies one main-story position. Merge its
                 // character runs and manual breaks in deletion coordinates.
@@ -843,6 +855,16 @@ pub(super) fn lower(
                     props = styles.run(f, raw).minus(&doc.defaults.run);
                 }
                 start = end;
+            }
+            if table_mark {
+                push_event(
+                    &mut events,
+                    (
+                        (change.position, order(Anchor::Deletion, index)),
+                        Event::Mark(revision),
+                    ),
+                    budget,
+                )?;
             }
         } else {
             push_event(
@@ -1072,6 +1094,7 @@ pub(super) fn lower(
                         current_section = next.or(current_section);
                         separated = true;
                     },
+                    Event::Mark(change) => paragraph.mark.revision = Some(change),
                     Event::Revision(v) => revision = v,
                 }
             }
@@ -1115,6 +1138,7 @@ pub(super) fn lower(
 
                 current_section = next.or(current_section);
             },
+            Event::Mark(change) => tail.mark.revision = Some(change),
             Event::Revision(owner) => revision = owner,
         }
     }
@@ -1633,6 +1657,17 @@ fn table(
             let mut events = Vec::new();
             for e in c.story_events() {
                 match *e {
+                    CellStoryEvent::RevisionStart(reference)
+                    | CellStoryEvent::RevisionDeletion(reference) => {
+                        revisions::cell(source, reference, styles, &mut events, budget, rec)?;
+                    },
+                    CellStoryEvent::RevisionEnd(reference) => {
+                        push_event(
+                            &mut events,
+                            (reference.position, Event::Revision(None)),
+                            budget,
+                        )?;
+                    },
                     CellStoryEvent::NestedTable(i) => {
                         if let Some(v) = c.nested_tables().get(i) {
                             push_event(
@@ -1686,6 +1721,7 @@ fn table(
                 }
             }
             let mut events = events.into_iter().peekable();
+            let mut run = RunProps::default();
             for index in 0..c.paragraphs().len().max(1) {
                 let source_para = c.paragraphs().get(index);
                 let range = source_para.map_or(0..c.text().len(), |p| p.text_range());
@@ -1707,11 +1743,17 @@ fn table(
                         break;
                     };
                     if let Some(s) = c.text().get(cursor..at) {
-                        text_items(&mut p.inlines, s, &RunProps::default(), budget)?;
+                        text_items(&mut p.inlines, s, &run, budget)?;
                         cursor = at;
                     }
                     match e {
-                        Event::Inline(i) => {
+                        Event::Revision(change) => run.revision = change,
+                        Event::Inline(mut i) => {
+                            crate::word::revision::own_event(
+                                &mut i,
+                                run.revision.as_ref(),
+                                budget,
+                            )?;
                             budget.reserve(&mut p.inlines, 1)?;
                             p.inlines.push(i);
                         },
@@ -1734,7 +1776,7 @@ fn table(
                     }
                 }
                 if let Some(s) = c.text().get(cursor..range.end) {
-                    text_items(&mut p.inlines, s, &RunProps::default(), budget)?;
+                    text_items(&mut p.inlines, s, &run, budget)?;
                 }
                 budget.reserve(&mut blocks, 1)?;
                 blocks.push(Block::Paragraph(p));
