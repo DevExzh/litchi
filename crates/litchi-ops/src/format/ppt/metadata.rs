@@ -9,6 +9,7 @@ use super::write::{SidePatch, StepPatch, WriteCommit};
 use crate::Props;
 use crate::error::{Error, Result};
 use crate::format::ole_metadata;
+use crate::node::properties;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
 /// Build the minimal presentation with creation-time metadata.
@@ -245,6 +246,36 @@ impl Ppt {
     }
 }
 
+fn print_values(print: litchi_ppt::PrintOptions) -> [(&'static str, Value<'static>); 5] {
+    [
+        (
+            "print.what",
+            Value::Token(super::spec::PRINT_TARGET.values()[print.target as usize]),
+        ),
+        (
+            "print.colorMode",
+            Value::Token(super::spec::PRINT_COLOR.values()[print.color_mode as usize]),
+        ),
+        ("print.hiddenSlides", Value::Bool(print.print_hidden_slides)),
+        ("print.frameSlides", Value::Bool(print.frame_slides)),
+        (
+            "print.scaleToFitPaper",
+            Value::Bool(print.scale_to_fit_paper),
+        ),
+    ]
+}
+
+pub(crate) fn replay_print(doc: &litchi_ppt::Record) -> Result<Option<Props<'static>>> {
+    let Some(print) = litchi_ppt::PrintOptions::parse(doc)? else {
+        return Ok(None);
+    };
+    let mut props = Props::new();
+    for (name, value) in print_values(print) {
+        props.push(crate::Key::wire(name), super::node::shown(value));
+    }
+    Ok(Some(props))
+}
+
 pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static>)>> {
     let mut out = Vec::new();
     if let Some(meta) = file.metadata()? {
@@ -303,20 +334,7 @@ pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static
     }
     let document = reader.live_document_ref()?;
     if let Ok(Some(print)) = litchi_ppt::PrintOptions::parse(document) {
-        out.push((
-            "print.what",
-            Value::Token(super::spec::PRINT_TARGET.values()[print.target as usize]),
-        ));
-        out.push((
-            "print.colorMode",
-            Value::Token(super::spec::PRINT_COLOR.values()[print.color_mode as usize]),
-        ));
-        out.push(("print.hiddenSlides", Value::Bool(print.print_hidden_slides)));
-        out.push(("print.frameSlides", Value::Bool(print.frame_slides)));
-        out.push((
-            "print.scaleToFitPaper",
-            Value::Bool(print.scale_to_fit_paper),
-        ));
+        out.extend(print_values(print));
     }
     if let Ok(Some(album)) = litchi_ppt::PhotoAlbumChange::parse(document, &reader.source_limits())
     {
@@ -394,8 +412,8 @@ pub(super) fn preference(
                     litchi_ppt::PrintOptions {
                         target: T::Slides,
                         color_mode: C::Color,
-                        print_hidden_slides: false,
-                        scale_to_fit_paper: false,
+                        print_hidden_slides: true,
+                        scale_to_fit_paper: true,
                         frame_slides: false,
                     },
                 ));
@@ -469,6 +487,20 @@ pub(super) fn comparison_keys(keys: &Props<'_>) -> &'static [crate::node::spec::
     }
 }
 
+impl Ppt {
+    pub(crate) fn read_properties(
+        &self,
+        data: &mut Metadata,
+        custom: &mut properties::Custom,
+    ) -> Result<()> {
+        if let super::PptOwner::Eager(package) | super::PptOwner::Source(package) = &self.0.owner {
+            self.check_source()?;
+            properties::ole(data, custom, package.shared_ole_file())?;
+            self.check_source()?;
+        }
+        Ok(())
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

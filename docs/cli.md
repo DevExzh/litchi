@@ -41,14 +41,14 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 
 | Command | Does |
 |---|---|
-| `create FILE [--type T \| --from TEMPLATE] [--force]` | Create a blank document or [template](#office-templates), or start a document from an Office XML template. Use `--force` to replace an existing file. |
+| `create FILE [--type T \| --from TEMPLATE] [--prop K=V...] [--force]` | Create a blank document or [template](#office-templates), or start a document from an Office XML template. Supply initial properties with the same `--prop` keys as `set FILE /metadata`. Use `--force` to replace an existing file. |
 | `save FILE [--out F] [--new-password-env NAME \| --remove-password]` | Save a copy or change the password of an unlocked OOXML file. |
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
 | `markdown FILE [-o PATH] [--hard-breaks] [--keep-equation-previews]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `get FILE TARGET --save PATH [--force] [--max-extract-bytes N]` | [Save a picture or embedded file](#saving-pictures-and-embedded-files) by node path or selector. |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
-| `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
+| `view FILE [MODE \| --mode MODE]` | Print `text` (default), `annotated`, `outline`, `stats` or `issues`. Use `/metadata` for [document properties](guide/reading.md#document-properties-by-name) or `/metadata/title` for a single property. |
 | `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
 | `add FILE PARENT (--type T \| --from PATH) [--prop K=V...] [--index N \| --after PATH \| --before PATH]` | Add an element, or a copy of the element at `--from`. `--at` is another name for `--index`. |
 | `remove FILE PATH [--prop K=V...] [--shift left \| up]` | Remove a node. |

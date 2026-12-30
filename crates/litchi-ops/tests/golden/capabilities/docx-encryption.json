@@ -12210,6 +12210,141 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "docx",
+      "element": "metadata",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/metadata",
+          "/metadata/<property>"
+        ]
+      },
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "keywords": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subject": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastModifiedBy": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "language": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "category": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "company": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "manager": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "created": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "modified": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastPrinted": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "revisionNumber": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "version": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "template": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "application": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "contentStatus": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -12333,10 +12468,10 @@
       "subject": "operation",
       "verb": "create",
       "element": "document",
-      "context": "noncore-initial-metadata",
+      "context": "unrepresentable-initial-metadata",
       "code": "unsupported_capability",
-      "followUp": "CreateOptions::metadata (DOCX core properties)",
-      "reason": "Only core properties are accepted at creation, so omit other fields such as page count."
+      "followUp": "CreateOptions::metadata (DOCX document properties)",
+      "reason": "Supply core properties, application, template, company or manager and omit other fields such as page count."
     },
     {
       "subject": "operation",

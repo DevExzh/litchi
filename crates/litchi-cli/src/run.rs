@@ -364,23 +364,45 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     } else {
         Overwrite::Refuse
     };
+    let initial = if args.props.is_empty() {
+        None
+    } else {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/metadata".into());
+        item.props = Some(props(&args.props)?);
+        Some(file.apply_with(item, &options(args.policy.unsupported))?)
+    };
+    let (file, warnings) = initial.as_ref().map_or((&file, &[][..]), |commit| {
+        (commit.file(), commit.value().warnings.as_ref())
+    });
     let saved = file.save_with(
         SaveTo::Path(&path),
         &crate::limits::save_options().overwrite(overwrite),
     )?;
     if json {
-        render::json(
-            out,
-            &serde_json::json!({
-                "path": saved.path.display().to_string(),
-                "type": kind,
-                "bytes": saved.bytes,
-            }),
-        )?;
+        let mut result = serde_json::json!({
+            "path": saved.path.display().to_string(),
+            "type": kind,
+            "bytes": saved.bytes,
+        });
+        if !warnings.is_empty() {
+            result["warnings"] = serde_json::json!(
+                warnings
+                    .iter()
+                    .map(render::ErrorJson::of)
+                    .collect::<Vec<_>>()
+            );
+        }
+        render::json(out, &result)?;
     } else {
+        render::warnings(warnings);
         writeln!(out, "created {}", saved.path.display()).map_err(|error| render::io(&error))?;
     }
-    Ok(exit::OK)
+    Ok(if partial(args.policy.unsupported, warnings) {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    })
 }
 
 // Worksheet effects and ODT labels add several lines per node.
@@ -584,6 +606,24 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
         .as_deref()
         .or(args.mode.as_deref())
         .unwrap_or("text");
+    if name
+        .split('/')
+        .nth(1)
+        .is_some_and(|step| name.starts_with('/') && step.eq_ignore_ascii_case("metadata"))
+    {
+        return get(
+            &cli::Get {
+                file: args.file.clone(),
+                path: name.to_owned(),
+                depth: 0,
+                save: None,
+                max_extract_bytes: None,
+                force: false,
+            },
+            json,
+            out,
+        );
+    }
     let mode = Mode::parse(name).ok_or_else(|| {
         Error::new(Code::InvalidArgument, format!("unknown view mode `{name}`"))
             .with_suggestion("use text, annotated, outline, stats or issues")
