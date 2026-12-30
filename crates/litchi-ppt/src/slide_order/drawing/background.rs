@@ -471,23 +471,41 @@ impl Transaction {
         target: BackgroundTarget,
         change: &BackgroundEdit,
     ) -> Result<()> {
-        let (owner, page) = self.page(target)?;
-        crate::slide_order::order::background(&page)?;
-        let atom = find_nested(&page, ATOM)?.ok_or_else(missing)?;
+        use crate::slide_order::{add_shape, blank};
+        let (owner, original) = self.page(target)?;
+        crate::slide_order::order::background(&original)?;
+        // A slide following the master may have no local rectangle at all.
+        // Keep the new shape private until we know the visible fill changes.
+        let mut resized = None;
+        let extended;
+        let page = if let Owner::Slide(index) = owner
+            && find_nested(&original, PATH)?.is_none()
+        {
+            let persist = self.working.document.slides()[index.get()].persist_id();
+            let host = add_shape::Host::read(&original, self.working.limits)?;
+            blank::validate_shape(&self.working, persist, host.drawing)?;
+            let (document, id) = add_shape::next_id(self.working.document.bytes(), host.drawing)?;
+            extended = host.append_background(id)?;
+            resized = Some(document);
+            &extended
+        } else {
+            &original
+        };
+        let atom = find_nested(page, ATOM)?.ok_or_else(missing)?;
         if atom.len() != 32 || atom[..2] != [2, 0] {
             return Err(missing());
         }
-        let shape = background(&page, self.working.limits)?;
+        let shape = background(page, self.working.limits)?;
         let limits = crate::odraw::limits_for_source(self.working.limits);
         let local = properties(shape, limits)?;
         let reader = self.working_presentation()?;
         let clear = matches!(target, BackgroundTarget::Slide(_))
             && matches!(change.paint, Some(DrawingChange::Fill(None)));
-        let main = wire::record_type(&page)? == RecordType::MainMaster.as_u16();
+        let main = wire::record_type(page)? == RecordType::MainMaster.as_u16();
         let inherited = !main && atom[28] & FOLLOW_BACKGROUND != 0;
-        let (current, visible) = effective(&self.working, &page, atom, &local, &reader)?;
+        let (current, visible) = effective(&self.working, page, atom, &local, &reader)?;
         let edits = change.edits(&current, inherited, &local)?;
-        if edits.is_empty() {
+        if edits.is_empty() || (clear && inherited && resized.is_some()) {
             return Ok(());
         }
         let mut placement = None;
@@ -512,7 +530,7 @@ impl Transaction {
             store.slot(0),
             placement,
         )?;
-        let mut after = replace_nested(&page, PATH, wire::payload(&result)?)?;
+        let mut after = replace_nested(page, PATH, wire::payload(&result)?)?;
         // SlideAtom is the first direct child. Only fMasterBackground changes.
         if !main {
             if clear {
@@ -521,17 +539,18 @@ impl Transaction {
                 after[36] &= !FOLLOW_BACKGROUND;
             }
         }
-        if after == page {
+        if after == original {
             return Ok(());
         }
-        store.publish(
+        store.publish_with_document(
             self,
             &reader,
             Rewrite {
                 owner,
-                before: page.into(),
+                before: original.into(),
                 after: after.into(),
             },
+            resized.as_deref(),
         )
     }
 }

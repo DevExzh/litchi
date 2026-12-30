@@ -241,22 +241,18 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
     let shapes = || fixture("unified-ops/acceptance-fixtures/elements.ppt");
     let other = || fixture("poi/test-data/slideshow/bug61881.ppt");
     match (verb, context) {
-        ("set", "background-fill") => change(
-            &fixture("ole/ppt/text-margins.ppt"),
-            s,
-            &["background=123456"],
-        ),
-        ("remove", "native-slide-dependencies") => {
-            fixture("microsoft-office/powerpoint/powerpoint-navigation-review.ppt")
-                .remove("/slide[5]")
-                .map(drop)
-        },
+        ("remove", "native-slide-dependencies") => fixture("govdocs1/ppt/123307.ppt")
+            .remove("/slide[1]")
+            .map(drop),
         ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
+        ("add", "slide-duplication") => insert(
+            &fixture("microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"),
+            "/",
+            element,
+            &["duplicateFrom=1", "title=Copy"],
+        ),
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
-        ("add", "layout-placeholders") => {
-            insert(&deck, "/", element, &["duplicateFrom=1", "title=New"])
-        },
         ("set", "shared-text-ruler") => {
             let a = add(
                 &deck,
@@ -386,6 +382,16 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .get("/sheet[2]/A1")
                 .map(drop)
         },
+        ("remove", "cell", "formula-groups") if f.format() == Some(Xlsb) => {
+            fixture("microsoft-office/excel/excel-formula-owners.xlsb")
+                .remove("/sheet[1]/J5")
+                .map(drop)
+        },
+        ("set", "cell", "existing-formula-cells") if f.format() == Some(Xlsb) => change(
+            &fixture("microsoft-office/excel/excel-formula-owners.xlsb"),
+            "/sheet[1]/C5",
+            &["value=New"],
+        ),
         ("remove", "cell", "formula-groups") if f.format() == Some(Xls) => {
             fixture("microsoft-office/excel/excel-formula-owners.xls")
                 .remove("/sheet[1]/J5")
@@ -427,7 +433,11 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         (_, "sheet", "order-opaque-dependencies" | "vba-dependency") => {
             let file = fixture(match (verb, context) {
                 ("add", "vba-dependency") => "microsoft-office/excel/excel-recorded-macro.xlsb",
-                ("remove", _) => "microsoft-office/excel/excel-connections.xlsb",
+                ("remove", _) => {
+                    return fixture("microsoft-office/excel/excel-connections.xlsb")
+                        .remove("/sheet[2]")
+                        .map(drop);
+                },
                 _ => "microsoft-office/excel/excel-revisions.xlsb",
             });
             if verb == "add" {
@@ -464,12 +474,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 "<c:f>Sheet1!$A$1</c:f></c:chartSpace>",
             );
             data.remove(tab).map(drop)
-        },
-        ("remove", "cell", "formula-groups") => {
-            // The first formula is independent. The shared group starts at A2.
-            fixture("libreoffice-core/sc/qa/unit/data/xlsb/shared_formula.xlsb")
-                .remove("/sheet[1]/A2")
-                .map(drop)
         },
         ("set", "cell", "fill-replacement-opaque-content") => {
             let data = xml(
