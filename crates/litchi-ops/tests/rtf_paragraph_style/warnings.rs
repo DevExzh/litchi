@@ -129,7 +129,7 @@ fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     );
     let fill = ("FiLl", "FF0000");
     check(
-        br"{\rtf1{\stylesheet{\s1\outl Heading;}}\pard X\par}",
+        br"{\rtf1{\stylesheet{\s1\charscalex80 Heading;}}\pard X\par}",
         P,
         align,
         ("StyleID", "1"),
@@ -271,7 +271,7 @@ fn invalid_values_never_become_warnings() {
 #[test]
 fn joined_changes_warn_at_the_failed_item_only() {
     let bytes =
-        br"{\rtf1{\stylesheet{\s1 Good;}{\s2\outl Bad;}}\pard A\par B\par C\par D\par E\par}";
+        br"{\rtf1{\stylesheet{\s1 Good;}{\s2\charscalex80 Bad;}}\pard A\par B\par C\par D\par E\par}";
     let file = open_bytes(bytes.as_slice()).unwrap();
     let mut items = [
         set(P, &[("fill", "FF0000")]),
@@ -434,7 +434,8 @@ fn protected_run_keeps_the_error_class_and_original_key() {
 
 #[test]
 fn style_refusal_after_a_list_edit_uses_the_original_wire_key() {
-    let bytes = br"{\rtf1{\stylesheet{\s1 Good;}{\s2\outl Bad;}}\pard A\par\pard B\par\pard C\par}";
+    let bytes =
+        br"{\rtf1{\stylesheet{\s1 Good;}{\s2\charscalex80 Bad;}}\pard A\par\pard B\par\pard C\par}";
     let file = open_bytes(bytes.as_slice()).unwrap();
     let items = [
         set(P, &[("listStyle", "ordered")]),
@@ -460,7 +461,8 @@ fn style_refusal_after_a_list_edit_uses_the_original_wire_key() {
 
 #[test]
 fn pagination_before_a_refused_style_preserves_its_key_and_index() {
-    let source = br"{\rtf1{\stylesheet{\s1 Good;}{\s2\outl Bad;}}\pard\s1 A\par\pard B\par}";
+    let source =
+        br"{\rtf1{\stylesheet{\s1 Good;}{\s2\charscalex80 Bad;}}\pard\s1 A\par\pard B\par}";
     let file = open_bytes(source.as_slice()).unwrap();
     let items = [
         set(P, &[("keepNext", "true")]),

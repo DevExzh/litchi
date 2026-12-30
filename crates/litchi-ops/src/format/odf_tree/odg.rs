@@ -66,7 +66,7 @@ const LAYER_PROPS: &[PropSpec] = &[
     PropSpec::new("display", ValueType::Text),
 ];
 
-static OPERATION_GAPS: [GapSpec; 5] = [
+static OPERATION_GAPS: [GapSpec; 4] = [
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",
@@ -107,7 +107,6 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         follow_up: "ODG reference rewriting",
         reason: "the leaf refuses removing a page a link or thumbnail references rather than leaving it dangling",
     },
-    super::METADATA_PATH_GAP,
 ];
 
 /// The ODG spec table.
