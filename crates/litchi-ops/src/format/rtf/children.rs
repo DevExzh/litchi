@@ -12,6 +12,67 @@ use super::stories;
 use crate::Result;
 use crate::path::navigate::KindSet;
 
+/// A body block and its index on its own path axis.
+pub(super) enum Block<'f> {
+    Paragraph(usize, litchi_rtf::text::Paragraph<'f>),
+    Table(usize, &'f litchi_rtf::Table<'f>),
+}
+
+/// Tables occupy no bytes in the paragraph story. At a shared offset,
+/// emit every table in source order before the paragraph starting there.
+pub(super) struct Body<'f> {
+    package: &'f litchi_rtf::Package,
+    paragraphs: litchi_rtf::text::Paragraphs<'f>,
+    start: usize,
+    paragraph: usize,
+    table: usize,
+}
+
+impl<'f> Body<'f> {
+    /// Keep every native table index addressable through paths. Only grids
+    /// with body rows contribute to the text of the main story.
+    pub(super) fn visible(doc: &'f super::Rtf) -> impl Iterator<Item = Block<'f>> {
+        Self::new(doc).filter(|block| match block {
+            Block::Paragraph(..) => true,
+            Block::Table(i, _) => doc.package().table_body_offset(*i).is_some(),
+        })
+    }
+
+    fn new(doc: &'f super::Rtf) -> Self {
+        let package = doc.package();
+        Self {
+            package,
+            paragraphs: package.body().paragraphs(),
+            start: 0,
+            paragraph: 0,
+            table: 0,
+        }
+    }
+}
+
+impl<'f> Iterator for Body<'f> {
+    type Item = Block<'f>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let i = self.table;
+        if let Some(t) = self.package.tables().get(i)
+            && (self.paragraph == self.package.paragraph_count()
+                || self
+                    .package
+                    .table_body_offset(i)
+                    .is_none_or(|at| at <= self.start))
+        {
+            self.table += 1;
+            return Some(Block::Table(i, t));
+        }
+        let p = self.paragraphs.next()?;
+        self.start = p.text_range().end + 1;
+        let i = self.paragraph;
+        self.paragraph += 1;
+        Some(Block::Paragraph(i, p))
+    }
+}
+
 /// The parent whose children are walked, with the native cursor of the axis
 /// being walked. The hot main-story axes keep only what they read; any other
 /// parent is kept by value (an RTF node is small enough to copy, which spares
@@ -20,7 +81,7 @@ enum State<'f> {
     None,
     Body {
         doc: &'f super::Rtf,
-        paragraphs: Option<litchi_rtf::text::Paragraphs<'f>>,
+        body: Body<'f>,
     },
     Paragraph {
         doc: &'f super::Rtf,
@@ -77,7 +138,7 @@ impl<'f> Children<'f> {
         let state = match parent.kind {
             Kind::Body => State::Body {
                 doc: parent.doc,
-                paragraphs: None,
+                body: Body::new(parent.doc),
             },
             Kind::Paragraph => match paragraph.or_else(|| parent.story_paragraph()) {
                 Some((doc, paragraph)) => {
@@ -136,25 +197,22 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
-            (State::Body { doc, paragraphs }, Kind::Paragraph) => {
-                let doc = *doc;
-                let paragraph = paragraphs
-                    .get_or_insert_with(|| doc.0.package.body().paragraphs())
-                    .next()?;
-                return Some(Node::paragraph(doc, position, paragraph));
+            (State::Body { doc, body }, Kind::Paragraph) => {
+                if !self.filter.contains(Kind::Table) {
+                    return Some(Node::paragraph(doc, position, body.paragraphs.next()?));
+                }
+                return Some(match body.next()? {
+                    Block::Paragraph(i, p) => Node::paragraph(doc, Position::new(i), p),
+                    Block::Table(i, value) => table_node(doc, i, value),
+                });
             },
             (State::Body { doc, .. }, Kind::Table) => {
-                let doc = *doc;
-                return doc.0.package.tables().get(self.ordinal).map(|table| {
-                    Node::body(doc).child(
-                        Kind::Table,
-                        Item::Table {
-                            table: self.ordinal,
-                            value: table,
-                        },
-                        position,
-                    )
-                });
+                // A mixed selection consumed both axes in the paragraph phase.
+                if self.filter.contains(Kind::Paragraph) {
+                    return None;
+                }
+                let value = doc.package().tables().get(self.ordinal)?;
+                return Some(table_node(doc, self.ordinal, value));
             },
             (
                 State::Paragraph {
@@ -419,6 +477,14 @@ impl<'f> Children<'f> {
             _ => None,
         }
     }
+}
+
+fn table_node<'f>(doc: &'f super::Rtf, table: usize, value: &'f litchi_rtf::Table<'f>) -> Node<'f> {
+    Node::body(doc).child(
+        Kind::Table,
+        Item::Table { table, value },
+        Position::new(table),
+    )
 }
 
 impl<'f> Iterator for Children<'f> {

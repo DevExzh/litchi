@@ -766,7 +766,7 @@ impl Edit {
     ///
     /// Refuses missing or ambiguous owners and out-of-range destinations.
     pub fn set_shape_order(&mut self, target: Target, destination: Position) -> Result<()> {
-        self.stage(1, |inner| inner.set_shape_order(target, destination))
+        self.stage(1, |inner| inner.set_shape_order(target, &[], destination))
     }
 
     /// Set one existing shape's complete checked client anchor.
@@ -883,7 +883,7 @@ impl Edit {
         cell: Option<(Position, Position)>,
         changes: &[slide_order::DrawingChange],
     ) -> Result<()> {
-        self.stage(1, |inner| inner.set_drawing(target, cell, changes))
+        self.stage(1, |inner| inner.set_drawing(target, &[], cell, changes))
     }
 
     /// Replace an existing run range and style its resulting characters.

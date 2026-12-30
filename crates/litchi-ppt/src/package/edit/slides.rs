@@ -11,6 +11,42 @@ pub enum PictureSource {
 }
 
 impl Edit {
+    /// Change the drawing properties and sibling position of a group member.
+    /// Each index in `members` selects a child of the previous group, starting
+    /// at `group`. Positions count from zero at the back.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing members, ambiguous records and invalid positions.
+    pub fn set_group_member(
+        &mut self,
+        group: super::Target,
+        members: &[usize],
+        changes: &[crate::slide_order::DrawingChange],
+        order: Option<Position>,
+    ) -> Result<()> {
+        if members.is_empty() {
+            return Err(crate::slide_order::Error::Refused(
+                crate::slide_order::Refusal::ElementNotFound {
+                    element: "group member",
+                },
+            )
+            .into());
+        }
+        self.stage(
+            usize::from(!changes.is_empty()) + usize::from(order.is_some()),
+            |inner| {
+                if !changes.is_empty() {
+                    inner.set_drawing(group, members, None, changes)?;
+                }
+                if let Some(to) = order {
+                    inner.set_shape_order(group, members, to)?;
+                }
+                Ok(())
+            },
+        )
+    }
+
     /// Append a picture to a slide, reusing an identical stored image.
     ///
     /// # Errors
