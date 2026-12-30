@@ -599,3 +599,36 @@ fn editing_earlier_blocks_leaves_an_existing_table_ending_alone() {
         assert_eq!(text(&moved, "/body/p[2]"), "First");
     }
 }
+
+#[test]
+fn moving_a_word_element_with_a_wrapper_local_prefix_names_the_namespace() {
+    let part = paragraph("Move").replace("w:", "q:");
+    for (wrapper, source, dest) in [
+        (custom(&part), "/body/p[1]", "/body/p[2]"),
+        (control(&part), "/body/sdt[1]/p[1]", "/body/p[1]"),
+    ] {
+        let wrapper = wrapper.replacen(
+            '>',
+            r#" xmlns:q="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            1,
+        );
+        let file = open(
+            false,
+            document(&format!("{wrapper}{}", paragraph("Outside"))),
+        );
+        for suffix in ["", "/r[1]"] {
+            let error = file
+                .move_to(
+                    format!("{source}{suffix}").as_str(),
+                    Placement::after(format!("{dest}{suffix}").as_str()).unwrap(),
+                )
+                .unwrap_err();
+            assert_eq!(
+                error.code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{error}"
+            );
+            assert!(error.message().contains("namespace"), "{error}");
+        }
+    }
+}

@@ -615,8 +615,8 @@ fn locate_path(snapshot: &Snapshot, path: &[ElementStep], container_path: bool) 
                     &mut wrapped,
                 )?
             } else {
-                let scope = if wrapped {
-                    wrappers::inherited(snapshot, container_start)?
+                let scope = if wrapped || !controls.is_empty() {
+                    bindings_at(snapshot.xml_bytes(), container_start)?
                 } else {
                     Vec::new()
                 };
@@ -742,36 +742,27 @@ fn select_grid_child(
 /// The namespace bindings in scope at the element starting at `offset`,
 /// including the element's own declarations.
 fn bindings_at(xml: &[u8], offset: usize) -> Result<Vec<(Option<Vec<u8>>, Vec<u8>)>> {
-    let mut reader = NsReader::from_reader(xml);
-    let origin = ReaderOrigin::of(xml);
-    loop {
-        let start = origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("document offset overflow"))?;
-        let event = reader
-            .read_event()
-            .map_err(|_| Error::Document(crate::Error::Xml("invalid Word document XML".into())))?;
-        if start >= offset {
-            if !matches!(event, Event::Start(_) | Event::Empty(_)) || start != offset {
-                return Err(invalid("element offset is not an element start"));
-            }
-            break;
-        }
-        if matches!(event, Event::Eof) {
-            return Err(invalid("element offset is outside the document"));
-        }
+    let scope =
+        litchi_ooxml_common::mce::InScopeNamespaces::at_offset(xml, offset, &Default::default())
+            .map_err(crate::Error::from)?;
+    let inherited: Vec<_> = scope
+        .iter()
+        .map(|(p, uri)| ((!p.is_empty()).then(|| p.to_vec()), uri.to_vec()))
+        .collect();
+    // The common lookup stops before the start tag. Only resolve it again
+    // when the element itself introduces or shadows a binding.
+    let fragment = &xml[offset..];
+    let (end, _) = super::root_tag(fragment)?;
+    if !fragment[..end].windows(5).any(|bytes| bytes == b"xmlns") {
+        return Ok(inherited);
     }
-    Ok(reader
-        .resolver()
-        .bindings()
-        .map(|(declaration, namespace)| {
-            let prefix = match declaration {
-                quick_xml::name::PrefixDeclaration::Default => None,
-                quick_xml::name::PrefixDeclaration::Named(prefix) => Some(prefix.to_vec()),
-            };
-            (prefix, namespace.into_inner().to_vec())
-        })
-        .collect())
+    let mut reader = NsReader::from_reader(&fragment[..end]);
+    super::seed_namespaces(&mut reader, &inherited)
+        .map_err(|()| invalid("invalid inherited Word namespace"))?;
+    reader
+        .read_event()
+        .map_err(|_| invalid("invalid Word start tag"))?;
+    Ok(crate::namespace::resolver_bindings(reader.resolver())?.to_vec())
 }
 
 /// The direct element children of the element fragment `xml`, whose root
@@ -1025,6 +1016,16 @@ impl Edit {
         child: Position,
         xml: &Arc<Vec<u8>>,
     ) -> Result<&mut Self> {
+        self.insert_element_as(container, child, xml, None)
+    }
+
+    fn insert_element_as(
+        &mut self,
+        container: &ElementPath,
+        child: Position,
+        xml: &Arc<Vec<u8>>,
+        expected: Option<ElementStep>,
+    ) -> Result<&mut Self> {
         self.ensure_unmanaged("insert_element")?;
         self.reserve_operation()?;
         if element_len(xml)? != xml.len() {
@@ -1053,6 +1054,17 @@ impl Edit {
                 != Some(xml.as_slice())
         {
             return Err(invalid("element insertion failed exact readback"));
+        }
+        // If the moved root lost its Word binding, looking it up by
+        // paragraph or run ordinal would report a missing or different sibling.
+        if let Some(step @ (ElementStep::Paragraph(_) | ElementStep::Run(_))) = expected
+            && after.children[child.get()].2.as_deref() != Some(step.local())
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "move",
+                "the moved element loses its Word namespace. Choose a destination with the same binding",
+            ).into());
         }
         self.operations.push(Operation::InsertElement {
             container: container.clone(),
@@ -2838,7 +2850,7 @@ impl Edit {
         } else {
             xml
         };
-        candidate.insert_element(&destination, Position::new(target_child), &xml)?;
+        candidate.insert_element_as(&destination, Position::new(target_child), &xml, Some(step))?;
         if let Some(cell) = cell_end::cell(&destination)
             && (within_cell || !matches!(step, ElementStep::Paragraph(_)))
         {

@@ -36,24 +36,6 @@ pub(super) fn body_wrapper(snapshot: &Snapshot, position: Position) -> Result<(u
     ))
 }
 
-// Each consumer parses the opening tag itself. Reuse the common root-only
-// namespace shortcut rather than walking the entire document prefix again.
-pub(super) fn inherited(
-    snapshot: &Snapshot,
-    offset: usize,
-) -> Result<Vec<(Option<Vec<u8>>, Vec<u8>)>> {
-    let scope = litchi_ooxml_common::mce::InScopeNamespaces::at_offset(
-        snapshot.xml_bytes(),
-        offset,
-        &Default::default(),
-    )
-    .map_err(crate::Error::from)?;
-    Ok(scope
-        .iter()
-        .map(|(p, uri)| ((!p.is_empty()).then(|| p.to_vec()), uri.to_vec()))
-        .collect())
-}
-
 pub(super) fn grid_child(
     snapshot: &Snapshot,
     origin: usize,
@@ -61,7 +43,7 @@ pub(super) fn grid_child(
     root: &[u8],
     step: ElementStep,
 ) -> Result<(usize, usize)> {
-    let mut scope = inherited(snapshot, origin)?;
+    let mut scope = bindings_at(snapshot.xml_bytes(), origin)?;
     let mut remaining = step.position().get();
     let mut selected = None;
     crate::namespace::scan_word_element_ranges_with_context_until(
@@ -95,7 +77,7 @@ pub(super) fn grid_child(
         if (start, end) == range && local != b"sdt" {
             return Ok(range);
         }
-        scope = inherited(snapshot, origin + start)?;
+        scope = bindings_at(snapshot.xml_bytes(), origin + start)?;
         local = match (local, name.as_deref()) {
             (b"sdt", Some(b"sdtContent")) => b"sdtContent",
             (b"sdt", _) => return Err(not_found()),
@@ -114,7 +96,7 @@ pub(super) fn check_control(snapshot: &Snapshot, start: usize, end: usize) -> Re
         snapshot.shared_xml()?,
         start as u32,
         (end - start) as u32,
-        inherited(snapshot, start)?.into(),
+        bindings_at(snapshot.xml_bytes(), start)?.into(),
         RawPositions::Preserved,
     );
     let details = control.details()?;
