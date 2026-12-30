@@ -8654,6 +8654,17 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "viewportSz": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {

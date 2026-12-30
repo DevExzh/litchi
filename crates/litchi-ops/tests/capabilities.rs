@@ -1725,7 +1725,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 text_write
                     || shape_geometry_write
                     || animation
-                    || element.name() == "model3d"
+                    || (element.name() == "model3d" && property.name() != "viewportSz")
                     || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "shape" && property.name() == "animation")
                     || pptx_text_format_set(element.name(), property.name())

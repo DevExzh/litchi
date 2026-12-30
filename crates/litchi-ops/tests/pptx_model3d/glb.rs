@@ -364,3 +364,77 @@ fn new_models_use_the_native_light_rig() {
     };
     assert_eq!(lights(&scene), lights(&native));
 }
+
+fn viewport(file: &File, slide: usize) -> i64 {
+    xml(file, slide)
+        .split_once("viewportSz=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn growing_and_shrinking_follow_the_final_frame_in_both_key_orders() {
+    let f = add_glb(&new(), GLB).unwrap();
+    for (props, cm) in [
+        (vec!["width=4cm"], 4),
+        (vec!["height=5cm"], 5),
+        (vec!["width=14cm", "height=13cm"], 13),
+        (vec!["height=13cm", "width=14cm"], 13),
+        (vec!["height=8cm", "width=12cm"], 8),
+        (vec!["width=12cm", "height=8cm"], 8),
+    ] {
+        let edit = f.edit(|e| e.set(FIRST, wire_entries(props))).unwrap();
+        assert_eq!(viewport(edit.file(), 1), cm * 360000);
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == f.to_bytes().unwrap()
+        );
+        let dump = edit.file().dump().unwrap();
+        assert!(
+            !dump
+                .warnings()
+                .iter()
+                .any(|w| w.property_wire() == Some("model3d"))
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let copy = litchi_ops::create(FileFormat::Pptx)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(viewport(copy.file(), 1), cm * 360000);
+            for key in ["width", "height"] {
+                assert_eq!(get(copy.file(), FIRST, key), get(edit.file(), FIRST, key));
+            }
+        }
+    }
+}
+
+#[test]
+fn native_viewport_keeps_its_zoom_on_resize() {
+    let f = litchi_ops::open(REAL).unwrap();
+    let path = "/slide[6]/model3d[1]";
+    let changed = f
+        .set(path, wire_entries(["width=2cm", "height=2.23cm"]))
+        .unwrap();
+    let expected = (4351337_i64 * 720000 + 2879748 / 2) / 2879748;
+    assert_eq!(viewport(&changed, 6), expected);
+    let same = changed
+        .set(path, wire_entries(["width=2cm", "height=2.23cm"]))
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == changed.to_bytes().unwrap());
+    let replay = litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .batch(changed.dump().unwrap().into_items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(viewport(replay.file(), 6), expected);
+}

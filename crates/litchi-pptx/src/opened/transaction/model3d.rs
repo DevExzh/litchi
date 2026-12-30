@@ -221,7 +221,10 @@ pub(super) fn render(
     let fallback = picture_xml((x, y, w, h), name, &image, id, None, &description);
     let asset = escape_attribute(asset);
     let name = escape_attribute(name);
-    let (transform, lighting) = fit.scene(c.rotation.map(Option::unwrap_or_default), w.min(h));
+    let (transform, lighting) = fit.scene(
+        c.rotation.map(Option::unwrap_or_default),
+        c.viewport.unwrap_or(w.min(h)),
+    );
     format!(
         r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}"><mc:Choice xmlns:m="{GRAPHIC_URI}" Requires="m"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"{description}/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></p:xfrm><a:graphic><a:graphicData uri="{GRAPHIC_URI}"><m:model3d r:embed="{asset}"><m:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></m:spPr>{transform}<m:raster rName="Office3DRenderer" rVer="16.0.8326"><m:blip r:embed="{image}"/></m:raster>{lighting}</m:model3d></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
     )

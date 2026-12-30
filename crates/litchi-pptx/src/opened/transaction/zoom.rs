@@ -192,6 +192,19 @@ fn patch(
         Ok(())
     };
     if let Some((model, asset)) = model {
+        let [_, _, w, h] = site.frame.bounds;
+        let width = change.bounds[2].unwrap_or(w);
+        let height = change.bounds[3].unwrap_or(h);
+        if w.min(h) != width.min(height) {
+            let key = if width != w { "width" } else { "height" };
+            let viewport = site
+                .model
+                .as_ref()
+                .and_then(|m| m.viewport)
+                .and_then(|v| crate::model3d::resized(v, w.min(h), width.min(height)))
+                .ok_or_else(|| refused(key))?;
+            set(Viewport, b"viewportSz", &viewport.to_string(), key)?;
+        }
         if let Some(Some(alt)) = &model.alt {
             set(Name, b"descr", alt, "alt")?;
             set(PicName, b"descr", alt, "alt")?;

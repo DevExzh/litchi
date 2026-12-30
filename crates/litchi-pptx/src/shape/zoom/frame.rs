@@ -76,6 +76,7 @@ pub(crate) enum Tag {
     Units,
     Center,
     Camera,
+    Viewport,
     Position,
     Rotation,
     Zoom,
@@ -266,6 +267,14 @@ pub(crate) fn scan_frames(
             (Model, GRAPHIC_URI, b"trans") => Translation,
             (Translation, GRAPHIC_URI, b"meterPerModelUnit") => Units,
             (Translation, GRAPHIC_URI, b"preTrans") => Center,
+            (Model, GRAPHIC_URI, b"objViewport") => {
+                if let Some(model) = &mut site.model {
+                    model.viewport = attr(b"viewportSz")
+                        .and_then(|s| s.parse().ok())
+                        .filter(|v| *v > 0);
+                }
+                Viewport
+            },
             (Model, GRAPHIC_URI, b"camera") => {
                 if let Some(model) = &mut site.model {
                     model.transform.start = start;

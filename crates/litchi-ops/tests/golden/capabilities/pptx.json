@@ -7007,6 +7007,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "viewportSz": {
+          "type": "length",
+          "add": true,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {

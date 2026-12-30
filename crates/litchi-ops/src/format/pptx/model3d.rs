@@ -18,15 +18,19 @@ use std::borrow::Cow;
 
 const fn key(name: &'static str, ty: ValueType, index: usize) -> Entry<usize> {
     let mut spec = PropSpec::new(name, ty);
-    spec.access.get = index < 6 || index == 8;
+    spec.access.get = !matches!(index, 6 | 7);
     Entry {
         spec,
-        access: Access::SetAndAdd(index),
-        constraint: super::spec::bounds_constraint(name, 1),
+        access: if index == 9 {
+            Access::Add(index)
+        } else {
+            Access::SetAndAdd(index)
+        },
+        constraint: super::spec::bounds_constraint(if index == 9 { "width" } else { name }, 1),
         clear: index == 8,
     }
 }
-pub(crate) static TABLE: Table<usize, 9, 8> = {
+pub(crate) static TABLE: Table<usize, 10, 8> = {
     let keys = [
         key("x", ValueType::Length(LengthSpec::POSITION), 0),
         key("y", ValueType::Length(LengthSpec::POSITION), 1),
@@ -37,6 +41,7 @@ pub(crate) static TABLE: Table<usize, 9, 8> = {
         key("src", ValueType::Text, 6),
         key("preview", ValueType::Text, 7),
         key("alt", ValueType::Text, 8),
+        key("viewportSz", ValueType::Length(LengthSpec::EXTENT), 9),
     ];
     Table::new(
         keys,
@@ -60,6 +65,7 @@ pub(super) fn value<'a>((f, m): Values<'a>, i: usize) -> Option<Value<'a>> {
         0..=3 => super::node::length(f.bounds[i]),
         4 => Value::Text(Cow::Borrowed(&f.name)),
         8 => Value::Text(Cow::Borrowed(m.alt.as_deref()?)),
+        9 => super::node::length(m.viewport?),
         5 => {
             let [x, y, z] = m.rotation.map(|n| n.map(|n| f64::from(n) / 60_000.0));
             Value::Text(format!("{},{},{}", x?, y?, z?).into())
@@ -197,6 +203,7 @@ pub(super) fn input(props: &Props<'_>, operation: Operation, left: &mut usize) -
                         }
                     },
                     (8, None) => c.alt = Some(None),
+                    (9, Some(Scalar::Length(n))) => c.viewport = Some(n.emu()),
                     (5, Some(Scalar::Text(s))) => angles(key, s, &mut c.rotation)?,
                     (6, Some(Scalar::Text(s))) => c.src = Some(media(s, true, left)?),
                     (7, Some(Scalar::Text(s))) => c.preview = Some(media(s, false, left)?),
@@ -246,6 +253,15 @@ impl Node<'_> {
         let mut props = Props::new();
         for (i, key) in KEYS.iter().take(6).enumerate() {
             props.push(Key::wire(key.name), value(pair, i)?.to_string());
+        }
+        // A PowerPoint-authored viewport need not match the short side.
+        if let Some(size) = m.viewport
+            && size != pair.0.bounds[2].min(pair.0.bounds[3])
+        {
+            props.push(
+                Key::wire("viewportSz"),
+                super::node::length(size).to_string(),
+            );
         }
         let mut text = pair.0.name.len();
         if let Some(alt) = m.alt.as_deref() {

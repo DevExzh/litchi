@@ -49,6 +49,8 @@ pub(crate) const MAX_XML_DEPTH: usize = 256;
 pub struct Frame {
     pub(crate) transform: std::ops::Range<usize>,
     pub(crate) lighting: std::ops::Range<usize>,
+    /// Extent of the model's camera viewport in EMUs.
+    pub viewport: Option<i64>,
     /// Description on the graphic frame, falling back to the compatibility picture.
     pub alt: Option<String>,
     /// X, Y and Z rotation in 60,000ths of a degree.
@@ -84,6 +86,8 @@ pub struct Change {
     pub name: Option<String>,
     /// X, Y and Z angles in 60,000ths of a degree.
     pub rotation: [Option<i32>; 3],
+    /// Original viewport for replay of a custom zoom.
+    pub viewport: Option<i64>,
     /// Embedded GLB model.
     pub src: Option<Source>,
     /// Raster and compatibility picture.
@@ -94,4 +98,15 @@ pub struct Change {
 #[must_use]
 pub fn is_glb(bytes: &[u8]) -> bool {
     Fit::read(bytes).is_ok()
+}
+
+/// Scale the camera with the short side while retaining the user's zoom.
+pub(crate) fn resized(value: i64, before: i64, after: i64) -> Option<i64> {
+    if before <= 0 || after <= 0 {
+        return None;
+    }
+    let n = (i128::from(value) * i128::from(after) + i128::from(before) / 2) / i128::from(before);
+    i64::try_from(n)
+        .ok()
+        .filter(|v| (1..=litchi_drawingml::coordinate::MAX_EMU).contains(v))
 }

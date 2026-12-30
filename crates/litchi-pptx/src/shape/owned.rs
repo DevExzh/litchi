@@ -634,7 +634,11 @@ impl Handle {
         let [Some(x), Some(y), Some(z)] = m.rotation else {
             return false;
         };
-        let (transform, lighting) = fit.scene([x, y, z], frame.bounds[2].min(frame.bounds[3]));
+        let (transform, lighting) = fit.scene(
+            [x, y, z],
+            m.viewport
+                .unwrap_or_else(|| frame.bounds[2].min(frame.bounds[3])),
+        );
         xml.get(m.transform.clone()) == Some(transform.as_bytes())
             && xml.get(m.lighting.clone()) == Some(lighting.as_bytes())
     }
