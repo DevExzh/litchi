@@ -1050,6 +1050,7 @@
         },
         "comment": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -1142,6 +1143,7 @@
         },
         "font.size": {
           "type": "font-size",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true

@@ -147,3 +147,63 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 }
+
+#[allow(private_bounds)]
+impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Move a main-story row before the zero-based row of the destination
+    /// table, or append at its row count. Supply positions before detaching.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid positions, split merges, incomplete rows, tracked
+    /// changes and references that cannot travel with their text.
+    pub fn move_table_row(
+        &mut self,
+        row: &crate::Row,
+        destination: &crate::Table,
+        gap: litchi_core::Position,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .move_table_row(row, destination, gap)
+            .map_err(Error::from)
+    }
+
+    /// Exchange two main-story rows from the current document.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::move_table_row].
+    pub fn swap_table_rows(&mut self, first: &crate::Row, second: &crate::Row) -> Result<()> {
+        self.inner_mut()?
+            .swap_table_rows(first, second)
+            .map_err(Error::from)
+    }
+
+    /// Move a top-level table before a main-story block, or to the end
+    /// when absent. An empty paragraph separates neighboring tables.
+    ///
+    /// # Errors
+    ///
+    /// Refuses incomplete tables, tracked changes and references that
+    /// cannot be moved together with their text.
+    pub fn move_table(
+        &mut self,
+        table: &crate::Table,
+        before: Option<&crate::StoryBlock>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .move_table(table, before)
+            .map_err(Error::from)
+    }
+
+    /// Exchange two top-level main-story tables from the current document.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::move_table].
+    pub fn swap_tables(&mut self, first: &crate::Table, second: &crate::Table) -> Result<()> {
+        self.inner_mut()?
+            .swap_tables(first, second)
+            .map_err(Error::from)
+    }
+}
