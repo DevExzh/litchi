@@ -679,3 +679,39 @@ fn dump_identifies_the_sheet_with_out_of_order_merged_cells() {
         );
     }
 }
+
+#[test]
+fn query_table_captions_bind_row_predicates_and_structured_references() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let data = include_bytes!(
+        "../../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let mut package = OpcPackage::from_bytes(data, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/tables/table1.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut records = Records::new(part.blob(), Limits::DEFAULT);
+    let col = records
+        .by_ref()
+        .filter_map(std::result::Result::ok)
+        .filter(|r| r.kind() == kind::BEGIN_LIST_COL)
+        .nth(1)
+        .unwrap();
+    let mut payload = col.payload().to_vec();
+    payload[20..24].copy_from_slice(&17u32.to_le_bytes());
+    payload.splice(24..28, [2, 0, 0, 0, b'1', 0, b'7', 0]);
+    let mut bytes = part.blob()[..col.offset()].to_vec();
+    litchi_xlsb::raw::Encoder::new(&mut bytes, Limits::DEFAULT)
+        .write_record(col.kind(), &payload)
+        .unwrap();
+    bytes.extend_from_slice(&part.blob()[records.offset()..]);
+    part.set_blob(bytes);
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    for file in both(&input) {
+        for query in ["row[Quantity>1]", "row[col.17>1]"] {
+            assert_eq!(query_paths(&file, query).unwrap().len(), 4);
+        }
+        let cell = file.get("/sheet[3]/B4").unwrap();
+        assert!(node_json(&cell, ViewOptions::default()).contains("SUM(Table1[Quantity])"));
+    }
+}
