@@ -204,7 +204,9 @@ fn only_a_large_comment_needs_both_trial_modes() {
 }
 
 fn check_charge(blank: &crate::File, items: &[crate::BatchItem<'static>], name: &str) {
-    let bound = retained(&mut items.iter());
+    // The estimate for an outline must hold for any dump as well.
+    let outline = crate::batch::dump::odt::toc::room::charge(items);
+    let bound = retained(&mut items.iter()).min(outline);
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let replay = blank.batch(items, mode).unwrap();
         assert!(
