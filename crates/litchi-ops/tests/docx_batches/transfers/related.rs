@@ -120,3 +120,38 @@ fn links_notes_and_comment_threads_have_their_own_references() {
         assert_eq!(durable.len(), 4);
     }
 }
+
+#[test]
+fn compatibility_branches_share_new_drawing_and_paragraph_identifiers() {
+    let file = litchi_ops::open_bytes(VISUAL).unwrap();
+    let copied = check(
+        &file,
+        r#"[{"command":"add","parent":"/body","from":"/body/p[4]"}]"#,
+    );
+    let xml = main_document_xml(&copied);
+    let mut branches = xml.split("<mc:AlternateContent>").skip(1);
+    let original = branches.next().unwrap();
+    let copy = branches.next().unwrap();
+    for key in ["anchorId", "paraId"] {
+        let values = |s: &str| {
+            s.split("</mc:AlternateContent>")
+                .next()
+                .unwrap()
+                .split(&format!("{key}=\""))
+                .skip(1)
+                .map(|s| s[..8].to_owned())
+                .collect::<Vec<_>>()
+        };
+        let old = values(original);
+        let new = values(copy);
+        assert_eq!(old.len(), new.len());
+        assert!(!old.is_empty());
+        for (i, id) in new.iter().enumerate() {
+            assert!(!old.contains(id));
+            assert_eq!(
+                new.iter().position(|v| v == id),
+                old.iter().position(|v| v == &old[i])
+            );
+        }
+    }
+}

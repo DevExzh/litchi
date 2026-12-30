@@ -127,11 +127,17 @@ impl Copy {
         let mut copy = Vec::with_capacity(source.len());
         let mut from = 0;
         let mut shapes = std::collections::HashMap::new();
+        // A choice and its fallback are representations of the same object.
+        let mut alternate = 0;
+        let mut paired = std::collections::HashMap::<String, String>::new();
         let mut tables = 0;
         let mut notes = super::notes::Notes::default();
         loop {
             let tag = match reader.read_event().map_err(litchi_docx::Error::from)? {
                 Event::Start(t) => {
+                    if t.local_name().as_ref() == b"AlternateContent" {
+                        alternate += 1;
+                    }
                     if t.local_name().as_ref() == b"tbl" {
                         tables += 1;
                     }
@@ -139,6 +145,12 @@ impl Copy {
                 },
                 Event::Empty(t) => t,
                 Event::End(e) => {
+                    if e.local_name().as_ref() == b"AlternateContent" {
+                        alternate -= 1;
+                        if alternate == 0 {
+                            paired.clear();
+                        }
+                    }
                     if e.local_name().as_ref() == b"tbl" {
                         tables -= 1;
                     }
@@ -184,67 +196,108 @@ impl Copy {
                     )
                     .map_err(litchi_docx::Error::from)
                 };
-                let text = match (attr_uri, key) {
-                    (ns, b"id") if is_word && ns == word.as_bytes() => {
-                        notes.reference(name, &value()?, self.reserve(doc, xml)?)?
-                    },
-                    (ns, b"val") if is_word && name == b"id" && ns == word.as_bytes() => {
-                        let id = Ids::after(doc, xml, self.control.unwrap_or_default())?;
-                        self.control = Some(id);
-                        id.to_string()
-                    },
-                    (ns, b"paraId" | b"textId")
-                        if is_word
-                            && matches!(name, b"p" | b"tr")
-                            && ns == WORD_2010_NAMESPACE.as_bytes() =>
-                    {
-                        format!("{:08x}", self.reserve(doc, xml)?.take()?)
-                    },
-                    (ns, b"anchorId" | b"editId")
-                        if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
-                    {
-                        format!("{:08X}", self.reserve(doc, xml)?.take()?)
-                    },
-                    (b"", b"id")
-                        if name == b"docPr" && uri.ends_with(b"/wordprocessingDrawing") =>
-                    {
-                        self.reserve(doc, xml)?.take()?.to_string()
-                    },
-                    (b"", b"id" | b"ShapeID" | b"ObjectID") | (OFFICE, b"spid")
-                        if (uri == VML && name == b"shape")
-                            || (uri == OFFICE && name == b"OLEObject") =>
-                    {
-                        let old = value()?;
-                        if let Some(v) = shapes.get(old.as_ref()) {
-                            String::clone(v)
-                        } else {
-                            let prefix = if key == b"ObjectID" {
-                                "_"
-                            } else if old.starts_with("_x0000_s") {
-                                "_x0000_s"
+                let pair = if alternate == 0 {
+                    None
+                } else {
+                    let role = match (attr_uri, key) {
+                        (REL | STRICT_REL, b"id") if name != b"imagedata" => Some("rel"),
+                        (b"", b"id")
+                            if name == b"docPr" && uri.ends_with(b"/wordprocessingDrawing") =>
+                        {
+                            Some("drawing")
+                        },
+                        (ns, b"paraId") if is_word && ns == WORD_2010_NAMESPACE.as_bytes() => {
+                            Some("paragraph")
+                        },
+                        (ns, b"anchorId")
+                            if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
+                        {
+                            Some("anchor")
+                        },
+                        (ns, b"editId")
+                            if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
+                        {
+                            Some("edit")
+                        },
+                        (ns, b"val") if is_word && name == b"id" && ns == word.as_bytes() => {
+                            Some("control")
+                        },
+                        _ => None,
+                    };
+                    match role {
+                        Some(r) => Some(format!("{r}:{}", value()?)),
+                        None => None,
+                    }
+                };
+                let text = if let Some(previous) = pair.as_ref().and_then(|p| paired.get(p)) {
+                    previous.clone()
+                } else {
+                    let text = match (attr_uri, key) {
+                        (ns, b"id") if is_word && ns == word.as_bytes() => {
+                            notes.reference(name, &value()?, self.reserve(doc, xml)?)?
+                        },
+                        (ns, b"val") if is_word && name == b"id" && ns == word.as_bytes() => {
+                            let id = Ids::after(doc, xml, self.control.unwrap_or_default())?;
+                            self.control = Some(id);
+                            id.to_string()
+                        },
+                        (ns, b"paraId" | b"textId")
+                            if is_word
+                                && matches!(name, b"p" | b"tr")
+                                && ns == WORD_2010_NAMESPACE.as_bytes() =>
+                        {
+                            format!("{:08x}", self.reserve(doc, xml)?.take()?)
+                        },
+                        (ns, b"anchorId" | b"editId")
+                            if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
+                        {
+                            format!("{:08X}", self.reserve(doc, xml)?.take()?)
+                        },
+                        (b"", b"id")
+                            if name == b"docPr" && uri.ends_with(b"/wordprocessingDrawing") =>
+                        {
+                            self.reserve(doc, xml)?.take()?.to_string()
+                        },
+                        (b"", b"id" | b"ShapeID" | b"ObjectID") | (OFFICE, b"spid")
+                            if (uri == VML && name != b"shapetype")
+                                || (uri == OFFICE && name == b"OLEObject") =>
+                        {
+                            let old = value()?;
+                            if let Some(v) = shapes.get(old.as_ref()) {
+                                String::clone(v)
                             } else {
-                                "_x0000_i"
-                            };
-                            let ids = self.reserve(doc, xml)?;
-                            ids.next = ids.next.max(1024);
-                            let fresh = format!("{prefix}{}", ids.take()?);
-                            shapes.insert(old.into_owned(), fresh.clone());
-                            fresh
-                        }
-                    },
-                    (REL | STRICT_REL, b"embed" | b"link") => continue,
-                    (REL | STRICT_REL, b"id") if name == b"imagedata" => continue,
-                    (REL | STRICT_REL, b"id") => {
-                        let owner = doc.property_package()?;
-                        let edit = self.graph.get_or_insert_with(|| owner.edit_opc());
-                        owner.copy_main_relationship(edit.package_mut(), &value()?)?
-                    },
-                    (REL | STRICT_REL, _) => {
-                        return Err(refusal(
-                            "copy this linked drawing in Word to preserve its related parts",
-                        ));
-                    },
-                    _ => continue,
+                                let prefix = if key == b"ObjectID" {
+                                    "_"
+                                } else if old.starts_with("_x0000_s") {
+                                    "_x0000_s"
+                                } else {
+                                    "_x0000_i"
+                                };
+                                let ids = self.reserve(doc, xml)?;
+                                ids.next = ids.next.max(1024);
+                                let fresh = format!("{prefix}{}", ids.take()?);
+                                shapes.insert(old.into_owned(), fresh.clone());
+                                fresh
+                            }
+                        },
+                        (REL | STRICT_REL, b"embed" | b"link") => continue,
+                        (REL | STRICT_REL, b"id") if name == b"imagedata" => continue,
+                        (REL | STRICT_REL, b"id") => {
+                            let owner = doc.property_package()?;
+                            let edit = self.graph.get_or_insert_with(|| owner.edit_opc());
+                            owner.copy_main_relationship(edit.package_mut(), &value()?)?
+                        },
+                        (REL | STRICT_REL, _) => {
+                            return Err(refusal(
+                                "copy this linked drawing in Word to preserve its related parts",
+                            ));
+                        },
+                        _ => continue,
+                    };
+                    if let Some(pair) = pair {
+                        paired.insert(pair, text.clone());
+                    }
+                    text
                 };
                 let start = (attr.value.as_ptr() as usize)
                     .checked_sub(source.as_ptr() as usize)
