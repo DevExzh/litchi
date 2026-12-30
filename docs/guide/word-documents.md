@@ -820,6 +820,33 @@ or a fixed length such as `14pt`.
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
 breaking and `overflowPunct` for hanging punctuation.
 
+## ODT and FODT table values
+
+Set `value` on a cell such as `/body/tbl[1]/tr[1]/tc[1]`. Writer stores the
+value separately from its displayed text. Read `valueType` to see the type
+and `text` to see the display. Use `text` alone for a label.
+
+| Assignment | Display | `valueType` |
+|---|---|---|
+| `value=42.5` | 42.5 | `float` |
+| `value=2024-02-29` | 2024-02-29 | `date` |
+| `value=09:30:00` | 09:30:00 | `time` |
+| `value=12.5%` | 12.50% | `percentage` |
+| `value=EUR 8.5` | EUR 8.50 | `currency` |
+
+Use a three-letter uppercase currency code. To write a formula, supply
+its cached result in the same command. Litchi stores the Writer expression
+without calculating it. For example, if A1 and B1 total 15, use
+
+```sh
+litchi set report.odt '/body/tbl[1]/tr[1]/tc[3]' --prop 'formula=SUM <A1:B1>' --prop value=15
+```
+
+A different value replaces the previous formula unless you also supply
+`formula`. Dump warns when it can keep only the displayed text of a cell
+with a custom number format or when flattening merges prevents replay
+of a formula.
+
 ## ODT and FODT table rows
 
 Add a `row` to `/body/tbl[1]` or remove a row such as
