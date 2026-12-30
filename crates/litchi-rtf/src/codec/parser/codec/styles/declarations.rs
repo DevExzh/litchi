@@ -28,7 +28,8 @@ pub(super) fn style_declaration(
         | P::AutoBefore.bit()
         | P::AutoAfter.bit()
         | P::ListOverride.bit()
-        | P::ListLevel.bit();
+        | P::ListLevel.bit()
+        | P::Contextual.bit();
     use crate::CharacterType as T;
     let font = match selector {
         Some(T::LowAnsi) => P::AsciiFont,
@@ -78,6 +79,15 @@ pub(super) fn style_declaration(
         C::AssociatedLanguage(_) => P::ComplexLanguage.bit(),
         C::LanguageNoProof(_) => P::ProofLanguage.bit(),
         C::LanguageEastAsianNoProof(_) => P::EastAsianProofLanguage.bit(),
+        C::ContextualSpacing(_) => P::Contextual.bit(),
+        C::Outline(_) => P::Outline.bit(),
+        C::Shadow(_) => P::Shadow.bit(),
+        C::Emboss(_) => P::Emboss.bit(),
+        C::Imprint(_) => P::Imprint.bit(),
+        C::Highlight(_) => P::Highlight.bit(),
+        C::UnderlineColor(_) => P::UnderlineColor.bit(),
+        C::CharacterBackgroundPattern(_) => P::RunFill.bit(),
+        C::LeftToRightCharacter | C::RightToLeftCharacter => P::RunDirection.bit(),
         C::NoProof(_) => P::NoProof.bit(),
         C::ListOverrideIndex(_) => P::ListOverride.bit(),
         C::ListLevelIndex(0..=8) => P::ListLevel.bit(),

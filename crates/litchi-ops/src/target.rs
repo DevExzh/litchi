@@ -99,6 +99,11 @@ impl<'p> TargetArg<'p> {
         }
         if text.starts_with('/') || excel_notation(text) {
             if has_query_syntax(text) {
+                // A direct style name can contain spaces and characters
+                // that are not identifiers in the selector grammar.
+                if !text.is_ascii() && is_named_style(text) {
+                    return PathArg::parse(text).map(|path| Self(Held::Path(path)));
+                }
                 return if has_mixed_absolute_union(text) {
                     Err(mixed_union_scope())
                 } else {
@@ -216,6 +221,14 @@ fn validate_query(query: &Query<'_>) -> Result<()> {
     } else {
         Err(unscoped_query())
     }
+}
+
+pub(crate) fn is_named_style(text: &str) -> bool {
+    text.rsplit_once('/').is_some_and(|(parent, name)| {
+        parent.eq_ignore_ascii_case("/styles")
+            && name.contains(' ')
+            && !name.contains(['[', ']', ',', '>', '*', ':', '(', ')'])
+    })
 }
 
 fn unscoped_query() -> Error {

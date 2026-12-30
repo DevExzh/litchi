@@ -133,3 +133,29 @@ impl<'a> FillPictures<'a> {
         }
     }
 }
+
+impl Presentation {
+    /// Resolve the picture store once in slot order. An empty or damaged
+    /// slot is absent without renumbering later slots.
+    ///
+    /// # Errors
+    ///
+    /// Reports an unreadable store or picture stream.
+    pub fn picture_slots(&self) -> Result<Vec<Option<litchi_odraw::image::File<'_>>>> {
+        let Some(store) = self.image_store()? else {
+            return Ok(Vec::new());
+        };
+        let delay = self.pictures_bytes()?;
+        Ok(store
+            .iter()
+            .map(|block| {
+                let block = block.ok()?;
+                let record = match &block {
+                    Block::Entry(e) => e.record(),
+                    Block::Blip(b) => b.record(),
+                };
+                litchi_odraw::image::record_with_delay(record, delay, store.limits()).ok()
+            })
+            .collect())
+    }
+}

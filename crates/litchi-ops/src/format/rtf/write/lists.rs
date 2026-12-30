@@ -195,6 +195,7 @@ impl Planner {
             patch.numbering = Some(None);
             return Ok(());
         }
+        let explicit_level = level.is_some();
         let level = level.or(current.map(|c| c.1)).unwrap_or(0);
         let catalog = &file.catalog().0;
         let lookup = |id: &i32| self.added.get(id).or_else(|| catalog.get(id));
@@ -207,6 +208,7 @@ impl Planner {
         };
         if let Some(n) = id {
             if matches(n) {
+                patch.use_level_indent = catalog.contains_key(&n);
                 patch.numbering = Some(Some((n, level)));
                 return Ok(());
             }
@@ -218,6 +220,7 @@ impl Planner {
             }
         } else {
             if let Some((n, _)) = current.filter(|c| matches(c.0)) {
+                patch.use_level_indent = explicit_level && catalog.contains_key(&n);
                 patch.numbering = Some(Some((n, level)));
                 return Ok(());
             }

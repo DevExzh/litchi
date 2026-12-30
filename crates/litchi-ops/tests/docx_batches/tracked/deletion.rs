@@ -277,3 +277,68 @@ fn review_preserves_an_independent_formatting_history() {
         assert_eq!(xml(&accepted).contains("right"), p.ends_with("2]"));
     }
 }
+
+#[test]
+fn removal_names_the_obstructing_content() {
+    for (content, cause) in [
+        (
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#,
+            "equation",
+        ),
+        (
+            "<w:sdt><w:sdtContent><w:r><w:t>text</w:t></w:r></w:sdtContent></w:sdt>",
+            "content control",
+        ),
+        (r#"<w:r><w:commentReference w:id="1"/></w:r>"#, "comment"),
+    ] {
+        let file = open(&format!("<w:p>{content}</w:p>"));
+        let error = file.apply(remove("/body/p[1]")).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(error.message().contains(cause), "{error}");
+    }
+}
+
+#[test]
+fn a_retained_final_mark_needs_no_formatting_revision() {
+    for (prefix, target) in [
+        ("", "/body/p[1]"),
+        (
+            "<w:p/><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>",
+            "/body/p[2]",
+        ),
+        (
+            r#"<w:p/><w:bookmarkStart w:id="4" w:name="here"/><w:bookmarkEnd w:id="4"/>"#,
+            "/body/p[2]",
+        ),
+        (
+            r#"<w:p><w:pPr><w:rPr><w:ins w:id="7" w:author="Ben"/></w:rPr></w:pPr></w:p>"#,
+            "/body/p[2]",
+        ),
+    ] {
+        let file = open(&format!(
+            r#"{prefix}<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>last</w:t></w:r></w:p>"#
+        ));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch([remove(target)], mode).unwrap();
+            applied(&edit.value()[0]);
+            let saved = edit.file();
+            assert_eq!(saved.query("revision[@author=Ada]").unwrap().count(), 1);
+            assert!(xml(saved).contains("delText"));
+            assert!(!xml(saved).contains("pPrChange"));
+            assert!(xml(&accept(saved)).contains("center"));
+            assert_eq!(
+                reject(saved, "/revision[@author=Ada]").text().unwrap(),
+                file.text().unwrap()
+            );
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(saved)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
