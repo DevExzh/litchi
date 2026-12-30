@@ -193,8 +193,12 @@ before removing their parent.
 
 On a body run, `rStyle` selects a character style by name. Set `rStyle` to
 an empty string to clear it. Explicit run settings in the same command
-take precedence. Changing a style
-definition leaves the direct formatting of existing text intact.
+take precedence.
+
+Changing an RTF style leaves existing text looking as it did before.
+Selecting the same style again keeps that formatting. To update the
+text too, set the new formatting on the affected paragraphs or runs.
+
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
