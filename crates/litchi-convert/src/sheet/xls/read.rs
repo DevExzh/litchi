@@ -634,9 +634,31 @@ fn indexed_names(
     sheets: &[String],
     target: FileFormat,
 ) -> litchi_sheet::names::NameProjection {
-    let mut table = litchi_sheet::names::NameTable::default();
+    use litchi_sheet::names::{BuiltinName, NameTable};
+
+    // Excel resolves the bare and _xlnm. spellings of a built-in to the
+    // same name. Route a conflicting user name through the projection's
+    // reserved-name escaping so every indexed operand gets its new spelling.
+    let mut reserved = NameTable::default();
+    if target == FileFormat::Xlsx {
+        for name in reader.defined_name_records() {
+            if matches!(name.kind, litchi_xls::DefinedNameKind::BuiltIn(_)) {
+                reserved.push_binding(name.binding(0));
+            }
+        }
+    }
+    let mut table = NameTable::default();
     for (i, name) in reader.defined_name_records().iter().enumerate() {
-        table.push_binding(name.binding(i));
+        let mut binding = name.binding(i);
+        if binding.builtin.is_none()
+            && !reserved.entries().is_empty()
+            && !binding.spelling.contains('.')
+            && let Some(builtin) = BuiltinName::from_name(&binding.spelling)
+            && reserved.builtin(builtin, binding.scope).is_some()
+        {
+            binding.spelling.insert_str(0, "_xlnm.");
+        }
+        table.push_binding(binding);
     }
     let grids: Vec<_> = reader
         .sheets()
