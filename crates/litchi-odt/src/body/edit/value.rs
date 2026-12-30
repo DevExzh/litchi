@@ -1,6 +1,7 @@
 //! Writer stores the cached value, its number style and the displayed paragraph separately.
 
 mod decimal;
+pub(in crate::body) mod formula;
 
 use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, StyleAllocator, node, start_tag_range,
@@ -351,9 +352,16 @@ impl BodyEdits {
                 "unprotect the Writer cell before changing its value",
             ));
         }
-        if value.formula.is_some() && !target.accepts_writer_formula() {
+        if let Some(expr) = &value.formula
+            && (!target.accepts_writer_formula()
+                || expr
+                    .strip_prefix("ooow:")
+                    .and_then(|s| target.writer_formula(s))
+                    .as_deref()
+                    != expr.strip_prefix("ooow:"))
+        {
             return Err(unsupported(
-                "the Writer formula prefix is already used in this cell",
+                "use Writer formula syntax and references to existing cells with the Writer namespace",
             ));
         }
         if self

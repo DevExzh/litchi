@@ -937,6 +937,11 @@ without calculating it. For example, if A1 and B1 total 15, use
 litchi set report.odt '/body/tbl[1]/tr[1]/tc[3]' --prop 'formula=SUM <A1:B1>' --prop value=15
 ```
 
+You can also write `=A1+B1` or `SUM(A1:B1)`. Litchi converts references
+to Writer syntax. Use existing, uncovered cells and omit the result cell
+from the range. Unsupported expressions, including OpenFormula syntax,
+are reported under `formula`.
+
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
 with a custom number format or when flattening merges prevents replay

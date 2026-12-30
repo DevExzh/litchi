@@ -109,7 +109,11 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
                 )
                 .with_property_wire(name));
             }
-            formula.replace((name, expr)).is_some()
+            let normalized=cell.writer_formula(&expr).ok_or_else(||refusal(
+                Code::UnsupportedProperty,
+                "use arithmetic on existing Writer cells such as <A1>+<B1> or SUM <A1:B1> without referring to the result cell",
+            ).with_property_wire(name))?;
+            formula.replace((name, normalized)).is_some()
         } else if name.eq_ignore_ascii_case("text") {
             std::mem::replace(&mut text, true)
         } else {

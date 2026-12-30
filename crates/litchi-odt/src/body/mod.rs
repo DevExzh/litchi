@@ -227,6 +227,7 @@ pub struct Tree {
     common_names: Vec<(Box<str>, u32)>,
     has_common_formatting: bool,
     display_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
+    writer_grid: std::sync::OnceLock<Box<edit::value::formula::Grid>>,
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,

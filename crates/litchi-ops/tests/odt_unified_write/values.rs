@@ -80,7 +80,7 @@ fn values_round_trip_in_new_and_existing_writer_tables() {
 
 #[test]
 fn formula_cache_and_plain_text_do_not_leave_competing_values() {
-    let file = one_cell("", "<text:p>old</text:p>");
+    let file = super::flat_table("",r#"<table:table-column table:number-columns-repeated="2"/>"#, &r#"<table:table-row><table:table-cell><text:p>1</text:p></table:table-cell><table:table-cell><text:p>2</text:p></table:table-cell></table:table-row>"#.repeat(2));
     let formula = [("formula", "SUM <A2:B2>"), ("value", "3")];
     let edited = reopen(&file.set(CELL, cli(formula)).unwrap());
     let xml = flat_xml(&edited);
@@ -289,4 +289,63 @@ fn writer_string_assignment_clears_the_numeric_type_in_either_order() {
         CELL,
         &[("valueType", "string")],
     );
+}
+
+#[test]
+fn writer_references_are_validated_for_the_destination() {
+    let file = open("corpus/writer-table.odt");
+    let dest = "/body/tbl[1]/tr[2]/tc[1]";
+    for (expr, expected) in [
+        ("=A1+B1", "<A1>+<B1>"),
+        ("SUM(A1:B1)", "SUM <A1:B1>"),
+        ("<A1>+<B1>", "<A1>+<B1>"),
+    ] {
+        let edited = file
+            .set(
+                dest,
+                props! {Key::wire("formula")=>expr,Key::wire("value")=>15},
+            )
+            .unwrap();
+        check(&edited, dest, &[("formula", expected)]);
+    }
+    for expr in [
+        "of:=[.A1]",
+        "<A1>+<Z9>",
+        "<A0>",
+        "<Missing.A1>",
+        "<A2>",
+        "SUM(A1:Z9)",
+        "<A1>+",
+        "BAD(A1)",
+    ] {
+        let items = props! {Key::wire("FormulA")=>expr,Key::wire("value")=>15};
+        let err = file.set(dest, items).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty, "{expr}");
+        assert_eq!(err.property_wire(), Some("FormulA"));
+    }
+}
+
+#[test]
+fn writer_formula_warnings_keep_the_cache_but_never_store_foreign_syntax() {
+    let file = open("corpus/writer-table.odt");
+    let dest = "/body/tbl[1]/tr[2]/tc[1]";
+    for mode in MODES {
+        for expr in ["of:=[.A1]", "<A1>+<Z9>", "<A2>", "SUM(A1:Z9)", "<A1>+"] {
+            let pairs = [("FormuLA", expr), ("value", "15")];
+            for order in [pairs, [pairs[1], pairs[0]]] {
+                let applied = file
+                    .batch_with(
+                        [set(dest, &order)],
+                        &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                    )
+                    .unwrap();
+                let ItemResult::Applied(item) = &applied.value()[0] else {
+                    panic!()
+                };
+                assert_eq!(item.warnings[0].property_wire(), Some("FormuLA"));
+                check(applied.file(), dest, &[("value", "15")]);
+                assert_eq!(prop(applied.file(), dest, "formula"), None);
+            }
+        }
+    }
 }

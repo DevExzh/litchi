@@ -39,9 +39,10 @@ pub(in crate::batch::dump) fn collect(
     if cell.has_cell_formula() {
         if let Some(formula) = cell
             .cell_formula()
-            .filter(|s| !flattened && CellValue::valid_formula(s))
+            .filter(|s| !flattened && !s.contains('.'))
+            .and_then(|s| cell.writer_formula(&s))
         {
-            props.push(Key::wire("formula"), formula.into_owned());
+            props.push(Key::wire("formula"), formula);
         } else {
             out.values.omitted = true;
         }
