@@ -1365,9 +1365,9 @@ pub use litchi_ops::{
     EditOptions, ElementKind, EncryptionKind, Error, Family, File, Flavor, IntoNode, IntoPlacement,
     IntoProps, IntoTarget, ItemResult, Key, Locked, NewNode, OpenOptions, Overwrite, Placement,
     PropKey, PropValue, Props, Result, SaveOptions, SaveTo, Saved, SignatureOrigin, Signed,
-    SourceMode, TargetArg, batch, capabilities, create, create_with, error, format, import, keys,
-    merge, new_node, node, path, placement, props, query, raw, refresh, schema, target, tokens,
-    transaction, value, view, vocab, wire_props,
+    SourceMode, TargetArg, batch, capabilities, create, create_with, error, extraction, format,
+    import, keys, merge, new_node, node, path, placement, props, query, raw, refresh, schema,
+    target, tokens, transaction, value, view, vocab, wire_props,
 };
 #[cfg(all(
     any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"),

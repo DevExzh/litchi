@@ -70,7 +70,19 @@ impl Case {
 }
 
 /// The form of a name that is equal for all names [`Case::Caseless`] matches.
-#[cfg(any(feature = "ods", feature = "xlsb"))]
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "rtf",
+    feature = "odt",
+    feature = "odp",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "ods",
+    feature = "xlsb"
+))]
 #[inline(never)]
 pub(crate) fn caseless_key(name: &str) -> String {
     if name.is_ascii() {

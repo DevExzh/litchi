@@ -141,6 +141,13 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+In a packaged ODS workbook, set a sheet's `name` to update references in
+formulas, named ranges, validations and linked chart series, including
+charts on other sheets. Moving a sheet keeps these references. You can copy
+a sheet that supplies data to a chart on another sheet. To duplicate a sheet
+that contains a chart, copy the cells and add a separate chart. Before
+removing a sheet, retarget any references to it on the remaining sheets.
+
 Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
