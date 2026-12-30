@@ -282,26 +282,27 @@ pub(super) fn add(
     } else {
         admit_shape_props(&frame, Kind::Ole, limits)?
     };
-    let [x, y, w, h] = values.geometry;
-    let x = master_from_emu(x.unwrap_or(0), "x")?;
-    let y = master_from_emu(y.unwrap_or(0), "y")?;
-    let w = master_from_emu(w.unwrap_or(914400), "width")?;
-    let h = master_from_emu(h.unwrap_or(914400), "height")?;
-    if w <= 0 || h <= 0 {
-        return Err(
-            invalid_geometry("use a positive object size").with_property_wire(if w <= 0 {
-                "width"
-            } else {
-                "height"
-            }),
-        );
-    }
-    let edge = |n| {
-        i16::try_from(n)
-            .map_err(|_| invalid_geometry("the object is outside the compact PPT anchor range"))
+    let axis = |at: usize, origin: &'static str, extent: &'static str| {
+        let start = master_from_emu(values.geometry[at].unwrap_or(0), origin)?;
+        let size = values.geometry[at + 2];
+        let length = master_from_emu(size.unwrap_or(914_400), extent)?;
+        if length <= 0 {
+            return Err(invalid_geometry("use a positive object size").with_property_wire(extent));
+        }
+        let edge = |n, key: &'static str| {
+            i16::try_from(n).map_err(|_| {
+                invalid_geometry("the object is outside the compact PPT anchor range")
+                    .with_property_wire(key)
+            })
+        };
+        Ok((
+            edge(start, origin)?,
+            edge(start + length, if size.is_some() { extent } else { origin })?,
+        ))
     };
-    let anchor = Anchor::small(edge(x)?, edge(y)?, edge(x + w)?, edge(y + h)?)
-        .map_err(super::native_anchor_error)?;
+    let (left, right) = axis(0, "x", "width").map_err(|e| text::authored_key(e, props))?;
+    let (top, bottom) = axis(1, "y", "height").map_err(|e| text::authored_key(e, props))?;
+    let anchor = Anchor::small(left, top, right, bottom).map_err(super::native_anchor_error)?;
     let (content, preview) = input
         .load(file, limits, 1)
         .map_err(|e| text::authored_key(e, props))?;

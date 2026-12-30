@@ -206,6 +206,14 @@ fn rejected_inputs_are_named_and_warning_mode_keeps_valid_properties() {
             assert_eq!(read(batch.file(), FRAME, "name"), "Kept");
         }
     }
+    for (key, value) in [("Width", "0pt"), ("HEight", "1000in"), ("X", "1000in")] {
+        let input = NewNode::wire("ole")
+            .with_props(Props::from_wire([("src", SOURCE), (key, value)]))
+            .unwrap();
+        let error = file.add("/slide[1]", input).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some(key));
+    }
     for bad in [
         [("src", SOURCE), ("SrC", SOURCE)],
         [("preview", PREVIEW), ("PreView", PREVIEW)],
