@@ -67,3 +67,31 @@ fn initial_properties_on_a_template_copy_leave_the_template_intact() {
     let read = expect(0, ["get", arg(&doc), "/metadata/title", "--json"]);
     assert_eq!(read.json()["format"]["title"], "Copy");
 }
+
+#[test]
+fn read_only_properties_name_the_initial_key() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["numbers", "key"] {
+        let path = dir.path().join(format!("sample.{ext}"));
+        let result = super::litchi(["create", arg(&path), "--prop", "TiTle=Book", "--json"]);
+        assert_ne!(result.status, 0);
+        let error: serde_json::Value = serde_json::from_str(&result.stderr).unwrap();
+        assert_eq!(error["property"], "TiTle", "{ext}: {error}");
+        assert!(error["error"].as_str().unwrap().contains("read-only"));
+        assert!(!path.exists());
+        let report = expect(
+            9,
+            [
+                "create",
+                arg(&path),
+                "--prop",
+                "TiTle=Book",
+                "--unsupported",
+                "warn",
+                "--json",
+            ],
+        )
+        .json();
+        assert_eq!(report["warnings"][0]["property"], "TiTle");
+    }
+}
