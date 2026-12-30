@@ -53,7 +53,7 @@ const QUERY_PROPS: &[PropSpec] = &[
     PropSpec::new("columnCount", ValueType::Int),
 ];
 
-static OPERATION_GAPS: [GapSpec; 6] = [
+static OPERATION_GAPS: [GapSpec; 5] = [
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",
@@ -104,7 +104,6 @@ static OPERATION_GAPS: [GapSpec; 6] = [
         follow_up: "ODB mixed table collections",
         reason: "representations and definitions order in separate collections, so one unified table order cannot be published",
     },
-    super::METADATA_PATH_GAP,
 ];
 
 /// The ODB spec table.

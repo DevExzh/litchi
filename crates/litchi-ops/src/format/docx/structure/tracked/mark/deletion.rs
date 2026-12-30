@@ -53,9 +53,8 @@ pub(in super::super) fn delete(
             ));
         }
         if suffix && p.get() == 0 {
-            if count == 1 {
-                current.survive(doc, None, attributes, allocate, edits)?;
-            }
+            // With no preceding break, Word keeps the final mark and
+            // its formatting. Only the text is deleted.
             previous = Some(current);
             continue;
         }
@@ -65,6 +64,10 @@ pub(in super::super) fn delete(
                 .iter()
                 .all(u8::is_ascii_whitespace)
         {
+            if paragraphs.len() == 1 {
+                // The table or range boundary must stay between the blocks.
+                continue;
+            }
             return Err(refusal(
                 "another block or range boundary separates the paragraphs at the end of the document",
             ));
@@ -75,6 +78,10 @@ pub(in super::super) fn delete(
             ));
         }
         if let Some(inserted) = &owner.inserted {
+            if paragraphs.len() == 1 && !own.contains(&inserted.start) {
+                // Another author's inserted break stays independently reviewable.
+                continue;
+            }
             if suffix && count - tail > 1
                 || !only_own
                 || !own.contains(&inserted.start)
