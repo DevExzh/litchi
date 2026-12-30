@@ -579,6 +579,15 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `ifExists`.
+    IfExists {
+        /// `error`
+        Error => "error",
+        /// `skip`
+        Skip => "skip",
+    }
+}
+token_enum! {
     /// The values of `justification`, `level0.justification`, `level1.justification`, `level2.justification`, `level3.justification`, `level4.justification`, `level5.justification`, `level6.justification`, `level7.justification`, `level8.justification`.
     Justification {
         /// `left`
@@ -2176,6 +2185,7 @@ pub mod shape {
 
 pub mod sheet {
     pub use super::Direction;
+    pub use super::IfExists;
     pub use super::Orientation;
     pub use super::Visibility;
 }

@@ -5812,15 +5812,6 @@
     },
     {
       "subject": "operation",
-      "verb": "remove",
-      "element": "row",
-      "context": "vertical-merge",
-      "code": "unsupported_capability",
-      "followUp": "ODT table grid edits",
-      "reason": "a row holding vertically merged or covered cells cannot leave the table"
-    },
-    {
-      "subject": "operation",
       "verb": "add",
       "element": "frame",
       "context": "drawing-resources",

@@ -33,6 +33,8 @@ mod list_replay;
 mod mark_dumps;
 #[path = "odt_unified_write/marks.rs"]
 mod marks;
+#[path = "odt_unified_write/merged_rows.rs"]
+mod merged_rows;
 #[path = "odt_unified_write/numbering.rs"]
 mod numbering;
 #[path = "odt_unified_write/paragraph.rs"]
