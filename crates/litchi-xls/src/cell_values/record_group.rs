@@ -1,5 +1,6 @@
-//! Original inline strings and independent formulas retained by reversible cell edits.
+//! Original inline strings and formula records retained by reversible cell edits.
 
+use super::groups::{self, ARRAY, SHARED, TABLE};
 use super::{
     CONTINUE, Entry, Error, FORMULA, LABEL, LABEL_SST, RSTRING, Reference, Result, STRING,
     Snapshot, Storage, StyleIndex, Value,
@@ -109,21 +110,29 @@ fn group_len(
     }
     let mut end = 4 + payload.len();
     let mut string = false;
+    let mut owner = None;
     if kind == FORMULA {
         let (tokens, _) = crate::formula_metadata::formula_payload_parts(payload)?;
         if matches!(tokens.first(), Some(1 | 2)) {
-            return Err(grouped());
+            let (group, anchor) = groups::pointer(bytes).ok_or_else(grouped)?;
+            if reference == anchor {
+                owner = Some(group);
+            }
         }
     }
     for next in records {
         let next = next?;
         match next.kind().get() {
-            0x0221 | 0x0236 | 0x04bc | 0x0091 if kind == FORMULA => return Err(grouped()),
+            group @ (ARRAY | TABLE | SHARED) if owner == Some(group) && !string => owner = None,
+            ARRAY | TABLE | SHARED | 0x0091 if kind == FORMULA => return Err(grouped()),
             STRING if kind == FORMULA && !string => string = true,
             CONTINUE if kind != FORMULA || string => {},
             _ => break,
         }
         end = next.offset() + 4 + next.payload().len();
+    }
+    if owner.is_some() {
+        return Err(grouped());
     }
     Ok(end)
 }
@@ -132,6 +141,6 @@ fn grouped() -> Error {
     Error::refused(
         RefusalKind::UnsupportedOperation,
         "edit cells",
-        "shared, array and data-table formula members must retain their formula owner",
+        "the formula owner is missing or inconsistent, repair the group in Excel",
     )
 }
