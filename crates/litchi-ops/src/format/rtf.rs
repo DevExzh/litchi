@@ -13,6 +13,7 @@ mod node;
 mod paragraph;
 pub(crate) use paragraph::ALIASES as PARAGRAPH_ALIASES;
 mod parts;
+mod properties;
 mod scripts;
 mod spec;
 mod stories;
