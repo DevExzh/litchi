@@ -2931,14 +2931,7 @@ impl Edit {
     /// paragraph, and [`Refusal::ParagraphNotFound`] for a destination past
     /// the end.
     pub(crate) fn move_paragraph(&mut self, from: Position, to: Position) -> Result<()> {
-        let paragraphs = source_paragraphs(&self.editor)?;
-        if from.get() >= paragraphs.len() || to.get() >= paragraphs.len() {
-            return Err(Error::Refused(Refusal::ParagraphNotFound));
-        }
-        if from == to {
-            return Ok(());
-        }
-        self.relocate_paragraph(&paragraphs, from, to, false)
+        self.move_paragraph_beside(from, to, from < to)
     }
 
     /// Move a paragraph to the start of the one at `to`, or with `behind` to
@@ -2951,9 +2944,6 @@ impl Edit {
         behind: bool,
     ) -> Result<()> {
         self.ensure_structural_capacity()?;
-        if let Some(range) = self.anchored_paragraph(&paragraphs[from.get()])? {
-            return self.move_anchored_paragraph(range, paragraphs, from, to, behind);
-        }
         let candidate = self.editor.clone();
         let result = (|| {
             let paragraph = &paragraphs[from.get()];

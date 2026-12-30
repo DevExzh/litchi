@@ -39,22 +39,41 @@ impl Edit {
         if from == anchor {
             return Ok(());
         }
-        // The place among the others once the paragraph is gone.
-        let to = anchor.get() + usize::from(behind) - usize::from(from < anchor);
-        // The two paragraphs around the place. Numbers cannot tell the side
-        // of a table or a lone break between them.
-        let next = anchor.get() + usize::from(behind);
-        let apart = match (next.checked_sub(1), paragraphs.get(next)) {
-            (Some(before), Some(next)) => {
-                paragraphs[before].end_cp.checked_add(1) != Some(next.start_cp)
-            },
-            _ => false,
+        // Resolve the side of the original anchor before removing anything.
+        // Equal paragraph ordinals can denote opposite sides of a table.
+        let p = &paragraphs[anchor.get()];
+        let at = if behind {
+            p.end_cp.checked_add(1).ok_or_else(cp_overflow)?
+        } else {
+            self.editor
+                .after_section_breaks(p.start_cp, p.end_cp)
+                .map_err(Error::Invalid)?
         };
-        if !apart || (!behind && to != from.get()) {
-            return self.move_paragraph(from, Position::new(to));
+        let source = &paragraphs[from.get()];
+        let start = self
+            .editor
+            .after_section_breaks(source.start_cp, source.end_cp)
+            .map_err(Error::Invalid)?;
+        if at == start || at == source.end_cp + 1 {
+            return Ok(());
         }
+        if self.anchored_paragraph(source)?.is_some() || (!behind && at != p.start_cp) {
+            return self.transfer_paragraphs(
+                CpRange {
+                    start,
+                    end: source.end_cp + 1,
+                },
+                Some(CpRange { start: at, end: at }),
+            );
+        }
+        let to = anchor.get() + usize::from(behind) - usize::from(from < anchor);
+        let next = anchor.get() + usize::from(behind);
+        let apart = next > 0
+            && paragraphs
+                .get(next)
+                .is_some_and(|p| paragraphs[next - 1].end_cp + 1 != p.start_cp);
         self.relocate_paragraph(&paragraphs, from, Position::new(to), behind)?;
-        self.auxiliary_changed = true;
+        self.auxiliary_changed |= apart;
         Ok(())
     }
 
@@ -71,29 +90,6 @@ impl Edit {
             '\u{1}', '\u{2}', '\u{5}', '\u{8}', '\u{13}', '\u{14}', '\u{15}',
         ]) || self.editor.has_block_anchor(range))
         .then_some(range))
-    }
-
-    pub(super) fn move_anchored_paragraph(
-        &mut self,
-        range: CpRange,
-        paragraphs: &[SourceParagraph],
-        from: Position,
-        to: Position,
-        behind: bool,
-    ) -> Result<()> {
-        let next = to.get() + usize::from(from < to);
-        let at = if behind || next == paragraphs.len() {
-            paragraphs[next - 1].end_cp + 1
-        } else {
-            let p = &paragraphs[next];
-            self.editor
-                .after_section_breaks(p.start_cp, p.end_cp)
-                .map_err(Error::Invalid)?
-        };
-        if at == range.start || at == range.end {
-            return Ok(());
-        }
-        self.transfer_paragraphs(range, Some(CpRange { start: at, end: at }))
     }
 
     /// Exchange two paragraphs. Each takes the section of the other. Nothing
