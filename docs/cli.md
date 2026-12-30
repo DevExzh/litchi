@@ -370,9 +370,10 @@ Use `set --clear KEY` for properties marked `"clearable": true` in
 the style or default applies. Clearing it again leaves the bytes unchanged.
 Use a key only once per command. On a DOCX table,
 `--clear border.all --prop 'border.top=single;8;0000FF'` leaves a blue
-top border. Reversing the order clears all the borders. On PPTX tables
-and cells, a named side such as `border.left` takes precedence over
-`border.all` in either order, including when you clear that side.
+top border. Reversing the order clears all the borders. In XLSX, XLSB,
+and XLS cells, as in PPTX tables and cells, a named side such as
+`border.left` takes precedence over `border.all` in either order,
+including when you clear that side.
 
 On XLSX and XLSB cells and ranges, `--clear fill` removes a solid fill
 and leaves a non-solid pattern and both its colors intact.
