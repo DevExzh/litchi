@@ -2152,28 +2152,29 @@
         "revision.author": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.date": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.id": {
           "type": "int",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.type": {
           "type": "enum",
           "values": [
-            "ins"
+            "ins",
+            "format"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "kern": {
@@ -2812,28 +2813,29 @@
         "revision.author": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.date": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.id": {
           "type": "int",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.type": {
           "type": "enum",
           "values": [
-            "ins"
+            "ins",
+            "format"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "effective.size": {

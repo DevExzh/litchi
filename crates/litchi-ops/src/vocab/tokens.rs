@@ -1216,6 +1216,8 @@ token_enum! {
     RevisionType {
         /// `ins`
         Ins => "ins",
+        /// `format`
+        Format => "format",
     }
 }
 token_enum! {
