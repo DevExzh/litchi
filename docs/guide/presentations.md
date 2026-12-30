@@ -132,14 +132,20 @@ exceed the replay budget.
 
 To group drawings directly on a PPT slide, give `shapes` at least two
 distinct paths or numbers. Numbers start at one at the back of the slide
-and skip placeholders. Keep tables outside groups, as PowerPoint does.
-The group takes the place of the frontmost member. Set `ungroup=true`
-on the group alone to put the members back on the slide with the group's
-scale, rotation and reflections applied. You can change the stacking order
-of a member inside a group. Ungroup first to change a member's text or
-position. Dumps can recreate flat groups of shapes and connectors.
-They warn when they skip a nested, rotated or mirrored group or one
-containing a picture.
+and skip placeholders. Keep tables, animated drawings and media with
+playback outside groups. PowerPoint can lose member animations and
+playback when grouping. The group takes the place of the frontmost member.
+
+Set `ungroup=true` on the group alone to return its members to the slide
+with their scale, rotation and reflections applied. If the group has a
+link or action, remove it in PowerPoint first. The command identifies
+any stretched drawing whose adjustment handles it cannot preserve.
+
+You can change the stacking order of a member inside a group. Ungroup
+first to change a member's text or position. Dumps can recreate flat
+groups of shapes and connectors, including rotated members. They warn
+when they skip a nested, rotated or mirrored group or one containing a
+picture.
 
 ```sh
 litchi add deck.ppt '/slide[1]' --type group --prop 'shapes=1,/slide[1]/picture[1]' --prop name=Logo
