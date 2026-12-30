@@ -268,3 +268,57 @@ fn queries_include_every_cell_even_when_the_mark_group_spans_cells() {
         assert_eq!(f.query("tc > p").unwrap().count(), count);
     }
 }
+
+#[test]
+fn editing_an_inheriting_cell_keeps_its_other_properties_and_neighbours() {
+    let f=open_bytes(br"{\rtf1\ansi\trowd\cellx1000\cellx2000\cellx3000\pard\plain\intbl \b A\b0\cell B\cell C\cell\row}".as_slice()).unwrap();
+    let other = "/body/tbl[1]/tr[1]/tc[3]/p[1]/r[1]";
+    let r = format!("{NEXT}/r[1]");
+    let changed = f.set(&r, Props::from_wire([("size", "20pt")])).unwrap();
+    assert_eq!(prop(&changed, &r, "bold"), "false");
+    assert_eq!(prop(&changed, &r, "size"), "20pt");
+    assert_eq!(prop(&changed, other, "bold"), "false");
+    let changed = f.set(P, Props::from_wire([("align", "center")])).unwrap();
+    assert_eq!(prop(&changed, &r, "bold"), "false");
+    let f=open_bytes(br"{\rtf1\ansi\trowd\cellx1000\cellx2000\pard\intbl\qr\b\fs40 A\cell B\cell\row\trowd\cellx1000\cellx2000\intbl C\cell D\cell\row}".as_slice()).unwrap();
+    let p = "/body/tbl[1]/tr[2]/tc[1]/p[1]";
+    let changed = f.set(p, Props::from_wire([("align", "center")])).unwrap();
+    assert_eq!(prop(&changed, p, "align"), "center");
+    assert_eq!(prop(&changed, &format!("{p}/r[1]"), "size"), "20pt");
+    assert_eq!(prop(&changed, &format!("{p}/r[1]"), "bold"), "true");
+    assert_eq!(
+        prop(&changed, "/body/tbl[1]/tr[2]/tc[2]/p[1]", "align"),
+        "right"
+    );
+}
+
+#[test]
+fn word_cells_keep_their_character_state_after_paragraph_changes() {
+    let f = open_bytes(
+        include_bytes!("../../../test-data/rtf/table-cell-vertical-merge.rtf").as_slice(),
+    )
+    .unwrap();
+    let changed = f.remove(P).unwrap();
+    let r = format!("{NEXT}/r[1]");
+    assert_eq!(prop(&changed, &r, "bold"), "false");
+    let bold = f.set(&r, Props::from_wire([("bold", "true")])).unwrap();
+    assert_ne!(bold.to_bytes().unwrap(), f.to_bytes().unwrap());
+    assert_eq!(prop(&bold, &r, "bold"), "true");
+    let f = open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/FWDP90_min.rtf"
+        )
+        .as_slice(),
+    )
+    .unwrap();
+    let added = f
+        .add(
+            CELL,
+            NewNode::wire("paragraph")
+                .with_props(Props::from_wire([("text", "Tax")]))
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(prop(&added.file, &r, "size"), "9pt");
+    assert_eq!(prop(&added.file, &r, "color"), prop(&f, &r, "color"));
+}

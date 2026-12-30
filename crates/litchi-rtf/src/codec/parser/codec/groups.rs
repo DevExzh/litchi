@@ -295,8 +295,17 @@ impl<'a> Parser<'a> {
 
         Self::validate_drop_cap_state(self.current_state()?, "paragraph group")?;
 
-        // Pop state
+        // A cell mark can close its own group or share a group with
+        // the next cell. Carry the actual state after the pop.
         self.states.pop();
+        if self
+            .text_provenance
+            .grid
+            .as_deref()
+            .is_some_and(|g| g.ends_before(self.pos))
+        {
+            self.cell_boundary(super::provenance::Edge::Close);
+        }
 
         Ok(())
     }

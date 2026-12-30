@@ -64,6 +64,7 @@ impl Parser<'_> {
             .then(|| self.token_start(index))
             .flatten()
         });
+        self.cell_boundary(Edge::Mark);
         self.text_provenance
             .push_cell((table, row, cell), StorySource { text, terminator });
     }
@@ -201,5 +202,62 @@ impl Parser<'_> {
         if let Some(state) = self.states.last() {
             self.text_provenance.grid_mut().paragraph(&state.paragraph);
         }
+    }
+}
+
+pub(super) enum Edge {
+    Start,
+    Mark,
+    Close,
+}
+
+impl Parser<'_> {
+    pub(super) fn cell_boundary(&mut self, edge: Edge) {
+        let Some(state) = self.states.last() else {
+            return;
+        };
+        let grid = self.text_provenance.grid_mut();
+        let slot = grid.state(
+            &state.paragraph,
+            &state.formatting,
+            state.unicode_skip,
+            state.in_table,
+        );
+        let depth = self.states.len();
+        match edge {
+            Edge::Start => grid.start(self.pos, depth, slot),
+            Edge::Mark => grid.mark(self.pos, depth, slot),
+            Edge::Close => grid.close(self.pos, depth, slot),
+        }
+    }
+}
+
+impl Parser<'_> {
+    #[inline]
+    pub(super) fn apply_content_state(&mut self, control: &ControlWord<'_>) -> crate::Result<()> {
+        // A cell inherits the state after its row definition or
+        // the previous cell. Some producers give only a trailing
+        // definition and enter table mode before the first row.
+        if matches!(control, ControlWord::InTable)
+            && self
+                .text_provenance
+                .grid
+                .as_deref()
+                .is_none_or(|g| !g.has_start())
+        {
+            self.cell_boundary(super::provenance::Edge::Start);
+        }
+        self.pos += 1;
+        self.apply_control_word(control)?;
+        if matches!(control, ControlWord::CellX(_) | ControlWord::TableRow)
+            && !matches!(
+                self.tokens.get(self.pos),
+                Some(Token::Control(ControlWord::CellX(_)))
+            )
+            && self.current_state()?.destination == super::Destination::DocumentBody
+        {
+            self.cell_boundary(super::provenance::Edge::Start);
+        }
+        Ok(())
     }
 }

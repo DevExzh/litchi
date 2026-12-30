@@ -275,7 +275,7 @@ impl StoryPlaces {
                 offsets.extend(at);
             }
             for (_, p) in &mut cells {
-                for range in [&mut p.range, &mut p.mark, &mut p.prefix, &mut p.lead] {
+                for range in [&mut p.range, &mut p.mark] {
                     offsets.extend([&mut range.start, &mut range.end]);
                 }
             }

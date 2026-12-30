@@ -21,149 +21,116 @@ fn boundary() -> Error {
 pub(super) struct Place {
     pub(super) range: Range<usize>,
     pub(super) mark: Range<usize>,
-    pub(super) prefix: Range<usize>,
-    pub(super) lead: Range<usize>,
-    shared: bool,
+    edges: crate::model::provenance::grid::Edges,
 }
 
-/// Find each cell by the terminator recorded when it was parsed. A Word
-/// cell mark can be in its own character group, or share one with the text.
+// Both ends come from the parser, including the closing braces that
+// belong to this cell. A group left open can still belong to later cells.
 pub(super) fn locate(
     package: &Package,
     source: &super::Source<'_>,
 ) -> Result<Vec<(CellKey, Place)>, Error> {
-    use crate::lexer::{ControlWord as C, Token};
+    let provenance = package.model().text_provenance();
+    let Some(grid) = provenance.grid.as_deref() else {
+        return Ok(Vec::new());
+    };
     let mut places = Vec::new();
-    let mut cursor = 0;
-    for (t, table) in package.tables().iter().enumerate() {
-        for (r, row) in table.rows().iter().enumerate() {
-            let mut inherited = 0..0;
-            let mut continued = false;
-            for (c, cell) in row.cells().iter().enumerate() {
-                let key = (t, r, c);
-                let Some(story) = package.model().text_provenance().cell(key) else {
-                    continue;
-                };
-                let Some(at) = story.terminator else { continue };
-                let i = source.spans.partition_point(|s| s.start < at);
-                if !matches!(source.tokens.get(i), Some(Token::Control(C::TableCell))) || i < cursor
-                {
-                    continue;
-                }
-                let mark = source.spans.get(i).ok_or_else(boundary)?.clone();
-                let before = cursor;
-                cursor = i + 1;
-                if !cell.nested_tables().is_empty() {
-                    continue;
-                }
-                let mut start = before;
-                let mut depth = 0;
-                let mut reset = None;
-                let mut open = None;
-                for (j, token) in source.tokens.iter().enumerate().take(i).skip(before) {
-                    match token {
-                        Token::Control(C::CellX(_) | C::TableRow) => {
-                            start = j + 1;
-                            depth = 0;
-                            reset = None;
-                            continued = false;
-                        },
-                        Token::Control(C::Pard | C::InTable) if depth == 0 && reset.is_none() => {
-                            reset = Some(j)
-                        },
-                        Token::Control(C::Pard) if depth == 0 => reset = Some(j),
-                        Token::OpenBrace => {
-                            if depth == 0 {
-                                open = Some(j);
-                            }
-                            depth += 1;
-                        },
-                        Token::CloseBrace if depth == 0 => {
-                            start = j + 1;
-                            continued = false;
-                            reset = None;
-                        },
-                        Token::CloseBrace => depth -= 1,
-                        _ => {},
-                    }
-                }
-                let mut end = i + 1;
-                while depth > 0 && matches!(source.tokens.get(end), Some(Token::CloseBrace)) {
-                    depth -= 1;
-                    end += 1;
-                }
-                if depth > 1 || (continued && depth != 0) {
-                    continue;
-                }
-                cursor = end;
-                let range = source.spans.get(start).ok_or_else(boundary)?.start
-                    ..source.spans.get(end - 1).ok_or_else(boundary)?.end;
-                if story
-                    .text
-                    .as_ref()
-                    .is_some_and(|s| s.start < range.start || s.end > mark.start)
-                {
-                    continue;
-                }
-                let mut last = start;
-                while last < i
-                    && match source.tokens.get(last) {
-                        Some(Token::Text(s)) => s.bytes().all(|c| matches!(c, b'\r' | b'\n')),
-                        Some(Token::Control(c)) => {
-                            !matches!(c, C::Par | C::Line | C::Tab | C::Unicode(_))
-                        },
-                        _ => false,
-                    }
-                    && source.spans.get(last).ok_or_else(boundary)?.start
-                        < story.text.as_ref().map_or(at, |s| s.start)
-                {
-                    last += 1;
-                }
-                let lead = range.start..source.spans.get(last).ok_or_else(boundary)?.start;
-                let prefix = if !lead.is_empty()
-                    && matches!(
-                        source.tokens.get(start),
-                        Some(Token::Control(C::Pard | C::InTable))
-                    ) {
-                    inherited = lead.clone();
-                    0..0
-                } else {
-                    inherited.clone()
-                };
-                // Word can leave a run group open across cell marks. Close
-                // it only in the temporary document, and carry its opening
-                // controls to the next cell.
-                let shared = continued || depth == 1;
-                if depth == 1 {
-                    let Some(group) = open else { continue };
-                    let mut stop = group + 1;
-                    while stop < i
-                        && matches!(source.tokens.get(stop),Some(Token::Control(c)) if c.is_character_formatting())
-                    {
-                        stop += 1;
-                    }
-                    inherited = source
-                        .spans
-                        .get(reset.unwrap_or(group))
-                        .ok_or_else(boundary)?
-                        .start
-                        ..source.spans.get(stop).ok_or_else(boundary)?.start;
-                    continued = true;
-                }
-                places.push((
-                    key,
-                    Place {
-                        range,
-                        mark,
-                        prefix,
-                        lead,
-                        shared,
-                    },
-                ));
-            }
+    for (index, &edges) in grid.edges.iter().enumerate() {
+        let Some((key, Some(at))) = provenance.cell_end(index) else {
+            continue;
+        };
+        let i = source.spans.partition_point(|s| s.start < at);
+        if !matches!(
+            source.tokens.get(i),
+            Some(crate::lexer::Token::Control(
+                crate::lexer::ControlWord::TableCell
+            ))
+        ) || edges.first as usize > i
+            || edges.end as usize <= i
+        {
+            continue;
         }
+        let mark = source.spans.get(i).ok_or_else(boundary)?.clone();
+        let start = source
+            .spans
+            .get(edges.first as usize)
+            .ok_or_else(boundary)?
+            .start;
+        let end = source
+            .spans
+            .get(edges.end as usize - 1)
+            .ok_or_else(boundary)?
+            .end;
+        places.push((
+            key,
+            Place {
+                range: start..end,
+                mark,
+                edges,
+            },
+        ));
     }
     Ok(places)
+}
+
+type Properties<'a> = (&'a crate::Paragraph, &'a crate::Formatting, i32, bool);
+
+fn properties(package: &Package, index: u32) -> Result<Properties<'_>, Error> {
+    package
+        .model()
+        .text_provenance()
+        .grid
+        .as_deref()
+        .and_then(|g| g.properties(index))
+        .ok_or_else(boundary)
+}
+
+// Write only the parts of the state that differ. A paragraph reset also
+// clears table membership, and a plain reset clears character attributes.
+fn controls(package: &Package, from: Properties<'_>, to: Properties<'_>) -> Result<Vec<u8>, Error> {
+    let mut out = crate::edit::BoundedVec::new(package.limits().max_input_bytes());
+    let mut write = crate::write::Writer::new(&mut out);
+    let writer = write.shared();
+    let mut emit = || -> std::io::Result<()> {
+        if from.0 != to.0 || from.3 != to.3 {
+            writer.write_control_word("pard", None)?;
+            writer.write_paragraph_properties(to.0)?;
+            // A reset takes the document's widow-control default.
+            if !to.0.widow_control && package.model().document_widow_control {
+                writer.write_control_word("nowidctlpar", None)?;
+            }
+            if to.3 {
+                writer.write_control_word("intbl", None)?;
+            }
+        }
+        if from.1 != to.1 {
+            writer.write_control_word("plain", None)?;
+            writer.write_formatting(to.1)?;
+        }
+        if from.2 != to.2 {
+            writer.write_control_word("uc", Some(to.2))?;
+        }
+        Ok(())
+    };
+    emit().map_err(|e| out.map_io_error(e))?;
+    let mut bytes = out.into_inner();
+    if !bytes.is_empty() {
+        bytes.push(b' ');
+    }
+    Ok(bytes)
+}
+
+impl Place {
+    fn prefix(&self, package: &Package) -> Result<Vec<u8>, Error> {
+        let mut state = properties(package, self.edges.before)?;
+        state.3 = false;
+        let default = crate::edit::paragraph_format::default_paragraph(package);
+        controls(
+            package,
+            (&default, &crate::Formatting::default(), 1, false),
+            state,
+        )
+    }
 }
 
 // A paragraph mark inside an ignored destination is not a cell boundary.
@@ -223,11 +190,7 @@ impl StoryPlaces {
     ) -> Result<Package, Error> {
         let p = self.cell_place(key)?;
         let bytes = source_bytes(&self.package)?;
-        let mut content = Vec::new();
-        isolate(
-            bytes.get(p.prefix.clone()).ok_or_else(boundary)?,
-            &mut content,
-        )?;
+        let mut content = p.prefix(&self.package)?;
         isolate(
             bytes
                 .get(p.range.start..p.mark.start)
@@ -236,9 +199,7 @@ impl StoryPlaces {
         )?;
         content.extend_from_slice(br"\par ");
         content.extend_from_slice(bytes.get(p.mark.end..p.range.end).ok_or_else(boundary)?);
-        if p.shared {
-            content.push(b'}');
-        }
+        content.extend(std::iter::repeat_n(b'}', usize::from(p.edges.open)));
         let doc = if editable {
             self.assemble(&content, None)?
         } else {
@@ -282,12 +243,7 @@ impl Edit {
         let p = places.cell_place(key)?;
         let bytes = source_bytes(&places.package)?;
         let (head, content) = body(doc)?;
-        let mut prefix = Vec::new();
-        isolate(
-            bytes.get(p.prefix.clone()).ok_or_else(boundary)?,
-            &mut prefix,
-        )?;
-        let changed_prefix = !content.starts_with(&prefix[..]);
+        let prefix = p.prefix(&self.source)?;
         let content = content.strip_prefix(&prefix[..]).unwrap_or(content);
         let terminated = doc
             .body()
@@ -299,17 +255,10 @@ impl Edit {
             bytes.get(p.mark.clone()).ok_or_else(boundary)?,
             terminated,
         )?;
-        if p.shared && (changed_prefix || new.pop() != Some(b'}')) {
-            return Err(boundary());
-        }
-        // A cell may set state inherited by its neighbour. If an edit
-        // changes those initial controls, keep them outside a fresh scope.
-        let original = bytes.get(p.lead.clone()).ok_or_else(boundary)?;
-        if changed_prefix || !new.starts_with(original) {
-            // Include the paragraph reset in the scope. Otherwise a later
-            // edit sees the neighbour's leading properties instead of the
-            // overrides, and cannot change them independently.
-            new = scoped_paragraph(original, &new)?;
+        for _ in 0..p.edges.open {
+            if new.pop() != Some(b'}') {
+                return Err(boundary());
+            }
         }
         let mut edits = Vec::new();
         if head != bytes.get(..places.head).ok_or_else(boundary)? {
@@ -318,8 +267,32 @@ impl Edit {
         self.charge_replacement(new.len())?;
         edits.push((p.range.clone(), new));
         ensure_changed_publication_allowed(&self.source)?;
-        let out = splice_body_ranges(bytes, &edits, self.source.limits())?;
-        let next = Package::from_owned_bytes_with_options(out, self.source.options())?;
+        let publish = |edits: &[(Range<usize>, Vec<u8>)]| -> Result<Package, Error> {
+            let out = splice_body_ranges(bytes, edits, self.source.limits())?;
+            Package::from_owned_bytes_with_options(out, self.source.options()).map_err(
+                |e| match e {
+                    crate::Error::MalformedDocument(_)
+                    | crate::Error::UnexpectedEof
+                    | crate::Error::ParserError(_) => boundary(),
+                    e => e.into(),
+                },
+            )
+        };
+        let mut next = publish(&edits)?;
+        let grid = next.model().text_provenance();
+        let edge = grid
+            .cell_ordinal(key)
+            .and_then(|i| grid.grid.as_deref()?.edges.get(i))
+            .ok_or_else(boundary)?;
+        let after = properties(&next, edge.after)?;
+        let original = properties(&self.source, p.edges.after)?;
+        // The next cell can inherit controls from inside this one, even
+        // when the previous run group stays open across the cell mark.
+        if after != original {
+            let reset = controls(&self.source, after, original)?;
+            edits.last_mut().ok_or_else(boundary)?.1.extend(reset);
+            next = publish(&edits)?;
+        }
         crate::edit::destination_splice::verify_cell(
             &self.source,
             &next,
@@ -335,49 +308,6 @@ impl Edit {
         }
         Ok(Commit::new(self.source, next, 1, Vec::new()))
     }
-}
-
-// Word can put the mark in a separate character group. Close the
-// paragraph scope after that group, before any following paragraphs.
-fn scoped_paragraph(original: &[u8], new: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut scanner = Scanner { bytes: new, pos: 0 };
-    let mut out = original.to_vec();
-    out.push(b'{');
-    if !new.starts_with(br"\pard") {
-        out.extend_from_slice(br"\pard\intbl ");
-    }
-    let mut depth = 0;
-    let mut ended = false;
-    let mut leading = true;
-    while let Some((item, range)) = next_item(&mut scanner) {
-        let raw = new.get(range).ok_or_else(boundary)?;
-        match item {
-            Item::Open => {
-                depth += 1;
-                leading = false;
-            },
-            Item::Close => depth -= 1,
-            Item::Other if !raw.trim_ascii().is_empty() => leading = false,
-            Item::Word { word: (a, b), .. } => match new.get(a..b) {
-                // The table style handle already belongs to the shared
-                // leading controls. It is opaque to the paragraph reader.
-                Some(b"yts") if leading => continue,
-                Some(b"par" | b"cell") => ended = true,
-                _ => {},
-            },
-            _ => {},
-        }
-        out.extend_from_slice(raw);
-        if ended && depth == 0 {
-            break;
-        }
-    }
-    if depth != 0 {
-        return Err(boundary());
-    }
-    out.push(b'}');
-    out.extend_from_slice(new.get(scanner.pos..).ok_or_else(boundary)?);
-    Ok(out)
 }
 
 fn restore(bytes: &[u8], mark: &[u8], terminated: bool) -> Result<Vec<u8>, Error> {

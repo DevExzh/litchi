@@ -456,9 +456,7 @@ impl<'a> Parser<'a> {
                 {
                     self.flush_text_buffer(text_buffer)?;
                 }
-                self.pos += 1;
-                // Apply formatting changes
-                self.apply_control_word(control)?;
+                self.apply_content_state(control)?;
             },
         }
 

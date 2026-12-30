@@ -7,6 +7,9 @@ use crate::{Formatting, Paragraph};
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Grid {
     cells: Vec<u32>,
+    pub(crate) edges: Vec<Edges>,
+    cursor: Option<Cursor>,
+    states: Vec<State>,
     paragraphs: Vec<Mark>,
     runs: Vec<Span>,
     characters: Vec<Formatting>,
@@ -115,5 +118,103 @@ impl TextProvenance {
             g.layouts.get(mark.layout as usize)?,
             g.runs.get(first as usize..mark.end as usize)?,
         ))
+    }
+}
+
+/// State on either side of a cell range, including any groups that
+/// close right after the mark. The indices refer to lexer tokens.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Edges {
+    pub(crate) first: u32,
+    pub(crate) end: u32,
+    pub(crate) before: u32,
+    pub(crate) after: u32,
+    pub(crate) open: u16,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Cursor {
+    token: u32,
+    state: u32,
+    depth: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct State {
+    layout: u32,
+    character: u32,
+    skip: i32,
+    in_table: bool,
+}
+
+impl Grid {
+    pub(crate) fn state(
+        &mut self,
+        layout: &Paragraph,
+        fmt: &Formatting,
+        skip: i32,
+        in_table: bool,
+    ) -> u32 {
+        let state = State {
+            layout: intern(&mut self.layouts, layout),
+            character: intern(&mut self.characters, fmt),
+            skip,
+            in_table,
+        };
+        intern(&mut self.states, &state)
+    }
+
+    pub(crate) fn properties(&self, index: u32) -> Option<(&Paragraph, &Formatting, i32, bool)> {
+        let state = self.states.get(index as usize)?;
+        Some((
+            self.layouts.get(state.layout as usize)?,
+            self.character(state.character)?,
+            state.skip,
+            state.in_table,
+        ))
+    }
+
+    pub(crate) fn start(&mut self, token: usize, depth: usize, state: u32) {
+        self.cursor = Some(Cursor {
+            token: token as u32,
+            depth: depth as u16,
+            state,
+        });
+    }
+
+    pub(crate) fn has_start(&self) -> bool {
+        self.cursor.is_some()
+    }
+
+    pub(crate) fn mark(&mut self, token: usize, depth: usize, state: u32) {
+        let cursor = self.cursor.unwrap_or(Cursor {
+            token: token as u32,
+            state,
+            depth: depth as u16,
+        });
+        self.edges.push(Edges {
+            first: cursor.token,
+            end: token as u32,
+            before: cursor.state,
+            after: state,
+            open: (depth as u16).saturating_sub(cursor.depth),
+        });
+        self.start(token, depth, state);
+    }
+
+    pub(crate) fn ends_before(&self, pos: usize) -> bool {
+        self.cursor.is_some_and(|c| c.token as usize + 1 == pos)
+    }
+
+    pub(crate) fn close(&mut self, pos: usize, depth: usize, state: u32) {
+        if let Some(last) = self.edges.last_mut()
+            && last.end as usize + 1 == pos
+            && last.open > 0
+        {
+            last.open -= 1;
+            last.after = state;
+            last.end = pos as u32;
+        }
+        self.start(pos, depth, state);
     }
 }

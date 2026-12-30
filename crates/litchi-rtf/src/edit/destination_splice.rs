@@ -648,6 +648,29 @@ pub(super) fn verify_cell(
     verify(source, candidate, &targets)
 }
 
+fn same_cell_format(
+    source: &Package,
+    candidate: &Package,
+    (t, r, c): crate::model::provenance::CellKey,
+    count: usize,
+) -> bool {
+    (0..count).all(|i| {
+        let Some(a) = source.cell_paragraph(t, r, c, i) else {
+            return false;
+        };
+        let Some(b) = candidate.cell_paragraph(t, r, c, i) else {
+            return false;
+        };
+        a.format().raw() == b.format().raw()
+            && a.run_count() == b.run_count()
+            && (0..a.run_count()).all(|j| {
+                a.run(j)
+                    .zip(b.run(j))
+                    .is_some_and(|(x, y)| x.text() == y.text() && x.same_format(y))
+            })
+    })
+}
+
 /// Compare the reparsed candidate with the source on every retained story.
 fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> Result<(), Error> {
     let changed = |reason: &'static str| Error::unsupported_source(reason);
@@ -675,7 +698,13 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
                 if right.text() != expected
                     || (!overrides.cells.is_empty()
                         && replacement.is_none()
-                        && left.paragraphs() != right.paragraphs())
+                        && (left.paragraphs() != right.paragraphs()
+                            || !same_cell_format(
+                                source,
+                                candidate,
+                                (table_index, row_index, cell_index),
+                                left.paragraphs().len(),
+                            )))
                     || left.nested_tables().len() != right.nested_tables().len()
                     || left.right_boundary() != right.right_boundary()
                     || left.merge() != right.merge()
