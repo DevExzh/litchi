@@ -206,8 +206,16 @@ impl Copy {
                         {
                             Some("drawing")
                         },
-                        (ns, b"paraId") if is_word && ns == WORD_2010_NAMESPACE.as_bytes() => {
-                            Some("paragraph")
+                        (ns, b"paraId" | b"textId")
+                            if is_word
+                                && matches!(name, b"p" | b"tr")
+                                && ns == WORD_2010_NAMESPACE.as_bytes() =>
+                        {
+                            Some(if key == b"textId" {
+                                "text"
+                            } else {
+                                "paragraph"
+                            })
                         },
                         (ns, b"anchorId")
                             if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>

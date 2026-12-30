@@ -132,7 +132,7 @@ fn compatibility_branches_share_new_drawing_and_paragraph_identifiers() {
     let mut branches = xml.split("<mc:AlternateContent>").skip(1);
     let original = branches.next().unwrap();
     let copy = branches.next().unwrap();
-    for key in ["anchorId", "paraId"] {
+    for key in ["anchorId", "paraId", "textId"] {
         let values = |s: &str| {
             s.split("</mc:AlternateContent>")
                 .next()
