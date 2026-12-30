@@ -246,7 +246,13 @@ impl Edit {
             return Err(invalid("the picture image edit did not round-trip"));
         }
         let owner = candidate.get_part_mut(&selected.part_name)?;
-        let roots = super::picture_fill::retire_images(owner, xml, &next, &mut std::iter::empty())?;
+        // Only these two references could have disappeared. Check the
+        // updated slide for other users without scanning the old slide again.
+        let mut replaced = [blip.raster(), blip.svg()]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned);
+        let roots = super::picture_fill::retire_images(owner, &[], &next, &mut replaced)?;
         owner.set_blob(next);
         remove_unreferenced_dependencies(&mut candidate, roots)?;
         self.working = candidate;
