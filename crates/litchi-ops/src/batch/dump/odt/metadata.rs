@@ -32,7 +32,7 @@ pub(in crate::batch::dump) fn document_properties(
             Some("pageLayout"),
         );
     }
-    let (writable, other) = fields(&xml);
+    let (writable, other, language) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
     let mut settings = Props::new();
     let mut root_set = false;
@@ -140,14 +140,36 @@ pub(in crate::batch::dump) fn document_properties(
     if !settings.is_empty() {
         limits::append_settings(out, settings, root_set);
     }
+    // Language is writable only through the metadata path. Keep the root
+    // settings and all earlier commands if this last edit cannot fit.
+    if language {
+        let required = out.items.len();
+        if xml.len() <= 1024 * 1024
+            && let Ok(Some(value)) = odt.document_language()
+        {
+            out.set(
+                "/metadata",
+                Props::new().with(crate::Key::wire("language"), value),
+            );
+            limits::settle_tail(out, required);
+        }
+        if out.items.len() == required {
+            warn(
+                out,
+                "dump could not restore the ODT document language",
+                Some("language"),
+            );
+        }
+    }
     Ok(())
 }
 
 /// Check opening tag names only. A template's xlink:title or meta:date
 /// does not describe the document. Ignore the producer's namespace prefixes.
-fn fields(xml: &[u8]) -> (bool, bool) {
+fn fields(xml: &[u8]) -> (bool, bool, bool) {
     let mut writable = false;
     let mut other = false;
+    let mut language = false;
     for start in memchr::memchr_iter(b'<', xml) {
         let tag = &xml[start + 1..];
         if matches!(tag.first(), Some(b'/' | b'!' | b'?')) {
@@ -161,14 +183,13 @@ fn fields(xml: &[u8]) -> (bool, bool) {
         match local {
             b"title" | b"subject" | b"description" | b"creator" | b"initial-creator"
             | b"keyword" => writable = true,
-            b"editing-cycles" | b"creation-date" | b"date" | b"language" | b"user-defined" => {
-                other = true
-            },
+            b"language" => language = true,
+            b"editing-cycles" | b"creation-date" | b"date" | b"user-defined" => other = true,
             _ => continue,
         }
-        if writable && other {
+        if writable && other && language {
             break;
         }
     }
-    (writable, other)
+    (writable, other, language)
 }

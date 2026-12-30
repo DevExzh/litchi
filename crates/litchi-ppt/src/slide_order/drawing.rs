@@ -129,6 +129,7 @@ impl Transaction {
     pub(crate) fn set_drawing(
         &mut self,
         target: Target,
+        members: &[usize],
         cell: Option<(Position, Position)>,
         changes: &[DrawingChange],
     ) -> Result<()> {
@@ -146,9 +147,10 @@ impl Transaction {
         let slide = presentation
             .slide_at(source_position)?
             .ok_or(Error::Refused(Refusal::SlideNotFound { position }))?;
-        let shape = slide
-            .shapes()?
-            .get(target.shape().get())
+        let (siblings, index) =
+            super::stacking::member(slide.shapes()?, target.shape().get(), members, None)?;
+        let shape = siblings
+            .get(index)
             .ok_or(Error::Refused(Refusal::ElementNotFound {
                 element: "shape",
             }))?;

@@ -218,22 +218,36 @@ fn changing_an_existing_metadata_part_keeps_the_original_manifest() {
 }
 
 #[test]
-fn metadata_path_validates_each_assignment_and_the_last_one_wins() {
+fn metadata_path_rejects_repeats_and_accepts_distinct_keys() {
     for file in [create(FileFormat::Odt).unwrap(), flat("")] {
         for second in ["title", "TITLE"] {
+            let duplicate = file
+                .set(
+                    "/metadata",
+                    props! {keys::TITLE => "old", Key::wire(second) => "new"},
+                )
+                .unwrap_err();
+            assert_eq!(duplicate.code(), Code::InvalidArgument);
+            assert_eq!(duplicate.property_wire(), Some(second));
             let edited = file
                 .set(
                     "/metadata",
-                    props! {
-                        keys::TITLE => "old", Key::wire(second) => "new",
-                        keys::KEYWORDS => vec!["one"], keys::KEYWORDS => vec!["two"]
-                    },
+                    props! {Key::wire(second) => "new", keys::KEYWORDS => vec!["two"]},
                 )
                 .unwrap();
             let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
             assert_eq!(property(&reopened, "title").as_deref(), Some("new"));
             assert_eq!(reopened.metadata().unwrap().unwrap().keywords, ["two"]);
         }
+        let duplicate = file
+            .set(
+                "/metadata",
+                props! {
+                    keys::KEYWORDS => vec!["one"], keys::KEYWORDS => vec!["two"]
+                },
+            )
+            .unwrap_err();
+        assert_eq!(duplicate.property_wire(), Some("keywords"));
         let bad = file
             .set(
                 "/metadata",
@@ -277,7 +291,8 @@ fn invalid_metadata_names_its_field_even_in_warning_mode() {
 #[test]
 fn metadata_warnings_match_elements_not_template_attributes() {
     for (element, omitted) in [
-        ("<d:language>en</d:language>", true),
+        ("<d:language>en</d:language>", false),
+        ("<m:editing-cycles>3</m:editing-cycles>", true),
         (
             r#"<m:user-defined m:name="X">custom</m:user-defined>"#,
             true,
@@ -289,6 +304,14 @@ fn metadata_warnings_match_elements_not_template_attributes() {
     ] {
         let file = flat(&format!("<o:meta>{element}</o:meta>"));
         let dump = file.dump().unwrap();
+        if element.starts_with("<d:language>") {
+            let replay = create(FileFormat::Odt)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            let properties = replay.file().metadata().unwrap().unwrap();
+            assert_eq!(properties.language.as_deref(), Some("en"));
+        }
         assert_eq!(
             dump.warnings()
                 .iter()

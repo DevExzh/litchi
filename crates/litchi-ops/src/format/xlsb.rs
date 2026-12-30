@@ -59,6 +59,7 @@ mod dump;
 mod feature_write;
 pub(crate) use feature_write::grid::Insertions;
 pub(crate) use feature_write::table::is_range;
+mod extract;
 mod features;
 mod header;
 mod merge_write;

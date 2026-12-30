@@ -1,9 +1,7 @@
 //! Exact-source publication for retained destination text edits.
 //!
 //! Table-cell, header/footer paragraph, footnote/endnote and comment text
-//! edits used to publish through the canonical writer, which reserializes the
-//! whole document and emits every table after the body story.  This seam instead
-//! splices the replacement text into the retained source at the byte range
+//! edits splice the replacement text into the retained source at the byte range
 //! the parser recorded for the destination story.  Every byte outside the
 //! selected stories is copied verbatim.
 //!
@@ -86,16 +84,34 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
                     path.root.row_index,
                     path.root.cell_index,
                 );
-                (provenance.cell(key), after, true)
+                let mut text = after.as_str();
+                if let (table, 0, 0) = key
+                    && let Some(line) = provenance
+                        .table_starts
+                        .get(table)
+                        .and_then(|t| t.leading_line)
+                {
+                    if let Some(rest) = text.strip_prefix('\n') {
+                        text = rest;
+                    } else {
+                        splices.push(Splice {
+                            range: spans.get(line.token).ok_or(Error::PatchConflict)?.clone(),
+                            bytes: line.replacement(),
+                        });
+                    }
+                }
+                (provenance.cell(key), text, true)
             },
             Operation::HeaderFooterText { target, after, .. } => (
                 header_footer_source(source, *target, provenance),
-                after,
+                after.as_str(),
                 false,
             ),
-            Operation::NoteText { index, after, .. } => (provenance.note(*index), after, true),
+            Operation::NoteText { index, after, .. } => {
+                (provenance.note(*index), after.as_str(), true)
+            },
             Operation::AnnotationText { index, after, .. } => {
-                (provenance.annotation(*index), after, true)
+                (provenance.annotation(*index), after.as_str(), true)
             },
             _ => {
                 return Err(Error::unsupported_operation(
