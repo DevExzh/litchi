@@ -1,33 +1,33 @@
 //! A note's number belongs to the note, even when its first paragraph moves.
 
-use super::{Bump, ControlWord, Error, LOOK, Package, Range, Source, Token, control_name, inline};
+use super::{Bump, ControlWord, Error, LOOK, Package, Range, Token, control_name, inline};
 
 fn number(package: &Package, bytes: &[u8]) -> Result<Option<(Range<usize>, bool)>, Error> {
     let view = crate::edit::producer_paragraphs::syntax(bytes);
     let arena = Bump::new();
-    let source = Source::new(package, &view, &arena)?;
+    let mut lexer = crate::lexer::Lexer::new_with_limits(&view, &arena, package.limits())
+        .with_leniency(package.options().leniency_value());
+    let (tokens, spans) = lexer.tokenize_with_spans()?;
     let mut leading = true;
-    for (i, token) in source.tokens.iter().enumerate() {
+    let mut group = None;
+    for (i, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         match token {
+            Token::OpenBrace => group = Some(i),
+            Token::CloseBrace => group = None,
             Token::Control(ControlWord::FootnoteNumber(_)) => {
-                let group = source
-                    .groups
-                    .iter()
-                    .rev()
-                    .find(|g| g.open < i && i < g.close);
-                if let Some(group) = group.filter(|g| {
-                    (g.open + 1..g.close).all(|j| {
-                        j == i
-                            || source
-                                .spans
-                                .get(j)
-                                .and_then(|r| bytes.get(r.clone()))
+                if let Some(open) = group
+                    && matches!(tokens.get(i + 1), Some(Token::CloseBrace))
+                    && spans.get(open + 1..i).is_some_and(|prefix| {
+                        prefix.iter().all(|s| {
+                            bytes
+                                .get(s.clone())
                                 .is_some_and(|b| LOOK.contains(&control_name(b)))
+                        })
                     })
-                }) {
-                    return Ok(Some((group.range.clone(), leading)));
+                    && let (Some(start), Some(end)) = (spans.get(open), spans.get(i + 1))
+                {
+                    return Ok(Some((start.start..end.end, leading)));
                 }
-                let span = source.spans.get(i).ok_or(Error::PatchConflict)?;
                 return Ok(Some((span.clone(), leading)));
             },
             Token::Text(_)

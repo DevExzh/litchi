@@ -152,6 +152,17 @@ fn content(source: &Source<'_>, group: &Group) -> Range<usize> {
 }
 
 impl StoryPlaces {
+    /// Whether the selected header or footer has a table of its own.
+    #[must_use]
+    pub fn has_table(package: &Package, section: usize, story: usize) -> bool {
+        package
+            .model()
+            .text_provenance()
+            .story_tables
+            .binary_search(&(section, story))
+            .is_ok()
+    }
+
     /// Locate the stories of a package.
     ///
     /// # Errors

@@ -100,6 +100,8 @@ pub(crate) struct TextProvenance {
     pub(crate) section_inheritance: Vec<u16>,
     pub(crate) story_runs: Vec<StoryRun>,
     pub(crate) story_pictures: usize,
+    pub(crate) story_rows: usize,
+    pub(crate) story_tables: Vec<(usize, usize)>,
     cells: Vec<(CellKey, StorySource)>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,

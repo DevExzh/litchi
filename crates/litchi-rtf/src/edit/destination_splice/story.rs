@@ -90,7 +90,8 @@ pub(super) fn replace(
 
 impl StoryPlaces {
     /// Return the source content of a story with its literal text replaced.
-    /// Use with [StoryUpdate::Set](crate::edit::StoryUpdate::Set).
+    /// Use with [StoryUpdate::Set](crate::edit::StoryUpdate::Set). Returns
+    /// `None` when the story already has the requested text.
     ///
     /// # Errors
     /// Refuses an unknown story or a missing source boundary.
@@ -108,6 +109,15 @@ impl StoryPlaces {
                     .ok_or_else(missing)?;
                 if header.text() == text {
                     return Ok(None);
+                }
+                if header.paragraphs.is_empty() {
+                    let mut bytes = source.get(content).ok_or_else(missing)?.to_vec();
+                    let paragraph = crate::edit::StoryText {
+                        text,
+                        ..Default::default()
+                    };
+                    bytes.extend(paragraph.header(package)?);
+                    return Ok(Some(bytes));
                 }
                 let find = |i| {
                     p.header_footer_paragraph((section, story, i))
@@ -141,20 +151,26 @@ impl StoryPlaces {
             .ok_or_else(missing)?;
         let mut edits = Vec::new();
         let terminal_table = replace(p, start..end, text, &mut edits)?;
-        if terminal_table
-            && matches!(id, StoryId::HeaderFooter(..))
+        if matches!(id, StoryId::HeaderFooter(..))
             && let Some(at) = last.terminator
-            && let Some(mark) = p
+        {
+            let last_mark = p
                 .story_runs
                 .get(p.story_runs.partition_point(|r| r.range.start < at))
-            && mark.line
-            && mark.range.start == at
-        {
-            // The preceding paragraph already has its terminating mark.
-            edits.push(Splice {
-                range: mark.range.clone(),
-                bytes: Vec::new(),
-            });
+                .filter(|r| r.range.start == at && r.line);
+            if let Some(mark) = last_mark.filter(|_| terminal_table) {
+                // The preceding paragraph already has its terminating mark.
+                edits.push(Splice {
+                    range: mark.range.clone(),
+                    bytes: Vec::new(),
+                });
+            } else if last_mark.is_none() && text.ends_with('\n') {
+                // One mark terminates the final empty paragraph.
+                edits.push(Splice {
+                    range: at..at,
+                    bytes: br"\par".to_vec(),
+                });
+            }
         }
         if let Some(input) = run_transport(source)? {
             byte_offsets(

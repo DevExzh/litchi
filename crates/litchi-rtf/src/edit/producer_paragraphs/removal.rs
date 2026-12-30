@@ -22,7 +22,7 @@ pub(super) fn retain_state(
     let input = super::syntax(bytes);
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(&input, &arena, package.limits())
-        .for_document(package.options().leniency_value());
+        .with_leniency(package.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
     let mut kept = Vec::new();
     let mut groups = Vec::new();

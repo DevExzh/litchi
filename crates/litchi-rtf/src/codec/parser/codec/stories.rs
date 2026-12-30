@@ -72,6 +72,7 @@ impl<'a> Parser<'a> {
         let mut first_formatting = None;
         let mut pending_paragraph_break = false;
         let earlier_pictures = self.text_provenance.story_pictures;
+        let earlier_rows = self.text_provenance.story_rows;
         let default_state = State::default();
         let mut inert_section_format = false;
 
@@ -288,6 +289,9 @@ impl<'a> Parser<'a> {
             .sections
             .last()
             .map_or(0, |section| section.headers_footers.len());
+        if self.text_provenance.story_rows > earlier_rows {
+            self.text_provenance.story_tables.push((section_index,story_index));
+        }
         self.record_header_footer_sources(section_index, story_index, hf.paragraphs.len());
         self.sections
             .last_mut()

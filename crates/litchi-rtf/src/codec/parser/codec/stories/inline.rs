@@ -96,10 +96,18 @@ impl Parser<'_> {
         if matches!(
             self.tokens.get(self.pos),
             Some(Token::Control(C::TableRowDefaults))
-        ) && let Some(last) = self.text_provenance.story_runs.last_mut()
-            && last.line
-        {
-            last.before_table = true;
+        ) {
+            self.text_provenance.story_rows += 1;
+            if let Some(last) = self.text_provenance.story_runs.last_mut()
+                && last.line
+                && (self
+                    .current_hf_paragraph_sources
+                    .last()
+                    .is_some_and(|s| s.terminator == Some(last.range.start))
+                    || self.current_hf_type.is_none() && self.current_note_buffer.ends_with(b"\n"))
+            {
+                last.before_table = true;
+            }
         }
         if self.current_row.is_none()
             || !self.current_state()?.in_table
