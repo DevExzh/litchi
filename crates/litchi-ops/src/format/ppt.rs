@@ -307,7 +307,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use a top-level table with a visible grid",
-        reason: "Insertions extend merged cells. Ungroup the table and remove rotations or flips before editing it.",
+        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -317,7 +317,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use a top-level table with a visible grid",
-        reason: "Insertions extend merged cells. Ungroup the table and remove rotations or flips before editing it.",
+        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -327,7 +327,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use a top-level table with a visible grid",
-        reason: "Removals shorten merged cells. Keep at least one cell starting in each row and column and use an ungrouped table without rotations or flips.",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -337,7 +337,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use a top-level table with a visible grid",
-        reason: "Removals shorten merged cells. Keep at least one cell starting in each row and column and use an ungrouped table without rotations or flips.",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
     },
     GapSpec {
         subject: Subject::OperationWire {
