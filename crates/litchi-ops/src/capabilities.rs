@@ -1960,7 +1960,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Use Excel to remove a sheet if shared parts, tables, connections, VBA or a conflicting local name block removal.",
+        reason: "Use Excel to remove a sheet if a table reference, query, connection parameter, VBA project or shared dependency blocks removal.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1970,7 +1970,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
-        reason: "A chart formula, XML reference or hyperlink still points to this sheet, so update it first.",
+        reason: "A chart formula or other XML reference still points to this sheet, so update it first.",
     },
     GapSpec {
         subject: Subject::Operation {
