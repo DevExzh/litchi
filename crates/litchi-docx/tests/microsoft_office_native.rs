@@ -450,6 +450,11 @@ fn native_word_tracked_moves_keep_paragraph_marks_and_content_separate() {
     let revisions = package.document().unwrap().revisions().unwrap();
     assert_eq!(revisions.len(), 4);
     let moved = "SOURCE_018: Move this complete native paragraph to the destination below.";
+    let document = package.document().unwrap();
+    assert_eq!(document.text().unwrap().matches(moved).count(), 1);
+    let paragraphs = document.paragraphs().unwrap();
+    assert_eq!(paragraphs[2].text().unwrap(), "");
+    assert_eq!(paragraphs[5].text().unwrap(), moved);
     for (revision, (id, kind, text)) in revisions.iter().zip([
         ("0", RevisionType::ParagraphMarkMoveFrom, ""),
         ("2", RevisionType::MoveFrom, moved),
