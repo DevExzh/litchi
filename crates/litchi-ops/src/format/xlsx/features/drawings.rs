@@ -3,6 +3,7 @@ use super::{
     Element, ElementKind, Item, Node, SHAPE_KEYS, SHAPE_PROPS, Value, XlsxOwner, picture,
     shape_value,
 };
+use crate::format::picture_source::dump::{PREVIEW, Parts, SOURCE};
 use crate::{ElementKind as Kind, Key, PropValue, Props};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use litchi_opc::{OpcPackage, PackURI};
@@ -17,7 +18,7 @@ impl Node<'_> {
         media: &mut HashSet<String>,
         bytes: &mut usize,
         attachments: &HashSet<u32>,
-        add: &mut dyn FnMut(Kind, Props<'static>),
+        add: &mut dyn FnMut(Kind, Props<'static>, Option<&'static str>),
     ) -> Option<(bool, bool)> {
         let Item::Sheet(sheet) = self.item() else {
             return None;
@@ -47,53 +48,61 @@ impl Node<'_> {
                 *skipped = true;
                 continue;
             };
+            let mut omission = None;
             if picture {
-                let Some(path) = e.original_image_part() else {
+                let preview = e.image.as_ref().map(|image| image.part.as_str());
+                let original = e.original_image_part();
+                let parts = match &self.file().0.owner {
+                    XlsxOwner::Eager(book) => {
+                        Parts::Eager(eager.get_or_init(|| book.clone().into_plain_opc()))
+                    },
+                    XlsxOwner::Source(book) => Parts::Source(book.source_backed_package().ok()?),
+                };
+                let mut encode = |path: &str| {
+                    use super::super::feature_write::classify;
+                    // Invalid and oversized originals are remembered too. Do not
+                    // decode the same shared part for every anchor.
+                    if !media.insert(path.to_owned()) {
+                        return None;
+                    }
+                    let name = PackURI::new(path).ok()?;
+                    let mut limit = (4 * 1024 * 1024usize).saturating_sub(*bytes);
+                    if Some(path) != preview {
+                        // Leave room in a single patch for the base64 and anchor.
+                        limit = limit.min(3 * 1024 * 1024 - 8192);
+                    }
+                    let image = parts.image(&name, limit)?;
+                    let data = image.bytes();
+                    let (mime, _) =
+                        classify(data).or_else(|| litchi_ooxml_common::picture::svg_type(data))?;
+                    let mut result = format!("data:{mime};base64,");
+                    STANDARD.encode_string(data, &mut result);
+                    *bytes += data.len();
+                    Some(result)
+                };
+                let src = if let Some(src) = original.and_then(&mut encode) {
+                    if let Some(path) = preview.filter(|_| preview != original)
+                        && let Ok(name) = PackURI::new(path)
+                        && parts.loses_preview(&name)
+                    {
+                        omission = Some(PREVIEW);
+                    }
+                    src
+                } else if let Some(src) = preview.filter(|_| preview != original).and_then(encode) {
+                    omission = Some(SOURCE);
+                    src
+                } else {
                     pictures = true;
                     continue;
                 };
-                // An add needs its own bytes. Never expand a shared media
-                // part once per anchor or read a large part just to warn.
-                let size = e
-                    .image
-                    .as_ref()
-                    .filter(|i| i.part == path)
-                    .map(|i| i.size)
-                    .or_else(|| {
-                        let uri = PackURI::new(path).ok()?;
-                        match &self.file().0.owner {
-                            XlsxOwner::Source(book) => book
-                                .source_backed_package()
-                                .ok()?
-                                .part(&uri)
-                                .ok()?
-                                .declared_uncompressed_size()
-                                .ok(),
-                            XlsxOwner::Eager(book) => u64::try_from(
-                                eager
-                                    .get_or_init(|| book.clone().into_plain_opc())
-                                    .part_metadata(&uri)?
-                                    .payload_len()
-                                    .ok()?,
-                            )
-                            .ok(),
-                        }
-                    })
-                    .and_then(|n| usize::try_from(n).ok())
-                    .unwrap_or(usize::MAX);
-                if size.saturating_add(*bytes) > 4 * 1024 * 1024 || !media.insert(path.to_owned()) {
-                    pictures = true;
-                    continue;
-                }
-                let Some((src, _)) = self.part_uri(path, &eager, None) else {
-                    pictures = true;
-                    continue;
-                };
-                *bytes += size;
                 props.push(Key::wire("src"), src);
             }
             if self.file().can_add_object(picture, &props, e.placement?) {
-                add(if picture { Kind::Picture } else { Kind::Shape }, props);
+                add(
+                    if picture { Kind::Picture } else { Kind::Shape },
+                    props,
+                    omission,
+                );
             } else if picture {
                 pictures = true;
             } else {
@@ -147,7 +156,7 @@ impl Node<'_> {
                     return None;
                 }
                 let resource = |part: &Part, image: bool| {
-                    self.part_uri(part.name.as_str(), &eager, Some((part, image)))
+                    self.part_uri(part.name.as_str(), &eager, (part, image))
                 };
                 let (src, protected) = resource(content, false)?;
                 // Older workbooks can contain a native encrypted package.
@@ -190,19 +199,14 @@ impl Node<'_> {
         &self,
         path: &str,
         eager: &OnceCell<OpcPackage>,
-        attachment: Option<(&litchi_xlsx::ole_objects::embedded::Part, bool)>,
+        attachment: (&litchi_xlsx::ole_objects::embedded::Part, bool),
     ) -> Option<(String, bool)> {
         let encode = |bytes: &[u8]| -> Option<(String, bool)> {
-            use super::super::feature_write::{classify, ole};
+            use super::super::feature_write::ole;
             let mut protected = false;
             let mime = match attachment {
-                None => {
-                    classify(bytes)
-                        .or_else(|| litchi_ooxml_common::picture::svg_type(bytes))?
-                        .0
-                },
-                Some((_, true)) => ole::preview(bytes)?.0,
-                Some((part, false)) => {
+                (_, true) => ole::preview(bytes)?.0,
+                (part, false) => {
                     if !crate::format::embedded::admits(part.name.ext(), &part.content_type, bytes)
                     {
                         return None;

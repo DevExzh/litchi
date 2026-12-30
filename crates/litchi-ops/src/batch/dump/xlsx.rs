@@ -100,13 +100,18 @@ impl Drawings {
         }
         let images = links.images;
         let (mut image, mut shape) = (false, false);
+        use crate::format::picture_source::dump::{PREVIEW, SOURCE};
+        let mut omitted = [0usize; 2];
         let (mut pictures, mut drawings) = node
             .dump_objects(
                 &mut self.media,
                 &mut self.bytes,
                 &ids,
-                &mut |kind, props| {
+                &mut |kind, props, loss| {
                     if self.items.len() < SemanticLimits::default().max_operations() {
+                        if let Some(reason) = loss {
+                            omitted[usize::from(reason == SOURCE)] += 1;
+                        }
                         self.items.push((index, kind, props));
                     } else if kind == ElementKind::Picture {
                         image = true;
@@ -116,6 +121,13 @@ impl Drawings {
                 },
             )
             .unwrap_or((images, !images));
+        for (count, reason) in omitted.into_iter().zip([PREVIEW, SOURCE]) {
+            if count != 0 {
+                let plural = if count == 1 { "" } else { "s" };
+                warnings.push(crate::Error::new(crate::Code::UnsupportedProperty,
+                    format!("dump omitted content from {count} picture{plural} ({reason}) on /sheet[{index}]")).with_property_wire("picture"));
+            }
+        }
         pictures |= image;
         drawings |= shape;
         (pictures, drawings, skipped.map(|n| n + full))

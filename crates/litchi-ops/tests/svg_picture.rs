@@ -270,3 +270,6 @@ fn word_uses_the_last_source_for_add_and_set() {
         assert_eq!(image(&changed, path), first);
     }
 }
+
+#[path = "svg_picture/dump.rs"]
+mod dump;

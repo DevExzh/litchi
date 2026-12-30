@@ -427,52 +427,78 @@ impl super::Node<'_> {
             .target(self.file().picture_relationships(tree.container)?)
     }
 
-    pub(crate) fn picture_source(&self, pictures: &mut Pictures, path: &str) -> Option<String> {
+    pub(crate) fn picture_source(
+        &self,
+        pictures: &mut Pictures,
+        path: &str,
+        svg: bool,
+    ) -> Option<(String, Option<&'static str>)> {
+        use crate::format::picture_source::dump::{PREVIEW, Parts, SOURCE};
+        let parts = match &self.file().0.owner {
+            super::PptxOwner::Eager(package) => Parts::Eager(package.opc().ok()?),
+            super::PptxOwner::Source(presentation) => {
+                Parts::Source(presentation.source_backed_package())
+            },
+        };
+        let original = self.picture_part();
+        let preview = if svg {
+            let Item::Tree(tree) = self.item() else {
+                return None;
+            };
+            litchi_pptx::media_parts::Reference::picture(tree.handle.view())
+                .and_then(|image| image.target(self.file().picture_relationships(tree.container)?))
+                .filter(|name| Some(name) != original.as_ref())
+        } else {
+            None
+        };
+        if let Some(src) = original
+            .as_ref()
+            .and_then(|name| pictures.source(&parts, name, path))
+        {
+            let loss = preview
+                .as_ref()
+                .is_some_and(|name| parts.loses_preview(name))
+                .then_some(PREVIEW);
+            return Some((src, loss));
+        }
+        Some((pictures.source(&parts, &preview?, path)?, Some(SOURCE)))
+    }
+}
+
+impl Pictures {
+    fn source(
+        &mut self,
+        parts: &crate::format::picture_source::dump::Parts<'_>,
+        part: &litchi_opc::PackURI,
+        path: &str,
+    ) -> Option<String> {
         use std::collections::hash_map::Entry;
-        let part = self.picture_part()?;
         // As in ODT, an empty reference caches a failed read.
-        let slot = match pictures.parts.entry(part.as_str().to_owned()) {
+        let slot = match self.parts.entry(part.as_str().to_owned()) {
             Entry::Occupied(entry) => {
                 return (!entry.get().is_empty()).then(|| entry.get().clone());
             },
             Entry::Vacant(entry) => entry.insert(String::new()),
         };
-        let data;
-        let bytes = match &self.file().0.owner {
-            super::PptxOwner::Eager(package) => {
-                let part = package.opc().ok()?.get_part(&part).ok()?;
-                if part.payload_len().ok()? > MAX_IMAGE_BYTES {
-                    return None;
-                }
-                part.ensure_payload().ok()?;
-                part.blob()
-            },
-            super::PptxOwner::Source(presentation) => {
-                let part = presentation.source_backed_package().part(&part).ok()?;
-                if part.declared_uncompressed_size().ok()? > MAX_IMAGE_BYTES as u64 {
-                    return None;
-                }
-                data = part.data().ok()?;
-                data.as_bytes()
-            },
-        };
+        let image = parts.image(part, MAX_IMAGE_BYTES)?;
+        let bytes = image.bytes();
         use base64::{Engine, engine::general_purpose::STANDARD};
         use sha2::{Digest, Sha256};
         let (mime, _) =
             classify(bytes).or_else(|| litchi_ooxml_common::picture::svg_type(bytes))?;
         let hash = STANDARD.encode(Sha256::digest(bytes));
-        let src = if let Some(shared) = pictures.sources.get(&hash) {
+        let src = if let Some(shared) = self.sources.get(&hash) {
             slot.clone_from(shared);
             shared.clone()
         } else {
-            if bytes.len() + pictures.bytes > MAX_IMAGE_BYTES {
+            if bytes.len() + self.bytes > MAX_IMAGE_BYTES {
                 return None;
             }
-            pictures.bytes += bytes.len();
+            self.bytes += bytes.len();
             let mut src = format!("data:{mime};base64,");
             STANDARD.encode_string(bytes, &mut src);
             let reference = format!("cid:{path}");
-            pictures.sources.insert(hash, reference.clone());
+            self.sources.insert(hash, reference.clone());
             *slot = reference;
             src
         };

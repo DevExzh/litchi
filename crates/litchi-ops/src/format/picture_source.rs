@@ -1,4 +1,7 @@
 //! Bounded local files and base64 data URIs for picture and media insertion.
+#[cfg(any(feature = "xlsx", feature = "pptx"))]
+pub(crate) mod dump;
+
 use crate::{
     Code, Error, Result,
     transaction::{self, LimitKind},

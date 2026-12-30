@@ -562,10 +562,13 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                     Some(format),
                 );
                 if let Ok(mut props) = props
-                    && drawings::picture(&shape, &mut props, &mut omitted).is_some()
-                    && let Some(source) =
-                        picture.and_then(|node| node.picture_source(&mut pictures, &address))
+                    && let Some(svg) = drawings::picture(&shape, &mut props, &mut omitted)
+                    && let Some((source, loss)) =
+                        picture.and_then(|node| node.picture_source(&mut pictures, &address, svg))
                 {
+                    if let Some(reason) = loss {
+                        omitted.note(&shape, reason);
+                    }
                     omitted.frame(&shape, &mut props, "", format_args!("{address}"));
                     props.push(crate::Key::wire("src"), source);
                     out.add(&path, ElementKind::Picture, props);

@@ -98,7 +98,7 @@ pub(crate) mod ole_metadata;
     feature = "pptx",
     feature = "xlsx"
 ))]
-mod picture_source;
+pub(crate) mod picture_source;
 #[cfg(feature = "ppt")]
 pub mod ppt;
 #[cfg(feature = "pptx")]
