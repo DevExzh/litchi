@@ -5,7 +5,7 @@ use super::{
     ARRAY, BRAI, CF, CONTINUE, DV, EOF, FORMULA, LBL, OBJ, SHARED_FORMULA, binary, extern_sheets,
     formula_anchor, raw_records, rules,
 };
-use crate::formula_metadata::{formula_payload_parts, validate_formula_extra, visit_formula_names};
+use crate::formula_metadata::{formula_payload_parts, validate_formula_extra, visit_formula_links};
 use crate::list_object::{self, ListObjectCollector, ListObjectSourceMetadata};
 use crate::ole_object::ObjSubrecord;
 
@@ -47,6 +47,22 @@ pub(in crate::cell_values) fn visit(
     skip: std::ops::Range<usize>,
     accept: &mut dyn FnMut(usize, u32, Option<usize>) -> bool,
 ) -> Option<bool> {
+    visit_links(workbook, skip, &mut |owner, link, at| match link {
+        Link::Name(n) => accept(owner, n, at),
+        Link::Sheet(_) => false,
+    })
+}
+
+pub(in crate::cell_values) enum Link {
+    Name(u32),
+    Sheet(u16),
+}
+
+pub(in crate::cell_values) fn visit_links(
+    workbook: &[u8],
+    skip: std::ops::Range<usize>,
+    accept: &mut dyn FnMut(usize, Link, Option<usize>) -> bool,
+) -> Option<bool> {
     let records = raw_records(workbook).ok()?;
     let links = extern_sheets(workbook, &records).ok()?;
     let mut tables = None;
@@ -65,7 +81,7 @@ pub(in crate::cell_values) fn visit(
         let p = &workbook[record.start + 4..record.end];
         let mut used = false;
         let mut scan = |tokens: &[u8]| -> Option<()> {
-            visit_formula_names(tokens, kind, &mut |xti, ordinal, offset| {
+            visit_formula_links(tokens, kind, &mut |xti, ordinal, offset| {
                 // External names use the external book's own ordinal space.
                 let local = xti.is_none_or(|index| {
                     links
@@ -78,7 +94,17 @@ pub(in crate::cell_values) fn visit(
                         .as_ptr_range()
                         .contains(&tokens.as_ptr())
                         .then(|| tokens.as_ptr().addr() - workbook.as_ptr().addr() + offset);
-                    used |= accept(owner, ordinal, at);
+                    if let Some(ordinal) = ordinal {
+                        used |= accept(owner, Link::Name(ordinal), at);
+                    }
+                    if let Some(xti) = xti {
+                        let at = if ordinal.is_some() {
+                            at.and_then(|a| a.checked_sub(2))
+                        } else {
+                            at
+                        };
+                        used |= accept(owner, Link::Sheet(xti), at);
+                    }
                 }
             })
             .ok()

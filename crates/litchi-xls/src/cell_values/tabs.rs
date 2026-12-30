@@ -17,6 +17,7 @@
 //! Sheet references retain their XTI slots, including deleted references.
 //! A surviving formula can still use a name scoped to the removed sheet.
 
+mod copy;
 mod history;
 mod names;
 pub(super) use history::require_untracked;
@@ -76,8 +77,12 @@ pub(super) enum TabChangeKind {
         order: Vec<usize>,
         movement: Movement,
     },
-    /// An empty worksheet inserted at `position`.
-    Insert { position: usize, name: String },
+    /// A new tab, optionally copied from a source catalog position.
+    Insert {
+        position: usize,
+        name: String,
+        copy: Option<usize>,
+    },
     /// The tab at source `position` removed.
     Remove {
         position: usize,
@@ -373,10 +378,11 @@ pub(super) fn rewrite(
                 plan.push(source_planned(index)?);
             }
         },
-        TabChangeKind::Insert { position, name } => {
-            let template = template.ok_or_else(|| {
-                Error::InvalidData("tab insertion requires an empty worksheet template".into())
-            })?;
+        TabChangeKind::Insert {
+            position,
+            name,
+            copy,
+        } => {
             if *position > old_count {
                 return Err(Error::refused(
                     RefusalKind::InvalidValue,
@@ -385,26 +391,29 @@ pub(super) fn rewrite(
                 ));
             }
             for index in 0..old_count {
-                if index == *position {
-                    plan.push(Planned {
-                        source: None,
-                        body: bound_sheet_body(name)?,
-                        stream: &template.stream,
-                        stream_origin: template.origin,
-                        state: 0,
-                    });
-                }
                 plan.push(source_planned(index)?);
             }
-            if *position == old_count {
-                plan.push(Planned {
+            let mut body = bound_sheet_body(name)?;
+            let (stream, stream_origin) = if let Some(from) = copy {
+                let tab = tabs
+                    .get(*from)
+                    .ok_or_else(|| Error::WorksheetNotFound("copy source".into()))?;
+                body[5] = tab.kind;
+                (&workbook[tab.start..tab.end], tab.start)
+            } else {
+                let template = template.ok_or(Error::Internal("missing new worksheet template"))?;
+                (template.stream.as_slice(), template.origin)
+            };
+            plan.insert(
+                *position,
+                Planned {
                     source: None,
-                    body: bound_sheet_body(name)?,
-                    stream: &template.stream,
-                    stream_origin: template.origin,
+                    body,
+                    stream,
+                    stream_origin,
                     state: 0,
-                });
-            }
+                },
+            );
         },
     }
     if plan.is_empty() || plan.len() > usize::from(u16::MAX) {
@@ -570,6 +579,7 @@ pub(super) fn rewrite(
         let start = output.len();
         charts.append(&mut output, planned.stream)?;
         if planned.source.is_none()
+            && template.is_some()
             && let Some(sheet) = tabs.iter().find(|tab| tab.kind == 0)
         {
             crate::sheet_features::edit::inherit_calculation(
@@ -617,6 +627,18 @@ pub(super) fn rewrite(
     {
         let tab = &tabs[*position];
         crate::sheet_features::detach_drawings(&mut output, &workbook[tab.start..tab.end])?;
+    }
+    if let TabChangeKind::Insert {
+        position,
+        copy: Some(from),
+        ..
+    } = kind
+    {
+        copy::finish(
+            &mut output,
+            *from + usize::from(*position <= *from),
+            *position,
+        )?;
     }
     Ok(output)
 }

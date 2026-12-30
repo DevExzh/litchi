@@ -4299,7 +4299,19 @@ impl Edit {
     /// Returns a typed name, uniqueness, position, protection, macro-project,
     /// dependency-closure, exclusivity or allocation refusal without staging.
     pub(crate) fn insert_sheet(&mut self, position: Position, name: &str) -> Result<()> {
+        self.insert_tab(position, name, None)
+    }
+
+    pub(crate) fn insert_tab(
+        &mut self,
+        position: Position,
+        name: &str,
+        copy: Option<usize>,
+    ) -> Result<()> {
         self.require_tab_edit(true)?;
+        if copy.is_some() {
+            tabs::require_untracked(&self.source)?;
+        }
         structural::validate_sheet_name(name)?;
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         if catalog
@@ -4319,12 +4331,16 @@ impl Edit {
                 "worksheet insertion position is outside the tab catalog",
             ));
         }
-        let template = tabs::empty_worksheet_template()?;
+        let template = copy
+            .is_none()
+            .then(tabs::empty_worksheet_template)
+            .transpose()?;
         let kind = tabs::TabChangeKind::Insert {
             position: position.get(),
             name: name.to_string(),
+            copy,
         };
-        self.stage_tab_change(&catalog, kind, Some(&template))
+        self.stage_tab_change(&catalog, kind, template.as_ref())
     }
 
     /// Removes a worksheet or chart tab and its complete substream.
@@ -6172,17 +6188,31 @@ impl SemanticPatch {
                 movement.write(&mut forward, &mut inverse, &inverse_order);
                 (Ok(forward), Ok(inverse))
             },
-            tabs::TabChangeKind::Insert { position, name } => {
+            tabs::TabChangeKind::Insert {
+                position,
+                name,
+                copy,
+            } => {
                 let target = tabs::semantic_tab_target(*position);
                 let mut inverse_preconditions = preconditions(names(&change.target_names));
-                inverse_preconditions.insert("empty".to_string(), serde_json::Value::Bool(true));
+                let mut value = serde_json::json!({ "name": name });
+                if let Some(from) = copy {
+                    value["from"] = (*from).into();
+                    let catalog = tabs::catalog(&change.workbook)?;
+                    inverse_preconditions.insert(
+                        "fingerprint".into(),
+                        tabs::fingerprint(&change.workbook, &catalog[*position]).into(),
+                    );
+                } else {
+                    inverse_preconditions.insert("empty".into(), true.into());
+                }
                 (
                     PatchOperation::new(
                         limits,
                         "sheet.insert",
                         target.clone(),
                         preconditions(names(&change.source_names)),
-                        serde_json::json!({ "name": name }),
+                        value,
                     ),
                     PatchOperation::new(
                         limits,
@@ -7364,7 +7394,16 @@ fn apply_tab_semantic(
         },
         "sheet.insert" => {
             let position = tabs::parse_semantic_tab_target(&operation.target)?;
-            transaction.insert_sheet(Position::new(position), name()?)
+            let copy = operation
+                .value
+                .get("from")
+                .map(|from| {
+                    from.as_u64()
+                        .and_then(|v| usize::try_from(v).ok())
+                        .ok_or_else(|| Error::InvalidData("invalid sheet copy source".into()))
+                })
+                .transpose()?;
+            transaction.insert_tab(Position::new(position), name()?, copy)
         },
         "sheet.remove" => {
             let position = tabs::parse_semantic_tab_target(&operation.target)?;

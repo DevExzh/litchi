@@ -207,8 +207,13 @@ pub(crate) fn add_sheet(
         .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
-    edit.insert_sheet(Position::new(position), &name)
-        .map_err(native_edit_error)?;
+    if let Some(path) = node.copy_source() {
+        let source = resolve_sheet(file, &PathArg::parse(path)?)?;
+        edit.copy_sheet(Position::new(source), Position::new(position), &name)
+    } else {
+        edit.insert_sheet(Position::new(position), &name)
+    }
+    .map_err(native_edit_error)?;
     let native = edit.commit().map_err(native_edit_error)?;
     let mut commit = finish_commit(file, native, 1, limits)?;
     if color.flatten().is_some() || filter.is_some() {
@@ -514,7 +519,7 @@ impl Xls {
                     return self.add_feature(&parent_node, kind, implied, &node, limits);
                 }
             }
-            if !node.kind_name().eq_ignore_ascii_case("sheet") {
+            if node.copy_source().is_none() && !node.kind_name().eq_ignore_ascii_case("sheet") {
                 return super::layout::add_axis(self, &parent, &node, limits);
             }
             add_sheet(self, &parent, &node, limits)

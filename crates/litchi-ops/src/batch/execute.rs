@@ -705,6 +705,7 @@ fn admit_on<'a>(
             }
             if item.from.is_some()
                 && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)
+                    || cfg!(feature = "xls") && format == Some(FileFormat::Xls)
                     || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx)
                     || cfg!(feature = "docx") && format == Some(FileFormat::Docx)
                     || cfg!(feature = "doc") && format == Some(FileFormat::Doc))
@@ -731,11 +732,12 @@ fn admit_on<'a>(
             };
             let at = placement(item, false)?;
             let node = NewNode::wire(kind);
-            #[cfg(any(feature = "pptx", feature = "doc", feature = "docx"))]
+            #[cfg(any(feature = "xls", feature = "pptx", feature = "doc", feature = "docx"))]
             let node = match (format, item.from.as_deref()) {
-                (Some(FileFormat::Pptx | FileFormat::Doc | FileFormat::Docx), Some(path)) => {
-                    NewNode::copy_from(path)
-                },
+                (
+                    Some(FileFormat::Xls | FileFormat::Pptx | FileFormat::Doc | FileFormat::Docx),
+                    Some(path),
+                ) => NewNode::copy_from(path),
                 _ => node,
             };
             let node = match &props {
