@@ -8,6 +8,7 @@
 
 mod chart;
 mod connector;
+mod ole;
 mod table;
 use crate::Code;
 use crate::node::spec::{
@@ -19,6 +20,7 @@ use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
 pub(super) use chart::CHART_FRAME;
 use chart::{CHART_PROPS, SERIES_PROPS};
 pub(super) use connector::CONNECTOR_FRAME;
+pub(super) use ole::OLE_FRAME;
 pub(super) use table::TABLE_FRAME;
 
 /// A node kind in a legacy PowerPoint presentation.
@@ -1817,7 +1819,7 @@ macro_rules! frame_tables {
 }
 frame_tables! {
     GROUP_FRAME: GROUP_PROPS => Group,
-    OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
+    MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 
 pub(super) fn is_link_key(name: &str) -> bool {

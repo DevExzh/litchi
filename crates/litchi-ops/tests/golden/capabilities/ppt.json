@@ -3022,7 +3022,7 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3035,14 +3035,14 @@
       },
       "properties": {
         "alt": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3053,32 +3053,32 @@
           "get": true
         },
         "name": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "progId": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3087,6 +3087,18 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -4854,24 +4866,6 @@
       "reason": "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels.",
       "subject": "operation",
       "verb": "set"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "ole",
-      "context": "object-storage",
-      "code": "unsupported_type",
-      "followUp": "PPT OLE object writes",
-      "reason": "Embedded objects cannot be added to PPT, so insert the object in PowerPoint."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "ole",
-      "context": "object-storage",
-      "code": "unsupported_property",
-      "followUp": "PPT OLE object writes",
-      "reason": "An embedded object cannot be replaced by editing its frame, so replace the object in PowerPoint."
     },
     {
       "subject": "operation",

@@ -1,5 +1,6 @@
 //! Replace picture-frame BLIPs without changing any other consumers of a slot.
 mod add;
+mod ole;
 use std::collections::HashMap;
 
 use litchi_odraw::image::{self, builder::BlipBuilder};

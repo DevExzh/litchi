@@ -65,6 +65,7 @@ pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
     &spec::PICTURE_WRITE_TABLE.prop_aliases();
 pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] = &spec::TABLE_FRAME.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
+pub(crate) static OLE_ALIASES: &[crate::registry::PropAlias] = &spec::OLE_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
@@ -97,6 +98,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "ole",
     "linebreak",
     "picture",
     "table",
@@ -218,26 +220,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedProperty,
         follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
         reason: "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "add",
-            element: "ole",
-            context: "object-storage",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPT OLE object writes",
-        reason: "Embedded objects cannot be added to PPT, so insert the object in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "ole",
-            context: "object-storage",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "PPT OLE object writes",
-        reason: "An embedded object cannot be replaced by editing its frame, so replace the object in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {

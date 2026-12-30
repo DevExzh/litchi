@@ -545,11 +545,8 @@ fn move_and_swap_choose_link_ranges_together() {
             let pair = format!("{first}{second}");
             let file = page(&format!("{pair}{c}"));
             let opaque = left.starts_with('<') || right.starts_with('<');
-            let expected = if opaque {
-                format!("{}{}", wrap("left", left, &b), wrap("right", right, &a))
-            } else {
-                format!("{second}{first}")
-            };
+            // A link and all it holds stay with their drawing.
+            let expected = format!("{second}{first}");
             let result = file.edit(|tx| tx.swap(path, other)).unwrap();
             assert!(xml(result.file()).contains(&expected), "{left:?} {right:?}");
             assert_eq!(

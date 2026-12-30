@@ -16,7 +16,7 @@
 //! | `set <file> <path> --prop k=v... [--find T] [--replace T] [--unsupported P]` | `File::apply_with` with a `set` item (`--find T` is `--prop find=T`, `--replace T` is `--prop replace=T`) |
 //! | `add <file> <parent> (--type T \| --from P) [--prop k=v...] [--index N \| --after P \| --before P] [--unsupported P]` | `File::apply_with` with an `add` item |
 //! | `remove <file> <path> [--prop k=v...]` | `File::apply` with a `remove` item |
-//! | `move <file> <path> [--to P] [--index N \| --after P \| --before P]` | `File::apply` with a `move` item |
+//! | `move <file> <path> [--to P] [--index N \| --after P \| --before P] [--prop k=v...] [--unsupported P]` | `File::apply_with` with a `move` item |
 //! | `swap <file> <path1> <path2>` | `File::apply` with a `swap` item |
 //! | `batch <file> (--input F \| --commands JSON) [--atomic \| --best-effort] [--unsupported P]` | `batch::from_bytes` with its required `SourceLimits`, then `File::batch_with` |
 //! | `capabilities (<file> \| --format T)` | `File::capabilities` or `Capabilities::of` |

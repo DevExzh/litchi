@@ -361,6 +361,50 @@ fn anchor_error() -> Error {
     .with_format(FileFormat::Odp)
 }
 
+/// A shared link can already have its children painted out of XML order.
+/// Keep its original XML intact and use explicit indices for the visual
+/// order in that case. The insertion must be on one side of each link.
+pub(super) fn keep_links(
+    objects: &[Object],
+    order: &mut [usize],
+    added: std::ops::Range<usize>,
+) -> Result<Option<Vec<usize>>> {
+    if !objects.iter().any(|o| o.shared_link_members().is_some()) {
+        return Ok(None);
+    }
+    let mut ranks = vec![0; order.len()];
+    for (slot, &i) in order.iter().enumerate() {
+        ranks[i] = slot;
+    }
+    let mut intact = true;
+    for (i, object) in objects.iter().enumerate() {
+        if let Some(link) = object.shared_link_members() {
+            if (ranks[link.start] < added.start) != (ranks[i] < added.start) {
+                return Err(unsupported_target(
+                    "choose a position before or after the drawings that share a link",
+                ));
+            }
+            intact &= ranks[i] == ranks[link.start] + (i - link.start);
+        }
+    }
+    if intact {
+        return Ok(None);
+    }
+    // Keep XML order on either side. In particular, two overlapping
+    // ranges of paint indices can both depend on the original tie order.
+    let (mut left, mut right) = (0, added.end);
+    for (i, &rank) in ranks.iter().enumerate() {
+        if rank < added.start {
+            order[left] = i;
+            left += 1;
+        } else if rank >= added.end {
+            order[right] = i;
+            right += 1;
+        }
+    }
+    Ok(Some(ranks))
+}
+
 /// Inserting a drawing must not change the relative order of the old
 /// siblings. Resolve the new slot separately because adding a missing
 /// index can change how Impress interprets every gap in the old list.
@@ -377,7 +421,8 @@ pub(super) fn insertion(
     let n = objects.len();
     if placement.is_none()
         && (z.is_none() && !objects.iter().any(|o| o.z_index().is_some())
-            || !scene.can_reorder(file.content_xml()?, objects))
+            || !scene.can_reorder(file.content_xml()?, objects)
+                && !objects.iter().any(|o| o.shared_link_members().is_some()))
     {
         let mut edits = Vec::new();
         if z.is_some() {
@@ -389,19 +434,20 @@ pub(super) fn insertion(
     let requested = placement
         .map(|p| slot(file, page, p, &order, &[]))
         .transpose()?;
+    let z_key = || {
+        node.props()
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("zorder"))
+            .map_or("zorder", |(key, _)| key.as_str())
+    };
     let position = if z.is_some() {
         let rank = effective(&mut objects.iter(), &[z])
             .iter()
             .position(|&i| i == n)
             .expect("inserted drawing");
         if requested.is_some_and(|at| at != rank) {
-            let wire = node
-                .props()
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("zorder"))
-                .map_or("zorder", |(key, _)| key.as_str());
             return Err(super::add_property(
-                wire,
+                z_key(),
                 "zorder conflicts with the requested drawing position. Omit zorder or change the position",
             ));
         }
@@ -420,7 +466,35 @@ pub(super) fn insertion(
         at
     };
     order.insert(position, n);
+    let ranks = keep_links(objects, &mut order, position..position + 1).map_err(|err| {
+        if z.is_some() && requested.is_none() {
+            super::add_property(
+                z_key(),
+                "zorder splits a shared drawing link. Choose a position outside the link",
+            )
+        } else {
+            err
+        }
+    })?;
     let mut edits = Vec::new();
+    if let (Some(pivot), Some(ranks)) = (z, &ranks) {
+        // Equal indices retain XML order. Spend an index only where the
+        // requested paint order runs backwards across XML positions.
+        let mut slots = vec![0; order.len()];
+        for (slot, &i) in order.iter().enumerate() {
+            slots[ranks[i]] = slot;
+        }
+        let mut index_value = 0u32;
+        for (rank, &slot) in slots.iter().enumerate() {
+            if rank == position {
+                index_value = pivot;
+            } else if rank > 0 && slot < slots[rank - 1] {
+                index_value = index_value.saturating_add(1);
+            }
+            edits.push(index(page, slot, Some(index_value)));
+        }
+        return Ok((order, edits, position));
+    }
     for (slot, &i) in order.iter().enumerate() {
         if let Some(pivot) = z {
             let rank = if slot < position {
@@ -429,6 +503,8 @@ pub(super) fn insertion(
                 pivot.saturating_add((slot - position) as u32)
             };
             edits.push(index(page, slot, Some(rank)));
+        } else if let Some(ranks) = &ranks {
+            edits.push(index(page, slot, Some(ranks[i] as u32)));
         } else if i != n && objects[i].z_index().is_some() {
             edits.push(index(page, slot, None));
         }
