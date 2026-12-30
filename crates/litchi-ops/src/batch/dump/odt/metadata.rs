@@ -97,7 +97,8 @@ pub(in crate::batch::dump) fn document_properties(
         warn(out, message, Some("metadata"));
     }
     let before = out.items.len();
-    let mut omitted = odt.dump_regions(&mut |header, props| {
+    let mut sections = Vec::new();
+    let mut omitted = odt.dump_regions(&mut sections, &mut |header, props| {
         out.add(
             "/",
             if header {
@@ -109,6 +110,11 @@ pub(in crate::batch::dump) fn document_properties(
         );
     })?;
     let limits = SemanticLimits::default();
+    for name in sections {
+        out.warnings.push(Error::new(Code::UnsupportedElement, format!(
+            "dump omits the boundary, columns, protection, hidden state and links of header or footer section {name:?}"
+        )));
+    }
     if out.items.len() > before
         && (out.items.len() > limits.max_operations()
             || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
@@ -131,7 +137,13 @@ pub(in crate::batch::dump) fn document_properties(
     // A settings-only edit must not consume a slot or snapshot needed by
     // an existing definition, header or footer. Reuse the root set if present.
     super::definitions(out, root, blank)?;
-    if !settings.is_empty() {
+    if !settings.is_empty() && out.marks.blocks.limited {
+        warn(
+            out,
+            "dump skipped ODT defaults and page settings to stay within replay limits",
+            Some("docDefaults"),
+        );
+    } else if !settings.is_empty() {
         limits::append_settings(out, settings, root_set);
     }
     Ok(())

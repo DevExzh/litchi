@@ -11,6 +11,8 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
     pub(super) emitted: bool,
+    structured_notes: bool,
+    pub(super) blocks: super::blocks::Budget,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
     comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
@@ -34,7 +36,7 @@ fn warn(out: &mut Out, bit: u16, message: &'static str) {
 /// Give up the marks when replaying them would exceed a limit, so that the
 /// text around them still replays.
 pub(super) fn remove(out: &mut Out) {
-    if std::mem::take(&mut out.marks.emitted) {
+    if !out.marks.structured_notes && std::mem::take(&mut out.marks.emitted) {
         out.items.retain(|item| {
             !item
                 .kind
@@ -65,6 +67,8 @@ pub(in crate::batch::dump) fn mark(
     node: &Node<'_>,
     path: &str,
     run: usize,
+    doc: &super::super::Doc,
+    notes: &mut [usize; 2],
 ) -> Result<()> {
     let kind = node.kind();
     let Some(leaf) = node.as_odt().and_then(|n| n.leaf()) else {
@@ -88,12 +92,26 @@ pub(in crate::batch::dump) fn mark(
             warn(out, 32, message);
         }
     } else {
+        if path.contains("/footnote[") || path.contains("/endnote[") {
+            out.skip(node);
+            return Ok(());
+        }
+        let ordinal = &mut notes[usize::from(kind == ElementKind::Endnote)];
+        if leaf.xml().contains(":section") {
+            *ordinal += 1;
+            out.marks.structured_notes = true;
+            out.marks.blocks.expanded = true;
+            out.add(path, kind, Props::new());
+            let target = format!("{path}/{}[{ordinal}]", kind.as_str());
+            return super::blocks::Blocks::story(out, node, &target, doc);
+        }
         let text = super::super::text(node)?;
         // A replay refuses longer text.
         if text.len() > MAX_TEXT {
             out.skip(node);
             return Ok(());
         }
+        *ordinal += 1;
         props.push(crate::Key::wire("text"), super::super::break_lines(&text));
         if story::note_loses(leaf) {
             warn(
@@ -241,6 +259,14 @@ pub(in crate::batch::dump) fn defer_break(
 /// Every reply depends only on an earlier comment, so any prefix is valid.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
+        return;
+    }
+    if out.marks.blocks.limited {
+        super::metadata::warn(
+            out,
+            "dump skipped deferred ODT comments and breaks to stay within the replay limits",
+            None,
+        );
         return;
     }
     // A flattened native list inserts paragraphs in the replay. Shift

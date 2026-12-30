@@ -1,4 +1,5 @@
 //! Publish formatted ODT paragraphs together before adding their inline children.
+pub(super) mod blocks;
 pub(super) mod drawing;
 mod history;
 pub(super) mod marks;
@@ -86,6 +87,9 @@ pub(super) fn omitted(
         if explicit {
             *warned |= 8;
         }
+        if props.get(crate::Key::wire("listStyle")).is_none() && p.implicit_bullet() {
+            props.push(crate::Key::wire("listStyle"), "bullet");
+        }
         let kind = props
             .get(crate::Key::wire("listStyle"))
             .and_then(super::PropValue::as_text)
@@ -160,46 +164,6 @@ pub(super) fn omitted(
     }
 }
 
-/// Native items retain their structural addresses in the source. Replay
-/// builds their labeled paragraphs directly under the new body.
-pub(super) fn list(
-    out: &mut Out,
-    node: &Node<'_>,
-    doc: &super::Doc,
-    paragraphs: &mut usize,
-    depth: u8,
-) -> Result<()> {
-    let before = *paragraphs;
-    for child in super::children(node) {
-        let item = child?;
-        for block in super::children(&item) {
-            let block = block?;
-            match block.kind() {
-                ElementKind::Paragraph => {
-                    *paragraphs += 1;
-                    super::paragraph(
-                        out,
-                        &block,
-                        "/body",
-                        &format!("/body/p[{paragraphs}]"),
-                        false,
-                        doc,
-                    )?;
-                },
-                ElementKind::List if depth < 8 => list(out, &block, doc, paragraphs, depth + 1)?,
-                _ => out.skip(&block),
-            }
-        }
-    }
-    if depth == 0 && *paragraphs != before {
-        let expanded = out.marks.lists.last().map_or(0, |pair| pair.1);
-        out.marks
-            .lists
-            .push((before - expanded, expanded + *paragraphs - before));
-    }
-    Ok(())
-}
-
 /// Keep the original paragraph and all rich runs when replay has no
 /// space for an extra layout-only set on the cell's first paragraph.
 fn layout_only(item: &BatchItem<'_>) -> bool {
@@ -227,6 +191,7 @@ pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
         && let Some(props) = &run.props
         && props.len() == 1
         && let Some(text) = props.get(crate::Key::wire("text"))
+        && text.as_text().is_some_and(|s| !s.contains('\u{b}'))
     {
         set.props
             .get_or_insert_default()

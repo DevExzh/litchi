@@ -5,6 +5,8 @@
 mod defaults;
 #[path = "odt_document/replay.rs"]
 mod replay;
+#[path = "odt_document/sections.rs"]
+mod sections;
 
 use litchi_core::FileFormat;
 use litchi_ops::batch::{self, Options, Unsupported};
