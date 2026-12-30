@@ -310,9 +310,7 @@ pub(crate) fn apply(
     let mut applied = *change;
     applied.border_color = None;
     for (index, (style, shift, color_shift)) in edges.into_iter().enumerate() {
-        let color = change
-            .edge_color(index)
-            .or_else(|| (index == 4 && style == Some(BorderStyle::None)).then_some(None));
+        let color = change.edge_color(index);
         if style.is_none() && color.is_none() {
             continue;
         }
@@ -328,6 +326,9 @@ pub(crate) fn apply(
         } else {
             was_drawn
         };
+        // Remove both the palette fallback and any XFExt color when a
+        // visible line goes away. An already absent edge stays untouched.
+        let color = color.or_else(|| (was_drawn && !drawn).then_some(None));
         let word = if index < 2 { &mut borders } else { &mut lower };
         let current = ((*word >> color_shift) & 0x7f) as u16;
         applied.border_colors[index] = color;

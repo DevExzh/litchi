@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 
 /// Open, read, query and edit Office documents through Litchi's unified
 /// operations layer.
@@ -44,6 +44,29 @@ pub(crate) struct Cli {
 }
 
 impl Cli {
+    pub(crate) fn parse_ordered() -> Result<Self, clap::Error> {
+        let mut matches = Self::command().try_get_matches()?;
+        // Capture positions before clap moves the values into separate vectors.
+        let mut before_clear = Vec::new();
+        if let Some(("set", set)) = matches.subcommand()
+            && let Some(clears) = set.indices_of("clear")
+        {
+            let mut props = set.indices_of("props").into_iter().flatten().peekable();
+            for clear in clears {
+                let mut count = 0;
+                while props.next_if(|&i| i < clear).is_some() {
+                    count += 1;
+                }
+                before_clear.push(count);
+            }
+        }
+        let mut cli = Self::from_arg_matches_mut(&mut matches)?;
+        if let Command::Set(set) = &mut cli.command {
+            set.before_clear = before_clear;
+        }
+        Ok(cli)
+    }
+
     /// Whether `--json` was given.
     pub(crate) const fn json(&self) -> bool {
         self.json
@@ -337,9 +360,15 @@ pub(crate) struct Set {
     #[arg(
         long = "prop",
         value_name = "KEY=VALUE",
-        required_unless_present_any = ["find", "replace"]
+        required_unless_present_any = ["find", "replace", "clear"]
     )]
     pub(crate) props: Vec<String>,
+    /// Remove a direct property. Repeat for several keys marked clearable in the schema.
+    #[arg(long, value_name = "KEY", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub(crate) clear: Vec<String>,
+    /// Number of --prop values since the preceding clear, in argument order.
+    #[arg(skip)]
+    pub(crate) before_clear: Vec<usize>,
     /// Text to find: the same as `--prop find=TEXT` (OfficeCLI's option).
     #[arg(long, value_name = "TEXT")]
     pub(crate) find: Option<String>,
