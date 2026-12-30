@@ -903,6 +903,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("link", "https://example.test/added")],
         start: false,
     },
+    Recipe {
+        format: "ppt",
+        element: "ole",
+        fixture: "ole/ppt/ppt_with_png.ppt",
+        parent: "/slide[1]",
+        props: &[("src", "data:text/plain;base64,TGl0Y2hp")],
+        start: false,
+    },
     // A PPT equation names its content as one of `latex`, `omml` and `mtef`.
     Recipe {
         format: "ppt",

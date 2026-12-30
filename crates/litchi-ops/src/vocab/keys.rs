@@ -1584,7 +1584,7 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 /// `presetId` (int): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
-/// `preview` (string): ole in docx, pptx, xlsx.
+/// `preview` (string): ole in docx, ppt, pptx, xlsx.
 pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
 /// `previewPart` (string, read only): ole in xlsx.
@@ -7881,7 +7881,7 @@ pub mod ole {
     pub const PART_NAME: PropKey<Text> = PropKey::new("partName");
 
     /// `preview` (string), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
     /// `previewPart` (string, read only), scoped to the `ole` element.
@@ -7909,7 +7909,7 @@ pub mod ole {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
 
     /// `width` (int | length), scoped to the `ole` element.
