@@ -44,6 +44,7 @@ pub(crate) struct Sections {
 
 #[derive(Debug, Default)]
 struct Section {
+    name: Option<String>,
     list: Option<List>,
     members: Vec<Member>,
 }
@@ -108,6 +109,26 @@ impl Sections {
     }
 }
 
+/// The section that loses this member and the slide that will open it.
+pub(crate) fn removing(xml: &[u8], id: u32, index: usize) -> Result<Option<(String, Option<u32>)>> {
+    let Some(lists) = scan(xml)? else {
+        return Ok(None);
+    };
+    for (i, section) in lists.sections.iter().enumerate() {
+        if section.members.iter().any(|m| m.id == id) {
+            let name = section.name.as_deref().unwrap_or("");
+            let warning = format!(
+                "Removed slide {} from section {} {name:?}.",
+                index + 1,
+                i + 1
+            );
+            let first = section.members.iter().find(|m| m.id != id).map(|m| m.id);
+            return Ok(Some((warning, first)));
+        }
+    }
+    Ok(None)
+}
+
 /// Scan the section lists of a presentation part. `None` when it has no
 /// section extension.
 pub(crate) fn scan(xml: &[u8]) -> Result<Option<Sections>> {
@@ -151,7 +172,14 @@ pub(crate) fn scan(xml: &[u8]) -> Result<Option<Sections>> {
             let mut role = classify(parent, space, element, &reader)?;
             if matches!(role, Role::Section(_)) {
                 role = Role::Section(sections.len());
-                sections.push(Section::default());
+                sections.push(Section {
+                    name: litchi_ooxml_common::xml::unqualified_attribute_value(
+                        element,
+                        b"name",
+                        reader.decoder(),
+                    )?,
+                    ..Section::default()
+                });
             }
             match role {
                 Role::SectionExtension => {

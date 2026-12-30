@@ -171,7 +171,7 @@ pub(super) fn follow(
 }
 
 /// Whether a text names columns of a table, as in `Sales[Price]`.
-pub(super) fn is_named(text: &[u8], table: &str) -> bool {
+pub(crate) fn is_named(text: &[u8], table: &str) -> bool {
     text.windows(table.len() + 1).any(|part| {
         part.last() == Some(&b'[') && part[..table.len()].eq_ignore_ascii_case(table.as_bytes())
     })
