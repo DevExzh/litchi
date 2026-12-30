@@ -44,7 +44,11 @@ impl Docx {
         let placement = node.placement();
         match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body | Kind::Cell | Kind::Sdt) => {
-                let (container, anchor, visible) = slot::paragraph(self, parent, placement)?;
+                let slot::Slot {
+                    owner: container,
+                    anchor,
+                    paragraph: visible,
+                } = slot::resolve(self, parent, &container_path(parent)?, placement, None)?;
                 let (paragraph, list) =
                     new_paragraph_with_list(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
@@ -502,7 +506,13 @@ impl Docx {
                 if node.kind == Kind::Paragraph
                     && matches!(parent.steps().last(), Some(ElementStep::CustomXml(_))) =>
             {
-                slot::moved(self, &parent_node(self, node)?, node, Position::new(0))?
+                moved_anchor(
+                    self,
+                    &parent_node(self, node)?,
+                    node,
+                    Some(step),
+                    Position::new(0),
+                )?
             },
             Placement::End
                 if node.kind == Kind::Paragraph
@@ -515,37 +525,21 @@ impl Docx {
             },
             Placement::Start => (parent.clone(), ElementAnchor::Start),
             Placement::End => (parent.clone(), ElementAnchor::End),
-            Placement::Position(position) if node.kind == Kind::Paragraph => {
-                slot::moved(self, &parent_node(self, node)?, node, *position)?
-            },
             Placement::Position(position) => {
-                let parent_node = parent_node(self, node)?;
-                let anchor = moved_anchor(self, &parent_node, node, step, *position)?;
-                (parent.clone(), anchor)
-            },
-            Placement::Into(target, Some(at)) if node.kind == Kind::Paragraph => {
-                let target_node = resolve_path(self, target)?;
-                if path_with(&target_node, None) == path_with(&parent_node(self, node)?, None) {
-                    slot::moved(self, &target_node, node, *at)?
-                } else {
-                    let (owner, anchor, _) =
-                        slot::paragraph(self, &target_node, Some(&Placement::Position(*at)))?;
-                    (owner, anchor)
-                }
+                moved_anchor(self, &parent_node(self, node)?, node, Some(step), *position)?
             },
             Placement::Into(target, index) => {
                 let target_node = resolve_path(self, target)?;
                 let container = container_path(&target_node)?;
-                let anchor = match index {
-                    None => ElementAnchor::End,
-                    Some(position) if container == parent => {
-                        moved_anchor(self, &target_node, node, step, *position)?
-                    },
-                    Some(position) => {
-                        block_anchor(self, &target_node, &container, None, Some(*position))?
-                    },
-                };
-                (container, anchor)
+                if let Some(position) = index {
+                    let same = container == parent
+                        || node.kind == Kind::Paragraph
+                            && path_with(&target_node, None)
+                                == path_with(&parent_node(self, node)?, None);
+                    moved_anchor(self, &target_node, node, same.then_some(step), *position)?
+                } else {
+                    (container, ElementAnchor::End)
+                }
             },
         };
         self.owner().check_source()?;
@@ -638,76 +632,28 @@ pub(super) fn block_anchor(
     placement: Option<&Placement<'_>>,
     index: Option<Position>,
 ) -> Result<ElementAnchor> {
-    let at_visible = |position: Position| -> Result<ElementAnchor> {
-        let blocks =
-            container_of(parent)?.ok_or_else(|| refusal("the DOCX parent holds no blocks"))?;
-        let addressable: Vec<_> = blocks.iter().filter(slot::addressable).collect();
-        match addressable.get(position.get()) {
-            None if position.get() == addressable.len() => Ok(ElementAnchor::End),
-            None => Err(Error::new(
-                Code::OutOfRange,
-                "the DOCX insertion position is outside its container",
-            )
-            .with_format(FileFormat::Docx)),
-            Some(block) => Ok(ElementAnchor::Before(raw_step(docx, block)?)),
-        }
-    };
-    if let Some(position) = index {
-        return at_visible(position);
-    }
-    match placement {
-        None | Some(Placement::End) => Ok(ElementAnchor::End),
-        Some(Placement::Start) => Ok(ElementAnchor::Start),
-        Some(Placement::Position(position)) => at_visible(*position),
-        Some(Placement::Before(path) | Placement::After(path)) => {
-            let sibling = element_path(&resolve_path(docx, path)?)?;
-            let (owner, step) = sibling
-                .split_last()
-                .ok_or_else(|| refusal("the placement target is the body"))?;
-            if owner != *container {
-                return Err(refusal(
-                    "a placement target must be a child of the same container",
-                ));
-            }
-            Ok(if matches!(placement, Some(Placement::Before(_))) {
-                ElementAnchor::Before(step)
-            } else {
-                ElementAnchor::After(step)
-            })
-        },
-        Some(Placement::Into(path, index)) => {
-            let target = resolve_path(docx, path)?;
-            if container_path(&target)? != *container {
-                return Err(refusal("the placement parent must match the add parent"));
-            }
-            index.map_or(Ok(ElementAnchor::End), at_visible)
-        },
-    }
+    let indexed = index.map(Placement::Position);
+    slot::resolve(
+        docx,
+        parent,
+        container,
+        indexed.as_ref().or(placement),
+        None,
+    )?
+    .direct(container)
 }
 
-/// The raw leaf step of a visible block.
-fn raw_step(docx: &Docx, block: &litchi_docx::IndexedBlock) -> Result<ElementStep> {
-    let position = raw_position(docx, block)?;
-    Ok(match block.kind() {
-        litchi_docx::BlockKind::Paragraph | litchi_docx::BlockKind::Equation => {
-            ElementStep::Paragraph(position)
-        },
-        litchi_docx::BlockKind::Table => ElementStep::Table(position),
-        litchi_docx::BlockKind::ContentControl => ElementStep::ContentControl(position),
-        _ => return Err(refusal("the DOCX block is not an anchor")),
-    })
-}
-
-/// The anchor that moves `node` (whose leaf step is `step`) to visible
-/// position `position` among its parent's children after it is taken out.
+/// The source step is present only for a move within the visible parent.
+/// Exclude it when counting the remaining siblings.
 fn moved_anchor(
     docx: &Docx,
     parent: &Node<'_>,
     node: &Node<'_>,
-    step: ElementStep,
+    step: Option<ElementStep>,
     position: Position,
-) -> Result<ElementAnchor> {
-    if let ElementStep::Row(source) = step {
+) -> Result<(ElementPath, ElementAnchor)> {
+    let container = container_path(parent)?;
+    if let Some(ElementStep::Row(source)) = step {
         let rows = Nav::rows(parent)?.len();
         let target = position.get();
         if target >= rows {
@@ -717,34 +663,30 @@ fn moved_anchor(
             )
             .with_format(FileFormat::Docx));
         }
-        return Ok(if target < source.get() {
-            ElementAnchor::Before(ElementStep::Row(Position::new(target)))
-        } else if target + 1 == rows {
-            ElementAnchor::End
-        } else {
-            ElementAnchor::Before(ElementStep::Row(Position::new(target + 1)))
-        });
+        return Ok((
+            container,
+            if target < source.get() {
+                ElementAnchor::Before(ElementStep::Row(Position::new(target)))
+            } else if target + 1 == rows {
+                ElementAnchor::End
+            } else {
+                ElementAnchor::Before(ElementStep::Row(Position::new(target + 1)))
+            },
+        ));
     }
-    let blocks = container_of(parent)?.ok_or_else(|| refusal("the DOCX parent holds no blocks"))?;
-    let source = element_path(node)?;
-    let mut remaining = Vec::new();
-    for block in blocks.iter().filter(slot::addressable) {
-        let step = raw_step(docx, &block)?;
-        if source.steps().last() != Some(&step) {
-            remaining.push(step);
-        }
+    let slot = slot::resolve(
+        docx,
+        parent,
+        &container,
+        Some(&Placement::Position(position)),
+        step.map(|_| node),
+    )?;
+    if node.kind == Kind::Paragraph {
+        Ok((slot.owner, slot.anchor))
+    } else {
+        let anchor = slot.direct(&container)?;
+        Ok((container, anchor))
     }
-    Ok(match remaining.get(position.get()) {
-        Some(step) => ElementAnchor::Before(*step),
-        None if position.get() == remaining.len() => ElementAnchor::End,
-        None => {
-            return Err(Error::new(
-                Code::OutOfRange,
-                "the DOCX move destination is outside its container",
-            )
-            .with_format(FileFormat::Docx));
-        },
-    })
 }
 
 /// The visible sibling position a run or row placement names, as an

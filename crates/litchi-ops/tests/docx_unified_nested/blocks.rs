@@ -632,3 +632,29 @@ fn moving_a_word_element_with_a_wrapper_local_prefix_names_the_namespace() {
         }
     }
 }
+
+#[test]
+fn a_table_placement_at_a_wrapped_paragraph_explains_the_alternative() {
+    let file = open(false, document(&table(&custom(&paragraph("First")))));
+    let target = format!("{CELL}/p[1]");
+    for placement in [
+        Placement::Position(litchi_core::Position::new(0)),
+        Placement::before(target.as_str()).unwrap(),
+        Placement::after(target.as_str()).unwrap(),
+    ] {
+        let error = file
+            .add(
+                CELL,
+                NewNode::wire("table")
+                    .prop(Key::wire("rows"), "1")
+                    .prop(Key::wire("cols"), "1")
+                    .at(placement),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+        assert!(
+            error.message().contains("custom XML") && error.message().contains("append"),
+            "{error}"
+        );
+    }
+}

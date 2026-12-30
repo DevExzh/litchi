@@ -1,114 +1,151 @@
-//! A flattened block has two parents. The visible one owns the path while
-//! the innermost XML wrapper owns the physical insertion slot.
+//! A visible position can belong to a custom XML wrapper. Resolve the
+//! physical owner together with the anchor so an ordinal is never reused
+//! under a different parent.
 
 use super::{
     Docx, ElementAnchor, ElementPath, ElementStep, Kind, Node, Placement, Position, Result,
-    block_anchor, container_of, container_path, parent_node, path_with, raw_step, refusal,
+    container_of, container_path, element_path, parent_node, path_with, raw_position, refusal,
     resolve_path,
 };
-use litchi_docx::{BlockKind, IndexedBlock};
+use litchi_docx::BlockKind;
 
-pub(super) fn paragraph(
+pub(super) struct Slot {
+    pub owner: ElementPath,
+    pub anchor: ElementAnchor,
+    pub paragraph: Option<Position>,
+}
+
+impl Slot {
+    // Tables, equations and objects need an anchor directly in their owner.
+    pub(super) fn direct(self, container: &ElementPath) -> Result<ElementAnchor> {
+        if self.owner != *container {
+            return Err(refusal(
+                "the placement is inside custom XML. Choose an unwrapped sibling or append to the parent",
+            ));
+        }
+        Ok(self.anchor)
+    }
+}
+
+pub(super) fn resolve(
     docx: &Docx,
     parent: &Node<'_>,
+    container: &ElementPath,
     placement: Option<&Placement<'_>>,
-) -> Result<(ElementPath, ElementAnchor, Option<Position>)> {
-    let container = container_path(parent)?;
-    let ordinary = block_anchor(docx, parent, &container, placement, None);
-    let error = match ordinary {
-        Ok(anchor) => return Ok((container, anchor, None)),
-        Err(e) if e.code() == crate::Code::UnsupportedCapability => e,
-        Err(e) => return Err(e),
+    moving: Option<&Node<'_>>,
+) -> Result<Slot> {
+    let direct = |anchor| Slot {
+        owner: container.clone(),
+        anchor,
+        paragraph: None,
     };
-    let blocks = container_of(parent)?.ok_or_else(|| refusal("select a block container"))?;
-    let (block, after) = match placement {
-        Some(Placement::Before(at) | Placement::After(at)) => {
-            let sibling = resolve_path(docx, at)?;
-            if path_with(&parent_node(docx, &sibling)?, None) != path_with(parent, None) {
-                return Err(error);
+    let at = match placement {
+        None | Some(Placement::End) => return Ok(direct(ElementAnchor::End)),
+        Some(Placement::Start) => return Ok(direct(ElementAnchor::Start)),
+        Some(Placement::Position(at)) => *at,
+        Some(Placement::Into(path, index)) => {
+            if container_path(&resolve_path(docx, path)?)? != *container {
+                return Err(refusal("the placement parent must match the add parent"));
             }
-            (
-                sibling.block()?,
-                matches!(placement, Some(Placement::After(_))),
-            )
+            let Some(at) = index else {
+                return Ok(direct(ElementAnchor::End));
+            };
+            *at
         },
-        Some(Placement::Start) => (blocks.iter().find(addressable), false),
-        Some(Placement::Position(at)) => (blocks.iter().filter(addressable).nth(at.get()), false),
-        Some(Placement::Into(owner, Some(at)))
-            if container_path(&resolve_path(docx, owner)?)? == container =>
+        Some(Placement::Before(path) | Placement::After(path)) => {
+            let sibling = resolve_path(docx, path)?;
+            let (owner, step) = element_path(&sibling)?
+                .split_last()
+                .ok_or_else(|| refusal("the placement target is the body"))?;
+            let after = matches!(placement, Some(Placement::After(_)));
+            let anchor = if after {
+                ElementAnchor::After(step)
+            } else {
+                ElementAnchor::Before(step)
+            };
+            if owner == *container {
+                return Ok(direct(anchor));
+            }
+            if path_with(&parent_node(docx, &sibling)?, None) != path_with(parent, None) {
+                return Err(refusal(
+                    "a placement target must be a child of the same container",
+                ));
+            }
+            let block = sibling
+                .block()?
+                .filter(|block| block.is_wrapped())
+                .ok_or_else(|| refusal("select a wrapped paragraph, table or content control"))?;
+            let blocks =
+                container_of(parent)?.ok_or_else(|| refusal("the DOCX parent holds no blocks"))?;
+            let count = blocks
+                .iter()
+                .take(block.position().get() + usize::from(after))
+                .filter(|b| b.kind() == BlockKind::Paragraph)
+                .count();
+            return Ok(Slot {
+                owner,
+                anchor,
+                paragraph: Some(Position::new(count)),
+            });
+        },
+    };
+    let blocks = container_of(parent)?.ok_or_else(|| refusal("the DOCX parent holds no blocks"))?;
+    let skip = match moving {
+        Some(node) => Some(
+            node.block()?
+                .ok_or_else(|| refusal("select a block to move"))?
+                .position(),
+        ),
+        None => None,
+    };
+    let mut index = 0;
+    let mut paragraphs = 0;
+    for block in blocks.iter() {
+        if Some(block.position()) == skip
+            || !matches!(
+                Kind::of_block(block.kind()),
+                Some(Kind::Paragraph | Kind::Table | Kind::Sdt | Kind::Equation)
+            )
         {
-            (blocks.iter().filter(addressable).nth(at.get()), false)
+            continue;
+        }
+        if index == at.get() {
+            let (owner, position, paragraph) = if block.is_wrapped() {
+                let mut path = container.steps().to_vec();
+                let position = super::super::element::wrapped_position(docx, &block, &mut path)?;
+                (
+                    ElementPath::new(path),
+                    position,
+                    Some(Position::new(paragraphs)),
+                )
+            } else {
+                (container.clone(), raw_position(docx, &block)?, None)
+            };
+            let anchor = ElementAnchor::Before(match block.kind() {
+                BlockKind::Paragraph | BlockKind::Equation => ElementStep::Paragraph(position),
+                BlockKind::Table => ElementStep::Table(position),
+                BlockKind::ContentControl => ElementStep::ContentControl(position),
+                _ => return Err(refusal("the DOCX block is not an anchor")),
+            });
+            return Ok(Slot {
+                owner,
+                anchor,
+                paragraph,
+            });
+        }
+        index += 1;
+        paragraphs += usize::from(block.kind() == BlockKind::Paragraph);
+    }
+    if index == at.get() {
+        return Ok(direct(ElementAnchor::End));
+    }
+    Err(crate::Error::new(
+        crate::Code::OutOfRange,
+        if moving.is_some() {
+            "the DOCX move destination is outside its container"
+        } else {
+            "the DOCX insertion position is outside its container"
         },
-        _ => return Err(error),
-    };
-    let block = block.filter(IndexedBlock::is_wrapped).ok_or(error)?;
-    let ordinal = blocks
-        .iter()
-        .take(block.position().get() + usize::from(after))
-        .filter(|b| b.kind() == BlockKind::Paragraph)
-        .count();
-    let (owner, step) = physical(docx, container, &block)?;
-    let anchor = if after {
-        ElementAnchor::After(step)
-    } else {
-        ElementAnchor::Before(step)
-    };
-    Ok((owner, anchor, Some(Position::new(ordinal))))
-}
-
-fn physical(
-    docx: &Docx,
-    owner: ElementPath,
-    block: &IndexedBlock,
-) -> Result<(ElementPath, ElementStep)> {
-    if !block.is_wrapped() {
-        return Ok((owner, raw_step(docx, block)?));
-    }
-    let mut path = owner.steps().to_vec();
-    let position = super::super::element::wrapped_position(docx, block, &mut path)?;
-    let step = match block.kind() {
-        BlockKind::Paragraph | BlockKind::Equation => ElementStep::Paragraph(position),
-        BlockKind::Table => ElementStep::Table(position),
-        BlockKind::ContentControl => ElementStep::ContentControl(position),
-        _ => return Err(refusal("select a paragraph, table or content control")),
-    };
-    Ok((ElementPath::new(path), step))
-}
-
-pub(super) fn moved(
-    docx: &Docx,
-    parent: &Node<'_>,
-    node: &Node<'_>,
-    at: Position,
-) -> Result<(ElementPath, ElementAnchor)> {
-    let blocks = container_of(parent)?.ok_or_else(|| refusal("select a block container"))?;
-    let container = container_path(parent)?;
-    let source = node
-        .block()?
-        .ok_or_else(|| refusal("select a paragraph to move"))?;
-    let mut remaining = blocks
-        .iter()
-        .filter(addressable)
-        .filter(|block| block.position() != source.position());
-    for _ in 0..at.get() {
-        remaining.next().ok_or_else(|| {
-            crate::Error::new(
-                crate::Code::OutOfRange,
-                "the DOCX move destination is outside its container",
-            )
-            .with_format(litchi_core::FileFormat::Docx)
-        })?;
-    }
-    let Some(block) = remaining.next() else {
-        return Ok((container, ElementAnchor::End));
-    };
-    let (owner, step) = physical(docx, container, &block)?;
-    Ok((owner, ElementAnchor::Before(step)))
-}
-
-pub(super) fn addressable(block: &IndexedBlock) -> bool {
-    matches!(
-        Kind::of_block(block.kind()),
-        Some(Kind::Paragraph | Kind::Table | Kind::Sdt | Kind::Equation)
     )
+    .with_format(litchi_core::FileFormat::Docx))
 }
