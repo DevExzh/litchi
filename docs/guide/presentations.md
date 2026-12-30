@@ -824,7 +824,8 @@ color or `none`, when present. Picture placement and opacity edits use
 the visible fill. New tiles use a top-left origin, and changing only the
 opacity keeps the origin of the current tiles. LibreOffice may
 center tiles when opening a PPT file. Use `none` to follow the master
-again on a slide or disable the fill on a master. The page needs a
+again on a slide or disable the fill on a master. Setting a local fill
+creates a missing slide background rectangle. A master needs an existing
 background rectangle.
 Earlier content remains recoverable in the incremental save.
 

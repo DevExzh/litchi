@@ -5225,15 +5225,6 @@
     },
     {
       "subject": "operation",
-      "verb": "set",
-      "element": "slide",
-      "context": "background-fill",
-      "code": "unsupported_property",
-      "followUp": "Use a direct fill on a page with a unique background rectangle",
-      "reason": "A slide without a unique background shape cannot accept a fill, so change its background in PowerPoint."
-    },
-    {
-      "subject": "operation",
       "verb": "add",
       "element": "notes",
       "context": "notes-page",

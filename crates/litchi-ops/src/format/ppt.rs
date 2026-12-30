@@ -181,16 +181,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "set",
-            element: "slide",
-            context: "background-fill",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "Use a direct fill on a page with a unique background rectangle",
-        reason: "A slide without a unique background shape cannot accept a fill, so change its background in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "add",
             element: "notes",
             context: "notes-page",

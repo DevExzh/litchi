@@ -92,13 +92,31 @@ impl<'a> Host<'a> {
         count: u32,
         last: u32,
     ) -> Result<Vec<u8>> {
+        self.insert(source, added, count, last, &self.owners)
+    }
+
+    pub(super) fn append_background(&self, id: u32) -> Result<Vec<u8>> {
+        let mut added = Vec::new();
+        escher::append_background(&mut added, id, None).map_err(|_| unsupported())?;
+        // Insert before the solver, without growing the group itself.
+        self.insert(self.owners[0], &added, 1, id, &self.owners[..3])
+    }
+
+    fn insert(
+        &self,
+        source: &[u8],
+        added: &[u8],
+        count: u32,
+        last: u32,
+        parents: &[&[u8]],
+    ) -> Result<Vec<u8>> {
         let offset = |r: &[u8]| r.as_ptr() as usize - source.as_ptr() as usize;
         let end = offset(self.group()) + self.group().len();
         let mut bytes = Vec::with_capacity(source.len() + added.len());
         bytes.extend_from_slice(&source[..end]);
         bytes.extend_from_slice(added);
         bytes.extend_from_slice(&source[end..]);
-        for owner in self.owners {
+        for owner in parents {
             let at = offset(owner) + 4;
             let len = u32::try_from(owner.len() - wire::HEADER_LEN + added.len())
                 .map_err(|_| unsupported())?;

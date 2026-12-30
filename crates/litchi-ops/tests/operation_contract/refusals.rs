@@ -251,11 +251,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
     let shapes = || fixture("unified-ops/acceptance-fixtures/elements.ppt");
     let other = || fixture("poi/test-data/slideshow/bug61881.ppt");
     match (verb, context) {
-        ("set", "background-fill") => change(
-            &fixture("ole/ppt/text-margins.ppt"),
-            s,
-            &["background=123456"],
-        ),
         ("remove", "native-slide-dependencies") => fixture("govdocs1/ppt/123307.ppt")
             .remove("/slide[1]")
             .map(drop),
