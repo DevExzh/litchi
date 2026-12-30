@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.
 - In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
-- ODT and FODT table cells now support numbers, dates, times, percentages, currency amounts and Writer formulas with cached results.
+- ODT and FODT table cells support numbers, dates, times, percentages, currency amounts and Writer formulas. Editing an input clears dependent stored results.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
