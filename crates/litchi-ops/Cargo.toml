@@ -137,9 +137,11 @@ ppt     = [
     "dep:litchi-cfb",
     "dep:litchi-ograph",
     "dep:litchi-ole-common",
+    "dep:litchi-ooxml-common",
     "dep:litchi-ppt",
     "dep:litchi-xls",
     "dep:litchi-sign",
+    "opc",
 ]
 pptx    = [
     "dep:base64",

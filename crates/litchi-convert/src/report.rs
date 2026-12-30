@@ -678,6 +678,11 @@ pub enum Reason {
         /// The cache, view or layout feature that prevented conversion.
         detail: &'static str,
     },
+    /// Deleted text in a source story may be visible in the output.
+    UnresolvedDeletion {
+        /// Which parts of the document to check before sharing.
+        warning: &'static str,
+    },
     /// An explicit source item is outside the verified conversion subset.
     UnmappedSourceItem {
         /// Source field, element, attribute or RTF control with its context.
