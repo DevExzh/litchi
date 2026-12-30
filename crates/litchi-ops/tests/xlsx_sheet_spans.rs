@@ -2,7 +2,7 @@
 #![cfg(feature = "xlsx")]
 
 use litchi_opc::{OpcPackage, PackURI};
-use litchi_ops::{BatchItem, BatchMode, Key, open_bytes, props};
+use litchi_ops::{BatchItem, BatchMode, Code, Key, open_bytes, props};
 
 const BOOK: &str = "/xl/workbook.xml";
 const CALC: &str = "/xl/worksheets/sheet1.xml";
@@ -100,4 +100,18 @@ fn inserting_inside_a_span_recalculates_without_rewriting_the_sheet() {
     let original = OpcPackage::from_bytes(&source(), Default::default()).unwrap();
     assert_eq!(xml(&package, CALC), xml(&original, CALC));
     assert!(xml(&package, BOOK).contains("fullCalcOnLoad=\"1\""));
+}
+
+#[test]
+fn authored_names_use_excel_utf16_limits_and_reject_tabs_before_writing() {
+    let file = open_bytes(source()).unwrap();
+    for name in ["x\ty".to_owned(), "📈".repeat(16)] {
+        let error = file
+            .set("/Red", props! {Key::wire("name")=>name})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("name"));
+    }
+    let valid = format!("{}a", "📈".repeat(15));
+    file.set("/Red", props! {Key::wire("name")=>valid}).unwrap();
 }
