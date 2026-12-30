@@ -253,3 +253,23 @@ fn reading_the_view_allocates_nothing() {
     assert!(text.contains(" spaceBefore=12pt"));
     assert!(text.contains(" x=2cm width=300pt fill=auto rotation=15.5"));
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn walking_cell_text_borrows_the_parser_runs() {
+    let rows = r"\trowd\cellx1000\cellx2000\pard\intbl A\cell B\cell\row ".repeat(1000);
+    let file = litchi_ops::open_bytes(format!(r"{{\rtf1\ansi {rows}}}").into_bytes()).unwrap();
+    let cells = file.query("tc").unwrap();
+    let mut total = 0;
+    let count = allocations(|| {
+        for cell in cells {
+            for p in cell.unwrap().children() {
+                for r in p.unwrap().children() {
+                    total += r.unwrap().view().text().unwrap().unwrap().len();
+                }
+            }
+        }
+    });
+    assert_eq!(total, 2000);
+    assert!(count < 32, "cell traversal allocated {count} times");
+}

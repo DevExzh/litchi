@@ -83,9 +83,9 @@ enum State<'f> {
         doc: &'f super::Rtf,
         body: Body<'f>,
     },
-    Cell {
-        doc: &'f super::Rtf,
-        paragraphs: litchi_rtf::text::Paragraphs<'f>,
+    CellText {
+        parent: Node<'f>,
+        count: usize,
     },
     Paragraph {
         doc: &'f super::Rtf,
@@ -144,12 +144,9 @@ impl<'f> Children<'f> {
                 doc: parent.doc,
                 body: Body::new(parent.doc),
             },
-            Kind::Cell => match parent.cell_view().ok() {
-                Some(doc) => State::Cell {
-                    doc,
-                    paragraphs: doc.0.package.body().paragraphs(),
-                },
-                None => State::None,
+            Kind::Cell | Kind::Paragraph if parent.cell_text_count().is_some() => State::CellText {
+                parent: *parent,
+                count: parent.cell_text_count().unwrap_or_default(),
             },
             Kind::Paragraph => match paragraph.or_else(|| parent.story_paragraph()) {
                 Some((doc, paragraph)) => {
@@ -179,9 +176,6 @@ impl<'f> Children<'f> {
 
     /// The child kinds walked, in order.
     fn kinds(&self) -> &'static [Kind] {
-        if matches!(self.state, State::Paragraph {doc,..} if doc.0.cell.is_some()) {
-            return &[Kind::Run];
-        }
         match self.kind {
             // Views list a story's paragraphs; the query walker does not
             // descend into header/footer stories.
@@ -211,10 +205,7 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
-            (State::Cell { doc, paragraphs }, Kind::Paragraph) => {
-                return Some(Node::in_cell(doc, position, paragraphs.next()?));
-            },
-            (State::Cell { .. }, _) => return None,
+            (State::CellText { .. }, _) => return None,
             (State::Body { doc, body }, Kind::Paragraph) => {
                 if !self.filter.contains(Kind::Table) {
                     return Some(Node::paragraph(doc, position, body.paragraphs.next()?));
@@ -509,6 +500,19 @@ impl<'f> Iterator for Children<'f> {
     type Item = Result<Node<'f>>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let State::CellText { parent, count } = &self.state {
+            let kind = if self.kind == Kind::Cell {
+                Kind::Paragraph
+            } else {
+                Kind::Run
+            };
+            if self.ordinal >= *count || !self.filter.contains(kind) {
+                return None;
+            }
+            let i = self.ordinal;
+            self.ordinal += 1;
+            return Some(parent.cell_child(i));
+        }
         while let Some(kind) = self.kinds().get(usize::from(self.phase)).copied() {
             if self.filter.contains(kind)
                 && let Some(node) = self.produce(kind)

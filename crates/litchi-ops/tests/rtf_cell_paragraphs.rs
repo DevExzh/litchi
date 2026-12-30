@@ -210,3 +210,61 @@ fn each_cell_can_revise_its_own_alignment_in_a_batch() {
         }
     }
 }
+
+#[test]
+fn cell_runs_and_marks_use_the_state_at_their_own_position() {
+    let file = open_bytes(
+        br"{\rtf1\ansi\fs40 Mid\par
+\trowd\cellx1400\cellx3000\pard\intbl\b A\b0\cell B\cell\row
+\trowd\cellx1400\cellx3000\intbl A \b x\cell B\cell\row
+\trowd\cellx1400\cellx3000\intbl\qc A\par\pard\intbl\qr B\cell C\cell\row
+\trowd\cellx1400\cellx3000\intbl D\cell E\cell\row}"
+            .as_slice(),
+    )
+    .unwrap();
+    assert_eq!(prop(&file, RUN, "size"), "20pt");
+    assert_eq!(prop(&file, &format!("{NEXT}/r[1]"), "bold"), "false");
+    assert_eq!(
+        prop(&file, "/body/tbl[1]/tr[2]/tc[2]/p[1]/r[1]", "bold"),
+        "true"
+    );
+    assert_eq!(
+        prop(&file, "/body/tbl[1]/tr[3]/tc[2]/p[1]", "align"),
+        "right"
+    );
+    assert_eq!(
+        prop(&file, "/body/tbl[1]/tr[4]/tc[1]/p[1]", "align"),
+        "right"
+    );
+}
+
+#[test]
+fn queries_include_every_cell_even_when_the_mark_group_spans_cells() {
+    for src in [
+        br"{\rtf1\trowd\cellx1400\cellx3000\pard\plain\intbl {A}{\fs20 \cell \cell }\row}"
+            .as_slice(),
+        br"{\rtf1\trowd\cellx1400\cellx3000\pard\plain\intbl {A}{\b B}{\b\cell C\cell }\row}",
+        br"{\rtf1{\header\trowd\cellx1000\intbl Header\cell\row}\pard Body\par}",
+        include_bytes!("../../../test-data/microsoft-office/word/word-tables-layout.rtf"),
+        include_bytes!("../../../test-data/rtf/table-cell-vertical-merge.rtf"),
+    ] {
+        let f = open_bytes(src).unwrap();
+        let mut count = 0;
+        for n in f.query("tc").unwrap() {
+            let cell = n.unwrap();
+            let path = cell.path().to_string();
+            let mut paras = Vec::new();
+            for (i, p) in cell.children().enumerate() {
+                let p = p.unwrap();
+                let pp = format!("{path}/p[{}]", i + 1);
+                assert_eq!(p.path().to_string(), pp);
+                paras.push(text(&f, &pp));
+            }
+            assert!(!paras.is_empty(), "{path}");
+            count += paras.len();
+            assert_eq!(paras.join("\n"), text(&f, &path));
+        }
+        assert!(count > 0);
+        assert_eq!(f.query("tc > p").unwrap().count(), count);
+    }
+}

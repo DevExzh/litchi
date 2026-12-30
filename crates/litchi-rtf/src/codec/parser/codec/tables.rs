@@ -75,6 +75,7 @@ impl<'a> Parser<'a> {
         let level = if raw_level >= 2 { raw_level } else { 1 };
         if level == 1 {
             self.observe_cell_text();
+            self.record_cell_run(text);
         }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
@@ -163,6 +164,7 @@ impl<'a> Parser<'a> {
                 &mut self.current_cell_paragraphs,
                 "table-cell paragraphs",
             )?;
+            self.record_cell_mark();
             self.current_cell_paragraphs
                 .push(crate::CellParagraph::new(start, end, frame, true, format));
             self.current_cell_paragraph_start = end
@@ -196,6 +198,7 @@ impl<'a> Parser<'a> {
         let end = self.current_cell_text.len();
         if self.current_cell_paragraphs.is_empty() || self.current_cell_paragraph_start <= end {
             reserve_final_paragraph(&mut self.current_cell_paragraphs, "table-cell paragraphs")?;
+            self.record_cell_mark();
             self.current_cell_paragraphs.push(crate::CellParagraph::new(
                 self.current_cell_paragraph_start,
                 end,
@@ -557,6 +560,7 @@ impl<'a> Parser<'a> {
                         .as_ref()
                         .map_or(0, crate::content::table::Table::row_count);
                     self.record_cell_source(table, row, index);
+                    self.text_provenance.grid_mut().finish();
                     // Text between the row definition and the first cell
                     // stands in front of the table.
                     if (row, index) == (0, 0) {

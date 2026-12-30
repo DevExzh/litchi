@@ -172,3 +172,34 @@ impl Parser<'_> {
             .push_annotation(index, StorySource { text, terminator });
     }
 }
+
+impl Parser<'_> {
+    pub(super) fn record_cell_run(&mut self, text: &[u8]) {
+        let Some(state) = self.states.last() else {
+            return;
+        };
+        if state.revision_type == Some(crate::RevisionType::Deletion) {
+            return;
+        }
+        // Body text buffers tabs together with the surrounding literal
+        // text. Unicode sequences and group boundaries split the runs.
+        let next = matches!(
+            self.tokens.get(self.text_origin),
+            Some(Token::Text(_) | Token::Control(ControlWord::Tab))
+        )
+        .then_some(self.pos);
+        self.text_provenance.grid_mut().run(
+            &state.formatting,
+            self.current_cell_text.len(),
+            text,
+            self.text_origin,
+            next,
+        );
+    }
+
+    pub(super) fn record_cell_mark(&mut self) {
+        if let Some(state) = self.states.last() {
+            self.text_provenance.grid_mut().paragraph(&state.paragraph);
+        }
+    }
+}

@@ -241,18 +241,13 @@ impl<'f> Navigate<'f> for Nav<'f> {
                         .map(|paragraph| Node::paragraph(doc, Position::new(position), paragraph))
                 })))
             },
-            (Kind::Cell, Kind::Paragraph) => {
-                let doc = parent.cell_view()?;
-                let Some(index) = pick(select, doc.0.package.paragraph_count()) else {
+            (Kind::Cell, Kind::Paragraph) | (Kind::Paragraph, Kind::Run)
+                if parent.cell_text_count().is_some() =>
+            {
+                let Some(index) = pick(select, parent.cell_text_count().unwrap_or_default()) else {
                     return Ok(Lookup::NotApplicable);
                 };
-                Ok(found(index.and_then(|i| {
-                    Some(Node::in_cell(
-                        doc,
-                        Position::new(i),
-                        doc.0.package.paragraph_at(i)?,
-                    ))
-                })))
+                Ok(found(index.map(|i| parent.cell_child(i)).transpose()?))
             },
             (Kind::Paragraph, Kind::Run) => {
                 let doc = parent.doc;
@@ -273,7 +268,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
-            (Kind::Paragraph, _) if parent.doc.0.cell.is_some() => Ok(Lookup::NotApplicable),
+            (Kind::Paragraph, _) if matches!(parent.item, Item::CellParagraph(..)) => {
+                Ok(Lookup::NotApplicable)
+            },
             (Kind::Paragraph, kind @ (Kind::Hyperlink | Kind::Picture)) => {
                 let paragraph = parent.body_paragraph().map(|p| (doc, p));
                 let Some((doc, paragraph)) = paragraph.or_else(|| parent.story_paragraph()) else {

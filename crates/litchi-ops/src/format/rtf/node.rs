@@ -24,7 +24,7 @@ use crate::node::{
     Children as ViewChildren, Format, NodePath, PathStep, Preview, Project, ViewOptions,
 };
 
-/// The longest RTF path: `/body/tbl[N]/tr[N]/tc[N]`.
+/// The longest inline RTF path: `/body/tbl[N]/tr[N]/tc[N]`.
 const MAX_STEPS: usize = 4;
 const _: () = assert!(MAX_STEPS <= crate::node::INLINE_STEPS);
 
@@ -34,7 +34,7 @@ const _: () = assert!(MAX_STEPS <= crate::node::INLINE_STEPS);
 /// is its name, read from the node's style.
 #[derive(Clone, Copy)]
 pub(crate) struct Steps {
-    positions: [usize; MAX_STEPS],
+    pub(super) positions: [usize; MAX_STEPS],
     kinds: [Kind; MAX_STEPS],
     len: u8,
 }
@@ -46,8 +46,7 @@ impl Steps {
         len: 0,
     };
 
-    /// These steps followed by `kind` at `position`; a path at the longest
-    /// RTF depth keeps its steps (no RTF element nests deeper).
+    /// Cell text stores its final paragraph and run numbers on the item.
     pub(super) const fn then(mut self, kind: Kind, position: Position) -> Self {
         if (self.len as usize) < MAX_STEPS {
             self.kinds[self.len as usize] = kind;
@@ -72,6 +71,8 @@ pub(crate) enum Item<'f> {
     Paragraph(litchi_rtf::text::Paragraph<'f>),
     /// A borrowed main-story character run.
     Run(litchi_rtf::text::Run<'f>),
+    CellParagraph(litchi_rtf::text::CellParagraph<'f>, usize),
+    CellRun(litchi_rtf::text::Run<'f>, usize, usize),
     /// A paragraph of a header/footer story.
     StoryParagraph {
         section: usize,
@@ -336,7 +337,7 @@ impl<'f> Node<'f> {
     /// The borrowed native run of a run node.
     pub(super) const fn native_run(&self) -> Option<litchi_rtf::text::Run<'f>> {
         match self.item {
-            Item::Run(run) => Some(run),
+            Item::Run(run) | Item::CellRun(run, ..) => Some(run),
             _ => None,
         }
     }
@@ -355,7 +356,8 @@ impl<'f> Node<'f> {
     /// cells, notes and comments always borrow. A link can include shape text.
     pub fn text(&self) -> Result<Option<Cow<'f, str>>> {
         Ok(match self.item {
-            Item::Run(run) => Some(Cow::Borrowed(run.text())),
+            Item::Run(run) | Item::CellRun(run, ..) => Some(Cow::Borrowed(run.text())),
+            Item::CellParagraph(p, _) => Some(Cow::Borrowed(p.text())),
             Item::Paragraph(paragraph) => Some(
                 paragraph
                     .as_str()
@@ -403,12 +405,10 @@ impl<'f> Node<'f> {
 
     #[must_use]
     pub fn path(&self) -> NodePath<'_> {
-        if let Some(cell) = &self.doc.0.cell {
-            return cell.path(
-                self.doc,
-                self.steps.positions[0],
-                (self.kind == Kind::Run).then_some(self.steps.positions[1]),
-            );
+        match self.item {
+            Item::CellParagraph(_, p) => return self.cell_path(p, None),
+            Item::CellRun(_, p, r) => return self.cell_path(p, Some(r)),
+            _ => {},
         }
         NodePath::inline_with(self.steps.len(), |index| self.step(index)).unwrap_or(NodePath::ROOT)
     }
@@ -432,6 +432,11 @@ impl<'f> Node<'f> {
 
     /// The node's own last path step; `None` for the root.
     pub(super) fn last_step(&self) -> Option<PathStep<'f>> {
+        match self.item {
+            Item::CellParagraph(_, p) => return Some(PathStep::at("p", Position::new(p))),
+            Item::CellRun(_, _, r) => return Some(PathStep::at("r", Position::new(r))),
+            _ => {},
+        }
         self.steps
             .len()
             .checked_sub(1)
@@ -459,6 +464,14 @@ impl<'f> Node<'f> {
     pub(super) fn format_props(&self) -> Format<'f> {
         use super::spec;
         let (props, source) = match self.item {
+            Item::CellParagraph(p, _) => (
+                super::paragraph::readable(p.format()),
+                Props::StoryParagraph {
+                    doc: self.doc,
+                    text: p.text(),
+                    format: p.format(),
+                },
+            ),
             Item::Paragraph(paragraph) => (
                 super::paragraph::readable(paragraph.format()),
                 Props::Paragraph {
@@ -466,7 +479,7 @@ impl<'f> Node<'f> {
                     paragraph,
                 },
             ),
-            Item::Run(run) => (
+            Item::Run(run) | Item::CellRun(run, ..) => (
                 super::scripts::readable(run.format()),
                 Props::Run {
                     doc: self.doc,
@@ -625,22 +638,21 @@ impl<'f> Project<'f> for Node<'f> {
     }
 
     fn style(&self) -> Result<Option<Cow<'_, str>>> {
-        Ok(self
-            .body_paragraph()
-            .and_then(|paragraph| paragraph.format().style())
+        let format = match self.item {
+            Item::CellParagraph(p, _) => Some(p.format()),
+            _ => self.body_paragraph().map(|p| p.format()),
+        };
+        Ok(format
+            .and_then(|format| format.style())
             .and_then(|id| super::paragraph::style(self.doc, id)))
     }
 
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
         let package = &self.doc.0.package;
         let count = match (self.kind, self.body_paragraph()) {
-            (Kind::Cell, _) => match self.item {
-                Item::Cell { value, .. } if value.nested_tables().is_empty() => {
-                    value.paragraphs().len()
-                },
-                _ => return Ok(None),
+            (Kind::Cell, _) | (Kind::Paragraph, None) => {
+                return Ok(self.cell_text_count().map(|n| n as u32));
             },
-            (Kind::Paragraph, Some(p)) if self.doc.0.cell.is_some() => p.runs().count(),
             (Kind::Body, _) => package
                 .paragraph_count()
                 .saturating_add(package.tables().len()),
@@ -656,9 +668,6 @@ impl<'f> Project<'f> for Node<'f> {
                     .saturating_add(super::stories::hyperlinks(self.doc, anchors.clone()).count())
                     .saturating_add(super::stories::pictures(self.doc, anchors).count())
             },
-            // Counting the runs here would parse a separate document for
-            // the entire story even when the caller only reads its text.
-            (Kind::Paragraph, None) => return Ok(None),
             (Kind::Header | Kind::Footer, _) => match self.item {
                 Item::Story { value, .. } => value.paragraphs.len(),
                 _ => 0,
