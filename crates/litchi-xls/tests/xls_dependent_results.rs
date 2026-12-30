@@ -292,3 +292,39 @@ fn older_inverse_restores_its_saved_results_and_expires_other_dependents() {
     assert_eq!(cache(&restored, "Data", 1), FormulaCache::Number(6.));
     assert_eq!(cache(&restored, "Data", 2), FormulaCache::Empty);
 }
+
+#[test]
+fn saved_clear_and_remove_restore_rk_inputs_and_their_dependents() {
+    use litchi_xls::cell_values::SemanticPatch;
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/spreadsheet/SharedFormulaTest.xls"
+    ))
+    .unwrap();
+    for clear in [true, false] {
+        let mut edit = source.edit().unwrap();
+        if clear {
+            edit.set_value(0, at(0), Value::Blank).unwrap();
+        } else {
+            edit.remove_cell(0, at(0)).unwrap();
+        }
+        let (edited, patch) = edit.commit().unwrap().into_parts();
+        let json = patch.semantic().inverse().to_deterministic_json().unwrap();
+        let undo = SemanticPatch::from_deterministic_json(&json).unwrap();
+        let reopened = Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+        let restored = reopened.apply_semantic(&undo).unwrap().into_package();
+        assert_eq!(cache(&restored, "0", 1), FormulaCache::Number(2.));
+        assert_eq!(
+            restored
+                .cell_values()
+                .unwrap()
+                .worksheet(0.into())
+                .unwrap()
+                .unwrap()
+                .cell(at(0))
+                .unwrap()
+                .unwrap()
+                .storage(),
+            litchi_xls::cell_values::Storage::Rk
+        );
+    }
+}

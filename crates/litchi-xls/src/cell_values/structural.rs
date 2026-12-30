@@ -5152,6 +5152,11 @@ fn encode_cell(
     }
     let mut record = Vec::new();
     match (storage, value) {
+        (Storage::Rk, Value::Number(number)) => {
+            let rk = super::encode_rk(*number)
+                .ok_or_else(|| Error::InvalidData("invalid RK patch value".into()))?;
+            record = scalar_record(RK, reference, style, &rk.to_le_bytes());
+        },
         (Storage::Number, Value::Number(number)) => crate::writer::biff::write_number(
             &mut record,
             u32::from(reference.row()),

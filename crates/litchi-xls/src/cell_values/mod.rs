@@ -7845,15 +7845,15 @@ fn apply_structural_cell_semantic(
     }
     match (current, after) {
         (None, Some((storage, value, style))) => {
-            if storage == Storage::MulRk {
+            if matches!(storage, Storage::Rk | Storage::MulRk) {
                 let Value::Number(number) = value else {
                     return Err(Error::InvalidData(
-                        "MulRk structural patch value is not numeric".into(),
+                        "RK structural patch value is not numeric".into(),
                     ));
                 };
                 if encode_rk(number).is_none() {
                     return Err(Error::InvalidData(
-                        "MulRk structural patch value is not RK-representable".into(),
+                        "RK structural patch value is not RK-representable".into(),
                     ));
                 }
                 return transaction.stage_structural(StructuralChange::Cell {
@@ -7861,7 +7861,7 @@ fn apply_structural_cell_semantic(
                     sheet: sheet_index,
                     reference,
                     before: None,
-                    after: Some((Storage::MulRk, Value::Number(number), style)),
+                    after: Some((storage, Value::Number(number), style)),
                 });
             }
             if storage == Storage::LabelSst
@@ -7928,7 +7928,7 @@ fn apply_structural_cell_semantic(
                     insert: true,
                 })?;
             }
-            let represented = if storage == Storage::MulRk {
+            let represented = if matches!(storage, Storage::Rk | Storage::MulRk) {
                 matches!(&value, Value::Number(number) if encode_rk(*number).is_some())
             } else {
                 storage_for_new_value(&value, |text| transaction.has_shared_string(text))
