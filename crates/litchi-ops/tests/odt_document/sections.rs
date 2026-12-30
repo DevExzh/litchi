@@ -224,3 +224,18 @@ fn fields_keep_styled_runs_and_repeated_results_in_place() {
         }
     });
 }
+
+#[test]
+fn a_hidden_header_section_names_the_exposure() {
+    let f = source(
+        "<text:p>A</text:p>",
+        r#"<office:master-styles><style:master-page style:name="Standard"><style:header><text:section text:name="Private" text:display="none"><text:p>Secret</text:p></text:section></style:header></style:master-page></office:master-styles>"#,
+    );
+    assert!(
+        f.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.to_string().contains("Private") && w.to_string().contains("visible"))
+    );
+}

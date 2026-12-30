@@ -112,7 +112,7 @@ pub(in crate::batch::dump) fn document_properties(
     let limits = SemanticLimits::default();
     for name in sections {
         out.warnings.push(Error::new(Code::UnsupportedElement, format!(
-            "dump omits the boundary, columns, protection, hidden state and links of header or footer section {name:?}"
+            "dump omits the boundary, columns, protection, hidden state and links of header or footer section {name:?}. Hidden text can become visible"
         )));
     }
     if out.items.len() > before
