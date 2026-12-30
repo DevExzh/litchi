@@ -79,3 +79,65 @@ fn a_released_anchor_loses_its_fill_and_outer_dividers() {
         );
     }
 }
+
+#[test]
+fn inserted_cells_inherit_the_final_paragraph_mark() {
+    use litchi_ppt::writer::{Paragraph, TextRun};
+    let mut table = Table::new(4, 4).unwrap();
+    table.merge_cells(0, 0, 2, 2).unwrap();
+    for (r, c) in [(1, 2), (2, 1)] {
+        table
+            .set_cell_paragraphs(
+                r,
+                c,
+                vec![
+                    Paragraph::new("First"),
+                    Paragraph::with_runs(vec![
+                        TextRun::new("plain "),
+                        TextRun::new("Style")
+                            .bold()
+                            .italic()
+                            .size(22)
+                            .color_rgb(190, 20, 70),
+                    ])
+                    .center(),
+                ],
+            )
+            .unwrap();
+    }
+    let original = deck(table);
+    for (row, seed) in [(true, ""), (true, "Style"), (true, "🌱"), (false, "")] {
+        let mut edit = original.edit().unwrap();
+        let p = Position::new;
+        let target = super::Target::new(p(0), p(1));
+        if row {
+            edit.insert_table_row(target, p(1), None, &["", "", seed])
+                .unwrap();
+        } else {
+            edit.insert_table_column(target, p(1), None, seed).unwrap();
+        }
+        let saved = edit.commit().unwrap().into_package();
+        let view = saved.presentation().unwrap();
+        let slide = view.slide_at(0).unwrap().unwrap();
+        let grid = slide.shapes().unwrap()[1].as_table().unwrap();
+        let runs = |n| {
+            let (r, c) = if row { (n, 2) } else { (2, n) };
+            slide
+                .shape_text_runs(grid.cell_shape_id(r, c).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        let template = runs(2);
+        assert_eq!(template.text(), "First\rplain Style");
+        let inserted = runs(1);
+        assert_eq!(inserted.text(), seed);
+        assert_eq!(
+            inserted.runs()[0].format,
+            template.runs().last().unwrap().format
+        );
+        assert_eq!(
+            inserted.paragraph_style_at(0),
+            template.paragraph_style_at(template.text().len())
+        );
+    }
+}

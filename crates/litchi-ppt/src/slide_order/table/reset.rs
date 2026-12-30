@@ -10,7 +10,8 @@ use crate::writer::{
 pub(super) fn empty_cell(part: Part<'_>) -> Result<Vec<u8>> {
     super::rewrite::removable(part.shape, false)?;
     let mut shape = Vec::new();
-    append_inserted_cell(&mut shape, word(part.shape, 16)?, "", [0; 4], &[])
+    let body = crate::writer::escher::build_client_textbox("", 4).map_err(|_| unsupported())?;
+    append_inserted_cell(&mut shape, word(part.shape, 16)?, &body, [0; 4], &[])
         .map_err(|_| unsupported())?;
     Ok(shape)
 }

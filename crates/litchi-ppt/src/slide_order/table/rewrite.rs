@@ -55,6 +55,47 @@ fn inherit_style(neighbor: &[u8], style: &mut Vec<u8>) {
     }
 }
 
+// PowerPoint copies the paragraph and character exceptions at the final
+// paragraph mark, including when the new cell has no text. Do not copy
+// the source's hyperlinks, fields or other ranges.
+fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
+    let source = unique(template, &[TEXT])?;
+    let header = blank::find_nested(source, &[RecordType::TextHeaderAtom as u16])?;
+    let kind = header
+        .map(|record| word(record, 8))
+        .transpose()?
+        .unwrap_or(4);
+    let mut body =
+        crate::writer::escher::build_client_textbox(text, kind).map_err(|_| unsupported())?;
+    let style = RecordType::StyleTextPropAtom as u16;
+    if let Some(record) = blank::find_nested(source, &[style])? {
+        let coverage = if let Some(chars) =
+            blank::find_nested(source, &[RecordType::TextCharsAtom as u16])?
+        {
+            wire::payload(chars)?.len() / 2 + 1
+        } else if let Some(bytes) = blank::find_nested(source, &[RecordType::TextBytesAtom as u16])?
+        {
+            wire::payload(bytes)?.len() + 1
+        } else {
+            1
+        };
+        let bytes = wire::payload(record)?;
+        if let Some((pf, cf, _)) = crate::StyleTextPropAtom::frame_runs(bytes, coverage)
+            && let (Some((_, p)), Some((_, c))) = (pf.last(), cf.last())
+        {
+            let count = (text.encode_utf16().count() as u32 + 1).to_le_bytes();
+            let runs = [&count[..], &p[4..], &count[..], &c[4..]].concat();
+            body = blank::replace_nested(&body, &[style], &runs)?;
+        }
+    }
+    if let Some(ruler) = blank::find_nested(source, &[RecordType::TextRulerAtom as u16])? {
+        body.extend_from_slice(ruler);
+        let len = (body.len() - wire::HEADER_LEN) as u32;
+        body[4..8].copy_from_slice(&len.to_le_bytes());
+    }
+    Ok(body)
+}
+
 /// Reject dependencies on a disappearing cell, including hidden text in
 /// the merge area. Ordinary removal intentionally removes its text.
 pub(super) fn removable(cell: &[u8], merge: bool) -> Result<()> {
@@ -386,7 +427,7 @@ pub(super) fn rewrite(
             crate::writer::table::append_inserted_cell(
                 &mut payload,
                 allocate()?,
-                text,
+                &inserted_textbox(template, text)?,
                 bounds([
                     c,
                     r,
