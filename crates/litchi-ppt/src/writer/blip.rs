@@ -6,7 +6,7 @@
 //! `Pictures` BStoreDelay stream.
 
 mod frame;
-pub use frame::replacement_kind;
+pub use frame::{picture_payload, replacement_kind};
 
 use std::io::{self, Write};
 

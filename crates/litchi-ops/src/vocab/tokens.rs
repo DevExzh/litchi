@@ -903,7 +903,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `numFmt`.
+    /// The values of `format`, `numFmt`.
     NumFmt {
         /// `decimal`
         Decimal => "decimal",
@@ -1890,6 +1890,7 @@ token_enum! {
 
 pub mod abstract_num {
     pub use super::Justification;
+    pub use super::NumFmt;
     pub use super::Suff;
     pub use super::Type;
 }
