@@ -26,7 +26,7 @@ struct Fragment {
 // A wrapper may add declarations for its own properties. Only bindings
 // that a travelling fragment could use have to agree. Prefixes may also
 // occur in attribute values (e.g. mc:Ignorable), including as references.
-fn compatible_scopes(
+pub(super) fn compatible_scopes(
     a: &InScopeNamespaces,
     b: &InScopeNamespaces,
     first: &[u8],
