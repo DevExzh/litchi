@@ -213,8 +213,17 @@ pub enum Change {
         /// Zero-based paragraph position.
         paragraph: usize,
     },
-    /// Remove one run.
+    /// Remove a run and allow adjacent character data to join.
     RemoveRun {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based paragraph position.
+        paragraph: usize,
+        /// Zero-based run position.
+        run: usize,
+    },
+    /// Remove a run and keep the neighbouring runs independently addressable.
+    RemoveRunKeepingBoundaries {
         /// The story.
         story: StoryRef,
         /// Zero-based paragraph position.
@@ -545,7 +554,15 @@ impl<'a> Planner<'a> {
                 story,
                 paragraph,
                 run,
+            }
+            | Change::RemoveRunKeepingBoundaries {
+                story,
+                paragraph,
+                run,
             } => {
+                if matches!(change, Change::RemoveRunKeepingBoundaries { .. }) {
+                    self.separate_runs(story, *paragraph, *run)?;
+                }
                 let paragraph = self.paragraph(story, *paragraph)?;
                 let run = paragraph.runs.get(*run).ok_or_else(|| missing("run"))?;
                 self.push(run.range.clone(), Fragment::Delete);

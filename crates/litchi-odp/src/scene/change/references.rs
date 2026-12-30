@@ -72,6 +72,7 @@ impl<'a> Planner<'a> {
                 },
                 Change::RemoveParagraph { .. }
                 | Change::RemoveRun { .. }
+                | Change::RemoveRunKeepingBoundaries { .. }
                 | Change::EditGrid {
                     edit: GridEdit::Remove,
                     ..

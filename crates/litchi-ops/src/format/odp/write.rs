@@ -692,13 +692,23 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.package()?;
     let nodes = resolve_nodes(file, &target, limits)?;
-    if let [node] = nodes.as_slice()
-        && matches!(
-            node.item(),
-            Item::Row(..) | Item::Cell(..) | Item::Column(..)
-        )
-    {
-        return commit_changes(file, &[grid::remove(node)?], limits);
+    if let [node] = nodes.as_slice() {
+        match node.item() {
+            Item::Row(..) | Item::Cell(..) | Item::Column(..) => {
+                return commit_changes(file, &[grid::remove(node)?], limits);
+            },
+            // Only preserve separate addresses when a selector cannot
+            // also remove the adjacent runs in the same splice.
+            Item::Run(story, paragraph, run) => {
+                let change = Change::RemoveRunKeepingBoundaries {
+                    story: story.clone(),
+                    paragraph: *paragraph,
+                    run: *run,
+                };
+                return commit_changes(file, &[change], limits);
+            },
+            _ => {},
+        }
     }
     let scene = file.scene()?;
     let mut changes = Vec::new();

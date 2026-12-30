@@ -264,16 +264,6 @@ pub(super) fn plan_in(
     for change in changes {
         planner.change(change)?;
     }
-    if let [
-        Change::RemoveRun {
-            story,
-            paragraph,
-            run,
-        },
-    ] = changes
-    {
-        planner.separate_runs(story, *paragraph, *run)?;
-    }
     if changes
         .iter()
         .any(|c| matches!(c, Change::RemoveParagraph { .. }))
