@@ -368,8 +368,24 @@ pub(crate) fn read(
     }
     let xf_count = u32::try_from(workbook.styles.cell_xfs.len()).unwrap_or(1);
     let mut shared_rich = HashMap::new();
+    // Table owners are worksheet ordinals in workbook order. Findings use
+    // tab positions, which also count chart sheets.
+    let mut tables = source.structured_tables().iter().peekable();
     for tab in source.sheets() {
         let index = tab.position().get();
+        let location = Location::Sheet { sheet: index };
+        if let Some(position) = tab.worksheet_position() {
+            let mut found = false;
+            while tables
+                .next_if(|(owner, _)| *owner == position.get())
+                .is_some()
+            {
+                found = true;
+            }
+            if found {
+                recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
+            }
+        }
         #[cfg(feature = "ods")]
         if target == FileFormat::Ods {
             storage.push(crate::sheet::model::SheetStorage::default());
@@ -399,47 +415,35 @@ pub(crate) fn read(
             {
                 // If another worksheet feature prevented loading the grid,
                 // the separate sparkline projection can still report a loss.
-                let loc = Location::Sheet { sheet: index };
                 match source.sparklines(position.get()) {
                     Ok(groups) if groups.has_block() => {
-                        recorder.dropped(Category::Sparklines, loc, Reason::NotYetSupported)?
+                        recorder.dropped(Category::Sparklines, location, Reason::NotYetSupported)?
                     },
-                    Err(_) => {
-                        recorder.degraded(Category::Sparklines, loc, Reason::UnreadableSource)?
-                    },
+                    Err(_) => recorder.degraded(
+                        Category::Sparklines,
+                        location,
+                        Reason::UnreadableSource,
+                    )?,
                     _ => {},
                 }
             }
             if sheet.kind == SheetKind::Worksheet {
-                recorder.dropped(
-                    Category::Cells,
-                    Location::Sheet { sheet: index },
-                    Reason::UnreadableSource,
-                )?;
+                recorder.dropped(Category::Cells, location, Reason::UnreadableSource)?;
             } else {
-                recorder.dropped(
-                    Category::SheetKinds,
-                    Location::Sheet { sheet: index },
-                    Reason::NotYetSupported,
-                )?;
+                recorder.dropped(Category::SheetKinds, location, Reason::NotYetSupported)?;
             }
             workbook.sheets.push(sheet);
             continue;
         };
         let worksheet = grid.worksheet();
+        if worksheet.has_what_if_tables() {
+            recorder.degraded(Category::Formulas, location, Reason::CachedValueOnly)?;
+        }
         if worksheet.sparkline_groups().is_some() {
-            recorder.dropped(
-                Category::Sparklines,
-                Location::Sheet { sheet: index },
-                Reason::NotYetSupported,
-            )?;
+            recorder.dropped(Category::Sparklines, location, Reason::NotYetSupported)?;
         }
         if worksheet.scenarios().is_some() {
-            recorder.dropped(
-                Category::Scenarios,
-                Location::Sheet { sheet: index },
-                Reason::NotYetSupported,
-            )?;
+            recorder.dropped(Category::Scenarios, location, Reason::NotYetSupported)?;
         }
         let page_features = source
             .sheet_features(index, FeatureSet::PAGE_SETUP)
@@ -454,7 +458,6 @@ pub(crate) fn read(
             sheet.page_setup = page_setup(setup);
         }
         if matches!(target, FileFormat::Xlsx | FileFormat::Xls) {
-            let location = Location::Sheet { sheet: index };
             // Calc can retain portrait paper dimensions on a landscape
             // binary sheet, then swap them when opening the XML counterpart.
             if target == FileFormat::Xlsx && sheet.page_setup.landscape == Some(true) {
@@ -520,11 +523,7 @@ pub(crate) fn read(
         }
         for cell in worksheet.cells() {
             let Ok(cell) = cell else {
-                recorder.dropped(
-                    Category::Cells,
-                    Location::Sheet { sheet: index },
-                    Reason::UnreadableSource,
-                )?;
+                recorder.dropped(Category::Cells, location, Reason::UnreadableSource)?;
                 continue;
             };
             let row = cell.row() - 1;
@@ -753,7 +752,6 @@ pub(crate) fn read(
                 &mut objects,
             );
         }
-        let location = Location::Sheet { sheet: index };
         if projection.is_some() {
             super::rules::read(
                 worksheet,

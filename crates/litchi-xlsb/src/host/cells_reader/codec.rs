@@ -100,6 +100,7 @@ where
             buf,
             scenarios: None,
             formula_groups: Vec::new(),
+            has_what_if_tables: false,
             merged_cells: Vec::new(),
             hyperlinks: Vec::new(),
             column_infos,
@@ -263,12 +264,13 @@ where
                         return Ok(flow);
                     }
                 },
-                DataRecord::Other => {},
+                DataRecord::Other => self.has_what_if_tables |= typ == kind::TABLE,
             }
         }
     }
 
     pub(crate) fn publish(self, worksheet: &mut crate::sheet::Worksheet) -> ToleranceReport {
+        worksheet.has_what_if_tables = self.has_what_if_tables;
         worksheet.set_scenarios(self.scenarios);
         // Transfer advanced features from reader to worksheet
         for merged in self.merged_cells {
