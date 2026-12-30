@@ -48,10 +48,7 @@ impl Draft {
                     && !payload.is_empty()
                     && payload != group.payload(&self.source, self.limits.raw)?
                 {
-                    anchors.insert(Reference::new(
-                        group.range.row_first,
-                        group.range.col_first,
-                    )?);
+                    anchors.insert(group.anchor);
                 }
             }
         }
@@ -160,12 +157,10 @@ impl Draft {
         let Some(group) = self.group_at(at)? else {
             return Ok(None);
         };
-        let range = group.range;
-        let first = Reference::new(range.row_first, range.col_first)?;
         if group.kind == Kind::Shared {
             // A follower may be absent or hold an independent value. Excel
             // retains the original definition when saving such a range.
-            if at != first && !matches!(action, Assignment::Formula(..)) {
+            if at != group.anchor && !matches!(action, Assignment::Formula(..)) {
                 return Ok(None);
             }
             let data = group.payload(&self.source, self.limits.raw)?;
@@ -176,7 +171,7 @@ impl Draft {
                     return Ok(Some(false));
                 }
             }
-            if at == first {
+            if at == group.anchor {
                 self.unshare(group, &definition)?;
             }
             return Ok(None);
@@ -310,8 +305,8 @@ impl FormulaGroupRange {
         }
         formula.is_some_and(|f| {
             f.tokens.first() == Some(&crate::formula::ptg_types::PTG_EXP)
-                && f.tokens[1..] == self.range.row_first.to_le_bytes()
-                && f.ancillary == self.range.col_first.to_le_bytes()
+                && f.tokens[1..] == self.anchor.row().to_le_bytes()
+                && f.ancillary == self.anchor.column().to_le_bytes()
         })
     }
 
@@ -370,4 +365,109 @@ fn put_column(field: &mut [u8], column: u32) {
     let [low, high, ..] = column.to_le_bytes();
     field[0] = low;
     field[1] = (field[1] & 0xc0) | high;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raw::{Encoder, Records, kind};
+
+    fn at(row: u32, column: u32) -> Reference {
+        Reference::new(row, column).expect("cell")
+    }
+
+    // B2 anchors a group that covers B2, A3, B3 and A4 inside A2:B4.
+    fn stepped() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut out = Encoder::new(&mut bytes, Limits::DEFAULT);
+        let mut put = |kind, data: &[u8]| out.write_record(kind, data).expect("record");
+        put(kind::BEGIN_SHEET_DATA, &[]);
+        for (row, columns) in [(1u32, &[1u32][..]), (2, &[0, 1]), (3, &[0])] {
+            let mut header = row.to_le_bytes().to_vec();
+            header.resize(17, 0);
+            put(kind::ROW_HDR, &header);
+            for column in columns {
+                let mut cell = column.to_le_bytes().to_vec();
+                cell.extend([0; 4]);
+                cell.extend(f64::from(row).to_le_bytes());
+                cell.extend([0, 0, 5, 0, 0, 0, crate::formula::ptg_types::PTG_EXP]);
+                cell.extend(1u32.to_le_bytes());
+                cell.extend(4u32.to_le_bytes());
+                cell.extend(1u32.to_le_bytes());
+                put(kind::FMLA_NUM, &cell);
+                if row == 1 {
+                    let mut group: Vec<u8> = [1u32, 3, 0, 1, 7]
+                        .iter()
+                        .flat_map(|n| n.to_le_bytes())
+                        .collect();
+                    // The cell one row below.
+                    group.extend([0x4c, 1, 0, 0, 0, 0, 0xc0]);
+                    group.extend([0; 4]);
+                    put(kind::SHR_FMLA, &group);
+                }
+            }
+        }
+        put(kind::END_SHEET_DATA, &[]);
+        bytes
+    }
+
+    fn definitions(data: &[u8]) -> (usize, Vec<usize>) {
+        let mut offsets = Vec::new();
+        for record in Records::new(data, Limits::DEFAULT) {
+            let record = record.expect("record");
+            if record.kind() == kind::SHR_FMLA {
+                offsets.push(record.offset());
+            }
+        }
+        (offsets.len(), offsets)
+    }
+
+    fn expanded(row: u32, column: u8) -> Vec<u8> {
+        let mut tokens = vec![0x44];
+        tokens.extend((row + 1).to_le_bytes());
+        tokens.extend([column, 0xc0]);
+        tokens
+    }
+
+    #[test]
+    fn a_shared_group_belongs_to_the_cell_before_its_definition() {
+        let source = stepped();
+        let snapshot = super::super::read(&source).expect("snapshot");
+        let formula =
+            CellFormula::new(2, vec![0x1e, 1, 0], Vec::new(), Limits::DEFAULT).expect("formula");
+
+        // The anchor leaves: every other member gets its own formula.
+        let mut draft = snapshot.draft();
+        let change = Assignment::Formula("1", &formula);
+        assert_eq!(draft.edit_group(at(1, 1), change).expect("anchor"), None);
+        draft.set_formula(at(1, 1), formula.clone()).expect("set");
+        let done = draft.commit().expect("commit");
+        assert_eq!(definitions(done.patch().after()).0, 0);
+        for (row, column) in [(2, 0), (2, 1), (3, 0)] {
+            let cell = done.snapshot().cell(at(row, column.into())).expect("read");
+            let tokens = cell.and_then(|c| c.formula()).expect("formula").tokens();
+            assert_eq!(tokens, expanded(row, column));
+        }
+
+        // Another member leaves: the definition stays.
+        let mut draft = snapshot.draft();
+        let change = Assignment::Formula("1", &formula);
+        assert_eq!(draft.edit_group(at(2, 0), change).expect("member"), None);
+        draft.set_formula(at(2, 0), formula).expect("set");
+        let done = draft.commit().expect("commit");
+        assert_eq!(definitions(done.patch().after()).0, 1);
+
+        // A line deletion expands the group first.
+        let out = snapshot
+            .into_draft()
+            .expand_shared(&definitions(&source).1)
+            .expect("expand");
+        assert_eq!(definitions(&out).0, 0);
+        let expanded_sheet = super::super::read(&out).expect("snapshot");
+        for (row, column) in [(1, 1), (2, 0), (2, 1), (3, 0)] {
+            let cell = expanded_sheet.cell(at(row, column.into())).expect("read");
+            let tokens = cell.and_then(|c| c.formula()).expect("formula").tokens();
+            assert_eq!(tokens, expanded(row, column));
+        }
+    }
 }

@@ -831,6 +831,9 @@ enum FormulaGroupKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FormulaGroupRange {
     offset: usize,
+    // The cell stored before a shared definition. It need not be the
+    // top left cell when the group is not a rectangle.
+    anchor: Reference,
     kind: FormulaGroupKind,
     range: Range,
 }
@@ -2080,6 +2083,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     let mut formula_group_metadata_invalid = false;
     let mut in_sheet_data = false;
     let mut current_row = None;
+    let mut last_cell = None;
     let mut frt_depth = 0usize;
 
     for item in Records::new(source, limits.raw) {
@@ -2130,6 +2134,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
             cell_kind if in_sheet_data && frt_depth == 0 && is_any_cell(cell_kind) => {
                 let row = current_row.ok_or(Error::InvalidFormat("appears before a BrtRowHdr"))?;
                 let reference = Reference::new(row, binary::read_u32_le_at(record.payload(), 0)?)?;
+                last_cell = Some(reference);
                 if source_cells.insert(reference) && source_cells.len() > limits.cells {
                     return Err(Error::Limit {
                         kind: LimitKind::Cells.into(),
@@ -2184,7 +2189,12 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
                                 source: allocation_error,
                             }
                         })?;
+                        let mut anchor = Reference::new(range.row_first, range.col_first)?;
+                        if kind == FormulaGroupKind::Shared {
+                            anchor = last_cell.unwrap_or(anchor);
+                        }
                         formula_groups.push(FormulaGroupRange {
+                            anchor,
                             kind,
                             range,
                             offset: record.offset(),
