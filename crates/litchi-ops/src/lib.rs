@@ -130,6 +130,22 @@ pub mod capabilities;
 pub mod conversion;
 mod create;
 pub mod error;
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "rtf",
+    feature = "odt",
+    feature = "ods",
+    feature = "odp"
+))]
+mod extract;
+#[path = "extract/report.rs"]
+pub mod extraction;
 mod file;
 mod find;
 pub mod format;

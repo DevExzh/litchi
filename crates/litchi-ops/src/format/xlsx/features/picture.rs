@@ -97,3 +97,36 @@ pub(super) fn value<'a>(element: &'a Element, index: usize, sheet: &str) -> Opti
     }
     picture_value(element, index)
 }
+
+impl super::Node<'_> {
+    pub(crate) fn content(
+        &self,
+        eager: &std::cell::OnceCell<litchi_opc::OpcPackage>,
+    ) -> crate::Result<Option<crate::extract::Content>> {
+        use super::{Data, Item, XlsxOwner};
+        use crate::extract::Content;
+        let Item::Feature(feature) = self.item() else {
+            return Ok(None);
+        };
+        let uri = match &feature.data {
+            Data::Drawing(drawing) => drawing
+                .original_image_part()
+                .map(litchi_opc::PackURI::new)
+                .transpose()
+                .map_err(litchi_opc::OpcError::from)?,
+            Data::Ole(item) => item.content.as_ref().map(|part| part.name.clone()),
+            _ => None,
+        };
+        let Some(uri) = uri else { return Ok(None) };
+        let owner = &self.file().0.owner;
+        owner.finish(|| {
+            match owner {
+                XlsxOwner::Eager(p) => {
+                    Content::eager(eager.get_or_init(|| p.clone().into_plain_opc()), &uri)
+                },
+                XlsxOwner::Source(p) => Content::source(p.source_backed_package()?, &uri),
+            }
+            .map(Some)
+        })
+    }
+}

@@ -402,15 +402,17 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         .name;
     file.cache().features(sheets.len(), sheet as usize, || {
         let xml = file.format_xml()?;
-        let (mut data, formats) = sf::drawing::read_with_roles_and_maps(
-            xml,
-            name,
-            xml.contains(":map") && file.maps_allowed(),
-        )
-        .map_err(super::core_error)?;
+        let (mut data, formats) =
+            sf::drawing::read_frames(xml, name, xml.contains(":map") && file.maps_allowed())
+                .map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
         let mut source = Default::default();
-        for (mut drawing, (role, format)) in data.drawings.drain(..).zip(formats) {
+        for (mut drawing, source_frame) in data.drawings.drain(..).zip(formats) {
+            let sf::drawing::Frame {
+                role,
+                format,
+                inline,
+            } = source_frame;
             let image = if role != sf::drawing::Role::Preview && file.standard_drawings() {
                 super::drawing::Image::read(file, &mut drawing, &format, &mut source)
             } else {
@@ -419,6 +421,7 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
             drawings[usize::from(drawing.kind == DrawingKind::Picture)].push(Data::Drawing(
                 Arc::new(super::drawing::Frame {
                     role,
+                    inline,
                     drawing,
                     format,
                     image,

@@ -483,7 +483,7 @@ fn visible_entries_keep_the_addresses_of_surrounding_runs() {
 
 #[test]
 fn blanks_before_a_destination_word_leave_other_runs_editable() {
-    for blank in ["\r\n", "\n", "\r", " ", "\t"] {
+    for blank in [" ", "\t"] {
         for (group, kept) in [
             (r"\pict\pngblip 89504e47", "89504e47"),
             (r"\header Head", "Head"),
@@ -593,15 +593,19 @@ fn paragraph_text_cannot_replace_an_entry_after_formatting_controls() {
 fn append_between_a_tracked_run_and_its_tracked_mark() {
     let list = r"{\*\listtable{\list\listtemplateid1{\listlevel\levelnfc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}}\listid7}}{\*\listoverridetable{\listoverride\listid7\listoverridecount0\ls1}}";
     let run = r"{\revised\revauth1 ins}";
-    let mark = r"{\revised\revauth1 \par}";
-    for header in ["", list] {
-        let input = format!(r"{{\rtf1\ansi{header}\pard A{run}{mark}\pard End\par}}");
-        let file = open_bytes(input.as_bytes()).unwrap();
-        let added = file.add("/body/p[1]", add_run()).unwrap();
-        let bytes = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
-        assert!(bytes.contains(run) && bytes.contains(mark), "{bytes}");
-        assert_eq!(text(&added.file, "/body/p[1]"), "AinsX");
-        assert_eq!(text(&added.file, "/body/p[2]"), "End");
+    for mark in [
+        r"{\revised\revauth1 \par}",
+        r"{\rtlch\fcs1 \af0 \ltrch\fcs0 \revised\revauth1\revdttm1\insrsid7 \par}",
+    ] {
+        for header in ["", list] {
+            let input = format!(r"{{\rtf1\ansi{header}\pard A{run}{mark}\pard End\par}}");
+            let file = open_bytes(input.as_bytes()).unwrap();
+            let added = file.add("/body/p[1]", add_run()).unwrap();
+            let bytes = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+            assert!(bytes.contains(run) && bytes.contains(mark), "{bytes}");
+            assert_eq!(text(&added.file, "/body/p[1]"), "AinsX");
+            assert_eq!(text(&added.file, "/body/p[2]"), "End");
+        }
     }
 }
 
@@ -923,4 +927,28 @@ fn a_swap_restores_an_unset_complex_script_weight() {
     let mut bold = reopened.query("r[bold.cs=true]").unwrap();
     assert_eq!(bold.next().unwrap().unwrap().path().to_string(), right);
     assert!(bold.next().is_none());
+}
+
+#[test]
+fn wrapped_destinations_are_not_text_and_insertions_stay_outside_field_results() {
+    for prefix in ["\r", "\n", "\r\n"] {
+        let source = format!(
+            r"{{\rtf1\ansi{{{prefix}\header Head\par}}\pard One{{{prefix}\pict\pngblip 89504e47}}\par}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        assert_eq!(text(&file, "/body/p[1]"), "One");
+        assert_eq!(text(&file, "/header[1]"), "Head");
+        assert_eq!(file.query("picture").unwrap().count(), 1);
+        let edited = file.add("/body/p[1]", add_run()).unwrap();
+        assert_eq!(text(&edited.file, "/body/p[1]"), "OneX");
+    }
+    for prefix in ["\n", r"\insrsid3"] {
+        let group = format!(r"{{{prefix}\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}}");
+        let input = format!(r"{{\rtf1\ansi\pard One{group}\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        if let Ok(added) = file.add("/body/p[1]", add_run()) {
+            let bytes = added.file.to_bytes().unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains(&group));
+        }
+    }
 }
