@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOC paragraphs, rows and tables can be moved, copied or removed with their comments, notes, fields and pictures. Moves preserve bookmarks, and transferred rows follow the destination’s alignment and indentation.
+- DOC paragraph, row and table edits keep comments, notes, fields and pictures with their text, preserve enclosing bookmarks on swaps and respect section boundaries. Copied floating pictures can be replaced independently, and deleting the last reference removes the embedded object.
 - ODS row and column edits use blank space at the grid edge, keep notes aligned across hidden and filtered lines, resize merged ranges, keep formulas with `#REF!` for deleted inputs and warn when drawings or groups lose their anchors.
 - XLS sheet edits update 3-D ranges and preserve saved reorders. Removing a sheet clears its cached chart data, keeps links and visible tabs, and marks deleted references with `#REF!`. Stop sharing in Excel first if change tracking is on.
 - Binary PPT slide copies can override the title, body and compatible layout. Slides saved by PowerPoint 2007 or later cannot be duplicated yet. Removing slides updates jumps and custom shows with warnings, and setting a background creates a missing rectangle.
