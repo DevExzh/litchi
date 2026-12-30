@@ -1,4 +1,6 @@
 //! Paragraph and run placement within a text story.
+mod lists;
+
 use super::{
     Fragment, Planner, Range, Result, StartTag, StoryRef, encode, invalid, missing,
     paragraph_qname, template, unsupported,
@@ -26,13 +28,13 @@ pub struct TextPosition {
 pub enum TextAction {
     /// Move to a final position.
     Move,
-    /// Move before a paragraph in another story, using its list level.
+    /// Move before another paragraph, retaining the source list level.
     MoveBefore,
     /// Exchange the two elements.
     Swap,
-    /// Insert a copy, taking the list level from the preceding paragraph.
+    /// Insert a copy with the source list level.
     Copy,
-    /// Insert a copy at the list level of the following paragraph.
+    /// Insert a copy before another paragraph.
     CopyBefore,
 }
 
@@ -272,6 +274,16 @@ impl<'a> Planner<'a> {
         if let Some((row, col)) = to.story.cell {
             self.table_cell(&to.story.object, row, col)?;
         }
+        if from.paragraph.is_none()
+            && (self.paragraph(&from.story, from.index)?.level > 0
+                || self
+                    .story(&to.story)?
+                    .paragraphs
+                    .iter()
+                    .any(|p| p.level > 0))
+        {
+            return self.transfer_paragraph(from, to, action);
+        }
         let source = self.text_fragment(from, to)?;
         if action == TextAction::Swap {
             if from != to {
@@ -282,8 +294,6 @@ impl<'a> Planner<'a> {
         }
         let moving = matches!(action, TextAction::Move | TextAction::MoveBefore);
         if moving && from.story == to.story && from.paragraph == to.paragraph {
-            // List wrappers carry levels, numbering and restarts. Rotate
-            // only the elements in their slots, leaving every wrapper intact.
             let mut dest = from.clone();
             let mut next = from.clone();
             while dest.index != to.index {

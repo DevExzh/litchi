@@ -139,7 +139,9 @@ fn move_swap_and_copy_preserve_list_slots_and_inline_markup() {
         let result = xml(&after);
         assert_eq!(result.matches(link).count(), 4);
         assert_eq!(result.matches(field).count(), 2);
-        assert_eq!(result.matches("text:start-value").count(), 1);
+        // The original paragraph and its copy both restart at seven.
+        assert_eq!(result.matches(r#"text:start-value="7""#).count(), 2);
+        assert!(result.contains("<text:list-item><text:p>E</text:p>"));
         assert_eq!(result.matches("xml:id=\"one\"").count(), 1);
     }
 }
@@ -378,3 +380,5 @@ mod effects;
 mod grid;
 #[path = "structure/targets.rs"]
 mod targets;
+#[path = "structure/lists.rs"]
+mod lists;

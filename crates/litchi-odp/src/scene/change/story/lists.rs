@@ -1,0 +1,210 @@
+//! Rejoin the source list paths of neighbouring paragraphs after a transfer.
+use super::{
+    Fragment, Paragraph, Planner, Result, StartTag, TextAction, TextPosition, invalid, missing,
+    strip_ids,
+};
+use crate::scene::Wrapper;
+use quick_xml::{Reader, events::Event};
+
+fn root(p: &Paragraph) -> usize {
+    p.wrappers
+        .first()
+        .map_or(p.range.start, |w| w.start_tag.start)
+}
+
+impl<'a> Planner<'a> {
+    pub(super) fn transfer_paragraph(
+        &mut self,
+        from: &TextPosition,
+        to: &TextPosition,
+        action: TextAction,
+    ) -> Result<()> {
+        let source = self.paragraph(&from.story, from.index)?;
+        let story = self.story(&to.story)?;
+        let copy = matches!(action, TextAction::Copy | TextAction::CopyBefore);
+        let same = from.story == to.story;
+        if !copy && from == to {
+            return Ok(());
+        }
+        let mut order: Vec<_> = story.paragraphs.iter().collect();
+        if to.index > order.len()
+            || to.index == order.len() && !copy && (same || action == TextAction::Swap)
+        {
+            return Err(missing("paragraph"));
+        }
+        let mut markup = self.text_fragment(from, to)?.bytes(self.xml).to_owned();
+        if copy {
+            strip_ids(&mut markup)?;
+        }
+        if action == TextAction::Swap {
+            if same {
+                order.swap(from.index, to.index);
+            } else {
+                let mut other: Vec<_> = self.story(&from.story)?.paragraphs.iter().collect();
+                other[from.index] = order[to.index];
+                order[to.index] = source;
+                let opposite = self.text_fragment(to, from)?;
+                self.write_list(from, &other, opposite.bytes(self.xml), false)?;
+            }
+        } else {
+            if !copy {
+                if same {
+                    order.remove(from.index);
+                } else {
+                    self.push(source.removal.clone(), Fragment::Delete);
+                }
+            }
+            order.insert(to.index, source);
+        }
+        self.write_list(to, &order, &markup, copy)
+    }
+
+    fn write_list(
+        &mut self,
+        dest: &TextPosition,
+        order: &[&Paragraph],
+        incoming: &str,
+        copy: bool,
+    ) -> Result<()> {
+        let story = self.story(&dest.story)?;
+        let old = &story.paragraphs;
+        // Keep complete, untouched lists and any other drawing content
+        // outside the affected range out of the splice.
+        let mut begin = 0;
+        while begin < dest.index && begin < old.len() && old[begin].range == order[begin].range {
+            begin += 1;
+        }
+        while begin > 0 && begin < old.len() && root(&old[begin - 1]) == root(&old[begin]) {
+            begin -= 1;
+        }
+        let (mut end, mut limit) = (old.len(), order.len());
+        while limit > dest.index + 1 && end > begin && old[end - 1].range == order[limit - 1].range
+        {
+            end -= 1;
+            limit -= 1;
+        }
+        while end < old.len() && end > 0 && root(&old[end - 1]) == root(&old[end]) {
+            end += 1;
+            limit += 1;
+        }
+        let start = old.get(begin).map_or(story.range.end, root);
+        let mut stop = start;
+        if end > begin {
+            let last = &old[end - 1];
+            stop = last.range.end;
+            if let Some(w) = last.wrappers.first() {
+                let mut reader = Reader::from_str(&self.xml[w.start_tag.start..]);
+                if let Event::Start(tag) =
+                    reader.read_event().map_err(|e| invalid(e.to_string()))?
+                {
+                    reader
+                        .read_to_end(tag.name())
+                        .map_err(|e| invalid(e.to_string()))?;
+                    stop = w.start_tag.start + reader.buffer_position() as usize;
+                }
+            }
+        }
+        let mut out = String::new();
+        let mut previous: &[Wrapper] = &[];
+        let mut opened = std::collections::HashSet::new();
+        let mut cursor = start;
+        for i in begin..=limit {
+            let current = if i == limit {
+                &[][..]
+            } else {
+                &order[i].wrappers
+            };
+            let mut common = previous
+                .iter()
+                .zip(current)
+                .take_while(|(a, b)| a.start_tag == b.start_tag)
+                .count();
+            // A copied list item has its own bullet even beside its source.
+            if common == current.len()
+                && common > 0
+                && (previous.len() > common || copy && (i == dest.index || i == dest.index + 1))
+            {
+                common -= 1;
+            }
+            for w in previous[common..].iter().rev() {
+                out.push_str(&format!("</{}>", w.qname));
+            }
+            if i != dest.index || order.len() == old.len() {
+                let slot = i - usize::from(i > dest.index && order.len() > old.len());
+                let until = if slot == end {
+                    stop
+                } else {
+                    old[slot].range.start
+                };
+                keep_extras(&self.xml[cursor..until], &mut out)?;
+                if slot < end {
+                    cursor = old[slot].range.end;
+                }
+            }
+            if i == limit {
+                break;
+            }
+            for (level, w) in current.iter().enumerate().skip(common) {
+                let raw = &self.xml[w.start_tag.clone()];
+                let duplicate = copy && i == dest.index || !opened.insert(w.start_tag.start);
+                if w.item && level + 1 < current.len() {
+                    // An orphaned sublist needs a structural parent, not
+                    // the former parent's restart or identity.
+                    let tag = StartTag::parse(raw)?;
+                    let skip = tag
+                        .key_of_local("start-value")
+                        .map(|k| (k.to_owned(), None));
+                    out.push_str(&tag.write(skip.as_slice(), false, true));
+                } else if duplicate {
+                    let tag = StartTag::parse(raw)?;
+                    let cont = (!w.item && !(copy && i == dest.index)).then(|| {
+                        (
+                            format!(
+                                "{}:continue-numbering",
+                                self.scene.prefixes.text.as_deref().unwrap_or("text")
+                            ),
+                            Some("true".into()),
+                        )
+                    });
+                    out.push_str(&tag.write(cont.as_slice(), false, true));
+                } else {
+                    out.push_str(raw);
+                }
+            }
+            out.push_str(if i == dest.index {
+                incoming
+            } else {
+                &self.xml[order[i].range()]
+            });
+            previous = current;
+        }
+        if let Some(empty) = &story.empty {
+            return self.expand(empty.clone(), &out);
+        }
+        self.push(start..stop, Fragment::Markup(out));
+        Ok(())
+    }
+}
+
+// Only list boundaries are rebuilt. Preserve comments, extension elements
+// and other source material between the original paragraph positions.
+fn keep_extras(gap: &str, out: &mut String) -> Result<()> {
+    if gap.is_empty() {
+        return Ok(());
+    }
+    let mut reader = Reader::from_str(gap);
+    reader.config_mut().allow_unmatched_ends = true;
+    reader.config_mut().check_end_names = false;
+    loop {
+        let start = reader.buffer_position() as usize;
+        let event = reader.read_event().map_err(|e| invalid(e.to_string()))?;
+        let list = |local: &[u8]| matches!(local, b"list" | b"list-item" | b"list-header");
+        match event {
+            Event::Start(t) if list(t.local_name().as_ref()) => continue,
+            Event::End(t) if list(t.local_name().as_ref()) => continue,
+            Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => continue,
+            Event::Eof => return Ok(()),
+            _ => out.push_str(&gap[start..reader.buffer_position() as usize]),
+        }
+    }
+}

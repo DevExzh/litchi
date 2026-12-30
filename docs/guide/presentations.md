@@ -533,9 +533,11 @@ litchi add deck.odp '/slide[1]/shape[1]' --from '/slide[1]/shape[1]/paragraph[2]
 ```
 
 For a run, use its paragraph as the parent. Use `--before` or `--after` with
-a sibling path for relative placement. A move within a story or a swap
-keeps list levels and numbering at their positions. ID references stay with
-the original when copying.
+a sibling path for relative placement. Moving, swapping or copying a
+paragraph keeps its list level, bullet style and numbering restart.
+The surrounding paragraphs keep their own levels. ID references stay
+with the original when copying. If moved text changes slides, the
+command removes its effects from the old slide and reports the change.
 
 In an existing table such as `/slide[1]/table[1]`, add a blank `tr` or
 `col`, then set the cells. Add a `tc` with optional `text` under a row
