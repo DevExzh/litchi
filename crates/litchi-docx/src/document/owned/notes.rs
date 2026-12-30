@@ -322,10 +322,45 @@ impl Edit<Package> {
         let note = find_note(&tree, kind, id).ok_or_else(not_found)?;
         let element = &tree.elements[note];
         let updated = part_scan::splice(&xml, element.start, element.end, &[]);
-        self.replace_part(&name, updated)?;
+        self.replace_after_removal(&name, updated)?;
         self.inner_mut()?
             .strip_note_references(kind.reference().as_bytes(), i64::from(id))?;
         Ok(self)
+    }
+
+    /// A single splice pass for all notes lost in one review action.
+    pub(super) fn remove_released_notes(
+        &mut self,
+        kind: NoteKind,
+        ids: &std::collections::HashSet<u32>,
+    ) -> Result<()> {
+        let Some((name, _)) = self.related_part(kind.relationship(self.is_strict()?))? else {
+            return Ok(());
+        };
+        let Some(xml) = self.part_payload(&name)? else {
+            return Ok(());
+        };
+        let tree = part_scan::scan(&xml, 1).map_err(Error::Document)?;
+        let mut start = 0;
+        let mut updated = Vec::new();
+        for index in tree.children(0) {
+            let note = &tree.elements[index];
+            if note.is(kind.local_name().as_bytes())
+                && note.attribute(b"type").is_none_or(|t| t == "normal")
+                && note
+                    .attribute(b"id")
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .is_some_and(|id| ids.contains(&id))
+            {
+                updated.extend_from_slice(&xml[start..note.start]);
+                start = note.end;
+            }
+        }
+        if start != 0 {
+            updated.extend_from_slice(&xml[start..]);
+            self.replace_after_removal(&name, updated)?;
+        }
+        Ok(())
     }
 
     pub(super) fn notes_part(&self, kind: NoteKind) -> Result<(String, Vec<u8>)> {

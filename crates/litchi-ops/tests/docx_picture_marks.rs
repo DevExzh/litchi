@@ -471,3 +471,94 @@ fn picture_details_follow_the_drawing_and_its_embedded_fallback() {
         assert_eq!(nodes.len(), 1);
     }
 }
+
+#[test]
+fn surrounding_content_releases_only_discarded_objects_in_both_batch_modes() {
+    let file = add(&sample(), "/body", "p", &[("text", "kept")]);
+    let file = add(&file, "/body/p[1]", "picture", &[("src", PNG)]);
+    let file = add(&file, "/body/p[1]", "chart", &[("data", "Secrets:4711,5")]);
+    let file = add(&file, "/body/p[1]", "footnote", &[("text", "Private note")]);
+    let original = file.to_bytes().unwrap();
+    let items = litchi_ops::batch::from_bytes(
+        br#"[{"command":"set","path":"/body/p[1]","props":{"text":"changed"}},
+        {"command":"remove","path":"/body/p[1]/r[3]"},
+        {"command":"remove","path":"/body/p[1]/r[2]"}]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let source = litchi_ops::open_bytes(original.clone()).unwrap();
+        let text_only = source.batch(&items[..1], mode).unwrap();
+        assert!(part(text_only.file(), DOCUMENT).contains("footnoteReference"));
+        assert_eq!(names(text_only.file()), names(&source));
+        let commit = source.batch(&items, mode).unwrap();
+        let after = commit.file();
+        assert!(after.text().unwrap().contains("changed"));
+        assert!(part(after, "word/footnotes.xml").contains("Private note"));
+        assert!(
+            !names(after)
+                .iter()
+                .any(|name| name.starts_with("word/media/")
+                    || name.starts_with("word/charts/")
+                    || name.starts_with("word/embeddings/"))
+        );
+        let reopened = litchi_ops::open_bytes(after.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn surrounding_content_removal_covers_paragraphs_runs_tables_and_rows() {
+    let picture = picture(&[]);
+    for key in ["/body/p[1]", "/body/p[1]/r[2]"] {
+        let after = picture.remove(key).unwrap();
+        assert!(
+            !names(&after).contains(&"word/media/image1.png".into()),
+            "{key}"
+        );
+    }
+    let table = add(&sample(), "/body", "table", &[("rows", "2"), ("cols", "2")]);
+    let table = add(
+        &table,
+        "/body/tbl[1]/tr[1]/tc[1]/p[1]",
+        "picture",
+        &[("src", PNG)],
+    );
+    for key in ["/body/tbl[1]", "/body/tbl[1]/tr[1]"] {
+        let after = table.remove(key).unwrap();
+        assert!(
+            !names(&after).contains(&"word/media/image1.png".into()),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn surrounding_content_removes_embedded_files_and_preserves_other_objects() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.docx");
+    let book = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let after = book.remove("/body/p[7]").unwrap();
+    let entries = names(&after);
+    assert!(!entries.contains(&"word/embeddings/Microsoft_Excel_Worksheet.xlsx".into()));
+    assert!(entries.contains(&"word/embeddings/Microsoft_Excel_Worksheet1.xlsx".into()));
+    assert!(entries.contains(&"word/media/image1.jpg".into()));
+}
+
+#[test]
+fn surrounding_content_removes_only_the_discarded_sections_header() {
+    let bytes = include_bytes!("../../../test-data/ooxml/docx/Headers.docx");
+    let source = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let after = source.remove("/section[1]").unwrap();
+    let entries = names(&after);
+    assert!(!entries.contains(&"word/header1.xml".into()));
+    assert!(entries.contains(&"word/header2.xml".into()));
+}
