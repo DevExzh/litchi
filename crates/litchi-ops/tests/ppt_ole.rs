@@ -356,3 +356,57 @@ fn a_stored_bitmap_regains_its_file_header_on_replay() {
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn a_shared_preview_replays_between_print_settings_and_metadata() {
+    use litchi_ops::Key;
+    let picture = NewNode::wire("picture").prop(Key::wire("src"), PREVIEW);
+    let file = blank().add("/slide[1]", picture).unwrap().file;
+    let props = Props::from_wire([("src", SOURCE), ("preview", PREVIEW)]);
+    let file = file
+        .add("/slide[1]", NewNode::wire("ole").with_props(props).unwrap())
+        .unwrap()
+        .file;
+    let file = file
+        .set(
+            "/",
+            Props::from_wire([("title", "Minutes"), ("print.what", "notes")]),
+        )
+        .unwrap();
+    for order in [
+        [("zorder", "1"), ("src", "data:text/plain;base64,T3RoZXI=")],
+        [("src", "data:text/plain;base64,T3RoZXI="), ("zorder", "1")],
+    ] {
+        let edited = file.set(FRAME, Props::from_wire(order)).unwrap();
+        assert_eq!(read(&edited, FRAME, "zorder"), "1");
+        let dump = edited.dump().unwrap();
+        assert_eq!(
+            dump.items().last().unwrap().path.as_deref(),
+            Some("/metadata")
+        );
+        let item = dump
+            .items()
+            .iter()
+            .find(|i| i.kind.as_deref() == Some("ole"))
+            .unwrap();
+        assert_eq!(
+            item.props
+                .as_ref()
+                .unwrap()
+                .get(Key::wire("preview"))
+                .unwrap()
+                .as_text(),
+            Some("ppt:/slide[1]/picture[1]")
+        );
+        for mode in MODES {
+            let replay = litchi_ops::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            let copy = replay.file();
+            assert_eq!(read(copy, "/", "print.what"), "notes");
+            assert_eq!(read(copy, "/", "title"), "Minutes");
+            assert!(storage(copy).1.windows(5).any(|s| s == b"Other"));
+        }
+    }
+}

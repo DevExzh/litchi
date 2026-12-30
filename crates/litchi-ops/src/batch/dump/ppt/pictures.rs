@@ -200,6 +200,7 @@ impl Pictures {
             out.add(&format!("/slide[{slide}]"), ElementKind::Picture, props);
             losses.add(Loss::Pictures);
         }
+        objects.previews = paths;
         objects
     }
 }

@@ -17,7 +17,10 @@ pub(super) struct Frame {
 }
 
 #[derive(Default)]
-pub(super) struct Objects(Vec<(usize, usize, usize, Frame)>);
+pub(super) struct Objects {
+    frames: Vec<(usize, usize, usize, Frame)>,
+    pub(super) previews: Vec<Option<String>>,
+}
 
 pub(super) fn frame(shape: &ShapeEnum<'static>, losses: &mut Losses) -> Option<Frame> {
     let picture = shape.as_picture()?;
@@ -50,11 +53,11 @@ impl Objects {
         ordinal: usize,
         frame: Frame,
     ) {
-        self.0.push((slide, source_slide, ordinal, frame));
+        self.frames.push((slide, source_slide, ordinal, frame));
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.frames.is_empty()
     }
 
     pub(super) fn write(
@@ -83,8 +86,8 @@ impl Objects {
                 files.insert(obj.id(), (obj.persist_id(), name));
             }
         }
-        let pictures = reader.picture_slots().unwrap_or_default();
-        let mut previews = HashMap::<u32, String>::new();
+        let pictures = std::cell::OnceCell::new();
+        let mut previews = self.previews;
         let mut stored = HashMap::<u32, (String, usize)>::new();
         let (mut current, mut ordinal) = (0, 0);
         let required = out.items.len();
@@ -99,7 +102,7 @@ impl Objects {
                 slot,
                 mut props,
             },
-        ) in self.0
+        ) in self.frames
         {
             let Some(&(persist, name)) = files.get(&id) else {
                 super::losses::warning(
@@ -138,20 +141,25 @@ impl Objects {
             let text = placeholder::text_bytes(&props);
             let mut size = data.1;
             let mut saved = None;
-            if let Some(slot) = slot
-                && let Some(Some(image)) = pictures.get(slot as usize - 1)
-                && let Ok(Some(data)) = image.file_data_within(maximum as u64)
-                && let Some((_, bytes)) = super::pictures::standalone(image.kind(), data)
-                && litchi_ppt::writer::blip::picture_payload(&bytes).is_ok()
+            if let Some(index) = slot.map(|id| id as usize - 1)
+                && let Some(previous) = previews.get_mut(index)
             {
-                size += bytes.len();
-                if bytes.as_ref() != PLACEHOLDER {
-                    let src = previews
-                        .get(&slot)
-                        .cloned()
-                        .unwrap_or_else(|| data_uri(&bytes));
-                    push(&mut props, "preview", src.into());
-                    saved = Some(slot);
+                if let Some(path) = previous.as_ref() {
+                    push(&mut props, "preview", path.clone().into());
+                } else if let Some(Some(image)) = pictures
+                    .get_or_init(|| reader.picture_slots().unwrap_or_default())
+                    .get(index)
+                    && let Ok(Some(data)) = image.file_data_within(maximum as u64)
+                    && let Some((_, bytes)) = super::pictures::standalone(image.kind(), data)
+                    && litchi_ppt::writer::blip::picture_payload(&bytes).is_ok()
+                {
+                    size += bytes.len();
+                    if bytes.as_ref() != PLACEHOLDER {
+                        push(&mut props, "preview", data_uri(&bytes).into());
+                    }
+                    saved = Some(previous);
+                } else {
+                    losses.add(Loss::Previews);
                 }
             } else {
                 losses.add(Loss::Previews);
@@ -168,8 +176,8 @@ impl Objects {
             }
             ordinal += 1;
             let path = format!("ppt:/slide[{slide}]/ole[{ordinal}]");
-            if let Some(slot) = saved {
-                previews.entry(slot).or_insert_with(|| path.clone());
+            if let Some(previous) = saved {
+                *previous = Some(path.clone());
             }
             stored.entry(persist).or_insert((path, data.1));
             push(&mut props, "progId", name.to_owned().into());
