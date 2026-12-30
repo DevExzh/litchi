@@ -438,3 +438,41 @@ fn word_rtf_author_zero_is_reserved_for_unknown() {
         .collect();
     assert_eq!(names, [(1, "Ada"), (2, "Bob"), (3, "Cy")]);
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_warns_about_removed_text_in_flattened_stories_and_cached_results() {
+    use litchi_convert::Reason;
+    for (fragment, exposed) in [
+        (r"{\header A{\deleted X}B}", true),
+        (r"{\footer A{\deleted X}B}", true),
+        (r"{\footnote A{\deleted X}B}", true),
+        (r"{\footnote\ftnalt A{\deleted X}B}", true),
+        (
+            r"{\field{\*\fldinst QUOTE value}{\fldrslt A{\deleted X}B}}",
+            true,
+        ),
+        (
+            r#"{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt {\deleted X}B}}"#,
+            true,
+        ),
+        (r"{\footer A{\deleted0 X}B}", false),
+        (r"{\deleted X}", false),
+    ] {
+        let input = format!(r"{{\rtf1\ansi {fragment}Body}}");
+        for target in [FileFormat::Doc, FileFormat::Docx, FileFormat::Odt] {
+            if !litchi_convert::is_supported(FileFormat::Rtf, target) {
+                continue;
+            }
+            let output = convert(input.as_bytes(), target, &Options::new()).unwrap();
+            let warnings = output.report.findings_in(Category::TrackedChanges).filter(|finding| {
+                matches!(finding.reason, Reason::UnresolvedDeletion { warning } if warning.contains("deleted text"))
+            });
+            assert_eq!(
+                warnings.count(),
+                usize::from(exposed),
+                "{fragment} {target:?}"
+            );
+        }
+    }
+}

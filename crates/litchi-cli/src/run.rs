@@ -232,6 +232,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                     || (exported.target == litchi_core::FileFormat::Pptx
                         && f.category == Category::Hyperlinks))
                     && matches!(f.reason, Reason::UnmappedSourceItem { .. }))
+                    || matches!(f.reason, Reason::UnresolvedDeletion { .. })
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
