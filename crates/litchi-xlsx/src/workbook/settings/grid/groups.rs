@@ -198,7 +198,7 @@ fn deleting_a_master_expands_followers_at_their_original_cells() {
     let after = super::xml::rewrite(
         &expanded,
         shift,
-        Some(super::Change::Cells { area, up: true }),
+        Some((super::Change::Cells { area, up: true }, false)),
         "Sheet1",
         0,
         false,
