@@ -137,6 +137,7 @@ pub struct ObjectParts {
     pub(super) sheets: BTreeMap<usize, SheetObjects>,
     pub(super) macro_enabled: bool,
     pub(super) workbook_code_name: Option<String>,
+    pub(super) full_calculation_on_load: bool,
     pub(super) calculation_mode: crate::calculation_properties::Mode,
     pub(super) vba_project: Option<Arc<Vec<u8>>>,
 }
@@ -207,6 +208,11 @@ impl ObjectParts {
             .or_default()
             .visible_guides
             .insert((row, column));
+    }
+
+    /// Request recalculation of all formulas when the workbook opens.
+    pub fn set_full_calculation_on_load(&mut self, enabled: bool) {
+        self.full_calculation_on_load = enabled;
     }
 
     /// Select the workbook's formula recalculation mode. The default is automatic.
