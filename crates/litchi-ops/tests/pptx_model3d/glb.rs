@@ -438,3 +438,26 @@ fn native_viewport_keeps_its_zoom_on_resize() {
         .unwrap();
     assert_eq!(viewport(replay.file(), 6), expected);
 }
+
+#[test]
+fn group_scaling_changes_child_model_size_only_once() {
+    let f = add_glb(&new(), GLB).unwrap();
+    let grouped = rewrite_slide(&f, |s| {
+        let start = s.find("<mc:AlternateContent").unwrap();
+        let end = s.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();
+        let group = format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3600000" cy="3600000"/><a:chOff x="0" y="0"/><a:chExt cx="3600000" cy="3600000"/></a:xfrm></p:grpSpPr>{}</p:grpSp>"#,
+            &s[start..end]
+        );
+        format!("{}{}{}", &s[..start], group, &s[end..])
+    });
+    let path = "/slide[1]/group[1]";
+    let resized = grouped
+        .set(path, wire_entries(["width=4cm", "height=6cm"]))
+        .unwrap();
+    assert_eq!(viewport(&resized, 1), 1440000);
+    let out = resized.set(path, wire_entries(["ungroup=true"])).unwrap();
+    assert_eq!(viewport(&out, 1), 1440000);
+    assert_eq!(get(&out, FIRST, "width"), "4cm");
+    assert_eq!(get(&out, FIRST, "height"), "6cm");
+}
