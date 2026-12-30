@@ -13,8 +13,8 @@ mod formula;
 mod runs;
 
 use super::worksheet::{
-    CellError, CellFormula, Change, Limits, Patch as WorksheetPatch, Reference, StyleIndex,
-    TransferLimits, Value,
+    Assignment, CellError, CellFormula, Change, Limits, Patch as WorksheetPatch, Reference,
+    StyleIndex, TransferLimits, Value,
 };
 use crate::cell_values::workbook::{self, Applied};
 use crate::package::Package;
@@ -334,10 +334,9 @@ impl Edit {
     /// Returns whether this assignment changes the staged cell.
     ///
     /// Missing cells are inserted with the default style.  Assigning
-    /// [`Scalar::Blank`] to a missing cell is an exact no-op.  Array, shared,
-    /// and data-table formula groups are refused as a unit; an ordinary
-    /// formula may be replaced when the workbook has no opaque calculation
-    /// chain that this leaf owner could update safely.
+    /// [`Scalar::Blank`] to a missing cell is an exact no-op. A shared formula
+    /// can be replaced independently. To overwrite a multi-cell array or
+    /// what-if table, first select all results with [`Self::clear_result_groups`].
     ///
     /// # Examples
     ///
@@ -361,7 +360,6 @@ impl Edit {
             return self.set_runs(reference, runs);
         }
         scalar.validate(self.raw_mut()?.limits())?;
-        self.raw_mut()?.scalar_assignment_guard(reference)?;
         if self.raw_mut()?.is_removed(reference) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -369,6 +367,7 @@ impl Edit {
                 "scalar edits cannot target a cell already staged for removal",
             ));
         }
+        self.raw_mut()?.edit_group(reference, Assignment::Value)?;
         let current = self.raw_mut()?.current_cell(reference)?.cloned();
         let Some(current) = current else {
             if matches!(scalar, Scalar::Blank) {
@@ -386,16 +385,6 @@ impl Edit {
                 .insert(reference, StyleIndex::new(0)?, value)?;
             return Ok(true);
         };
-
-        if (current.formula().is_some() || current.value().is_formula_cache())
-            && self.chain_present()?
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_cell_values",
-                "scalar edits cannot replace a formula while an opaque calculation chain is present",
-            ));
-        }
 
         let replacement = match scalar {
             Scalar::Number(value) => match current.value() {
@@ -497,9 +486,8 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns an error for a value outside its BIFF12 field, a coordinate in
-    /// a formula group or with an unsupported cell-record family, multiple styles
-    /// relationships, and malformed style records.
+    /// Returns an error for a value outside its BIFF12 field, an unsupported
+    /// cell-record family, multiple styles relationships or malformed style records.
     pub fn set_format(&mut self, reference: Reference, format: &super::Format) -> Result<bool> {
         format.validate()?;
         if format.is_empty() {
@@ -558,7 +546,8 @@ impl Edit {
     /// when the workbook opens; no value is computed here. An ordinary
     /// formula cell keeps its cached result; a value cell keeps its value as
     /// the cached result, and a blank or new cell caches an empty string.
-    /// Returns whether the staged cell changed.
+    /// A shared member gets its own formula. This refuses partial array or
+    /// what-if table edits. Returns whether the staged cell changed.
     ///
     /// Formulas that name another sheet or a defined name need the workbook's
     /// extern-sheet and name tables and are refused
@@ -567,13 +556,12 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid or unsupported formula text, a
-    /// coordinate in a formula group or with an unsupported cell-record
-    /// family, and a new formula while the workbook keeps an opaque
-    /// calculation chain this owner cannot extend.
+    /// Returns an error for invalid or unsupported formula text, a what-if
+    /// table result or a cell whose formula group cannot be resolved.
     pub fn set_formula_text(&mut self, reference: Reference, formula: &str) -> Result<bool> {
+        use crate::package::formula::text::Compiler;
         let expression = formula;
-        let parsed = crate::package::formula::text::Compiler::compile(formula).map_err(|error| {
+        let parsed = Compiler::compile(formula).map_err(|error| {
             if let Error::UnresolvedDependency(_message) = error {
                 Error::refused(litchi_core::edit::RefusalKind::UnsupportedContent, "edit_cell_values", "the formula needs workbook context; only formulas within the sheet are compiled")
             } else {
@@ -582,7 +570,12 @@ impl Edit {
         })?;
         let limits = self.base.raw_limits_value();
         let formula = CellFormula::new(0x0002, parsed.rgce, parsed.rgcb, limits)?;
-        self.raw_mut()?.scalar_assignment_guard(reference)?;
+        if let Some(changed) = self
+            .raw_mut()?
+            .edit_group(reference, Assignment::Formula(expression, &formula))?
+        {
+            return Ok(changed);
+        }
         if self.raw_mut()?.is_removed(reference) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -597,13 +590,6 @@ impl Edit {
                     litchi_core::edit::RefusalKind::UnsupportedTarget,
                     "edit_cell_values",
                     "formula edits cannot target an unsupported cell-record family",
-                ));
-            }
-            if self.chain_present()? {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit_cell_values",
-                    "a new formula cell cannot be added while an opaque calculation chain is present",
                 ));
             }
             self.raw_mut()?.insert_formula(
@@ -621,13 +607,6 @@ impl Edit {
             }
             self.raw_mut()?.set_formula(reference, formula)?;
             return Ok(true);
-        }
-        if self.chain_present()? {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_cell_values",
-                "a value cell cannot become a formula while an opaque calculation chain is present",
-            ));
         }
         let cache = match current.value() {
             Value::Number(value) | Value::RkNumber(value) => Value::FormulaNumberCache(*value),
@@ -754,23 +733,34 @@ impl Edit {
             .insert_formula(reference, style, cache, formula)
     }
 
+    /// Whether this edit already removed the cell, including through another
+    /// result of the same array or data table.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_removed(&self, reference: Reference) -> bool {
+        self.raw
+            .as_ref()
+            .is_some_and(|draft| draft.is_removed(reference))
+    }
+
     /// Remove one supported stored cell without shifting its neighbours.
     ///
     /// Returns `false` when the coordinate is already absent, including a
     /// repeated removal in this edit. The cell header, formula payload and
     /// cell/value metadata references are removed together; shared-string
     /// occurrence counts are reconciled at commit. Removing a stored formula
-    /// invalidates the optional calculation order. Group members are refused.
+    /// invalidates the optional calculation order. A shared member is removed
+    /// individually. A partial array or what-if table cannot be removed.
     ///
     /// # Errors
     ///
     /// Returns an error for an ambiguous or unsupported stored record,
     /// formula dependencies that cannot be preserved, or exceeded limits.
     pub fn remove(&mut self, reference: Reference) -> Result<bool> {
-        self.raw_mut()?.scalar_assignment_guard(reference)?;
         if self.raw_mut()?.is_removed(reference) {
             return Ok(false);
         }
+        self.raw_mut()?.edit_group(reference, Assignment::Value)?;
         if self.raw_mut()?.current_cell(reference)?.is_none() {
             if self.raw_mut()?.source_has_cell(reference)? {
                 return Err(Error::refused(
@@ -794,6 +784,7 @@ impl Edit {
             .take()
             .ok_or(Error::InvalidFormat("cell-values edit is not prepared"))?;
         let worksheet_limits = raw.limits();
+        let groups_changed = raw.groups_changed();
         let raw_commit = raw.commit_with_change_limit(self.transfer_limits.changes())?;
         validate_transfer_limits(raw_commit.patch(), self.transfer_limits)?;
         let worksheet = self
@@ -837,15 +828,16 @@ impl Edit {
         let (package, after) = match applied {
             Applied::Unchanged => (self.base.clone(), Arc::clone(&before)),
             Applied::Published { workbook, .. } => {
-                let (strings, formula_removed) = workbook_effects(raw_commit.patch().changes());
+                let chain = self.chain_present()?;
+                let (strings, recalculate) = workbook_effects(raw_commit.patch().changes());
                 let mut workbook = if strings != 0 {
                     super::scalar_sst::reconcile_with_limits(*workbook, worksheet_limits, strings)?
                 } else {
                     *workbook
                 };
-                if formula_removed {
+                if groups_changed || recalculate {
                     workbook.request_full_calculation()?;
-                    if self.chain_present()? {
+                    if chain {
                         crate::calculation_chain::invalidate(
                             &mut workbook.package,
                             self.base.semantic_limits().calculation_chain_value(),
@@ -914,6 +906,8 @@ impl Patch {
     }
 
     /// Cell-level semantic changes retained by this package patch.
+    /// An array definition change lists the anchor even when its stored
+    /// pointer and cache are identical before and after the edit.
     #[must_use]
     pub fn changes(&self) -> &[Change] {
         self.worksheet_patch.changes()
@@ -1123,24 +1117,23 @@ fn scalar_value(scalar: Scalar) -> Value {
     }
 }
 
-fn removed_formula(change: &Change) -> bool {
-    let formula = |cell: &super::worksheet::StoredCell| {
-        cell.formula().is_some() || cell.value().is_formula_cache()
-    };
-    change.before().is_some_and(formula) && !change.after().is_some_and(formula)
-}
-
 fn workbook_effects(changes: &[Change]) -> (i64, bool) {
     let shared =
         |cell: &super::worksheet::StoredCell| matches!(cell.value(), Value::SharedStringIndex(_));
     let mut strings = 0;
-    let mut formula_removed = false;
+    let mut recalculate = false;
     for change in changes {
         strings += i64::from(change.after().is_some_and(shared))
             - i64::from(change.before().is_some_and(shared));
-        formula_removed |= removed_formula(change);
+        let before = change
+            .before()
+            .and_then(super::worksheet::StoredCell::formula);
+        let after = change
+            .after()
+            .and_then(super::worksheet::StoredCell::formula);
+        recalculate |= before != after;
     }
-    (strings, formula_removed)
+    (strings, recalculate)
 }
 
 fn publish_validated_workbook(

@@ -23,6 +23,10 @@ pub struct Content {
     pub validation: bool,
     /// Hyperlinks.
     pub hyperlinks: bool,
+    /// Array result ranges in an XLSB worksheet.
+    pub arrays: bool,
+    /// What-if data tables in an XLSB worksheet.
+    pub data_tables: bool,
     /// Sheet protection.
     pub protection: bool,
     /// Page settings other than Excel's default margins.
