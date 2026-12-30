@@ -482,6 +482,7 @@ impl<'a> Parser<'a> {
             .field_drawing_captures
             .last()
             .and_then(|c| c.link_hidden);
+        let mut deleted = false;
         let mut visibility = Vec::new();
         let mut background_stack = vec![self.current_state()?.formatting.background_color];
         let mut observed_background: Option<Option<ColorRef>> = None;
@@ -522,11 +523,11 @@ impl<'a> Parser<'a> {
                 Some(Token::CloseBrace) => {
                     depth -= 1;
                     background_stack.pop();
-                    link_hidden = visibility.pop();
+                    (link_hidden, deleted) = visibility.pop().unwrap_or_default();
                     self.pos += 1;
                 },
                 Some(Token::OpenBrace) if self.is_story_math() => {
-                    self.parse_story_math(text.len(), "text box")?
+                    self.scoped_math(text.len(), "text box", deleted)?
                 },
                 Some(Token::OpenBrace) if self.is_root_drawing_group() => {
                     let order_start = drawing_order.len();
@@ -578,9 +579,7 @@ impl<'a> Parser<'a> {
                 Some(Token::OpenBrace) => {
                     depth += 1;
                     ceiling::SHPTXT_NESTING.check(depth)?;
-                    if let Some(hidden) = link_hidden {
-                        visibility.push(hidden);
-                    }
+                    visibility.push((link_hidden, deleted));
                     let inherited = *background_stack.last().ok_or_else(|| {
                         crate::Error::ParserError(
                             "RTF shape-text background state is missing".to_string(),
@@ -689,7 +688,10 @@ impl<'a> Parser<'a> {
                     );
                     self.pos += 1;
                 },
-                Some(Token::Control(_)) => {
+                Some(Token::Control(control)) => {
+                    if let ControlWord::Deleted(on) = control {
+                        deleted = *on;
+                    }
                     // Controls outside the finite shape-text grammar may
                     // introduce active syntax that is not retained here.
                     self.mark_unknown_syntax()?;

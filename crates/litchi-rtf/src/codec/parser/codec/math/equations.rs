@@ -32,16 +32,17 @@ impl Parser<'_> {
         self.read_equation(Some((offset, name)))
     }
 
-    pub(in super::super) fn field_math(
+    pub(in super::super) fn scoped_math(
         &mut self,
         offset: usize,
+        name: &'static str,
         deleted: bool,
     ) -> crate::Result<()> {
         let saved = self.current_state()?.revision_type;
         if deleted {
             self.current_state_mut()?.revision_type = Some(crate::RevisionType::Deletion);
         }
-        self.parse_story_math(offset, "field result")?;
+        self.parse_story_math(offset, name)?;
         self.current_state_mut()?.revision_type = saved;
         Ok(())
     }
@@ -115,7 +116,7 @@ impl Parser<'_> {
             Some(Token::Control(ControlWord::MathZoneDisplay))
         );
         let zone = match self.decode_zone(display, story.map_or(self.body_text_len, |(at, _)| at)) {
-            Ok(zone) => zone,
+            Ok(zone) => Some(zone),
             Err(
                 crate::Error::MalformedDocument(_)
                 | crate::Error::UnsupportedContent(_)
@@ -136,29 +137,33 @@ impl Parser<'_> {
                 if let Some(entry) = self.text_provenance.equations.last_mut() {
                     entry.runs = Vec::new();
                 }
-                if story.is_some()
-                    && self.current_state()?.destination == super::super::Destination::DocumentBody
-                {
-                    return self.preserve_unknown_destination_in(crate::opaque::Context::Drawing);
-                }
-                return self.preserve_unknown_destination();
+                None
             },
             Err(error) => return Err(error),
         };
         // Deleted runs are retained in the source, never projected as current
         // math. Keep their physical destinations in the count limit.
         if self.current_state()?.revision_type == Some(crate::RevisionType::Deletion)
-            || self
-                .text_provenance
-                .equations
-                .last()
-                .is_some_and(|e| e.has_deletion && e.runs.is_empty())
+            || zone.is_some()
+                && self
+                    .text_provenance
+                    .equations
+                    .last()
+                    .is_some_and(|e| e.has_deletion && e.runs.is_empty())
         {
             self.text_provenance.equations.pop();
             self.text_provenance.deleted_equations += 1;
             self.pos = start;
             return self.preserve_unknown_destination();
         }
+        let Some(zone) = zone else {
+            if story.is_some()
+                && self.current_state()?.destination == super::super::Destination::DocumentBody
+            {
+                return self.preserve_unknown_destination_in(crate::opaque::Context::Drawing);
+            }
+            return self.preserve_unknown_destination();
+        };
         let source = if story.is_some() {
             ZoneSource::Story(Box::new(zone.into_owned()))
         } else {

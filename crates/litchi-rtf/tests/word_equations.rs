@@ -285,3 +285,18 @@ fn deleted_field_math_stays_in_the_file_only() {
     assert_eq!(file.fields()[0].result, "AB");
     assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
 }
+
+#[test]
+fn deletions_are_scoped_in_opaque_math_comments_and_text_boxes() {
+    for story in [
+        r"{\deleted{\mmath{\unknown gone}}}",
+        r"\chatn{\*\annotation X{\deleted{\mmath{\mr gone}}}Y}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt X{\deleted{\mmath{\mr gone}}}Y\par}}}",
+    ] {
+        let source = format!(r"{{\rtf1 A{story}B{{\mmath{{\mr here}}}}}}");
+        let file = Package::parse(&source).unwrap();
+        assert_eq!(file.equation_count(), 1, "{source}");
+        assert!(file.equation_omml(0, 4096).unwrap().contains(">here<"));
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+    }
+}

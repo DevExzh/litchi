@@ -309,7 +309,11 @@ impl Parser<'_> {
                                     if let Some(link) = &mut link {
                                         link.math();
                                     }
-                                    self.field_math(result.len(), deleted & 1 != 0)?;
+                                    self.scoped_math(
+                                        result.len(),
+                                        "field result",
+                                        deleted & 1 != 0,
+                                    )?;
                                     continue;
                                 },
                                 Token::OpenBrace if in_result && self.is_root_drawing_group() => {

@@ -66,6 +66,7 @@ impl Parser<'_> {
         let mut story_events = Vec::new();
         let mut depth = 1usize;
         let mut scopes = Vec::new();
+        let mut deleted = false;
         let mut text_tokens: Option<std::ops::Range<usize>> = None;
         let mut origin = self.pos;
         let mut observed_len = 0usize;
@@ -78,7 +79,7 @@ impl Parser<'_> {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
                     if self.is_story_math() {
-                        self.parse_story_math(text.len(), "comment")?;
+                        self.scoped_math(text.len(), "comment", deleted)?;
                         continue;
                     }
                     if self.is_root_drawing_group() {
@@ -166,7 +167,7 @@ impl Parser<'_> {
                         },
                         _ => {
                             let state = self.current_state()?;
-                            scopes.push((state.formatting.font_ref, state.unicode_skip));
+                            scopes.push((state.formatting.font_ref, state.unicode_skip, deleted));
                             depth += 1;
                             self.pos += 1;
                         },
@@ -175,12 +176,14 @@ impl Parser<'_> {
                 },
                 Some(Token::CloseBrace) => {
                     depth -= 1;
-                    if let Some((font, skip)) = scopes.pop() {
+                    if let Some((font, skip, inherited)) = scopes.pop() {
+                        deleted = inherited;
                         let state = self.current_state_mut()?;
                         state.formatting.font_ref = font;
                         state.unicode_skip = skip;
                     }
                 },
+                Some(Token::Control(ControlWord::Deleted(on))) => deleted = *on,
                 Some(Token::Control(
                     control @ (ControlWord::FontNumber(_) | ControlWord::Plain),
                 )) => {
