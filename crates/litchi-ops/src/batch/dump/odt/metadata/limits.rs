@@ -154,10 +154,25 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
 pub(in crate::batch::dump::odt) struct Estimate {
     file: usize,
     total: usize,
-    blank: bool,
 }
 
 impl Estimate {
+    /// Repeated styles and table markup compress well. If the uncompressed
+    /// estimate leaves no space, use the outline's package estimate once
+    /// for the required prefix. Keep the full byte count for future edits.
+    pub(in crate::batch::dump::odt) fn required(&mut self, items: &[BatchItem<'static>]) -> bool {
+        let limits = SemanticLimits::default();
+        let retained = charge(self, &mut items.iter());
+        if retained <= limits.max_snapshot_bytes() {
+            return true;
+        }
+        if retained == usize::MAX {
+            return false;
+        }
+        self.total = super::super::toc::room::charge(items);
+        self.total <= limits.max_snapshot_bytes()
+    }
+
     /// Accept the entire addition or leave the preceding estimate intact.
     pub(in crate::batch::dump::odt) fn take(&mut self, items: &[BatchItem<'static>]) -> bool {
         let mut next = *self;
@@ -183,12 +198,9 @@ fn charge(estimate: &mut Estimate, items: &mut dyn Iterator<Item = &BatchItem<'s
     // The empty package is under 2 KiB. Keep room for the first styles,
     // namespace declarations, archive headers and compression variation.
     const EMPTY: usize = 6144;
-    let Estimate {
-        mut file,
-        mut total,
-        mut blank,
-    } = *estimate;
-    file = file.max(EMPTY);
+    let mut file = estimate.file.max(EMPTY);
+    let mut total = estimate.total;
+    let mut blank = false;
     for item in items {
         let kind = item.kind.as_deref();
         let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
@@ -255,7 +267,7 @@ fn charge(estimate: &mut Estimate, items: &mut dyn Iterator<Item = &BatchItem<'s
         file = file.saturating_add(overhead).saturating_add(bytes);
         total = total.saturating_add(file.saturating_mul(2));
     }
-    *estimate = Estimate { file, total, blank };
+    *estimate = Estimate { file, total };
     if file > SemanticLimits::default().max_staged_bytes() {
         usize::MAX
     } else {

@@ -495,3 +495,26 @@ fn indexed_sections_and_headings_use_their_actual_replay_neighbours() {
         });
     }
 }
+#[test]
+fn ordinary_coloured_runs_leave_room_for_a_short_section() {
+    let red = r#"<text:p>t <text:span text:style-name="Red">red</text:span> u</text:p>"#;
+    let row = format!(
+        "<table:table-row>{}</table:table-row>",
+        "<table:table-cell><text:p>v</text:p></table:table-cell>".repeat(3)
+    );
+    let table = format!("<table:table>{}</table:table>", row.repeat(5));
+    for body in [red.repeat(700), table.repeat(60)] {
+        let file = source(
+            &format!(
+                r#"{body}<text:section text:name="End"><text:p>a</text:p><text:p>b</text:p><text:p>c</text:p></text:section>"#
+            ),
+            RED,
+        );
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.items()
+                .iter()
+                .any(|i| i.kind.as_deref() == Some("section"))
+        );
+    }
+}

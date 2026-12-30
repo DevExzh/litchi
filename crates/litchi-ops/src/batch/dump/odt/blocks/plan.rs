@@ -96,7 +96,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     };
     let limit = SemanticLimits::default().max_operations();
     let mut budget = super::super::metadata::limits::Estimate::default();
-    let mut room = budget.take(&out.items);
+    let mut room = budget.required(&out.items);
     out.marks.blocks.writing = true;
     out.marks.extra_runs.clear();
     // Only the prefix retained by the outline planner supplies stable
