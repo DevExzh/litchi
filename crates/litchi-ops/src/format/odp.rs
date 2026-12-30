@@ -57,6 +57,8 @@ use crate::{Code, Error, OpenOptions, Result};
 pub struct Odp(Arc<OdpState>);
 
 struct OdpState {
+    /// Notices attached to the snapshot that removed a referenced target.
+    repairs: Box<[&'static str]>,
     owner: OdpOwner,
     origin: Option<Arc<Path>>,
     odf_options: litchi_odf_common::OpenOptions,
@@ -131,6 +133,10 @@ pub(crate) fn core_error(error: litchi_core::Error) -> Error {
 }
 
 impl Odp {
+    pub(crate) fn repairs(&self) -> &[&'static str] {
+        &self.0.repairs
+    }
+
     /// Adopts the package detection prepared without a second ZIP index.
     pub(crate) fn from_prepared(prepared: PreparedPackage, options: &OpenOptions) -> Result<Self> {
         let package = litchi_odp::Package::from_prepared_package_with_options(
@@ -196,6 +202,7 @@ impl Odp {
         odf_options: litchi_odf_common::OpenOptions,
     ) -> Self {
         Self(Arc::new(OdpState {
+            repairs: Box::default(),
             owner,
             origin,
             odf_options,
@@ -226,6 +233,7 @@ impl Odp {
                 state
             },
             Err(shared) => OdpState {
+                repairs: Box::default(),
                 owner: match &shared.owner {
                     OdpOwner::Eager {
                         package,

@@ -1,0 +1,315 @@
+//! Keep the targets of internal links, shows, animations and connectors
+//! consistent with the IDs and names actually removed by a structural edit.
+use super::{Attribute, Change, Fragment, GridEdit, Planner, Range, Result, invalid, unsupported};
+use crate::attributes::Bindings;
+use crate::scene::parts;
+use litchi_odf_common::namespace::{ANIMNS, DRAWNS, PRESENTATIONNS, SMILNS, TEXTNS, XLINKNS};
+use quick_xml::{Reader, events::Event};
+use std::collections::HashMap;
+
+#[derive(Default)]
+struct Targets<'a> {
+    names: HashMap<&'a str, Option<&'a str>>,
+    pages: HashMap<&'a str, Option<&'a str>>,
+    ids: std::collections::HashSet<String>,
+}
+
+fn notice(out: &mut Vec<&'static str>, value: &'static str) {
+    if !out.contains(&value) {
+        out.push(value);
+    }
+}
+
+impl<'a> Planner<'a> {
+    pub(super) fn repair(
+        &mut self,
+        changes: &'a [Change],
+        out: &mut Vec<&'static str>,
+    ) -> Result<()> {
+        let mut targets = Targets::default();
+        let mut removal = false;
+        for c in changes {
+            match c {
+                Change::SetPageName { page, .. } | Change::RemovePage { page } => {
+                    let next = if let Change::SetPageName { name, .. } = c {
+                        Some(name.as_str())
+                    } else {
+                        None
+                    };
+                    removal |= next.is_none();
+                    if let Some(old) = self.page(*page)?.name()
+                        && Some(old) != next
+                    {
+                        targets.pages.insert(old, next);
+                        targets.names.insert(old, next);
+                    }
+                },
+                Change::SetAttribute {
+                    object,
+                    attribute: Attribute::Name,
+                    ..
+                }
+                | Change::RemoveObject { object } => {
+                    let next = if let Change::SetAttribute { value, .. } = c {
+                        value.as_deref().filter(|s| !s.is_empty())
+                    } else {
+                        None
+                    };
+                    removal |= next.is_none();
+                    if let Some(old) = self.object(object)?.name()
+                        && Some(old) != next
+                    {
+                        targets.names.insert(old, next);
+                    }
+                },
+                Change::RemoveParagraph { .. }
+                | Change::RemoveRun { .. }
+                | Change::EditGrid {
+                    edit: GridEdit::Remove,
+                    ..
+                } => removal = true,
+                _ => {},
+            }
+        }
+        if !removal && targets.names.is_empty() {
+            return Ok(());
+        }
+        // Most decks have no internal references. Only inspect candidate
+        // attributes when the part can actually contain one.
+        if !self.xml.contains(":href")
+            && (targets.pages.is_empty() || !self.xml.contains(":settings"))
+            && (!removal || !(self.xml.contains("-shape") || self.xml.contains(":targetElement")))
+        {
+            return Ok(());
+        }
+        let mut deleted = Vec::new();
+        if removal {
+            for (range, fragment) in &self.edits {
+                if !matches!(fragment, Fragment::Delete) {
+                    continue;
+                }
+                deleted.push(range.clone());
+                let raw = &self.xml[range.clone()];
+                if raw.contains(":id") {
+                    ids(raw, &mut targets.ids, true)?;
+                }
+            }
+            // A promoted merged cell keeps the identity of its old anchor.
+            if !targets.ids.is_empty() {
+                for (_, fragment) in &self.edits {
+                    if let Fragment::Markup(xml) = fragment
+                        && xml.contains(":id")
+                    {
+                        ids(xml, &mut targets.ids, false)?;
+                    }
+                }
+            }
+        }
+        if targets.names.is_empty() && targets.ids.is_empty() {
+            return Ok(());
+        }
+        deleted.sort_unstable_by_key(|r| r.start);
+        self.retarget(&targets, &deleted, out)
+    }
+
+    fn retarget(
+        &mut self,
+        targets: &Targets<'_>,
+        deleted: &[Range<usize>],
+        out: &mut Vec<&'static str>,
+    ) -> Result<()> {
+        let mut reader = Reader::from_str(self.xml);
+        let mut scope = Bindings::default();
+        let mut stack = Vec::new();
+        let mut removed = deleted.iter().peekable();
+        let mut selected = None;
+        loop {
+            let start = reader.buffer_position() as usize;
+            let event = reader.read_event().map_err(|e| invalid(e.to_string()))?;
+            let end = reader.buffer_position() as usize;
+            let empty = matches!(event, Event::Empty(_));
+            let tag = match event {
+                Event::Start(t) | Event::Empty(t) => t,
+                Event::End(_) => {
+                    if let Some((mark, unwrap)) = stack.pop() {
+                        scope.0.truncate(mark);
+                        if unwrap {
+                            self.push(start..end, Fragment::Delete);
+                        }
+                    }
+                    continue;
+                },
+                Event::Eof => break,
+                _ => continue,
+            };
+            let range = start..end;
+            let raw = &self.xml[range.clone()];
+            let mark = scope.enter(raw);
+            while removed.peek().is_some_and(|r| r.end <= start) {
+                removed.next();
+            }
+            let mut unwrap = false;
+            let mut drop_element = false;
+            if !removed.peek().is_some_and(|r| r.contains(&start))
+                && (raw.contains(":href")
+                    || !targets.pages.is_empty()
+                        && (raw.contains(":settings")
+                            || raw.contains(":pages")
+                            || raw.contains(":start-page"))
+                    || !targets.ids.is_empty()
+                        && (raw.contains("-shape") || raw.contains(":targetElement")))
+            {
+                let qname = tag.name();
+                let qname =
+                    std::str::from_utf8(qname.as_ref()).map_err(|e| invalid(e.to_string()))?;
+                let attr = |uri, local| {
+                    scope
+                        .attribute(raw, uri, local)
+                        .map(|(key, text)| (key, parts::unescape(text.as_bytes())))
+                };
+                if raw.contains('#')
+                    && let Some((key, href)) = attr(XLINKNS, "href")
+                    && let Some(target) = href.strip_prefix('#')
+                    && let Some(next) = targets
+                        .names
+                        .get(target)
+                        .copied()
+                        .or_else(|| targets.ids.contains(target).then_some(None))
+                {
+                    if let Some(next) = next {
+                        self.tag(&range, key.to_owned(), Some(format!("#{next}")));
+                    } else {
+                        if scope.matches(qname, TEXTNS, "a") || scope.matches(qname, DRAWNS, "a") {
+                            if raw.contains("xmlns") && !empty {
+                                return Err(unsupported(
+                                    "the removed target has a link with local namespaces; unlink it first",
+                                ));
+                            }
+                            unwrap = true;
+                        } else if scope.matches(qname, PRESENTATIONNS, "event-listener") {
+                            drop_element = true;
+                        } else {
+                            return Err(unsupported(
+                                "unlink the reference to the ODP target before removing it",
+                            ));
+                        }
+                        notice(
+                            out,
+                            "Removed the link to the deleted ODP target and kept the linked content",
+                        );
+                    }
+                }
+                if let Some((key, old)) = attr(PRESENTATIONNS, "start-page")
+                    && let Some(next) = targets.pages.get(old.as_str())
+                {
+                    self.tag(&range, key.to_owned(), next.map(str::to_owned));
+                    if next.is_none() {
+                        notice(out, "Cleared the deleted ODP start page");
+                    }
+                }
+                if let Some((key, name)) = attr(PRESENTATIONNS, "show") {
+                    selected = Some((range.clone(), key, name));
+                }
+                if let Some((key, pages)) = attr(PRESENTATIONNS, "pages")
+                    && pages
+                        .split(',')
+                        .any(|p| targets.pages.contains_key(p.trim()))
+                {
+                    let mut names = Vec::new();
+                    for name in pages.split(',') {
+                        match targets.pages.get(name.trim()) {
+                            Some(Some(next)) if next.contains(',') => {
+                                return Err(unsupported(
+                                    "a custom show cannot use a slide name containing a comma",
+                                ));
+                            },
+                            Some(Some(next)) => names.push(*next),
+                            Some(None) => {
+                                notice(out, "Removed the deleted slide from its ODP custom show")
+                            },
+                            None => names.push(name),
+                        }
+                    }
+                    if names.is_empty() {
+                        drop_element = true;
+                        if let Some((tag, k, active)) = &selected
+                            && attr(PRESENTATIONNS, "name").is_some_and(|(_, v)| &v == active)
+                        {
+                            self.tag(tag, (*k).to_owned(), None);
+                        }
+                    } else {
+                        self.tag(&range, key.to_owned(), Some(names.join(",")));
+                    }
+                }
+                if !targets.ids.is_empty() {
+                    for (end, site) in [
+                        ("start-shape", "start-glue-point"),
+                        ("end-shape", "end-glue-point"),
+                    ] {
+                        if let Some((key, id)) = attr(DRAWNS, end)
+                            && targets.ids.contains(&id)
+                        {
+                            self.tag(&range, key.to_owned(), None);
+                            if let Some((key, _)) = attr(DRAWNS, site) {
+                                self.tag(&range, key.to_owned(), None);
+                            }
+                            notice(out, "Detached the ODP connector from its deleted endpoint");
+                        }
+                    }
+                    if let Some((_, id)) = attr(SMILNS, "targetElement")
+                        && targets.ids.contains(&id)
+                    {
+                        if qname
+                            .split_once(':')
+                            .is_none_or(|(p, _)| scope.uri(p) != Some(ANIMNS))
+                        {
+                            return Err(unsupported(
+                                "remove the timing reference to this target first",
+                            ));
+                        }
+                        drop_element = true;
+                        notice(out, "Removed the ODP animation of the deleted target");
+                    }
+                }
+            }
+            if drop_element {
+                if !empty {
+                    reader
+                        .read_to_end(tag.name())
+                        .map_err(|e| invalid(e.to_string()))?;
+                }
+                self.push(start..reader.buffer_position() as usize, Fragment::Delete);
+            } else if unwrap {
+                self.push(range, Fragment::Delete);
+            }
+            if empty || drop_element {
+                scope.0.truncate(mark);
+            } else {
+                stack.push((mark, unwrap));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ids(raw: &str, ids: &mut std::collections::HashSet<String>, add: bool) -> Result<()> {
+    let mut reader = Reader::from_str(raw);
+    loop {
+        match reader.read_event().map_err(|e| invalid(e.to_string()))? {
+            Event::Start(t) | Event::Empty(t) => {
+                for (key, value) in parts::raw_attributes(&t) {
+                    if key.ends_with(b":id") {
+                        let id = parts::unescape(value);
+                        if add {
+                            ids.insert(id);
+                        } else {
+                            ids.remove(&id);
+                        }
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}

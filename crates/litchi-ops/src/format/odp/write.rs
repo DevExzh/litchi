@@ -496,8 +496,11 @@ fn commit_reporting(
     let mut edit = package
         .edit()
         .map_err(|error| file.flat_refusal(odf_error(error)))?;
+    let mut notices = Vec::new();
+    let policy = file.odf_options().xml_limits_value();
     if !cell_text.is_empty() {
-        edit.splice_scene(cell_text).map_err(leaf_error)?;
+        edit.splice_scene_with_notices(cell_text, &mut Vec::new(), &mut notices, &policy)
+            .map_err(leaf_error)?;
     }
     // A replacement or insertion must be visible to its style edit. Both
     // splices still belong to the same package edit and undo patch.
@@ -515,7 +518,7 @@ fn commit_reporting(
                         | Change::SetParagraphText { .. }
                 )
     }) {
-        edit.splice_scene_reporting(group, unchanged, &file.odf_options().xml_limits_value())
+        edit.splice_scene_with_notices(group, unchanged, &mut notices, &policy)
             .map_err(leaf_error)?;
     }
     let styles_changed = file.is_flat()
@@ -537,13 +540,19 @@ fn commit_reporting(
                         | Change::SetTableProperties { .. }
                 )
             }));
-    finish(
+    let mut commit = finish(
         file,
         edit,
         changes.len() + cell_text.len(),
         limits,
         !styles_changed,
-    )
+    )?;
+    if !notices.is_empty()
+        && let Some(state) = std::sync::Arc::get_mut(&mut commit.after.0)
+    {
+        state.repairs = notices.into_boxed_slice();
+    }
+    Ok(commit)
 }
 
 fn check_snapshot(package: &litchi_odp::Package, limits: &SemanticLimits) -> Result<()> {
@@ -674,7 +683,10 @@ pub(crate) fn remove_with_limits(
     file.package()?;
     let nodes = resolve_nodes(file, &target, limits)?;
     if let [node] = nodes.as_slice()
-        && matches!(node.item(), Item::Row(..) | Item::Cell(..) | Item::Column(..))
+        && matches!(
+            node.item(),
+            Item::Row(..) | Item::Cell(..) | Item::Column(..)
+        )
     {
         return commit_changes(file, &[grid::remove(node)?], limits);
     }

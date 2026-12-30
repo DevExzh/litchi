@@ -3926,20 +3926,11 @@
     {
       "subject": "operation",
       "verb": "remove",
-      "element": "slide",
-      "context": "referenced-page",
-      "code": "unsupported_capability",
-      "followUp": "ODP reference rewriting",
-      "reason": "a slide (or a renamed slide) whose name links, custom shows or other markup reference is refused rather than leaving a dangling reference"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
       "element": "shape",
-      "context": "referenced-object",
+      "context": "notes-drawing",
       "code": "unsupported_capability",
-      "followUp": "ODP reference rewriting",
-      "reason": "Removing a drawing from notes or one referenced by ID is refused, but removing or renaming a drawing can leave links to its old name."
+      "followUp": "ODP speaker notes drawings",
+      "reason": "Removing a drawing from the notes page is unsupported."
     },
     {
       "subject": "operation",

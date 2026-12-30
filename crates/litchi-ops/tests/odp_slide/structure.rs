@@ -211,3 +211,68 @@ fn removing_a_field_does_not_join_the_runs_on_its_sides() {
         assert_eq!(text(&after, path), "right");
     }
 }
+
+#[test]
+fn a_single_cell_cannot_split_or_rotate_a_merge() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/odf/odp/cellspan.odp").to_vec(),
+    )
+    .unwrap();
+    for (row, column) in [(1, 2), (1, 3), (2, 1), (3, 1)] {
+        let path = format!("/slide[1]/table[1]/tr[{row}]/tc[{column}]");
+        let other = format!("/slide[1]/table[1]/tr[{row}]/tc[4]");
+        for err in [
+            file.move_to(path.as_str(), Placement::End).unwrap_err(),
+            file.swap(path.as_str(), other.as_str()).unwrap_err(),
+        ] {
+            assert!(err.message().contains("merged"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn slide_links_and_custom_shows_follow_the_edited_page() {
+    let source=FLAT.replace("Title",r##"<text:a xlink:href="#Two">jump</text:a>"##)
+        .replace("</office:presentation>",r#"<p:settings p:start-page="Two"><p:show p:name="Tour" p:pages="One,Two"/></p:settings></office:presentation>"#);
+    for file in presentations(&source) {
+        let mut rename = BatchItem::new("set");
+        rename.path = Some(super::SECOND.into());
+        rename.props = Some(litchi_ops::Props::from_wire([("name", "New & Two")]));
+        let renamed = exercise(&file, &[rename]);
+        let content = xml(&renamed);
+        assert!(content.contains("xlink:href=\"#New &amp; Two\""));
+        assert!(content.contains("p:pages=\"One,New &amp; Two\""));
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(super::SECOND.into());
+        let after = exercise(&renamed, std::slice::from_ref(&remove));
+        let content = xml(&after);
+        assert!(content.contains("p:pages=\"One\""));
+        assert!(!content.contains("New &amp; Two"));
+        assert_eq!(text(&after, "/slide[1]/shape[1]"), "jump");
+        assert_eq!(renamed.apply(&remove).unwrap().value().warnings.len(), 3);
+    }
+}
+
+#[test]
+fn removing_an_animated_shape_detaches_its_connector_and_keeps_other_actions() {
+    let source=FLAT.replace("<d:frame p:class=\"title\"",r#"<d:frame d:name="Goal" xml:id="goal" p:class="title""#)
+        .replace("Body",r##"<text:a xlink:href="#Goal">link</text:a>"##)
+        .replace("<p:notes>",r#"<d:connector d:start-shape="goal" d:start-glue-point="1" svg:x1="1cm" svg:x2="4cm" svg:y1="2cm" svg:y2="4cm"/>
+<a:par xmlns:a="urn:oasis:names:tc:opendocument:xmlns:animation:1.0"><a:set m:targetElement="goal" m:attributeName="visibility" m:to="visible"/><!--keep--></a:par><p:notes>"#);
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/slide[1]/shape[1]".into());
+    for file in presentations(&source) {
+        let after = exercise(&file, std::slice::from_ref(&remove));
+        let source = xml(&after);
+        assert!(
+            !source.contains("goal") && !source.contains("Goal") && !source.contains("glue-point")
+        );
+        assert!(source.contains("<!--keep-->") && source.contains("d:connector"));
+        let applied = file.apply(&remove).unwrap();
+        assert_eq!(applied.value().warnings.len(), 3);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch([&remove], mode).unwrap();
+            assert!(matches!(&batch.value()[0],ItemResult::Applied(a) if a.warnings.len()==3));
+        }
+    }
+}

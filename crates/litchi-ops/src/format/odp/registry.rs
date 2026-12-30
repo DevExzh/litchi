@@ -778,7 +778,7 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 6] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 5] = [
     operation_gap(
         "set",
         "run",
@@ -802,17 +802,10 @@ pub(crate) static WRITE_GAPS: [GapSpec; 6] = [
     ),
     operation_gap(
         "remove",
-        "slide",
-        "referenced-page",
-        "ODP reference rewriting",
-        "a slide (or a renamed slide) whose name links, custom shows or other markup reference is refused rather than leaving a dangling reference",
-    ),
-    operation_gap(
-        "remove",
         "shape",
-        "referenced-object",
-        "ODP reference rewriting",
-        "Removing a drawing from notes or one referenced by ID is refused, but removing or renaming a drawing can leave links to its old name.",
+        "notes-drawing",
+        "ODP speaker notes drawings",
+        "Removing a drawing from the notes page is unsupported.",
     ),
     operation_gap(
         "set",

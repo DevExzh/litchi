@@ -373,14 +373,9 @@ fn references_and_overlaps_are_refused() {
         matches!(&error, litchi_core::Error::Refused(_)),
         "{error:?}"
     );
-    let error = plan(&xml, &scene, &[Change::RemovePage { page: 1 }]).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            litchi_core::Error::Unsupported(_) | litchi_core::Error::Refused(_)
-        ),
-        "{error:?}"
-    );
+    let removed = apply(&xml, &[Change::RemovePage { page: 1 }]);
+    assert!(removed.contains("<text:p>go</text:p>"));
+    assert!(!removed.contains("#B"));
     let error = plan(
         &xml,
         &scene,

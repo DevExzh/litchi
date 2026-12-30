@@ -9,6 +9,7 @@ pub(super) mod frame;
 mod grid;
 pub use grid::{GridAxis, GridEdit};
 mod group;
+mod references;
 mod request;
 mod stack;
 mod story;
@@ -228,6 +229,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         changes,
         None,
         &mut Vec::new(),
+        &mut Vec::new(),
         &litchi_odf_common::XmlStreamLimits::owner_default_value(),
     )
 }
@@ -237,6 +239,7 @@ pub(super) fn plan_in(
     changes: &[Change],
     source: Option<&crate::core::OwnedPackage>,
     unchanged: &mut Vec<usize>,
+    notices: &mut Vec<&'static str>,
     annotation_limits: &litchi_odf_common::XmlStreamLimits,
 ) -> Result<Plan> {
     if scene.len != xml.len() {
@@ -273,6 +276,7 @@ pub(super) fn plan_in(
     }
     planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
+    planner.repair(changes, notices)?;
     let mut edits = planner.edits;
     let mut cursor = crate::attributes::Cursor::new(xml);
     for (_, (range, attributes)) in planner.tags {
@@ -736,13 +740,6 @@ impl<'a> Planner<'a> {
         {
             return Err(invalid("another ODP page already has this name"));
         }
-        if let Some(old) = &page.name
-            && referenced(self.xml, old, &page.start_tag)
-        {
-            return Err(unsupported(
-                "the ODP page name is referenced by links or custom shows",
-            ));
-        }
         let prefix = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let range = page.start_tag.clone();
         self.names.push(name.to_owned());
@@ -862,23 +859,11 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
-    fn check_page_removable(&self, page: &Page) -> Result<()> {
-        if let Some(name) = &page.name
-            && referenced(self.xml, name, &page.start_tag)
-        {
-            return Err(unsupported(
-                "the ODP page is referenced by links or custom shows",
-            ));
-        }
-        Ok(())
-    }
-
     fn remove_page(&mut self, index: usize) -> Result<()> {
         let page = self.page(index)?;
         if self.scene.pages.len() == 1 {
             return Err(invalid("the last ODP page cannot be removed"));
         }
-        self.check_page_removable(page)?;
         self.push(page.range.clone(), Fragment::Delete);
         Ok(())
     }
@@ -916,34 +901,6 @@ impl<'a> Planner<'a> {
 
 fn paragraph_qname(raw: &str) -> Result<String> {
     Ok(StartTag::parse(raw)?.name.to_owned())
-}
-
-/// Whether `token` occurs in `xml` as a whole token (bounded by quotes,
-/// `#`, commas or spaces) outside `own`, the start tag that defines it.
-fn referenced(xml: &str, token: &str, own: &Range<usize>) -> bool {
-    if token.is_empty() {
-        return false;
-    }
-    let escaped = escape_attribute(token);
-    let boundary =
-        |byte: Option<u8>| matches!(byte, None | Some(b'"' | b'\'' | b'#' | b',' | b' '));
-    let bytes = xml.as_bytes();
-    let mut from = 0;
-    while let Some(found) = xml[from..].find(escaped.as_str()) {
-        let start = from + found;
-        let end = start + escaped.len();
-        from = start + 1;
-        if own.contains(&start) {
-            continue;
-        }
-        let before = start.checked_sub(1).map(|index| bytes[index]);
-        let after = bytes.get(end).copied();
-        if boundary(before) && boundary(after) && matches!(before, Some(b'"' | b'#' | b',' | b' '))
-        {
-            return true;
-        }
-    }
-    false
 }
 
 impl Scene {
