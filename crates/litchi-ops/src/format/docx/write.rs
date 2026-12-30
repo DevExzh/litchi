@@ -45,6 +45,7 @@ mod find;
 pub(super) mod inherited_effects;
 mod paragraph_runs;
 pub(super) mod text_box;
+mod tracked;
 mod wrapped;
 
 /// Complete result of one DOCX leaf transaction.
@@ -461,6 +462,7 @@ impl Docx {
                 )
                 .map(O::from_commit);
         }
+        let revision = tracked::request(&nodes, &props)?;
         if nodes.iter().all(|node| node.kind == Kind::Sdt) {
             return self
                 .set_controls(editor, &nodes, &props, snapshot_budget)
@@ -529,7 +531,8 @@ impl Docx {
             Ok(commit) => return Ok(O::from_commit(commit)),
             Err(editor) => editor,
         };
-        let controls = command_text && crate::batch::has_text_controls(&props);
+        let props = revision.as_ref().map_or(&props, |request| &request.props);
+        let controls = command_text && crate::batch::has_text_controls(props);
         if controls
             && nodes
                 .iter()
@@ -543,9 +546,9 @@ impl Docx {
         }
         let targets = admit_targets(&nodes)?;
         let props = if controls && matches!(targets[0].kind, TargetKind::Paragraph) {
-            crate::batch::inline_text_props(&props)
+            crate::batch::inline_text_props(props)
         } else {
-            std::borrow::Cow::Borrowed(&props)
+            std::borrow::Cow::Borrowed(props)
         };
 
         if props.is_empty() {
@@ -587,6 +590,18 @@ impl Docx {
             }
         }
         self.resolve_style_names(&mut assignments)?;
+        if let Some(meta) = revision.as_ref().and_then(|p| p.metadata.as_ref()) {
+            return self
+                .set_tracked(
+                    editor,
+                    &targets,
+                    &assignments,
+                    command_text,
+                    snapshot_budget,
+                    meta,
+                )
+                .map(O::from_commit);
+        }
         if targets
             .iter()
             .any(|target| matches!(target.selection, Selection::Wrapped(..)))
@@ -991,7 +1006,21 @@ impl WorkEdit {
             Selection::Element(path) => {
                 return self
                     .apply_element(path, target.kind, assignment)
-                    .map_err(|error| property_error(error, &assignment.key));
+                    .map_err(|error| {
+                        if matches!(target.kind, TargetKind::Paragraph | TargetKind::Run)
+                            && path.steps().iter().any(|s| {
+                                matches!(
+                                    s,
+                                    litchi_docx::document::ElementStep::CustomXml(_)
+                                        | litchi_docx::document::ElementStep::Cell(_)
+                                )
+                            })
+                        {
+                            paragraph_runs::refused(error, assignment)
+                        } else {
+                            property_error(error, &assignment.key)
+                        }
+                    });
             },
         };
         let result = match selection {

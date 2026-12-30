@@ -26,7 +26,9 @@ impl Blocks {
                 let kind = &mut kinds[entry.kind.slot()];
                 entry.ordinal = *kind;
                 *kind += 1;
-                if entry.direct != scan::NO_DIRECT_POSITION {
+                if entry.wrapped {
+                    entry.direct = scan::NO_DIRECT_POSITION;
+                } else if entry.direct != scan::NO_DIRECT_POSITION {
                     let element = &mut elements[entry.element.default_kind().slot()];
                     entry.direct = *element;
                     *element += 1;
