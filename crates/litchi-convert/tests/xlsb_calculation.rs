@@ -30,3 +30,46 @@ fn full_calculation_on_load_is_independent_of_manual_mode() {
         );
     }
 }
+
+#[test]
+fn xlsx_requests_full_calculation_in_both_binary_formats() {
+    for target in [FileFormat::Xlsb, FileFormat::Xls] {
+        for enabled in [false, true] {
+            let mut source = Builder::new();
+            source.add_worksheet(Worksheet::new("Data"));
+            source.add_worksheet(Worksheet::new("Total"));
+            source
+                .calc_mut()
+                .set_opt(Opts::FULL_ON_LOAD, enabled)
+                .unwrap();
+            let mut buffer = std::io::Cursor::new(Vec::new());
+            source.build().unwrap().write_to(&mut buffer).unwrap();
+            let xml = convert(buffer.get_ref(), FileFormat::Xlsx, &Options::new()).unwrap();
+            let output = convert(&xml.output, target, &Options::new()).unwrap();
+            if target == FileFormat::Xlsb {
+                let book = litchi_xlsb::Package::from_bytes(&output.output).unwrap();
+                assert_eq!(
+                    book.workbook()
+                        .unwrap()
+                        .calc()
+                        .opts()
+                        .contains(Opts::FULL_ON_LOAD),
+                    enabled
+                );
+            } else {
+                let book = litchi_xls::Package::from_bytes(&output.output).unwrap();
+                let reader = book.reader_ref().unwrap();
+                for i in 0..2 {
+                    assert_eq!(
+                        reader
+                            .xls_worksheet(i)
+                            .unwrap()
+                            .calculation()
+                            .formulas_pending_recalculation(),
+                        enabled
+                    );
+                }
+            }
+        }
+    }
+}

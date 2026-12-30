@@ -210,6 +210,12 @@ impl ObjectParts {
             .insert((row, column));
     }
 
+    /// Whether the workbook requests a full calculation when opened.
+    #[must_use]
+    pub fn full_calculation_on_load(&self) -> bool {
+        self.full_calculation_on_load
+    }
+
     /// Request recalculation of all formulas when the workbook opens.
     pub fn set_full_calculation_on_load(&mut self, enabled: bool) {
         self.full_calculation_on_load = enabled;
