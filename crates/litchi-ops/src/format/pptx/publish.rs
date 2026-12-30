@@ -1,7 +1,5 @@
 //! Guarded atomic publication through native PPTX owners.
 use super::{Pptx, PptxOwner};
-#[cfg(feature = "encryption")]
-use crate::Error;
 use crate::Result;
 use crate::save::{Overwrite, SaveOptions};
 use std::io::{self, Write};
@@ -18,22 +16,6 @@ impl Pptx {
             Ok(())
         };
         fence()?;
-        #[cfg(feature = "encryption")]
-        if options.reencrypt.is_some() && !self.requires_reencryption() {
-            return Err(Error::new(
-                crate::Code::InvalidArgument,
-                "re-encryption requires an encrypted presentation",
-            )
-            .with_format(litchi_core::FileFormat::Pptx));
-        }
-        #[cfg(feature = "encryption")]
-        if options.reencrypt.is_some() && self.signature() == super::Signature::RemovalAuthorized {
-            return Err(Error::new(
-                crate::Code::DocumentProtected,
-                "encrypted PPTX signature removal requires an unsupported native edit",
-            )
-            .with_format(litchi_core::FileFormat::Pptx));
-        }
         let context = match &self.0.owner {
             PptxOwner::Source(source) => source.source_backed_package().execution_context(),
             PptxOwner::Eager(_) => self
@@ -46,16 +28,6 @@ impl Pptx {
             let mut bytes = 0;
             let write = |sink: &mut litchi_opc::atomic::AtomicSink<'_>| -> Result<()> {
                 let mut counted = Counted { sink, bytes: 0 };
-                #[cfg(feature = "encryption")]
-                if let Some(password) = &options.reencrypt {
-                    let PptxOwner::Eager(package) = &self.0.owner else {
-                        unreachable!("encrypted PPTX owners are eager");
-                    };
-                    package.write_reencrypted(&mut counted, password.as_str())?;
-                } else {
-                    self.write_to(&mut counted)?;
-                }
-                #[cfg(not(feature = "encryption"))]
                 self.write_to(&mut counted)?;
                 bytes = counted.bytes;
                 Ok(())

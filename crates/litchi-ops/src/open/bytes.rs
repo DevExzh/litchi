@@ -249,7 +249,7 @@ fn likely_iwork_package(bytes: &[u8]) -> bool {
 /// that is not OOXML gives its bytes back for the lower-precedence
 /// candidates.
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
-fn ooxml(
+pub(crate) fn ooxml(
     bytes: Vec<u8>,
     options: &OpenOptions,
     detection_limits: &crate::detect::SourceLimits,

@@ -64,9 +64,26 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-XLSB uses the same password API as XLSX for Office Agile and Standard
-encryption. The unlocked workbook retains its encryption profile.
-Use `SaveOptions::reencrypt` to publish it with a password. [Saving](saving.md#encrypted-and-signed-files)
+For DOCX, XLSX, PPTX and XLSB, the unlocked file and its edits share
+the password until the last snapshot or patch using it is dropped. The
+same edit commands work as on the inner package, including batches.
+Document and sheet restrictions still apply. Dumps contain readable
+content and omit the password. See [Saving](saving.md#encrypted-and-signed-files)
+to change or remove the password.
+
+The CLI (`--password-env NAME`), Rust (`Locked::unlock`) and Python
+(`File.unlock`) share the following support for password-to-open files.
+Each format keeps its usual limits on what can be read, edited and dumped.
+
+| Format | Open, get, dump | Set, add, remove, batch | Save with same password | Change or remove password |
+|---|---|---|---|---|
+| DOCX | Yes | Yes | Yes | Yes |
+| XLSX | Yes | Yes | Yes | Yes |
+| PPTX | Yes | Yes | Yes | Yes |
+| XLSB | Yes | Yes | Yes | Yes |
+| DOC | Yes | No | Unchanged copy | No |
+| XLS | Yes | No | No | No |
+| PPT | Yes | No | No | No |
 
 ```rust
 use litchi::{File, Password};
@@ -78,6 +95,7 @@ let File::Locked(locked) = litchi::open(path)? else {
 };
 let workbook = locked.unlock(Password::new("OfficeFixture42!".to_owned()))?;
 assert!(workbook.text()?.contains("EXCEL_ENCRYPTED_011"));
+assert!(matches!(litchi::open_bytes(workbook.to_bytes()?)?, File::Locked(_)));
 # Ok(())
 # }
 ```

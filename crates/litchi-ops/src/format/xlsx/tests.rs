@@ -814,7 +814,7 @@ fn supplied_package_source_policy_survives_default_facade_adoption() {
     .expect("open under the tight source policy");
     assert_eq!(package.source_limits(), limits);
 
-    let handle = Xlsx::from_package(package, &OpenOptions::default())
+    let handle = Xlsx::from_workbook(package, &OpenOptions::default())
         .expect("adopt supplied package with default facade options");
     assert_eq!(handle.ooxml_read_limits(), limits);
     let file = crate::File::Xlsx(handle);

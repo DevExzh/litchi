@@ -4001,7 +4001,7 @@
       "context": "producer-table-markup",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "renames refuse references from formulas or named ranges, drawings, forms and protection"
+      "reason": "Sheet renames can update formulas, named ranges, validations, drawing anchors and packaged chart references. Unsupported references, forms, protection or other dependent content can prevent a rename."
     },
     {
       "subject": "operation",
@@ -4010,7 +4010,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "sheet moves refuse scripts, tracked changes, drawings and unsupported settings or range owners"
+      "reason": "Sheet moves can preserve pictures, shapes and packaged charts. Scripts, tracked changes and unsupported settings, ranges or objects can prevent a move."
     },
     {
       "subject": "operation",
@@ -4019,7 +4019,7 @@
       "context": "logical-row-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "row shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners"
+      "reason": "Row shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift."
     },
     {
       "subject": "operation",
@@ -4028,7 +4028,7 @@
       "context": "logical-column-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "column shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners"
+      "reason": "Column shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift."
     },
     {
       "subject": "operation",

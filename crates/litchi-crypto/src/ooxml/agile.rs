@@ -27,13 +27,13 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     AgileCipher, AgileHash, Error, IntegrityPolicy, IntegrityStatus, Limits, Mode, Result,
-    SPEC_MAX_SPIN_COUNT, container, declared_size, malformed, password_bytes,
+    SPEC_MAX_SPIN_COUNT, declared_size, malformed, password_bytes,
 };
 use litchi_ole_common::xml_attributes::BytesStartExt as _;
 
 const BLOCK: usize = 16;
 const SALT_BYTES: usize = 16;
-const SPIN_COUNT: u32 = 100_000;
+pub(super) const SPIN_COUNT: u32 = 100_000;
 const SEGMENT: usize = 4_096;
 const ENC_NS: &[u8] = b"http://schemas.microsoft.com/office/2006/encryption";
 const PASSWORD_NS: &[u8] = b"http://schemas.microsoft.com/office/2006/keyEncryptor/password";
@@ -205,20 +205,24 @@ pub(super) fn profile_with_policy(
     info: &[u8],
     limits: &Limits,
     integrity_policy: IntegrityPolicy,
-) -> Result<Mode> {
+) -> Result<super::Profile> {
     Limits::bytes("EncryptionInfo", info.len(), limits.max_info_bytes)?;
     let parsed = parse(info, limits)?;
     require_integrity_policy(&parsed, integrity_policy)?;
-    Ok(parsed.profile.mode())
+    Ok(super::Profile {
+        mode: parsed.profile.mode(),
+        wrapper: parsed.wrap_profile.mode(),
+        spin_count: parsed.spin_count,
+    })
 }
 
 pub(super) fn encrypt(
     package: Vec<u8>,
     password: &str,
-    mode: Mode,
+    parameters: super::Profile,
     limits: &Limits,
-) -> Result<Vec<u8>> {
-    let profile = Profile::from_mode(mode)?;
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let profile = Profile::from_mode(parameters.mode)?;
     let mut material = Zeroizing::new(Material {
         verifier_salt: [0; SALT_BYTES],
         verifier: [0; BLOCK],
@@ -242,8 +246,15 @@ pub(super) fn encrypt(
         &mut material.integrity_salt[..integrity_len],
         "Agile integrity salt",
     )?;
-    let (info, encrypted) = encrypt_parts(package, password, profile, &material, limits)?;
-    container::write(&info, encrypted, limits)
+    encrypt_parts_with_wrapper(
+        package,
+        password,
+        profile,
+        Profile::from_mode(parameters.wrapper)?,
+        parameters.spin_count,
+        &material,
+        limits,
+    )
 }
 
 pub(super) fn decrypt_with_policy(
@@ -326,6 +337,7 @@ fn fill_random(rng: &mut SysRng, bytes: &mut [u8], name: &'static str) -> Result
         .map_err(|error| Error::Random(format!("{name}: {error}")))
 }
 
+#[cfg(test)]
 fn encrypt_parts(
     package: Vec<u8>,
     password: &str,
@@ -333,7 +345,9 @@ fn encrypt_parts(
     material: &Material,
     limits: &Limits,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
-    encrypt_parts_with_wrapper(package, password, profile, profile, material, limits)
+    encrypt_parts_with_wrapper(
+        package, password, profile, profile, SPIN_COUNT, material, limits,
+    )
 }
 
 fn encrypt_parts_with_wrapper(
@@ -341,14 +355,15 @@ fn encrypt_parts_with_wrapper(
     password: &str,
     profile: Profile,
     wrap_profile: Profile,
+    spin_count: u32,
     material: &Material,
     limits: &Limits,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
-    check_spin(SPIN_COUNT, limits)?;
+    check_spin(spin_count, limits)?;
     let password_hash = password_hash(
         password,
         &material.verifier_salt,
-        SPIN_COUNT,
+        spin_count,
         wrap_profile.hash,
         limits,
     )?;
@@ -404,7 +419,7 @@ fn encrypt_parts_with_wrapper(
     let info = Info {
         profile,
         wrap_profile,
-        spin_count: SPIN_COUNT,
+        spin_count,
         key_salt: material.key_salt,
         verifier_salt: material.verifier_salt,
         encrypted_verifier,
@@ -1121,6 +1136,14 @@ fn parse(bytes: &[u8], limits: &Limits) -> Result<Info> {
                         parse_key_encryptor(&reader, &element, decoder, &mut attributes, limits)?;
                         phase = AgilePhase::InKeyEncryptor;
                     },
+                    AgilePhase::AfterKeyEncryptor
+                        if element.local_name().as_ref() == b"keyEncryptor" =>
+                    {
+                        element_is(&namespace, &element, ENC_NS, b"keyEncryptor")?;
+                        // Identify additional key types before rejecting duplicate password keys.
+                        parse_key_encryptor(&reader, &element, decoder, &mut attributes, limits)?;
+                        return Err(malformed("Agile XML element order is invalid"));
+                    },
                     AgilePhase::InKeyEncryptor => {
                         element_is(&namespace, &element, PASSWORD_NS, b"encryptedKey")?;
                         let profile = parsed
@@ -1463,11 +1486,15 @@ fn parse_key_encryptor(
         total,
         limits,
         |_, value| {
-            exact_text(
-                value,
-                "http://schemas.microsoft.com/office/2006/keyEncryptor/password",
-                "keyEncryptor.uri",
-            )
+            if value.as_bytes() == PASSWORD_NS {
+                return Ok(());
+            }
+            if value == "http://schemas.microsoft.com/office/2006/keyEncryptor/certificate" {
+                return Err(Error::Unsupported("Agile certificate key encryptor".into()));
+            }
+            Err(Error::Unsupported(format!(
+                "unrecognized Agile key encryptor URI {value:?}"
+            )))
         },
     )
 }
@@ -1836,7 +1863,7 @@ fn limit(resource: &'static str, actual: usize, maximum: usize) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ooxml::{Mode, open};
+    use crate::ooxml::{Mode, container, open};
 
     const MATERIAL: Material = Material {
         verifier_salt: [
@@ -2304,6 +2331,7 @@ mod tests {
             "correct horse",
             data_profile,
             wrapper_profile,
+            123_456,
             &material,
             &limits,
         )
@@ -2318,6 +2346,17 @@ mod tests {
         assert_eq!(opened.mode(), Some(Mode::Agile));
         assert_eq!(opened.integrity(), Some(IntegrityStatus::Authenticated));
         assert_eq!(opened.bytes(), clear);
+        let saved = opened
+            .profile()
+            .unwrap()
+            .encrypt(opened.into_bytes(), "new", &limits)
+            .unwrap();
+        let info = container::read_info(&saved, &limits).unwrap();
+        let after = parse(&info, &limits).unwrap();
+        assert_eq!(after.profile, data_profile);
+        assert_eq!(after.wrap_profile, wrapper_profile);
+        assert_eq!(after.spin_count, 123_456);
+        assert_eq!(open(saved, "new", &limits).unwrap().bytes(), clear);
     }
 
     #[test]

@@ -36,6 +36,37 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
     match cli.command {
         Command::Convert(args) => convert(&args, json, out),
         Command::Create(args) => create(&args, json, out),
+        Command::Save(args) => {
+            let file = crate::limits::open(&args.file)?;
+            let mut options = crate::limits::save_options();
+            if let Some(name) = &args.new_password_env {
+                options = options.reencrypt(crate::limits::password(name)?);
+            } else if args.remove_password {
+                options = options.remove_password();
+            }
+            let saved = file.save_with(
+                args.output
+                    .out
+                    .as_deref()
+                    .map_or(SaveTo::Origin, SaveTo::Path),
+                &options,
+            )?;
+            let omitted = "Password removed. The plain package omits all outer compound-file streams and storages.";
+            if json {
+                let mut report = serde_json::json!({"path": saved.path.display().to_string(), "bytes": saved.bytes});
+                if args.remove_password {
+                    report["warning"] = omitted.into();
+                }
+                render::json(out, &report)?;
+            } else {
+                writeln!(out, "saved {}", saved.path.display())
+                    .map_err(|error| render::io(&error))?;
+                if args.remove_password {
+                    writeln!(out, "{omitted}").map_err(|error| render::io(&error))?;
+                }
+            }
+            Ok(exit::OK)
+        },
         Command::Get(args) => get(&args, json, out),
         Command::Query(args) => query(&args, json, out),
         Command::View(args) => view(&args, json, out),

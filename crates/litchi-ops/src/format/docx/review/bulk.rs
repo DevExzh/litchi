@@ -1,0 +1,230 @@
+//! A bulk command can report the revisions left for manual review. A
+//! positional request or an API without diagnostics must remain atomic.
+
+use super::{Code, Docx, Error, HashMap, Props, R, Result};
+use litchi_docx::SemanticLimits;
+use std::sync::Arc;
+
+/// The join pass works on spliced XML. Carry the original offsets of
+/// ordinary paragraph marks so an unsafe chain can be left intact.
+pub(super) struct Trial {
+    pub budget: usize,
+    pub chain: Vec<usize>,
+}
+
+pub(super) struct Review<'a> {
+    doc: &'a Docx,
+    key: &'a str,
+    warnings: Option<(&'a mut Vec<Error>, usize)>,
+}
+
+impl<'a> Review<'a> {
+    pub(super) fn new(
+        doc: &'a Docx,
+        props: &'a Props<'_>,
+        all: bool,
+        warnings: Option<(&'a mut Vec<Error>, usize)>,
+    ) -> Self {
+        Self {
+            doc,
+            key: props.iter().next().map_or("action", |(k, _)| k.as_str()),
+            warnings: warnings.filter(|_| all),
+        }
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        before: &Arc<Vec<u8>>,
+        limits: &SemanticLimits,
+        mut selected: HashMap<usize, R>,
+        accept: bool,
+        budget: usize,
+        part: &str,
+    ) -> Result<Arc<Vec<u8>>> {
+        if selected.is_empty() {
+            return Ok(before.clone());
+        }
+        let doc = self.doc;
+        let mut trial = Trial {
+            budget,
+            chain: Vec::new(),
+        };
+        let plan = |selection: &HashMap<usize, R>, trial: &mut Trial| {
+            trial.chain.clear();
+            doc.review_xml(before, limits, selection, accept, trial)
+        };
+        let original = match plan(&selected, &mut trial) {
+            Err(e) if e.code() == Code::UnsupportedCapability && self.warnings.is_some() => e,
+            result => return result,
+        };
+        // Probe disjoint groups on the immutable source. Never renumber the
+        // input, splice the results of separate probes together or retry a
+        // resource, protection or XML error as an unsupported revision.
+        let mut records: Vec<_> = selected.iter().map(|(&at, &kind)| (at, kind)).collect();
+        records.sort_unstable_by_key(|r| r.0);
+        let mut failed = HashMap::new();
+        // A whole series of inline revisions can share an unsupported
+        // enclosing control. Identify all of them in one walk.
+        blocked_wrappers(before, &records, &mut failed)?;
+        let mut subset = HashMap::new();
+        // Each failed partition can otherwise cost a full XML scan per
+        // marker. One bad marker takes at most 40 probes at the reader's
+        // hard limit of a million revisions. Never publish an arbitrary
+        // prefix when too many interdependent changes defeat isolation.
+        let mut remaining = 128usize;
+        let mut unresolved = None;
+        let mut pending = vec![(0..records.len(), original)];
+        'isolate: while let Some((range, error)) = pending.pop() {
+            if range.len() == 1 {
+                failed.entry(records[range.start].0).or_insert(error);
+                continue;
+            }
+            let middle = range.start + range.len() / 2;
+            for half in [middle..range.end, range.start..middle] {
+                subset.clear();
+                subset.extend(
+                    records[half.clone()]
+                        .iter()
+                        .copied()
+                        .filter(|(at, _)| !failed.contains_key(at)),
+                );
+                if subset.is_empty() {
+                    continue;
+                }
+                if remaining == 0 {
+                    // Reserve the final verification for the rest of the
+                    // story, without any unresolved paragraph joins.
+                    unresolved = Some(super::unsupported(
+                        "the review could not isolate all conflicting changes within its trial limit",
+                    ));
+                    break 'isolate;
+                }
+                remaining -= 1;
+                match plan(&subset, &mut trial) {
+                    Ok(_) => {},
+                    Err(e) if e.code() == Code::UnsupportedCapability => pending.push((half, e)),
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        // Two individually safe joins can carry text across a boundary
+        // together. Replan without the entire offending chain, never
+        // joining results from independent probes.
+        selected.retain(|at, kind| {
+            let joins = matches!(
+                (kind, accept),
+                (R::ParagraphMarkDelete, true) | (R::ParagraphMarkInsert, false)
+            );
+            !(failed.contains_key(at) || unresolved.is_some() && joins)
+        });
+        let after = loop {
+            if selected.is_empty() {
+                break before.clone();
+            }
+            match plan(&selected, &mut trial) {
+                Ok(after) => break after,
+                Err(error) if error.code() == Code::UnsupportedCapability => {
+                    if trial.chain.is_empty() || remaining == 0 {
+                        unresolved = Some(error);
+                        selected.clear();
+                        break before.clone();
+                    }
+                    remaining -= 1;
+                    for at in &trial.chain {
+                        selected.remove(at);
+                        failed.insert(
+                            *at,
+                            Error::new(Code::UnsupportedCapability, error.message().to_owned()),
+                        );
+                    }
+                },
+                Err(error) => return Err(error),
+            }
+        };
+        for (i, (at, kind)) in records.iter().enumerate() {
+            if !selected.contains_key(at)
+                && let Some(error) = failed.get(at).or(unresolved.as_ref())
+            {
+                self.skipped(
+                    &format!(
+                        "{part} /revision[{}] ({kind}, position before the command)",
+                        i + 1
+                    ),
+                    error.message(),
+                );
+            }
+        }
+        Ok(after)
+    }
+
+    pub(super) fn skipped(&mut self, part: &str, reason: &str) {
+        let Some((warnings, index)) = self.warnings.as_mut() else {
+            return;
+        };
+        warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("Left {part} for review in Word. {reason}"),
+            )
+            .with_item(*index)
+            .with_property_wire(self.key)
+            .with_format(litchi_core::FileFormat::Docx),
+        );
+    }
+}
+
+fn blocked_wrappers(
+    xml: &[u8],
+    records: &[(usize, R)],
+    failed: &mut HashMap<usize, Error>,
+) -> Result<()> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::NsReader::from_reader(xml);
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
+    let mut records = records;
+    loop {
+        match reader.read_event().map_err(super::bad_xml)? {
+            Event::Start(tag) => {
+                let (ns, name) = reader.resolver().resolve_element(tag.name());
+                if matches!(name.as_ref(), b"fldSimple" | b"sdt" | b"sdtContent") && super::word(ns)
+                {
+                    let span = reader.read_to_end(tag.name()).map_err(super::bad_xml)?;
+                    let start = origin
+                        .offset(span.start)
+                        .ok_or_else(|| super::unsupported("invalid control offset"))?;
+                    let end = origin
+                        .offset(span.end)
+                        .ok_or_else(|| super::unsupported("invalid control end"))?;
+                    records = &records[records.partition_point(|r| r.0 < start)..];
+                    let (inside, rest) = records.split_at(records.partition_point(|r| r.0 < end));
+                    records = rest;
+                    // Word uses the paragraph marks in a tracked cell to
+                    // restore its column. Keep these with the cell change.
+                    let cell = inside
+                        .iter()
+                        .any(|r| matches!(r.1, R::CellInsert | R::CellDelete));
+                    for &(at, kind) in inside {
+                        if matches!(kind, R::Insert | R::Delete)
+                            || cell
+                                && matches!(
+                                    kind,
+                                    R::CellInsert
+                                        | R::CellDelete
+                                        | R::ParagraphMarkInsert
+                                        | R::ParagraphMarkDelete
+                                )
+                        {
+                            failed.insert(at, super::unsupported(if cell {
+                                "the controlled cell and its paragraph marks must be reviewed together"
+                            } else {
+                                "the change is inside a field or content control"
+                            }));
+                        }
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}
