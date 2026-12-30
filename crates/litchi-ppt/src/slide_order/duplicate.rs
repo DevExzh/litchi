@@ -128,8 +128,9 @@ impl Transaction {
         }
         self.insert_payloads(destination, vec![payload])?;
         if notes != 0 {
-            let slide_id = self.document.slides()?[destination.get()].slide_id();
-            self.copy_notes(index, notes, note_id, slide_id, &mut resources)?;
+            let slide = self.document.slides()?[destination.get()];
+            resources.reserve_slide(slide.persist_id());
+            self.copy_notes(index, notes, note_id, slide.slide_id(), &mut resources)?;
         }
         resources.publish(self)
     }
@@ -227,6 +228,8 @@ impl Transaction {
 
         let has_background = blank::find_nested(drawing, &[0xf002, 0xf004, 0xf00a])?
             .is_some_and(|shape| shape.len() == 16 && shape[13] & 4 != 0);
+        // Legacy AnimationInfo belongs to its shape and has no separate
+        // shape ID. The build and timing targets live in the PPT10 tag.
         if refs.active_action && refs.external_object_ids.is_empty() {
             return Err(problem(
                 "the slide has a macro or program action. Duplicate it in PowerPoint",

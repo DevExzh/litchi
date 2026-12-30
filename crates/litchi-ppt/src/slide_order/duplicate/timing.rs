@@ -71,3 +71,33 @@ fn targets(bytes: &mut [u8], ids: &BTreeMap<u32, u32>, depth: usize) -> Result<(
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_build_targets_move_but_sound_numbers_do_not() {
+        let make = |shape: u32| {
+            let mut children = Vec::new();
+            for ty in [T::ParaBuild, T::ChartBuild, T::DiagramBuild] {
+                let fields = [1, 0, shape, 1].map(u32::to_le_bytes).concat();
+                let atom = wire::encode(T::BuildAtom as u16, 0, 0, &fields).unwrap();
+                children.push(wire::container(ty as u16, 0, &[atom]).unwrap());
+            }
+            let mut records = wire::container(T::BuildList as u16, 0, &children).unwrap();
+            for (kind, id) in [(1, shape), (2, 2049)] {
+                let fields = [0, kind, id, u32::MAX, u32::MAX]
+                    .map(u32::to_le_bytes)
+                    .concat();
+                let atom = wire::encode(T::VisualShapeAtom as u16, 0, 0, &fields).unwrap();
+                records.extend(wire::container(T::ExtTimeNode as u16, 0, &[atom]).unwrap());
+            }
+            records
+        };
+        let mut data = make(2049);
+        assert!(targets(&mut data, &BTreeMap::new(), 64).is_err());
+        targets(&mut data, &BTreeMap::from([(2049, 4097)]), 64).unwrap();
+        assert_eq!(data, make(4097));
+    }
+}

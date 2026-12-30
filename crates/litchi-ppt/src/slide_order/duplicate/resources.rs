@@ -24,6 +24,10 @@ fn object() -> Error {
 }
 
 impl Resources {
+    pub(super) fn reserve_slide(&mut self, persist: u32) {
+        self.persist = self.persist.max(persist);
+    }
+
     pub(super) fn insert(&mut self, tx: &Transaction, data: &[u8]) -> Result<u32> {
         // The slide itself takes the first unused persist ID.
         if self.persist == 0 {

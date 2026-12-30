@@ -197,6 +197,17 @@ fn copies_preserve_powerpoint_slides_and_allocate_separate_objects() {
             assert_ne!(old.slide_id(), copy.slide_id());
             assert_eq!(old.text().unwrap(), copy.text().unwrap());
             assert_eq!(old.layout(), copy.layout());
+            if name.ends_with("powerpoint-text-table.ppt") && number == 2 {
+                let effects = old.animations().unwrap();
+                assert!(!effects.is_empty());
+                let copied = copy.animations().unwrap();
+                assert_eq!(effects.len(), copied.len());
+                for (old, new) in effects.iter().zip(copied) {
+                    assert_ne!(old.shape_id, new.shape_id);
+                    assert_eq!(old.animation.legacy_atom, new.animation.legacy_atom);
+                    assert!(copy.shape_by_id(new.shape_id).unwrap().is_some());
+                }
+            }
             let shapes = old.shapes().unwrap();
             let others = copy.shapes().unwrap();
             assert_eq!(shapes.len(), others.len());
