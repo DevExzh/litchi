@@ -16,6 +16,7 @@ mod columns;
 mod database;
 mod insert;
 mod merges;
+mod notes;
 mod padding;
 mod parts;
 mod pictures;
@@ -120,6 +121,27 @@ pub(in crate::advanced) struct Grid<'a> {
     pub(in crate::advanced) sheet: &'a str,
 }
 
+#[derive(Default)]
+struct Inserts {
+    covered: merges::Covered,
+    notes: Option<notes::Offsets>,
+}
+
+impl Inserts {
+    fn style(&self, at: u32) -> Option<&str> {
+        self.notes.as_ref()?.style(at)
+    }
+
+    fn row(&self, at: u32, mut data: String) -> Result<String> {
+        if let Some(name) = self.style(at)
+            && let Some(end) = data.find('>')
+        {
+            data = set_attr(&data[..=end], "table:style-name", Some(name))? + &data[end + 1..];
+        }
+        self.covered.row(at, data)
+    }
+}
+
 impl Grid<'_> {
     fn cell_position(
         &self,
@@ -160,7 +182,7 @@ impl Grid<'_> {
         &self,
         change: Change<'_>,
         added: &[crate::Row],
-    ) -> Result<(Vec<Splice>, merges::Covered)> {
+    ) -> Result<(Vec<Splice>, Inserts)> {
         if !matches!(change, Change::Drop)
             && self.spans.iter().any(sf::drawing::grid_object)
             && !self.package.standard_drawing_prefixes()
@@ -177,10 +199,10 @@ impl Grid<'_> {
             return invalid("ODS sheet edit cannot update scripts or event listeners");
         }
         let mut edits = Vec::new();
-        let covered = if matches!(change, Change::Drop) {
+        let inserts = if matches!(change, Change::Drop) {
             self.databases(change, &mut edits, None)?;
             self.removal(&mut edits)?;
-            merges::Covered::default()
+            Inserts::default()
         } else {
             let parent = self.spans[self.table]
                 .parent
@@ -195,7 +217,7 @@ impl Grid<'_> {
             )?
         };
         sf::sort_edits(&mut edits);
-        Ok((edits, covered))
+        Ok((edits, inserts))
     }
 
     #[inline(never)]
@@ -207,8 +229,8 @@ impl Grid<'_> {
         parent: Option<usize>,
         edits: &mut Vec<Splice>,
         added: &[crate::Row],
-    ) -> Result<merges::Covered> {
-        let mut covered = merges::Covered::default();
+    ) -> Result<Inserts> {
+        let mut inserts = Inserts::default();
         let sheet = &self.spans[self.table];
         let mut database_end = 0;
         let mut row = 0u32;
@@ -325,7 +347,7 @@ impl Grid<'_> {
                 && original.contains("-spanned")
                 && let Some(rows) = change.rows()
             {
-                tag = self.merge(index, rows, change, &mut positions, &mut covered)?;
+                tag = self.merge(index, rows, change, &mut positions, &mut inserts.covered)?;
             }
             let attrs = tag_parts(original)?.1;
             let attr = |name: &str| {
@@ -414,15 +436,11 @@ impl Grid<'_> {
                     | "draw:caption-point-x" | "draw:caption-point-y"
                     | "svg:width" | "svg:height" if note => continue,
                     "svg:x" | "svg:y" if note => {
-                        if selected && change.rows() == Some(key == "svg:y") {
-                            let cell = s.parent.ok_or_else(|| sf::invalid_error("missing ODS note cell"))?;
-                            let (row, col) = self.cell_position(cell, &mut positions)?;
-                            let at = if key == "svg:y" { row } else { col };
-                            if change.range(at, at).is_some_and(|(to, _)| to != at) {
-                                return invalid("the ODS note has an absolute position. Remove its position before shifting cells");
-                            }
-                        }
-                        continue;
+                        let rows = key == "svg:y";
+                        if !selected || change.rows() != Some(rows) { continue; }
+                        let cell = s.parent.ok_or_else(|| sf::invalid_error("missing ODS note cell"))?;
+                        let (row, col) = self.cell_position(cell, &mut positions)?;
+                        notes::shift(&mut inserts.notes,self,change,rows,if rows {row} else {col},&value)?
                     },
                     _ if validation && includes_name(
                         b"table:allow-empty-cell table:display-list table:title table:message-type table:display",
@@ -492,8 +510,8 @@ impl Grid<'_> {
         if let Some(results) = results {
             results.finish(self, change, edits, added)?;
         }
-        covered.sort()?;
-        Ok(covered)
+        inserts.covered.sort()?;
+        Ok(inserts)
     }
 }
 
@@ -590,7 +608,7 @@ pub(in crate::advanced) fn shift(
     } else {
         Action::Remove(at)
     };
-    let (mut edits, covered) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
+    let (mut edits, inserts) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
     let refs = edits.len();
     if let [row] = added
         && row.repeat() == 1
@@ -608,6 +626,7 @@ pub(in crate::advanced) fn shift(
         }
     }
     if let Some(data) = &insert
+        && inserts.style(at).is_none()
         && data == &sf::row_markup(1, &[], "", None)
         && let Some(prev) = rows.iter().find(|r| r.first.saturating_add(r.repeat) == at)
         && let s = &spans[prev.span]
@@ -651,7 +670,7 @@ pub(in crate::advanced) fn shift(
                     1,
                 );
             }
-            data = covered.row(at, data)?;
+            data = inserts.row(at, data)?;
             if run.first + run.repeat < MAX_ROWS && data == repeat(1, true)? {
                 markup = repeat(run.repeat + 1, true)?;
                 columns::consume(inner);

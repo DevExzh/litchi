@@ -191,3 +191,43 @@ fn a_cell_note_moves_with_its_owner_and_only_once() {
         );
     }
 }
+
+#[test]
+fn positioned_notes_use_the_physical_size_of_changed_lines() {
+    use super::part;
+    use super::structure::{input, packed};
+    let styles = r#"<style:style style:family="table-row" style:name="tall"><style:table-row-properties style:row-height="36pt"/></style:style><style:style style:family="table-column" style:name="wide"><style:table-column-properties style:column-width="20mm"/></style:style>"#;
+    let rows = r#"<table:table-row table:style-name="tall" table:number-rows-repeated="2"><table:table-cell/></table:table-row><table:table-row><table:table-cell/><table:table-cell><office:annotation xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:display="true" svg:x="1in" svg:y="3cm" svg:width="2cm"/></table:table-cell></table:table-row>"#;
+    let xml = part(&input(styles, "", rows, "", ""), "content.xml").replace(
+        "<table:table-column ",
+        r#"<table:table-column table:style-name="wide" "#,
+    );
+    let file = packed(&xml).must();
+    let add = |kind: &'static str, at| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/S".into());
+        item.kind = Some(kind.into());
+        item.index = Some(at);
+        item
+    };
+    let items = [add("row", 1), add("row", 2), add("col", 0)];
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(&items, mode).must();
+        let out = part(edit.file(), "content.xml");
+        assert!(
+            out.contains(r#"svg:x="4.54cm" svg:y="5.54cm" svg:width="2cm""#),
+            "{out}"
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+    let cut = file.remove("/S/row[1]").must().remove("/S/col[A]").must();
+    assert!(part(&cut, "content.xml").contains(r#"svg:x="0.54cm" svg:y="1.73cm" svg:width="2cm""#));
+}

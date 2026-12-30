@@ -27,7 +27,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         table,
         sheet,
     };
-    let (mut edits, covered) = grid.plan_with_rows(
+    let (mut edits, inserts) = grid.plan_with_rows(
         Change::Line {
             rows: false,
             action,
@@ -47,14 +47,25 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
                 )
         })
         .map_or(spans[table].close_start, |s| s.start);
-    grid.lines(&cols, action, Runs::Columns, before, refs, &mut edits)?;
+    let style = match action {
+        Action::Insert(at) => inserts.style(at),
+        _ => None,
+    };
+    grid.lines(
+        &cols,
+        action,
+        Runs::Columns(style),
+        before,
+        refs,
+        &mut edits,
+    )?;
     for row in sf::row_runs(xml, &spans, table)? {
         let cells = sf::cell_runs(xml, &spans, row.span)?;
         grid.lines(
             &cells,
             action,
             Runs::Cells {
-                covered: covered.column(&row)?,
+                covered: inserts.covered.column(&row)?,
             },
             spans[row.span].close_start,
             refs,
@@ -76,9 +87,9 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
     )
 }
 
-pub(super) enum Runs {
+pub(super) enum Runs<'a> {
     Rows,
-    Columns,
+    Columns(Option<&'a str>),
     Cells { covered: bool },
 }
 
@@ -133,17 +144,17 @@ impl Grid<'_> {
         &self,
         runs: &[RowRun],
         action: Action,
-        kind: Runs,
+        kind: Runs<'_>,
         end: usize,
         refs: usize,
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
         let Self { xml, spans, .. } = *self;
         let rows = matches!(kind, Runs::Rows);
-        let columns = matches!(kind, Runs::Columns);
+        let columns = matches!(kind, Runs::Columns(_));
         let blank = match kind {
             Runs::Rows => "",
-            Runs::Columns => "<table:table-column/>",
+            Runs::Columns(_) => "<table:table-column/>",
             Runs::Cells { covered: true } => "<table:covered-table-cell/>",
             Runs::Cells { covered: false } => "<table:table-cell/>",
         };
@@ -171,7 +182,10 @@ impl Grid<'_> {
         let find = |i: u32| runs.iter().find(|r| i < r.first.saturating_add(r.repeat));
         let fragment =
             |run: &RowRun, n: u32, refs: &[Splice], keep| self.fragment(run, n, repeat, refs, keep);
-        let mut data = blank.to_owned();
+        let mut data = match kind {
+            Runs::Columns(Some(name)) => set_attr(blank, "table:style-name", Some(name))?,
+            _ => blank.to_owned(),
+        };
         if let Some(r) = cut.and_then(find) {
             let s = &spans[r.span];
             let first = cut == Some(r.first);
