@@ -7329,6 +7329,11 @@ pub struct Changes {
 }
 
 impl Changes {
+    /// Include one story replacement made alongside the main XML edit.
+    pub fn record_part(&mut self, name: String, before: Arc<Vec<u8>>, after: Arc<Vec<u8>>) {
+        self.parts.insert(name, (before, after));
+    }
+
     pub fn main(before: Arc<Vec<u8>>, after: Arc<Vec<u8>>) -> Self {
         Self {
             before: XmlStorage::Owned(before),

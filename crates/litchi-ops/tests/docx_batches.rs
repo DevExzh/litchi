@@ -1839,7 +1839,7 @@ fn coalesced_paragraph_text_sets_match_single_operations() {
 /// Every malformed command and the refusal it gets: the code, the message
 /// and whether the refusal aborts a best-effort batch.
 const MALFORMED: &[(&str, Code, &str)] = &[
-    // Unknown and read-only verbs.
+    // Unknown and unsupported verbs.
     (
         r#"{"command":"frobnicate","path":"/body/p[1]"}"#,
         Code::UnsupportedCommand,
@@ -1851,37 +1851,12 @@ const MALFORMED: &[(&str, Code, &str)] = &[
         "unknown batch command",
     ),
     (
-        r#"{"command":"get","path":"/body/p[1]"}"#,
-        Code::UnsupportedCapability,
-        "this command is not integrated into the batch result channel",
-    ),
-    (
-        r#"{"command":"QUERY","selector":"p"}"#,
-        Code::UnsupportedCapability,
-        "this command is not integrated into the batch result channel",
-    ),
-    (
-        r#"{"command":"view","mode":"text"}"#,
-        Code::UnsupportedCapability,
-        "this command is not integrated into the batch result channel",
-    ),
-    (
-        r#"{"command":"raw","part":"/word/document.xml"}"#,
-        Code::UnsupportedCapability,
-        "this command is not integrated into the batch result channel",
-    ),
-    (
         r#"{"command":"raw-set","part":"/word/document.xml","xpath":"//w:p","action":"remove"}"#,
         Code::UnsupportedCapability,
         "this command is not integrated into the batch result channel",
     ),
     (
         r#"{"command":"add-part","parent":"/"}"#,
-        Code::UnsupportedCapability,
-        "this command is not integrated into the batch result channel",
-    ),
-    (
-        r#"{"command":"validate"}"#,
         Code::UnsupportedCapability,
         "this command is not integrated into the batch result channel",
     ),

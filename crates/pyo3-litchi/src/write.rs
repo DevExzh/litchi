@@ -298,6 +298,21 @@ pub struct Commit {
 }
 
 impl Commit {
+    pub(crate) fn from_batch(py: Python<'_>, commit: litchi::BatchCommit) -> PyResult<Self> {
+        let results = crate::results::item_results(py, commit.value())?;
+        let diagnostics = *commit.diagnostics();
+        let (file, patch, _) = commit.into_parts();
+        Commit::new(
+            py,
+            file,
+            Some(Patch::one(patch)),
+            diagnostics.changed(),
+            diagnostics.operations(),
+            Some(results),
+            None,
+        )
+    }
+
     /// A Commit; `patch` is None for the raw-layer verbs, which are not
     /// transaction steps.
     pub(crate) fn new(
