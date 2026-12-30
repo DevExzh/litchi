@@ -1,6 +1,6 @@
 //! Workbook-local 3-D references in a changed tab catalog.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 
 use super::{Result, invalid};
@@ -35,7 +35,7 @@ pub fn ordered_endpoints(
 #[derive(Debug)]
 pub struct SheetOrder<'a> {
     names: &'a [&'a str],
-    index: HashMap<Box<str>, usize>,
+    index: OnceCell<HashMap<Box<str>, usize>>,
     positions: &'a [usize],
     moved: Option<usize>,
     run_start: Vec<usize>,
@@ -81,11 +81,7 @@ impl<'a> SheetOrder<'a> {
         }
         Ok(Some(Self {
             names,
-            index: names
-                .iter()
-                .enumerate()
-                .map(|(i, name)| (excel_key(name), i))
-                .collect(),
+            index: OnceCell::new(),
             positions,
             moved,
             run_start,
@@ -100,10 +96,15 @@ impl<'a> SheetOrder<'a> {
     }
 
     pub(super) fn adjust(&self, left: &str, right: &str) -> Span<'a> {
-        let (Some(&a), Some(&b)) = (
-            self.index.get(&excel_key(left)),
-            self.index.get(&excel_key(right)),
-        ) else {
+        let index = self.index.get_or_init(|| {
+            self.names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (excel_key(name), i))
+                .collect()
+        });
+        let (Some(&a), Some(&b)) = (index.get(&excel_key(left)), index.get(&excel_key(right)))
+        else {
             return Span::Unchanged;
         };
         let (mut first, mut last) = (a.min(b), a.max(b));
@@ -197,5 +198,46 @@ mod tests {
                 .unwrap()
                 .ends_with("SUM(#REF!A1,[0]Three!B2)</f>")
         );
+    }
+    #[test]
+    fn ordinary_cross_sheet_references_skip_the_xml_reader() {
+        let order = SheetOrder::new(&["One", "Two"], &[1, 0], Some(0))
+            .unwrap()
+            .unwrap();
+        // A malformed tail would fail if the XML reader were invoked.
+        for value in [
+            "A1+One!$A$1",
+            "wow! text",
+            "SUM(A1:B2)+'One'!A1",
+            "One!A1:B2+Two!C3",
+            "'O''Brien 1'!A1",
+            "&apos;O&apos;&apos;Brien 1&apos;!A1",
+            "&#10;One!A1",
+        ] {
+            let xml = format!("<x:f xmlns:x='urn:x'>{value}</x:f><");
+            assert!(rewrite(&xml, &order).is_none(), "{value}");
+        }
+    }
+
+    #[test]
+    fn escaped_sheet_prefixes_reach_the_xml_reader() {
+        let order = SheetOrder::new(&["One", "Two"], &[1, 0], Some(0))
+            .unwrap()
+            .unwrap();
+        for value in [
+            "One:Two!",
+            "'One:Two'!",
+            "&apos;One:Two&apos;!",
+            "One&#58;Two!",
+            "One&#x03A;Two&#33;",
+            "One:<![CDATA[Two]]>!",
+            "&#39;One:Two&#x27;!",
+        ] {
+            let xml = format!(
+                r#"<f xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">SUM({value}A1)</f>"#
+            );
+            let output = rewrite(&xml, &order).unwrap();
+            assert!(output.contains("Two") && !output.contains("One"), "{value}");
+        }
     }
 }

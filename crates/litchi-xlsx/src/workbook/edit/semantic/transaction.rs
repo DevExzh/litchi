@@ -5345,7 +5345,7 @@ impl Edit {
                 })
                 .map(|part| {
                     (
-                        part.partname().clone(),
+                        part.partname(),
                         part.content_type()
                             == litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES,
                     )
@@ -5353,13 +5353,12 @@ impl Edit {
                 .collect::<Vec<_>>();
             reference_parts.sort_unstable_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
             for (uri, extended_properties) in reference_parts {
-                let part_name = uri.to_string();
                 let part_titles = if extended_properties && !reference_renames.is_empty() {
                     sheet_titles.as_slice()
                 } else {
                     &[]
                 };
-                codec::compose_part_optional(&mut parts, &base, &uri, |content| {
+                codec::compose_part_optional(&mut parts, &base, uri, |content| {
                     raw::reference_edit::rewrite(
                         content,
                         &reference_renames,
@@ -5367,7 +5366,7 @@ impl Edit {
                             sheet: &sheet.name,
                             position,
                             order: order.as_ref(),
-                            part: &part_name,
+                            part: uri.as_str(),
                             sheet_titles: part_titles,
                         },
                     )

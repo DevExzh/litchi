@@ -301,10 +301,7 @@ pub fn rewrite_with_order(
     equivalent: &dyn Fn(&str, &str) -> bool,
     order: Option<&SheetOrder<'_>>,
 ) -> Result<Option<Vec<u8>>> {
-    if renames.is_empty()
-        && (order.is_none()
-            || (!content.contains(&b'!') && memchr::memmem::find(content, b"&#").is_none()))
-    {
+    if renames.is_empty() && (order.is_none() || !formula::may_have_span(content)) {
         return Ok(None);
     }
     let mapping = Mapping {

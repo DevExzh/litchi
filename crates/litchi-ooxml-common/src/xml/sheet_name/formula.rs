@@ -103,6 +103,69 @@ pub(super) fn rename_formula_sheets(
     }
 }
 
+/// Only a colon in a sheet prefix can make a tab permutation change a
+/// formula. Most sheets have no colons after their namespace declarations.
+/// Stop at the end of the last possible prefix, even if thousands of later
+/// cells contain single-sheet references.
+pub(super) fn may_have_span(xml: &[u8]) -> bool {
+    // Numeric references can hide delimiters or split an unquoted name.
+    // Line breaks and tabs alone cannot hide a prefix.
+    for amp in memchr::memchr_iter(b'&', xml) {
+        if let Some(number) = xml[amp + 1..].strip_prefix(b"#")
+            && !matches!(number, [b'1', b'0' | b'3', b';', ..] | [b'9', b';', ..])
+        {
+            return true;
+        }
+    }
+    let Some(colon) = memchr::memrchr(b':', xml) else {
+        return false;
+    };
+    let end = memchr::memchr(b'<', &xml[colon..]).map_or(xml.len(), |n| colon + n);
+    // A CDATA boundary can split a prefix across XML events.
+    if xml[end..].starts_with(b"<![CDATA[") {
+        return true;
+    }
+    for bang in memchr::memchr_iter(b'!', &xml[..end]) {
+        let before = &xml[..bang];
+        if let Some(mut title) = strip_quote(before) {
+            // Only an unpaired apostrophe ends the quoted sheet name.
+            while let Some((&byte, rest)) = title.split_last() {
+                if byte == b':' {
+                    return true;
+                }
+                if byte == b'<' {
+                    break;
+                }
+                if let Some(inner) = strip_quote(title) {
+                    let Some(escaped) = strip_quote(inner) else {
+                        break;
+                    };
+                    title = escaped;
+                } else {
+                    title = rest;
+                }
+            }
+        } else if before.ends_with(b"<") && xml[bang..].starts_with(b"![CDATA[") {
+            return true;
+        } else {
+            for &byte in before.iter().rev() {
+                if byte == b':' {
+                    return true;
+                }
+                if !is_prefix_byte(byte) {
+                    break;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn strip_quote(raw: &[u8]) -> Option<&[u8]> {
+    raw.strip_suffix(b"'")
+        .or_else(|| raw.strip_suffix(b"&apos;"))
+}
+
 fn quoted_sheet_prefix_end(bytes: &[u8], start: usize) -> Option<usize> {
     let mut index = start + 1;
     while index < bytes.len() {
