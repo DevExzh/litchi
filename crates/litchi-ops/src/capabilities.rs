@@ -1909,7 +1909,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 19] = [
+static XLSB_WRITE_GAPS: [GapSpec; 21] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -1991,6 +1991,26 @@ static XLSB_WRITE_GAPS: [GapSpec; 19] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
         reason: "A surviving formula or link still refers to this sheet, so update the reference first.",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Remove,
+            element: ElementKind::Cell,
+            context: "formula-groups",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Select the entire range named in the error.",
+        reason: "Excel requires the entire output range when removing an array or a what-if data table.",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Set,
+            element: ElementKind::Cell,
+            context: "existing-formula-cells",
+        },
+        code: Code::UnsupportedProperty,
+        follow_up: "Select the entire range named in the error.",
+        reason: "Excel requires the entire output range when changing an array or a what-if data table.",
     },
     GapSpec {
         subject: Subject::Operation {

@@ -6776,6 +6776,24 @@
       "subject": "operation",
       "verb": "remove",
       "element": "cell",
+      "context": "formula-groups",
+      "code": "unsupported_capability",
+      "followUp": "Select the entire range named in the error.",
+      "reason": "Excel requires the entire output range when removing an array or a what-if data table."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "cell",
+      "context": "existing-formula-cells",
+      "code": "unsupported_property",
+      "followUp": "Select the entire range named in the error.",
+      "reason": "Excel requires the entire output range when changing an array or a what-if data table."
+    },
+    {
+      "subject": "operation",
+      "verb": "remove",
+      "element": "cell",
       "context": "unmodeled-cell-records",
       "code": "unsupported_capability",
       "followUp": "XLSB additional native cell-record families",

@@ -18,7 +18,7 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
-In XLS, you can change or remove any cell in a shared formula. The other
+In XLS and XLSB, you can change or remove any cell in a shared formula. The other
 cells keep their formulas. To replace an array or a what-if data table
 with ordinary values or formulas, select its entire output range, such as
 `/Sheet1/C4:C7`. Use the same range to clear or remove the results.
@@ -382,15 +382,11 @@ clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 
 ## Editing sheets and formulas in XLSB
 
-You can set or remove one cell in a shared formula. The other cells keep
-their formulas, including references relative to each cell.
-
-For an array such as C4:C7, setting `formula` on C5 changes the expression
-for all four cells. Setting `clear=true` on any result clears the whole
-array and keeps the cell formats. Using `remove` deletes all four cells.
-Clearing and removing work the same way on the results of a what-if data
-table. Its input cells and headings stay in place. Clear the group before
-writing an individual value.
+For an array in C4:C7, select `/Sheet1/C4:C7` or a larger range containing
+all four cells. Use `clear=true` to keep cell formats or `remove` to delete
+the selected cells. An ordinary `formula` or `value` replaces the group
+with individual cells. The same rule applies to the output of a what-if
+table. Each batch command and each import must cover the whole output.
 
 Changing formulas or removing a group discards Excel’s optional calculation
 chain. Excel recalculates on opening the workbook. Removing a plain value
