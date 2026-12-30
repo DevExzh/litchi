@@ -11,6 +11,7 @@ pub(in crate::batch::dump) struct Frames {
     seen: HashMap<String, String>,
     pub(super) nested: bool,
     next: [usize; 3],
+    added: Vec<String>,
     emitted: bool,
     warned: bool,
     partial: bool,
@@ -18,8 +19,20 @@ pub(in crate::batch::dump) struct Frames {
 }
 
 impl Frames {
+    pub(super) fn checkpoint(&self) -> (usize, [usize; 3], usize) {
+        (self.added.len(), self.next, self.payload)
+    }
+
+    pub(super) fn rollback(&mut self, (added, next, payload): (usize, [usize; 3], usize)) {
+        for key in self.added.drain(added..) {
+            self.seen.remove(&key);
+        }
+        self.next = next;
+        self.payload = payload;
+    }
+
     #[inline(never)]
-    fn source(&mut self, node: &Node<'_>) -> Option<String> {
+    fn source(&mut self, node: &Node<'_>, deferred: bool) -> Option<String> {
         let native = node.as_odt()?;
         let child = native.leaf()?;
         let path = child
@@ -44,6 +57,9 @@ impl Frames {
         let n = &mut self.next[format as usize];
         *n += 1;
         if let Some(path) = path {
+            if deferred {
+                self.added.push(path.clone());
+            }
             self.seen.insert(
                 path,
                 format!("odf:Pictures/image{n}.{}", format.extension()),
@@ -97,7 +113,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
             continue;
         }
         if kind == ElementKind::Picture {
-            let Some(src) = out.frames.source(&child) else {
+            let Some(src) = out.frames.source(&child, out.marks.blocks.writing) else {
                 warn(out);
                 continue;
             };
@@ -126,6 +142,9 @@ pub(in crate::batch::dump) fn budget(out: &mut Out, blank: &crate::File) -> Resu
             .retain(|item| !matches!(item.kind.as_deref(), Some("picture" | "textbox")));
         out.frames.nested = false;
         if std::mem::take(&mut out.frames.emitted) {
+            out.frames.seen.clear();
+            out.frames.next = [0; 3];
+            out.frames.payload = 0;
             warn(out);
         }
         if !fits(out, blank)? {

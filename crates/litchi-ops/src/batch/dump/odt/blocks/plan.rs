@@ -103,6 +103,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         let start = out.items.len();
         let mut section = None;
         let marks = out.marks.checkpoint();
+        let frames = out.frames.checkpoint();
         match &extra {
             Extra::Field(path, gaps) => {
                 for (i, (before, text)) in gaps.iter().enumerate() {
@@ -184,6 +185,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             continue;
         }
         out.marks.rollback(marks);
+        out.frames.rollback(frames);
         if safe
             && let Some(path) = section
             && simplify(out, start, &path)
