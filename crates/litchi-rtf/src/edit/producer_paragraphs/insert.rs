@@ -133,8 +133,8 @@ impl edit::Edit {
         let index = position.get();
         let count = source.paragraph_count();
         let (bytes, offset, terminate) = if let Some(table) = before_table {
-            let (bytes, cut) = paragraph_segments(&source)?;
-            (bytes, cut.before_table(&source, table)?, false)
+            let (bytes, cut, anchors) = super::order::body_segments(&source)?;
+            (bytes, cut.before_table(&anchors, table)?, false)
         } else if count == 0 {
             let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
                 "snapshot has no exact RTF source",

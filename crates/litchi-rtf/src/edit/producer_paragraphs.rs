@@ -154,6 +154,10 @@ fn syntax(bytes: &[u8]) -> Cow<'_, str> {
 }
 
 fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
+    cut_source(source, Cut::Paragraph)
+}
+
+fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments), Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
@@ -167,7 +171,7 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
     // A formatting group that holds several paragraphs is first rewritten
     // as one group per paragraph (the result is then value-exact, not
     // byte-exact); the readback below proves the rewrite kept every run.
-    let (source_bytes, cut) = match segments(source, input) {
+    let (source_bytes, cut) = match segments_with(source, input, mode) {
         Ok(cut) => (Cow::Borrowed(source_bytes), cut),
         Err(error @ Error::Refused(refusal))
             if refusal.kind() == super::RefusalKind::UnsupportedContent
@@ -357,7 +361,7 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
     }
     let view = syntax(source_bytes);
     let input = view.as_ref();
-    let cut = segments_with(&source, input, true)?;
+    let cut = segments_with(&source, input, Cut::Inline)?;
     // Before the first table row or section break the cut and the reader
     // agree paragraph for paragraph; the readback below proves the match.
     if cut.ranges.len() != source.paragraph_count()
@@ -763,7 +767,7 @@ pub(super) fn commit_properties(
     }
     let view = syntax(source_bytes);
     let input = view.as_ref();
-    let cut = segments_with(&source, input, true)?;
+    let cut = segments_with(&source, input, Cut::Inline)?;
     if cut.ranges.len() != source.paragraph_count()
         && cut.paragraph_blocks.get(position) != Some(&position)
     {
@@ -2342,28 +2346,37 @@ pub(super) fn paragraph_ranges(source: &Package, input: &str) -> Result<Vec<Rang
     Ok(segments(source, input)?.ranges)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    Paragraph,
+    Inline,
+    // Preserve group boundaries around row direction controls when
+    // table positions refer to the parser's exact cell offsets.
+    Body,
+}
+
 /// Cuts the body into one source segment per paragraph.
 fn segments(source: &Package, input: &str) -> Result<Segments, Error> {
-    segments_with(source, input, false)
+    segments_with(source, input, Cut::Paragraph)
 }
 
 /// Cuts the body into one source segment per paragraph; with
-/// `inner_boundaries`, a paragraph that ends inside a formatting group that
+/// `Cut::Inline`, a paragraph that ends inside a formatting group that
 /// continues (`{\b one\par two\par}`) ends after its `\par`, inside the
 /// group, instead of being refused. Such segments do not stand alone, so only
 /// an edit inside one segment may use them.
-fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Result<Segments, Error> {
+fn segments_with(source: &Package, input: &str, mode: Cut) -> Result<Segments, Error> {
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
-    segment_tokens(source, input, inner_boundaries, &tokens, &spans)
+    segment_tokens(source, input, mode, &tokens, &spans)
 }
 
 fn segment_tokens(
     source: &Package,
     input: &str,
-    inner_boundaries: bool,
+    mode: Cut,
     tokens: &[Token<'_>],
     spans: &[Range<usize>],
 ) -> Result<Segments, Error> {
@@ -2388,7 +2401,7 @@ fn segment_tokens(
     let mut rows: Vec<bool> = Vec::new();
     let mut unknown = Vec::new();
     // Where the paragraph a `\par` inside a formatting group ended would
-    // end if the group continues; see `inner_boundaries`.
+    // end if the group continues; see `Cut::Inline`.
     let mut pending_boundary = 0usize;
     let provenance = source.model().text_provenance();
     let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
@@ -2403,12 +2416,12 @@ fn segment_tokens(
             match token {
                 Token::Control(control)
                     if depth == 1
-                        && !matches!(
-                            control,
-                            ControlWord::Pard
-                                | ControlWord::TableRowDefaults
-                                | ControlWord::InTable
-                        ) =>
+                        && !matches!(control, ControlWord::Pard)
+                        && (mode != Cut::Body
+                            || !matches!(
+                                control,
+                                ControlWord::TableRowDefaults | ControlWord::InTable
+                            )) =>
                 {
                     continue;
                 },
@@ -2464,11 +2477,13 @@ fn segment_tokens(
                 },
                 // Word writes the direction of the following row at the end
                 // of the group that holds the preceding paragraph or row.
-                Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_)) => {
+                Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
+                    if (ends_row && mode != Cut::Inline) || mode == Cut::Body =>
+                {
                     continue;
                 },
                 Token::Text(text) if text.trim().is_empty() => continue,
-                _ if inner_boundaries && !ends_row => {
+                _ if mode == Cut::Inline && !ends_row => {
                     boundaries.push(pending_boundary);
                     rows.push(false);
                     state = RootState::Normal;
@@ -2592,7 +2607,10 @@ fn segment_tokens(
                 ));
             },
             Token::Control(ControlWord::Section)
-                if depth == 1 && rows.last() == Some(&true) && state == RootState::Normal =>
+                if mode == Cut::Body
+                    && depth == 1
+                    && rows.last() == Some(&true)
+                    && state == RootState::Normal =>
             {
                 // Keep the section boundary between grids at its original place.
                 state = RootState::Section;

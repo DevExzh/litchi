@@ -1,6 +1,6 @@
 //! Whole body blocks stay in source order until the requested edit. Cell
 //! terminators identify complete grids, including all their nested rows.
-use super::{Commit, Error, Package, Segments, Slot, labels, paragraph_segments, part, replay};
+use super::{Commit, Error, Package, Segments, Slot, labels, part, replay};
 use crate::edit::{self, Edit, TableChange, TableFormat};
 use litchi_core::Position;
 use std::ops::Range;
@@ -24,6 +24,17 @@ pub(super) fn boundary() -> Error {
     Error::unsupported_source(
         "cannot isolate this RTF body block, check the paragraph marks and table rows in Word",
     )
+}
+
+pub(super) fn body_segments(
+    source: &Package,
+) -> Result<(std::borrow::Cow<'_, [u8]>, Segments, Package), Error> {
+    let (bytes, cut) = super::cut_source(source, super::Cut::Body)?;
+    let anchors = match bytes {
+        std::borrow::Cow::Borrowed(_) => source.clone(),
+        std::borrow::Cow::Owned(_) => Package::from_bytes_with_options(&bytes, source.options())?,
+    };
+    Ok((bytes, cut, anchors))
 }
 
 impl Segments {
@@ -160,8 +171,8 @@ impl Edit {
             return Ok(Commit::new(source.clone(), self.source, 1, Vec::new()));
         }
         edit::ensure_changed_publication_allowed(source)?;
-        let (bytes, cut) = paragraph_segments(source)?;
-        let mut items = pieces(source, &cut)?;
+        let (bytes, cut, anchors) = body_segments(source)?;
+        let mut items = pieces(&anchors, &cut)?;
         let slot = |items: &[Piece], n: Position| {
             items
                 .iter()

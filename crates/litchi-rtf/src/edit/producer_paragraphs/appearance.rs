@@ -392,7 +392,8 @@ impl Edit {
         let mut lexer = super::Lexer::new_with_limits(input, &arena, source.limits())
             .for_document(source.options().leniency_value());
         let (tokens, spans) = lexer.tokenize_with_spans()?;
-        let ranges = super::segment_tokens(&source, input, true, &tokens, &spans)?.ranges;
+        let ranges =
+            super::segment_tokens(&source, input, super::Cut::Inline, &tokens, &spans)?.ranges;
         let paragraphs: Vec<_> = source.body().paragraphs().collect();
         let run_map = if changes
             .iter()
