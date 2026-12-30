@@ -7,6 +7,8 @@ pub(super) type Edit = (Range<usize>, String);
 #[derive(Default)]
 pub(super) struct Point {
     pub(super) inversion: Option<Edit>,
+    /// The inversion only accompanies a changed color.
+    pub(super) with_change: bool,
     pub(super) new: Option<NewPoint>,
 }
 

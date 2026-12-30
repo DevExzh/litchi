@@ -319,7 +319,14 @@ impl Update<'_> {
                 } else {
                     self.find(ser, root, Chart)
                 };
-                if !slice && parent != ser && negative_fill {
+                // The order of an outline and a color must not matter, so a color
+                // also adds the flag to a point that an outline created.
+                let unflagged = matches!(change, F::PointColor(..))
+                    && matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart")
+                    && self.find(ser, "invertIfNegative", Chart).is_none()
+                    && self.find(parent, "invertIfNegative", Chart).is_none();
+                if parent != ser && (negative_fill || unflagged) {
+                    point.with_change = !negative_fill;
                     point.inversion =
                         Some(match self.doc.child(parent, b"invertIfNegative", Chart)? {
                             Some(i) => self.attribute(i, "val", "0", false)?,
@@ -789,6 +796,10 @@ pub(crate) fn apply_one(
             count += 1;
             if let Some(new) = point.new {
                 patch = u.new_point(s, &chart, change, new, patch)?;
+            }
+            // A positive point that already has the color stays as it is.
+            if point.with_change && patch.0.end == 0 {
+                point.inversion = None;
             }
             for (range, body) in point.inversion.into_iter().chain([patch]) {
                 if range.end == 0 {

@@ -118,7 +118,7 @@ fn an_outline_keeps_the_fill_and_inversion() {
     }
 }
 
-fn negative_point(file: &File) -> String {
+fn first_point(file: &File) -> String {
     let part = xml(file);
     let (_, point) = part.split_once("<c:dPt>").unwrap();
     point.split_once("</c:dPt>").unwrap().0.into()
@@ -134,7 +134,7 @@ fn an_outline_leaves_a_missing_inversion_missing_until_a_fill_is_set() {
             let outlined = source
                 .apply(set(PATH, &[("point2.line", "FF0000")]))
                 .unwrap();
-            let point = negative_point(outlined.file());
+            let point = first_point(outlined.file());
             assert!(
                 !point.contains("invertIfNegative"),
                 "{format:?} {kind}: {point}"
@@ -143,7 +143,7 @@ fn an_outline_leaves_a_missing_inversion_missing_until_a_fill_is_set() {
                 .file()
                 .apply(set(PATH, &[("point2.color", "0000FF")]))
                 .unwrap();
-            let point = negative_point(filled.file());
+            let point = first_point(filled.file());
             assert!(
                 point.contains(r#"<c:invertIfNegative val="0"/>"#),
                 "{format:?} {kind}: {point}"
@@ -152,7 +152,42 @@ fn an_outline_leaves_a_missing_inversion_missing_until_a_fill_is_set() {
             let dump = filled.file().dump().unwrap();
             assert!(dump.warnings().is_empty());
             let replayed = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
-            assert_eq!(negative_point(replayed.file()), point);
+            assert_eq!(first_point(replayed.file()), point);
+        }
+    }
+}
+
+#[test]
+fn an_outline_and_a_fill_give_the_same_point_in_either_order() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        for kind in ["column", "columnStacked", "column3d", "bar", "bubble"] {
+            for (line, color) in [
+                ("point1.line", "point1.color"),
+                ("point2.line", "point2.color"),
+            ] {
+                let blank = create(format).unwrap();
+                let first = build(&blank, kind, &[(line, "FF0000"), (color, "FF8800")]);
+                let second = build(&blank, kind, &[(color, "FF8800"), (line, "FF0000")]);
+                assert_eq!(xml(&first), xml(&second), "{format:?} {kind} {line}");
+                let base = build(&blank, kind, &[]);
+                let steps = base
+                    .apply(set(PATH, &[(line, "FF0000")]))
+                    .unwrap()
+                    .file()
+                    .apply(set(PATH, &[(color, "FF8800")]))
+                    .unwrap();
+                assert_eq!(first_point(steps.file()), first_point(&first));
+                let again = steps.file().apply(set(PATH, &[(color, "FF8800")]));
+                assert!(!again.unwrap().value().changed);
+                for file in [&first, steps.file()] {
+                    let dump = file.dump().unwrap();
+                    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+                    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                        let replayed = blank.batch(dump.items(), mode).unwrap();
+                        assert_eq!(xml(replayed.file()), xml(file));
+                    }
+                }
+            }
         }
     }
 }
