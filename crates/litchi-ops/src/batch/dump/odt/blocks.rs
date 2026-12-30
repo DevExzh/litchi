@@ -273,8 +273,7 @@ fn warn(out: &mut Out, leaf: litchi_odt::body::Node<'_>, flat: bool) {
         .push(Error::new(Code::UnsupportedProperty, message));
 }
 
-/// A field between runs has no run of its own. Preserve its result when
-/// replacing the runs cannot move a mark, a link or a drawing.
+/// Preserve both the styled runs and the otherwise unaddressable results.
 pub(in crate::batch::dump) fn field_text(
     out: &mut Out,
     first: usize,
@@ -286,23 +285,32 @@ pub(in crate::batch::dump) fn field_text(
         || out.items[first..]
             .iter()
             .any(|i| i.kind.as_deref() != Some("run"))
-        || !node.as_odt().and_then(|n| n.leaf()).is_some_and(|leaf| {
-            leaf.children()
-                .all(|c| c.kind().is_run() || c.kind() == Kind::Frame)
-        })
     {
         return false;
     }
-    out.items.truncate(first);
-    out.add(
-        path,
-        K::Run,
-        Props::new().with(Key::wire("text"), super::super::break_lines(content)),
-    );
+    let Some(gaps) = node
+        .as_odt()
+        .and_then(|n| n.leaf())
+        .and_then(|n| n.field_results(content))
+    else {
+        return false;
+    };
+    let mut runs = out.items.split_off(first).into_iter();
+    let mut done = 0;
+    for (before, text) in gaps {
+        out.items.extend(runs.by_ref().take(before - done));
+        done = before;
+        out.add(
+            path,
+            K::Run,
+            Props::new().with(Key::wire("text"), super::super::break_lines(&text)),
+        );
+    }
+    out.items.extend(runs);
     out.warnings.push(Error::new(
         Code::UnsupportedElement,
         format!(
-            "dump kept visible text without fields or run formatting at {}",
+            "dump kept field results as ordinary text at {}",
             node.positional_path()
         ),
     ));

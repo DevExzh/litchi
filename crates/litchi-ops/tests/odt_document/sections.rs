@@ -3,11 +3,21 @@ use super::{File, FileFormat, create, open_bytes};
 use litchi_ops::{BatchMode, ItemResult};
 
 fn source(body: &str, header: &str) -> File {
+    let styles = if header.starts_with("<office:styles") {
+        ""
+    } else {
+        "<office:styles/>"
+    };
+    let automatic = if header.starts_with("<office:automatic-styles") {
+        ""
+    } else {
+        "<office:automatic-styles/>"
+    };
     open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
         xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
         xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
         xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
-        <office:styles/><office:automatic-styles/>{header}
+        {styles}{automatic}{header}
         <office:body><office:text>{body}</office:text></office:body></office:document>"#).into_bytes()).unwrap()
 }
 
@@ -178,4 +188,39 @@ fn long_blocks_and_more_paragraphs_than_commands_keep_their_text() {
         let expected = text(&file);
         check(&file, |copy| assert_eq!(text(copy), expected));
     }
+}
+
+const RED: &str = r##"<office:automatic-styles><style:style style:name="Red" style:family="text"><style:text-properties fo:color="#ff0000" fo:font-size="14pt"/></style:style></office:automatic-styles>"##;
+
+#[test]
+fn fields_keep_styled_runs_and_repeated_results_in_place() {
+    let file = source(
+        r#"<text:p>x <text:span text:style-name="Red">red</text:span> y <text:page-number>7</text:page-number> z</text:p>
+        <text:section text:name="Captions"><text:p><text:sequence>1</text:sequence><text:span text:style-name="Red">1</text:span><text:sequence>1</text:sequence> cap</text:p></text:section>"#,
+        RED,
+    );
+    check(&file, |copy| {
+        for (path, content, red, result) in [
+            ("/body/p[1]", "x red y 7 z", "red", 4),
+            ("/body/section[1]/p[1]", "111 cap", "1", 3),
+        ] {
+            assert_eq!(text(copy, path), content);
+            let run = format!("{path}/r[2]");
+            assert_eq!(text(copy, &run), red);
+            for (key, expected) in [("color", "#FF0000"), ("size", "14pt")] {
+                assert!(
+                    copy.get(&run)
+                        .unwrap()
+                        .view()
+                        .format()
+                        .unwrap()
+                        .any(|p| p.key() == key && p.to_string() == expected)
+                );
+            }
+            assert_eq!(
+                text(copy, &format!("{path}/r[{result}]")),
+                if result == 4 { "7" } else { "1" }
+            );
+        }
+    });
 }
