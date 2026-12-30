@@ -4042,7 +4042,7 @@ pub mod column {
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `text` (string), scoped to the `column` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `typeName` (string, read only), scoped to the `column` element.
@@ -4050,7 +4050,7 @@ pub mod column {
     pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
 
     /// `width` (length | number | string), scoped to the `column` element.
-    /// Declared by docx, odm, ods, odt, oth, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
 }
 
@@ -14927,6 +14927,12 @@ pub mod doc {
         /// Declared by the format-qualified schema domain.
         pub const SIZE: PropKey<Length> = PropKey::new("size");
         /// `width` in `doc`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Text> = PropKey::new("width");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `doc`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Text> = PropKey::new("width");
     }

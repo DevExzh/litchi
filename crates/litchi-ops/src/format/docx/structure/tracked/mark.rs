@@ -8,7 +8,9 @@ use crate::format::docx::element::refusal;
 use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
 use std::ops::Range;
 
+mod deletion;
 mod formatting;
+pub(super) use deletion::delete;
 
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
 
@@ -202,7 +204,7 @@ fn append(
     Ok(())
 }
 
-fn bad_xml(e: quick_xml::Error) -> crate::Error {
+pub(super) fn bad_xml(e: quick_xml::Error) -> crate::Error {
     litchi_docx::Error::Xml(e.to_string()).into()
 }
 
@@ -413,18 +415,26 @@ impl<'a> Cursor<'a> {
             }
             old
         };
-        if let Some(r) = owner.mark {
+        owner.change_mark(doc, marker, edits)
+    }
+}
+
+impl Properties {
+    fn change_mark(&self, doc: &Snapshot, marker: String, edits: &mut Edits) -> Result<()> {
+        let ns = doc.word_namespace();
+        let xml = doc.xml_bytes();
+        if let Some(r) = &self.mark {
             let mut reader = quick_xml::Reader::from_reader(&xml[r.clone()]);
             reader.read_event().map_err(bad_xml)?;
             append(
                 xml,
-                &r,
+                r,
                 marker,
                 Some(r.start + reader.buffer_position() as usize),
                 edits,
             )
         } else {
-            owner.add(
+            self.add(
                 doc,
                 format!(r#"<w:rPr xmlns:w="{ns}">{marker}</w:rPr>"#),
                 edits,

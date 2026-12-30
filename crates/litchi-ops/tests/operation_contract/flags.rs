@@ -88,17 +88,7 @@ impl Checks {
             "align=center",
         );
         self.check("row", &table, TABLE, &[], "header=true");
-        self.check(
-            "cell",
-            &table,
-            if fmt == Doc {
-                "/body/tbl[1]/tr[1]/tc[1]"
-            } else {
-                "/body/tbl[1]/tr[1]"
-            },
-            &[],
-            "valign=center",
-        );
+        self.check("cell", &table, "/body/tbl[1]/tr[1]", &[], "valign=center");
         self.check("run", &two, P, &["text=Run", "bold=true"], "italic=true");
         for k in ["header", "footer"] {
             self.check(k, &two, "/", &["type=even", "text=Header"], "text=Changed");
@@ -187,6 +177,7 @@ impl Checks {
             "abstractNumId=1",
         );
         if fmt == Doc {
+            self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             let edits = fixture("unified-ops/acceptance-fixtures/edits.doc");
             self.check("picture",&edits,"/body/p[2]/picture[1]",&[],"src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC");
             self.check("revision", &edits, "/revision[1]", &[], "action=accept");
