@@ -1,15 +1,23 @@
 //! Same-presentation duplication with a fresh drawing and shape cluster.
 //! Unlike cross-file transfer, all inherited master links remain local.
-use super::{
-    Error, Position, Refusal, Result, Transaction, TransferDependency as Dependency, blank,
-};
+use super::{Error, Position, Refusal, Result, Transaction, blank};
 use crate::{RecordType, record_wire as wire};
 use std::collections::BTreeMap;
 
+mod resources;
+mod timing;
+use resources::Resources;
+
 fn unsupported() -> Error {
+    problem(
+        "the slide's drawing or record references are ambiguous. Duplicate the slide in PowerPoint",
+    )
+}
+
+fn problem(reason: &'static str) -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "slide",
-        reason: "duplication requires a self-contained slide without additional object or timing references",
+        reason,
     })
 }
 
@@ -56,29 +64,19 @@ impl Transaction {
             return Err(unsupported());
         }
         if super::read_payload_u32(atom, 24)? != 0 {
-            return Err(Error::Refused(Refusal::UnsupportedSlideDependency {
-                dependency: Dependency::SpeakerNotes,
-            }));
+            return Err(problem("duplicate slides with speaker notes in PowerPoint"));
         }
-        if blank::find_nested(
-            source,
-            &[RecordType::RoundTripContentMasterId12Atom.as_u16()],
-        )?
-        .is_some()
-        {
-            return Err(Error::Refused(Refusal::UnsupportedElement {
-                element: "slide",
-                reason: "slides saved by PowerPoint 2007 or later cannot be duplicated yet. Duplicate the slide in PowerPoint",
-            }));
-        }
+        let timed = timing::check(source)?;
         let master_id = super::read_payload_u32(atom, 20)?;
         super::require_master(&self.document, master_id)?;
         // Resolve the text against its original drawing and outline. Only the
         // finished slide payload gets new IDs and enters the destination edit.
-        let payload = if layout.is_none() && title.is_none() && body.is_none() {
-            self.copy_payload(index, master_id, source)?
+        let mut draft;
+        let edited;
+        let (owner, bytes) = if layout.is_none() && title.is_none() && body.is_none() {
+            (&*self, source)
         } else {
-            let mut draft = self.clone();
+            draft = self.clone();
             if let Some(geometry) = layout {
                 draft
                     .set_slide_layout(from, Some(geometry), None)
@@ -94,26 +92,36 @@ impl Transaction {
                     .set_copy_body(from, text)
                     .map_err(|e| field(e, "text"))?;
             }
-            draft.copy_payload(
-                index,
-                master_id,
-                &super::persisted_record(&draft.working, pid)?,
-            )?
+            edited = super::persisted_record(&draft.working, pid)?;
+            (&draft, edited.as_slice())
         };
-        self.insert_payloads(destination, vec![payload])
+        super::order::outline(&owner.working, index)?;
+        let mut resources = Resources::default();
+        let allocation = blank::allocate(&self.working, &self.inserted_records)?;
+        let record = self.copy_page(bytes, allocation, timed, &mut resources)?;
+        let group = owner.working.document.edit().slide_group(index)?;
+        let payload = super::SlidePayload {
+            record,
+            group,
+            master_id,
+            pictures: Vec::new(),
+        };
+        self.insert_payloads(destination, vec![payload])?;
+        resources.publish(self)
     }
 
-    fn copy_payload(
+    fn copy_page(
         &self,
-        index: usize,
-        master_id: u32,
         source: &[u8],
-    ) -> Result<super::SlidePayload> {
+        allocation: blank::Allocation,
+        timed: bool,
+        resources: &mut Resources,
+    ) -> Result<Vec<u8>> {
         let (root, consumed) = crate::Record::parse(source, 0, &self.working.limits)?;
         if consumed != source.len() || root.record_type != RecordType::Slide {
             return Err(unsupported());
         }
-        super::order::outline(&self.working, index)?;
+
         for record in &root.children {
             match record.record_type {
                 RecordType::SlideAtom
@@ -121,29 +129,18 @@ impl Transaction {
                 | RecordType::PPDrawing
                 | RecordType::HeadersFooters => {},
                 _ if record.record_type_raw == 0x07f0 => {},
-                RecordType::ProgTags => {
-                    // Only grid spacing or a creation timestamp has no object references here.
-                    let [tag] = record.children.as_slice() else {
-                        return Err(unsupported());
-                    };
-                    let [name, data] = tag.children.as_slice() else {
-                        return Err(unsupported());
-                    };
-                    if tag.record_type != RecordType::ProgBinaryTag
-                        || name.record_type != RecordType::CString
-                        || name.data.as_slice() != wire::utf16("___PPT10")
-                        || data.record_type != RecordType::BinaryTagData
-                        || data.data.len() != 16
-                        || !matches!(
-                            RecordType::from(wire::record_type(&data.data)?),
-                            RecordType::GridSpacing10Atom | RecordType::SlideTime10Atom
-                        )
-                        || wire::payload(&data.data)?.len() != 8
-                    {
-                        return Err(unsupported());
-                    }
+                RecordType::CString if record.instance == 3 && record.version == 0 => {},
+                RecordType::RoundTripContentMasterId12Atom if record.data.len() == 8 => {},
+                RecordType::RoundTripCompositeMasterId12Atom if record.data.len() == 4 => {},
+                RecordType::RoundTripShapeCheckSumForCustomLayouts12Atom
+                | RecordType::RoundTripAnimation12Atom
+                | RecordType::RoundTripAnimationHash12Atom => {},
+                RecordType::ProgTags => {},
+                _ => {
+                    return Err(problem(
+                        "the slide contains an unknown page record. Duplicate it in PowerPoint",
+                    ));
                 },
-                _ => return Err(unsupported()),
             }
         }
         let drawing = blank::find_nested(source, &[RecordType::PPDrawing.as_u16()])?
@@ -166,6 +163,11 @@ impl Transaction {
 
         let has_background = blank::find_nested(drawing, &[0xf002, 0xf004, 0xf00a])?
             .is_some_and(|shape| shape.len() == 16 && shape[13] & 4 != 0);
+        if refs.active_action && refs.external_object_ids.is_empty() {
+            return Err(problem(
+                "the slide has a macro or program action. Duplicate it in PowerPoint",
+            ));
+        }
         if refs.shape_ids.is_empty()
             || refs.shape_ids.len() >= 1024
             || fdg.len() != 16
@@ -173,21 +175,39 @@ impl Transaction {
             || !(count == actual || (has_background && count + 1 == actual))
             || !refs.connector_shape_ids.is_subset(&refs.shape_ids)
             || !refs.other_shape_reference_ids.is_subset(&refs.shape_ids)
-            || !refs.unsupported_dependencies.is_empty()
-            || !refs.external_object_ids.is_empty()
-            || !refs.blip_ids.is_empty()
-            || !refs.sound_ids.is_empty()
             || !refs.hyperlink_ids.is_empty()
-            || refs.active_action
         {
             return Err(unsupported());
         }
-        let allocation = blank::allocate(&self.working, &self.inserted_records)?;
+        let objects = resources.objects(self, &refs.external_object_ids)?;
+        let pictures = refs
+            .blip_ids
+            .into_iter()
+            .map(|id| (id, id))
+            .collect::<BTreeMap<_, _>>();
+        if !pictures.is_empty() {
+            resources.pictures(wire::payload(drawing)?)?;
+        }
+        // HashCode10Atom depends on the low byte of the shape ID. Preserve
+        // the offsets within a fresh cluster for slides with timing trees.
+
+        if timed
+            && refs.shape_ids.first().map(|id| id >> 10) != refs.shape_ids.last().map(|id| id >> 10)
+        {
+            return Err(problem(
+                "the animation spans multiple drawing clusters. Duplicate the slide in PowerPoint",
+            ));
+        }
         let ids = refs
             .shape_ids
             .into_iter()
             .enumerate()
-            .map(|(index, id)| (id, allocation.spid_base + index as u32))
+            .map(|(index, id)| {
+                (
+                    id,
+                    allocation.spid_base + if timed { id % 1024 } else { index as u32 },
+                )
+            })
             .collect::<BTreeMap<_, _>>();
         let fields = [actual as u32, 0].map(u32::to_le_bytes).concat();
         let normalized = blank::replace_nested(drawing, &[0xf002, 0xf008], &fields)?;
@@ -196,23 +216,22 @@ impl Transaction {
         super::rewrite_officeart_dg_records(
             &mut bytes,
             allocation.drawing_id as u16,
-            allocation.spid_base + ids.len() as u32 - 1,
+            *ids.values().next_back().ok_or_else(unsupported)?,
             &mut count,
         )?;
         if count != 1 {
             return Err(unsupported());
         }
         let empty = BTreeMap::new();
-        super::rewrite_officeart_records(&mut bytes, &empty, &empty, &empty, &empty, &ids)?;
-        let record = blank::replace_nested(source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
-        let record = super::grids::without_grid_spacing(record)?;
-        let group = self.working.document.edit().slide_group(index)?;
-        Ok(super::SlidePayload {
-            record,
-            group,
-            master_id,
-            pictures: Vec::new(),
-        })
+        super::rewrite_officeart_records(&mut bytes, &empty, &empty, &objects, &pictures, &ids)?;
+        if !objects.is_empty() {
+            resources::picture_ids(&mut bytes, &objects)?;
+        }
+        let mut record = blank::replace_nested(source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
+        if timed {
+            timing::remap(&mut record, &ids)?;
+        }
+        super::grids::without_grid_spacing(record)
     }
 }
 
