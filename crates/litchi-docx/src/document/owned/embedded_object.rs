@@ -3,9 +3,9 @@
 //!
 //! An object is an embedded part and a preview image, both related from the
 //! part of its story, and the `w:object` markup in a run that names them.
-//! Office Open XML files are stored as they are, with a `package`
-//! relationship; a compound file (an older Office file, or a compound file
-//! that wraps any other file) has an `oleObject` relationship
+//! Office Open XML ZIP files use a `package` relationship. Compound files
+//! use an `oleObject` relationship. Compound files with an Office Open XML
+//! type are wrapped in a named `Package` so Word keeps them when saving
 //! ([MS-OI29500] 2.1.1641, ECMA-376 Part 1 §15.2.13).
 //!
 //! New content always goes to a new part, since its name and content type
@@ -22,12 +22,12 @@ use super::{Edit, StoryTarget};
 use crate::object::is_prog_id;
 use crate::{ImageFormat, Package};
 
-const PACKAGE_RELATIONSHIP: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package";
 pub use litchi_ooxml_common::embedded::ObjectContent;
 use litchi_ooxml_common::embedded::PLACEHOLDER;
 
-/// An embedded object to insert.
+/// An embedded object to insert. A compound file identified as an Office
+/// Open XML document is stored as a named Windows `Package` so Word retains
+/// it on save. See [`crate::object::package_compound_file`] to supply a name.
 ///
 /// ```
 /// use litchi_core::Position;
@@ -111,7 +111,8 @@ impl EmbeddedObjectChange {
         self
     }
 
-    /// Put `content` in place of the embedded file. The preview stays.
+    /// Replace the file and retain its preview. A compound file identified
+    /// as Office Open XML gets a Windows `Package` and the matching ProgID.
     #[must_use]
     pub fn with_content(mut self, content: ObjectContent) -> Self {
         self.content = Some(content);
@@ -143,15 +144,10 @@ fn points(emu: i64) -> Result<f64> {
 impl Edit<Package> {
     /// Stage the part of `content` and return its relationship.
     fn add_object_part(&mut self, owner: &Owner<'_>, content: &ObjectContent) -> Result<String> {
-        let relationship = if content.is_package() {
-            PACKAGE_RELATIONSHIP
-        } else {
-            super::equation_object::OLE_OBJECT_RELATIONSHIP
-        };
         let extension = format!(".{}", content.extension());
         self.stage_part_of(
             owner,
-            relationship,
+            content.relationship_type(),
             ("embeddings/", content.stem(), &extension),
             content.stem().starts_with("Microsoft"),
             content.content_type(),
@@ -163,7 +159,8 @@ impl Edit<Package> {
     /// Insert `object` into the paragraph at `paragraph` of `story` (the
     /// main document for `None`), before its direct run `at` (after its last
     /// child for `None`), and return its position in
-    /// [`crate::Paragraph::embedded_objects`].
+    /// [`crate::Paragraph::embedded_objects`]. Compound Office Open XML
+    /// attachments are packaged as described on [`NewEmbeddedObject`].
     ///
     /// # Errors
     ///
@@ -194,7 +191,9 @@ impl Edit<Package> {
         self.equation_objects_at(story, paragraph)?;
         let owner = self.owner(story)?;
         let (shape, number) = self.next_object_numbers()?;
-        let object_relationship = self.add_object_part(&owner, &object.content)?;
+        let wrapped = crate::object::package::prepare(&object.content, &object.prog_id)?;
+        let object_relationship =
+            self.add_object_part(&owner, wrapped.as_ref().unwrap_or(&object.content))?;
         let preview_relationship = self.add_owner_part(
             &owner,
             (
@@ -207,7 +206,11 @@ impl Edit<Package> {
             preview.to_vec(),
         )?;
         let markup = ObjectMarkup {
-            prog_id: &object.prog_id,
+            prog_id: if wrapped.is_some() {
+                "Package"
+            } else {
+                &object.prog_id
+            },
             icon: true,
             shape,
             object: number,
@@ -224,7 +227,10 @@ impl Edit<Package> {
 
     /// Change the embedded object at `index` of
     /// [`crate::Paragraph::embedded_objects`], and return whether anything
-    /// changed. Content equal to the embedded file changes nothing.
+    /// changed. Equal content keeps the original part when its relationship,
+    /// extension and media type agree with the file. Replacement uses the
+    /// new ProgID, or the current one if omitted, to decide whether Word
+    /// needs a Windows `Package` as described on [`NewEmbeddedObject`].
     ///
     /// # Errors
     ///
@@ -254,23 +260,33 @@ impl Edit<Package> {
             self.on_owner(&owner, |tree| tree.embedded_object_span(paragraph, index))?;
         let before = self.owner_referenced(&owner)?;
         let mut relationship = None;
-        if let Some(content) = &change.content {
-            let linked = span
-                .object_type
-                .as_deref()
-                .is_some_and(|kind| kind.eq_ignore_ascii_case("Link"));
-            let id = span
-                .object_relationship_id
-                .as_deref()
-                .filter(|_| !linked)
-                .ok_or_else(|| refused(Refusal::ComplexContent))?;
-            if !self.holds(&owner, id, content)? {
-                relationship = Some(self.add_object_part(&owner, content)?);
-            }
+        let mut prog_id = change.prog_id.as_deref();
+        let linked = span
+            .object_type
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("Link"));
+        let id = span.object_relationship_id.as_deref().filter(|_| !linked);
+        let wrapped = match (&change.content, prog_id, id) {
+            (Some(_), _, None) => return Err(refused(Refusal::ComplexContent)),
+            (Some(content), _, _) => {
+                crate::object::package::prepare(content, prog_id.unwrap_or(&span.prog_id))?
+            },
+            (None, Some(program), Some(id)) => {
+                self.package_for_program(&owner, id, &span.prog_id, program)?
+            },
+            _ => None,
+        };
+        if wrapped.is_some() {
+            prog_id = Some("Package");
+        }
+        if let (Some(content), Some(id)) = (wrapped.as_ref().or(change.content.as_ref()), id)
+            && !self.holds(&owner, id, content)?
+        {
+            relationship = Some(self.add_object_part(&owner, content)?);
         }
         let rewrite = EmbeddedRewrite {
             size_pt,
-            prog_id: change.prog_id.as_deref(),
+            prog_id,
             relationship: relationship.as_deref(),
         };
         let changed = self.on_owner(&owner, |tree| {
@@ -278,6 +294,39 @@ impl Edit<Package> {
         })?;
         self.drop_released(&owner, &before)?;
         Ok(changed)
+    }
+
+    // A change of program can require wrapping even without a new file.
+    // Resolve the part after earlier edits in this batch.
+    fn package_for_program(
+        &self,
+        owner: &Owner<'_>,
+        id: &str,
+        current: &str,
+        program: &str,
+    ) -> Result<Option<ObjectContent>> {
+        if !current.eq_ignore_ascii_case("Package")
+            && !program.eq_ignore_ascii_case("Package")
+            && !litchi_ooxml_common::embedded::OFFICE
+                .iter()
+                .any(|o| o.1.eq_ignore_ascii_case(program))
+        {
+            return Ok(None);
+        }
+        let Some((_, _, Some(name))) = self
+            .owner_relationships(owner)?
+            .into_iter()
+            .find(|(existing, ..)| existing == id)
+        else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.part_payload(&name)? else {
+            return Ok(None);
+        };
+        let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+        Ok(crate::object::package_compound_file(
+            &bytes, None, ext, "", program,
+        )?)
     }
 
     /// Whether the part of relationship `id` already is `content`.
@@ -290,8 +339,31 @@ impl Edit<Package> {
             return Ok(false);
         };
         let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-        Ok(relationship.ends_with("/package") == content.is_package()
-            && extension.eq_ignore_ascii_case(content.extension())
+        if relationship != content.relationship_type()
+            || !extension.eq_ignore_ascii_case(content.extension())
+        {
+            return Ok(false);
+        }
+        let uri = litchi_opc::PackURI::new(&name).map_err(crate::Error::Uri)?;
+        let mut same_type = self
+            .package
+            .opc_package()
+            .part_metadata(&uri)
+            .is_some_and(|part| {
+                part.content_type()
+                    .eq_ignore_ascii_case(content.content_type())
+            });
+        self.inner_ref(|inner| {
+            for (change, forward) in inner.staged_graph_changes() {
+                if let Some(part) = change.parts.iter().find(|part| part.name == name) {
+                    same_type = forward
+                        && part
+                            .content_type
+                            .eq_ignore_ascii_case(content.content_type());
+                }
+            }
+        })?;
+        Ok(same_type
             && self
                 .part_payload(&name)?
                 .is_some_and(|payload| payload.as_slice() == content.bytes()))

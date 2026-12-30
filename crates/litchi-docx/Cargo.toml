@@ -36,6 +36,7 @@ vba-inspection = ["dep:litchi-vba", "litchi-ooxml-common/vba-inspection"]
 base64 = { workspace = true }
 bitflags = { workspace = true }
 caseless = { workspace = true }
+litchi-cfb = { workspace = true }
 litchi-core = { workspace = true }
 litchi-drawingml = { workspace = true }
 litchi-equation = { workspace = true, optional = true }
@@ -61,8 +62,6 @@ workspace = true
 optional = true
 
 [dev-dependencies]
-# Native encrypted-container and IRM fixture inspection.
-litchi-cfb = { workspace = true }
 soapberry-zip = { workspace = true }
 tempfile = { workspace = true }
 
