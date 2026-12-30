@@ -58,34 +58,41 @@ pub(super) fn offset(obj: &Value) -> Result<usize> {
         .map(Option::unwrap_or_default)
 }
 
+fn missing(accessors: &[Value], id: &Value) -> bool {
+    index(id)
+        .ok()
+        .and_then(|i| accessors.get(i))
+        .is_none_or(|a| a.get("bufferView").is_none() && a.get("sparse").is_none())
+}
+
 // PowerPoint opens quantised geometry but can fail the entire PDF export.
 // An extension declaration alone does not tell us how vertices are stored.
 fn vertex_attributes(doc: &Value) -> Result<()> {
     let accessors = list(doc, "accessors")?;
     let draco = "KHR_draco_mesh_compression";
     let required = list(doc, "extensionsRequired")?.iter().any(|v| v == draco);
-    let missing = |id: &Value| {
-        index(id)
-            .ok()
-            .and_then(|i| accessors.get(i))
-            .is_none_or(|a| a.get("bufferView").is_none() && a.get("sparse").is_none())
-    };
     for mesh in list(doc, "meshes")? {
         for primitive in list(mesh, "primitives")? {
             if primitive["extensions"].get(draco).is_some()
                 && (required
                     || primitive["attributes"]
                         .as_object()
-                        .is_none_or(|attrs| attrs.values().any(missing))
-                    || primitive.get("indices").is_some_and(missing))
+                        .is_none_or(|attrs| attrs.values().any(|v| missing(accessors, v)))
+                    || primitive
+                        .get("indices")
+                        .is_some_and(|v| missing(accessors, v)))
             {
                 return Err(unsupported(
                     "PowerPoint needs uncompressed vertex data. Export the GLB without Draco compression.",
                 ));
             }
-            for attributes in
-                std::iter::once(&primitive["attributes"]).chain(list(primitive, "targets")?)
-            {
+            let targets = list(primitive, "targets")?;
+            for i in 0..=targets.len() {
+                let attributes = if i == 0 {
+                    &primitive["attributes"]
+                } else {
+                    &targets[i - 1]
+                };
                 let Some(map) = attributes.as_object() else {
                     continue;
                 };
@@ -199,14 +206,6 @@ pub(super) fn images(doc: &Value, bin: &[u8], used: &[bool]) -> Result<()> {
 }
 
 pub(super) fn resources(doc: &Value, bin: usize) -> Result<()> {
-    if list(doc, "extensionsRequired")?
-        .iter()
-        .any(|v| v == "EXT_meshopt_compression" || v == "KHR_meshopt_compression")
-    {
-        return Err(unsupported(
-            "PowerPoint needs uncompressed geometry. Export the GLB without meshopt compression.",
-        ));
-    }
     let buffers = list(doc, "buffers")?;
     for entry in buffers.iter().chain(list(doc, "images")?) {
         if let Some(uri) = entry.get("uri") {
@@ -220,6 +219,14 @@ pub(super) fn resources(doc: &Value, bin: usize) -> Result<()> {
                 )));
             }
         }
+    }
+    let meshopt = |v: &Value| v == "EXT_meshopt_compression" || v == "KHR_meshopt_compression";
+    if list(doc, "extensionsRequired")?.iter().any(meshopt)
+        || (buffers.len() > 1 && list(doc, "extensionsUsed")?.iter().any(meshopt))
+    {
+        return Err(unsupported(
+            "PowerPoint needs uncompressed geometry. Export the GLB without meshopt compression.",
+        ));
     }
     let [buffer] = buffers else {
         return Err(invalid("expected one embedded GLB buffer"));

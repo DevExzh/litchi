@@ -827,3 +827,17 @@ fn active_texture_signatures_are_checked_within_the_image_view() {
     b[108..].copy_from_slice(b"WAVE");
     check(&doc, &b);
 }
+
+#[test]
+fn optional_meshopt_fallback_is_named() {
+    let (mut doc, b) = triangle();
+    doc["extensionsUsed"] = json!(["EXT_meshopt_compression"]);
+    doc["buffers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"byteLength":80,"extensions":{"EXT_meshopt_compression":{"fallback":true}}}));
+    let err = add_glb(&new(), &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap_err();
+    assert!(err.message().contains("meshopt"), "{err}");
+    doc["buffers"].as_array_mut().unwrap().pop();
+    add_glb(&new(), &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+}
