@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
 - In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
+- DOCX, XLSX, PPTX and XLSB edits keep the password, encryption settings and other outer streams and storages. Rust, Python and CLI users can change or remove the password when saving.
 - PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
 - XLSX worksheets can be added with a tab position, visibility, view, print and protection settings. Use `ifExists=skip` to leave a matching sheet unchanged.
 - XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
@@ -995,6 +996,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX formulas, defined names and filtered chart ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, check rules across worksheets and request recalculation on open.
 - XLS edits keep what-if tables together and preserve results that ignore a changed input. Affected tables, `FORMULATEXT` results and their dependents are marked for recalculation when Excel opens the workbook.
 - ODS row and column edits clear affected formula values and displayed text for recalculation, including references across sheets, named database ranges and short result ranges in `SUMIF`, `AVERAGEIF` and `LOOKUP`.
+- DOCX uses the detected Office file type even when the name or type hints disagree, and keeps password-protected and rights-managed files in named packages. Replacing an attachment repairs its relationship, and validation accepts legacy Office objects.
 - Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
 - DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.

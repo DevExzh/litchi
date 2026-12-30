@@ -995,10 +995,28 @@ the heading, and to `null` to remove it.
 
 Add an `ole` to a paragraph, or to `/body` for a paragraph of its own. `src`
 is the path of a file or a base64 `data:` URI. The program that opens it
-follows from the file, or from `progId`. Word, Excel and
-PowerPoint files open in Office. Any other file becomes a package, which
-Windows opens with the program for that type of file. An Office file that is
-damaged at its start or end is refused.
+normally follows from the file. Word keeps DOC, XLS and PPT files as
+native objects. A compound file with an Office Open XML name, media type
+or `progId` uses a Windows `Package` so Word keeps it on save. This includes
+password-protected files, rights-managed files and an XLS renamed to XLSX.
+Leave `progId` unset to use the automatic choice. A wrapped file keeps
+the `Package` ProgID even if you specify another program. To repair an
+older object, set `src` to the original file again before saving in Word.
+
+When adding or replacing an Office Open XML archive, Litchi uses the
+type declared by its main part, even if `contentType` or `embedExt`
+specifies a different type. For example, a workbook named
+`figures.zip` or `figures.xls` is embedded as an XLSX workbook. To keep
+the original file name, use `oleKind=object` on insertion. This also lets
+you attach an incomplete ZIP as a file. Selecting a legacy program such
+as `Excel.Sheet.8` for an XLSX workbook also packages the workbook.
+
+As with PDFs, text files and other attachments, the package stores the
+file name and the original bytes. Ordinary ZIP archives and OpenDocument
+files are packaged this way too. To store a ZIP directly, specify
+`oleKind=package` when adding the object. For a Windows `Package`, `get`
+reports the stored part’s size and content type. The original file name
+and bytes are inside its `Ole10Native` stream.
 
 ```rust
 use litchi::{props, ElementKind, Key};

@@ -26,6 +26,14 @@ const WORKBOOK_FORMATS: [&str; 5] = ["XLS", "XLSX", "XLSB", "ODS", "NUMBERS"];
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rustc-check-cfg=cfg(encrypted_ooxml)");
+    if std::env::var_os("CARGO_FEATURE_ENCRYPTION").is_some()
+        && ["DOCX", "XLSX", "PPTX", "XLSB"]
+            .iter()
+            .any(|name| std::env::var_os(format!("CARGO_FEATURE_{name}")).is_some())
+    {
+        println!("cargo::rustc-cfg=encrypted_ooxml");
+    }
     emit_if_any("odf_objects", &OBJECT_FORMATS);
     emit_if_any("iwork_adapter", &IWORK_FORMATS);
     emit_if_any("document_view", &DOCUMENT_FORMATS);

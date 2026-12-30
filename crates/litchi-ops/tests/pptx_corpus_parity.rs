@@ -286,7 +286,7 @@ fn signed_sources_refuse_the_new_writes() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn encrypted_sources_refuse_the_new_writes_until_reencrypted() {
+fn encrypted_sources_preserve_protection_on_shape_and_slide_writes() {
     use litchi_ops::Password;
     use litchi_pptx::encryption::{self, Mode};
     let encrypted = encryption::encrypt(
@@ -307,10 +307,11 @@ fn encrypted_sources_refuse_the_new_writes_until_reencrypted() {
             props! { litchi_ops::Key::wire("transition") => "fade" },
         ),
     ] {
-        assert_eq!(
-            source.set(path, props).unwrap_err().code(),
-            Code::DocumentProtected
-        );
+        let edited = source.set(path, props).unwrap();
+        assert!(matches!(
+            litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap(),
+            File::Locked(_)
+        ));
     }
 }
 
