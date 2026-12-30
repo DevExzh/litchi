@@ -503,8 +503,22 @@ impl Edit {
                 return Err(refused("zoom"));
             }
             let next = super::action_extras::splice(before, edits)?;
-            if changes.is_empty() {
-                xml::validate_shape_removal_dependencies(&next, ids)?;
+            if changes.is_empty()
+                && let Err(error) = xml::validate_shape_removal_dependencies(&next, ids)
+            {
+                if error.refusal().is_some() {
+                    let references = xml::shape_reference_ids(&next)?;
+                    frame::scan(before, &mut |site| {
+                        if ids.contains(&site.frame.id) && references.contains(&site.frame.id) {
+                            return Err(Error::ReferencedZoom {
+                                slide: slide + 1,
+                                name: site.frame.name,
+                            });
+                        }
+                        Ok(())
+                    })?;
+                }
+                return Err(error);
             }
             next
         } else {

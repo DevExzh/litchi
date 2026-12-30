@@ -26,6 +26,7 @@ mod picture_fill;
 mod placeholders;
 mod settings;
 pub(super) mod shape_batch;
+mod slide_links;
 mod smartart;
 mod splice;
 mod table;

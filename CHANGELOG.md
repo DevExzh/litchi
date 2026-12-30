@@ -10,10 +10,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS supports editing shared formulas with more than 255 cells, shifting cells through shared formulas and deleting complete array or what-if table outputs while closing the gap.
+- Removing a PPTX slide updates jumps on slides, layouts, masters and notes pages, and reports affected drawings, zooms, shows and sections. Moving or swapping slides preserves numbered ranges and presentation extensions.
+- ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
 - DOC supports moving and swapping tables and rows. Moving, swapping or copying rows between tables preserves the destination’s position, direction and style. Column edits preserve shading in wide tables.
 - `set --clear KEY` and batch JSON `null` reset properties marked `clearable` in schema and capabilities, including 17 more DOCX table, row and cell properties. Clearing a solid cell fill in XLSX or XLSB leaves the cell unfilled in Excel.
 - DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.
 - In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
+- Removing an XLSB sheet can now delete its unreferenced tables, keep shared pictures and printer settings, preserve hyperlink destinations and redirect local names to matching workbook names.
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
@@ -24,6 +28,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
+- RTF paragraph edits preserve inline pictures, fields, bookmarks and numbered note references. Moving or swapping runs between body paragraphs with the same style keeps neighboring text formatted correctly in Word.
 - RTF users can edit paragraph and character styles by name, clear a run’s style, define and restart lists with Unicode labels, and remove inherited tab stops from the first paragraph.
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
 - In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
@@ -78,6 +83,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX users can use the native paths from `query revision` in `get`, `set` and batches, and accept or reject every change matching an author, type or ID even when IDs repeat.
 - DOCX `add` can track new body paragraphs and runs with `revision.author`, `revision.date`, `revision.id` and `revision.type=ins`.
+- DOCX review updates both copies of tracked and grouped Word text boxes, completes safe paragraph joins and names any boxes that still need review.
 - DOCX bulk review includes headers, footers, footnotes, endnotes and comments. Commands name pending changes, and direct setters leave unsafe secondary parts intact. Paragraph joins preserve leading cell bookmarks.
 - DOCX review keeps final paragraphs, preserves range markers and the following paragraph’s formatting on joins, handles nested deletions, and keeps text before a whole-paragraph move in place.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
@@ -1006,6 +1012,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
+- DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - RTF files saved by Word with Unicode style names now open and keep their names and list labels through edits. Numbered paragraphs follow both list indents, and Markdown shows saved `QUOTE` field results.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.

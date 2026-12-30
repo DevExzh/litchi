@@ -343,6 +343,18 @@ Query `zoom` to list frames. The read-only `type` identifies `slide`,
 `section` and `summary` zooms. Only slide zooms can be edited, removed
 or recreated by a dump. A replay creates a new preview.
 
+Moving or swapping slides keeps numbered show and print ranges at the
+same positions. Custom shows keep their slide identities and order.
+Moving a slide across sections updates its membership.
+
+Slide removal resolves both absolute and relative package paths.
+When you remove a slide, jumps to it on other slides, layouts, masters
+and notes pages follow the slide that takes its place. If you remove the last slide, those jumps become inactive. A slide
+zoom targeting the deleted slide leaves with its fallback picture.
+Section and summary zooms keep their section, and their fallback links
+follow its new first slide. Empty sections and custom shows keep their
+names. The command reports affected links, zooms, sections and shows.
+
 ## Equations in PPTX
 
 With the `equation` feature, add Office Math to a slide to create a text
@@ -488,6 +500,8 @@ To add a new drawing directly to a group, use the group as the parent.
 Supply coordinates in the group's child coordinate system. The group and
 its ancestors resize around the children while the other members keep
 their positions. A new connector can attach to siblings in the same group.
+PowerPoint draws a table inside a scaled group at the table's own width
+and height, so set those dimensions to the size you want on the slide.
 
 ```sh
 litchi add deck.pptx '/slide[1]/group[1]' --type shape --prop x=1cm --prop y=1cm --prop width=3cm --prop height=2cm --index 0

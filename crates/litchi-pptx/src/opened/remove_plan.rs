@@ -532,10 +532,8 @@ fn build_candidate(
     if !candidate.remove_part(&selected.part_name) {
         return Err(invalid("slide-removal selected part disappeared"));
     }
-    for dependent in dependents {
-        if !candidate.remove_part(dependent) {
-            return Err(invalid("slide-removal dependent part disappeared"));
-        }
+    if candidate.remove_parts(dependents) != dependents.len() {
+        return Err(invalid("slide-removal dependent part disappeared"));
     }
     let captured = super::model::capture_with_parent_snapshot(&candidate, snapshot)?;
     if captured.slides.len() + 1 != snapshot.slides.len()
@@ -649,7 +647,10 @@ fn validate_unique_incoming_owner(
                 "an internal package-root relationship has a query or fragment",
             );
         }
-        if relationship.target_partname()? == selected.part_name {
+        if relationship
+            .target_partname()?
+            .is_equivalent_to(&selected.part_name)
+        {
             return refusal(
                 SlideRemovalRefusal::SharedOwner,
                 "the package root directly references the selected slide",
@@ -670,7 +671,10 @@ fn validate_unique_incoming_owner(
                     "an internal package relationship has a query or fragment",
                 );
             }
-            if relationship.target_partname()? != selected.part_name {
+            if !relationship
+                .target_partname()?
+                .is_equivalent_to(&selected.part_name)
+            {
                 continue;
             }
             if owner.partname() == presentation_name
