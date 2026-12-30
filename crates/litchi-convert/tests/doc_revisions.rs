@@ -266,3 +266,93 @@ fn removed_structures_are_not_flattened_into_the_story() {
         assert!(text.contains(word), "{text}");
     }
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn deleted_comment_references_also_remove_their_rtf_ranges() {
+    use litchi_docx::compose::{
+        Block, Comment, Document, Inline, Paragraph, Revision, RevisionKind, RunProps, write,
+    };
+
+    let deleted = RunProps {
+        revision: Some(Revision {
+            author: "Ada".into(),
+            kind: RevisionKind::Deleted,
+            date: None,
+        }),
+        ..Default::default()
+    };
+    for remove_text in [true, false] {
+        let paragraph = |inlines| {
+            Block::Paragraph(Paragraph {
+                inlines,
+                ..Default::default()
+            })
+        };
+        let content = |text: &str| Inline::Text {
+            text: text.into(),
+            props: RunProps::default(),
+        };
+        let source = Document {
+            body: vec![
+                paragraph(vec![
+                    Inline::CommentStart { index: 0 },
+                    Inline::Text {
+                        text: "Selected".into(),
+                        props: if remove_text {
+                            deleted.clone()
+                        } else {
+                            RunProps::default()
+                        },
+                    },
+                    Inline::CommentEnd { index: 0 },
+                    Inline::CommentReference {
+                        index: 0,
+                        props: deleted.clone(),
+                    },
+                ]),
+                paragraph(vec![
+                    Inline::CommentStart { index: 1 },
+                    content("Neighbor"),
+                    Inline::CommentEnd { index: 1 },
+                    Inline::CommentReference {
+                        index: 1,
+                        props: RunProps::default(),
+                    },
+                ]),
+            ],
+            comments: ["Removed", "Survives"]
+                .map(|text| Comment {
+                    author: "Alice".into(),
+                    blocks: vec![paragraph(vec![content(text)])],
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let input = write(&source).unwrap().package.to_bytes().unwrap();
+        let out = convert(&input, FileFormat::Rtf, &Options::new()).unwrap();
+        let text = String::from_utf8_lossy(&out.output);
+        assert!(!text.contains("Removed"));
+        assert!(text.contains("Survives"));
+        for tag in ["atrfstart", "atrfend", "atnref"] {
+            assert_eq!(text.matches(tag).count(), 1, "{text}");
+        }
+        let doc = litchi_rtf::Package::from_bytes(&out.output).unwrap();
+        assert_eq!(doc.text().contains("Selected"), !remove_text);
+        assert!(doc.text().contains("Neighbor"));
+    }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn commented_redlines_from_both_word_formats_reopen_as_rtf() {
+    for input in [
+        include_bytes!("../../../test-data/libreoffice-core/sw/qa/writerfilter/dmapper/data/redline-range-comment.docx").as_slice(),
+        include_bytes!("../../../test-data/libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc").as_slice(),
+    ] {
+        let out = convert(input, FileFormat::Rtf, &Options::new()).unwrap();
+        litchi_rtf::Package::from_bytes(&out.output).unwrap();
+        assert!(out.report.findings_in(Category::TrackedChanges).next().is_some());
+    }
+}

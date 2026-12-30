@@ -117,6 +117,7 @@ struct Resources {
     authors: BTreeMap<String, usize>,
     bookmarks: HashMap<u32, String>,
     ranged: HashSet<usize>,
+    referenced: HashSet<usize>,
 }
 impl Resources {
     fn run(&mut self, p: &RunProps) {
@@ -200,6 +201,11 @@ impl Resources {
                             Inline::BookmarkStart { id, name } => {
                                 self.bookmarks.insert(*id, name.clone());
                             },
+                            Inline::CommentReference { index, .. }
+                                if !crate::word::revision::deleted(i) =>
+                            {
+                                self.referenced.insert(*index);
+                            },
                             Inline::CommentStart { index } => {
                                 self.ranged.insert(*index);
                             },
@@ -260,6 +266,9 @@ impl Resources {
                 }
             }
         }
+        // A range can precede its reference by several paragraphs. Only
+        // publish the endpoints if the annotation will also be written.
+        r.ranged.retain(|index| r.referenced.contains(index));
         r
     }
     fn color_id(&self, c: RGBColor) -> usize {
@@ -920,11 +929,15 @@ impl Writer<'_, '_, '_> {
                 return self.loss(Category::Bookmarks);
             },
             Inline::CommentStart { index } => {
-                put!(self, "{{\\*\\atrfstart {index}}}");
+                if self.res.ranged.contains(index) {
+                    put!(self, "{{\\*\\atrfstart {index}}}");
+                }
                 return Ok(());
             },
             Inline::CommentEnd { index } => {
-                put!(self, "{{\\*\\atrfend {index}}}");
+                if self.res.ranged.contains(index) {
+                    put!(self, "{{\\*\\atrfend {index}}}");
+                }
                 return Ok(());
             },
             _ => {},
