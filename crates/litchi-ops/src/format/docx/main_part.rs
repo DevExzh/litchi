@@ -118,6 +118,7 @@ impl Docx {
             operations,
             review || !stories.is_empty(),
             stories,
+            None,
         )
     }
 
@@ -130,17 +131,20 @@ impl Docx {
     }
 
     // Keep the OPC graph publication shared across the different edit closures.
-    fn publish_parts(
+    pub(super) fn publish_parts(
         &self,
         before: Arc<Vec<u8>>,
         after: Arc<Vec<u8>>,
         operations: usize,
         review: bool,
         stories: Vec<StoryEdit>,
+        graph: Option<litchi_docx::opc::Edit>,
     ) -> Result<Commit> {
         let next = match self.owner() {
             DocxOwner::Source(package)
-                if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
+                if graph.is_none()
+                    && self.signature()
+                        != crate::format::signature::Signature::RemovalAuthorized =>
             {
                 if !review {
                     package.check_document_edit_policy()?;
@@ -158,21 +162,12 @@ impl Docx {
                 }
                 self.adopt_source_package(package.with_prepared_topology(changed)?)?
             },
-            owner => {
-                let package =
-                    if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
-                        self.unsigned_package()?
-                    } else if let DocxOwner::Eager(package) = owner {
-                        package.clone()
-                    } else {
-                        return Err(super::element::refusal(
-                            "the main-document editor requires its own package",
-                        ));
-                    };
+            _ => {
+                let package = self.property_package()?;
                 if !review {
                     package.check_document_edit_policy()?;
                 }
-                let mut edit = package.edit_opc();
+                let mut edit = graph.unwrap_or_else(|| package.edit_opc());
                 let main = edit.package().main_document_part()?.partname().clone();
                 if before != after {
                     edit.package_mut()

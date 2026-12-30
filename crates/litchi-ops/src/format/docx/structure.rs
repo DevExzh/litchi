@@ -2,6 +2,7 @@
 //! transaction. Nested edits use physical paths or parser-proven fragments.
 
 mod copy;
+pub(super) use copy::Reserved;
 mod fragments;
 mod overrides;
 

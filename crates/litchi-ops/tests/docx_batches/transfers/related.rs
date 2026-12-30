@@ -1,0 +1,122 @@
+//! Reopen the copied objects and check independent editing and exact undo.
+use super::super::main_document_xml;
+use super::{BatchMode, Code, Options, Unsupported, applied, check, failed, items, parts};
+use std::collections::{BTreeMap, HashSet};
+
+const VISUAL: &[u8] =
+    include_bytes!("../../../../../test-data/microsoft-office/word/word-visual-objects.docx");
+
+#[test]
+fn drawings_share_media_but_own_editable_parts() {
+    let source = litchi_ops::open_bytes(VISUAL).unwrap();
+    let copy = check(
+        &source,
+        r#"[
+        {"command":"add","parent":"/body/p[1]","from":"/body/p[3]/picture[1]","props":{"width":"2cm"}},
+        {"command":"add","parent":"/body/p[1]","from":"/body/p[9]/chart[1]","props":{"title":"Copied chart"}},
+        {"command":"add","parent":"/body/p[1]","from":"/body/p[7]/ole[1]"},
+        {"command":"add","parent":"/body","from":"/body/p[1]"}
+    ]"#,
+    );
+    let before = parts(&source);
+    let after = parts(&copy);
+    for (name, data) in &before {
+        if !matches!(
+            name.as_str(),
+            "word/document.xml" | "word/_rels/document.xml.rels" | "[Content_Types].xml"
+        ) {
+            assert_eq!(&after[name], data, "{name}");
+        }
+    }
+    for folder in ["word/charts/", "word/embeddings/", "word/media/"] {
+        let n = |p: &BTreeMap<String, Vec<u8>>| {
+            p.keys().filter(|name| name.starts_with(folder)).count()
+        };
+        assert_eq!(
+            n(&after),
+            n(&before) * if folder == "word/media/" { 1 } else { 3 }
+        );
+    }
+    let xml = main_document_xml(&copy);
+    for key in [
+        "wp:docPr id",
+        "wp14:anchorId",
+        "wp14:editId",
+        "ObjectID",
+        "ShapeID",
+    ] {
+        let mut seen = HashSet::new();
+        for id in xml.split(&format!("{key}=\"")).skip(1) {
+            assert!(seen.insert(id.split('"').next().unwrap()), "{key}");
+        }
+        assert!(seen.len() >= 3, "{key}");
+    }
+}
+
+#[test]
+fn a_refused_override_keeps_no_parts_and_warnings_keep_the_copy() {
+    let file = litchi_ops::open_bytes(VISUAL).unwrap();
+    let json = r#"[{"command":"add","from":"/body/p[9]/chart[1]","parent":"/body/p[1]","props":{"width":"2cm","MiSsInG":1}}]"#;
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let commit = file.batch_with(items(json), &opts).unwrap();
+        assert_eq!(
+            applied(&commit.value()[0]).warnings[0].property_wire(),
+            Some("MiSsInG")
+        );
+        assert_eq!(commit.file().query("chart").unwrap().count(), 2);
+        let bad = json.replace("2cm", "garbage");
+        match file.batch_with(items(&bad), &opts) {
+            Err(e) => assert_eq!(e.code(), Code::InvalidValue),
+            Ok(c) => {
+                failed(&c.value()[0], 0, Code::InvalidValue);
+                assert_eq!(c.file().to_bytes().unwrap(), VISUAL);
+            },
+        }
+    }
+}
+
+#[test]
+fn links_notes_and_comment_threads_have_their_own_references() {
+    let source = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-text-structure.docx")
+            .as_slice(),
+    )
+    .unwrap();
+    let copy = check(
+        &source,
+        r#"[
+        {"command":"add","parent":"/body/p[1]","from":"/body/p[11]/hyperlink[1]"},
+        {"command":"add","parent":"/body","from":"/body/p[12]"},
+        {"command":"add","parent":"/body","from":"/body/p[5]","props":{"align":"center"}}
+    ]"#,
+    );
+    for k in ["hyperlink", "footnote", "comment"] {
+        assert_eq!(copy.query(k).unwrap().count(), 2, "{k}");
+    }
+    let threads = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-review-controls.docx")
+            .as_slice(),
+    )
+    .unwrap();
+    let copy = check(
+        &threads,
+        r#"[{"command":"add","parent":"/body","from":"/body/p[6]"}]"#,
+    );
+    let after = parts(&copy);
+    let meta = |name| std::str::from_utf8(&after[name]).unwrap();
+    assert_eq!(
+        meta("word/commentsExtended.xml")
+            .matches("paraIdParent=")
+            .count(),
+        2
+    );
+    for name in ["word/commentsIds.xml", "word/commentsExtensible.xml"] {
+        let durable: HashSet<_> = meta(name)
+            .split("durableId=\"")
+            .skip(1)
+            .map(|s| &s[..8])
+            .collect();
+        assert_eq!(durable.len(), 4);
+    }
+}

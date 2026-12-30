@@ -1,6 +1,8 @@
 //! Same-document copies keep the source markup and shared styles. Only
 //! identities owned by a copied element are rewritten.
 mod identity;
+mod notes;
+pub(in crate::format::docx) use identity::Reserved;
 
 use super::super::{
     Docx, DocxEditor, Kind, Node,
@@ -8,9 +10,9 @@ use super::super::{
     element::{path_with, refusal, run_locations, structural_path},
     main_part::splice,
     nav::Nav,
-    nested::{block_anchor, sibling_position, visible_child},
+    nested::{block_anchor, parent_node, sibling_position, visible_child},
     node::Value,
-    write::Commit,
+    write::{Commit, WorkEdit},
 };
 use super::{fragments::compatible_scopes, resolve_path};
 use crate::{IntoTarget as _, NewNode, PathArg, Result, transaction::SemanticLimits};
@@ -32,10 +34,32 @@ impl Docx {
         let original = resolve_path(self, &PathArg::parse(source)?)?;
         let kind = original.kind;
         super::overrides::check(kind, node.props())?;
-        if matches!(kind, Kind::Picture | Kind::Chart) {
-            return Err(refusal("copy drawings and their related parts in Word"));
-        }
-        let path = structural_path(&original)?;
+        let edit = WorkEdit::from(editor)?;
+        let snapshot = match &edit {
+            WorkEdit::Source(e) => e.source()?,
+            WorkEdit::Eager(e) => e.source()?,
+        };
+        let drawing = matches!(kind, Kind::Picture | Kind::Chart | Kind::Ole);
+        let direct = |run: Option<Position>| {
+            run.ok_or_else(|| {
+                refusal("choose a drawing in its own direct run, or copy its entire paragraph")
+            })
+        };
+        let path = if drawing {
+            let p = structural_path(&parent_node(self, &original)?)?;
+            let ordinal = original
+                .address
+                .steps()
+                .last()
+                .ok_or_else(|| refusal("missing drawing position"))?
+                .ordinal as usize;
+            let slots = snapshot.drawing_runs(&p, kind.type_name())?;
+            p.child(ElementStep::Run(direct(
+                slots.get(ordinal).copied().flatten(),
+            )?))
+        } else {
+            structural_path(&original)?
+        };
         let container = if parent.kind == Kind::Body {
             ElementPath::body()
         } else {
@@ -83,6 +107,30 @@ impl Docx {
                 };
                 (anchor, Some(Position::new(at)))
             },
+            (_, Value::Paragraph { .. }) if drawing => {
+                let slots = snapshot.drawing_runs(&container, kind.type_name())?;
+                let at = sibling_position(self, parent, kind, slots.len(), node.placement())?
+                    .unwrap_or(slots.len());
+                let anchor = match slots.get(at) {
+                    Some(pos) => ElementAnchor::Before(ElementStep::Run(direct(*pos)?)),
+                    None => ElementAnchor::End,
+                };
+                (anchor, Some(Position::new(at)))
+            },
+            (Kind::Hyperlink, Value::Paragraph { paragraph, .. }) => {
+                let count = super::super::nav::inlines(self, paragraph)?
+                    .iter()
+                    .filter(|i| matches!(i, litchi_docx::Inline::Hyperlink(_)))
+                    .count();
+                let at =
+                    sibling_position(self, parent, kind, count, node.placement())?.unwrap_or(count);
+                let anchor = if at == count {
+                    ElementAnchor::End
+                } else {
+                    ElementAnchor::Before(ElementStep::Hyperlink(Position::new(at)))
+                };
+                (anchor, Some(Position::new(at)))
+            },
             (Kind::Run, Value::Paragraph { paragraph, .. }) => {
                 let runs = run_locations(self, paragraph)?;
                 let at = sibling_position(self, parent, kind, runs.len(), node.placement())?
@@ -96,39 +144,66 @@ impl Docx {
             },
             _ => {
                 return Err(refusal(
-                    "copy a paragraph, table or block control to the body, a run to a paragraph or a row within its table",
+                    "copy a paragraph, table or block control to the body, a run, link or object to a paragraph or a row within its table",
                 ));
             },
         };
-        let mut raw = Position::new(0);
-        let mut control = None;
-        let commit = self.change_main(editor, budget, 1, |xml, _, snapshot, _| {
-            let (span, at, inserted, [left, right]) =
-                snapshot.copy_slot(&path, &container, anchor)?;
-            raw = inserted;
-            let scope = |offset| {
-                InScopeNamespaces::at_offset(xml, offset, &Default::default())
-                    .map_err(litchi_docx::Error::from)
-            };
-            if !compatible_scopes(&scope(span.start)?, &scope(at)?, &xml[span.clone()], &[]) {
-                return Err(refusal(
-                    "choose a copy destination with the same namespace bindings",
-                ));
+        let xml = snapshot.shared_xml()?;
+        let mut plan = identity::Copy::default();
+        let (span, at, raw, [left, right]) = snapshot.copy_slot(&path, &container, anchor)?;
+        let scope = |at| {
+            InScopeNamespaces::at_offset(&xml, at, &Default::default())
+                .map_err(litchi_docx::Error::from)
+        };
+        let source = scope(span.start)?;
+        if !compatible_scopes(&source, &scope(at)?, &xml[span.clone()], &[]) {
+            return Err(refusal(
+                "choose a copy destination with the same namespace bindings",
+            ));
+        }
+        let mut fragment = plan.duplicate(
+            self,
+            &xml,
+            &xml[span],
+            &source,
+            snapshot.word_namespace(),
+            kind,
+        )?;
+        // Word joins consecutive tables into one on open.
+        if left || right {
+            let separator = format!(r#"<w:p xmlns:w="{}"/>"#, snapshot.word_namespace());
+            if left {
+                fragment.splice(0..0, separator.bytes());
             }
-            let mut fragment =
-                self.duplicate(xml, span, snapshot.word_namespace(), kind, &mut control)?;
-            // Word joins consecutive tables into one on open.
-            if left || right {
-                let separator = format!(r#"<w:p xmlns:w="{}"/>"#, snapshot.word_namespace());
-                if left {
-                    fragment.splice(0..0, separator.bytes());
-                }
-                if right {
-                    fragment.extend_from_slice(separator.as_bytes());
-                }
+            if right {
+                fragment.extend_from_slice(separator.as_bytes());
             }
-            splice(xml, vec![(at..at, fragment)], budget)
-        })?;
+        }
+        if let Some(graph) = &plan.graph {
+            let original = self.property_package()?;
+            let before = original.opc_package();
+            let after = graph.package();
+            for part in after
+                .iter_parts()
+                .filter(|p| !before.contains_part(p.partname()))
+            {
+                plan.bytes += part.payload_len()? + part.rels().to_xml().len();
+            }
+            plan.bytes += before.main_document_part()?.rels().to_xml().len()
+                + after.main_document_part()?.rels().to_xml().len();
+        }
+        let after = splice(
+            &xml,
+            vec![(at..at, fragment)],
+            budget.saturating_sub(plan.bytes),
+        )?;
+        self.edit_policy()?;
+        let commit = self
+            .publish_parts(xml, after, 1, false, Vec::new(), plan.graph)?
+            .with_related_bytes(plan.bytes);
+        if let Some(ids) = plan.ids {
+            let _ = commit.file().parts().copy_ids.set(ids);
+        }
         let position = match ordinal {
             Some(p) => p,
             None => visible_child(self, commit.file(), parent, kind, raw)?,
@@ -149,7 +224,7 @@ impl Docx {
             };
             commit.with_overrides(update)?
         };
-        if let Some(id) = control {
+        if let Some(id) = plan.control {
             Ids::published(commit.file(), id);
         }
         Ok((commit, added))
