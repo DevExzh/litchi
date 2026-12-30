@@ -570,8 +570,7 @@ pub(super) fn validate_source_order_publication(
     validate_effective_publication_source(package, presentation_uri, false)
 }
 
-/// Deletion changes the number of available positions. A range can lose
-/// an endpoint and a retained extension can refer to a missing slide.
+/// A deletion can invalidate outline relationships and HTML publication ranges.
 pub(super) fn validate_removal_publication(
     package: &litchi_opc::SourceBackedPackage,
     presentation_uri: &PackURI,
@@ -712,15 +711,9 @@ fn validate_positional_metadata(
                         crate::presentation_properties::SlideSelection::Range { .. }
                     )
                 });
-                let show_has_range = properties.show.as_ref().is_some_and(|show| {
-                    show.slides.as_ref().is_some_and(|selection| {
-                        matches!(
-                            selection,
-                            crate::presentation_properties::SlideSelection::Range { .. }
-                        )
-                    })
-                });
-                if html_has_range || show_has_range {
+                // PowerPoint keeps show endpoints as numbered positions
+                // even when deleting the last slide in the range.
+                if html_has_range {
                     return Err(metadata_refusal(
                         owner,
                         "presentation properties contain a numeric slide-position range",
@@ -797,7 +790,7 @@ fn inspect_metadata_xml(
 /// root and slide-show extension lists are the only places where `p:extLst`
 /// and `p:ext` may occur; a same-named element in an opaque DrawingML color
 /// or an extension payload is still an unsupported owner.  The typed parser
-/// below classifies the permitted extension URIs and rejects unknown values.
+/// checks the modeled properties without rewriting opaque extensions.
 fn inspect_presentation_properties_xml(
     xml: &[u8],
     context: Option<&ExecutionContext>,
@@ -896,24 +889,6 @@ fn inspect_presentation_properties_xml(
 fn validate_modeled_presentation_properties(
     properties: &crate::presentation_properties::Properties,
 ) -> Result<()> {
-    if properties.extensions.iter().any(|extension| {
-        matches!(
-            extension,
-            crate::presentation_properties::Extension::Unknown(_)
-        )
-    }) || properties.show.as_ref().is_some_and(|show| {
-        show.extensions.iter().any(|extension| {
-            matches!(
-                extension,
-                crate::presentation_properties::ShowExtension::Unknown(_)
-            )
-        })
-    }) {
-        return Err(metadata_refusal(
-            MetadataOwner::PresentationProperties,
-            "presentation properties contain an unknown extension",
-        ));
-    }
     if properties
         .show
         .as_ref()
@@ -1818,7 +1793,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_presentation_extensions_are_refused_after_strict_projection() {
+    fn unknown_presentation_extensions_survive_strict_projection() {
         let presentation = std::str::from_utf8(PRESENTATIONML_NAMESPACE).unwrap();
         let unknown = format!(
             r#"<p:presentationPr xmlns:p="{presentation}" xmlns:x="urn:unknown"><p:extLst><p:ext uri="urn:unknown"><x:payload/></p:ext></p:extLst></p:presentationPr>"#
@@ -1829,9 +1804,6 @@ mod tests {
             crate::presentation_properties::Limits::default(),
         )
         .unwrap();
-        assert_refused_kind!(
-            validate_modeled_presentation_properties(&properties),
-            SlideOrderRefusal::PresentationProperties.kind()
-        );
+        validate_modeled_presentation_properties(&properties).unwrap();
     }
 }

@@ -186,3 +186,20 @@ fn jumps_in_design_parts_and_notes_are_redirected() {
         assert!(saved.get_part(&uri).unwrap().rels().get(&rid).is_none());
     }
 }
+
+#[test]
+fn slide_removal_keeps_show_ranges_and_opaque_properties() {
+    for file in [fixture(), linked()] {
+        let mut pkg = package(&file);
+        let xml=br#"<p:presentationPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:showPr><p:present/><p:sldRg st="2" end="3"/></p:showPr><p:extLst><p:ext uri="urn:test"><x:foo xmlns:x="urn:test"/></p:ext></p:extLst></p:presentationPr>"#;
+        let path = PackURI::new("/ppt/presProps.xml").unwrap();
+        pkg.get_part_mut(&path).unwrap().set_blob(xml.to_vec());
+        assert_eq!(
+            package(&check_removal(&save(&pkg)))
+                .get_part(&path)
+                .unwrap()
+                .blob(),
+            xml
+        );
+    }
+}
