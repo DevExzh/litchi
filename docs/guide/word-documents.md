@@ -105,6 +105,27 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+Use `litchi add report.docx /body --from '/body/p[1]'` to copy a DOCX
+paragraph with its formatting. You can also copy tables and unbound block
+content controls to the body, runs to paragraphs and rows within their table.
+If the copy would touch another table, Litchi inserts an empty paragraph
+between them so Word keeps the tables separate.
+For a vertical merge, copy the whole table to keep the rows together.
+Use `from` in a batch in place of `type`. The copy keeps its styles and
+numbering. Any properties you supply apply to the new element. Copy
+drawings, notes, comments, range marks, tracked changes, complex fields,
+section breaks and data-bound controls in Word.
+
+In DOCX a move can set properties on the element it moves. If you specify
+`--to` with `--before` or `--after`, the anchor must be a child of that
+parent. For example, to move the first run to the start of the second
+paragraph and make it bold, use
+`litchi move report.docx '/body/p[1]/r[1]' --to '/body/p[2]' --before '/body/p[2]/r[1]' --prop bold=true`.
+A batch uses `to`, `before` or `after`, and `props`. A failed move leaves
+the element and its properties unchanged, even in a best-effort batch.
+To track a run's text replacement, move the run first and use a separate
+`set` so the insertion and deletion stay together.
+
 In a DOCX, `swap` exchanges two paragraphs or two runs, including those
 in table cells and rich text content controls. For example, swapping
 `/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`
@@ -218,7 +239,9 @@ Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 as on a paragraph or run. For example, `fill` sets paragraph shading on
 a paragraph style and character shading on a character style. Use
 `/styles/Display` to change a style named Display, including its name.
-Renaming keeps references intact. Removing an unlocked non-default style
+When Word saves both a legacy and a Unicode stylesheet, use the Unicode
+name. Renaming updates that stylesheet and keeps references intact.
+Removing an unlocked non-default style
 leaves the direct formatting in place. Detach dependent styles in Word
 before removing their parent.
 
@@ -791,6 +814,28 @@ litchi add report.doc '/body/tbl[1]' --from '/body/tbl[1]/tr[2]' --after '/body/
 litchi remove report.doc '/body/tbl[1]/tr[1]'
 ```
 
+Move a row by its zero-based index after removing it, or place it before
+or after another row. Use `--to` to move it to another table. To move or
+swap rows across tables, both tables must have the same column count
+throughout. Moved, swapped and copied rows take the destination table’s
+position, text direction and table style. They keep their cell widths,
+direct formatting and complete fields.
+
+```sh
+litchi move report.doc '/body/tbl[1]/tr[2]' --to '/body/tbl[2]' --index 0
+litchi swap report.doc '/body/tbl[2]/tr[1]' '/body/tbl[2]/tr[2]'
+```
+
+Move a whole table before or after a body paragraph or another table.
+A table move by index counts both paragraphs and tables in body order,
+starting at zero after detaching the table. An empty paragraph separates
+neighboring tables. Use `swap` to exchange two tables in place.
+
+```sh
+litchi move report.doc '/body/tbl[1]' --before '/body/p[2]'
+litchi swap report.doc '/body/tbl[1]' '/body/tbl[2]'
+```
+
 Removing the last row removes its table. To remove a whole table directly,
 use `remove` on its path. A template row or copy source must have no nested
 table or merged cells. Edits that would split a vertical merge or detach a
@@ -799,7 +844,8 @@ A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
 
 Add a `cell` to a DOC row or a `column` to a table. The optional `text`
 goes into each new cell. The default width is one inch (1440 twips), or
-the space left before the row reaches the DOC width limit. For a fixed
+the space left before the row reaches the DOC width limit. Supply a length
+from 1 to 31680 twips for an explicit cell or column width. For a fixed
 layout, an explicit table width in twips follows the widest row so Word
 preserves cell widths. AutoFit keeps its preferred table width.
 The new cell inherits the layout of the next cell, or the last cell when
@@ -1432,9 +1478,11 @@ for its starting value and `indent` for the left indent in twips.
 A new `num` takes the definition’s `id` as `abstractNumId`. Its own
 `id` is the `numId` to use on paragraphs. These IDs can differ from the
 one-based positions in paths. Selecting a list with `numId` copies the
-level’s left indent to the paragraph. A separate paragraph indent takes
-precedence, including an explicit `indent=0pt` in the same command.
-Changing the level later leaves existing paragraph indents in place.
+level’s left and first-line indents to the paragraph. Separate paragraph
+settings take precedence, including an explicit `indent=0pt` or
+`firstLineIndent=0pt` in the same command. Changing the level later leaves
+existing paragraph indents in place. Setting `listStyle=none` clears each
+indent that still matches the level.
 
 ```sh
 litchi add report.rtf /numbering --type abstractNum --prop id=12 --prop format=upperRoman --prop 'text=%1)'

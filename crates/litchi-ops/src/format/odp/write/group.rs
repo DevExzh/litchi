@@ -78,7 +78,9 @@ pub(super) fn add(
     };
     let objects = file.scene()?.pages()[page].objects();
     let placement = node.placement().filter(|p| !matches!(p, Placement::End));
-    let normalize = placement.is_some() || parent.scene().can_reorder(file.content_xml()?, objects);
+    let shared = objects.iter().any(|o| o.shared_link_members().is_some());
+    let normalize =
+        shared || placement.is_some() || parent.scene().can_reorder(file.content_xml()?, objects);
     let mut order = if normalize {
         stack::effective(&mut objects.iter(), &[])
     } else {
@@ -101,11 +103,11 @@ pub(super) fn add(
     // The group normally replaces the last member. Keep that splice when
     // the requested gap agrees, including across opaque drawing links.
     let natural = members[members.len() - 1] + 1 - members.len();
-    if let Some(at) = placement
+    let at = placement
         .map(|p| stack::slot(file, page, p, &order, members))
         .transpose()?
-        && at != natural
-    {
+        .unwrap_or(natural);
+    if at != natural || shared {
         // Bring the members together at the requested gap before the
         // native group splice replaces them with a single drawing.
         let mut block = Vec::with_capacity(members.len());
@@ -120,6 +122,23 @@ pub(super) fn add(
         order.splice(at..at, block);
         for (rank, member) in members.iter_mut().enumerate() {
             *member = at + rank;
+        }
+    }
+    if shared && let Some(ranks) = stack::keep_links(objects, &mut order, at..at + members.len())? {
+        // The unindexed new group fills the gap between its siblings.
+        before.clear();
+        for (slot, &i) in order.iter().enumerate() {
+            if slot < at {
+                before.push(stack::index(page, i, Some(ranks[i] as u32)));
+            } else if slot >= at + members.len() {
+                before.push(stack::index(
+                    page,
+                    i,
+                    Some((ranks[i] + 1 - members.len()) as u32),
+                ));
+            } else if objects[i].z_index().is_some() {
+                before.push(stack::index(page, i, None));
+            }
         }
     }
     let ordinal = order[..members[members.len() - 1]]

@@ -72,6 +72,7 @@ pub use crate::color::Rgb;
 use super::stylesheet::{builtin_format_code, is_date_format};
 use crate::error::{Result, invalid};
 
+mod borders;
 mod cache;
 mod parser;
 
@@ -83,6 +84,7 @@ pub(crate) const MAX_RECORDS: usize = 1_000_000;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use borders::BorderRecord;
 pub(crate) use cache::{FormatCache, FormatKey};
 
 /// Explicit access to native SpreadsheetML formatting identifiers.
@@ -746,7 +748,7 @@ pub(crate) struct FormatTable {
     number_formats: Box<[(u32, Box<str>)]>,
     fonts: Box<[Font]>,
     fills: Box<[Fill]>,
-    borders: Box<[Border]>,
+    borders: Box<[BorderRecord]>,
     cell_formats: Box<[CellXf]>,
     weight: usize,
 }
@@ -774,7 +776,7 @@ impl FormatTable {
         number_formats: Vec<(u32, Box<str>)>,
         fonts: Vec<Font>,
         fills: Vec<Fill>,
-        borders: Vec<Border>,
+        borders: Vec<BorderRecord>,
         cell_formats: Vec<CellXf>,
     ) -> Self {
         debug_assert!(
@@ -827,7 +829,7 @@ impl FormatTable {
             .saturating_add(names)
             .saturating_add(self.fills.len().saturating_mul(size_of::<Fill>()))
             .saturating_add(stops.saturating_mul(size_of::<GradientStop>()))
-            .saturating_add(self.borders.len().saturating_mul(size_of::<Border>()))
+            .saturating_add(self.borders.len().saturating_mul(size_of::<BorderRecord>()))
             .saturating_add(self.cell_formats.len().saturating_mul(size_of::<CellXf>()))
     }
 
@@ -941,7 +943,7 @@ impl Format {
     /// The border record, or `None` when the reference does not resolve.
     #[must_use]
     pub fn border(&self) -> Option<&Border> {
-        component(&self.table.borders, self.record().border)
+        self.border_record().map(|record| &record.border)
     }
 
     /// The record's own alignment, when it authors one.

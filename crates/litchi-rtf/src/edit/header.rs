@@ -258,6 +258,9 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     let mut group_start = None;
     let mut keyword = None;
     let mut starred = false;
+    let mut unicode_branch = false;
+    let mut inner_word = None;
+    let mut inner_end = None;
     let mut info: Option<(usize, Option<usize>)> = None;
     let mut members = Vec::new();
     let mut member_start = None;
@@ -270,12 +273,30 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     group_start = Some(range.start);
                     keyword = None;
                     starred = false;
+                    inner_end = None;
+                } else if depth == 4 && unicode_branch {
+                    inner_word = None;
                 } else if depth == 3 && info.is_some_and(|(_, end)| end.is_none()) {
                     member_start = Some(range.start);
                     member_keyword = None;
                 }
             },
             Item::Close => {
+                // Append entries inside the Unicode table, but put any
+                // new sibling destination after the whole alternate.
+                if depth == 4
+                    && unicode_branch
+                    && let Some((from, to)) = inner_word
+                    && bytes
+                        .get(from..to)
+                        .is_some_and(|name| HEADER_TABLES.contains(&name))
+                {
+                    keyword = inner_word;
+                    inner_end = Some(range.start);
+                }
+                if depth == 3 {
+                    unicode_branch = false;
+                }
                 if depth == 3
                     && let (Some(start), Some(word)) = (member_start.take(), member_keyword.take())
                 {
@@ -284,17 +305,19 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 if depth == 2 {
                     let start = group_start.take().unwrap_or(range.start);
                     let name = keyword.and_then(|(from, to)| bytes.get(from..to));
+                    let end = inner_end.unwrap_or(range.start);
                     match name {
-                        Some(b"listtable") => list_end = Some(range.start),
-                        Some(b"listoverridetable") => override_end = Some(range.start),
+                        Some(b"listtable") => list_end = Some(end),
+                        Some(b"listoverridetable") => override_end = Some(end),
+                        Some(b"fonttbl") if inner_end.is_some() => file_end = Some(range.end),
                         _ => {},
                     }
                     if !starred {
                         match name {
-                            Some(b"fonttbl") => font_end = Some(range.start),
+                            Some(b"fonttbl") => font_end = Some(end),
                             Some(b"filetbl") => file_end = Some(range.end),
-                            Some(b"colortbl") => color_end = Some(range.start),
-                            Some(b"stylesheet") => style_end = Some(range.start),
+                            Some(b"colortbl") => color_end = Some(end),
+                            Some(b"stylesheet") => style_end = Some(end),
                             _ => {},
                         }
                     }
@@ -377,6 +400,13 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                         info = group_start.map(|start| (start, None));
                     }
                     keyword = Some(word);
+                } else if depth == 3
+                    && name == b"ud"
+                    && keyword.is_some_and(|(a, b)| bytes.get(a..b) == Some(b"upr"))
+                {
+                    unicode_branch = true;
+                } else if depth == 4 && unicode_branch && inner_word.is_none() {
+                    inner_word = Some(word);
                 } else if depth == 3 && member_start.is_some() && member_keyword.is_none() {
                     member_keyword = Some(word);
                 } else if depth == 2 && info.is_some_and(|(_, end)| end.is_none()) {

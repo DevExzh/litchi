@@ -62,7 +62,6 @@ pub(in super::super) fn input<'a>(
         _ => false,
     };
     if clear {
-        entry.clear = true;
         PropValue::Null
     } else {
         raw.reborrow()

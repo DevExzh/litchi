@@ -30,6 +30,8 @@ mod ppt_chart;
 mod ppt_navigation;
 #[path = "cli/ppt_titles.rs"]
 mod ppt_titles;
+#[path = "cli/property_reset.rs"]
+mod property_reset;
 #[path = "cli/templates.rs"]
 mod templates;
 #[path = "cli/xls_cell_runs.rs"]
@@ -1058,7 +1060,7 @@ fn schema_json_is_the_registry_export() {
     let xlsx = expect(0, ["schema", "xlsx"]);
     assert!(
         xlsx.stdout
-            .contains("  outline int -s- aliases=group,outlinelevel\n"),
+            .contains("  outline int -s- clearable aliases=group,outlinelevel\n"),
         "{}",
         xlsx.stdout
     );
@@ -2182,13 +2184,23 @@ fn officecli_option_spellings_reach_the_command_channel() {
         ],
     );
     let before = std::fs::read(&path).expect("read");
-
+    let copy = dir.path().join("copy.docx");
     let run = expect(
-        5,
-        ["add", arg(&path), "/body", "--from", "/body/p[1]", "--json"],
+        0,
+        [
+            "add",
+            arg(&path),
+            "/body",
+            "--from",
+            "/body/p[1]",
+            "--out",
+            arg(&copy),
+            "--json",
+        ],
     );
-    let error: Value = serde_json::from_str(&run.stderr).expect("JSON error");
-    assert_eq!(error["code"], "unsupported_capability");
+    assert_eq!(applied(&run)["results"][0]["path"], "/body/p[2]");
+    assert_eq!(text_of(&copy, "/body/p[2]"), "fox");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     // Exactly one of --type and --from.
     expect(2, ["add", arg(&path), "/body"]);
     expect(

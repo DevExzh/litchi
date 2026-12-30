@@ -2111,7 +2111,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 11] = [
+static XLSX_WRITE_GAPS: [GapSpec; 7] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2138,51 +2138,11 @@ static XLSX_WRITE_GAPS: [GapSpec; 11] = [
         subject: Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Cell,
-            context: "number-format-input-repair",
-        },
-        code: Code::InvalidValue,
-        follow_up: "XLSX explicit number-format compatibility input policy",
-        reason: "Litchi can restore a missing closing quote only after a simple unit suffix.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
             context: "fill-replacement-opaque-content",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX lossless replacement of extended fill children",
-        reason: "Replacing the entire fill would discard unknown formatting, so change individual colors instead.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
-            context: "border-color-without-line",
-        },
         code: Code::UnsupportedProperty,
-        follow_up: "XLSX explicit invisible-border color authoring policy",
-        reason: "Set a visible line before or alongside its border color, or warning mode will skip the color.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
-            context: "border-opaque-content",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX lossless replacement of extended border content",
-        reason: "Clearing the border color would discard unknown markup, so change the color without removing it.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
-            context: "border-native-only-edges",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSX logical and interior border property vocabulary",
-        reason: "Logical start and end borders cannot be set here, so specify the left or right edge.",
+        follow_up: "XLSX fill replacements that remove extended colors or stops",
+        reason: "If a fill color or gradient stop has extension data, keep the fill type and stop positions when changing colors.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2209,22 +2169,14 @@ static XLSX_WRITE_GAPS: [GapSpec; 11] = [
 /// Remaining command-channel contexts are discoverable even though the core
 /// five mutations and current-version metadata are executable.
 #[cfg(feature = "docx")]
-static DOCX_BATCH_GAPS: [GapSpec; 4] = [
+static DOCX_BATCH_GAPS: [GapSpec; 2] = [
     batch_gap(
         "non-v2-dump-metadata",
         "Only version 2 dump metadata is accepted, so use a version 2 dump or omit the metadata item.",
     ),
     batch_gap(
-        "add-from",
-        "A batch cannot copy a DOCX element with from, so add a new element with explicit properties.",
-    ),
-    batch_gap(
-        "move-properties",
-        "A move cannot set properties, so follow it with a separate set.",
-    ),
-    batch_gap(
-        "move-parent-and-relative-anchor",
-        "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index.",
+        "add-from-related-content",
+        "Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges.",
     ),
 ];
 #[cfg(feature = "docx")]
@@ -4262,6 +4214,9 @@ impl Serialize for PropertyJson {
         }
         if let ValueType::Token(tokens) = ty {
             map.serialize_entry("values", tokens.values())?;
+        }
+        if property.clearable() {
+            map.serialize_entry("clearable", &true)?;
         }
         map.serialize_entry("add", &property.add())?;
         map.serialize_entry("set", &property.set())?;
