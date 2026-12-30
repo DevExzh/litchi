@@ -157,6 +157,9 @@ pub(super) fn dimension_plan(
                 Ok(())
             })
             .map_err(|e| {
+                if e.code() == Code::UnsupportedCapability && entry.spec.name.starts_with("show.") {
+                    return named_error(e, key.as_str());
+                }
                 if e.code() == Code::InvalidValue
                     && matches!(entry.spec.name, "notesWidth" | "notesHeight")
                 {
@@ -166,24 +169,8 @@ pub(super) fn dimension_plan(
                     .with_property_wire(entry.spec.name);
                 }
                 e.with_format(FileFormat::Ppt)
-                    .with_property_wire(entry.spec.name)
+                    .with_property_wire(key.as_str())
             })?;
-    }
-    if prefs.print.is_some()
-        && props
-            .iter()
-            .filter(|(k, _)| {
-                k.as_str()
-                    .get(..6)
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("print."))
-            })
-            .count()
-            != 5
-        && litchi_ppt::PrintOptions::parse(root.file().reader()?.live_document_ref()?)?.is_none()
-    {
-        return Err(unsupported_target(
-            "supply all five print properties to create missing print settings",
-        ));
     }
     let mut plans = Vec::new();
     if colors.iter().any(Option::is_some) {
