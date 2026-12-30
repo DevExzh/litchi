@@ -44,28 +44,19 @@ impl Bound {
             return None;
         }
         let limit = SemanticLimits::default().max_snapshot_bytes();
-        let atomic = || {
-            (!self.publication && self.atomic <= limit)
-                || Modes::Atomic.accepts(out.format, &out.items)
-        };
-        let best = || {
-            (!self.publication && self.best <= limit)
-                || Modes::BestEffort.accepts(out.format, &out.items)
-        };
-        // A row stage can make best effort more expensive than the
-        // streamed atomic edit. Try the uncertain mode first.
-        let (a, b) = if self.best > self.atomic {
-            let b = best();
-            (atomic(), b)
-        } else {
-            (atomic(), best())
-        };
-        match (a, b) {
-            (true, true) => Some(Modes::Both),
-            (true, false) => Some(Modes::Atomic),
-            (false, true) => Some(Modes::BestEffort),
-            (false, false) => None,
+        if self.publication || self.atomic.min(self.best) > limit {
+            return Modes::of(out.format, &out.items);
         }
+        let (known, uncertain) = if self.best > limit {
+            (Modes::Atomic, Modes::BestEffort)
+        } else {
+            (Modes::BestEffort, Modes::Atomic)
+        };
+        Some(if uncertain.accepts(out.format, &out.items) {
+            Modes::Both
+        } else {
+            known
+        })
     }
 }
 

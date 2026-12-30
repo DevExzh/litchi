@@ -556,3 +556,18 @@ fn attachment_cannot_displace_large_import_formats() {
                 .any(|w| w.message().contains("embedded objects"))
     );
 }
+
+#[test]
+fn only_a_fully_packed_grid_shares_the_two_history_checks() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    out.set("/sheet[1]/A1", Props::from_wire([("value", "one")]));
+    super::blocks::pack(&mut out);
+    out.set("/sheet[1]/col[B]", Props::from_wire([("width", "13")]));
+    for trials in [1, 2] {
+        trial::REPLAYS.set(0);
+        assert!(trial::Modes::of(out.format, &out.items) == Some(trial::Modes::Both));
+        assert_eq!(trial::REPLAYS.get(), trials);
+        check_charge(&out.items, false);
+        out.set("/sheet[1]/B1", Props::from_wire([("value", "two")]));
+    }
+}
