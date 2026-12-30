@@ -23,10 +23,11 @@ pub(super) enum Loss {
     Comments,
     Footers,
     Tables,
+    Print,
 }
 
 /// In the order of [`Loss`].
-static MESSAGES: [&str; 17] = [
+static MESSAGES: [&str; 18] = [
     "PPT dump leaves out pictures, tables, charts, groups, further placeholders and shapes that cannot be added",
     "PPT dump leaves out properties of shapes and connectors that cannot be set",
     "PPT dump leaves out connections of connectors to drawings that it leaves out",
@@ -44,6 +45,7 @@ static MESSAGES: [&str; 17] = [
     "PPT dump leaves out comments",
     "PPT dump leaves out headers and footers",
     "PPT dump restores plain table grids and text only. Formatting, object names and stacking order can differ",
+    "PPT dump leaves out print settings that cannot be replayed",
 ];
 
 /// The `set` commands that follow the slides, in the order of the dump.
@@ -83,9 +85,11 @@ impl Losses {
         self.excess[kept as usize] += commands;
     }
 
-    /// The headers and footers that every slide shows.
-    pub(super) fn document(&mut self, document: &Record) {
+    /// Check the shared headers and footers and locate print settings in the same pass.
+    pub(super) fn document(&mut self, document: &Record) -> bool {
+        let mut print = false;
         for record in &document.children {
+            print |= record.record_type == RecordType::PrintOptionsAtom;
             // [MS-PPT] 2.4.15.1: instance 3 is for slides. The flags show
             // the date, slide number, header and footer.
             if record.record_type == RecordType::HeadersFooters
@@ -98,6 +102,7 @@ impl Losses {
                 self.add(Loss::Footers);
             }
         }
+        print
     }
 
     /// The actions and animations in the client data of a placeholder.

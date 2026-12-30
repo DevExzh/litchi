@@ -53,9 +53,10 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let reader = file.reader()?;
     let mut history = History::default();
     let mut losses = Losses::default();
-    if let Ok(document) = reader.live_document_ref() {
-        losses.document(document);
-    }
+    let print = reader
+        .live_document_ref()
+        .ok()
+        .filter(|doc| losses.document(doc));
     let first = out.items.len();
     if let Some(size) = file.replay_size()? {
         history.revision(&[], 0, Some(0));
@@ -209,6 +210,16 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         drawings.write(out, &mut history, &mut losses);
     }
     tables.write(out, &mut history, &mut losses);
+    // Append the optional document edit last so it cannot displace a slide.
+    if let Some(doc) = print {
+        match crate::format::ppt::metadata::replay_print(doc) {
+            Ok(Some(props)) if out.items.len() < room && history.revision(&[], 0, Some(13)) => {
+                out.set("/", props)
+            },
+            Ok(None) => {},
+            _ => losses.add(Loss::Print),
+        }
+    }
     losses.warn(out);
     file.check_source()
 }
