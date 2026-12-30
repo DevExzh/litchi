@@ -13,7 +13,7 @@
 //! | `get <file> <target> --save <path> [--force] [--max-extract-bytes N]` | `File::extract` |
 //! | `query <file> <selector> [--limit N] [--depth N]` | `File::query`, `Matches::limit` |
 //! | `view <file> [<mode> \| --mode M]` | `File::view` or `File::view_json` |
-//! | `set <file> <path> --prop k=v... [--find T] [--replace T] [--unsupported P]` | `File::apply_with` with a `set` item (`--find T` is `--prop find=T`, `--replace T` is `--prop replace=T`) |
+//! | `set <file> <path> [--prop k=v]... [--clear k]... [--find T] [--replace T] [--unsupported P]` | `File::apply_with` with a `set` item (`--clear k` supplies a null value, `--find T` is `--prop find=T`, `--replace T` is `--prop replace=T`) |
 //! | `add <file> <parent> (--type T \| --from P) [--prop k=v...] [--index N \| --after P \| --before P] [--unsupported P]` | `File::apply_with` with an `add` item |
 //! | `remove <file> <path> [--prop k=v...]` | `File::apply` with a `remove` item |
 //! | `move <file> <path> [--to P] [--index N \| --after P \| --before P] [--prop k=v...] [--unsupported P]` | `File::apply_with` with a `move` item |
@@ -120,8 +120,6 @@ mod run;
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use clap::Parser as _;
-
 /// Runs the `litchi` command line on the process arguments and returns its
 /// exit status. The `litchi` binary is this function.
 ///
@@ -132,7 +130,7 @@ use clap::Parser as _;
 /// ```
 #[must_use]
 pub fn main() -> ExitCode {
-    let cli = match cli::Cli::try_parse() {
+    let cli = match cli::Cli::parse_ordered() {
         Ok(cli) => cli,
         Err(error) => {
             // Help and version requests are successes; everything else is a

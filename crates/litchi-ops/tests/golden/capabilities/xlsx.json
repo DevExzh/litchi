@@ -151,60 +151,70 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "created": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -223,18 +233,21 @@
         },
         "extended.template": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -641,6 +654,7 @@
         },
         "freeze": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -653,6 +667,7 @@
         },
         "tabColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -665,24 +680,28 @@
         },
         "printArea": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "autoFilter": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "header": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "footer": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -759,6 +778,7 @@
         },
         "merge": {
           "type": "scalar",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -932,6 +952,7 @@
         },
         "formula": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -951,6 +972,7 @@
         "arrayformula": {
           "type": "bool",
           "writeType": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -969,18 +991,21 @@
         },
         "font.bold": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.italic": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -993,42 +1018,49 @@
             "singleAccounting",
             "doubleAccounting"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "superscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.size": {
           "type": "font-size",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.name": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "fill": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1056,12 +1088,14 @@
             "gray125",
             "gray0625"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "fillBg": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1083,12 +1117,14 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.left.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1110,12 +1146,14 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.right.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1137,12 +1175,14 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.top.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1164,12 +1204,14 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.bottom.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1191,30 +1233,35 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.diagonal.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.diagonalUp": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.diagonalDown": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alignment.wrapText": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1231,6 +1278,7 @@
             "centerContinuous",
             "distributed"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1244,24 +1292,28 @@
             "justify",
             "distributed"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alignment.textRotation": {
           "type": "int",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alignment.indent": {
           "type": "int",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alignment.shrinkToFit": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1273,36 +1325,42 @@
             "ltr",
             "rtl"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "protection.locked": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "protection.hidden": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "quotePrefix": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "numberformat": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "merge": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1315,36 +1373,42 @@
         },
         "font.outline": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.shadow": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.condense": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.extend": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.charset": {
           "type": "int",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font.family": {
           "type": "int",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1356,36 +1420,42 @@
             "major",
             "minor"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alignment.relativeIndent": {
           "type": "int",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alignment.justifyLastLine": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "display": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "link": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1398,6 +1468,7 @@
         },
         "value": {
           "type": "scalar",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1426,6 +1497,7 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1448,18 +1520,21 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
         },
         "border.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
         },
         "border.all.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1518,6 +1593,7 @@
       "properties": {
         "merge": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -1530,12 +1606,14 @@
         },
         "value": {
           "type": "scalar",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "formula": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1548,18 +1626,21 @@
         },
         "font.bold": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.italic": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "strike": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1573,72 +1654,84 @@
             "doubleAccounting",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.name": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.size": {
           "type": "font-size",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "superscript": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "subscript": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.outline": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.shadow": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.condense": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.extend": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.charset": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "font.family": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1650,6 +1743,7 @@
             "major",
             "minor"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1666,6 +1760,7 @@
             "centerContinuous",
             "distributed"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1679,30 +1774,35 @@
             "justify",
             "distributed"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "alignment.wrapText": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "alignment.textRotation": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "alignment.indent": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "alignment.shrinkToFit": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1714,48 +1814,56 @@
             "ltr",
             "rtl"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "alignment.relativeIndent": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "alignment.justifyLastLine": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "protection.locked": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "protection.hidden": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "quotePrefix": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "numberformat": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "fill": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1783,12 +1891,14 @@
             "gray125",
             "gray0625"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "fillBg": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1811,6 +1921,7 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1833,18 +1944,21 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.all.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1867,12 +1981,14 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.left.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1895,12 +2011,14 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.right.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1923,12 +2041,14 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.top.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1951,12 +2071,14 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.bottom.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1979,24 +2101,28 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.diagonal.color": {
           "type": "color",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.diagonalUp": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "border.diagonalDown": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -2029,6 +2155,7 @@
         },
         "arrayformula": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -2063,24 +2190,28 @@
       "properties": {
         "height": {
           "type": "length",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "outlineLevel": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -2093,6 +2224,7 @@
         },
         "outline": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -2151,12 +2283,14 @@
       "properties": {
         "width": {
           "type": "number",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2169,18 +2303,21 @@
         },
         "outlineLevel": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "outline": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -2199,6 +2336,7 @@
         },
         "numberformat": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -2259,6 +2397,7 @@
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2382,6 +2521,7 @@
         },
         "comment": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2538,6 +2678,7 @@
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2556,6 +2697,7 @@
         },
         "catTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2580,6 +2722,7 @@
         },
         "axisTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -4028,6 +4171,7 @@
         },
         "color": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4199,18 +4343,21 @@
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "min": {
           "type": "number",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "max": {
           "type": "number",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4734,6 +4881,7 @@
         },
         "type": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4746,6 +4894,7 @@
         },
         "lineWeight": {
           "type": "number",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4757,102 +4906,119 @@
             "gap",
             "span"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "markers": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "highPoint": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "lowPoint": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "firstPoint": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "lastPoint": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "negative": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "displayXAxis": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "rightToLeft": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "dateAxis": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "negativeColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "markersColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "firstMarkerColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "lastMarkerColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "highMarkerColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "lowMarkerColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4906,12 +5072,14 @@
         },
         "formula1": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "formula2": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4936,24 +5104,28 @@
         },
         "errorTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "error": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "promptTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "prompt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -5323,24 +5495,28 @@
         },
         "url": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "location": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "display": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -5419,6 +5595,7 @@
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -5437,6 +5614,7 @@
         },
         "hyperlink": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -5563,24 +5741,28 @@
         },
         "shadow": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "glow": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "reflection": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "softEdge": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -5733,12 +5915,14 @@
         },
         "hyperlink": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -5775,30 +5959,35 @@
         },
         "gradientFill": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "shadow": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "glow": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "reflection": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "softEdge": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -6074,18 +6263,21 @@
         },
         "bold": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -6099,36 +6291,42 @@
             "doubleAccounting",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "superscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -6307,108 +6505,126 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "language": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "created": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastPrinted": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "version": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "template": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "application": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "contentStatus": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -6513,46 +6729,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "cell",
-      "context": "number-format-input-repair",
-      "code": "invalid_value",
-      "followUp": "XLSX explicit number-format compatibility input policy",
-      "reason": "Litchi can restore a missing closing quote only after a simple unit suffix."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
       "context": "fill-replacement-opaque-content",
-      "code": "unsupported_capability",
-      "followUp": "XLSX lossless replacement of extended fill children",
-      "reason": "Replacing the entire fill would discard unknown formatting, so change individual colors instead."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "border-color-without-line",
       "code": "unsupported_property",
-      "followUp": "XLSX explicit invisible-border color authoring policy",
-      "reason": "Set a visible line before or alongside its border color, or warning mode will skip the color."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "border-opaque-content",
-      "code": "unsupported_capability",
-      "followUp": "XLSX lossless replacement of extended border content",
-      "reason": "Clearing the border color would discard unknown markup, so change the color without removing it."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "border-native-only-edges",
-      "code": "unsupported_property",
-      "followUp": "XLSX logical and interior border property vocabulary",
-      "reason": "Logical start and end borders cannot be set here, so specify the left or right edge."
+      "followUp": "XLSX fill replacements that remove extended colors or stops",
+      "reason": "If a fill color or gradient stop has extension data, keep the fill type and stop positions when changing colors."
     },
     {
       "subject": "operation",

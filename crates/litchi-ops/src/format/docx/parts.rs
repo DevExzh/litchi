@@ -1263,7 +1263,7 @@ pub(crate) const STYLE_PROPS: &[PropSpec] =
 crate::registry::registry! {
     pub(crate) STYLE_LOCAL, STYLE_REGISTRY: PartSetter {
     ra("id", ValueType::Text, PartSetter::Style(StyleKey::Id), Constraint::NotEmpty),
-    rsa("name", ValueType::Text, PartSetter::Style(StyleKey::Name), Constraint::None),
+    meta("name", ValueType::Text, Access::SetAndAdd(PartSetter::Style(StyleKey::Name)), Constraint::None, false),
     ra("type", ValueType::Token(&STYLE_TYPE), PartSetter::Style(StyleKey::Type), Constraint::None),
     read("default", ValueType::Bool),
     rsa("basedOn", ValueType::Text, PartSetter::Style(StyleKey::BasedOn), Constraint::NotEmpty),
@@ -1400,7 +1400,7 @@ seeded_registry! {
 seeded_registry! {
     pub(crate) NUM_PROPS, NUM_REGISTRY {
     ra("id", ValueType::Int, PartSetter::Num(NumKey::Id), Constraint::Int { min: 1, max: i32::MAX as i64 }),
-    rsa("abstractNumId", ValueType::Int, PartSetter::Num(NumKey::AbstractNumId), Constraint::Int { min: 0, max: i32::MAX as i64 }),
+    meta("abstractNumId", ValueType::Int, Access::SetAndAdd(PartSetter::Num(NumKey::AbstractNumId)), Constraint::Int { min: 0, max: i32::MAX as i64 }, false),
     ra("startOverride.0", ValueType::Int, PartSetter::Num(NumKey::StartOverride(0)), Constraint::Int { min: 0, max: 32_767 }),
     ra("startOverride.1", ValueType::Int, PartSetter::Num(NumKey::StartOverride(1)), Constraint::Int { min: 0, max: 32_767 }),
     ra("startOverride.2", ValueType::Int, PartSetter::Num(NumKey::StartOverride(2)), Constraint::Int { min: 0, max: 32_767 }),
