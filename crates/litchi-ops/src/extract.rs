@@ -240,6 +240,7 @@ impl Content {
             && (node.kind() != ElementKind::Picture
                 || name.rsplit_once('.').is_some_and(|(_, suffix)| {
                     suffix.eq_ignore_ascii_case(ext)
+                        || (ext == "bin" && picture_suffix(suffix))
                         || (ext == "jpg" && suffix.eq_ignore_ascii_case("jpeg"))
                         || (ext == "tif" && suffix.eq_ignore_ascii_case("tiff"))
                 }))
@@ -283,6 +284,14 @@ fn basename(name: &str) -> Option<String> {
         safe.replace_range(end..suffix, "");
     }
     Some(safe.trim_end_matches([' ', '.']).to_owned())
+}
+
+// For an unrecognised picture, keep only known image extensions. A
+// signature we do recognise still takes precedence over the stored name.
+fn picture_suffix(suffix: &str) -> bool {
+    ["emz", "wdp", "heic"]
+        .iter()
+        .any(|s| suffix.eq_ignore_ascii_case(s))
 }
 
 fn extension(bytes: &[u8]) -> &'static str {
@@ -403,6 +412,26 @@ mod tests {
     fn vector_file_types_include_starview_and_xml_prologs() {
         assert_eq!(extension(b"VCLMTF"), "svm");
         assert_eq!(extension(b"<?xml version='1.0'?><svg/>"), "svg");
+    }
+
+    #[test]
+    #[cfg(feature = "docx")]
+    fn only_known_picture_suffixes_survive_unknown_bytes() {
+        let doc =
+            crate::open("../../test-data/microsoft-office/word/word-visual-objects.docx").unwrap();
+        let pic = doc.query("picture").unwrap().next().unwrap().unwrap();
+        for ext in ["emz", "WDP", "heic", "exe"] {
+            let name = format!("image.{ext}");
+            let content = super::Content::new(vec![1, 2, 3], Some(&name));
+            let result = content.filename(&pic);
+            if ext == "exe" {
+                assert!(result.ends_with(".bin"));
+            } else {
+                assert_eq!(result, name);
+            }
+            let png = super::Content::new(b"\x89PNG".to_vec(), Some(&name));
+            assert!(png.filename(&pic).ends_with(".png"));
+        }
     }
 
     #[test]
