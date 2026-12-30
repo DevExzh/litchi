@@ -278,6 +278,9 @@ pub enum LayoutDefect {
     ConditionalNullText,
     /// A lone fFrozenNoSplit bit was interpreted as a frozen worksheet pane.
     PaneFreezeFlags,
+    /// Excel saved a page break preview scale of one in normal view.
+    /// Read the inactive zoom as unset and retain the current zoom.
+    PageBreakPreviewScale,
     /// Native Excel stores LET parameter names with procedure flags and a
     /// zero shortcut byte. Retain the inert definition without a shortcut;
     /// nonzero control-character shortcuts remain invalid. Observed is zero.
@@ -306,6 +309,7 @@ impl LayoutDefect {
             Self::ConditionalNullText => {
                 "read an omitted unused conditional-rule text suffix as NULL"
             },
+            Self::PageBreakPreviewScale => "ignored an inactive page break preview zoom of one",
             Self::PaneFreezeFlags => "read a lone fFrozenNoSplit bit as a frozen pane",
             Self::NameWithoutShortcut => "kept an inert procedure-shaped name without a shortcut",
         }
@@ -1291,6 +1295,7 @@ mod tests {
             Defect::from(LayoutDefect::ConditionalFormulaLength),
             Defect::from(LayoutDefect::ConditionalNullText),
             Defect::from(LayoutDefect::PaneFreezeFlags),
+            Defect::from(LayoutDefect::PageBreakPreviewScale),
             Defect::from(LayoutDefect::NameWithoutShortcut),
             Defect::from(CachedNumberDefect::NonFinite),
             Defect::from(CachedNumberDefect::Denormalized),
