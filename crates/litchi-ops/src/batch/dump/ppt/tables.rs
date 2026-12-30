@@ -37,8 +37,8 @@ impl Tables {
             losses.add(Loss::Shapes);
             return false;
         };
-        losses.add(Loss::Tables);
         if grid.merges.is_empty() {
+            losses.add(Loss::Tables);
             self.plain.push(grid);
             true
         } else {
@@ -55,7 +55,7 @@ impl Tables {
             .take_while(|grid| grid.slide == slide)
         {
             grid.merges.clear();
-            losses.add(Loss::Merges);
+            losses.add(Loss::ConnectedMerges);
         }
     }
 
@@ -169,6 +169,9 @@ impl Tables {
         if merged {
             let near = uncertain || history.retained() > limit - limit / 8;
             let keep = trial::settle_prefix(FileFormat::Ppt, &out.items, required, near);
+            if keep > required {
+                losses.add(Loss::MergedTables);
+            }
             for item in out.items.drain(keep..) {
                 losses.add(if item.path.is_some() {
                     Loss::Merges
@@ -522,4 +525,37 @@ fn shrinking_grids_retain_every_merge_within_the_replay_budget() {
             );
         }
     }
+}
+
+#[test]
+fn the_table_warning_names_the_remaining_losses() {
+    use crate::{Key, NewNode, props};
+    let file = crate::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "A,;B,C"),
+        )
+        .unwrap()
+        .file
+        .set(
+            "/slide[1]/table[1]/tr[1]/tc[1]",
+            props! {Key::wire("colspan")=>2},
+        )
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings().iter().any(
+            |w| w.message().contains("merged tables") && w.message().contains("stacking order")
+        )
+    );
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("plain table grids"))
+    );
 }
