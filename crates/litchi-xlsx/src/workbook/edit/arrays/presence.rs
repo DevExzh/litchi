@@ -69,12 +69,126 @@ pub(crate) fn has_formula(xml: &[u8]) -> bool {
     }
 }
 
-// Prove that every formula is a reference to a local cell, optionally
-// followed by arithmetic on an integer. Limit this shortcut to one or two
-// column letters and at most six row digits so even unbound names that
-// resemble out-of-grid addresses take the full binder path.
-pub(super) fn local_only(mut xml: &[u8], presence: &std::sync::OnceLock<bool>) -> bool {
-    let mut found = false;
+// A copied formula often occurs down an entire column. Bind its inputs
+// once and check the remaining occurrences against the same XML, allowing
+// only row digits of ordinary local A1 operands to vary.
+#[derive(Default)]
+struct Pattern<'a> {
+    pieces: Vec<&'a [u8]>,
+    end: &'a [u8],
+}
+
+impl<'a> Pattern<'a> {
+    fn bind(&mut self, raw: &'a [u8], stable: &dyn Fn(&str, bool) -> bool) -> bool {
+        // Only simple expressions are candidates. Shared/array formulas,
+        // external books and ambiguous tokens use the worksheet reader.
+        self.pieces.clear();
+        let mut start = 0;
+        let mut p = 0;
+        while p < raw.len() {
+            let at = p;
+            let c = raw[p];
+            p += 1;
+            match c {
+                b'"' => {
+                    let Some(close) = memchr::memchr(b'"', &raw[p..]) else {
+                        return false;
+                    };
+                    if raw[p..p + close].contains(&b'&') {
+                        return false;
+                    }
+                    p += close + 1;
+                },
+                b'&' => {
+                    if raw[p..].starts_with(b"gt;") || raw[p..].starts_with(b"lt;") {
+                        p += 3;
+                    } else {
+                        return false;
+                    }
+                },
+                b'0'..=b'9'
+                | b'+'
+                | b'-'
+                | b'*'
+                | b'/'
+                | b'^'
+                | b'%'
+                | b'.'
+                | b'('
+                | b')'
+                | b':'
+                | b','
+                | b'='
+                | b' '
+                | b'>' => {},
+                b'$' | b'A'..=b'Z' | b'a'..=b'z' => {
+                    while p < raw.len()
+                        && (raw[p].is_ascii_alphanumeric() || matches!(raw[p], b'$' | b'_' | b'.'))
+                    {
+                        p += 1;
+                    }
+                    let Ok(word) = std::str::from_utf8(&raw[at..p]) else {
+                        return false;
+                    };
+                    if raw.get(p) == Some(&b'(') {
+                        use litchi_core::sheet::shift::{self, Sensitivity};
+                        if shift::sensitivity(word, true) != Sensitivity::Aggregate
+                            && !matches!(word, "ROUND" | "IF" | "IFERROR" | "VLOOKUP" | "HLOOKUP")
+                        {
+                            return false;
+                        }
+                    } else if raw.get(p) == Some(&b'!') {
+                        // A colon before a sheet qualifier can introduce a
+                        // span, whose intermediate sheets matter too.
+                        if raw[..at].contains(&b':') || !stable(word, false) {
+                            return false;
+                        }
+                        p += 1;
+                    } else if !matches!(word, "TRUE" | "FALSE") {
+                        if crate::Address::from_a1(word).is_ok() {
+                            let mut first = p;
+                            while first > at && raw[first - 1].is_ascii_digit() {
+                                first -= 1;
+                            }
+                            if p - first <= 6 && first < p {
+                                self.pieces.push(&raw[start..first]);
+                                start = p;
+                            }
+                        } else if at > 0 && raw[at - 1] == b'!' || !stable(word, true) {
+                            return false;
+                        }
+                    }
+                },
+                _ => return false,
+            }
+        }
+        self.end = &raw[start..];
+        true
+    }
+
+    fn skip<'b>(&self, mut text: &'b [u8]) -> Option<&'b [u8]> {
+        for piece in &self.pieces {
+            text = text.strip_prefix(*piece)?;
+            let [b'1'..=b'9', rest @ ..] = text else {
+                return None;
+            };
+            let n = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+            if n > 5 {
+                return None;
+            }
+            text = &rest[n..];
+        }
+        text.strip_prefix(self.end)?.strip_prefix(b"</f>")
+    }
+}
+
+pub(super) fn local_only(
+    mut xml: &[u8],
+    presence: &std::sync::OnceLock<bool>,
+    stable: &dyn Fn(&str, bool) -> bool,
+) -> bool {
+    let mut pattern = Pattern::default();
+    let mut binds = 0;
     while let Some(at) = memchr::memchr(b'f', xml) {
         match xml[..at].last() {
             Some(b'<') => {},
@@ -84,36 +198,82 @@ pub(super) fn local_only(mut xml: &[u8], presence: &std::sync::OnceLock<bool>) -
                 continue;
             },
         }
-        let Some(mut text) = xml[at + 1..].strip_prefix(b">") else {
+        let Some(text) = xml[at + 1..].strip_prefix(b">") else {
             return false;
         };
-        if !text.first().is_some_and(u8::is_ascii_uppercase) {
+        if binds != 0
+            && let Some(tail) = pattern.skip(text)
+        {
+            xml = tail;
+            continue;
+        }
+        // Stop early in heterogeneous worksheets and use the full binder.
+        binds += 1;
+        if binds > 8 {
             return false;
         }
-        text = &text[1..];
-        if text.first().is_some_and(u8::is_ascii_uppercase) {
-            text = &text[1..];
-        }
-        let [b'1'..=b'9', rest @ ..] = text else {
-            return false;
-        };
-        let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
-        if digits > 5 {
-            return false;
-        }
-        let mut rest = &rest[digits..];
-        if let [b'+' | b'-' | b'*' | b'/' | b'^', b'0'..=b'9', suffix @ ..] = rest {
-            rest = &suffix[suffix.iter().take_while(|c| c.is_ascii_digit()).count()..];
-        }
-        let Some(tail) = rest.strip_prefix(b"</f>") else {
+        let Some(n) = memchr::memchr(b'<', text) else {
             return false;
         };
-        found = true;
+        let Some(tail) = text[n..].strip_prefix(b"</f>") else {
+            return false;
+        };
+        if n == 0 || !pattern.bind(&text[..n], stable) {
+            return false;
+        }
         xml = tail;
     }
-    if !found {
-        // No formula tag on this sheet. Reuse this proof until its XML changes.
+    if binds == 0 {
         presence.get_or_init(|| false);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    fn local_only(xml: &[u8], presence: &std::sync::OnceLock<bool>) -> bool {
+        super::local_only(xml, presence, &|_, _| false)
+    }
+
+    #[test]
+    fn ordinary_local_formulas_skip_the_worksheet_reader() {
+        for text in [
+            "A1*B1",
+            "SUM(A1:C1)",
+            "ROUND(A1*B1,2)",
+            r#"IF(B1&gt;0,VLOOKUP(A1,$E$1:$F$50,2,FALSE)*1.2,"none")"#,
+        ] {
+            let xml = format!(
+                "<c><f>{text}</f></c><c><f>{}</f></c>",
+                text.replace('1', "12")
+            );
+            assert!(local_only(xml.as_bytes(), &Default::default()), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_mixed_sheet_or_unresolved_operand_needs_binding() {
+        for text in [
+            "UNKNOWN",
+            "A11111111",
+            "XFE1",
+            "SUM(Other!A1:B2)",
+            "SUM(Rate)",
+            "SUM(A1:C3!A1)",
+            "SUM(A1:C1)+RAND()",
+            "SUM(Table1[Qty])",
+            "NOW()",
+            "RAND()",
+            "INDIRECT(A1)",
+            "OFFSET(A1,B1,2)",
+            "SUM(A1:C1)+NOW()",
+            "SUM(A1:C1)+A1_NAME",
+        ] {
+            let xml = format!("<c><f>SUM(A1:C1)</f></c><c><f>{text}</f></c>");
+            assert!(!local_only(xml.as_bytes(), &Default::default()), "{text}");
+        }
+        for xml in ["<x:f>A1</x:f>", r#"<f t="shared" si="1"/>"#] {
+            assert!(!local_only(xml.as_bytes(), &Default::default()));
+        }
+    }
 }

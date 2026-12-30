@@ -41,6 +41,33 @@ impl<'a> Catalog<'a> {
         }
     }
 
+    // A scalar input on another sheet is independent if no edit targets
+    // that sheet and there is no formula there to propagate a change.
+    pub(super) fn unchanged(&self, owner: usize, word: &str, named: bool) -> bool {
+        let Source::Package(book, edits) = self.book else {
+            return false;
+        };
+        if self.staged.is_some() || self.replacement.is_some() {
+            return false;
+        }
+        let quiet = |name: &str| {
+            book.sheet(name).is_ok_and(|sheet| {
+                sheet.is_some_and(|s| {
+                    s.position() == owner
+                        || (!edits.contains_key(&s.position()) && !super::has_formulas(&s, book))
+                })
+            })
+        };
+        if !named {
+            return quiet(word);
+        }
+        let Some((_, body)) = self.definition(NameScope::Sheet(owner), word, true) else {
+            return false;
+        };
+        use litchi_sheet::formula::{Expr, SheetScope, text};
+        matches!(&text::parse(body),Ok(Expr::Reference(r)) if matches!(&r.scope,SheetScope::Sheet(name) if quiet(name)))
+    }
+
     fn tables(&self) -> Option<&[(usize, TablePart)]> {
         self.tables
             .get_or_init(|| {
@@ -78,9 +105,7 @@ impl Sources for Catalog<'_> {
     fn sheet(&self, name: &str) -> Option<usize> {
         match self.book {
             Source::Package(b, _) => b.sheet(name).ok().flatten().map(|s| s.position()),
-            Source::Stream(b, _) => b
-                .sheet_names()
-                .position(|s| crate::sheet::equivalent(s, name)),
+            Source::Stream(b, _) => b.sheet_names().position(|s| same(s, name)),
         }
     }
 
@@ -116,8 +141,7 @@ impl Sources for Catalog<'_> {
             if name.is_empty() {
                 *sheet == owner.0 && t.range().is_ok_and(|r| r.contains(owner.1))
             } else {
-                crate::sheet::equivalent(&t.display_name, name)
-                    || crate::sheet::equivalent(&t.name, name)
+                same(&t.display_name, name) || same(&t.name, name)
             }
         });
         let (tab, part) = matching.next()?;
@@ -207,11 +231,7 @@ fn select(table: &crate::table::Table, owner: Address, selector: &str) -> Option
             } else {
                 raw
             };
-            let col = table
-                .columns
-                .iter()
-                .position(|c| crate::sheet::equivalent(&c.name, name))?
-                as u32;
+            let col = table.columns.iter().position(|c| same(&c.name, name))? as u32;
             let (lo, hi) = columns.unwrap_or((col, col));
             columns = Some((lo.min(col), hi.max(col)));
         }
@@ -235,4 +255,12 @@ fn select(table: &crate::table::Table, owner: Address, selector: &str) -> Option
         first + hi + 1,
     )
     .ok()
+}
+
+fn same(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b || crate::sheet::equivalent(a, b)
+    }
 }

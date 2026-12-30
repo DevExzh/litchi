@@ -150,7 +150,10 @@ fn stale(
                     actions.array_edit.is_some() || actions.cells.values().any(input)
                 }),
             };
-            if (!local_change && presence::local_only(xml, &sheet.data.has_formulas))
+            if (!local_change
+                && presence::local_only(xml, &sheet.data.has_formulas, &|name, named| {
+                    matches!(event, Event::Values) && resolve.unchanged(position, name, named)
+                }))
                 || !has_formulas(&sheet, book)
             {
                 continue;
