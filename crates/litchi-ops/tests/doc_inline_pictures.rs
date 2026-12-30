@@ -522,3 +522,66 @@ fn pictures_use_only_the_history_left_after_tables_and_comments() {
         }
     }
 }
+
+#[test]
+fn omitted_pictures_do_not_change_the_next_runs_formatting() {
+    use litchi_doc::CharacterFormatting as Style;
+    let mut doc = litchi_doc::Builder::new();
+    doc.add_paragraph("").unwrap();
+    let mut runs = vec![(
+        "before".into(),
+        Style {
+            bold: Some(true),
+            color: Some((17, 136, 170)),
+            font_size: Some(36),
+            ..Default::default()
+        },
+    )];
+    // Each subsequent run would retain the large bitmap in its history.
+    for i in 0..90 {
+        runs.push((
+            format!("after{i}"),
+            Style {
+                italic: Some(i % 2 == 0),
+                font_name: Some("Times New Roman".into()),
+                font_size: Some(26),
+                ..Default::default()
+            },
+        ));
+    }
+    doc.add_paragraph_runs(runs, Default::default()).unwrap();
+    let file = open_bytes(doc.build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut first = add(
+        "/body/p[2]",
+        Props::from_wire([("src", monochrome_bmp(4096, 4096))]),
+    );
+    first.index = Some(1);
+    let mut second = add("/body/p[2]", Props::from_wire([("src", PNG)]));
+    second.index = Some(2);
+    let file = apply(&file, &[first, second], BatchMode::Atomic);
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    );
+    let blank = create(FileFormat::Doc).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = apply(&blank, dump.items(), mode);
+        let run = copy.get("/body/p[2]/r[2]").unwrap();
+        assert_eq!(run.view().text().unwrap().as_deref(), Some("after0"));
+        let prop = |key: &str| {
+            run.view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .map(|p| p.to_string())
+        };
+        assert_eq!(prop("bold").as_deref(), Some("false"));
+        assert_eq!(prop("color"), None);
+        assert_eq!(prop("size").as_deref(), Some("13pt"));
+        assert_eq!(prop("font").as_deref(), Some("Times New Roman"));
+        assert_eq!(prop("italic").as_deref(), Some("true"));
+    }
+}

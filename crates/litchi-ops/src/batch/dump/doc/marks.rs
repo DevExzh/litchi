@@ -451,7 +451,7 @@ fn pieces(
                         },
                         _ => {
                             let mut own = props.clone();
-                            if let Some(Piece::Text(_, last, _)) = pieces.last()
+                            if let Some(Piece::Text(_, last, _)) = preceding(&pieces)
                                 && !switch_off(&mut own, last)
                             {
                                 out.doc_marks.lost |= LOOK;
@@ -465,6 +465,15 @@ fn pieces(
         }
     }
     Ok(pieces)
+}
+
+// Pictures may be cut to fit the replay budget. Format the following
+// text relative to the run that would then precede it.
+fn preceding(pieces: &[Piece]) -> Option<&Piece> {
+    pieces
+        .iter()
+        .rev()
+        .find(|p| !matches!(p, Piece::Add("picture", _)))
 }
 
 /// New text takes over the formatting of the text before it. Switch off what
@@ -532,7 +541,7 @@ fn command(field: &FieldText, look: Props<'static>, before: &[Piece]) -> (Piece,
         return (Piece::Add("hyperlink", props), same);
     }
     let same = shown.is_empty()
-        || match before.last() {
+        || match preceding(before) {
             Some(Piece::Text(_, last, _)) => *last == look,
             _ => look.is_empty(),
         };
