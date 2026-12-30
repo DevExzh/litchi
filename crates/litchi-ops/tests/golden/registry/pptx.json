@@ -10339,42 +10339,6 @@
     },
     {
       "subject": "operation",
-      "verb": "move",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "dependency-topology",
-      "code": "unsupported_capability",
-      "followUp": "PPTX dependency-aware slide removal",
-      "reason": "A slide targeted by a jump cannot be removed, so redirect or remove the jump first."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "canonical-target",
-      "code": "unsupported_capability",
-      "followUp": "PPTX equivalent relationship-target spellings",
-      "reason": "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "shape",
       "context": "native-shape-text-preservation",

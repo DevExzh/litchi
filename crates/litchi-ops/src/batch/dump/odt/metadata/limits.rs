@@ -1,6 +1,9 @@
 //! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
-use crate::batch::dump::trial;
+use crate::BatchMode;
+use crate::batch::dump::odt::toc::{Cache, large_comment};
+use crate::batch::dump::trial::{self, Uncertain};
+use crate::format::odt::write::coalesce::starts_outline;
 
 pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set: bool) {
     // A history check can have moved body inlines past the document set.
@@ -21,20 +24,12 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
         out.set("/", settings);
         out.items.len() - 1
     };
-    if certainly_fits(&out.items) {
+    if out.marks.packs() || certainly_fits(&out.items) {
         return;
     }
     let mut ranks = vec![0; out.items.len()];
     ranks[at] = 1;
-    let mut removed = None;
-    trial::settle(
-        out.format,
-        &mut out.items,
-        &mut ranks,
-        true,
-        &|items, _| retained(items),
-        &mut |_, _, item| removed = Some(item),
-    );
+    let removed = settle(out, ranks, at);
     if let Some(mut item) = removed {
         if required > 0 {
             if let Some(props) = &mut item.props {
@@ -58,19 +53,85 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
 /// The new suffix is in dependency order. Keep a replayable prefix
 /// under the same trial policy as other optional dump content.
 pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
+    if out.marks.packs() {
+        let mut keep = SemanticLimits::default().max_operations();
+        // Nothing falls back to a trial when a part of the outline is enough.
+        if out.marks.cache == (Cache::Omit { all: false })
+            && let Some(large) = out.items.iter().position(large_comment)
+        {
+            keep = keep.min(large);
+        }
+        return out.items.truncate(keep.max(required));
+    }
     if certainly_fits(&out.items) {
         return;
     }
     let mut ranks = vec![0; required];
     ranks.extend(1..=(out.items.len() - required) as u32);
-    trial::settle(
-        out.format,
-        &mut out.items,
-        &mut ranks,
-        true,
-        &|items, _| retained(items),
-        &mut |_, _, _| {},
-    );
+    settle(out, ranks, required);
+}
+
+/// Try the optional commands, which start at `first` and have the ranks from 1
+/// on, and return the first one that was left out.
+///
+/// In best effort, the text beside an index shares publications and leaves
+/// some room, but far too little when each command would need its own. The
+/// optional commands do need their own, so most of them would go to keep that
+/// mode. Give it up then, as for a text that never shares. Finding that out
+/// takes a replay, so do it first only if many commands depend on it.
+fn settle(out: &mut Out, mut ranks: Vec<u32>, first: usize) -> Option<BatchItem<'static>> {
+    const FEW: usize = 8;
+    let optional = ranks.iter().filter(|rank| **rank != 0).count();
+    let many = optional + out.marks.waiting() > FEW;
+    if many {
+        give_up_best_effort(out, &ranks);
+    }
+    loop {
+        let near = Uncertain {
+            atomic: true,
+            best_effort: !out.marks.atomic_only,
+        };
+        let mut removed = Vec::new();
+        trial::settle(
+            out.format,
+            &mut out.items,
+            &mut ranks,
+            near,
+            &|items, _| retained(items),
+            &mut |_, rank, item| removed.push((rank, item)),
+        );
+        removed.sort_unstable_by_key(|(rank, _)| *rank);
+        if removed.is_empty() || many || out.marks.atomic_only || !give_up_best_effort(out, &ranks)
+        {
+            return removed.into_iter().next().map(|(_, item)| item);
+        }
+        for (rank, item) in removed {
+            let at = first + rank as usize - 1;
+            out.items.insert(at, item);
+            ranks.insert(at, rank);
+        }
+    }
+}
+
+/// Give up best effort if the required commands do not fit it with a
+/// publication for each. Returns whether that is so.
+fn give_up_best_effort(out: &mut Out, ranks: &[u32]) -> bool {
+    let required = ranks.iter().filter(|rank| **rank == 0).count();
+    if !out.marks.atomic_only
+        && required < SemanticLimits::default().max_operations()
+        && out.items.iter().any(starts_outline)
+    {
+        let blank = crate::create(out.format);
+        // Only a declaration in front lets commands share a publication.
+        let required = out.items.iter().zip(ranks).skip(1);
+        let required = required.filter(|(_, rank)| **rank == 0);
+        out.marks.atomic_only = blank.is_ok_and(|blank| {
+            blank
+                .batch(required.map(|(item, _)| item), BatchMode::BestEffort)
+                .is_err()
+        });
+    }
+    out.marks.atomic_only
 }
 
 /// The wire item limit counts the declaration. Staging applies within an

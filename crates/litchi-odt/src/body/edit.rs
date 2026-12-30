@@ -23,6 +23,7 @@ pub(super) mod link;
 mod list_ids;
 pub(super) mod named;
 mod note;
+mod note_numbering;
 mod numbering;
 mod page;
 mod paragraph;
@@ -30,6 +31,7 @@ pub(super) mod regions;
 pub(super) mod ruby;
 pub(super) mod table;
 mod tabs;
+pub(super) mod toc;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -337,6 +339,8 @@ pub(crate) struct BodyEdits {
     label_names: HashSet<String>,
     list_fonts: Option<Box<label_fonts::Staged>>,
     pub(crate) named_style: bool,
+    pub(crate) missing_index_pages: usize,
+    pub(crate) kept_index_entries: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
     region_styles: Option<Box<StyleAllocator>>,
@@ -889,6 +893,15 @@ impl BodyEdits {
         check_detachable(a)?;
         check_detachable(b)?;
         let (ra, rb) = (a.block_range(), b.block_range());
+        let (left_index, right_index) = (body.index_at(ra.start), body.index_at(rb.start));
+        if left_index != right_index
+            && let Some(start) = left_index.or(right_index)
+        {
+            let name = xml::tag_name(&body.content()[start..]);
+            return Err(invalid(format!(
+                "cannot swap across the boundary of {name}"
+            )));
+        }
         if overlaps(&ra, &rb) {
             return Err(invalid(
                 "one ODT body node cannot swap with a node it contains",
@@ -968,6 +981,11 @@ impl BodyEdits {
                 true,
             ),
         };
+        if parent.kind() == Kind::Body
+            && let Some(at) = offset
+        {
+            body.check_index_boundary(at)?;
+        }
         if self
             .nodes
             .get(&parent.id().0)
@@ -1399,6 +1417,13 @@ fn first_offset(parent: Node<'_>) -> Option<usize> {
     if parent.kind().holds_runs() {
         return Some(parent.content_range().start);
     }
+    if parent.kind() == Kind::Body
+        && let Some(first) = parent.body().tree().indexes.first()
+    {
+        return Some(parent.children().next().map_or(first.start as usize, |n| {
+            (first.start as usize).min(n.block_range().start)
+        }));
+    }
     match parent.children().next() {
         Some(child) => Some(child.block_range().start),
         None => last_offset(parent),
@@ -1414,7 +1439,13 @@ fn last_offset(parent: Node<'_>) -> Option<usize> {
         return Some(parent.content_range().end);
     }
     if let Some(last) = parent.children().last() {
-        return Some(last.block_range().end);
+        let mut end = last.block_range().end;
+        if parent.kind() == Kind::Body
+            && let Some(index) = parent.body().tree().indexes.last()
+        {
+            end = end.max(index.end as usize);
+        }
+        return Some(end);
     }
     if matches!(parent.kind(), Kind::Footnote | Kind::Endnote) {
         let prefixes = parent.body().prefixes();

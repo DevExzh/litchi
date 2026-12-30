@@ -302,3 +302,71 @@ fn ordering_admits_distinct_targets_and_staged_actions_before_editing() {
     assert_eq!(result.unwrap_err().item(), Some(1));
     assert_eq!(source.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn slide_ranges_are_positions_and_opaque_extensions_keep_their_bytes() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    let mut pkg =
+        OpcPackage::from_bytes(&fixture().to_bytes().unwrap(), Default::default()).unwrap();
+    let pres = PackURI::new("/ppt/presentation.xml").unwrap();
+    let props = PackURI::new("/ppt/presProps.xml").unwrap();
+    let ext = r#"<p:ext uri="urn:future"><x:opaque xmlns:x="urn:test" n="42"/></p:ext>"#;
+    let view = PackURI::new("/ppt/viewProps.xml").unwrap();
+    let part = pkg.get_part_mut(&view).unwrap();
+    let id = part.relate_to(
+        "slides/slide2.xml",
+        litchi_opc::constants::relationship_type::SLIDE,
+    );
+    let view_xml = format!(
+        r#"<p:viewPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:outlineViewPr><p:cViewPr><p:scale><a:sx n="1" d="1"/><a:sy n="1" d="1"/></p:scale><p:origin x="0" y="0"/></p:cViewPr><p:sldLst><p:sld r:id="{id}" collapse="1"/></p:sldLst></p:outlineViewPr></p:viewPr>"#
+    );
+    part.set_blob(view_xml.as_bytes().to_vec());
+    let props_xml = format!(
+        r#"<p:presentationPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:prnPr><p:sldRg st="1" end="2"/></p:prnPr><p:showPr><p:sldRg st="1" end="2"/></p:showPr><p:extLst>{ext}</p:extLst></p:presentationPr>"#
+    );
+    pkg.get_part_mut(&props)
+        .unwrap()
+        .set_blob(props_xml.as_bytes().to_vec());
+    let main = pkg.get_part_mut(&pres).unwrap();
+    let root = std::str::from_utf8(main.blob()).unwrap().replace(
+        "</p:presentation>",
+        &format!("<p:extLst>{ext}</p:extLst></p:presentation>"),
+    );
+    main.set_blob(root.into_bytes());
+    let before = PackageWriter::to_bytes(&pkg).unwrap();
+    let file = litchi_ops::open_bytes(before.clone()).unwrap();
+    let mut first = BatchItem::new("move");
+    first.path = Some("/slide[1]".into());
+    first.after = Some("/slide[3]".into());
+    let mut swap = BatchItem::new("swap");
+    swap.path = Some("/slide[1]".into());
+    swap.path2 = Some("/slide[2]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file
+            .batch([first.clone(), swap.clone()], mode)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let bytes = batch.file().to_bytes().unwrap();
+        assert_eq!(
+            texts(&litchi_ops::open_bytes(bytes.clone()).unwrap()),
+            ["C", "B", "A"]
+        );
+        let after = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        assert_eq!(after.get_part(&view).unwrap().blob(), view_xml.as_bytes());
+        assert_eq!(after.get_part(&props).unwrap().blob(), props_xml.as_bytes());
+        assert!(
+            std::str::from_utf8(after.get_part(&pres).unwrap().blob())
+                .unwrap()
+                .contains(ext)
+        );
+        assert!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == before
+        );
+    }
+}

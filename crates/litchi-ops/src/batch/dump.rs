@@ -296,6 +296,13 @@ impl File {
                     docx::prepare(&mut out, docx, doc_sections)?;
                 }
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "odt")]
+                while let Some(cache) = out.marks.retry.take() {
+                    out = Out::new(format);
+                    out.items.push(meta());
+                    out.marks.cache = cache;
+                    document(&mut out, &root, format)?;
+                }
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()
@@ -1514,8 +1521,18 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut tables = 0_usize;
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt {
+        out.marks.contents = odt::toc::Plan::start(body, out.marks.cache, &mut out.warnings);
+    }
     for child in children(body) {
         let child = child?;
+        #[cfg(feature = "odt")]
+        if let Some(plan) = &mut out.marks.contents
+            && plan.block(&child, paragraphs, tables, &mut out.warnings)?
+        {
+            continue;
+        }
         #[cfg(feature = "docx")]
         if let Some(stories) = &mut out.docx_stories
             && let Some(native) = child.as_docx()
@@ -1621,19 +1638,11 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         doc::limit_run_settings(out);
     }
     #[cfg(feature = "odt")]
-    odt::group(out, first_item);
-    #[cfg(feature = "odt")]
-    if _lists
-        && native
-        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-    {
-        out.items.truncate(first_item);
-        out.warnings.truncate(warnings);
-        out.omitted_odt = 0;
-        out.marks = Default::default();
-        out.list_counts.0.clear();
-        out.list_counts.1 = None;
-        return self::body(out, body, path, doc, false);
+    if out.format == FileFormat::Odt {
+        let start = (first_item, warnings);
+        if let Some(lists) = odt::complete(out, start, _lists, native) {
+            return self::body(out, body, path, doc, lists);
+        }
     }
     Ok(())
 }
@@ -1990,6 +1999,7 @@ fn paragraph(
         #[cfg(feature = "odt")]
         if out.format == FileFormat::Odt
             && (existing
+                || parent == "/body" && out.marks.packs()
                 || node
                     .as_odt()
                     .and_then(|n| n.leaf())
