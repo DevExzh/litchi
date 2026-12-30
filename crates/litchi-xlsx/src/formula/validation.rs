@@ -29,7 +29,8 @@ pub fn validate_references(
             | ct::SML_SHEET_MACRO_MAIN
             | ct::SML_TEMPLATE_MAIN
             | ct::SML_TEMPLATE_MACRO_MAIN => true,
-            ct::SML_WORKSHEET | ct::SML_TABLE | ct::DML_CHART => false,
+            // Excel preserves chart series ranges such as #REF!$A$1:$A$3.
+            ct::SML_WORKSHEET | ct::SML_TABLE => false,
             _ => continue,
         };
         let Ok(part) = package.get_part(meta.partname()) else {
@@ -120,4 +121,21 @@ pub fn has_unqualified_reference(expr: &Expr) -> bool {
         _ => {},
     });
     bare > inherited
+}
+
+#[test]
+fn chart_ranges_with_a_deleted_sheet_are_valid() {
+    use litchi_opc::{PackURI, part::BlobPart};
+    let mut package = OpcPackage::new();
+    let chart = br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+        <c:chart><c:plotArea><c:barChart><c:ser><c:val><c:numRef><c:f>#REF!$A$1:$A$3</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart>
+    </c:chartSpace>"#;
+    package.add_part(Box::new(BlobPart::new(
+        PackURI::new("/xl/charts/chart1.xml").unwrap(),
+        ct::DML_CHART.into(),
+        chart.to_vec(),
+    )));
+    let report = validate_references(&package, ValidationLimits::default()).unwrap();
+    assert!(report.is_complete());
+    assert!(!report.has_errors(), "{:?}", report.issues());
 }
