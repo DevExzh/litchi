@@ -1,0 +1,113 @@
+//! Row and column edits around shared formulas and fixed output blocks.
+
+use super::*;
+use litchi_xlsb::raw::{Limits, Records, kind};
+
+const OWNERS: &[u8] =
+    include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+
+fn records(file: &File, kind: litchi_xlsb::raw::Kind) -> Vec<Vec<u8>> {
+    let data = file.to_bytes().unwrap();
+    let opc = litchi_opc::OpcPackage::from_bytes(&data, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    Records::new(opc.get_part(&uri).unwrap().blob(), Limits::DEFAULT)
+        .map(Result::unwrap)
+        .filter(|r| r.kind() == kind)
+        .map(|r| r.payload().to_vec())
+        .collect()
+}
+
+#[test]
+fn cutting_a_shared_range_shifts_each_members_original_references() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_shared_formula(1, 2, 5, 3, "A2+$A$1").unwrap();
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let items = [
+        add("row", Some(3), Props::new()),
+        add("column", Some(3), Props::new()),
+    ];
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(items.clone(), mode).unwrap();
+        let changed = result.file();
+        for (at, expected) in [
+            ("C3", "(A3+$A$1)"),
+            ("E5", "(B5+$A$1)"),
+            ("E7", "(B7+$A$1)"),
+        ] {
+            assert_eq!(
+                read(changed, &format!("/Sheet1/{at}"), "formula").as_deref(),
+                Some(expected)
+            );
+        }
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(changed)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    let changed = file.remove("/Sheet1/col[B]").unwrap();
+    assert_eq!(
+        read(&changed, "/Sheet1/B4", "formula").as_deref(),
+        Some("(A4+$A$1)")
+    );
+    assert_eq!(
+        read(&changed, "/Sheet1/C4", "formula").as_deref(),
+        Some("(#REF!+$A$1)")
+    );
+}
+
+#[test]
+fn excel_tables_move_with_both_inputs_and_their_headings() {
+    let file = litchi_ops::open_bytes(OWNERS.to_vec()).unwrap();
+    let items = [
+        add("row", Some(0), Props::new()),
+        add("column", Some(6), Props::new()),
+        add("row", Some(20), Props::new()),
+    ];
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(items.clone(), mode).unwrap();
+        let after = result.file();
+        assert_eq!(text(after, "/Sheet1/D22").as_deref(), Some("44"));
+        assert_eq!(
+            read(after, "/Sheet1/C5", "formula").as_deref(),
+            Some("(A5:A8*B5:B8)")
+        );
+        assert_eq!(text(after, "/Sheet1/K5").as_deref(), Some("7"));
+        assert_eq!(text(after, "/Sheet1/N5").as_deref(), Some("15"));
+        let mut expected = records(&file, kind::TABLE);
+        for table in &mut expected {
+            let end = if table[32] & 2 == 0 { 24 } else { 32 };
+            for n in table[..end].chunks_exact_mut(4) {
+                n[0] += 1;
+            }
+        }
+        assert_eq!(records(after, kind::TABLE), expected);
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            OWNERS
+        );
+    }
+    for at in [9, 12, 14] {
+        let err = file
+            .apply(add("column", Some(at), Props::new()))
+            .unwrap_err();
+        assert!(err.message().contains("what-if table"), "{err}");
+    }
+    let err = file.remove("/Sheet1/col[H]").unwrap_err();
+    assert!(err.message().contains("input"), "{err}");
+}

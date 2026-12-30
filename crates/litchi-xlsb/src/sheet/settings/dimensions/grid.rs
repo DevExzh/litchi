@@ -200,9 +200,12 @@ impl Edit {
             ));
         }
         let mut candidate = self.clone();
-        if action == Action::Delete {
-            let uri = self.staged.worksheet(sheet)?;
-            let (blank, expand) = shift.deletion(self.staged.blob(&uri)?)?;
+        let uri = self.staged.worksheet(sheet)?;
+        let data = self.staged.blob(&uri)?;
+        // BrtShrFmla starts with AB 03. An insertion or move on a sheet
+        // without that record needs no preliminary record walk.
+        if action == Action::Delete || memchr::memmem::find(data, &[0xab, 3]).is_some() {
+            let (blank, expand) = shift.groups(data)?;
             shift.blank = blank;
             if !expand.is_empty() {
                 let cells = crate::cell_values::workbook::read_with_limits_and_leniency(
@@ -247,11 +250,10 @@ impl Shift<'_> {
 
     // Check the requested band before a formula on any sheet can mask
     // the range that the caller must include.
-    fn deletion(&self, data: &[u8]) -> Result<(bool, Vec<usize>)> {
+    fn groups(&self, data: &[u8]) -> Result<(bool, Vec<usize>)> {
         let mut row = 0;
-        let mut blank = true;
+        let mut blank = self.action == Action::Delete;
         let mut expand = Vec::new();
-        let mut touches_group = false;
         for record in Records::new(data, self.limits) {
             let r = record?;
             match r.kind() {
@@ -269,7 +271,11 @@ impl Shift<'_> {
                     } else {
                         (area.col_first, area.col_last)
                     };
-                    let overlaps = a < self.at + self.count && b >= self.at;
+                    let overlaps = match self.action {
+                        Action::Delete => a < self.at + self.count && b >= self.at,
+                        Action::Insert => a < self.at && b >= self.at,
+                        Action::Move(to) => (a..=b).contains(&self.at) || (a..=b).contains(&to),
+                    };
                     // Keep unrelated templates verbatim. The ordinary grid
                     // shifter cannot translate offsets relative to each member.
                     if k == kind::SHR_FMLA
@@ -279,28 +285,26 @@ impl Shift<'_> {
                                     k,
                                     &mut r.payload().to_vec(),
                                     true,
-                                    b < self.at,
+                                    self.point(a).ok() == Some(a),
                                     &Effects::default(),
                                 )
                                 .map_or(true, |impact| impact.changed))
                     {
                         expand.push(r.offset());
                     }
-                    if overlaps {
-                        if k != kind::SHR_FMLA && !(self.removed(a) && self.removed(b)) {
-                            return Err(crate::cell_values::worksheet::partial_result_group(
-                                area,
-                                k == kind::TABLE,
-                            ));
-                        }
-                        touches_group = true;
+                    if self.action == Action::Delete
+                        && overlaps
+                        && k != kind::SHR_FMLA
+                        && !(self.removed(a) && self.removed(b))
+                    {
+                        return Err(crate::cell_values::worksheet::partial_result_group(
+                            area,
+                            k == kind::TABLE,
+                        ));
                     }
                 },
                 _ => {},
             }
-        }
-        if !touches_group {
-            expand.clear();
         }
         Ok((blank, expand))
     }
