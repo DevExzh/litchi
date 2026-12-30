@@ -752,7 +752,7 @@ fn hidden_and_very_hidden_insertions_preserve_the_old_active_physical_tab() {
 }
 
 #[test]
-fn durable_tag9_replay_inverse_and_malformed_fields_are_rejected() {
+fn durable_tag15_replay_inverse_and_malformed_fields_are_rejected() {
     let source = worksheets(&["A", "B"]);
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
@@ -761,7 +761,7 @@ fn durable_tag9_replay_inverse_and_malformed_fields_are_rejected() {
     let commit = edit.commit().unwrap();
     let wire = commit.patch().to_bytes(TransferLimits::DEFAULT).unwrap();
     let offset = operation_offset(&wire);
-    assert_eq!(wire[offset], 9, "insert operation tag");
+    assert_eq!(wire[offset], 15, "insert operation tag");
     let patch = Patch::from_bytes(
         &wire,
         TransferLimits::DEFAULT,
@@ -825,7 +825,7 @@ fn durable_tag9_replay_inverse_and_malformed_fields_are_rejected() {
     assert_eq!(
         name_start,
         offset + 18,
-        "tag9 name follows position, state and length"
+        "tag15 name follows position, state and length"
     );
     let mut malformed_state = wire.clone();
     malformed_state[offset + 9] = 0xff;
@@ -901,16 +901,18 @@ fn named_range_scopes_and_xti_endpoints_shift_with_an_insertion() {
 }
 
 #[test]
-fn insertion_inside_a_three_d_range_refuses_without_broadening_the_old_set() {
+fn insertion_inside_a_three_d_range_expands_the_span() {
     let source = with_extern_sheet_fixture(0, 1);
-    let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
-    assert!(matches!(
-        edit.insert_sheet(Position::new(1), "Inserted".to_owned(), State::Visible),
-        Err(PackageError::Refused(_))
-    ));
-    assert!(edit.commit().unwrap().patch().is_noop());
-    assert_eq!(source.to_bytes().unwrap(), before);
+    edit.insert_sheet(Position::new(1), "Inserted".to_owned(), State::Visible)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(extern_sheet_entries(commit.package())[2], (0, 0, 2));
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(
+        undo.package().to_bytes().unwrap(),
+        source.to_bytes().unwrap()
+    );
 }
 
 #[test]
