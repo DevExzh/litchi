@@ -134,7 +134,9 @@ fn run_order_preserves_intervening_objects_formats_and_undo() {
         )
         .unwrap();
     assert_eq!(noop.to_bytes().unwrap(), input.as_bytes());
-    assert!(source.swap(path, "/body/p[2]/r[1]").is_err());
+    let swapped = source.swap(path, "/body/p[2]/r[1]").unwrap();
+    assert_eq!(text(&swapped, "/body/p[1]"), "TailTwo\nThree");
+    assert_eq!(text(&swapped, "/body/p[2]"), "One");
 }
 
 #[test]
@@ -648,6 +650,283 @@ fn ungrouped_entry_controls_do_not_capture_body_runs() {
 }
 
 #[test]
+fn paragraph_text_keeps_inline_anchors_at_character_offsets() {
+    let picture = r"{\pict\pngblip 89504e47}";
+    let note = r"{\super\chftn{\footnote\pard\plain\chftn original}}";
+    let field = r"{\field{\*\fldinst PAGE}{\fldrslt 42}}";
+    let source = format!(
+        r"{{\rtf1\ansi\pard {{\b \u233?}}{picture}bc{note}d{field}{{\*\bkmkstart tag}}ef{{\*\bkmkend tag}}g\par Next\par}}"
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    let path = "/body/p[1]";
+    let same = file.set(path, wire_props! {"text"=>"ébcdefg"}).unwrap();
+    assert_eq!(same.to_bytes().unwrap(), source.as_bytes());
+    let commands = batch::from_bytes(
+        br#"[{"command":"set","path":"/body/p[1]","props":{"text":"ABCDEFGH"}},
+             {"command":"set","path":"/body/p[1]","props":{"text":"ABCDEFGH"}}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(&commands, mode).unwrap();
+        let bytes = result.file().to_bytes().unwrap();
+        let raw = std::str::from_utf8(&bytes).unwrap();
+        let mut rest = raw;
+        for part in [
+            "A}",
+            picture,
+            "BC}",
+            note,
+            "D}",
+            field,
+            r"{\*\bkmkstart tag}",
+            "EF}",
+            r"{\*\bkmkend tag}",
+            "GH}",
+            r"\par Next\par",
+        ] {
+            rest = rest
+                .split_once(part)
+                .unwrap_or_else(|| panic!("{part} in {raw}"))
+                .1;
+        }
+        let opened = open_bytes(bytes).unwrap();
+        assert_eq!(text(&opened, path), "ABCDEFGH");
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(&opened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source.as_bytes()
+        );
+    }
+    let short = file.set(path, wire_props! {"text"=>"短"}).unwrap();
+    assert_eq!(text(&short, path), "短");
+    let raw = String::from_utf8(short.to_bytes().unwrap()).unwrap();
+    for part in [picture, note, field] {
+        assert!(raw.contains(part), "{raw}");
+    }
+}
+
+#[test]
+fn custom_note_warnings_keep_the_other_property() {
+    use litchi_ops::{
+        BatchItem, Code, ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let source = include_bytes!("../../../test-data/rtf/repeated-deftab.rtf");
+    let file = open_bytes(source.as_slice()).unwrap();
+    let expected = file
+        .set("/body/p[1]", wire_props! {"align"=>"right"})
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for props in [
+        wire_props! {"TeXt"=>"New", "align"=>"right"},
+        wire_props! {"align"=>"right", "TeXt"=>"New"},
+    ] {
+        let mut cmd = BatchItem::new("set");
+        cmd.path = Some("/body/p[1]".into());
+        cmd.props = Some(litchi_ops::Props::from_props(props).unwrap());
+        let err = file.apply(&cmd).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert!(err.message().contains("note"));
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let once = file.apply_with(&cmd, &warn).unwrap();
+        assert_eq!(once.value().warnings[0].property_wire(), Some("TeXt"));
+        assert_eq!(once.file().to_bytes().unwrap(), expected);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch_with([&cmd], &warn.mode(mode)).unwrap();
+            let ItemResult::Applied(item) = &result.value()[0] else {
+                panic!("missing edit")
+            };
+            assert_eq!(item.warnings[0].property_wire(), Some("TeXt"));
+            assert_eq!(result.file().to_bytes().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn runs_can_cross_body_paragraphs_without_moving_objects() {
+    use litchi_ops::Placement;
+    let field = r"{\field{\*\fldinst PAGE}{\fldrslt 42}}";
+    let input =
+        format!(r"{{\rtf1\ansi\pard {{\b One}}{{\i Two}}\par Three{field}Four\par Five\par}}");
+    let source = open_bytes(input.as_bytes()).unwrap();
+    let first = "/body/p[1]/r[1]";
+    for (place, before) in [
+        (Placement::after("/body/p[2]/r[1]").unwrap(), true),
+        (Placement::before("/body/p[2]/r[2]").unwrap(), false),
+    ] {
+        let moved = source.move_to(first, place).unwrap();
+        assert_eq!(text(&moved, "/body/p[1]"), "Two");
+        assert_eq!(text(&moved, "/body/p[2]"), "ThreeOneFour");
+        let raw = String::from_utf8(moved.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            raw.split_once(field).unwrap().0.contains("One"),
+            before,
+            "{raw}"
+        );
+    }
+    let items = batch::from_bytes(
+        br#"[{"command":"swap","path":"/body/p[1]/r[1]","path2":"/body/p[2]/r[1]"},
+             {"command":"move","path":"/body/p[1]/r[2]","to":"/body/p[2]","index":1}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source.batch(&items, mode).unwrap();
+        let opened = open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(text(&opened, "/body/p[1]"), "Three");
+        assert_eq!(text(&opened, "/body/p[2]"), "OneTwoFour");
+        assert_eq!(text(&opened, "/body/p[3]"), "Five");
+        for (prop, value) in [("bold", "One"), ("italic", "Two")] {
+            let selector = format!("r[{prop}=true]");
+            let run = opened
+                .query(selector.as_str())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert_eq!(run.view().text().unwrap().as_deref(), Some(value));
+        }
+        let restored = result.patch().inverse().apply(&opened).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn moving_the_only_run_keeps_empty_paragraphs_and_marked_text() {
+    let file =
+        open_bytes(br"{\rtf1\ansi\pard \par {\*\bkmkstart x}A{\*\bkmkend x}\par B}").unwrap();
+    let place = litchi_ops::Placement::inside("/body/p[1]").unwrap();
+    assert!(file.move_to("/body/p[2]/r[1]", place.clone()).is_err());
+    let moved = file.move_to("/body/p[3]/r[1]", place).unwrap();
+    assert_eq!(text(&moved, "/body/p[1]"), "B");
+    assert_eq!(text(&moved, "/body/p[2]"), "A");
+    assert_eq!(text(&moved, "/body/p[3]"), "");
+    let dump = moved.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(text(replay.file(), "/body/p[1]"), "B");
+    }
+}
+
+#[test]
+fn transferring_runs_keeps_opaque_destinations_notes_and_pictures() {
+    let objects = r"{\*\private unchanged}{\pict\pngblip 89504e47}{\super\chftn{\footnote Note}}";
+    let input = format!(r"{{\rtf1\ansi\pard A{objects}B\par Longer\par}}");
+    let source = open_bytes(input.as_bytes()).unwrap();
+    let commands = batch::from_bytes(
+        br#"[{"command":"swap","path":"/body/p[1]/r[1]","path2":"/body/p[2]/r[1]"},
+             {"command":"move","path":"/body/p[1]/r[2]","to":"/body/p[2]"}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source.batch(&commands, mode).unwrap();
+        let bytes = result.file().to_bytes().unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains(objects));
+        let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        let offset = "Longer".len();
+        assert_eq!(
+            native.opaque()[0].anchor(),
+            litchi_rtf::opaque::Anchor::Body(offset)
+        );
+        assert_eq!(native.notes()[0].position, offset);
+        assert_eq!(native.picture_body_offset(0), Some(offset));
+        let reopened = open_bytes(bytes).unwrap();
+        assert_eq!(text(&reopened, "/body/p[1]"), "Longer");
+        assert_eq!(text(&reopened, "/body/p[2]"), "AB");
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_run_cannot_silently_change_inherited_formatting() {
+    for input in [
+        r"{\rtf1\ansi\pard {\mystery7 One}\par Two\par}",
+        r"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1\b Heading;}}\pard\s1 One\par\pard Two\par}",
+    ] {
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let path = "/body/p[1]/r[1]";
+        assert!(file.swap(path, "/body/p[2]/r[1]").is_err());
+        assert!(
+            file.move_to(path, litchi_ops::Placement::inside("/body/p[2]").unwrap())
+                .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn paragraph_replacements_resolve_each_command_against_its_input() {
+    let bytes = br"{\rtf1\ansi\pard Left{\field{\*\fldinst PAGE}{\fldrslt 1}}Right\par}";
+    let file = open_bytes(bytes).unwrap();
+    let path = "/body/p[1]";
+    let items = batch::from_bytes(
+        br#"[{"command":"set","path":"/body/p[1]","props":{"text":"Changed"}},
+             {"command":"set","path":"/body/p[1]","props":{"text":"LeftRight"}}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(&items, mode).unwrap();
+        assert_eq!(text(edit.file(), path), "LeftRight");
+    }
+    let plain = open_bytes(br"{\rtf1\ansi\pard Start\par}").unwrap();
+    let unchanged = plain
+        .set(path, wire_props! {"text"=>"Other","text"=>"Start"})
+        .unwrap();
+    assert_eq!(unchanged.to_bytes().unwrap(), plain.to_bytes().unwrap());
+    for (first, last) in [("text", "text"), ("text", "TeXt"), ("TeXt", "text")] {
+        let mut cmd = litchi_ops::BatchItem::new("set");
+        cmd.path = Some(path.into());
+        cmd.props = Some(
+            litchi_ops::Props::from_props(wire_props! {first=>"A", "align"=>"right",last=>"B"})
+                .unwrap(),
+        );
+        let once = file.apply(&cmd).unwrap();
+        assert!(once.value().warnings.is_empty());
+        assert_eq!(text(once.file(), path), "B");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch([&cmd], mode).unwrap();
+            assert_eq!(
+                result.file().to_bytes().unwrap(),
+                once.file().to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_swap_restores_an_unset_complex_script_weight() {
+    let file = open_bytes(br"{\rtf1\ansi\pard {\rtlch\fcs1\ab\ltrch\fcs0\b One}\par {\rtlch\fcs1\ltrch\fcs0 Three}\par}").unwrap();
+    let left = "/body/p[1]/r[1]";
+    let right = "/body/p[2]/r[1]";
+    let changed = file.swap(left, right).unwrap();
+    let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&reopened, left), "Three");
+    assert_eq!(text(&reopened, right), "One");
+    let mut bold = reopened.query("r[bold.cs=true]").unwrap();
+    assert_eq!(bold.next().unwrap().unwrap().path().to_string(), right);
+    assert!(bold.next().is_none());
+}
+
+#[test]
 fn wrapped_destinations_are_not_text_and_insertions_stay_outside_field_results() {
     for prefix in ["\r", "\n", "\r\n"] {
         let source = format!(
@@ -670,3 +949,12 @@ fn wrapped_destinations_are_not_text_and_insertions_stay_outside_field_results()
         }
     }
 }
+
+#[path = "rtf_source_context/run_format.rs"]
+mod run_format;
+
+#[path = "rtf_source_context/indices.rs"]
+mod indices;
+
+#[path = "rtf_source_context/bookmarks.rs"]
+mod bookmarks;

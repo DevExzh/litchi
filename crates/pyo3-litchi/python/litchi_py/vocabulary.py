@@ -5421,7 +5421,9 @@ ThemeProps = TypedDict("ThemeProps", {}, total=False)
 TocProps = TypedDict(
     "TocProps",
     {
+        "count": int,
         "hyperlinks": bool,
+        "leader": Literal["dot", "hyphen", "middleDot", "none", "underscore"],
         "levels": str,
         "pageNumbers": bool,
         "title": str,

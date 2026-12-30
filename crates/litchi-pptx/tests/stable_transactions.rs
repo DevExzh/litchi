@@ -110,3 +110,47 @@ fn durable_inverse_preserves_unused_overrides_on_reopen() {
     }
     Package::from_bytes(bytes).unwrap().apply(&patch).unwrap();
 }
+
+#[test]
+fn removing_more_slide_images_does_not_repeat_package_signature_checks() {
+    use litchi_opc::{BlobPart, PackURI, TargetMode, constants::relationship_type as rt};
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    builder.presentation().unwrap().add_slide().unwrap();
+    let package = builder.build().unwrap();
+    let revocations = |count| {
+        let mut graph = package.opc().unwrap().clone();
+        let slide = PackURI::new("/ppt/slides/slide1.xml").unwrap();
+        for i in 1..=count {
+            let target = PackURI::new(format!("/ppt/media/image{i}.png")).unwrap();
+            graph.add_part(Box::new(BlobPart::new(target, "image/png".into(), vec![1])));
+            graph
+                .get_part_mut(&slide)
+                .unwrap()
+                .rels_mut()
+                .try_add_relationship(
+                    rt::IMAGE.into(),
+                    format!("../media/image{i}.png"),
+                    format!("pic{i}"),
+                    TargetMode::Internal,
+                )
+                .unwrap();
+        }
+        let source = Package::from_opc_package(graph).unwrap();
+        let start = source.opc().unwrap().package_revision();
+        let snapshot = source.opened_presentation().unwrap();
+        let mut edit = snapshot.edit();
+        edit.remove_slide(0).unwrap();
+        let removed = edit.commit().unwrap();
+        let result = removed.package().opc().unwrap();
+        assert_eq!(
+            source.opc().unwrap().part_count() - result.part_count(),
+            count + 1
+        );
+        let replay = source.apply(removed.patch()).unwrap();
+        (
+            result.package_revision() - start,
+            replay.package().opc().unwrap().package_revision() - start,
+        )
+    };
+    assert_eq!(revocations(1), revocations(32));
+}

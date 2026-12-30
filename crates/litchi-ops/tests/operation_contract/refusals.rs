@@ -142,9 +142,6 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     };
     match (verb, element, context) {
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        ("move" | "swap", "run", "native-run-edit") => {
-            structural(&file, verb, run, "/body/p[2]/r[1]")
-        },
         ("get", "paragraph", "table-cell-paragraphs") => {
             grid().get(format!("{cell}/p[1]").as_str()).map(drop)
         },
@@ -204,14 +201,11 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
                 detached.remove(run).map(drop)
             }
         },
-        ("set", "paragraph", "native-source-closure") => {
-            let field = br"{\rtf1\ansi\pard One{\field{\*\fldinst PAGE}{\fldrslt 42}}Two\par}";
-            change(
-                &open_bytes(field.as_slice()).unwrap(),
-                "/body/p[1]",
-                &["text=New"],
-            )
-        },
+        ("set", "paragraph", "native-source-closure") => change(
+            &fixture("rtf/repeated-deftab.rtf"),
+            "/body/p[1]",
+            &["text=New"],
+        ),
         ("remove", "paragraph", "native-source-closure") => {
             let unknown = br"{\rtf1\ansi\pard Text\future42 More\par Next\par}";
             open_bytes(unknown.as_slice())
