@@ -171,7 +171,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
     ))?);
 
     let snapshot = Package::from_bytes_with_options(&candidate, source.options())?;
-    verify(source, &snapshot, operations)?;
+    verify(source, &snapshot, &Overrides::of(source, operations))?;
     Ok(snapshot)
 }
 
@@ -532,6 +532,7 @@ pub(super) fn encode_text(text: &str, paragraphs: bool, output: &mut Vec<u8>) ->
 #[derive(Default)]
 struct Overrides<'a> {
     cells: HashMap<(usize, usize, usize), &'a str>,
+    paragraph_target: Option<crate::model::provenance::CellKey>,
     stories: HashMap<(usize, usize, usize), &'a str>,
     notes: HashMap<usize, &'a str>,
     comments: HashMap<usize, &'a str>,
@@ -580,10 +581,21 @@ impl<'a> Overrides<'a> {
     }
 }
 
+pub(super) fn verify_cell(
+    source: &Package,
+    candidate: &Package,
+    key: crate::model::provenance::CellKey,
+    text: &str,
+) -> Result<(), Error> {
+    let mut targets = Overrides::default();
+    targets.cells.insert(key, text);
+    targets.paragraph_target = Some(key);
+    verify(source, candidate, &targets)
+}
+
 /// Compare the reparsed candidate with the source on every retained story.
-fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Result<(), Error> {
+fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> Result<(), Error> {
     let changed = |reason: &'static str| Error::unsupported_source(reason);
-    let overrides = Overrides::of(source, operations);
     if source.text() != candidate.text() || source.paragraph_count() != candidate.paragraph_count()
     {
         return Err(changed("destination edit changed the body story"));
@@ -609,6 +621,10 @@ fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Re
                     .copied()
                     .unwrap_or_else(|| left.text());
                 if right.text() != expected
+                    || overrides.paragraph_target.is_some_and(|k| {
+                        k != (table_index, row_index, cell_index)
+                            && left.paragraphs() != right.paragraphs()
+                    })
                     || left.nested_tables().len() != right.nested_tables().len()
                     || left.right_boundary() != right.right_boundary()
                     || left.merge() != right.merge()
