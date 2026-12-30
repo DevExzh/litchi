@@ -200,3 +200,21 @@ fn removing_a_cell_preserves_a_different_row_with_a_reserved_record() {
     assert_eq!(text(&removed, "/Sheet1/D5").as_deref(), Some("(empty)"));
     assert!(file.remove("/Sheet1/D102:D103").is_err());
 }
+
+#[test]
+fn edits_inside_a_hole_in_a_shared_range_use_the_stored_cell() {
+    let file = litchi_ops::open_bytes(OWNERS.to_vec()).unwrap();
+    let rich = file
+        .set(
+            "/Sheet1/D6",
+            props! {Key::wire("runs")=>r#"[{"text":"a","bold":true},{"text":"b"}]"#},
+        )
+        .unwrap();
+    let run = "/Sheet1/D6/run[1]";
+    let changed = rich.set(run, props! {Key::wire("italic")=>true}).unwrap();
+    assert_eq!(read(&changed, run, "italic").as_deref(), Some("true"));
+    assert_eq!(
+        records(&changed, kind::SHR_FMLA),
+        records(&file, kind::SHR_FMLA)
+    );
+}
