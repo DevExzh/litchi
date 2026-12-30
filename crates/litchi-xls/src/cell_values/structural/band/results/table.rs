@@ -82,6 +82,15 @@ impl Results {
             table.range().last_row(),
             table.range().last_col().into(),
         );
+        // Some producers put the Formula owning this Table outside its
+        // output range. The selection must also remove that owner.
+        if self.sheet == self.target
+            && band.deletes_table(&table)
+            && let Some(Source::Cell(_, row, column)) = self.owner
+            && band.deletes(Area::cell(row, column))
+        {
+            return Ok(());
+        }
         if self.sheet == self.target && band.touches(full) && !band.whole(full) {
             return Err(refused("shift would split a data table"));
         }
@@ -125,11 +134,24 @@ impl Results {
 }
 
 impl Band {
+    fn deletes_table(self, table: &DataTable) -> bool {
+        let r = table.range();
+        self.deletes(Area::new(
+            r.first_row(),
+            r.first_col().into(),
+            r.last_row(),
+            r.last_col().into(),
+        ))
+    }
+
     pub(in crate::cell_values::structural::band) fn shift_table(
         self,
         p: &mut [u8],
     ) -> Result<bool> {
         let table = DataTable::parse(p)?;
+        if self.deletes_table(&table) {
+            return Ok(true);
+        }
         let range = table.range();
         let first = Area::cell(range.first_row() - 1, u16::from(range.first_col()) - 1);
         let last = Area::cell(range.last_row(), u16::from(range.last_col()));
