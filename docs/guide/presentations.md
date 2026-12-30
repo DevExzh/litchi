@@ -155,6 +155,24 @@ have separate positions. For example, removing
 `/slide[1]/shape[1]/paragraph[1]/run[2]` keeps the first break, which
 you can remove separately at `/slide[1]/shape[1]/paragraph[1]/linebreak[1]`.
 
+In a binary PPT file, set `zorder` with other properties of one drawing.
+Position 1 is at the back (the bottom of PowerPoint’s Selection Pane).
+All drawing types count together. A group counts once on the slide, and
+its members have their own order. For example, to send a member to the
+back of its group and rename it, use
+
+```sh
+litchi set deck.ppt '/slide[1]/group[1]/shape[2]' --prop zorder=1 --prop name=Backdrop
+```
+
+At `/`, one `set` can change document properties and presentation settings
+together. For example, use `title=Briefing` and `print.what=notes`.
+When print settings are absent, PowerPoint defaults to color slides,
+includes hidden slides, fits the paper and leaves frames off. Supply
+any subset of `print.what`, `print.colorMode`, `print.hiddenSlides`,
+`print.scaleToFitPaper` and `print.frameSlides` to override those defaults.
+PPT dumps preserve these print settings.
+
 To add a table to a binary PPT slide, use `table` under `/slide[1]`.
 For example, `data=Item,Total;Tea,12` creates two rows and two columns.
 Separate cells with commas and rows with semicolons. Use `rows` and
@@ -167,7 +185,7 @@ PPT starts the table at the slide’s top left with 100 pt columns and
 with a total width of 22.86 cm and 29.2 pt rows. If you give two rows
 of data and specify `rows=1`, PPT rejects the edit and PPTX expands the
 grid. The same rule applies to columns. PPTX accepts `name`, `zorder` and
-`border.*` when adding a table. In PPT, set `name` and `zorder` separately
+`border.*` when adding a table. In PPT, you can set `name` and `zorder` together
 after insertion. New PPT cells are transparent and have no borders.
 In PPT, `border.*` can restyle existing divider lines only.
 
