@@ -6,7 +6,7 @@ use super::{
     BinaryOperator, Edit, Effects, Graph, Name, Node, OutdatedResult, Parser, Records, Result,
     Shift, Target, Token, formulas, future, kind, pack,
 };
-use crate::cell_values::worksheet::Change;
+use crate::cell_values::worksheet::{Change, Commit};
 use crate::formula::TableRowType;
 use litchi_core::sheet::WorkbookTrait;
 use std::collections::BTreeSet;
@@ -21,8 +21,8 @@ struct Inputs<'a> {
 }
 
 impl crate::Workbook {
-    pub(crate) fn invalidate_readers(&mut self, index: usize, changes: &[Change]) -> Result<()> {
-        let outdated = self.cell_readers(index, changes)?;
+    pub(crate) fn invalidate_readers(&mut self, index: usize, commit: &Commit) -> Result<()> {
+        let outdated = self.changed_readers(index, commit.patch().changes(), Some(commit))?;
         self.discard_results(outdated)
     }
 
@@ -31,11 +31,46 @@ impl crate::Workbook {
         index: usize,
         changes: &[Change],
     ) -> Result<Vec<OutdatedResult>> {
+        self.changed_readers(index, changes, None)
+    }
+
+    fn changed_readers(
+        &self,
+        index: usize,
+        changes: &[Change],
+        commit: Option<&Commit>,
+    ) -> Result<Vec<OutdatedResult>> {
         let mut effects = Effects::default();
         let mut authored = BTreeSet::new();
         let sheet = self.catalog_position_for_worksheet(index)?;
+        let mut replaced = Vec::new();
+        // Array edits replace a definition following the anchor. All
+        // member pointers may still be identical to the source bytes.
+        if let Some(commit) = commit {
+            for area in commit.arrays.values() {
+                for row in area.row_first..=area.row_last {
+                    for col in area.col_first..=area.col_last {
+                        let key = pack(sheet, row, col);
+                        effects.cells.insert(key);
+                        effects.texts.insert(key);
+                        authored.insert(key);
+                        let cell = (sheet, row, col);
+                        replaced.push(OutdatedResult {
+                            cell,
+                            former: cell,
+                            is_marked: true,
+                        });
+                    }
+                }
+            }
+        }
         for change in changes {
             let (old, new) = (change.before(), change.after());
+            if new.is_some_and(|c| c.formula().is_some())
+                && commit.is_some_and(|c| c.expanded.contains(&change.reference()))
+            {
+                continue;
+            }
             if old.and_then(|c| c.formula()) == new.and_then(|c| c.formula())
                 && (new.is_some_and(|c| c.formula().is_some())
                     || old.map(|c| c.value()) == new.map(|c| c.value()))
@@ -55,7 +90,13 @@ impl crate::Workbook {
         if effects.cells.is_empty() {
             return Ok(Vec::new());
         }
-        self.readers(effects, &Inputs::default(), &authored)
+        let mut results = self.readers(effects, &Inputs::default(), &authored)?;
+        if !replaced.is_empty() {
+            // The BIFF12 writer consumes results in worksheet record order.
+            results.extend(replaced);
+            results.sort_unstable_by_key(|r| r.cell);
+        }
+        Ok(results)
     }
 
     // Ordinals belong to the final catalog. A name may itself be an

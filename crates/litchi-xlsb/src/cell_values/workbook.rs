@@ -102,7 +102,7 @@ pub(crate) fn apply_retaining_parse(
         ))?;
     parsed.cached_worksheet(worksheet_index)?;
     validate_dependencies(commit.snapshot(), &parsed)?;
-    parsed.invalidate_readers(worksheet_index, commit.patch().changes())?;
+    parsed.invalidate_readers(worksheet_index, commit)?;
     Ok(Applied::Published {
         workbook: Box::new(parsed),
     })

@@ -849,6 +849,7 @@ struct SourceMetadata {
     // A replacement payload at a definition's original offset, or empty to drop it.
     definitions: BTreeMap<usize, Vec<u8>>,
     expanded_bytes: usize,
+    expanded: BTreeSet<Reference>,
     defaults: defaults::Defaults,
     source_cells: BTreeSet<Reference>,
     formula_groups: Vec<FormulaGroupRange>,
@@ -1016,6 +1017,9 @@ impl Draft {
         self.removed.remove(&reference);
         let index = self.required_index(reference)?;
         self.entries[index].cell.value = cache;
+        if let Some(metadata) = &mut self.metadata {
+            metadata.expanded.remove(&reference);
+        }
         self.entries[index].cell.formula = Some(formula);
         Ok(())
     }
@@ -1252,6 +1256,9 @@ impl Draft {
         if self.entries[index].cell.formula.is_none() {
             return Err(storage_error(reference, "a formula cell"));
         }
+        if let Some(metadata) = &mut self.metadata {
+            metadata.expanded.remove(&reference);
+        }
         self.entries[index].cell.formula = Some(formula);
         Ok(())
     }
@@ -1426,8 +1433,11 @@ impl Draft {
             Arc::clone(&self.source)
         };
         let snapshot = read_shared(Arc::clone(&after), self.limits, self.leniency)?;
-        let changes = semantic_changes(&self, &snapshot, maximum)?;
+        let arrays = self.changed_arrays()?;
+        let changes = semantic_changes(&self, &snapshot, maximum, &arrays)?;
         Ok(Commit {
+            arrays,
+            expanded: self.metadata.map_or_else(BTreeSet::new, |m| m.expanded),
             snapshot,
             patch: Patch {
                 before: self.source,
@@ -1442,6 +1452,8 @@ impl Draft {
 /// Successful immutable cell-value draft commit.
 #[derive(Debug, Clone)]
 pub(crate) struct Commit {
+    pub(crate) arrays: BTreeMap<Reference, Range>,
+    pub(crate) expanded: BTreeSet<Reference>,
     snapshot: Snapshot,
     patch: Patch,
 }
@@ -2222,6 +2234,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     Ok(SourceMetadata {
         definitions: BTreeMap::new(),
         expanded_bytes: 0,
+        expanded: BTreeSet::new(),
         defaults,
         source_cells,
         formula_groups,
@@ -3196,7 +3209,12 @@ fn is_any_cell(kind_value: crate::raw::Kind) -> bool {
     is_supported_cell(kind_value)
 }
 
-fn semantic_changes(draft: &Draft, after: &Snapshot, maximum: usize) -> Result<Vec<Change>> {
+fn semantic_changes(
+    draft: &Draft,
+    after: &Snapshot,
+    maximum: usize,
+    arrays: &BTreeMap<Reference, Range>,
+) -> Result<Vec<Change>> {
     let mut before_by_reference = BTreeMap::<Reference, StoredCell>::new();
     for entry in &draft.entries {
         if before_by_reference
@@ -3235,11 +3253,10 @@ fn semantic_changes(draft: &Draft, after: &Snapshot, maximum: usize) -> Result<V
             resource: "semantic cell patch changes",
             source,
         })?;
-    let anchors = draft.changed_array_anchors()?;
     for reference in references {
         let before = before_by_reference.get(&reference);
         let destination = after_by_reference.get(&reference);
-        if before != destination || anchors.contains(&reference) {
+        if before != destination || arrays.contains_key(&reference) {
             if changes.len() == maximum {
                 return Err(Error::Limit {
                     kind: LimitKind::Changes.into(),
