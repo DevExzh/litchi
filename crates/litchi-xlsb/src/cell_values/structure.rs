@@ -2464,7 +2464,7 @@ fn replay_workbook(
     validate_reorder_operations(operations)?;
     let mut changed = false;
     let mut state_changed = false;
-    let mut renamed = false;
+    let mut tabs = false;
     let mut definitions = Vec::new();
     let mut index = 0usize;
     while index < operations.len() {
@@ -2488,7 +2488,7 @@ fn replay_workbook(
             }
             let (metadata_changed, metadata_state_changed) =
                 apply_sheet_metadata(&mut workbook, &operations[start..index])?;
-            renamed |= metadata_changed
+            tabs |= metadata_changed
                 && operations[start..index].iter().any(|op| {
                     matches!(
                         op,
@@ -2518,7 +2518,9 @@ fn replay_workbook(
                 changed = true;
             },
             Operation::ReorderSheets { order } => {
-                changed |= apply_sheet_order(&mut workbook, order)?;
+                let moved = apply_sheet_order(&mut workbook, order)?;
+                tabs |= moved;
+                changed |= moved;
             },
             Operation::InsertSheet {
                 catalog_position,
@@ -2526,6 +2528,7 @@ fn replay_workbook(
                 state,
             } => {
                 insert_sheet(&mut workbook, *catalog_position, name, *state)?;
+                tabs = true;
                 changed = true;
                 // Insertion itself does not relocate the active view, but it
                 // still must leave the resulting catalog with a valid visible
@@ -2533,7 +2536,9 @@ fn replay_workbook(
                 state_changed = true;
             },
             Operation::RemoveSheets { positions } => {
-                changed |= apply_sheet_removal(&mut workbook, positions)?;
+                let removed = apply_sheet_removal(&mut workbook, positions)?;
+                tabs |= removed;
+                changed |= removed;
                 state_changed = true;
             },
             Operation::AddImage { sheet, image } => {
@@ -2597,8 +2602,8 @@ fn replay_workbook(
     if state_changed {
         validate_sheet_state_invariants(&workbook)?;
     }
-    if renamed || !definitions.is_empty() {
-        workbook.invalidate_catalog(renamed, &definitions)?;
+    if tabs || !definitions.is_empty() {
+        workbook.invalidate_catalog(tabs, &definitions)?;
     }
     validate_all_worksheets(&workbook)?;
     let bytes = if changed {

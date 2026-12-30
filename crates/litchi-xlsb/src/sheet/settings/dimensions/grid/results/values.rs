@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 struct Inputs<'a> {
     hidden: &'a [(usize, u32)],
     dates: bool,
-    renamed: bool,
+    tabs: bool,
     tables: &'a [u32],
 }
 
@@ -53,7 +53,7 @@ impl crate::Workbook {
     // argument of another name before it reaches a worksheet formula.
     pub(crate) fn invalidate_catalog(
         &mut self,
-        renamed: bool,
+        tabs: bool,
         definitions: &[(Option<usize>, &str)],
     ) -> Result<()> {
         let mut effects = Effects::default();
@@ -72,7 +72,7 @@ impl crate::Workbook {
             }
         }
         let inputs = Inputs {
-            renamed,
+            tabs,
             ..Inputs::default()
         };
         let results = self.readers(effects, &inputs, &BTreeSet::new())?;
@@ -228,7 +228,7 @@ impl Inputs<'_> {
         };
         for (i, (token, _)) in tokens.iter().enumerate() {
             if let Some(function) = future(context, token) {
-                all |= self.renamed && matches!(function, "SHEET" | "SHEETS" | "FORMULATEXT");
+                all |= self.tabs && matches!(function, "SHEET" | "SHEETS" | "FORMULATEXT");
                 text |= matches!(function, "FORMULATEXT" | "ISFORMULA");
                 visible |= function == "AGGREGATE";
                 all |= matches!(function, "RANDARRAY" | "ANCHORARRAY");
@@ -306,7 +306,7 @@ impl Edit {
         self.hidden.sort_unstable();
         let inputs = Inputs {
             dates: self.date_changed,
-            renamed: false,
+            tabs: false,
             hidden: &self.hidden,
             tables: &self.changed_tables,
         };

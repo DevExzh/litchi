@@ -54,7 +54,9 @@ pub(super) fn invalidate(
         return Ok(false);
     }
     let event = if catalog {
-        Event::Sheets
+        Event::Sheets {
+            rewrites: edits.values().any(|s| s.rename.is_some()),
+        }
     } else {
         Event::Values
     };
@@ -337,7 +339,14 @@ pub(super) fn remove_tabs(
     parts: &mut Vec<super::PartChange>,
     strings: &mut super::strings::SharedStrings<'_>,
 ) -> Result<()> {
-    let stale = stale(book, &Edits::new(), Event::Sheets, &[], None, None)?;
+    let stale = stale(
+        book,
+        &Edits::new(),
+        Event::Sheets { rewrites: true },
+        &[],
+        None,
+        None,
+    )?;
     for (position, cells) in stale.sheets {
         if removed.contains(&position) {
             continue;

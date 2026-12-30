@@ -17,7 +17,9 @@ pub trait Sources {
 #[derive(Clone, Copy)]
 pub enum Event<'a> {
     Values,
-    Sheets,
+    Sheets {
+        rewrites: bool,
+    },
     DateSystem,
     Region(usize, &'a [Rect]),
     Sort(usize, Rect, &'a dyn Fn(u32) -> u32),
@@ -159,7 +161,7 @@ impl Scan<'_> {
                         (i, i)
                     },
                     SheetScope::Span(first, last) => {
-                        if matches!(self.event, Event::Sheets) {
+                        if matches!(self.event, Event::Sheets { .. }) {
                             return true;
                         }
                         let (Some(a), Some(b)) =
@@ -251,7 +253,7 @@ impl Scan<'_> {
                 let name = name.strip_prefix("_xlfn.").unwrap_or(name);
                 let name = name.strip_prefix("_xlws.").unwrap_or(name);
                 let use_args = match name {
-                    "SHEET" | "SHEETS" => return matches!(self.event, Event::Sheets),
+                    "SHEET" | "SHEETS" => return matches!(self.event, Event::Sheets { .. }),
                     "FORMULATEXT" | "ISFORMULA" => Usage::Text,
                     "ROW" | "COLUMN" => {
                         let along =
@@ -342,7 +344,10 @@ impl Scan<'_> {
         let delta = self.event.translation(sheet, area);
         if matches!(usage, Usage::Text) {
             return self.source.text_changed(sheet, area)
-                || !matches!(self.event, Event::Values | Event::DateSystem);
+                || !matches!(
+                    self.event,
+                    Event::Values | Event::DateSystem | Event::Sheets { rewrites: false }
+                );
         }
         if matches!(usage, Usage::Address) {
             return delta != Some(0);
@@ -385,7 +390,7 @@ impl Scan<'_> {
     // A literal address, or a column caption joined to a known row
     // number, can be resolved without evaluating any worksheet values.
     fn indirect(&self, args: &[Expr], named: bool) -> Option<(usize, Rect)> {
-        if matches!(self.event, Event::Sheets) {
+        if matches!(self.event, Event::Sheets { .. }) {
             return None;
         }
         match args {

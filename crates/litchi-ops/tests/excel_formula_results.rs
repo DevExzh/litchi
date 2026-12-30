@@ -439,3 +439,77 @@ fn known_indirect_addresses_offset_ranges_and_inline_lambda_inputs() {
         }
     }
 }
+
+#[test]
+fn inserting_a_sheet_changes_the_binary_sheet_count() {
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    // Conversion does not emit newer function calls. Supply the native
+    // PtgName and PtgFuncVar pair for SHEETS() over the bound name.
+    let input = binary(&book(
+        r#"<row r="1"><c r="A1"><f>CountMyPages</f><v>3</v></c></row>"#,
+        "",
+        r#"<definedName name="CountMyPages">Sheet1!$B$1</definedName>"#,
+    ));
+    let mut opc = OpcPackage::from_bytes(&input.to_bytes().unwrap(), Default::default()).unwrap();
+    let name = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let wb = opc
+        .get_part_mut(&PackURI::new("/xl/workbook.bin").unwrap())
+        .unwrap();
+    let mut data = wb.blob().to_vec();
+    let before = name("CountMyPages");
+    let i = data
+        .windows(before.len())
+        .position(|b| b == before)
+        .unwrap();
+    data[i..i + before.len()].copy_from_slice(&name("_xlfn.SHEETS"));
+    wb.set_blob(data);
+    let uri = PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let ws = opc.get_part_mut(&uri).unwrap();
+    let mut out = Vec::new();
+    let mut writer = Encoder::new(&mut out, Limits::DEFAULT);
+    for r in Records::new(ws.blob(), Limits::DEFAULT) {
+        let r = r.unwrap();
+        let mut p = r.payload().to_vec();
+        if r.kind() == kind::FMLA_NUM {
+            p[18..22].copy_from_slice(&9u32.to_le_bytes());
+            p.splice(27..27, [0x42, 1, 0xff, 0]);
+        }
+        writer.write_record(r.kind(), &p).unwrap();
+    }
+    ws.set_blob(out);
+    let mut bytes = Vec::new();
+    opc.write_to(&mut bytes).unwrap();
+    let f = open_bytes(bytes).unwrap();
+    let number = |file: &File| {
+        let opc = OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+        Records::new(opc.get_part(&uri).unwrap().blob(), Limits::DEFAULT)
+            .any(|r| r.unwrap().kind() == kind::FMLA_NUM)
+    };
+    assert!(number(&f));
+    let after = f
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "New"))
+        .unwrap();
+    assert!(!number(&after.file));
+    assert!(!number(&f.remove("/Notes").unwrap()));
+}
+
+#[test]
+fn adding_a_sheet_keeps_unmodified_formula_text() {
+    let f = book(
+        r#"<row r="1"><c r="A1"><f>2+1</f><v>3</v></c>
+        <c r="B1" t="str"><f>_xlfn.FORMULATEXT(A1)</f><v>=2+1</v></c>
+        <c r="C1"><f>_xlfn.SHEETS()</f><v>3</v></c></row>"#,
+        "",
+        "",
+    );
+    let added = f
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "New"))
+        .unwrap()
+        .file;
+    assert!(cached(&added, "/Sheet1/B1").is_some());
+    assert!(cached(&added, "/Sheet1/C1").is_none());
+}
