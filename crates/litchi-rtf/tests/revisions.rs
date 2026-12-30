@@ -62,8 +62,16 @@ fn mixed_unicode_revisions_preserve_visible_and_deleted_semantics() {
             )
         });
     assert_eq!(reparsed.text(), document.text());
-    assert_eq!(reparsed.revision_authors(), document.revision_authors());
-    assert_eq!(reparsed.revisions(), document.revisions());
+    assert_eq!(
+        &reparsed.revision_authors()[1..],
+        document.revision_authors()
+    );
+    let mut expected = document.revisions().to_vec();
+    for revision in &mut expected {
+        revision.id += 1;
+    }
+    assert_eq!(reparsed.revision_authors()[0].name, "Unknown");
+    assert_eq!(reparsed.revisions(), expected);
 }
 
 #[test]
@@ -117,7 +125,12 @@ fn mutation_uses_utf8_boundaries_and_explicit_author_table() {
     let reparsed =
         Tree::parse_bytes(&write(&document), litchi_rtf::read::OpenOptions::default()).unwrap();
     assert_eq!(reparsed.text(), "A你B");
-    assert_eq!(reparsed.revisions(), document.revisions());
+    let mut expected = document.revisions().to_vec();
+    for revision in &mut expected {
+        revision.id += 1;
+    }
+    assert_eq!(reparsed.revision_authors()[0].name, "Unknown");
+    assert_eq!(reparsed.revisions(), expected);
 }
 
 #[test]
@@ -212,5 +225,24 @@ fn revisions_without_a_listed_author_or_text_are_kept() {
         ),
     ] {
         repair_support::assert_repaired(source, defect);
+    }
+}
+
+#[test]
+fn canonical_writer_offsets_revision_authors_once_including_structural_marks() {
+    let source=Tree::parse(r"{\rtf1\ansi{\*\revtbl{Ada;}{Bob;}}\pard\prauth0\prdate12 A{\revised\revauth0 B}{\deleted\revauthdel1 C}\par}", Default::default()).unwrap();
+    let mut output = write(&source);
+    for _ in 0..2 {
+        let text = String::from_utf8_lossy(&output);
+        assert!(text.contains(r"\revtbl{Unknown;}{Ada;}{Bob;}"), "{text}");
+        assert!(text.contains(r"\prauth1"), "{text}");
+        let reopened = Tree::parse_bytes(&output, Default::default()).unwrap();
+        let names: Vec<_> = reopened
+            .revisions()
+            .iter()
+            .map(|r| (r.id, r.author.as_ref()))
+            .collect();
+        assert_eq!(names, [(1, "Ada"), (2, "Bob")]);
+        output = write(&reopened);
     }
 }
