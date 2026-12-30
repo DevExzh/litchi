@@ -1674,7 +1674,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 19] = [
     operation_gap(
         crate::Code::InvalidPath,
         "get",
@@ -1730,22 +1730,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "native-source-closure",
         RICH_RUN,
         "A detached field result cannot be removed as a run, so delete the result in Word.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "move",
-        "run",
-        "native-run-edit",
-        "RTF atomic native run edits",
-        "Runs cannot be moved between paragraphs, so choose a position in the same paragraph.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "swap",
-        "run",
-        "native-run-edit",
-        "RTF atomic native run edits",
-        "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph.",
     ),
     operation_gap(
         crate::Code::UnsupportedProperty,

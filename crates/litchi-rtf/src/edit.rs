@@ -63,6 +63,7 @@ pub use producer_paragraphs::appearance::{LineRule, ParagraphAppearance};
 pub use resources::RunTables;
 pub use run_format::{RunFormatPatch, Script};
 use run_format::{byte_offsets, run_transport, slot};
+pub use run_order::RunDestination;
 pub use table::{BodyTables, TableChange, TableFormat, TableTarget};
 pub use transfer::TransferPlan;
 

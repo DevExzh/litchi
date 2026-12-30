@@ -3935,24 +3935,6 @@
     },
     {
       "subject": "operation",
-      "verb": "move",
-      "element": "run",
-      "context": "native-run-edit",
-      "code": "unsupported_type",
-      "followUp": "RTF atomic native run edits",
-      "reason": "Runs cannot be moved between paragraphs, so choose a position in the same paragraph."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "run",
-      "context": "native-run-edit",
-      "code": "unsupported_type",
-      "followUp": "RTF atomic native run edits",
-      "reason": "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "run",
       "context": "style-application",

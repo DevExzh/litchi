@@ -4,7 +4,38 @@ use super::{
     Commit, Edit, Error, Package, Position, RunFormatPatch, encoded_run_text_replacement,
     ensure_changed_publication_allowed, run_fields, splice_body_ranges,
 };
-use crate::text::{Inline, Run};
+use crate::text::{Inline, Paragraph, Run};
+
+/// Where a body run goes in the destination paragraph.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum RunDestination {
+    /// A zero-based position after detaching the source run.
+    At(Position),
+    /// Immediately before a run in the original document.
+    Before(Position),
+    /// Immediately after a run in the original document.
+    After(Position),
+    /// After all text and inline objects.
+    End,
+    /// Exchange text and formatting with this run.
+    Swap(Position),
+}
+
+fn at(p: Paragraph<'_>, paragraph: usize, run: usize) -> Result<(usize, Run<'_>), Error> {
+    p.inlines()
+        .enumerate()
+        .filter_map(|(index, inline)| match inline {
+            Inline::Text(r) => Some((index, r)),
+            Inline::Break(_) => None,
+        })
+        .nth(run)
+        .ok_or_else(|| Error::RunOutOfRange {
+            paragraph,
+            run,
+            count: p.runs().count(),
+        })
+}
 
 impl Edit {
     /// Move a run to its final zero-based position within a body paragraph.
@@ -18,7 +49,7 @@ impl Edit {
         from: Position,
         to: Position,
     ) -> Result<Commit, Error> {
-        self.reorder(paragraph.get(), from.get(), Some(to.get()), false)
+        self.commit_run_reorder(paragraph, from, paragraph, RunDestination::At(to))
     }
 
     /// Move a run to the end of its paragraph, after any inline objects.
@@ -30,7 +61,7 @@ impl Edit {
         paragraph: Position,
         from: Position,
     ) -> Result<Commit, Error> {
-        self.reorder(paragraph.get(), from.get(), None, false)
+        self.commit_run_reorder(paragraph, from, paragraph, RunDestination::End)
     }
 
     /// Exchange two runs of one body paragraph, including their formatting.
@@ -43,79 +74,96 @@ impl Edit {
         left: Position,
         right: Position,
     ) -> Result<Commit, Error> {
-        self.reorder(paragraph.get(), left.get(), Some(right.get()), true)
+        self.commit_run_reorder(paragraph, left, paragraph, RunDestination::Swap(right))
     }
 
-    fn reorder(
+    /// Move or exchange a run within or between body paragraphs.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::commit_run_move`].
+    pub fn commit_run_reorder(
         self,
-        paragraph: usize,
-        from: usize,
-        to: Option<usize>,
-        swap: bool,
+        paragraph: Position,
+        from: Position,
+        target: Position,
+        destination: RunDestination,
     ) -> Result<Commit, Error> {
         if self.framed() {
-            return self.edit_frame(&mut |edit| edit.reorder(paragraph, from, to, swap));
+            return self.edit_frame(&mut |edit| {
+                edit.commit_run_reorder(paragraph, from, target, destination)
+            });
         }
+        let (paragraph, from, target) = (paragraph.get(), from.get(), target.get());
         if !self.operations.is_empty() || !self.marks.is_empty() {
             return Err(Error::PatchConflict);
         }
         self.ensure_operation_room_for(1)?;
         let source = &self.source;
-        let p = source
-            .body()
-            .paragraphs()
-            .nth(paragraph)
-            .ok_or(Error::ParagraphOutOfRange {
-                position: paragraph,
-                count: source.paragraph_count(),
-            })?;
-        let mut expected = p.inlines().collect::<Vec<_>>();
-        let at = |run| {
-            expected
-                .iter()
-                .copied()
-                .enumerate()
-                .filter_map(|(index, inline)| match inline {
-                    Inline::Text(r) => Some((index, r)),
-                    Inline::Break(_) => None,
-                })
-                .nth(run)
-                .ok_or_else(|| Error::RunOutOfRange {
-                    paragraph,
-                    run,
-                    count: p.runs().count(),
+        let body = |position| {
+            source
+                .body()
+                .paragraphs()
+                .nth(position)
+                .ok_or(Error::ParagraphOutOfRange {
+                    position,
+                    count: source.paragraph_count(),
                 })
         };
-        let (i, first) = at(from)?;
-        let end = to.is_none();
-        let to = to.unwrap_or_else(|| p.runs().count().saturating_sub(1));
-        let (j, second) = at(to)?;
-        if (!end && i == j) || (swap && first.text() == second.text() && first.same_format(second))
+        let p = body(paragraph)?;
+        let same = paragraph == target;
+        let q = if same { p } else { body(target)? };
+        let (i, first) = at(p, paragraph, from)?;
+        let count = q.runs().count();
+        let swap = matches!(destination, RunDestination::Swap(_));
+        let after = matches!(destination, RunDestination::After(_));
+        let (to, end) = match destination {
+            RunDestination::End => (count.saturating_sub(1), true),
+            RunDestination::At(slot) if !same && slot.get() == count => {
+                (count.saturating_sub(1), true)
+            },
+            RunDestination::After(anchor) | RunDestination::Before(anchor) if same => {
+                at(q, target, anchor.get())?;
+                let slot = anchor.get() + usize::from(after);
+                (slot - usize::from(from < slot), false)
+            },
+            RunDestination::At(n)
+            | RunDestination::After(n)
+            | RunDestination::Before(n)
+            | RunDestination::Swap(n) => (n.get(), false),
+        };
+        let second = if end && count == 0 {
+            None
+        } else {
+            Some(at(q, target, to)?)
+        };
+        if (same && !end && from == to)
+            || (swap
+                && second.is_some_and(|(_, r)| first.text() == r.text() && first.same_format(r)))
         {
             return Ok(Commit::new(source.clone(), self.source, 1, Vec::new()));
         }
         let mut marks = Vec::new();
-        let map = run_fields::sources(source, false, end.then_some(&mut marks))?;
-        let offset = map.partition_point(|r| r.paragraph < paragraph);
-        let at_mark = end && map.get(offset + to).is_some_and(|r| r.trailing);
-        if i == j && !at_mark {
+        let map = run_fields::sources(source, false, (end || !same).then_some(&mut marks))?;
+        let offset = map.partition_point(|r| r.paragraph < target);
+        let at_mark = end && (count == 0 || map.get(offset + to).is_some_and(|r| r.trailing));
+        if same && from == to && !at_mark {
             return Ok(Commit::new(source.clone(), self.source, 1, Vec::new()));
         }
         ensure_changed_publication_allowed(source)?;
         // A text range belongs to its marked content. Moving just one
         // endpoint's run through the mark would change what it describes.
-        let start = |n| {
+        let start = |p, n| {
             run_fields::positions(p)
                 .nth(n)
                 .map(|v| v.0)
                 .ok_or(Error::PatchConflict)
         };
         let (a, b) = (
-            start(from)?,
+            start(p, from)?,
             if at_mark {
-                p.text_range().end
+                q.text_range().end
             } else {
-                start(to)?
+                start(q, to)?
             },
         );
         let crosses = |range: std::ops::Range<usize>| range.contains(&a) != range.contains(&b);
@@ -134,8 +182,16 @@ impl Edit {
                 "choose runs inside the same bookmark and comment ranges",
             ));
         }
-        self.admit_replacement(first.text().len() + if swap { second.text().len() } else { 0 })?;
-        let range = |run: usize| {
+        self.admit_replacement(
+            first.text().len()
+                + if swap {
+                    second.map_or(0, |(_, r)| r.text().len())
+                } else {
+                    0
+                },
+        )?;
+        let range = |paragraph, run: usize| {
+            let offset = map.partition_point(|r| r.paragraph < paragraph);
             let selected = map
                 .get(offset + run)
                 .filter(|r| r.paragraph == paragraph && r.run == run)
@@ -143,8 +199,7 @@ impl Edit {
             selected.protection.check(true)?;
             Ok::<_, Error>(selected.source.clone())
         };
-        let left = range(from)?;
-        let right = range(to)?;
+        let left = range(paragraph, from)?;
         let exact = |run: Run<'_>| {
             super::encoded_run_insertion(
                 run.text(),
@@ -165,25 +220,54 @@ impl Edit {
             );
             encoded_run_text_replacement(run.text(), patch, source.limits())
         };
-        let mut changes = if swap {
-            expected.swap(i, j);
-            [
-                (left, encode(second, first)?),
-                (right, encode(first, second)?),
-            ]
-        } else if at_mark {
-            let dest = *marks.get(paragraph).ok_or(Error::PatchConflict)?;
-            let moved = expected.remove(i);
-            expected.push(moved);
-            let data = exact(first)?;
-            [(left, b"{}".to_vec()), (dest..dest, data)]
+        let mut expected = p.inlines().collect::<Vec<_>>();
+        let mut other = if same {
+            Vec::new()
         } else {
-            // The insertion restores the adjacent run's state. An empty
-            // group keeps the old neighbors separate.
-            let dest = if i < j { right.end } else { right.start };
+            q.inlines().collect()
+        };
+        let mut changes = if swap {
+            let (j, second) = second.ok_or(Error::PatchConflict)?;
+            if same {
+                expected.swap(i, j);
+            } else {
+                std::mem::swap(&mut expected[i], &mut other[j]);
+            }
+            vec![
+                (left, encode(second, first)?),
+                (range(target, to)?, encode(first, second)?),
+            ]
+        } else {
             let moved = expected.remove(i);
-            expected.insert(j, moved);
-            [(left, b"{}".to_vec()), (dest..dest, encode(first, second)?)]
+            let dest = if same { &mut expected } else { &mut other };
+            let (offset, data) = if at_mark {
+                dest.push(moved);
+                (
+                    *marks.get(target).ok_or(Error::PatchConflict)?,
+                    exact(first)?,
+                )
+            } else {
+                let (j, second) = second.ok_or(Error::PatchConflict)?;
+                let right = range(target, to)?;
+                let behind = if same { i < j } else { after || end };
+                dest.insert(j + usize::from(!same && behind), moved);
+                (
+                    if behind { right.end } else { right.start },
+                    encode(first, second)?,
+                )
+            };
+            // Keep the old neighbors separate. An implicit last paragraph
+            // needs a mark of its own once it has no text left.
+            let mut edits = vec![(left, b"{}".to_vec()), (offset..offset, data)];
+            if !same
+                && expected.is_empty()
+                && paragraph + 1 == source.paragraph_count()
+                && !source.text().ends_with('\n')
+            {
+                let mark = *marks.get(paragraph).ok_or(Error::PatchConflict)?;
+                edits.push((mark..mark, br"\par".to_vec()));
+            }
+            edits
         };
         changes.sort_unstable_by_key(|(span, _)| span.start);
         let bytes = splice_body_ranges(
@@ -195,6 +279,13 @@ impl Edit {
             .map_err(run_fields::uneditable)?;
         run_fields::verify(source, &next)?;
         let same = source.paragraph_count() == next.paragraph_count()
+            && (same
+                || (source.opaque().len() == next.opaque().len()
+                    && source.pictures().len() == next.pictures().len()
+                    && source.notes().len() == next.notes().len()
+                    && source.model().bookmarks().bookmarks().len()
+                        == next.model().bookmarks().bookmarks().len()
+                    && source.annotations().len() == next.annotations().len()))
             && source
                 .body()
                 .paragraphs()
@@ -214,6 +305,8 @@ impl Edit {
                     };
                     let ok = if n == paragraph {
                         expected.iter().copied().all(&mut matches)
+                    } else if n == target {
+                        other.iter().copied().all(&mut matches)
                     } else {
                         old.inlines().all(&mut matches)
                     };

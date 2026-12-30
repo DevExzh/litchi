@@ -134,7 +134,9 @@ fn run_order_preserves_intervening_objects_formats_and_undo() {
         )
         .unwrap();
     assert_eq!(noop.to_bytes().unwrap(), input.as_bytes());
-    assert!(source.swap(path, "/body/p[2]/r[1]").is_err());
+    let swapped = source.swap(path, "/body/p[2]/r[1]").unwrap();
+    assert_eq!(text(&swapped, "/body/p[1]"), "TailTwo\nThree");
+    assert_eq!(text(&swapped, "/body/p[2]"), "One");
 }
 
 #[test]
@@ -740,5 +742,72 @@ fn custom_note_warnings_keep_the_other_property() {
             assert_eq!(item.warnings[0].property_wire(), Some("TeXt"));
             assert_eq!(result.file().to_bytes().unwrap(), expected);
         }
+    }
+}
+
+#[test]
+fn runs_can_cross_body_paragraphs_without_moving_objects() {
+    use litchi_ops::Placement;
+    let field = r"{\field{\*\fldinst PAGE}{\fldrslt 42}}";
+    let input =
+        format!(r"{{\rtf1\ansi\pard {{\b One}}{{\i Two}}\par Three{field}Four\par Five\par}}");
+    let source = open_bytes(input.as_bytes()).unwrap();
+    let first = "/body/p[1]/r[1]";
+    for (place, before) in [
+        (Placement::after("/body/p[2]/r[1]").unwrap(), true),
+        (Placement::before("/body/p[2]/r[2]").unwrap(), false),
+    ] {
+        let moved = source.move_to(first, place).unwrap();
+        assert_eq!(text(&moved, "/body/p[1]"), "Two");
+        assert_eq!(text(&moved, "/body/p[2]"), "ThreeOneFour");
+        let raw = String::from_utf8(moved.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            raw.split_once(field).unwrap().0.contains("One"),
+            before,
+            "{raw}"
+        );
+    }
+    let items = batch::from_bytes(
+        br#"[{"command":"swap","path":"/body/p[1]/r[1]","path2":"/body/p[2]/r[1]"},
+             {"command":"move","path":"/body/p[1]/r[2]","to":"/body/p[2]","index":1}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source.batch(&items, mode).unwrap();
+        let opened = open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(text(&opened, "/body/p[1]"), "Three");
+        assert_eq!(text(&opened, "/body/p[2]"), "OneTwoFour");
+        assert_eq!(text(&opened, "/body/p[3]"), "Five");
+        for (prop, value) in [("bold", "One"), ("italic", "Two")] {
+            let selector = format!("r[{prop}=true]");
+            let run = opened
+                .query(selector.as_str())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert_eq!(run.view().text().unwrap().as_deref(), Some(value));
+        }
+        let restored = result.patch().inverse().apply(&opened).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn moving_the_only_run_keeps_empty_paragraphs_and_marked_text() {
+    let file =
+        open_bytes(br"{\rtf1\ansi\pard \par {\*\bkmkstart x}A{\*\bkmkend x}\par B}").unwrap();
+    let place = litchi_ops::Placement::inside("/body/p[1]").unwrap();
+    assert!(file.move_to("/body/p[2]/r[1]", place.clone()).is_err());
+    let moved = file.move_to("/body/p[3]/r[1]", place).unwrap();
+    assert_eq!(text(&moved, "/body/p[1]"), "B");
+    assert_eq!(text(&moved, "/body/p[2]"), "A");
+    assert_eq!(text(&moved, "/body/p[3]"), "");
+    let dump = moved.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(text(replay.file(), "/body/p[1]"), "B");
     }
 }

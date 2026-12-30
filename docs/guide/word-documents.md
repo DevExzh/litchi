@@ -167,12 +167,12 @@ supports.
 In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
 cell, a field result and a line break do not take run numbers. You can
 change text or formatting, insert or remove a run, and move or swap runs
-within a paragraph. A move must preserve the run's formatting and stay
+within or between body paragraphs. A move must preserve the run's formatting and stay
 within the same bookmark and comment ranges.
 
 ```sh
 litchi set report.rtf '/body/p[2]/r[1]' --prop text=Summary --prop bold=true
-litchi move report.rtf '/body/p[2]/r[2]' --index 0
+litchi move report.rtf '/body/p[2]/r[2]' --to '/body/p[1]' --index 0
 ```
 
 When a picture, field, numbered note or bookmark lies between runs, setting
