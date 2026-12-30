@@ -182,6 +182,21 @@ the transport of compressed RTF documents. Cell, header and note text
 can span several character formatting groups. Replacement text takes
 the first group's formatting.
 
+In an RTF table, each cell numbers its own paragraphs and runs. Use
+`tc > p > r` to query cell runs. A bare `r` still searches the body.
+You can read, edit, add and remove paragraphs and runs by path.
+
+```sh
+litchi query report.rtf 'tc > p > r[bold=true]'
+litchi set report.rtf '/body/tbl[1]/tr[1]/tc[2]/p[1]/r[1]' --prop text=Total
+litchi add report.rtf '/body/tbl[1]/tr[1]/tc[2]' --type paragraph --prop text=Tax
+```
+
+You can replace cell text across paragraph resets and format merged cells
+and the outer rows of a table that contains another table. Use Word to
+edit the contents of a cell that holds a nested table. A dump keeps
+paragraph breaks in cell text and warns when it omits formatting.
+
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
