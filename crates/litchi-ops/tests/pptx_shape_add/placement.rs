@@ -204,3 +204,107 @@ fn placement_requires_an_existing_sibling_and_a_single_destination() {
     }
     assert!(file.to_bytes().unwrap() == original);
 }
+
+#[test]
+fn masters_and_layouts_own_their_drawings_and_protect_inherited_titles() {
+    for file in [
+        litchi_ops::create(FileFormat::Pptx).unwrap(),
+        open_bytes(
+            include_bytes!("../../../../test-data/ooxml/pptx/shape-soft-edges.pptx").to_vec(),
+        )
+        .unwrap(),
+    ] {
+        let bytes = file.to_bytes().unwrap();
+        for owner in ["/slideMaster[1]", "/slideMaster[1]/slideLayout[1]"] {
+            for kind in ["textbox", "shape", "picture", "table", "chart", "connector"] {
+                let mut add = BatchItem::new("add");
+                add.kind = Some(kind.into());
+                add.parent = Some(owner.into());
+                add.index = Some(0);
+                let mut props = match kind {
+                    "picture" => Props::from_wire([("src", PNG)]),
+                    "chart" => Props::from_wire([("data", "S:1,2")]),
+                    _ => Props::from_wire([("width", "2cm"), ("height", "1cm")]),
+                };
+                props.push(Key::wire("name"), "Design");
+                if kind == "textbox" {
+                    props.push(Key::wire("OpAcItY"), "0.5");
+                }
+                add.props = Some(props);
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                    let commit = file
+                        .batch_with(std::slice::from_ref(&add), &options)
+                        .unwrap();
+                    let ItemResult::Applied(result) = &commit.value()[0] else {
+                        panic!("add {owner} {kind}")
+                    };
+                    if kind == "textbox" {
+                        assert_eq!(result.warnings[0].property_wire(), Some("OpAcItY"));
+                    }
+                    let path = result.path.as_ref().unwrap().to_string();
+                    let saved = commit.file().to_bytes().unwrap();
+                    let copy = open_bytes(saved.clone()).unwrap();
+                    assert_eq!(property(&copy, &path, "name"), "Design");
+                    assert_eq!(property(&copy, &path, "zorder"), "1");
+                    let dump = copy.dump().unwrap();
+                    assert!(
+                        dump.warnings()
+                            .iter()
+                            .any(|w| w.message().contains("masters and layouts"))
+                    );
+                    litchi_ops::create(FileFormat::Pptx)
+                        .unwrap()
+                        .batch(dump.into_items(), mode)
+                        .unwrap();
+                    let mut remove = BatchItem::new("remove");
+                    remove.path = Some(path.into());
+                    let removed = copy.batch(&[remove], mode).unwrap_or_else(|err| {
+                        panic!(
+                            "remove {owner} {kind} {err} {:?}",
+                            std::error::Error::source(&err)
+                        )
+                    });
+                    assert!(matches!(&removed.value()[0], ItemResult::Applied(r) if r.changed));
+                    assert!(
+                        removed
+                            .patch()
+                            .inverse()
+                            .apply(removed.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap()
+                            == saved
+                    );
+                    assert!(
+                        commit
+                            .patch()
+                            .inverse()
+                            .apply(&copy)
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap()
+                            == bytes
+                    );
+                }
+            }
+        }
+    }
+    let mut deck = litchi_ops::create(FileFormat::Pptx).unwrap();
+    for layout in ["Title Slide", "Blank", "Title Slide"] {
+        deck = deck
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("layout"), layout),
+            )
+            .unwrap()
+            .file;
+    }
+    for owner in ["/slideMaster[1]", "/slideLayout[1]"] {
+        let error = deck
+            .remove(format!("{owner}/shape[1]").as_str())
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("[1, 3]"), "{error}");
+    }
+}

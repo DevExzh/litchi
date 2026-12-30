@@ -192,7 +192,7 @@ pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
         },
         Entry {
             spec: SHEET_PROPS[2],
-            access: Access::Set(SheetSetter::Visibility),
+            access: Access::SetAndAdd(SheetSetter::Visibility),
             constraint: Constraint::None,
             clear: false,
         },
@@ -1063,13 +1063,14 @@ pub(crate) static RANGE_CAPABILITY_PROPS: &[PropSpec] = &range_capability_array(
 /// derived from the write table prevents capability metadata and admission
 /// from drifting apart.
 const fn sheet_capability_array()
--> [PropSpec; SHEET_PROPS.len() + 2 + super::layout::TABLE.readable().len()] {
+-> [PropSpec; SHEET_PROPS.len() + 4 + super::layout::TABLE.readable().len()] {
     let extra = super::layout::TABLE.readable();
     let mut props = [PropSpec::new("", ValueType::Text);
-        SHEET_PROPS.len() + 2 + super::layout::TABLE.readable().len()];
+        SHEET_PROPS.len() + 4 + super::layout::TABLE.readable().len()];
     let mut j = 0;
     while j < extra.len() {
         props[SHEET_PROPS.len() + 1 + j] = extra[j];
+        props[SHEET_PROPS.len() + 1 + j].access.add = true;
         j += 1;
     }
     let mut index = 0;
@@ -1098,7 +1099,15 @@ const fn sheet_capability_array()
         props[3 + i] = setters[i];
         i += 1;
     }
-
+    // The view and print settings use the same writer after inserting the tab.
+    i = 3;
+    while i < print::SHEET.len() {
+        props[i].access.add = true;
+        i += 1;
+    }
+    let options = super::structure::create::OPTIONS.readable();
+    props[props.len() - 2] = options[0];
+    props[props.len() - 1] = options[1];
     props
 }
 
@@ -1555,7 +1564,7 @@ mod tests {
     }
 
     #[test]
-    fn visibility_can_be_set_on_an_existing_sheet_only() {
+    fn visibility_can_be_set_on_new_and_existing_sheets() {
         let name = SHEET_CAPABILITY_PROPS
             .iter()
             .find(|property| property.name == "name")
@@ -1570,7 +1579,7 @@ mod tests {
             .expect("visibility capability");
         assert!(name.access.get && name.access.set && name.access.add);
         assert!(hidden.access.get && hidden.access.set && hidden.access.add);
-        assert!(visibility.access.get && visibility.access.set && !visibility.access.add);
+        assert!(visibility.access.get && visibility.access.set && visibility.access.add);
     }
 
     #[test]

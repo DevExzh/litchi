@@ -787,6 +787,9 @@ pub(crate) fn edit_conformance(
 ) -> Result<Conformance> {
     let limits = policy.constrained_by_source(source);
     let (root, _) = read_document::<false>(xml, limits, source.max_xml_attribute_bytes())?;
+    if matches!(root.name.as_str(), "sldMaster" | "sldLayout") {
+        return drawing_namespace(&root);
+    }
     conformance(&root)
 }
 
@@ -810,6 +813,10 @@ fn crate_conformance(root: &Node) -> Result<Conformance> {
     if root.name != "sld" {
         return Err(invalid("expected Slide root"));
     }
+    drawing_namespace(root)
+}
+
+fn drawing_namespace(root: &Node) -> Result<Conformance> {
     match root.namespace.as_str() {
         PML => Ok(Conformance::Transitional),
         STRICT_PML => Ok(Conformance::Strict),

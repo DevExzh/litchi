@@ -4,9 +4,14 @@ use super::settings::{continued, globals, unique, unsupported};
 use super::{
     Area, Edit, Error, Globals, RefusalKind, Result, encode, names, read, refused, stream, u16_at,
 };
+use crate::cell_values::STANDARD_WIDTH;
 use crate::protection::{OBJECTPROTECT_TYPE, PASSWORD_TYPE, PROTECT_TYPE, SCENPROTECT_TYPE};
 use crate::sheet_ext::SHEET_EXT_RECORD_TYPE;
+use crate::worksheet::layout::DEFAULT_ROW_HEIGHT_RECORD_TYPE;
 use stream::{LBL, Raw};
+
+mod defaults;
+use crate::page_setup::HEADER_FOOTER_RECORD_TYPE as HEADER_FOOTER;
 
 const PRINT_AREA: u8 = 6;
 const PRINT_TITLES: u8 = 7;
@@ -25,6 +30,16 @@ fn invalid(message: &'static str) -> Error {
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct PrintSettings {
+    /// Whether the default row height follows the workbook font.
+    pub automatic_height: bool,
+    /// Whether the worksheet has damaged or conflicting page text.
+    pub unreadable_text: bool,
+    /// Stored default row height in twips.
+    pub default_row_height: Option<u16>,
+    /// Standard column width in 1/256 character, overriding DefColWidth.
+    pub default_column_width: Option<u16>,
+    /// Separate even and first page text for the primary worksheet view.
+    pub header_footer: Option<Box<crate::HeaderFooter>>,
     /// Rectangular print areas.
     pub areas: Vec<Area>,
     /// Tab color as an opaque RGB value.
@@ -43,6 +58,12 @@ pub struct PrintSettings {
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct PageChange {
+    /// Explicit default row height in twips.
+    pub default_row_height: Option<u16>,
+    /// Standard column width in 1/256 character, overriding DefColWidth.
+    pub default_column_width: Option<u16>,
+    /// Separate even and first page text for the primary worksheet view.
+    pub header_footer: Option<Box<crate::HeaderFooter>>,
     /// An empty list clears the print area.
     pub areas: Option<Vec<Area>>,
     /// Tab color. The inner None clears the color.
@@ -176,20 +197,55 @@ impl PrintSettings {
                 }
             }
         }
-        for r in records.iter().take_while(|r| r.kind != stream::DIMENSIONS) {
-            let slot = match r.kind {
-                HEADER => &mut out.header,
-                FOOTER => &mut out.footer,
-                _ => continue,
-            };
-            *slot = crate::page_setup::parse_header_footer(r.payload(bytes), r.kind)
-                .unwrap_or_default();
+        let mut main = true;
+        let mut primary = false;
+        // Excel puts HeaderFooter with the page setup. Some producers put
+        // it near EOF. Use the existing tab-color walk for both positions.
+        for (i, r) in records.iter().enumerate() {
+            match r.kind {
+                stream::DIMENSIONS => main = false,
+                DEFAULT_ROW_HEIGHT_RECORD_TYPE if main => {
+                    let p = r.payload(bytes);
+                    if p.len() == 4 {
+                        out.default_row_height = Some(u16_at(p, 2));
+                        out.automatic_height = p[0] & 1 == 0;
+                    }
+                },
+                HEADER_FOOTER if primary_record(r.payload(bytes)) => {
+                    let p = r.payload(bytes);
+                    if primary || continued(records, i) {
+                        out.unreadable_text = true;
+                        out.header_footer = None;
+                    } else if p.len() != 38
+                        || p[28] & 3 != 0
+                        || p[30..] != [0; 8]
+                        || u16_at(p, 0) != HEADER_FOOTER
+                    {
+                        match crate::HeaderFooter::parse(p) {
+                            Ok(hf) => out.header_footer = Some(Box::new(hf)),
+                            Err(_) => out.unreadable_text = true,
+                        }
+                    }
+                    primary = true;
+                },
+                HEADER | FOOTER if main => {
+                    match crate::page_setup::parse_header_footer(r.payload(bytes), r.kind) {
+                        Ok(text) if r.kind == HEADER => out.header = text,
+                        Ok(text) => out.footer = text,
+                        Err(_) => out.unreadable_text = true,
+                    }
+                },
+                STANDARD_WIDTH if r.payload(bytes).len() == 2 => {
+                    out.default_column_width = Some(u16_at(r.payload(bytes), 0))
+                },
+                SHEET_EXT_RECORD_TYPE => {
+                    out.tab_color = crate::SheetExt::parse(r.payload(bytes))
+                        .ok()
+                        .and_then(|ext| tab_rgb(&ext, bytes, g))
+                },
+                _ => {},
+            }
         }
-        out.tab_color = records
-            .iter()
-            .find(|r| r.kind == SHEET_EXT_RECORD_TYPE)
-            .and_then(|r| crate::SheetExt::parse(r.payload(bytes)).ok())
-            .and_then(|ext| tab_rgb(&ext, bytes, g));
         out
     }
 }
@@ -203,7 +259,8 @@ fn tab_rgb(ext: &crate::SheetExt, bytes: &[u8], g: &Globals) -> Option<crate::Co
 }
 
 fn tab_color(
-    bytes: &mut Vec<u8>,
+    changes: &mut Vec<(usize, usize, Vec<u8>)>,
+    bytes: &[u8],
     g: &Globals,
     layout: &stream::Sheet,
     color: Option<crate::Color>,
@@ -253,7 +310,7 @@ fn tab_color(
         payload[24..].fill(0);
         out = stream::record(SHEET_EXT_RECORD_TYPE, &payload)?;
     }
-    stream::splice(bytes, at, old.map_or(at, |r| r.end), &out)?;
+    changes.push((at, old.map_or(at, |r| r.end), out));
     Ok(())
 }
 
@@ -433,8 +490,57 @@ fn write_name(
     Ok(())
 }
 
+// A nonzero guidSView identifies a custom view, not the worksheet.
+fn primary_record(p: &[u8]) -> bool {
+    p.get(12..28).is_none_or(|guid| guid == [0; 16])
+}
+
+fn primary_header_footer(records: &[Raw], bytes: &[u8]) -> Result<Option<Raw>> {
+    let mut primary = None;
+    for (index, r) in records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == HEADER_FOOTER)
+    {
+        let p = r.payload(bytes);
+        if !primary_record(p) {
+            continue;
+        }
+        if primary.replace(*r).is_some() || continued(records, index) {
+            return Err(unsupported(
+                "repair duplicate or continued worksheet HeaderFooter records in Excel",
+            ));
+        }
+    }
+    Ok(primary)
+}
+
 impl Edit {
-    /// Apply print ranges, primary page text and protection to one worksheet.
+    /// Read the staged sheet settings before editing individual page sections.
+    ///
+    /// # Errors
+    /// Returns an error for a missing sheet or unreadable page text.
+    pub fn print_settings(&mut self, sheet: usize) -> Result<PrintSettings> {
+        self.ensure_ready()?;
+        let (g, layout) = self.sheet(sheet)?;
+        let records = &layout.records;
+        let mut out = PrintSettings::read(&self.stream, &g, sheet, &layout.records);
+        if out.unreadable_text {
+            return Err(unsupported(
+                "repair the unreadable worksheet header or footer in Excel",
+            ));
+        }
+        if out.header_footer.is_none()
+            && let Some(r) = primary_header_footer(records, &self.stream)?
+        {
+            out.header_footer = Some(Box::new(crate::HeaderFooter::parse(
+                r.payload(&self.stream),
+            )?));
+        }
+        Ok(out)
+    }
+
+    /// Apply worksheet defaults, print ranges, page text and protection to one worksheet.
     ///
     /// # Errors
     /// Returns a typed refusal for unsupported name formulas, ambiguous records,
@@ -446,11 +552,11 @@ impl Edit {
         let layout = stream::Sheet::parse(&self.stream, g.worksheet(sheet)?)?;
         let records = &layout.records[..layout.dimensions];
         let mut bytes = self.stream.clone();
-        if let Some(color) = change.tab_color {
-            tab_color(&mut bytes, &g, &layout, color)?;
-        }
-        // At most four deletions, one protection block and two page strings.
         let mut changes = Vec::with_capacity(7);
+        if let Some(color) = change.tab_color {
+            tab_color(&mut changes, &bytes, &g, &layout, color)?;
+        }
+        defaults::apply(&mut bytes, &layout, change, &mut changes)?;
         if change.protect.is_some() || change.password.is_some() {
             let current = unique(records, PROTECT_TYPE)?;
             let on = current.is_some_and(|r| u16_at(r.payload(&bytes), 0) != 0);
@@ -508,6 +614,48 @@ impl Edit {
                 };
                 changes.push((at, was_password.map_or(at, |r| r.end), out));
             }
+        }
+        if let Some(text) = change.header_footer.as_deref() {
+            if text.sheet_view_guid().is_some() {
+                return Err(invalid("use the primary worksheet header and footer"));
+            }
+            let old = primary_header_footer(&layout.records, &bytes)?;
+            let mut payload = text.to_payload()?;
+            let at = if let Some(r) = old {
+                let previous = r.payload(&bytes);
+                crate::HeaderFooter::parse(previous)?;
+                // Keep the future-record header and Excel's reserved flags.
+                payload[..28].copy_from_slice(&previous[..28]);
+                payload[28] |= previous[28] & 0xf0;
+                payload[29] = previous[29];
+                r.start
+            } else {
+                records
+                    .iter()
+                    .rev()
+                    .find(|r| {
+                        matches!(
+                            r.kind,
+                            stream::WS_BOOL
+                                | stream::SYNC
+                                | stream::LPR
+                                | stream::HORIZONTAL_PAGE_BREAKS
+                                | stream::VERTICAL_PAGE_BREAKS
+                                | HEADER
+                                | FOOTER
+                                | 0x83
+                                | 0x84
+                                | 0x26..=0x29 | 0xa1
+                        )
+                    })
+                    .ok_or_else(|| unsupported("missing worksheet globals"))?
+                    .end
+            };
+            changes.push((
+                at,
+                old.map_or(at, |r| r.end),
+                stream::record(HEADER_FOOTER, &payload)?,
+            ));
         }
         for (kind, text) in [(FOOTER, &change.footer), (HEADER, &change.header)] {
             if let Some(text) = text {

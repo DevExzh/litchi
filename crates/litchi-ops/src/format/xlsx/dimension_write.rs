@@ -549,7 +549,7 @@ fn physical_width(file: &Xlsx, value: &PropValue<'_>) -> Result<Option<PropValue
     .ok_or_else(|| {
         Error::new(
             Code::UnsupportedProperty,
-            "the Normal style uses a bold or unmeasured font. Give the width as a plain number of characters",
+            "cannot determine the width of digits for the Normal style. Give the width as a plain number of characters",
         )
     })?;
     let pixels = (length.emu() as f64 / 9_525.0).round();
