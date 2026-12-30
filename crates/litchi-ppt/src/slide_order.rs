@@ -4216,7 +4216,7 @@ impl Patch {
         self.formatting.iter().any(|change| {
             matches!(change, FormattingChange::Element(element) if element.rewrites.iter().any(|r| {
                 matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty())
-                    && crate::record_wire::record_type(if r.before.is_empty() { &r.after } else { &r.before }).ok() != Some(crate::RecordType::ExternalOleObjectStg.as_u16())
+                    && !self.replayable_resource(r)
             }))
         })
     }
@@ -4384,6 +4384,7 @@ impl Patch {
             formatting_operations.push(pair);
         }
         let mut structural_operations = Vec::new();
+        let bound = self.bound_insertions();
         for structural_change in &self.structural {
             let (forward, inverse) = match structural_change {
                 StructuralChange::Move(move_change) => (
@@ -4425,10 +4426,7 @@ impl Patch {
                     )
                 },
                 StructuralChange::Insert(list_change) => {
-                    let payload = encode_payload(&normalized_payload(&list_change.payload))
-                        .map_err(|_error| litchi_core::patch::PatchError::InvalidText {
-                            field: "slide transfer payload",
-                        })?;
+                    let payload = undo::insertion(&list_change.payload, bound)?;
                     let forward_blob = forward_blobs.insert(payload)?;
                     (
                         durable_insert_operation(
