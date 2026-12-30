@@ -186,3 +186,39 @@ fn sheet_removal_preserves_excel_power_query_xml() {
         before.get_part(&query).unwrap().blob()
     );
 }
+
+#[test]
+fn replacing_a_note_in_one_edit_releases_its_old_dependencies() {
+    let source = Package::new().unwrap();
+    let mut edit = source.edit_comments().unwrap();
+    edit.set(0, "B2", "Ann", "first").unwrap();
+    let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+    let mut graph = OpcPackage::from_vec(bytes, Default::default()).unwrap();
+    let private = uri("/private.bin");
+    graph.add_part(Box::new(BlobPart::new(
+        private.clone(),
+        "application/octet-stream".into(),
+        b"secret".to_vec(),
+    )));
+    let name = graph
+        .iter_parts()
+        .find(|p| p.content_type().ends_with(".comments+xml"))
+        .unwrap()
+        .partname()
+        .to_string();
+    link(&mut graph, &name, private.as_str(), "data");
+    let book = Package::from_opc(graph).unwrap();
+    let mut edit = book.edit_comments().unwrap();
+    edit.remove(0, "B2").unwrap();
+    edit.set(0, "A1", "Bob", "second").unwrap();
+    let commit = edit.commit().unwrap();
+    let next =
+        OpcPackage::from_vec(commit.package().to_bytes().unwrap(), Default::default()).unwrap();
+    assert!(next.part_metadata(&private).is_none());
+    assert!(next.get_part(&uri(&name)).unwrap().rels().is_empty());
+    let restored = commit
+        .package()
+        .apply_comments(&commit.patch().inverse())
+        .unwrap();
+    assert!(restored.package().same_content(&book).unwrap());
+}
