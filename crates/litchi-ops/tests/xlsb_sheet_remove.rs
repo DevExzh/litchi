@@ -559,3 +559,33 @@ fn separate_chart_title_groups_are_unsupported_for_catalog_edits() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn excel_formulas_retain_deleted_sheet_addresses_after_reopen() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch([remove_batch(SECOND)], mode).unwrap();
+            let reopened = open_owner(&commit.file().to_bytes().unwrap(), eager);
+            for (cell, expected) in [("C4", "#REF!$B$2"), ("C5", "Source_B_015!$B$2")] {
+                let path = format!("Consolidated_015!{cell}");
+                let node = reopened.get(&path).unwrap();
+                let formula = node
+                    .view()
+                    .format()
+                    .unwrap()
+                    .find(|p| p.key() == "formula")
+                    .unwrap();
+                assert_eq!(formula.to_string(), expected);
+            }
+            let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+            let dump = reopened.dump().unwrap();
+            create(FileFormat::Xlsb)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+        }
+    }
+}

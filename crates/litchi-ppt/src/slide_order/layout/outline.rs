@@ -43,23 +43,31 @@ fn text_atom(value: &str, key: &'static str) -> Result<Record> {
         // Even a compressed Latin-1 unit consumes at most two UTF-8 bytes.
         crate::text_edit::check_slide_text_bytes(value.len() / 2)?;
     }
-    // Paragraphs end with CR. CR LF is one end.
-    let mut paragraphs = String::with_capacity(value.len());
-    let mut last = '\0';
-    for c in value.chars() {
-        if c != '\n' {
-            paragraphs.push(c);
-        } else if last != '\r' {
-            paragraphs.push('\r');
-        }
-        last = c;
-    }
+    let paragraphs = breaks(value, '\r');
     let (kind, data) = crate::text_edit::encode_slide_text(&paragraphs)?;
     crate::text_edit::check_slide_text_bytes(data.len())?;
     Ok(atom(kind, 0, data))
 }
 
-fn title_role(kind: P) -> TextType {
+/// Convert CR, LF or CR LF to a single native break.
+pub(super) fn breaks(value: &str, mark: char) -> std::borrow::Cow<'_, str> {
+    if !value.contains('\n') && (mark == '\r' || !value.contains('\r')) {
+        return value.into();
+    }
+    let mut paragraphs = String::with_capacity(value.len());
+    let mut last = '\0';
+    for c in value.chars() {
+        match c {
+            '\n' if last == '\r' => {},
+            '\r' | '\n' => paragraphs.push(mark),
+            _ => paragraphs.push(c),
+        }
+        last = c;
+    }
+    paragraphs.into()
+}
+
+pub(super) fn title_role(kind: P) -> TextType {
     if kind == P::CenterTitle {
         TextType::CenterTitle
     } else {
@@ -193,13 +201,22 @@ impl Template {
                 (master, context) = master_record(snapshot, id, true)?;
             }
         }
+        Self::from_master(snapshot, id, &master, context)
+    }
+
+    fn from_master(
+        snapshot: &Snapshot,
+        id: u32,
+        master: &[u8],
+        context: PlaceholderContext,
+    ) -> Result<Self> {
         let roles = if context == PlaceholderContext::TitleMaster {
             [P::MasterCenterTitle, P::MasterSubTitle]
         } else {
             [P::MasterTitle, P::MasterBody]
         };
         let mut slots = [None, None];
-        drawing(&master, context, snapshot.limits, &mut |shape| {
+        drawing(master, context, snapshot.limits, &mut |shape| {
             if let Some(ph) = shape.placeholder
                 && let Some(i) = roles.iter().position(|&kind| kind == ph.kind)
                 && ph.position == i as i32
@@ -324,14 +341,7 @@ impl Template {
                 // A title-only layout has no second outline slot. Keep the
                 // additional body in its own unpositioned placeholder.
                 ph.position = -1;
-                let mut records = wire::encode(
-                    T::TextHeaderAtom.as_u16(),
-                    0,
-                    0,
-                    &role.value().to_le_bytes(),
-                )?;
-                records.extend(wire::encode(text.record_type_raw, 0, 0, &text.data)?);
-                records
+                inline_text(role, &text)?
             };
             shapes.extend(slot.shape(base + count, ph, bounds, textbox)?);
             count += 1;
@@ -343,4 +353,55 @@ impl Template {
         *page = blank::replace_nested(page, &[T::PPDrawing.as_u16(), 0xf002, 0xf008], &fdg)?;
         Ok(())
     }
+}
+
+fn inline_text(role: TextType, text: &Record) -> Result<Vec<u8>> {
+    let mut records = wire::encode(
+        T::TextHeaderAtom.as_u16(),
+        0,
+        0,
+        &role.value().to_le_bytes(),
+    )?;
+    records.extend(wire::encode(text.record_type_raw, 0, 0, &text.data)?);
+    Ok(records)
+}
+
+/// Restore a missing shape without moving any existing outline references.
+/// With no outline, PowerPoint stores the title in the shape itself.
+pub(super) fn restore_title(
+    edit: &mut super::Transaction,
+    position: super::Position,
+    layout: super::SlideLayout,
+    inline: Option<&str>,
+) -> Result<()> {
+    // This slide already has a master. Selecting its paired title master
+    // here would also change the inheritance of every existing shape.
+    let id = layout.master_id;
+    let (master, context) =
+        master_record(&edit.working, id, layout.geometry == Geometry::TitleSlide)?;
+    let template = Template::from_master(&edit.working, id, &master, context)?;
+    let slot = template.slots[0].ok_or_else(|| unsupported("title"))?;
+    let kind = match P::try_from(layout.placeholders[0]) {
+        Ok(kind @ (P::Title | P::CenterTitle | P::VerticalTitle)) => kind,
+        _ if layout.geometry == Geometry::Blank && inline.is_some() => P::Title,
+        _ => return Err(unsupported("title")),
+    };
+    let mut ph = PlaceholderAtom {
+        position: 0,
+        kind,
+        size: AtomPlaceholderSize::Full,
+        unused: [0; 2],
+    };
+    let bounds = placement::place(&template.slots, layout.geometry, &mut ph, template.centered)?;
+    edit.append_to_drawing(position, 1, inline.is_some(), &|next| {
+        let mut ph = ph;
+        let textbox = if let Some(value) = inline {
+            ph.position = -1;
+            inline_text(title_role(kind), &text_atom(value, "title")?)?
+        } else {
+            wire::encode(T::OutlineTextRefAtom.as_u16(), 0, 0, &0u32.to_le_bytes())?
+        };
+        slot.shape(next, ph, bounds, textbox)
+    })?;
+    Ok(())
 }

@@ -441,7 +441,24 @@ impl OlePlan {
         &self,
         object: &PositionedOle,
     ) -> Result<Vec<u8>, WriteError> {
-        let limits = crate::SourceLimits::default();
+        Self::definition(
+            self.ex_obj_id,
+            self.persist_id,
+            object.subtype,
+            &object.prog_id,
+            &object.clipboard_name,
+        )
+        .to_record_bytes(&crate::SourceLimits::default())
+        .map_err(|error| invalid(format!("OLE object container is invalid: {error}")))
+    }
+
+    pub(crate) fn definition(
+        ex_obj_id: u32,
+        persist_id: u32,
+        subtype: ObjectSubtype,
+        program: &str,
+        clipboard: &str,
+    ) -> Definition {
         Definition {
             kind: ContainerKind::Embedded(EmbedPreferences {
                 color_follow: ColorFollow::EntireScheme,
@@ -453,23 +470,21 @@ impl OlePlan {
             object: Metadata {
                 draw_aspect: DrawAspect::Content,
                 object_type: ObjectType::Embedded,
-                id: self.ex_obj_id,
-                subtype: object.subtype,
-                persist_id: self.persist_id,
+                id: ex_obj_id,
+                subtype,
+                persist_id,
                 unused: [0; 4],
             },
             menu_name: None,
-            program_id: Some(object.prog_id.clone()),
-            clipboard_name: Some(object.clipboard_name.clone()),
+            program_id: Some(program.to_owned()),
+            clipboard_name: Some(clipboard.to_owned()),
             metafile: None,
         }
-        .to_record_bytes(&limits)
-        .map_err(|error| invalid(format!("OLE object container is invalid: {error}")))
     }
 }
 
-pub(crate) fn ole_storage_record(object: &PositionedOle) -> Result<Vec<u8>, WriteError> {
-    Storage::uncompressed(StorageKind::OleObject, object.payload.to_vec())
+pub(crate) fn ole_storage_record(payload: &[u8]) -> Result<Vec<u8>, WriteError> {
+    Storage::uncompressed(StorageKind::OleObject, payload.to_vec())
         .map_err(|error| invalid(format!("OLE storage is invalid: {error}")))?
         .to_record_bytes()
         .map_err(|error| invalid(format!("OLE storage record is invalid: {error}")))
@@ -488,10 +503,10 @@ pub(crate) struct ChartFrame {
     bottom: i32,
     /// External-object identifier referenced by the frame's `ExObjRefAtom`.
     ex_obj_id: u32,
-    pub(super) preview: Option<super::PictureId>,
+    pub(crate) preview: Option<super::PictureId>,
     pub(super) media: bool,
     pub(super) hidden: bool,
-    pub(super) ole: bool,
+    pub(crate) ole: bool,
     pub(super) position: Option<super::MediaPosition>,
 }
 
@@ -645,10 +660,15 @@ pub(crate) fn build_chart_sp_container(
 
     if frame.preview.is_some() || frame.hidden {
         use litchi_odraw::write::Property;
-        let count = u16::from(frame.preview.is_some()) + u16::from(frame.hidden);
+        let count = u16::from(frame.preview.is_some())
+            + u16::from(frame.hidden)
+            + u16::from(frame.ole && frame.preview.is_some());
         let mut opt = EscherBuilder::new(header_version::OPT, count, record_type::OPT);
         if let Some(blip) = frame.preview {
             opt.add_data(Property::new(0x4104, u32::from(blip)).as_bytes());
+            if frame.ole {
+                opt.add_data(Property::new(0x010b, frame.ex_obj_id).as_bytes());
+            }
         }
         if frame.hidden {
             // fHidden and its use bit in the group shape flags.
