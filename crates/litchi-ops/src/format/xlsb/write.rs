@@ -906,6 +906,10 @@ pub(crate) fn remove_with_limits(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        if targets.len() > 1 {
+            edit.clear_result_groups(&mut targets.iter().map(|t| Ok(t.reference)))
+                .map_err(native_error)?;
+        }
         let mut headers = Headers::read(file, sheet)?;
         for target in targets {
             if let Some(headers) = &mut headers {
@@ -1436,6 +1440,10 @@ fn set_cells_with_limits(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        if targets.len() > 1 && (assignments.value.is_some() || assignments.formula.is_some()) {
+            edit.clear_result_groups(&mut targets.iter().map(|t| Ok(t.reference)))
+                .map_err(|e| cell::assignment_error(e, key.unwrap_or("value")))?;
+        }
         let mut headers = match key {
             Some(_) => Headers::read(file, sheet)?,
             None => None,
@@ -1587,11 +1595,12 @@ fn apply_cell_assignments(
         format(edit)?;
     }
     if let Some(value) = value {
-        edit.set_scalar(reference, value).map_err(value_error)?;
+        edit.set_scalar(reference, value)
+            .map_err(|error| cell::assignment_error(error, key.unwrap_or("value")))?;
     }
     if let Some(formula) = assignments.formula.as_deref() {
         edit.set_formula_text(reference, formula)
-            .map_err(|error| caller_value_error(error, key.unwrap_or("formula")))?;
+            .map_err(|error| cell::assignment_error(error, key.unwrap_or("formula")))?;
     }
     if rich { Ok(()) } else { format(edit) }
 }

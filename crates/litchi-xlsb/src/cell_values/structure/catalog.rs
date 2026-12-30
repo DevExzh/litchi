@@ -72,10 +72,10 @@ pub(super) fn supported(k: Kind) -> bool {
 pub(super) fn publish(
     workbook: &mut Workbook,
     package: OpcPackage,
-    affected: &dyn Fn(usize, usize) -> bool,
+    recalculate: bool,
 ) -> Result<()> {
     let mut candidate = workbook.reparse_candidate(package)?;
-    if any_internal_range(workbook, affected) {
+    if recalculate {
         candidate.request_full_calculation()?;
     }
     *workbook = candidate;

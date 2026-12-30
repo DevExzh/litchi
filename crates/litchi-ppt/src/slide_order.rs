@@ -377,7 +377,7 @@ impl fmt::Display for Refusal {
                 )
             },
             Self::ReviewHistoryDependency => formatter
-                .write_str("PPT slide order is referenced by unmodeled reviewer diff history"),
+                .write_str("PPT review history refers to the slide order. Resolve the reviews in PowerPoint first"),
             Self::UnsupportedSlideDependency { dependency } => write!(
                 formatter,
                 "PPT slide transfer has an unsupported {dependency} dependency"
