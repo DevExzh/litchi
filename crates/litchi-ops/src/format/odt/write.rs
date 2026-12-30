@@ -67,6 +67,7 @@ pub(crate) mod story;
 mod styles;
 mod table;
 pub(super) mod tabs;
+mod values;
 
 pub(crate) use styles::replayable;
 
@@ -197,6 +198,7 @@ fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
 pub(crate) struct Staged {
     comment: Option<Box<litchi_odt::body::CommentUpdate>>,
     table: Option<Box<table::Update>>,
+    value: Option<Box<litchi_odt::body::CellValue>>,
     frame: Option<Box<litchi_odt::body::FrameUpdate>>,
     cell_text: bool,
     comment_text: bool,
@@ -211,6 +213,7 @@ pub(crate) struct Staged {
 impl Staged {
     fn operations(&self) -> usize {
         usize::from(self.table.is_some())
+            + usize::from(self.value.is_some())
             + usize::from(self.frame.is_some())
             + usize::from(self.comment.is_some())
             + usize::from(self.text.is_some())
@@ -221,7 +224,10 @@ impl Staged {
 
     /// Whether a later edit inside this node must see the published content first.
     pub(crate) const fn replaces_content(&self) -> bool {
-        self.text.is_some() || self.cell_text || self.paragraph_properties.numbering.is_some()
+        self.text.is_some()
+            || self.value.is_some()
+            || self.cell_text
+            || self.paragraph_properties.numbering.is_some()
     }
 
     fn bytes(&self) -> usize {
@@ -235,6 +241,7 @@ impl Staged {
             + self.frame.as_deref().map_or(0, drawing::bytes)
             + self.comment.as_deref().map_or(0, comment::bytes)
             + self.table.as_ref().map_or(0, |t| t.bytes())
+            + self.value.as_ref().map_or(0, |v| v.staged_bytes())
             + self
                 .paragraph_properties
                 .tab_stops
@@ -421,6 +428,9 @@ fn translate(
         }
         let supplied = key.as_str();
         let key = spec.name;
+        if kind == Kind::Cell && matches!(index, 29 | 30) {
+            continue;
+        }
         if let Some(assignments) = &mut paragraph
             && assignments.stage(&mut staged, node, index, (supplied, value), props, body)?
         {
@@ -543,6 +553,11 @@ fn translate(
         }
     }
     character.apply(props, &mut staged.text_properties)?;
+    if kind == Kind::Cell
+        && let Some(node) = node
+    {
+        values::collect(leaf(node)?, props, &mut staged)?;
+    }
     if story::is_note(kind)
         && let Some(node) = node
     {
@@ -557,6 +572,17 @@ fn translate(
 
 /// Stage `staged` on node `id`.
 fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
+    if let Some(value) = &staged.value {
+        edit.set_cell_value(id, value).map_err(|err| {
+            let error = text_error(err);
+            if error.code() == Code::UnsupportedCapability {
+                return error
+                    .caused_by_argument(Code::UnsupportedProperty)
+                    .with_property_wire(staged.wire_name.as_deref().unwrap_or("value"));
+            }
+            error
+        })?;
+    }
     if let Some(text) = &staged.text {
         edit.set_text(id, text.clone()).map_err(|err| {
             if staged.comment_text

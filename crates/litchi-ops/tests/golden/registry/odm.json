@@ -2392,6 +2392,18 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "value": {
+          "type": "scalar",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "formula": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -6028,15 +6040,6 @@
       "code": "unsupported_capability",
       "followUp": "ODT formatting removal",
       "reason": "a null value cannot remove a character or paragraph property; set the property's off value instead"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "typed-values",
-      "code": "unsupported_capability",
-      "followUp": "ODT typed cell values",
-      "reason": "cell text writes a string cell; numeric, date and formula cell values are not authored"
     },
     {
       "subject": "operation",
