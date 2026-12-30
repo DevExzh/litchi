@@ -429,3 +429,13 @@ fn bookmark_rename_preserves_numbering_notes_and_form_fields_verbatim() {
         );
     }
 }
+
+#[test]
+fn remove_a_leading_tab_without_a_paragraph_reset() {
+    let file = open_bytes(br"{\rtf1\ansi\tx720 One\par Two\par}".as_slice()).unwrap();
+    let edit = file.edit(|e| e.remove("/body/p[1]/tab[1]")).unwrap();
+    let after = reopen(edit.file());
+    assert_eq!(count(&after, "/body/p[1]/tab"), 0);
+    assert_eq!(count(&after, "/body/p[2]/tab"), 1);
+    assert_eq!(text(&after, "/body/p[1]"), "One");
+}
