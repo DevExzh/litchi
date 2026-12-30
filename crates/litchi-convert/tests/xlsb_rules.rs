@@ -4,6 +4,9 @@
 use litchi_convert::{Category, FileFormat, Options, convert};
 use std::path::Path;
 
+#[path = "xlsb/formula_groups.rs"]
+mod formula_groups;
+
 #[test]
 fn styled_comparisons_and_icons_keep_their_priorities() {
     for source in [

@@ -388,14 +388,12 @@ pub(crate) fn read(
             },
             _ => SheetKind::Worksheet,
         };
-        let grid = tab.worksheet_position().and_then(|_| {
+        let grid = tab.worksheet_position().map_or(Ok(None), |_| {
             projection
                 .as_ref()
                 .map_or_else(|| source.grid(index), |p| p.grid(index))
-                .ok()
-                .flatten()
         });
-        let Some(grid) = grid else {
+        let Ok(Some(grid)) = grid else {
             if target == FileFormat::Ods
                 && let Some(position) = tab.worksheet_position()
             {
@@ -412,7 +410,13 @@ pub(crate) fn read(
                     _ => {},
                 }
             }
-            if sheet.kind != SheetKind::Worksheet {
+            if sheet.kind == SheetKind::Worksheet {
+                recorder.dropped(
+                    Category::Cells,
+                    Location::Sheet { sheet: index },
+                    Reason::UnreadableSource,
+                )?;
+            } else {
                 recorder.dropped(
                     Category::SheetKinds,
                     Location::Sheet { sheet: index },
@@ -581,7 +585,7 @@ pub(crate) fn read(
                     };
                     (value, parsed.map(Box::new))
                 },
-                CellValue::String(_) => {
+                CellValue::String(_) if cell.formula_resolution_status().is_none() => {
                     let key = cell.shared_string_index();
                     let rich = cell
                         .rich_string()
