@@ -291,6 +291,22 @@ fn explicit_data_totals_match_only_the_named_column() {
         let edit = file.apply(set(TABLE, &[("totalFunction", "none,sum,max,sum")]));
         if matches {
             unchanged(&file, &set(TABLE, &[("totalFunction", "none,sum,sum,sum")]));
+            let dump = file.dump().unwrap();
+            for mode in MODES {
+                let copy = create(FileFormat::Xlsx)
+                    .unwrap()
+                    .batch(dump.items(), mode)
+                    .unwrap();
+                assert_eq!(
+                    prop(copy.file(), TABLE, "totalFunction").as_deref(),
+                    Some("none,sum,sum,sum")
+                );
+                assert!(
+                    prop(copy.file(), "/Sheet1/C6", "formula")
+                        .unwrap()
+                        .contains("Sales[['#Items]]")
+                );
+            }
             assert!(
                 prop(edit.unwrap().file(), "/Sheet1/C6", "formula")
                     .unwrap()
