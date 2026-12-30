@@ -166,7 +166,11 @@ pub(super) fn images(doc: &Value, bin: &[u8], used: &[bool]) -> Result<()> {
         let mut prefix = [0; 16];
         let mut decoded = [0; 12];
         let bytes = if let Some(uri) = image["uri"].as_str() {
-            let (header, data) = uri.split_once(',').ok_or_else(bad)?;
+            // PowerPoint cannot export a deck whose texture URI is not Base64.
+            let (_, data) = uri
+                .split_once(',')
+                .filter(|(header, _)| header.ends_with(";base64"))
+                .ok_or_else(bad)?;
             let mut data = data.bytes();
             let mut n = 0;
             for byte in &mut prefix {
@@ -183,14 +187,10 @@ pub(super) fn images(doc: &Value, bin: &[u8], used: &[bool]) -> Result<()> {
                 };
                 n += 1;
             }
-            if header.ends_with(";base64") {
-                n = STANDARD
-                    .decode_slice(&prefix[..n], &mut decoded)
-                    .map_err(|_| bad())?;
-                &decoded[..n]
-            } else {
-                &prefix[..n]
-            }
+            n = STANDARD
+                .decode_slice(&prefix[..n], &mut decoded)
+                .map_err(|_| bad())?;
+            &decoded[..n]
         } else {
             // The view was range-checked against the BIN chunk in resources.
             let view = views.get(index(&image["bufferView"])?).ok_or_else(bad)?;

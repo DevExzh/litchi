@@ -28,7 +28,7 @@ fn fill(value: &Value, out: &mut [f64]) -> Result<()> {
     Ok(())
 }
 
-// Float32 exporters can round the homogeneous row of an affine matrix.
+// Float32 exporters can round the homogeneous row of an inverse bind matrix.
 fn affine(m: &[f64; 16]) -> bool {
     m[3].abs() <= 1e-4 && m[7].abs() <= 1e-4 && m[11].abs() <= 1e-4 && (m[15] - 1.).abs() <= 1e-4
 }
@@ -36,7 +36,8 @@ fn affine(m: &[f64; 16]) -> bool {
 fn transform(node: &Value) -> Result<Matrix> {
     if let Some(matrix) = node.get("matrix") {
         let m = numbers::<16>(matrix)?;
-        if !affine(&m)
+        // PowerPoint ignores the matrix when its last row is not exact.
+        if [m[3], m[7], m[11], m[15]] != [0., 0., 0., 1.]
             || ["translation", "rotation", "scale"]
                 .iter()
                 .any(|k| node.get(k).is_some())

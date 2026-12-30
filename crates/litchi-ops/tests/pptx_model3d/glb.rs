@@ -650,10 +650,13 @@ fn skinned_bounds_use_joint_world_and_inverse_bind_transforms() {
     }
     b[end - 4..].copy_from_slice(&1_f32.to_le_bytes());
     j["nodes"][1] = json!({"matrix":[1,0,0,0.000001,0,1,0,0,0,0,1,0,1,0,0,0.99999994]});
-    let noisy = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap();
-    assert_eq!(fit(&xml(&noisy, 1)), expected);
-    j["nodes"][1]["matrix"][3] = json!(0.01);
+    // PowerPoint ignores a node matrix whose last row is not exact.
     assert!(add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).is_err());
+    j["nodes"][1]["matrix"][3] = json!(0);
+    assert!(add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).is_err());
+    j["nodes"][1]["matrix"][15] = json!(1);
+    let exact = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap();
+    assert_eq!(fit(&xml(&exact, 1)), expected);
     j["nodes"][1] = json!({"translation":[1,0,0]});
     j["skins"][0]["joints"] = json!([1, 2]);
     let err = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap_err();
@@ -802,7 +805,10 @@ fn active_texture_signatures_are_checked_within_the_image_view() {
     check(&doc, &b);
     doc["images"] = json!([{"uri":PNG},{"bufferView":0,"mimeType":"image/png"}]);
     add_glb(&file, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+    // PowerPoint cannot export a deck whose texture URI is not Base64.
     doc["images"][0] = json!({"uri":"data:image/png,%89PNG%0D%0A%1A%0A"});
+    check(&doc, &b);
+    doc["images"][0] = json!({"uri":PNG.replace("base64,i", "base64,%69").replace('=', "%3D")});
     add_glb(&file, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
     doc["images"][0] = json!({"mimeType":"image/png","bufferView":3});
     doc["bufferViews"]
