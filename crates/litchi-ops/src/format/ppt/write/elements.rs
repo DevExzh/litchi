@@ -331,7 +331,9 @@ fn plan_rows(
     let mut staged = 0usize;
     let mut targets = Vec::new();
     for (i, node) in nodes.iter().enumerate() {
-        let mut columns = std::collections::BTreeMap::new();
+        // The registry has only c1 through c20. Index the assignments
+        // directly so they stage in cell order independent of key order.
+        let mut columns = [const { None }; 20];
         let mut size = None;
         let row = node.element() == Kind::Row;
         let props = assignments.at(i);
@@ -356,8 +358,8 @@ fn plan_rows(
                     };
                     staged = staged.saturating_add(text.len());
                     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-                    if columns
-                        .insert(col, (key.as_str(), text.to_owned()))
+                    if columns[col]
+                        .replace((key.as_str(), text.to_owned()))
                         .is_some()
                     {
                         return Err(invalid("a row cell was assigned twice"));
@@ -385,7 +387,10 @@ fn plan_rows(
             continue;
         };
         let table = super::super::elements::table(node)?;
-        for (col, (key, text)) in columns {
+        for (col, assignment) in columns.into_iter().enumerate() {
+            let Some((key, text)) = assignment else {
+                continue;
+            };
             if let Some((r, c, ..)) = table.merged_cells().find(|&(r, c, w, h)| {
                 (r, c) != (*row, col) && (r..r + h).contains(row) && (c..c + w).contains(&col)
             }) {
@@ -465,6 +470,13 @@ fn plan_cells(
                 "nested PPT group table writes are not integrated",
             ));
         };
+        if let Some((key, _)) = props.iter().find(|(k, _)| !k.eq_ignore_ascii_case("text"))
+            && super::super::elements::table(node)?.has_hidden_edges()
+        {
+            return Err(Error::new(Code::UnsupportedProperty,
+                "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint")
+                .with_format(FileFormat::Ppt).with_property_wire(key.as_str()));
+        }
         let row = Position::new(*row);
         let column = Position::new(*column);
         if let Some((_, start, len, format)) = spans.first() {

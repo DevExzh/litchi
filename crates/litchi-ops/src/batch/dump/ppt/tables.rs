@@ -389,11 +389,7 @@ fn grid(slide: usize, table: &TableShape) -> Option<Grid> {
     };
     // A wholly hidden edge requires a DrawingML copy from the first
     // such merge onward. Charge it in every revision, before compression.
-    let hidden_edges = !merges.is_empty()
-        && ((0..table.rows())
-            .any(|r| (0..table.columns()).all(|c| table.cell_shape_id(r, c).is_none()))
-            || (0..table.columns())
-                .any(|c| (0..table.rows()).all(|r| table.cell_shape_id(r, c).is_none())));
+    let hidden_edges = !merges.is_empty() && table.has_hidden_edges();
     let extra = if hidden_edges {
         extra + 4096 + cells * 256 + data.len() * 48
     } else {

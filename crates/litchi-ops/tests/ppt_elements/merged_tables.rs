@@ -386,6 +386,24 @@ fn fully_hidden_edges_survive_text_edits_and_replay() {
             props! {Key::wire("rowspan")=>2,Key::wire("colspan")=>2},
         )
         .unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some(FIRST.into());
+    item.props = Some(Props::from_wire([("FiLL", "#990000"), ("text", "A & B")]));
+    assert_eq!(
+        joined.apply(&item).unwrap_err().property_wire(),
+        Some("FiLL")
+    );
+    for mode in MODES {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let result = joined.batch_with([&item], &options).unwrap();
+        let [ItemResult::Applied(done)] = result.value() else {
+            panic!("text edit failed")
+        };
+        assert_eq!(done.warnings[0].property_wire(), Some("FiLL"));
+        let view = reopen(result.file());
+        assert_eq!(text(&view, FIRST), "A & B");
+        assert_eq!(prop(&view, FIRST, "colspan").as_deref(), Some("2"));
+    }
     let edited = reopen(&joined)
         .set(FIRST, props! {Key::wire("text")=>"A & B"})
         .unwrap();

@@ -279,7 +279,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
+        follow_up: "Use an ungrouped table without rotation or flips",
         reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
@@ -289,7 +289,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
+        follow_up: "Use an ungrouped table without rotation or flips",
         reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
@@ -299,7 +299,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
+        follow_up: "Use an ungrouped table without rotation or flips",
         reason: "To remove across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
@@ -309,7 +309,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
+        follow_up: "Use an ungrouped table without rotation or flips",
         reason: "To remove across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
@@ -320,7 +320,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
-        reason: "A covered cell cannot hold independent text, so edit the first cell of the merged range.",
+        reason: "Edit the first cell of a merged range. If a merge hides an entire grid edge, split it before formatting cells.",
     },
     GapSpec {
         subject: Subject::OperationWire {

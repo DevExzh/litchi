@@ -4973,7 +4973,7 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
+      "followUp": "Use an ungrouped table without rotation or flips",
       "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
@@ -4982,7 +4982,7 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
+      "followUp": "Use an ungrouped table without rotation or flips",
       "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
@@ -4991,7 +4991,7 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
+      "followUp": "Use an ungrouped table without rotation or flips",
       "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
@@ -5000,7 +5000,7 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
+      "followUp": "Use an ungrouped table without rotation or flips",
       "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
@@ -5010,7 +5010,7 @@
       "context": "native-cell-text",
       "code": "unsupported_capability",
       "followUp": "PPT nested tables and rich cell text",
-      "reason": "A covered cell cannot hold independent text, so edit the first cell of the merged range."
+      "reason": "Edit the first cell of a merged range. If a merge hides an entire grid edge, split it before formatting cells."
     },
     {
       "subject": "operation",
