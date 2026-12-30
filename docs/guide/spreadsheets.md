@@ -334,9 +334,10 @@ Blanks come last in either direction. If a formula used as a key has no
 cached result, recalculate and save the workbook before sorting.
 
 If an earlier command in the same batch cleared a key's result, the sort
-can use the value saved at the start of the batch for the same formula
-at the same cell. If the previous sort moved that cell, its saved key follows
-the row. Litchi warns when it uses a saved key. The result stays cleared.
+can use the last saved result for that formula. It follows the cell through
+row and column edits, shifts, sheet renames and earlier sorts. Replacing the
+formula or its cell discards the key. Litchi warns when it uses a saved key.
+The result stays cleared.
 To order rows by the updated values, recalculate before sorting.
 
 Values, styles, notes, comment threads, hyperlinks and

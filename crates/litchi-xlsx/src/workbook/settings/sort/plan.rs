@@ -47,15 +47,7 @@ fn serial(text: &str, system: DateSystem) -> Result<f64> {
     })
 }
 
-fn rank(at: Address, cell: &Cell, system: DateSystem) -> Result<Rank> {
-    let value = match cell {
-        Cell::Value(value) => value,
-        Cell::Formula(formula) => formula
-            .cached()
-            .ok_or(Error::UncalculatedSortKey(at))?
-            .value(),
-        _ => return Ok(Rank::Blank),
-    };
+fn rank(value: &Value, system: DateSystem) -> Result<Rank> {
     Ok(match value {
         Value::Number(n) => Rank::Number(n.as_f64().unwrap_or_default()),
         Value::Text(s) => Rank::Text(text_key(s.as_str())),
@@ -76,16 +68,10 @@ impl Order {
         sheet: &Worksheet,
         area: Rect,
         keys: &[Key],
-        system: DateSystem,
-        prior: Option<(&crate::Package, &mut crate::sort::BatchKeys)>,
+        book: &crate::Workbook,
+        mut used: Option<&mut Option<Address>>,
     ) -> Result<Self> {
-        let mut previous = prior
-            .map(|(book, used)| {
-                book.workbook_ref()
-                    .sheet(sheet.name())
-                    .map(|old| (old.filter(|old| old.part_uri() == sheet.part_uri()), used))
-            })
-            .transpose()?;
+        let system = book.date_system();
         let start = area.start().row();
         let first = start.get();
         let index = |row: u32| (row - first) as usize;
@@ -108,39 +94,24 @@ impl Order {
             for (cell, value) in sheet.cells(range)? {
                 let i = index(cell.row().get());
                 if !hidden[i] {
-                    values[i] = match rank(cell, value, system) {
-                        Err(Error::UncalculatedSortKey(_))
-                            if let Some((Some(old), context)) = &mut previous
-                                && let Cell::Formula(now) = value =>
-                        {
-                            let from = context.source(sheet.position(), cell)?;
-                            let entry = old
-                                .store()?
-                                .entry(from)
-                                .ok_or(Error::UncalculatedSortKey(cell))?;
-                            let Cell::Formula(before) = &entry.cell else {
-                                return Err(Error::UncalculatedSortKey(cell));
-                            };
-                            let same = if from == cell {
-                                now.text() == before.text()
-                            } else {
-                                now.text()
-                                    == crate::raw::formula::translate(
-                                        before.text(),
-                                        from.row().get(),
-                                        0,
-                                        cell.row().get(),
-                                        0,
-                                    )
-                            };
-                            if !same || now.kind() != before.kind() {
-                                return Err(Error::UncalculatedSortKey(cell));
-                            }
-                            context.used.get_or_insert(cell);
-                            rank(cell, &entry.cell, system)?
+                    let value = match value {
+                        Cell::Value(v) => v,
+                        Cell::Formula(f) => match f.cached() {
+                            Some(cache) => cache.value(),
+                            None => {
+                                let value = book
+                                    .sort_keys
+                                    .get(sheet.part_uri(), cell)
+                                    .ok_or(Error::UncalculatedSortKey(cell))?;
+                                used.as_deref_mut()
+                                    .ok_or(Error::UncalculatedSortKey(cell))?
+                                    .get_or_insert(cell);
+                                value
+                            },
                         },
-                        other => other?,
+                        _ => continue,
                     };
+                    values[i] = rank(value, system)?;
                 }
             }
             // A bottom-up merge uses the inverse map as scratch. Taking

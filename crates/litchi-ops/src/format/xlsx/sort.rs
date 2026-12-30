@@ -68,7 +68,7 @@ pub(super) fn set(
     target: TargetArg<'_>,
     props: Props<'_>,
     limits: &SemanticLimits,
-    mut prior: Option<(&mut super::write::SortSource, (&mut Vec<Error>, usize))>,
+    warnings: Option<(&mut Vec<Error>, usize)>,
 ) -> Result<Commit> {
     let mut rest = Props::new();
     let mut protection = Props::new();
@@ -155,19 +155,16 @@ pub(super) fn set(
         (commit.into_parts().2, bytes)
     };
     let options = super::feature_write::part_edit_options(&input, max);
-    let original = prior
-        .as_ref()
-        .map(|(old, _)| old.0.editor_for_write_with_snapshot_limit(max))
-        .transpose()?;
-    let fallback = original
-        .as_ref()
-        .zip(prior.as_mut())
-        .map(|(book, (source, _))| {
-            source.1.used = None;
-            (book, &mut source.1)
-        });
+    let mut used = None;
     let (native, skipped) = input
-        .sort_rows_with_prior(position, area, &keys, header, options, fallback)
+        .sort_rows_reporting_keys(
+            position,
+            area,
+            &keys,
+            header,
+            options,
+            warnings.as_ref().map(|_| &mut used),
+        )
         .map_err(|e| {
             Error::from(e)
                 .with_format(FileFormat::Xlsx)
@@ -190,9 +187,7 @@ pub(super) fn set(
     }
     let changed = !source.same_content(&after)?;
     let mut commit = file.publish_with_limit(source, after, changed, proof, max)?;
-    if let Some((source, (warnings, index))) = prior
-        && let Some(at) = source.1.used
-    {
+    if let (Some((warnings, index)), Some(at)) = (warnings, used) {
         let message = format!(
             "Sort used the saved result for {at} from before this batch. Recalculate and sort again to use updated values."
         );

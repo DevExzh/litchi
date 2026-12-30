@@ -512,6 +512,7 @@ impl WorkbookOptions {
 /// verb (open, edit, apply, save) lives on the package.
 #[derive(Debug, Clone)]
 pub struct Workbook {
+    pub(crate) sort_keys: super::edit::arrays::BatchKeys,
     pub(super) inner: Arc<Inner>,
     /// The policies of this snapshot that do not belong to its state;
     /// snapshots derived from it by edits share them.
@@ -581,6 +582,7 @@ impl Workbook {
         policy.semantic_limits = limits;
         Self {
             inner: Arc::clone(&self.inner),
+            sort_keys: self.sort_keys.clone(),
             policy: Some(Arc::new(policy)),
         }
     }
@@ -776,6 +778,7 @@ impl Workbook {
                 })
             });
         Ok(Self {
+            sort_keys: source.map_or_else(Default::default, |s| s.sort_keys.clone()),
             inner: Arc::new(Inner {
                 package,
                 workbook_uri,

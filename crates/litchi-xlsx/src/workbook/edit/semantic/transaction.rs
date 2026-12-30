@@ -4178,8 +4178,10 @@ impl Edit {
                     .as_ref()
                     .is_some_and(|n| n.as_str() != base.inner.sheets[i].name)
             });
+        let mut sort_keys = base.sort_keys.clone();
         needs_recalculation |= super::super::arrays::invalidate(
             &base,
+            &mut sort_keys,
             &mut sheets,
             catalog,
             requested_defined_names.as_deref(),
@@ -6018,7 +6020,8 @@ impl Edit {
                 overlay,
             )?;
         }
-        let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        let mut workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        workbook.sort_keys = sort_keys;
         if !effective_renames.is_empty() {
             // A new sheet can reuse a renamed sheet's source name. Resolve
             // each owner in its own catalog, then read the final XML and

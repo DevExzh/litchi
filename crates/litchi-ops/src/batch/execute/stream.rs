@@ -571,7 +571,11 @@ impl File {
             Ok(())
         };
         let commit = self.edit_group(edit_options, coalesce, |edit| {
+            #[cfg(feature = "xlsx")]
+            edit.xlsx_sort_batch(true);
             let outcome = execute(edit);
+            #[cfg(feature = "xlsx")]
+            edit.xlsx_sort_batch(false);
             // A later command may itself fail because a link has just
             // lost its target. Report the earlier unresolved removal.
             #[cfg(feature = "ppt")]

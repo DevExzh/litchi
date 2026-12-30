@@ -449,3 +449,6 @@ fn a_second_sort_uses_the_saved_key_of_the_moved_formula() {
         assert_eq!(read(out.file(), "/Sheet1/B2", "cachedValue"), None);
     }
 }
+
+#[path = "xlsx_sort/saved_keys.rs"]
+mod saved_keys;

@@ -623,8 +623,6 @@ struct Savepoint {
 /// closure; no partial commit can escape. Dropping or unwinding discards it.
 /// Reads observe successful changes staged so far.
 pub struct Edit {
-    #[cfg(feature = "xlsx")]
-    sort_source: Option<crate::format::xlsx::write::SortSource>,
     #[cfg(feature = "ppt")]
     ppt_removals: Option<Box<litchi_ppt::package::edit::SlideRemovals>>,
     identity: Arc<()>,
@@ -761,11 +759,6 @@ impl File {
             admit(self)?;
             let identity = Arc::new(());
             let mut edit = Edit {
-                #[cfg(feature = "xlsx")]
-                sort_source: match self {
-                    File::Xlsx(handle) => Some((handle.clone(), Default::default())),
-                    _ => None,
-                },
                 identity: Arc::clone(&identity),
                 // Coalescers operate on the format leaf.  A signed facade
                 // keeps the same signed disposition on that leaf, while the
@@ -1024,8 +1017,6 @@ impl Edit {
             let odp_replay = self.odp_replay;
             #[cfg(feature = "ppt")]
             let removals = self.ppt_removals.take();
-            #[cfg(feature = "xlsx")]
-            let mut sort_source = self.sort_source.clone();
             let result = self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
@@ -1056,12 +1047,7 @@ impl Edit {
                 #[cfg(feature = "xlsx")]
                 File::Xlsx(handle) => wrap_xlsx(
                     handle,
-                    handle.set_with_prior(
-                        target,
-                        props,
-                        &operation_limits,
-                        sort_source.as_mut().zip(_warnings),
-                    )?,
+                    handle.set_reporting(target, props, &operation_limits, _warnings)?,
                     (),
                 ),
                 #[cfg(feature = "xlsb")]
@@ -1132,10 +1118,6 @@ impl Edit {
                 #[allow(unreachable_patterns)]
                 _ => Err(pending()),
             });
-            #[cfg(feature = "xlsx")]
-            if result.is_ok() {
-                self.sort_source = sort_source;
-            }
             #[cfg(feature = "ppt")]
             {
                 self.ppt_removals = removals;

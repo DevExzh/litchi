@@ -331,7 +331,8 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     scan_removal_dependencies(&base, &parts, &removed, &detached_workbook_relationships)?;
 
     let mut strings = super::strings::SharedStrings::new(&base);
-    super::arrays::remove_tabs(&base, &removed, &mut parts, &mut strings)?;
+    let mut sort_keys = base.sort_keys.clone();
+    super::arrays::remove_tabs(&base, &removed, &mut parts, &mut strings, &mut sort_keys)?;
     for position in &removed {
         let sheet = &base.inner.sheets[*position];
         strings.worksheet(
@@ -350,7 +351,8 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         change.validate(&package)?;
         change.apply(&mut package)?;
     }
-    let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+    let mut workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+    workbook.sort_keys = sort_keys;
     if let Some(appended) = appended {
         appended.adopt(&workbook);
     } else {

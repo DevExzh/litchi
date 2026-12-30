@@ -26,8 +26,6 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
-pub(crate) type SortSource = (Xlsx, xlsx::sort::BatchKeys);
-
 /// Complete result of one XLSX cell operation.
 ///
 /// The native source and target snapshots remain alongside the native patch;
@@ -374,22 +372,22 @@ impl Xlsx {
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        self.set_with_prior(target, props, limits, None)
+        self.set_reporting(target, props, limits, None)
     }
 
-    pub(crate) fn set_with_prior<'v>(
+    pub(crate) fn set_reporting<'v>(
         &self,
         target: TargetArg<'_>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
-        prior: Option<(&mut SortSource, (&mut Vec<Error>, usize))>,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<Commit> {
         if self.signature() == super::Signature::Signed {
             self.check_source_for_replay()?;
         } else {
             self.check_source_for_replay()?;
         }
-        let result = self.set_inner(target, props, limits, prior);
+        let result = self.set_inner(target, props, limits, warnings);
         if self.signature() == super::Signature::Signed {
             self.check_source_for_replay()?;
         } else {
@@ -417,7 +415,7 @@ impl Xlsx {
         target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
-        prior: Option<(&mut SortSource, (&mut Vec<Error>, usize))>,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<Commit> {
         let props = Props::from_props(props)?;
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
@@ -451,7 +449,7 @@ impl Xlsx {
             .iter()
             .any(|(key, _)| super::sort::TABLE.lookup(key.as_str()).is_some())
         {
-            return super::sort::set(self, target, props, limits, prior);
+            return super::sort::set(self, target, props, limits, warnings);
         }
         if let Some(commit) = self.try_set_merge(&target, &props, limits)? {
             return Ok(commit);

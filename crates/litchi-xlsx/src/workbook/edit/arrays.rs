@@ -11,7 +11,9 @@ use litchi_sheet::formula::results::Dependencies;
 use std::collections::BTreeMap;
 
 mod catalog;
+mod keys;
 use catalog::{Catalog, Source};
+pub(crate) use keys::BatchKeys;
 mod presence;
 pub(crate) use litchi_sheet::formula::results::Event;
 pub(crate) use presence::has_formula;
@@ -31,6 +33,7 @@ fn input(action: &Action) -> bool {
 
 pub(super) fn invalidate(
     book: &Workbook,
+    keys: &mut BatchKeys,
     edits: &mut Edits,
     catalog: bool,
     names: Option<&[crate::raw::DefinedName]>,
@@ -61,6 +64,7 @@ pub(super) fn invalidate(
         Event::Values
     };
     let stale = stale(book, edits, event, &hidden, names, None)?;
+    keys.update(book, &stale, edits, event, None)?;
     let mut changed = false;
     for (position, cells) in stale.sheets {
         let targets = &mut edits.entry(position).or_default().cells;
@@ -345,6 +349,9 @@ pub(crate) fn invalidate_parts(
         names.as_deref(),
         Some(staged),
     )?;
+    staged
+        .sort_keys
+        .update(book, &stale, &Edits::new(), event, None)?;
     if stale.removes_shared_strings {
         staged.request_string_census();
     }
@@ -434,15 +441,11 @@ pub(super) fn remove_tabs(
     removed: &std::collections::BTreeSet<usize>,
     parts: &mut Vec<super::PartChange>,
     strings: &mut super::strings::SharedStrings<'_>,
+    keys: &mut BatchKeys,
 ) -> Result<()> {
-    let stale = stale(
-        book,
-        &Edits::new(),
-        Event::Sheets { rewrites: true },
-        &[],
-        None,
-        None,
-    )?;
+    let event = Event::Sheets { rewrites: true };
+    let stale = stale(book, &Edits::new(), event, &[], None, None)?;
+    keys.update(book, &stale, &Edits::new(), event, Some(removed))?;
     for (position, cells) in stale.sheets {
         if removed.contains(&position) {
             continue;
