@@ -332,3 +332,19 @@ fn the_front_of_a_distant_mesh_must_clear_the_camera() {
         }
     }
 }
+
+#[test]
+fn reject_scenes_whose_only_mesh_has_no_faces() {
+    let (j, b) = triangle();
+    for mode in 0..=4 {
+        let mut doc = j.clone();
+        doc["meshes"][0]["primitives"][0]["mode"] = json!(mode);
+        if mode == 4 {
+            doc["nodes"][0]["scale"] = json!([1, 0, 0]);
+        }
+        let data = source(&serde_json::to_vec(&doc).unwrap(), &b);
+        let e = add_glb(&new(), &data).expect_err("no faces");
+        assert_eq!(e.code(), Code::InvalidValue);
+        assert!(e.message().contains("triangles"), "{e}");
+    }
+}

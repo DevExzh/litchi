@@ -110,6 +110,7 @@ impl Bounds {
         }
         let lo: Point = numbers(&accessor["min"])?;
         let hi: Point = numbers(&accessor["max"])?;
+        let mut local = [(0., 0.); 3];
         // Each row gives an interval in one world axis. Select each corner
         // component by the sign of its coefficient, including reflections.
         for (i, row) in world.iter().enumerate() {
@@ -127,6 +128,13 @@ impl Bounds {
             if !low.is_finite() || !high.is_finite() {
                 return Err(invalid("GLB transform overflow"));
             }
+            local[i] = (low, high);
+        }
+        // A point or line contributes no renderable surface to the camera fit.
+        if local.iter().filter(|(lo, hi)| lo < hi).count() < 2 {
+            return Ok(());
+        }
+        for (i, (low, high)) in local.into_iter().enumerate() {
             self.min[i] = self.min[i].min(low);
             self.max[i] = self.max[i].max(high);
         }
@@ -196,6 +204,11 @@ impl Fit {
                     .checked_sub(parts.len())
                     .ok_or_else(|| invalid("too many GLB primitive instances"))?;
                 for part in parts {
+                    match part.get("mode").map(index).transpose()?.unwrap_or(4) {
+                        0..=3 => continue,
+                        4..=6 => {},
+                        _ => return Err(invalid("invalid GLB primitive mode")),
+                    }
                     let position = &part["attributes"]["POSITION"];
                     let accessor = position
                         .as_u64()
@@ -205,6 +218,11 @@ impl Fit {
                     bounds.include(accessor, world)?;
                 }
             }
+        }
+        if !bounds.min[0].is_finite() {
+            return Err(invalid(
+                "GLB scene has no visible triangles. Export surfaces instead of only points or lines.",
+            ));
         }
         let size: Point = std::array::from_fn(|i| bounds.max[i] - bounds.min[i]);
         let side = size.iter().copied().fold(0., f64::max);
