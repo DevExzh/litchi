@@ -13,6 +13,7 @@ use std::ops::Range;
 mod dimensions;
 mod table;
 pub use dimensions::{FormulaResult, Layout, Line, OutdatedResult, Resize, ResultCell};
+pub(crate) use table::references::formulas;
 mod page;
 mod pivot;
 pub(crate) mod print;
