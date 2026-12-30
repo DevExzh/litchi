@@ -279,3 +279,20 @@ fn disjoint_merges_keep_separate_covered_runs_in_a_batch() {
 
 #[path = "structure/padding.rs"]
 mod padding;
+
+#[test]
+fn deleting_the_only_input_identifies_the_range_owner() {
+    let names = r#"<table:named-expressions><table:named-range table:name="Revenue" table:base-cell-address="$S.$A$1" table:cell-range-address="$S.$B$2"/></table:named-expressions>"#;
+    let validation = r#"<table:content-validations><table:content-validation table:name="Allowed" table:condition="of:cell-content()&gt;[S.$B$2]" table:base-cell-address="S.B1"/></table:content-validations>"#;
+    for (before, after, owner) in [("", names, "Revenue"), (validation, "", "Allowed")] {
+        let file = input("", before, ROWS, "", after);
+        for path in ["/S/row[2]", "/S/col[B]"] {
+            let err = file.remove(path).unwrap_err();
+            let detail = std::error::Error::source(&err).unwrap().to_string();
+            assert!(
+                detail.contains(owner) && detail.contains("$B$2"),
+                "{detail}"
+            );
+        }
+    }
+}

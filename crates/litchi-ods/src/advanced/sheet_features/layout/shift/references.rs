@@ -14,6 +14,8 @@ pub(super) struct Origin {
     /// Replacement for a lost input in a tracked cell formula. Address
     /// attributes and rule origins must still name valid cells.
     pub deleted: Option<&'static str>,
+    /// The definition in content.xml, for a refusal about its last input.
+    pub owner: Option<usize>,
 }
 
 /// One end of a reference as it is spelled: `$'It''s'`, `.` or `!`, `$A$1`.
@@ -320,6 +322,18 @@ impl Grid<'_> {
                 }
                 if let Some(error) = origin.deleted {
                     return Ok(Some(error.to_owned()));
+                }
+                if let Some(i) = origin.owner {
+                    let s = &self.spans[i];
+                    let owner = sf::attribute(self.xml, s, b"table:name")?
+                        .or(sf::attribute(self.xml, s, b"calcext:base-cell-address")?)
+                        .or(sf::attribute(self.xml, s, b"style:base-cell-address")?)
+                        .unwrap_or_default();
+                    return invalid(format!(
+                        "ODS {} '{owner}' still references '{}'. Retarget it before deleting the line",
+                        s.local,
+                        text()
+                    ));
                 }
                 return invalid(format!(
                     "ODS edit would delete the referenced range '{}'",

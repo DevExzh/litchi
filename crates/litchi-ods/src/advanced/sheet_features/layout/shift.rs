@@ -398,6 +398,7 @@ impl Grid<'_> {
                 fixed_offsets: named,
                 planes: results.is_some() && (s.local == "table-cell" || named),
                 deleted: None,
+                owner: parent.and((named || validation || conditional || map).then_some(index)),
             };
             if map || validation || conditional || named {
                 let base = attrs
