@@ -1227,6 +1227,18 @@ pub(crate) fn connector(
     sites: [Option<Option<(u32, u32)>>; 2],
     dml: &str,
 ) -> Result<Vec<u8>> {
+    let change = connection_edit(xml, span, sites, dml)?;
+    let mut splices = super::Splices::new();
+    splices.replace(change.span, change.value);
+    splices.apply(xml)
+}
+
+pub(in crate::opened) fn connection_edit(
+    xml: &[u8],
+    span: Range<usize>,
+    sites: [Option<Option<(u32, u32)>>; 2],
+    dml: &str,
+) -> Result<crate::opened::geometry::Replacement> {
     fn rank(local: &[u8]) -> u8 {
         match local {
             b"cxnSpLocks" => 0,
@@ -1279,12 +1291,10 @@ pub(crate) fn connector(
         });
     }
     let after = super::rewrite_scoped_properties(props, &[], &changes, rank, Some(&scope))?;
-    let mut splices = super::Splices::new();
-    splices.replace(
-        span.start + node.span.start..span.start + node.span.end,
-        after,
-    );
-    splices.apply(xml)
+    Ok(crate::opened::geometry::Replacement {
+        span: span.start + node.span.start..span.start + node.span.end,
+        value: after,
+    })
 }
 
 pub(crate) fn identity(xml: &[u8], span: Range<usize>, tag: Range<usize>) -> Result<()> {

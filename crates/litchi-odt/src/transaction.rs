@@ -1729,8 +1729,9 @@ impl Edit {
     }
 
     /// Stages removal of a body node with everything inside it. A range
-    /// bookmark or a comment loses its end marker with it. Cells and rows
-    /// with vertically merged cells keep the table grid and are refused.
+    /// bookmark or a comment loses its end marker with it. Removing a row
+    /// shortens vertical merges, keeping each merged cell in its first
+    /// surviving row. Individual cells cannot be removed.
     ///
     /// # Errors
     ///
