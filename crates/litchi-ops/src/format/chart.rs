@@ -39,6 +39,7 @@ pub(crate) mod layout;
 mod plot;
 mod points;
 mod preset;
+mod reference;
 mod series;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
 mod type_changes;
@@ -47,8 +48,8 @@ use litchi_drawingml::chart::authoring::{
     Variant,
 };
 use litchi_drawingml::chart::data::TitleText;
-use litchi_drawingml::chart::edit::SeriesFormat;
 use litchi_drawingml::chart::edit::formatting::Formatting;
+use litchi_drawingml::chart::edit::{ReferenceLine, SeriesFormat};
 use litchi_drawingml::chart::plot_area::TypeGroup;
 use litchi_drawingml::chart::reader::Header;
 use litchi_drawingml::chart::types::{AxisType, LegendPosition};
@@ -349,6 +350,7 @@ pub(crate) enum FormatKey {
     QuartileMethod,
     ParentLabelLayout,
     Preset,
+    ReferenceLine,
     Series(u8),
     Detail(u8),
     SecondaryAxis,
@@ -586,8 +588,28 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
 
 use formatting::extra_alias;
 
+pub(crate) static REFERENCE_ALIASES: &[crate::registry::PropAlias] = &[
+    crate::registry::PropAlias {
+        alias: "refline",
+        name: reference::KEY,
+    },
+    crate::registry::PropAlias {
+        alias: "targetline",
+        name: reference::KEY,
+    },
+];
+
 fn format_index(key: &str) -> Option<usize> {
-    let key = if preset::is_key(key) { "preset" } else { key };
+    let key = if preset::is_key(key) {
+        "preset"
+    } else if REFERENCE_ALIASES
+        .iter()
+        .any(|a| key.eq_ignore_ascii_case(a.alias))
+    {
+        reference::KEY
+    } else {
+        key
+    };
     const ORDER: [usize; FORMAT_PROPS.len()] = {
         let mut names = [""; FORMAT_PROPS.len()];
         let mut i = 0;
@@ -774,6 +796,10 @@ const CORE_FORMATS: &[(FormatKey, PropSpec)] = &[
         read_write("parentLabelLayout", ValueType::Text),
     ),
     (FormatKey::Preset, write_only("preset", ValueType::Text)),
+    (
+        FormatKey::ReferenceLine,
+        read_write(reference::KEY, ValueType::Text),
+    ),
 ];
 
 const DETAIL_START: usize = TEXT_START + formatting::ROWS.len();
@@ -1108,6 +1134,7 @@ fn without_theme(format: &mut SeriesFormat) {
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
 pub(crate) struct AddProps {
+    pub(crate) reference: Option<Box<ReferenceLine>>,
     pub(crate) formatting: Option<Box<formatting::Changes>>,
     pub(crate) requested: Vec<FormatKey>,
     pub(crate) markers: defaults::Markers,
@@ -1242,6 +1269,12 @@ impl AddProps {
         let appearance = &mut self.appearance;
         match key {
             FormatKey::Preset => return self.preset(value),
+            FormatKey::ReferenceLine => {
+                self.reference = reference::parse(
+                    value,
+                    Some(self.variant.unwrap_or(Variant::new(Kind::Column))),
+                )?
+            },
             FormatKey::Detail(i) => self.formats.push(points::add(i, value)?),
             FormatKey::Formatting(field) => {
                 return formatting::assign(
@@ -1600,6 +1633,10 @@ impl AddProps {
             };
             spec = spec.with_series_kinds(kinds);
         }
+        if let Some(line) = self.reference {
+            reference::check_data(&spec)?;
+            spec = spec.with_reference_line(*line);
+        }
         admission::validate(&spec, &self.requested)?;
         defaults::check_add(&spec, &self.requested);
         Ok(spec)
@@ -1670,6 +1707,7 @@ pub(crate) struct AxisSummary {
 /// The read projection of one chart part.
 #[derive(Debug, Clone)]
 pub(crate) struct Summary {
+    reference: Option<Box<reference::Target>>,
     header: Header,
     formatting: std::sync::OnceLock<std::sync::Arc<Formatting>>,
     pub(crate) variant: Option<Variant>,
@@ -1819,10 +1857,12 @@ impl Summary {
             header: Header::default(),
             formatting: Default::default(),
             extended: true,
+            reference: None,
         }
     }
 
-    pub(crate) fn of(chart: Chart) -> Self {
+    pub(crate) fn of(mut chart: Chart) -> Self {
+        let reference = reference::take(&mut chart);
         let mut series: Vec<_> = chart
             .plot_area
             .type_groups
@@ -1885,6 +1925,7 @@ impl Summary {
             series.sort_by_key(|s| s.index);
         }
         Self {
+            reference,
             variant: Variant::of(&chart),
             title: title_text(chart.title.as_ref()),
             legend: chart.legend.as_ref().map(|legend| legend.position),
@@ -1964,6 +2005,7 @@ impl Summary {
             });
         }
         match key {
+            FormatKey::ReferenceLine => self.reference.as_deref().map(reference::display),
             FormatKey::Detail(i) => points::value(self, i),
             FormatKey::Axis(i) => self.chart_axis_value(i),
             FormatKey::Series(i) => match FORMAT_PROPS[usize::from(i)].1.name {
@@ -2027,6 +2069,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
         FormatKey::Axis(_)
         | FormatKey::Formatting(_)
         | FormatKey::Detail(_)
+        | FormatKey::ReferenceLine
         | FormatKey::Preset => return None,
         FormatKey::Colors => {
             let colors: Vec<String> = if appearance.colors.is_empty() {
@@ -2223,6 +2266,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
+    pub(crate) reference: Option<Option<Box<ReferenceLine>>>,
     pub(crate) requested: Vec<FormatKey>,
     pub(crate) markers: defaults::Markers,
     pub(crate) formatting: Option<Box<formatting::Changes>>,
@@ -2362,6 +2406,13 @@ impl ChartEdit {
         points::check_markers(&self.requested, key)?;
         if let FormatKey::Detail(i) = key {
             return self.detail(summary, i, value);
+        }
+        if key == FormatKey::ReferenceLine {
+            if self.reference.is_some() {
+                return Err(Assigned::duplicate(reference::KEY, property));
+            }
+            self.reference = Some(reference::parse(value, variant)?);
+            return Ok(());
         }
         if key == FormatKey::Preset {
             if self.requested.contains(&key) {
@@ -2583,7 +2634,7 @@ impl ChartEdit {
     /// Apply the edit to a chart part; `None` when nothing changes.
     /// `embedded` says whether the host keeps the chart's data in an
     /// embedded workbook; without one, replaced data is written inline.
-    pub(crate) fn apply(mut self, xml: Vec<u8>, embedded: bool) -> Result<Option<Edited>> {
+    fn apply_plain(mut self, xml: Vec<u8>, embedded: bool) -> Result<Option<Edited>> {
         let extended = litchi_drawingml::chart::chartex::is_chartex(&xml);
         if extended && self.rebuild.is_none() {
             // A warning retry can leave only a frame edit in the host.
@@ -2724,7 +2775,8 @@ impl ChartEdit {
     /// existing drawing transaction, without a second package editor.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     pub(crate) fn worksheet_formats(&self) -> Option<(u32, Vec<SeriesFormat>)> {
-        if self.formatting.is_some()
+        if self.reference.is_some()
+            || self.formatting.is_some()
             || !self.axis_changes.is_empty()
             || !self.axis_ranges.is_empty()
         {
@@ -2794,7 +2846,8 @@ impl ChartEdit {
     }
 
     fn only_axis_fields(&self) -> bool {
-        self.formatting.is_none()
+        self.reference.is_none()
+            && self.formatting.is_none()
             && self.title.is_none()
             && self.legend.is_none()
             && self.categories.is_none()
@@ -2953,9 +3006,10 @@ fn missing_series(property: &'static str) -> Error {
 /// from it so the workbook keeps matching the chart's caches.
 pub(crate) fn embedded_spec(xml: &[u8]) -> Option<Spec> {
     use litchi_drawingml::chart::authoring::Binding;
-    let chart =
+    let mut chart =
         litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
             .ok()?;
+    reference::take(&mut chart);
     // Recover series order and axis membership exactly as for a rebuild.
     // Only the data and worksheet layout are needed for the embedded file.
     let spec = Spec::of(&chart)

@@ -439,6 +439,27 @@ Stock charts keep their series colors. Visible markers follow the line color
 unless the command sets a marker color. Scatter charts with hidden lines
 color the markers, and 3D line charts color the bands.
 
+## Chart reference lines
+
+Use `referenceline`, `refline` or `targetline` to draw a target across at
+least two categories on a 2D column, line or area chart in XLSX, XLSB,
+PPTX or DOCX. A combination of those plots uses the first value axis.
+
+```sh
+litchi add sales.xlsx /Sheet1 --type chart --prop chartType=column \
+  --prop categories=Jan,Feb,Mar --prop data=Sales:95,130,118 \
+  --prop referenceline=100:FF0000:Target:dash
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop refline=120:007744:Goal:solid
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop referenceline=none
+```
+
+A number alone draws a dashed red line named `Target`. The optional fields
+are color, label and dash pattern. A label can also precede the color.
+Use `none` to remove the line. The chart reports the line separately from
+its data series, so their numbers stay the same when you add or remove it.
+When you replace the data and categories, the line spans the new categories.
+A constant data series you supplied stays a data series.
+
 ## Chart plot options
 
 On classic DOCX, PPTX and XLSX charts, use these properties with `add` or
