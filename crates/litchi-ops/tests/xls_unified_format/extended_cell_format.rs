@@ -295,20 +295,13 @@ fn active_fill_patterns_use_excel_palette_indices_in_either_order() {
     let original = fixture();
     let source = open_owner(&original, false);
     let path = "/Data/A1";
+    let pattern = ("fillPattern", "lightGrid");
+    let red = ("fill", "#FF0000");
     for (props, expected) in [
-        (props! {Key::wire("fillPattern") => "lightGrid"}, (64, 65)),
-        (
-            props! {Key::wire("fillPattern") => "lightGrid", Key::wire("fillBg") => "#00FF00"},
-            (64, 11),
-        ),
-        (
-            props! {Key::wire("fillPattern") => "lightGrid", Key::wire("fill") => "#FF0000"},
-            (10, 65),
-        ),
-        (
-            props! {Key::wire("fill") => "#FF0000", Key::wire("fillPattern") => "lightGrid"},
-            (10, 65),
-        ),
+        (Props::from_wire([pattern]), (64, 65)),
+        (Props::from_wire([pattern, ("fillBg", "#00FF00")]), (64, 11)),
+        (Props::from_wire([pattern, red]), (10, 65)),
+        (Props::from_wire([red, pattern]), (10, 65)),
     ] {
         let commit = source
             .edit(|tx| tx.set(path, props.clone()).map(|_| ()))
