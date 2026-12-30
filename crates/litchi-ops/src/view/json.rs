@@ -90,6 +90,16 @@ enum Inner<'f> {
 }
 
 impl Json<'_> {
+    /// Write this view as indented JSON, without a trailing newline.
+    /// Buffer the writer when targeting a file or standard output.
+    ///
+    /// # Errors
+    /// Returns the serialization or output error. The writer may hold a
+    /// partial document.
+    pub fn write_pretty(&self, writer: &mut dyn std::io::Write) -> std::io::Result<()> {
+        serde_json::to_writer_pretty(writer, self).map_err(Into::into)
+    }
+
     /// A DOC view.
     #[cfg(feature = "doc")]
     pub(crate) fn doc(json: crate::format::doc::views::Json) -> Self {

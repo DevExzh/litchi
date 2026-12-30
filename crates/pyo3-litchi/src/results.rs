@@ -72,6 +72,8 @@ pub struct ItemResult {
     success: bool,
     /// A successful item: whether it changed the document.
     changed: Option<bool>,
+    /// Standalone JSON value of a successful batch read, otherwise None.
+    output: Option<Output>,
     /// A successful add: the new element's canonical path.
     path: Option<Path>,
     /// A successful set with ``find``: the number of matches.
@@ -84,6 +86,21 @@ pub struct ItemResult {
     error: Option<String>,
     /// A failed item: how to recover, or None.
     suggestion: Option<String>,
+}
+
+// Decode on access so callers can inspect status without materializing a
+// potentially large tree of Python objects for every successful read.
+#[derive(Clone, Debug, PartialEq)]
+struct Output(Box<str>);
+
+impl<'py> IntoPyObject<'py> for &Output {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        py.import("json")?.call_method1("loads", (self.0.as_ref(),))
+    }
 }
 
 /// An error code attribute: `litchi_py.ErrorCode` in Python.
@@ -107,6 +124,7 @@ impl ItemResult {
             index,
             success: false,
             changed: None,
+            output: None,
             path: None,
             matched: None,
             warnings: Vec::new(),
@@ -125,6 +143,12 @@ impl ItemResult {
                     .map(|path| Path::from_text(&path.to_string()))
                     .transpose()?;
                 out.matched = applied.matched();
+            },
+            litchi::ItemResult::Read(read) => {
+                out.success = true;
+                out.changed = Some(false);
+                out.output = Some(Output(read.json().into()));
+                out.warnings = read.warnings.iter().map(ItemWarning::from).collect();
             },
             litchi::ItemResult::Failed(error) => {
                 out.warnings = error.warnings().iter().map(ItemWarning::from).collect();
