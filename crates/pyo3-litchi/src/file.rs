@@ -305,7 +305,7 @@ impl File {
     ///         format has no such element ("unsupported_path")
     ///     UnsupportedError: (a ValueError) If Litchi cannot read the
     ///         element or the format yet ("unsupported_capability")
-    ///     ProtectedError: (a ValueError) If the file is encrypted
+    ///     ProtectedError: (a ValueError) If the file is locked
     ///     PropertyError: (a ValueError) If an argument is negative
     ///     LitchiError: If the view exceeds max_nodes ("output_too_large")
     ///     IoError: (an OSError) If the file is closed or changed on disk
@@ -379,7 +379,7 @@ impl File {
     ///         ("invalid_selector") or its scope path does not resolve
     ///     UnsupportedError: (a ValueError) If Litchi cannot query the
     ///         format yet ("unsupported_capability")
-    ///     ProtectedError: (a ValueError) If the file is encrypted
+    ///     ProtectedError: (a ValueError) If the file is locked
     ///     PropertyError: (a ValueError) If an argument is negative
     ///     LitchiError: If more than max_nodes nodes match
     ///         ("output_too_large"); pass a limit
@@ -421,7 +421,7 @@ impl File {
     ///         ("invalid_argument")
     ///     UnsupportedError: (a ValueError) If the format or the mode is not
     ///         supported ("unsupported_capability")
-    ///     ProtectedError: (a ValueError) If the file is encrypted
+    ///     ProtectedError: (a ValueError) If the file is locked
     ///     IoError: (an OSError) If the file is closed or changed on disk
     #[pyo3(signature = (mode, *, json = false))]
     fn view<'py>(
@@ -470,7 +470,7 @@ impl File {
     ///     The text
     ///
     /// Raises:
-    ///     ProtectedError: (a ValueError) If the file is encrypted
+    ///     ProtectedError: (a ValueError) If the file is locked
     ///     IoError: (an OSError) If the file is closed or changed on disk
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         let file = self.handle()?;
@@ -503,7 +503,7 @@ impl File {
     ///     .ppt without core properties)
     ///
     /// Raises:
-    ///     ProtectedError: (a ValueError) If the file is encrypted
+    ///     ProtectedError: (a ValueError) If the file is locked
     ///     IoError: (an OSError) If the file is closed or changed on disk
     fn metadata<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let file = self.handle()?;
@@ -565,7 +565,7 @@ impl File {
     ///         did-you-mean suggestion) or a value is invalid
     ///     UnsupportedError: (a ValueError) If the format cannot set this
     ///         property or element yet ("unsupported_capability")
-    ///     ProtectedError: (a ValueError) If the file is encrypted or signed
+    ///     ProtectedError: (a ValueError) If the file is locked or signed
     ///         (call ``unsign()`` first)
     ///     IoError: (an OSError) If the file is closed or changed on disk
     fn set(&self, py: Python<'_>, target: TargetArg, props: PropsArg) -> PyResult<File> {
@@ -1143,6 +1143,8 @@ impl File {
     ///         replaced
     ///     xlsx_xml_attribute_limit: Optional aggregate XML attribute ceiling
     ///         for authored XLSX output
+    ///     new_password: Change the password on this OOXML output only
+    ///     remove_password: Save this OOXML output in plaintext
     ///
     /// Returns:
     ///     The number of bytes written
@@ -1156,7 +1158,7 @@ impl File {
     ///         locked, or saving would remove its encryption
     ///     UnsupportedError: (a ValueError) If the format cannot be saved, or
     ///         path names another format's extension
-    #[pyo3(signature = (path = None, *, overwrite = true, xlsx_xml_attribute_limit = None))]
+    #[pyo3(signature = (path = None, *, overwrite = true, xlsx_xml_attribute_limit = None, new_password = None, remove_password = false))]
     fn save(
         &self,
         py: Python<'_>,
@@ -1165,6 +1167,8 @@ impl File {
         #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)] xlsx_xml_attribute_limit: Option<
             usize,
         >,
+        new_password: Option<String>,
+        remove_password: bool,
     ) -> PyResult<u64> {
         let file = self.handle()?;
         let mut options = SaveOptions::new().overwrite(if overwrite {
@@ -1174,6 +1178,12 @@ impl File {
         });
         if let Some(limit) = xlsx_xml_attribute_limit {
             options = options.xlsx_xml_attribute_limit(limit);
+        }
+        if let Some(password) = new_password {
+            options = options.reencrypt(litchi::Password::new(password));
+        }
+        if remove_password {
+            options = options.remove_password();
         }
         let saved = py.detach(|| {
             let to = match &path {
@@ -1194,13 +1204,15 @@ impl File {
     ///     overwrite: Whether an existing file at path may be replaced
     ///     xlsx_xml_attribute_limit: Optional aggregate XML attribute ceiling
     ///         for authored XLSX output
+    ///     new_password: Change the password on this OOXML output only
+    ///     remove_password: Save this OOXML output in plaintext
     ///
     /// Returns:
     ///     The number of bytes written
     ///
     /// Raises:
     ///     As ``save``
-    #[pyo3(signature = (path, *, overwrite = true, xlsx_xml_attribute_limit = None))]
+    #[pyo3(signature = (path, *, overwrite = true, xlsx_xml_attribute_limit = None, new_password = None, remove_password = false))]
     fn save_as(
         &self,
         py: Python<'_>,
@@ -1209,8 +1221,17 @@ impl File {
         #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)] xlsx_xml_attribute_limit: Option<
             usize,
         >,
+        new_password: Option<String>,
+        remove_password: bool,
     ) -> PyResult<u64> {
-        self.save(py, Some(path), overwrite, xlsx_xml_attribute_limit)
+        self.save(
+            py,
+            Some(path),
+            overwrite,
+            xlsx_xml_attribute_limit,
+            new_password,
+            remove_password,
+        )
     }
 
     /// The File's bytes, in its own format.
@@ -1329,7 +1350,7 @@ impl File {
     ///     UnsupportedError: (a ValueError) If the format cannot be dumped
     ///         ("unsupported_capability"), or with ``strict`` when content
     ///         was skipped
-    ///     ProtectedError: (a ValueError) If the file is encrypted
+    ///     ProtectedError: (a ValueError) If the file is locked
     ///     IoError: (an OSError) If the file is closed or changed on disk
     #[pyo3(signature = (*, strict = false))]
     fn dump<'py>(&self, py: Python<'py>, strict: bool) -> PyResult<Bound<'py, PyAny>> {
@@ -1387,7 +1408,7 @@ impl File {
     ///     PropertyError: (a ValueError) If arguments are missing or the
     ///         type is unknown
     ///     UnsupportedError: (a ValueError) Outside DOCX, XLSX, PPTX and XLSB
-    ///     ProtectedError: (a ValueError) If the File is signed or encrypted
+    ///     ProtectedError: (a ValueError) If the File is signed or locked
     #[pyo3(signature = (parent, r#type = None, *, content_type = None, relationship = None, data = None, name = None))]
     fn add_part(
         &self,
@@ -1432,7 +1453,7 @@ impl File {
     ///         ("zero_matches")
     ///     PropertyError: (a ValueError) If the action or fragment is invalid
     ///     UnsupportedError: (a ValueError) Outside DOCX, XLSX, PPTX and XLSB
-    ///     ProtectedError: (a ValueError) If the File is signed or encrypted
+    ///     ProtectedError: (a ValueError) If the File is signed or locked
     #[pyo3(signature = (part, xpath, action, xml = None))]
     fn raw_set(
         &self,
@@ -1467,7 +1488,7 @@ impl File {
     ///
     /// Raises:
     ///     UnsupportedError: (a ValueError) For iWork packages
-    ///     ProtectedError: (a ValueError) If the file is encrypted
+    ///     ProtectedError: (a ValueError) If the file is locked
     ///     IoError: (an OSError) If the file is closed
     fn validate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let file = self.handle()?;
@@ -1505,6 +1526,21 @@ impl File {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .is_some_and(litchi::File::is_signed)
+    }
+
+    /// Return an unlocked File. OOXML edits and saves retain the password.
+    /// The original handle stays locked.
+    fn unlock(&self, py: Python<'_>, password: String) -> PyResult<File> {
+        let password = litchi::Password::new(password);
+        let litchi::File::Locked(locked) = self.handle()? else {
+            return Err(Failure::argument("unlock requires a locked file").into());
+        };
+        let file = py.detach(|| {
+            locked
+                .unlock(password)
+                .map_err(|error| Failure::read(&error))
+        })?;
+        Ok(Self::new(file))
     }
 
     /// Whether the File is encrypted and locked: it reads and writes

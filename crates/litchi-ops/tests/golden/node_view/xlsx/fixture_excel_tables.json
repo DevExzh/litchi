@@ -29,7 +29,8 @@
     "theme.colorScheme": "Larissa",
     "theme.fontScheme": "Larissa",
     "theme.formatScheme": "Larissa",
-    "workbook.filterPrivacy": true
+    "workbook.filterPrivacy": true,
+    "extended.applicationVersion": "12.0000"
   },
   "children": [
     {

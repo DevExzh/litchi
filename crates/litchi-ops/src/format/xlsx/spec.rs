@@ -35,14 +35,14 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &{
     props
 };
 pub(crate) use workbook::{
-    COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, ROW_PROPS, RowKey,
-    SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
+    CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, RowKey, SheetKey, TableKey,
+    WorkbookKey,
 };
 
 pub(super) const THEME_START: usize = EXCEL_PROPS.len();
 pub(super) const DIRECT_PROPERTIES: usize = THEME_START + settings::THEME_PROPS.len();
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 9];
+    let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 12];
     let mut i = 0;
     while i < EXCEL_PROPS.len() {
         props[i] = EXCEL_PROPS[i];
@@ -59,6 +59,9 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
     props[i + 2] = PropSpec::new("workbook.backupFile", ValueType::Bool);
     props[i + 3] = PropSpec::new("workbook.codeName", ValueType::Text);
     props[i + 4] = PropSpec::new("workbook.dateCompatibility", ValueType::Bool);
+    props[i + 9] = PropSpec::new("extended.applicationVersion", ValueType::Text);
+    props[i + 10] = PropSpec::new("extended.lines", ValueType::Int);
+    props[i + 11] = PropSpec::new("extended.paragraphs", ValueType::Int);
     let mut slot = 0;
     while slot < settings::FLAG_PROPS.len() {
         props[i + 5 + slot] = settings::FLAG_PROPS[slot];
@@ -189,7 +192,7 @@ pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
         },
         Entry {
             spec: SHEET_PROPS[2],
-            access: Access::Set(SheetSetter::Visibility),
+            access: Access::SetAndAdd(SheetSetter::Visibility),
             constraint: Constraint::None,
             clear: false,
         },
@@ -1060,13 +1063,14 @@ pub(crate) static RANGE_CAPABILITY_PROPS: &[PropSpec] = &range_capability_array(
 /// derived from the write table prevents capability metadata and admission
 /// from drifting apart.
 const fn sheet_capability_array()
--> [PropSpec; SHEET_PROPS.len() + 2 + super::layout::TABLE.readable().len()] {
+-> [PropSpec; SHEET_PROPS.len() + 4 + super::layout::TABLE.readable().len()] {
     let extra = super::layout::TABLE.readable();
     let mut props = [PropSpec::new("", ValueType::Text);
-        SHEET_PROPS.len() + 2 + super::layout::TABLE.readable().len()];
+        SHEET_PROPS.len() + 4 + super::layout::TABLE.readable().len()];
     let mut j = 0;
     while j < extra.len() {
         props[SHEET_PROPS.len() + 1 + j] = extra[j];
+        props[SHEET_PROPS.len() + 1 + j].access.add = true;
         j += 1;
     }
     let mut index = 0;
@@ -1095,7 +1099,15 @@ const fn sheet_capability_array()
         props[3 + i] = setters[i];
         i += 1;
     }
-
+    // The view and print settings use the same writer after inserting the tab.
+    i = 3;
+    while i < print::SHEET.len() {
+        props[i].access.add = true;
+        i += 1;
+    }
+    let options = super::structure::create::OPTIONS.readable();
+    props[props.len() - 2] = options[0];
+    props[props.len() - 1] = options[1];
     props
 }
 
@@ -1308,6 +1320,25 @@ use crate::format::workbook::dimensions;
 pub(crate) use dimensions::COLUMN_WRITE_TABLE;
 pub(crate) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
     dimensions::rows(Length::from_points(409));
+pub(crate) static COLUMN_PROPS: &[PropSpec] = &{
+    let p = workbook::COLUMN_PROPS;
+    let mut code = PropSpec::new("numberformat", ValueType::Text);
+    code.access.set = true;
+    code.admission.clear = true;
+    [p[0], p[1], p[2], p[3], p[4], code]
+};
+pub(crate) static ROW_PROPS: &[PropSpec] = &{
+    let p = workbook::ROW_PROPS;
+    [
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        p[4],
+        PropSpec::new("matchedTable", ValueType::Text),
+        PropSpec::new("tableSource", ValueType::Text),
+    ]
+};
 pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
     let mut p = dimensions::row_props(&ROW_WRITE_TABLE);
     p[0].access.add = true;
@@ -1320,6 +1351,8 @@ pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
         p[4],
         p[5],
         super::structure::grid::COLS.readable(),
+        ROW_PROPS[5],
+        ROW_PROPS[6],
     ]
 };
 
@@ -1353,6 +1386,7 @@ const fn is_projected_gap(gap: &GapSpec) -> bool {
                         || same_name(key, "tabColor")
                         || same_name(key, "printArea")))
                 || (same_name(element, "range") && same_name(key, "merge"))
+                || (same_name(element, "column") && same_name(key, "numberformat"))
                 || (same_name(element, "cell")
                     && (same_name(key, "display")
                         || same_name(key, "link")
@@ -1446,21 +1480,12 @@ const fn feature(index: usize, props: &'static [PropSpec]) -> ElementSpec<Kind> 
 // only the range property table and its former capability gap.  XLSB retains
 // the shared range gap in its own local SPEC.
 static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
-    with_props(
-        &workbook::SPEC.elements[0],
-        workbook::SPEC.elements[0].props,
-    ),
+    with_props(&workbook::SPEC.elements[0], WORKBOOK_PROPS),
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS),
     with_props(&workbook::SPEC.elements[2], CELL_PROPS),
     with_props(&workbook::SPEC.elements[3], RANGE_PROPS),
-    with_props(
-        &workbook::SPEC.elements[4],
-        workbook::SPEC.elements[4].props,
-    ),
-    with_props(
-        &workbook::SPEC.elements[5],
-        workbook::SPEC.elements[5].props,
-    ),
+    with_props(&workbook::SPEC.elements[4], ROW_PROPS),
+    with_props(&workbook::SPEC.elements[5], COLUMN_PROPS),
     with_props(&workbook::SPEC.elements[6], super::tables::PROPS),
     with_props(&workbook::SPEC.elements[7], super::names::PROPS),
     feature(8, super::features::COMMENT_PROPS),
@@ -1539,7 +1564,7 @@ mod tests {
     }
 
     #[test]
-    fn visibility_can_be_set_on_an_existing_sheet_only() {
+    fn visibility_can_be_set_on_new_and_existing_sheets() {
         let name = SHEET_CAPABILITY_PROPS
             .iter()
             .find(|property| property.name == "name")
@@ -1554,7 +1579,7 @@ mod tests {
             .expect("visibility capability");
         assert!(name.access.get && name.access.set && name.access.add);
         assert!(hidden.access.get && hidden.access.set && hidden.access.add);
-        assert!(visibility.access.get && visibility.access.set && !visibility.access.add);
+        assert!(visibility.access.get && visibility.access.set && visibility.access.add);
     }
 
     #[test]

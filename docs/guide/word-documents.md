@@ -289,7 +289,8 @@ IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
 To track a DOCX insertion, add a paragraph to `/body` or a run to a
-direct body paragraph without hyperlinks. Tracking is unavailable in cells,
+direct body paragraph without hyperlinks. A tracked addition cannot go
+inside a smart tag. Tracking is unavailable in cells,
 headers, footers, notes and content controls. Supply `revision.author`
 alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
@@ -328,8 +329,41 @@ that can still add the text without tracking warns when it does so.
 When the new final paragraph has different formatting, Word 2024 can
 leave a formatting revision pending after Reject All removes the inserted
 text, even with one author. If that happens, use Reject All again to
-restore the original formatting. Litchi rejects both together with
+restore the original formatting. Changes by several authors at the end
+can require more than two passes. Litchi rejects both together with
 `action=reject` on `/revision`.
+
+To track a removal, supply revision metadata on a direct body paragraph
+or one of its runs. These commands mark a run and a paragraph for deletion
+and list Ada's deletions.
+
+```sh
+litchi remove draft.docx '/body/p[1]/r[2]' --prop revision.author=Ada --prop revision.id=42
+litchi remove draft.docx '/body/p[2]' --prop revision.author=Ada --prop revision.type=del --prop revision.date=2026-05-25T10:20:00Z
+litchi query draft.docx 'revision[@author=Ada][@type=del]'
+```
+
+The same author, date and ID rules apply as on add. The default type for
+removal is `del`. A lone empty author requests an untracked removal.
+An explicit ID goes to the first deletion. A paragraph
+can have separate revisions for its runs and its break. At the end of the
+document the preceding break is deleted and the final mark stays in place.
+If the last two paragraphs have different formatting, Word 2024 can leave
+a formatting change pending after Accept All. Check the revisions again.
+A deletion inside your own pending insertion cancels the inserted text.
+Another author's insertion keeps its own revision.
+
+Runs in hyperlinks and smart tags, picture and note references and complete
+fields can be deleted. Select the whole field, including its delimiters.
+Rejecting a simple field deletion restores it as a field with delimiters.
+A pending change on a break or a section boundary can prevent removal.
+With `--unsupported warn`, if all tracking properties are skipped, the
+target stays in the document.
+
+Litchi's acceptance removes picture and note references from the document
+body. The package can still contain their data. Before converting a DOCX
+to binary DOC, settle its deletions. That conversion can expose deleted
+text as ordinary text.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
@@ -399,7 +433,7 @@ change inside it.
 In DOC headers, footers, footnotes and endnotes, replacing or clearing visible
 text keeps tracked deletions. You can remove the entire header, footer or
 note with its tracked changes. Removing just a paragraph containing a tracked
-deletion is refused. Ordinary text edits in comments and text boxes are read-only.
+deletion is refused. Text boxes and individual runs inside comments are read-only.
 
 A note whose reference is marked for deletion keeps its original
 `/footnote[N]` or `/endnote[N]` path and shows `referenceDeleted=true`.
@@ -417,6 +451,29 @@ preceding body paragraph, including a paragraph in a table cell. DOC-to-DOCX
 conversion writes a repaired reference at the end of that paragraph and
 reports an approximated comment attachment. A range that crosses out of the
 main story becomes a point comment.
+
+To add a DOC comment, use `comment` under a body paragraph or a direct run.
+Supply `author` and optionally `text`, `initials` and `date`. Use line feeds
+between paragraphs of the comment. DOC stores up to 55 UTF-16 units for the
+author and nine for the initials. Dates such as `2025-02-28T14:07:00` have
+minute precision and require the Word 2002 or later date table.
+
+By default the comment covers the paragraph or run. Use `range=false` for
+a point at its end. On a paragraph, `runStart` and `runEnd` count runs
+before each boundary. Alternatively `start` and `end` count UTF-16 units
+from the beginning of their respective paragraphs, including stored reference
+marks. The end is exclusive. For example, on `/body/p[1]`, `start=6`,
+`endParagraph=2` and `end=5` select from the seventh unit of the first
+paragraph through the first five units of the second.
+
+Set the four comment fields at `/comments/comment[N]`. Comments are numbered
+in reference order, so adding one earlier can change later paths. Remove
+that path for one comment or `/comments` for all of them. DOC dumps restore
+plain comments and their ranges in body paragraphs. A comment can be
+skipped if either boundary or its reference lies in a paragraph containing
+a hyperlink or another field, even when the selected text follows the field.
+Warnings give the number skipped and up to three original comment paths.
+A separate warning identifies replies restored as independent comments.
 
 The DOC comment count includes every stored reference. A comment whose
 annotation marker or final paragraph mark fails validation has no readable
@@ -647,6 +704,28 @@ table or merged cells. Edits that would split a vertical merge or detach a
 bookmark, note, comment, drawing or tracked change fail before the file is saved.
 A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
 
+Add a `cell` to a DOC row or a `column` to a table. The optional `text`
+goes into each new cell. The default width is one inch (1440 twips), or
+the space left before the row reaches the DOC width limit. For a fixed
+layout, an explicit table width in twips follows the widest row so Word
+preserves cell widths. AutoFit keeps its preferred table width.
+The new cell inherits the layout of the next cell, or the last cell when
+appending. `--index` starts at zero. Cell and column paths start at one.
+
+```sh
+litchi add report.doc '/body/tbl[1]/tr[2]' --type cell --index 1 --prop text=Tea --prop width=900
+litchi remove report.doc '/body/tbl[1]/tr[2]/tc[2]'
+litchi add report.doc '/body/tbl[1]' --type column --before '/body/tbl[1]/col[2]' --prop width=45pt
+litchi remove report.doc '/body/tbl[1]/col[2]'
+```
+
+Column edits require the same number of cells in every row. A column
+reports a width when the cells agree. In rows with merged cells or nested
+tables, resolve the merge or nesting in Word before changing the cell count.
+Removing the only cell removes its row. To create a table with different
+grids, separate the rows in both `data` and `colWidths` with semicolons,
+for example `data=Item,Qty;Total` and `colWidths=2400,3600;6000`.
+
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
 `bottom` and `border.left` to `single;8;336699` for a one-point blue
@@ -723,6 +802,20 @@ or a fixed length such as `14pt`.
 `defaultTabStop` accepts a positive interval in twips or a length such as
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
 breaking and `overflowPunct` for hanging punctuation.
+
+## ODT and FODT table rows
+
+Add a `row` to `/body/tbl[1]` or remove a row such as
+`/body/tbl[1]/tr[2]`. A vertical merge grows when you insert a row
+inside it and shrinks when you remove one of its rows. If you remove
+its first row, the merged cell keeps its contents in the first surviving
+row. Unmerge the cells first if a covered cell has its own content
+or formatting that this would replace.
+
+A row path refers to one stored row. Removing a repeated row removes
+all its copies. Rows with horizontal merges can move within their table.
+Unmerge vertical cells before moving a row through them. Dump replays the table as a rectangular grid and warns
+when it omits merges.
 
 ## ODT list definitions
 
@@ -880,10 +973,28 @@ the heading, and to `null` to remove it.
 
 Add an `ole` to a paragraph, or to `/body` for a paragraph of its own. `src`
 is the path of a file or a base64 `data:` URI. The program that opens it
-follows from the file, or from `progId`. Word, Excel and
-PowerPoint files open in Office. Any other file becomes a package, which
-Windows opens with the program for that type of file. An Office file that is
-damaged at its start or end is refused.
+normally follows from the file. Word keeps DOC, XLS and PPT files as
+native objects. A compound file with an Office Open XML name, media type
+or `progId` uses a Windows `Package` so Word keeps it on save. This includes
+password-protected files, rights-managed files and an XLS renamed to XLSX.
+Leave `progId` unset to use the automatic choice. A wrapped file keeps
+the `Package` ProgID even if you specify another program. To repair an
+older object, set `src` to the original file again before saving in Word.
+
+When adding or replacing an Office Open XML archive, Litchi uses the
+type declared by its main part, even if `contentType` or `embedExt`
+specifies a different type. For example, a workbook named
+`figures.zip` or `figures.xls` is embedded as an XLSX workbook. To keep
+the original file name, use `oleKind=object` on insertion. This also lets
+you attach an incomplete ZIP as a file. Selecting a legacy program such
+as `Excel.Sheet.8` for an XLSX workbook also packages the workbook.
+
+As with PDFs, text files and other attachments, the package stores the
+file name and the original bytes. Ordinary ZIP archives and OpenDocument
+files are packaged this way too. To store a ZIP directly, specify
+`oleKind=package` when adding the object. For a Windows `Package`, `get`
+reports the stored part’s size and content type. The original file name
+and bytes are inside its `Ole10Native` stream.
 
 ```rust
 use litchi::{props, ElementKind, Key};
@@ -1345,6 +1456,13 @@ fn main() -> litchi::Result<()> {
 Unstyled text inherits `docDefaults.*`. Named styles such as Normal and direct
 formatting can override these values. Reading `/` returns the explicit defaults,
 including false flags.
+
+Read or set `locale` on `/` to use the default Latin-script language
+in `docDefaults`, for example `fr-CA`. East Asian and complex-script
+languages and explicit run languages keep their own values. Use `null`
+to clear the default. On a run that begins a field, `dirty` reports
+the stored request to update that field. Each `/numbering/num[N]` reports
+its own `abstractNumId`.
 
 Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
 Asian and complex-script text. Reading it returns the ASCII name. To override

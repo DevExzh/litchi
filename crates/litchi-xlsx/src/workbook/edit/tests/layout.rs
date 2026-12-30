@@ -1007,7 +1007,11 @@ fn column_layout_is_selector_first_typed_reversible_and_facet_composable() {
         .expect("lookup")
         .expect("sheet");
     let reset_column = reset_sheet.column("B").expect("column B");
-    assert_eq!(reset_column.width(), None);
+    // Excel hides a column whose record states no width.
+    assert_eq!(
+        reset_column.width().map(crate::column::Width::get),
+        Some(9.140625)
+    );
     assert!(!reset_column.custom_width());
     assert!(!reset_column.best_fit());
     assert_eq!(reset_column.outline(), Outline::NONE);

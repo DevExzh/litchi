@@ -324,7 +324,7 @@ impl File {
                 result => result?,
             }
             doc::settings(&mut out, doc);
-            if !doc::marks::finish(&mut out) {
+            if !doc::marks::finish(&mut out, doc) {
                 return self.dump_with(doc_styles, None);
             }
             if let Some(key) = out.doc_border_effect {
@@ -339,8 +339,14 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        if let Some(keep_anchors) = docx::publish(&mut out) {
-            return self.dump_with(doc_styles, keep_anchors.then_some(0));
+        {
+            let stories = out.docx_stories.as_ref().map(|s| s.bytes());
+            if let Some(keep_anchors) = docx::publish(&mut out) {
+                return self.dump_with(doc_styles, keep_anchors.then_some(0));
+            }
+            if let File::Docx(doc) = self {
+                docx::locale(&mut out, doc, stories)?;
+            }
         }
         Ok(Dump {
             items: out.items,
@@ -2092,11 +2098,20 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         }
     }
     let mut cells: Vec<Vec<Node<'_>>> = Vec::with_capacity(rows.len());
+    #[cfg(feature = "odt")]
+    let mut merged_odt = false;
     for row in &rows {
         let mut row_cells = Vec::new();
         for cell in children(row) {
             let cell = cell?;
             if cell.kind() == ElementKind::Cell {
+                #[cfg(feature = "odt")]
+                if !merged_odt && out.format == FileFormat::Odt {
+                    merged_odt = cell
+                        .as_odt()
+                        .and_then(|node| node.leaf())
+                        .is_some_and(|n| n.kind() == litchi_odt::body::Kind::CoveredCell);
+                }
                 row_cells.push(cell);
             } else {
                 out.skip(&cell);
@@ -2120,6 +2135,12 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         // The empty document has no table styles. Paragraph style names
         // are not interchangeable with table style names.
         add = out.known_styles(table, add, &[]);
+        if merged_odt {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump flattened merged cells and kept one copy of each repeated row or cell at {path}"),
+            ));
+        }
         if odt.leaf().is_some_and(|node| node.has_table_layout()) {
             out.warnings.push(Error::new(
                 Code::UnsupportedProperty,
@@ -2143,7 +2164,18 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
     out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
+        #[cfg(feature = "odt")]
+        let mut skipped = 0usize;
         for (c, cell) in row_cells.iter().enumerate() {
+            #[cfg(feature = "odt")]
+            let c = if merged_odt && row_cells.len() < columns {
+                let position = c + skipped;
+                skipped = (skipped.saturating_add(odt::extra_columns(cell)))
+                    .min(columns - row_cells.len());
+                position
+            } else {
+                c
+            };
             let cell_path = format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1);
             #[cfg(feature = "docx")]
             if let Some(docx) = cell.as_docx() {
@@ -2174,6 +2206,12 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                     doc,
                 )?;
             }
+        }
+        // A repeated covered cell can make the stored row shorter than
+        // the grid. ODT cannot remove the spare cells individually.
+        #[cfg(feature = "odt")]
+        if merged_odt {
+            continue;
         }
         // A short row: the created table has a cell the source lacks.
         for c in (row_cells.len()..columns).rev() {
@@ -2296,11 +2334,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             layout.after_cells(out, node, sheets);
             let path = format!("/sheet[{sheets}]");
             let mut props = Props::new();
-            for (key, value) in out.props(
+            let (projection, damaged) = node.dump_sheet_props()?;
+            if damaged {
+                out.skip_sheet_format(sheets, "unreadable XLS header or footer");
+            }
+            for (key, value) in out.props_from(
                 &child,
                 ElementKind::Sheet,
                 Command::Set,
                 &["name", "hidden"],
+                Some(projection),
             )? {
                 if key.as_str() == "autoFilter" {
                     filters.push((sheets, value));
@@ -2472,22 +2515,28 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // A workbook without slicers uses the original grid replay.
         // Controls follow the complete worksheet plan and its charts.
         extras.omit_pivot_merges(&pivots.ordinary(out, file));
-        let room = extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
-            let mut core = Out::new(format);
-            core.xlsx_core = true;
-            core.items.push(meta());
-            self::workbook(&mut core, root, file, format).ok()?;
-            Some(core)
-        });
-        if !out.xlsx_core {
+        let (room, formats) =
+            extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
+                let mut core = Out::new(format);
+                core.xlsx_core = true;
+                core.items.push(meta());
+                self::workbook(&mut core, root, file, format).ok()?;
+                Some(core)
+            });
+        let growth = if out.xlsx_core {
+            0
+        } else {
             std::mem::take(&mut out.charts).emit(out, 0);
-            pivots.emit(out, file, room);
-        }
-        if !out.arrays.is_empty() {
-            xlsx::arrays::finish(out, file);
-        }
+            pivots.emit(out, file, room)
+        };
+        let arrays = !out.arrays.is_empty() && xlsx::arrays::finish(out, file);
         if !out.xlsx_core {
             xlsx::Drawings::emit_attachments(out);
+        }
+        if arrays {
+            formats.keep_array_results(out);
+        } else if !out.xlsx_core {
+            formats.apply(out, growth, false);
         }
     }
     Ok(())

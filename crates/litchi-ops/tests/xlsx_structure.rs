@@ -858,3 +858,30 @@ fn worksheet_swaps_support_nonadjacent_and_reversed_three_tab_pairs() {
         }
     }
 }
+
+#[test]
+fn workbooks_saved_by_excel_accept_and_release_a_sheet() {
+    for name in [
+        "excel-conditional-drawings.xlsx",
+        "excel-pivot-controls.xlsx",
+        "excel-visual-analytics.xlsx",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/microsoft-office/excel")
+            .join(name);
+        let file = litchi_ops::open(&path).unwrap();
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Neu"),
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let bytes = added.file.to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(bytes).unwrap();
+        assert!(reopened.get("/Neu").is_ok(), "{name}");
+        let removed = reopened
+            .remove("/Neu")
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(removed.get("/Neu").is_err(), "{name}");
+    }
+}

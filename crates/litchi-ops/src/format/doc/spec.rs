@@ -79,6 +79,8 @@ pub enum Kind {
     Revision,
     /// A stored legacy text, check box or drop-down form field.
     FormField,
+    /// The same cell ordinal across the rows of a table.
+    Column,
 }
 
 impl Kind {
@@ -97,6 +99,7 @@ impl Kind {
             Self::Run => "run",
             Self::Table => "table",
             Self::Row => "row",
+            Self::Column => "column",
             Self::Cell => "cell",
             Self::Header => "header",
             Self::Footer => "footer",
@@ -147,6 +150,7 @@ impl ElementKind for Kind {
             "r" | "run" => Some(Self::Run),
             "tbl" | "table" => Some(Self::Table),
             "tr" | "row" => Some(Self::Row),
+            "col" | "column" => Some(Self::Column),
             "tc" | "cell" => Some(Self::Cell),
             "header" => Some(Self::Header),
             "footer" => Some(Self::Footer),
@@ -185,6 +189,7 @@ impl ElementKind for Kind {
             Self::Run => "r",
             Self::Table => "tbl",
             Self::Row => "tr",
+            Self::Column => "col",
             Self::Cell => "tc",
             Self::Header => "header",
             Self::Footer => "footer",
@@ -326,7 +331,7 @@ pub(crate) use run::RUN_PROPS;
 mod table;
 /// First text shortcut after the cell layout properties.
 pub(super) const CELL_TEXT: usize = 21;
-pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
+pub(crate) use table::{CELL_PROPS, COLUMN_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
 pub(crate) const STORY_PROPS: &[PropSpec] = &[
@@ -355,12 +360,18 @@ mod note;
 pub(crate) use note::{NOTE_PROPS, NOTE_TEXT};
 
 /// Comment properties, in [`super::node::NodeProps`] index order.
-pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("author", ValueType::Text, Access::READ),
-    prop("initials", ValueType::Text, Access::READ),
-    read("date", ValueType::Text),
+pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("author", ValueType::Text, READ_SET_ADD),
+    prop("initials", ValueType::Text, READ_SET_ADD),
+    prop("date", ValueType::Text, READ_SET_ADD),
     read("anchoredTo", ValueType::Text),
+    prop("range", ValueType::Bool, ADD_ONLY),
+    prop("runStart", ValueType::Int, ADD_ONLY),
+    prop("runEnd", ValueType::Int, ADD_ONLY),
+    prop("endParagraph", ValueType::Int, ADD_ONLY),
+    prop("start", ValueType::Int, ADD_ONLY),
+    prop("end", ValueType::Int, ADD_ONLY),
 ];
 
 /// Cell `vmerge` and `hmerge`, under the `ST_Merge` spelling.
@@ -668,7 +679,7 @@ const TABLE: ElementSpec<Kind> = ElementSpec {
     element: crate::vocab::kind_of("table"),
     aliases: &["table", "tbl"],
     parents: &[Kind::Body],
-    children: &[Kind::Row],
+    children: &[Kind::Row, Kind::Column],
     identities: &[],
     paths: &["/body/tbl[N]"],
     props: TABLE_PROPS,
@@ -1073,6 +1084,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         PICTURE,
         REVISION,
         FORM_FIELD,
+        table::COLUMN,
     ],
     // Concepts the native `litchi-doc` reader models but the unified adapter
     // does not yet project, under their OfficeCLI DOCX type names.
@@ -1128,11 +1140,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "positional tabs are not projected as nodes",
         ),
         word_family_gap(
-            "col",
-            "not supported yet",
-            "table columns are not nodes; cell widths are read on each cell",
-        ),
-        word_family_gap(
             "fieldChar",
             "none: out of scope",
             "a complex field is one field node; its field-character and instruction parts are not separate elements",
@@ -1161,6 +1168,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "comment",
     "footnote",
     "endnote",
     "toc",
@@ -1189,8 +1197,11 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "comment",
     "tbl",
     "tr",
+    "tc",
+    "col",
     "section",
     "footnote",
     "endnote",
@@ -1213,10 +1224,14 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "comment",
+    "comments",
     "abstractNum",
     "num",
     "tbl",
     "tr",
+    "tc",
+    "col",
     "section",
     "footnote",
     "endnote",

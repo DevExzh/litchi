@@ -83,9 +83,15 @@ You can write a formula in this syntax or the way Excel shows it:
   means the same.
 - References to tables, such as `Sales[Total]`, are not translated.
 
-After you insert, remove or move ODS rows or columns, litchi shows an empty
-value for each affected formula until a spreadsheet application recalculates
-and saves the file.
+When you change an ODS cell, import data, replace text or change the worksheet
+layout, litchi clears stored formula results that may be out of date. This
+includes formulas that read other formulas or named ranges. Affected cells
+show an empty value until a spreadsheet application recalculates and saves
+the file. To supply a known result when setting a formula, set `value` and
+`formula` together.
+When the inputs cannot be determined, litchi clears the stored result as a
+precaution. This can happen with unresolved names, including parameters of
+`LAMBDA` and `LET`, relative named expressions and calculated addresses.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};
@@ -230,6 +236,26 @@ extends the rectangle through consecutive populated rows.
 The row below must be empty, or already hold the totals that
 `totalsRowFunction` lists. In the second case its cells stay as they are, and
 columns with `none` can hold anything.
+
+Use `totalFunction` and `totalLabel` on a table such as `/Sheet1/table[1]`
+to read or replace the lists in column order. For example,
+`totalLabel=Total,` and `totalFunction=none,sum` put a label in the first
+column and a sum in the second. Use `\,` for a literal comma in a label
+and `\\` for a backslash. Empty label slots and `none` functions clear
+their previous values. A label and a function cannot occupy the same cell.
+Hiding the totals row leaves its cells in place. On a free row,
+`totalRow=true` restores the saved labels and functions. To change them
+when showing the row, include the new lists in the same edit.
+
+If you replace a total directly in its cell, repeating the same declaration
+keeps your replacement. To change or clear that column’s total through
+the table, clear the replacement first or restore the old total. The
+error identifies the occupied cell. With `--unsupported warn`, Litchi
+skips the conflicting list and applies the other supported properties.
+
+A query such as `row[Price>20]` returns the table name as `matchedTable`.
+When the query uses a detected header block, the row reports its range
+as `matchedTable` and `detected` as `tableSource`.
 
 Without `columns`, the first row supplies the headings. Litchi converts
 the headings to text, fills blanks and numbers duplicates. Set
@@ -423,6 +449,28 @@ In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
+
+## XLS worksheet defaults and printed text
+
+Set `defaultRowHeight` and `defaultColWidth` on a worksheet such as
+`/Sheet1`. Height is in points (0.05 to 408.95). Width uses the same
+character units as `width` on a column (1/256 to 255). Excel subtracts
+cell padding when it displays widths. Stored rows and columns keep their
+own sizes. To restore a row's automatic height, set its `height` to
+`auto` or JSON `null`.
+
+A sheet reports its stored default height and any explicit standard column
+width. A dump keeps automatic row sizing automatic. For example, query
+`sheet[defaultRowHeight=21pt]` to select sheets with that height.
+
+Use `header` and `footer` for the ordinary pages. Setting `firstHeader`
+or `firstFooter` enables a separate first page. Setting `evenHeader` or
+`evenFooter` enables separate even pages. Each pair starts blank.
+Use Excel's formatting codes in the whole string, or append `.left`,
+`.center` or `.right` to edit just that section. For example, set
+`footer.right` to `Page &P` or query `sheet[evenHeader.left=Sales]`.
+Use `&&` for a literal ampersand. Write either the whole string or its
+sections in one command.
 
 ## XLS outlines and column widths
 
@@ -660,6 +708,28 @@ the replay limits.
 
 ### Additional XLSX settings
 
+Read or set `numberformat` (also `numfmt` or `format`) on a column such
+as `/Sheet1/col[B]` or set it across `/Sheet1/B:D`. Use an Excel format
+code such as `0.00%`, or a cell format keyword such as `date`. Supply a
+`width` in the same edit if the column has no stored width.
+
+Cells using General or the previous column number format follow the
+change. Cells with a different number format keep it. Fonts, fills and
+other formatting stay in place. Use `General` or `null` to reset the
+column and the cells that follow it. When `set` or `add` creates a
+value in the column, an explicit cell format takes precedence, followed
+by a custom row style and then the column number format. A blank cell
+with its own style keeps its number format, including General.
+
+When a dump restores a column number format, it writes General explicitly
+on cells that need it. Near replay limits, the dump gives widths, heights
+and cell formatting priority and warns about omitted column formats.
+When the dump restores array formulas, it also omits column number formats
+to preserve the verified array results.
+
+On a worksheet picture, `anchoredTo` gives the cell or range path
+from the drawing markers. Absolute positions have no cell address. Set `src` to replace the image file.
+
 | Property | Value |
 |---|---|
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
@@ -667,6 +737,7 @@ the replay limits.
 | `theme.font.major.latin`, `theme.font.minor.latin` | Heading and body typefaces. Use `eastAsia` in place of `latin` for East Asian text. |
 | `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
+| `extended.applicationVersion`, `extended.lines`, `extended.paragraphs` | Version and counts saved by the producer, read-only |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
 | `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
 
@@ -716,6 +787,18 @@ or omit it for a workbook name. The optional `comment` is text. Set
 names before formulas and validations that use them.
 
 ## XLSX worksheet layout
+
+To add a worksheet, run `litchi add book.xlsx / --type sheet --prop
+name=Sales --prop position=0 --prop tabColor=#357DBB --prop freeze=A2`.
+The zero-based `position` works like `--index`. Use one placement option
+per command or omit it to append. You can include the view, filter,
+protection and print settings below in the same command. Use
+`hidden=true` to hide the tab or `visibility=veryHidden` to keep it
+out of Excel’s Unhide dialog.
+
+By default, a duplicate name fails (`ifExists=error`). With
+`ifExists=skip`, a matching name returns the existing tab’s path and
+leaves the entire workbook unchanged. Use `set` to change that tab.
 
 Set these properties together on a worksheet such as `/sheet[1]`.
 For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
@@ -820,6 +903,8 @@ Conditional formats accept an optional leading `=` in the formula, comparison
 values and formula thresholds. For data bars, `min=10` sets a number,
 `min=10%` a percentage, `min=percentile:10` a percentile and
 `min=formula:=$A$1` a formula. The same applies to `max`.
+Repeating the text of a stored formula threshold keeps its formula kind,
+so use `num:10`, `percentile:10` or `percent:50` to change the kind.
 
 For a list validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can

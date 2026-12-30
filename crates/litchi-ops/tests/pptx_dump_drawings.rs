@@ -170,6 +170,30 @@ fn connector_ends_follow_the_reordered_shapes() {
 }
 
 #[test]
+fn a_group_member_omitted_by_dump_keeps_the_other_members_in_order() {
+    let file = group(pair())
+        .add(
+            GROUP,
+            NewNode::wire("table")
+                .at(litchi_ops::Placement::before("/slide[1]/group[1]/shape[2]").unwrap()),
+        )
+        .unwrap()
+        .file;
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("/group[1]/table[1]"))
+    );
+    let copy = replay(&file);
+    assert_eq!(
+        prop(&copy, "/slide[1]/group[1]/shape[2]", "name").as_deref(),
+        Some("Second")
+    );
+}
+
+#[test]
 fn unsupported_groups_are_counted_across_slides() {
     let mut file = deck("Blank");
     for i in 1..=2 {

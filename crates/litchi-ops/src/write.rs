@@ -661,6 +661,17 @@ impl File {
     /// Returns source, output-policy and format capability errors. Publication
     /// is repeatable and does not consume or mutate this handle.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        #[cfg(encrypted_ooxml)]
+        if let Some(protection) = self.protection() {
+            return Ok(protection
+                .output(self, &crate::SaveOptions::new())?
+                .into_owned());
+        }
+        self.package_bytes()
+    }
+
+    /// Inner package bytes for OPC edits and validation, never for direct publication.
+    pub(crate) fn package_bytes(&self) -> Result<Vec<u8>> {
         match self {
             // A retained DOC or PPT package publishes its exact compound-file
             // bytes; the leaf copies them once into a buffer of the known
@@ -687,7 +698,8 @@ impl File {
                     };
                     let _ = bytes.try_reserve_exact(capacity);
                 }
-                self.publish(&mut bytes)?;
+                let sink: &mut dyn Write = &mut bytes;
+                self.write_content(sink)?;
                 Ok(bytes)
             },
         }
@@ -704,6 +716,17 @@ impl File {
     /// # Errors
     /// Returns typed leaf, source, encryption-policy and I/O failures, or
     /// `unsupported_capability` for formats whose publisher is not integrated.
+    pub fn write_to<W: Write>(&self, sink: W) -> Result<u64> {
+        #[cfg(encrypted_ooxml)]
+        if let Some(protection) = self.protection() {
+            let bytes = protection.output(self, &crate::SaveOptions::new())?;
+            let mut sink = sink;
+            sink.write_all(&bytes)?;
+            return Ok(bytes.len() as u64);
+        }
+        self.write_content(sink)
+    }
+
     #[cfg_attr(
         not(any(
             feature = "doc",
@@ -725,7 +748,7 @@ impl File {
             reason = "signed publication forwards the sink when no publisher feature is enabled"
         )
     )]
-    pub fn write_to<W: Write>(&self, sink: W) -> Result<u64> {
+    fn write_content<W: Write>(&self, sink: W) -> Result<u64> {
         match self {
             #[cfg(feature = "rtf")]
             Self::Rtf(handle) => {
@@ -812,7 +835,7 @@ impl File {
                 handle.write_to(&mut counted)?;
                 Ok(counted.bytes)
             },
-            Self::Signed(signed) => signed.file().write_to(sink),
+            Self::Signed(signed) => signed.file().write_content(sink),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             _ => Err(pending(self, "publishing")),

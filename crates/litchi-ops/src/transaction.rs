@@ -4345,6 +4345,7 @@ fn wrap_pptx<T>(
             before: File::Pptx(before.clone()),
             after: File::Pptx(commit.after),
             leaf: Leaf::Pptx(Box::new(PptxLeaf {
+                warnings: commit.warnings,
                 source: commit.source,
                 target: commit.target,
             })),
@@ -4597,6 +4598,10 @@ pub(crate) fn same_content_for_replay(left: &File, right: &File, exact_noop: boo
 /// matching a differently protected endpoint.
 fn same_security_disposition(left: &File, right: &File) -> bool {
     if left.is_signed() != right.is_signed() {
+        return false;
+    }
+    #[cfg(encrypted_ooxml)]
+    if left.protection().is_some() != right.protection().is_some() {
         return false;
     }
     match (left, right) {
