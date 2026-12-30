@@ -332,7 +332,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name(),
                     "revision.author" | "revision.date" | "revision.id" | "revision.type"
                 ) {
-                    assert!(property.add() && !property.set() && !property.get());
+                    assert!(property.add() && property.set() && !property.get());
                 } else if paragraph_initial_run {
                     // What all runs have in common is read too.
                     let shared = matches!(
@@ -810,20 +810,10 @@ fn docx_write_context_gaps_are_explicit() {
             )
         })
         .collect();
-    assert_eq!(operation_gaps.len(), 18);
+    assert_eq!(operation_gaps.len(), 14);
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
     for expected in [
-        Subject::OperationWire {
-            verb: "set",
-            element: "paragraph",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "set",
-            element: "run",
-            context: "wrapped-or-unproven-selection",
-        },
         Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
@@ -857,17 +847,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "move",
-            element: "paragraph/run",
             context: "complex-leaf-content",
-        },
-        Subject::OperationWire {
-            verb: "swap",
-            element: "paragraph/run",
-            context: "nested-or-unproven-selection",
         },
         Subject::OperationWire {
             verb: "swap",
@@ -2060,12 +2040,12 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(operations.set, "PPT {name} setter");
         assert_eq!(
             operations.add,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} insertion"
         );
         assert_eq!(
             operations.remove,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} removal"
         );
     }

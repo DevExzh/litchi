@@ -149,6 +149,7 @@ pub(super) fn slot(index: u16) -> Option<NonZeroU16> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunFormatPatch {
     flags: RunFlags,
+    pub(super) style: Option<NonZeroU16>,
     pub(super) scripts: super::scripts::Scripts,
     pub(super) font: Option<NonZeroU16>,
     pub(super) color: Option<NonZeroU16>,
@@ -241,6 +242,7 @@ impl RunFormatPatch {
                 present: 0,
                 values: 0,
             },
+            style: None,
             font: None,
             color: None,
             highlight: None,
@@ -390,6 +392,23 @@ impl RunFormatPatch {
         self
     }
 
+    // Direct controls supplied with a style win regardless of key order.
+    pub(super) fn over(mut self, base: Self) -> Self {
+        self.flags.values |= base.flags.values & !self.flags.present;
+        self.flags.present |= base.flags.present;
+        self.scripts.inherit(base.scripts, u64::MAX);
+        self.font = self.font.or(base.font);
+        self.color = self.color.or(base.color);
+        self.size = self.size.or(base.size);
+        self.underline = self.underline.or(base.underline);
+        self.highlight = self.highlight.or(base.highlight);
+        self.underline_color = self.underline_color.or(base.underline_color);
+        self.fill = self.fill.or(base.fill);
+        self.script = self.script.or(base.script);
+        self.expansion = self.expansion.or(base.expansion);
+        self
+    }
+
     pub(super) fn resolved(mut self, current: &crate::types::Formatting) -> Self {
         self.resolve_scripts(current);
         if let Some(request) = self.script {
@@ -428,6 +447,7 @@ impl RunFormatPatch {
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.scripts.is_empty()
+            && self.style.is_none()
             && self.flags.present == 0
             && self.font.is_none()
             && self.color.is_none()
@@ -601,6 +621,7 @@ impl RunFormatPatch {
     fn capture(formatting: &crate::types::Formatting) -> Self {
         Self {
             scripts: super::scripts::Scripts::capture(formatting),
+            style: formatting.character_style.and_then(slot),
             font: slot(formatting.font_ref),
             color: slot(formatting.color_ref),
             highlight: formatting.highlight_color.and_then(slot),
@@ -646,6 +667,7 @@ impl RunFormatPatch {
         Self {
             scripts: current.scripts,
             flags: current.flags,
+            style: requested.style.and(current.style),
             font: requested.font.and(current.font),
             color: requested.color.and(current.color),
             highlight: requested.highlight.and(current.highlight),
@@ -675,6 +697,7 @@ impl RunFormatPatch {
             flags: after
                 .flags
                 .only((before.flags.values ^ after.flags.values) | !before.flags.present),
+            style: after.style.filter(|_| before.style != after.style),
             font: after.font.filter(|_| before.font != after.font),
             color: after.color.filter(|_| before.color != after.color),
             underline_color: after
@@ -698,6 +721,9 @@ impl RunFormatPatch {
     }
 
     pub(super) fn apply_to(self, formatting: &mut crate::types::Formatting) {
+        if let Some(value) = self.style {
+            formatting.character_style = Some(value.get() - 1);
+        }
         if let Some(value) = self.font {
             formatting.font_ref = value.get() - 1;
             if self.selected_font().is_none()

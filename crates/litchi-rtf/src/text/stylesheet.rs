@@ -196,6 +196,24 @@ pub enum StyleProperty {
     ListOverride,
     /// List level.
     ListLevel,
+    /// Contextual paragraph spacing.
+    Contextual,
+    /// Text outline.
+    Outline,
+    /// Text highlight.
+    Highlight,
+    /// Underline colour.
+    UnderlineColor,
+    /// Run background.
+    RunFill,
+    /// Text shadow.
+    Shadow,
+    /// Embossed text.
+    Emboss,
+    /// Engraved text.
+    Imprint,
+    /// Character direction.
+    RunDirection,
 }
 
 // Keep source provenance separate from the public raw style values. An

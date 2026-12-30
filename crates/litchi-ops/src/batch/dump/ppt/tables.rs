@@ -10,6 +10,7 @@ use litchi_ppt::shapes::shape_enum::TableShape;
 pub(super) struct Tables {
     plain: Vec<Grid>,
     merged: Vec<Grid>,
+    numbers: Vec<usize>,
 }
 
 struct Grid {
@@ -20,16 +21,25 @@ struct Grid {
 }
 
 impl Tables {
-    pub(super) fn collect(&mut self, slide: usize, table: &TableShape, losses: &mut Losses) {
-        if let Some(grid) = grid(slide, table) {
-            if grid.merges.is_empty() {
-                self.plain.push(grid);
-            } else {
-                self.merged.push(grid);
-            }
-            losses.add(Loss::Tables);
-        } else {
+    // Only plain grids participate in picture placement. Merged grids
+    // come after pictures so neither competes with an existing command.
+    pub(super) fn collect(
+        &mut self,
+        slide: usize,
+        table: &TableShape,
+        losses: &mut Losses,
+    ) -> bool {
+        let Some(grid) = grid(slide, table) else {
             losses.add(Loss::Shapes);
+            return false;
+        };
+        losses.add(Loss::Tables);
+        if grid.merges.is_empty() {
+            self.plain.push(grid);
+            true
+        } else {
+            self.merged.push(grid);
+            false
         }
     }
 
@@ -55,19 +65,54 @@ impl Tables {
         }
     }
 
-    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) {
-        if self.plain.is_empty() && self.merged.is_empty() {
+    pub(super) fn write_plain(
+        &mut self,
+        out: &mut Out,
+        history: &mut History,
+        losses: &mut Losses,
+    ) -> bool {
+        self.numbers
+            .resize(self.merged.last().map_or(0, |g| g.slide), 0);
+        let plain = std::mem::take(&mut self.plain);
+        let planned = plain.len();
+        let start = out.items.len();
+        self.write(plain, out, history, losses);
+        if out.items.len() - start != planned {
+            // A cut can change the ordinal of every later table on the slide.
+            self.merged.clear();
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn write_merged(
+        mut self,
+        out: &mut Out,
+        history: &mut History,
+        losses: &mut Losses,
+    ) {
+        let merged = std::mem::take(&mut self.merged);
+        self.write(merged, out, history, losses);
+    }
+
+    fn write(
+        &mut self,
+        grids: Vec<Grid>,
+        out: &mut Out,
+        history: &mut History,
+        losses: &mut Losses,
+    ) {
+        if grids.is_empty() {
             return;
         }
         let required = out.items.len();
         let mut weights = vec![history.retained()];
-        let mut numbers = vec![0; self.merged.last().map_or(0, |g| g.slide)];
         for Grid {
             slide,
             props,
             extra,
             merges,
-        } in self.plain.into_iter().chain(self.merged)
+        } in grids
         {
             if !history.revision(&[slide], extra, Some(64 + extra / 1024)) {
                 losses.add(Loss::Shapes);
@@ -75,7 +120,7 @@ impl Tables {
             }
             weights.push(history.retained());
             out.add(&format!("/slide[{slide}]"), ElementKind::Table, props);
-            let Some(number) = numbers.get_mut(slide - 1) else {
+            let Some(number) = self.numbers.get_mut(slide - 1) else {
                 continue;
             };
             *number += 1;
@@ -235,6 +280,17 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
         .add("/", slide)
         .unwrap()
         .file;
+    let src = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/equations/x-squared.png"
+    );
+    source = source
+        .add(
+            "/slide[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), src),
+        )
+        .unwrap()
+        .file;
     for data in ["top,,c;d,e,f;g,bottom,", "plain"] {
         let table = NewNode::wire("table").prop(Key::wire("data"), data);
         source = source.add("/slide[1]", table).unwrap().file;
@@ -255,6 +311,7 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
             .unwrap()
             .batch(dump.items(), mode)
             .unwrap();
+        assert_eq!(saved.file().query("picture").unwrap().count(), 1);
         for path in [
             "/slide[1]/table[2]/tr[1]/tc[1]",
             "/slide[1]/table[2]/tr[3]/tc[2]",
