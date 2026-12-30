@@ -512,6 +512,14 @@ impl TableShape {
         )
     }
 
+    /// Merged rectangles in row-major order, each given as its zero-based
+    /// row and column followed by its column span and row span.
+    pub fn merged_cells(&self) -> impl Iterator<Item = (usize, usize, usize, usize)> + '_ {
+        self.merged_cells
+            .iter()
+            .map(|(&(r, c), &(w, h))| (r, c, w, h))
+    }
+
     pub(crate) fn set_cell_span(
         &mut self,
         row: usize,
@@ -634,7 +642,7 @@ impl TableShape {
 
 // Round cumulative positions, so the bands add up to the frame even
 // when the group and its slide anchor have different origins and scales.
-fn extents(edges: &[i32], frame: i32) -> Vec<i32> {
+pub(crate) fn extents(edges: &[i32], frame: i32) -> Vec<i32> {
     let [start, .., end] = edges else {
         return Vec::new();
     };
