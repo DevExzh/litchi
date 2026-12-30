@@ -1009,7 +1009,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLS conversions now preserve deleted-sheet errors in Excel. XLSX reads and dumps recover shared formulas in sparse ranges, and `validate` reports malformed references in formulas and defined names.
+- XLS conversions preserve deleted-sheet errors. XLSX reads and dumps recover shared formulas across gaps and worksheet edges, text views mark uncached formulas with `=`, and `validate` accepts Excel chart ranges while reporting malformed references in cells and names.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
