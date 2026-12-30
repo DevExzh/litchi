@@ -87,6 +87,21 @@ fn objects(file: &Rtf) -> Vec<(usize, Object)> {
 
 pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     let package = file.package();
+    // Cells containing delimiters need separate text assignments. Keep them
+    // after every body add so replay can build the entire body in one edit.
+    if path == "/body" && !package.tables().is_empty() {
+        let cells: Vec<_> = out
+            .items
+            .extract_if(.., |item| {
+                item.command.as_str() == "set"
+                    && item
+                        .path
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("/body/tbl["))
+            })
+            .collect();
+        out.items.extend(cells);
+    }
     let raw = package.raw();
     if package.fields().is_empty()
         && package.pictures().is_empty()

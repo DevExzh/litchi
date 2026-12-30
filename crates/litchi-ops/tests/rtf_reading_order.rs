@@ -45,10 +45,14 @@ fn interleaved_body_keeps_kind_relative_paths() {
     for (i, path) in expected.into_iter().enumerate() {
         assert_eq!(json["elements"][i]["path"], path);
     }
+    let dump = file.dump().unwrap();
+    // A cell assignment between adds would split a large body into one
+    // snapshot per table and exhaust the history limit.
+    assert_eq!(dump.items().last().unwrap().command.as_str(), "set");
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let copy = create(FileFormat::Rtf)
             .unwrap()
-            .batch(file.dump().unwrap().into_items(), mode)
+            .batch(dump.items(), mode)
             .unwrap();
         assert_eq!(copy.file().view(Mode::Text).unwrap(), text);
     }
