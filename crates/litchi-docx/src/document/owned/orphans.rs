@@ -6,6 +6,8 @@
 //! parts only it reaches with it. A part another relationship still reaches,
 //! or one this edit's earlier graph changes touch, stays.
 
+mod review;
+
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -22,6 +24,18 @@ fn xml_error() -> Error {
 }
 
 impl Edit<Package> {
+    /// Removing the last reference in a note or comment can also release
+    /// a picture or embedded object owned by that story.
+    pub(super) fn replace_after_removal(&mut self, name: &str, updated: Vec<u8>) -> Result<()> {
+        let owner = self.owner(Some(super::StoryTarget::Part(name)))?;
+        let before = self.owner_referenced(&owner)?;
+        self.replace_part(name, updated)?;
+        if !before.is_empty() {
+            self.drop_released(&owner, &before)?;
+        }
+        Ok(())
+    }
+
     /// The identifiers of the main part's relationships that an attribute of
     /// the projected main document names.
     pub(super) fn referenced_main_relationships(&mut self) -> Result<BTreeSet<String>> {

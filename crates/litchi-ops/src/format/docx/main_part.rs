@@ -124,6 +124,30 @@ impl Docx {
                 self.adopt_eager_package(edit.commit()?.into_package())
             },
         };
+        // Only materialize a package editor if review discarded an object
+        // or note reference. A pending deletion still owns its content.
+        if review
+            && [
+                b"drawing".as_slice(),
+                b"imagedata",
+                b"object",
+                b"footnoteReference",
+                b"endnoteReference",
+            ]
+            .iter()
+            .any(|tag| {
+                memchr::memmem::find_iter(&before, tag).count()
+                    > memchr::memmem::find_iter(&after, tag).count()
+            })
+        {
+            let mut edit =
+                WorkEdit::from(next.eager_editor(next.edit_with_snapshot_budget(budget)?)?)?;
+            if let WorkEdit::Eager(editor) = &mut edit {
+                editor.release_reviewed_content(&before)?;
+            }
+            let parts = edit.commit(&next)?;
+            return Ok(Commit::from_main(next, before, after, operations).with_parts(parts));
+        }
         Ok(Commit::from_main(next, before, after, operations))
     }
 }
