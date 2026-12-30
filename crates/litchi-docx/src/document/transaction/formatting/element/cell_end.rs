@@ -73,7 +73,7 @@ impl Edit {
     pub(super) fn finish_cell(
         &mut self,
         cell: &ElementPath,
-        removed_from: Option<(&Self, &ElementPath)>,
+        before: Option<&Self>,
         inserted: Option<ElementStep>,
     ) -> Result<()> {
         let last = self.cell_tail(cell)?;
@@ -83,25 +83,14 @@ impl Edit {
                 ElementStep::Table(_) | ElementStep::ContentControl(_) | ElementStep::CustomXml(_)
             )
         );
-        let owner = match last.kind() {
-            BlockKind::ContentControl => {
-                // Both slices borrow the projected part. Only fill the exact
-                // control we emptied. If the edit exposed an existing empty
-                // control, keep its bytes and append outside it.
-                if let Some((_, parent)) = removed_from
-                    && matches!(parent.steps().last(), Some(ElementStep::ContentControl(_)))
-                    && std::ptr::eq(last.xml_bytes(), self.element_xml(parent)?)
-                {
-                    parent
-                } else {
-                    cell
-                }
-            },
-            BlockKind::Table if can_append => cell,
+        match last.kind() {
+            // An exposed control that was already empty keeps its bytes.
+            BlockKind::ContentControl => {},
+            BlockKind::Table if can_append => {},
             BlockKind::Table => {
                 // Across a wrapper boundary the direct children cannot
                 // prove that the same table was already last.
-                if let Some((before, _)) = removed_from
+                if let Some(before) = before
                     && before.cell_tail(cell)?.xml_bytes() == last.xml_bytes()
                 {
                     return Ok(());
@@ -113,8 +102,8 @@ impl Edit {
                 ).into());
             },
             _ => return Ok(()),
-        };
-        self.insert_paragraph_at(owner, ElementAnchor::End, &NewParagraph::new())?;
+        }
+        self.insert_paragraph_at(cell, ElementAnchor::End, &NewParagraph::new())?;
         Ok(())
     }
 }

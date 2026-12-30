@@ -467,7 +467,7 @@ fn emptying_a_final_control_keeps_a_paragraph_in_the_control() {
 }
 
 #[test]
-fn only_the_terminal_control_in_a_cell_needs_the_empty_paragraph() {
+fn empty_controls_are_filled_only_when_the_edit_emptied_them() {
     let first = paragraph("First");
     let last = paragraph("Last");
     let end = control(&last);
@@ -492,7 +492,7 @@ fn only_the_terminal_control_in_a_cell_needs_the_empty_paragraph() {
         .unwrap();
     assert_eq!(
         document_xml(&removed),
-        document_xml(&file).replace(&last, "")
+        document_xml(&file).replace(&last, "<w:p/>")
     );
     // Removing the following paragraph exposes an existing empty control.
     // Leave it intact, even when its content element is self-closing.
@@ -657,4 +657,96 @@ fn a_table_placement_at_a_wrapped_paragraph_explains_the_alternative() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn a_block_control_keeps_a_paragraph_before_a_multiblock_sibling() {
+    let last = paragraph("Last");
+    let other = paragraph("Outside");
+    let next = control(&format!("{}{}", paragraph("One"), paragraph("Two")));
+    let pair = format!("{}{next}", control(&last));
+    let plain = table(&format!("{pair}<w:p/>"));
+    let wrapped = plain
+        .replace("<w:tc>", "<w:sdt><w:sdtContent><w:tc>")
+        .replace("</w:tc>", "</w:tc></w:sdtContent></w:sdt>");
+    let row = table(&format!("<w:p/>{pair}"))
+        .replace("<w:tr>", "<w:customXml><w:tr>")
+        .replace("</w:tr>", "</w:tr></w:customXml>");
+    let marks = r#"<w:bookmarkStart w:id="8" w:name="keep"/><w:bookmarkEnd w:id="8"/>"#;
+    for (body, owner) in [
+        (pair.clone(), "/body"),
+        (custom(&pair), "/body"),
+        (format!("{}{marks}{next}", control(&last)), "/body"),
+        (control(&pair), "/body/sdt[1]"),
+        (plain, CELL),
+        (wrapped, CELL),
+        (row, CELL),
+    ] {
+        let target = format!("{owner}/sdt[1]/p[1]");
+        for eager in [false, true] {
+            let file = open(eager, document(&format!("{body}{other}")));
+            for (kind, extra, expected) in [
+                ("remove", "", body.replace(&last, "<w:p/>") + &other),
+                (
+                    "move",
+                    r#","after":"/body/p[1]""#,
+                    body.replace(&last, "<w:p/>") + &other + &last,
+                ),
+                (
+                    "swap",
+                    r#","path2":"/body/p[1]""#,
+                    body.replace(&last, &other) + &last,
+                ),
+            ] {
+                let command = format!(r#"[{{"command":"{kind}","path":"{target}"{extra}}}]"#);
+                let edits =
+                    litchi_ops::batch::from_bytes(command.as_bytes(), &Default::default()).unwrap();
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let result = file.batch(&edits, mode).unwrap();
+                    let xml = document_xml(&reopen(result.file(), eager));
+                    assert!(xml.contains(&expected), "{command} gave {xml}");
+                    assert_eq!(
+                        result
+                            .patch()
+                            .inverse()
+                            .apply(result.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        file.to_bytes().unwrap()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_emptied_control_gets_a_replacement_at_the_original_slot() {
+    let old = "<w:sdt><w:sdtPr/><w:sdtContent/></w:sdt>";
+    let start = r#"<w:bookmarkStart w:id="9" w:name="mark"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="9"/>"#;
+    let content = paragraph("Remove");
+    for (block, step) in [
+        (content.clone(), "p[1]"),
+        (control(&content), "sdt[1]"),
+        (table(&content), "tbl[1]"),
+    ] {
+        let wrapped = control(&format!("{start}{block}{end}"));
+        let file = open(false, document(&format!("{old}<w:p/>{wrapped}<w:p/>")));
+        let removed = file
+            .remove(format!("/body/sdt[2]/{step}").as_str())
+            .unwrap();
+        assert_eq!(
+            document_xml(&removed),
+            document_xml(&file).replace(&block, "<w:p/>")
+        );
+    }
+    let keep = paragraph("Keep");
+    let file = open(false, document(&control(&format!("{content}{keep}"))));
+    let removed = file.remove("/body/sdt[1]/p[1]").unwrap();
+    assert_eq!(
+        document_xml(&removed),
+        document_xml(&file).replace(&content, "")
+    );
 }

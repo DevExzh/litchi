@@ -161,3 +161,23 @@ pub(super) fn retain_bindings(
         std::borrow::Cow::Owned(bytes) => Ok(std::sync::Arc::new(bytes)),
     }
 }
+
+// A block control must retain a paragraph when its last block leaves,
+// even in the middle of a story. Range markers are not blocks. An intact
+// custom XML wrapper remains content in its own right.
+impl super::Children {
+    pub(super) fn empties_control(&self, parent: &super::ElementPath, child: usize) -> bool {
+        matches!(parent.steps().last(), Some(ElementStep::ContentControl(_)))
+            && !parent
+                .steps()
+                .iter()
+                .any(|step| matches!(step, ElementStep::Paragraph(_)))
+            && self.children.iter().enumerate().all(|(i, entry)| {
+                i == child
+                    || !matches!(
+                        entry.2.as_deref(),
+                        Some(b"p" | b"tbl" | b"sdt" | b"customXml" | b"altChunk")
+                    )
+            })
+    }
+}

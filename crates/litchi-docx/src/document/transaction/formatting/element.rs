@@ -2542,6 +2542,16 @@ impl Edit {
             return Err(not_found());
         }
         let child = child_index(&children, local, anchor)?;
+        self.insert_paragraph_child(container, &children, child, paragraph)
+    }
+
+    fn insert_paragraph_child(
+        &mut self,
+        container: &ElementPath,
+        children: &Children,
+        child: usize,
+        paragraph: &NewParagraph,
+    ) -> Result<Position> {
         if children.wrapped {
             self.projected.check_field_boundary(
                 Position::new(child),
@@ -2730,17 +2740,20 @@ impl Edit {
         if last_required {
             return Err(refusal(Refusal::ComplexContent));
         }
-        if let Some(cell) = cell_end::cell(&parent)
-            && !children.has_later_block(child)
-        {
-            let mut candidate = self.try_clone()?;
-            candidate.remove_element(&parent, Position::new(child), &xml)?;
-            candidate.finish_cell(&cell, Some((self, &parent)), None)?;
-            *self = candidate;
-            Ok(self)
-        } else {
-            self.remove_element(&parent, Position::new(child), &xml)
+        let fill = children.empties_control(&parent, child);
+        let cell = cell_end::cell(&parent).filter(|_| !children.has_later_block(child));
+        if !fill && cell.is_none() {
+            return self.remove_element(&parent, Position::new(child), &xml);
         }
+        let mut candidate = self.try_clone()?;
+        candidate.remove_element(&parent, Position::new(child), &xml)?;
+        if fill {
+            candidate.insert_paragraph_child(&parent, &children, child, &NewParagraph::new())?;
+        } else if let Some(cell) = cell {
+            candidate.finish_cell(&cell, Some(self), None)?;
+        }
+        *self = candidate;
+        Ok(self)
     }
 
     /// Move the element at `path` into `container` at `anchor` (evaluated
@@ -2818,10 +2831,17 @@ impl Edit {
         let source_cell =
             cell_end::cell(&parent).filter(|_| !source_children.has_later_block(source_child));
         let within_cell = source_cell.is_some() && source_cell == cell_end::cell(container);
-        if let Some(cell) = source_cell
+        if !same && source_children.empties_control(&parent, source_child) {
+            candidate.insert_paragraph_child(
+                &parent,
+                &source_children,
+                source_child,
+                &NewParagraph::new(),
+            )?;
+        } else if let Some(cell) = source_cell
             && !within_cell
         {
-            candidate.finish_cell(&cell, Some((self, &parent)), None)?;
+            candidate.finish_cell(&cell, Some(self), None)?;
         }
         // The destination path's own positions may shift when the source
         // preceded one of its steps in the same container; re-derive it.
@@ -2854,7 +2874,7 @@ impl Edit {
         if let Some(cell) = cell_end::cell(&destination)
             && (within_cell || !matches!(step, ElementStep::Paragraph(_)))
         {
-            candidate.finish_cell(&cell, within_cell.then_some((self, &parent)), Some(step))?;
+            candidate.finish_cell(&cell, within_cell.then_some(self), Some(step))?;
         }
         *self = candidate;
         Ok(destination.child(step.with_position(Position::new(position))))
