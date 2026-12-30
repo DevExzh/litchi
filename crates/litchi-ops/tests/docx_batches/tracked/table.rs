@@ -190,3 +190,40 @@ fn a_cell_selector_can_cancel_an_insertion_and_delete_a_matching_sibling() {
     assert_eq!(accepted.query("tc").unwrap().count(), 3);
     assert!(!accepted.text().unwrap().contains('B'));
 }
+
+#[test]
+fn undo_restores_absent_and_empty_property_sets_exactly() {
+    for (element, props, target) in [
+        ("tr", "trPr", "/body/tbl[1]/tr[1]"),
+        ("tc", "tcPr", "/body/tbl[1]/tr[1]/tc[1]"),
+    ] {
+        for initial in [
+            String::new(),
+            format!("<w:{props}/>"),
+            format!(r#"<w:{props} xmlns:x="urn:extra"><x:extra x:id="keep"/></w:{props}>"#),
+        ] {
+            let tag = format!("<w:{element}>");
+            let file = open(&TABLE.replacen(&tag, &format!("{tag}{initial}"), 1));
+            let request = format!(
+                r#"[{{"command":"remove","path":"{target}","props":{{"revision.author":"Ada"}}}}]"#
+            );
+            let commands = items(&request);
+            let changed = file.apply(&commands[0]).unwrap();
+            assert_eq!(
+                changed
+                    .patch()
+                    .inverse()
+                    .apply(changed.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            let restored = reject(changed.file(), "/revision");
+            assert_eq!(restored.text().unwrap(), file.text().unwrap());
+            if initial.contains("x:extra") {
+                assert_eq!(xml(&restored), xml(&file));
+            }
+        }
+    }
+}
