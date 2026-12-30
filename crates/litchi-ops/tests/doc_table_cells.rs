@@ -237,14 +237,20 @@ fn warnings_drop_only_the_unsupported_key() {
                     );
                 }
             }
-            item.props = Some(Props::from_wire([("text", "bad"), ("width", "0")]));
-            let rejected = file.batch_with(&[item], &options);
-            if mode == BatchMode::Atomic {
-                assert_eq!(rejected.unwrap_err().code(), Code::InvalidValue);
-            } else {
-                let result = rejected.unwrap();
-                assert!(matches!(result.value()[0], ItemResult::Failed(_)));
-                assert!(result.file().get("/body/tbl[1]/tr[2]/tc[3]").is_err());
+            for props in [
+                [("text", "bad"), ("width", "0")],
+                [("width", "auto"), ("WiDtH", "900")],
+                [("WiDtH", "900"), ("width", "auto")],
+            ] {
+                item.props = Some(Props::from_wire(props));
+                let rejected = file.batch_with(std::slice::from_ref(&item), &options);
+                if mode == BatchMode::Atomic {
+                    assert_eq!(rejected.unwrap_err().code(), Code::InvalidValue);
+                } else {
+                    let result = rejected.unwrap();
+                    assert!(matches!(result.value()[0], ItemResult::Failed(_)));
+                    assert!(result.file().get("/body/tbl[1]/tr[2]/tc[3]").is_err());
+                }
             }
         }
     }

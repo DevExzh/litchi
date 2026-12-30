@@ -81,6 +81,16 @@ pub(in crate::format::doc) fn add(
         rows.len(),
         limits.max_expanded_targets(),
     )?;
+    // Warning recovery may drop an unsupported width. Detect a repeated
+    // assignment before either spelling can be skipped.
+    if let Some((key, _)) = node
+        .props()
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("width"))
+        .nth(1)
+    {
+        return Err(invalid("repeated DOC cell width", key.as_str()));
+    }
     let (mut width, mut value) = (None, None);
     for (key, v) in node.props().iter() {
         let name = key.as_str();
@@ -89,9 +99,6 @@ pub(in crate::format::doc) fn add(
             return Err(refused("a new DOC cell cannot use null"));
         }
         if name.eq_ignore_ascii_case("width") {
-            if width.is_some() {
-                return Err(invalid("repeated DOC cell width", name));
-            }
             const RANGE: &str = "use a DOC cell width from 1 to 31680 twips";
             if let Some(s) = v.as_text().map(str::trim)
                 && (s.eq_ignore_ascii_case("auto")
