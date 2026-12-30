@@ -1,5 +1,5 @@
 //! What a dump with an outline keeps, and that no replay is tried for it.
-use super::{Cache, Plan, Props, item, room};
+use super::{Props, room};
 use crate::batch::dump::trial::REPLAYS;
 use crate::batch::{Dump, ItemResult, SourceLimits, from_bytes};
 use crate::{BatchItem, BatchMode, File, create};
@@ -333,11 +333,7 @@ fn no_title_is_lost_around_the_history_limit() {
                 format!(r#"<text:h text:outline-level="1">{title}</text:h>{body}"#)
             })
             .collect();
-        // The title of the document is one more command after the body.
-        let mut set = BatchItem::new("set");
-        set.path = Some("/".into());
-        set.props = Some(Props::new().with(crate::Key::wire("title"), "Report"));
-        let file = with_index(&blocks).apply(set).unwrap().into_file();
+        let file = furnish(&with_index(&blocks));
         // Without any room, the dump is that of a document without an outline.
         room::HISTORY.set(0);
         let plain = file.dump().unwrap();
@@ -350,6 +346,7 @@ fn no_title_is_lost_around_the_history_limit() {
             room::HISTORY.set(limit);
             let dump = file.dump().unwrap();
             let headings = count(&dump, "heading");
+            assert_furnished(&dump);
             assert!(headings == 0 || headings == titles.len(), "{shape} {limit}");
             if dump.items().len() != last {
                 last = dump.items().len();
@@ -423,31 +420,95 @@ fn text_without_room_for_an_outline_keeps_the_cached_lines() {
     assert!(!warned("cached entries"));
 }
 
+/// Give a document a title, a subject, a header and a footer.
+fn furnish(file: &File) -> File {
+    let mut set = BatchItem::new("set");
+    set.path = Some("/".into());
+    set.props = Some(
+        Props::new()
+            .with(crate::Key::wire("title"), "Report")
+            .with(crate::Key::wire("subject"), "Sizes"),
+    );
+    let mut items = vec![set];
+    for kind in ["header", "footer"] {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/".into());
+        add.kind = Some(kind.into());
+        add.props = Some(Props::new().with(crate::Key::wire("text"), format!("The {kind}")));
+        items.push(add);
+    }
+    items.into_iter().fold(file.clone(), |file, item| {
+        file.apply(item).unwrap().into_file()
+    })
+}
+
+fn assert_furnished(dump: &Dump) {
+    assert_eq!(count(dump, "header"), 1);
+    assert_eq!(count(dump, "footer"), 1);
+    for key in ["title", "subject"] {
+        let has = |item: &BatchItem<'_>| {
+            item.path.as_deref() == Some("/")
+                && item
+                    .props
+                    .as_ref()
+                    .is_some_and(|props| props.get(crate::Key::wire(key)).is_some())
+        };
+        assert!(dump.items().iter().any(has), "{key}");
+    }
+}
+
 #[test]
-fn cached_lines_stay_when_only_a_part_of_the_outline_would_replace_them() {
-    let mut plan = Plan {
-        cached: true,
-        ..Plan::default()
+fn a_dump_without_room_for_the_outline_has_the_commands_of_one_without_an_index() {
+    let long = "&lt;&amp;&gt;".repeat(400);
+    let blocks: String = (0..30)
+        .map(|i| format!(r#"<text:h text:outline-level="1">Title {i}</text:h><text:p text:style-name="P">{long}</text:p><text:p>a <text:span text:style-name="C">red</text:span> b<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>N{i}</text:p></text:note-body></text:note></text:p><text:list><text:list-item><text:p>Item {i}</text:p></text:list-item></text:list><table:table table:name="T{i}"><table:table-column/><table:table-row><table:table-cell><text:p>Cell {i}</text:p></table:table-cell></table:table-row></table:table>"#))
+        .collect();
+    let file = furnish(&with_index(&blocks));
+    let whole = file.dump().unwrap();
+    assert_furnished(&whole);
+    assert_eq!(count(&whole, "heading"), 30);
+    room::HISTORY.set(0);
+    let dump = file.dump().unwrap();
+    room::HISTORY.set(usize::MAX);
+    assert_furnished(&dump);
+    assert_eq!(count(&dump, "heading") + count(&dump, "toc"), 0);
+
+    // Without its index, the same document has the lines as plain text.
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/toc[1]".into());
+    let bare = furnish(&with_index(&blocks).apply(remove).unwrap().into_file());
+    let lines = dump.items().len() - bare.dump().unwrap().items().len();
+    assert_eq!(count(&dump, "hyperlink"), 30);
+    let commands = |dump: &Dump| {
+        let items = dump.items().iter();
+        items
+            .filter(|item| {
+                let place = item.parent.as_deref().or(item.path.as_deref());
+                !place.is_some_and(|path| path.starts_with("/body"))
+            })
+            .map(|item| serde_json::to_string(item).unwrap())
+            .collect::<Vec<_>>()
     };
-    let heading = Props::new().with(crate::Key::wire("text"), "Head");
-    plan.pending = vec![item("heading", heading); 20];
-    let text = |n: usize| {
-        let props = Props::new().with(crate::Key::wire("text"), "Text");
-        vec![item("paragraph", props); n]
-    };
-    assert!(plan.next_cache(&text(9_980), 0, false).is_none());
-    // The text with its lines fits, so the outline must fit as a whole.
-    let next = plan.next_cache(&text(9_990), 0, false);
-    assert!(next == Some(Cache::Omit { all: true }));
-    plan.cache = Cache::Omit { all: true };
-    assert!(plan.next_cache(&text(9_990), 0, false) == Some(Cache::Only));
-    // The text with its lines does not fit, so some headings are better.
-    plan.cache = Cache::Keep;
-    let next = plan.next_cache(&text(10_010), 0, false);
-    assert!(next == Some(Cache::Omit { all: false }));
-    plan.cache = Cache::Omit { all: false };
-    assert!(plan.next_cache(&text(9_990), 0, false).is_none());
-    assert!(plan.next_cache(&text(10_000), 0, false) == Some(Cache::Only));
+    assert_eq!(lines, 60, "a paragraph and a link for each line");
+    assert_eq!(commands(&dump), commands(&bare.dump().unwrap()));
+}
+
+#[test]
+fn a_large_escaped_text_keeps_the_header_and_the_properties() {
+    // Each quotation mark takes six bytes in the replayed document.
+    let text = "\"".repeat(1200);
+    let blocks: String = (0..1000)
+        .map(|i| {
+            format!(r#"<text:h text:outline-level="1">Title {i}</text:h><text:p>{text}</text:p>"#)
+        })
+        .collect();
+    let file = furnish(&with_index(&blocks));
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert_furnished(&dump);
+    assert_eq!(count(&dump, "heading"), 1000);
+    assert_eq!(count(&dump, "toc"), 1);
 }
 
 #[test]

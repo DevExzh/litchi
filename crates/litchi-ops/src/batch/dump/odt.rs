@@ -39,7 +39,7 @@ fn group(out: &mut Out, first: usize) {
     // Cached index entries often alternate a bare paragraph with a link.
     // Publish the paragraphs together even when none have direct formatting.
     if out.format != FileFormat::Odt
-        || out.marks.contents.is_none()
+        || !out.marks.packs()
             && !out.items[first..].iter().any(|item| {
                 item.kind.as_deref() == Some(paragraph)
                     && item.parent.as_deref() == Some("/body")
@@ -55,7 +55,7 @@ fn group(out: &mut Out, first: usize) {
         // Start the outline's packed paragraphs with their initial text,
         // even when the first paragraph gets all of its text from later
         // inline adds. Best effort can then group them from the start.
-        if out.marks.contents.is_some()
+        if out.marks.packs()
             && let Some(item) = out.items[first..].iter_mut().find(|item| {
                 item.kind.as_deref() == Some(paragraph)
                     && item.parent.as_deref() == Some("/body")
@@ -74,10 +74,9 @@ fn group(out: &mut Out, first: usize) {
     }
 }
 
-/// Group the commands of a complete body. Take it back when it must be written
-/// in another way: without the cached lines of an index, or without native
-/// lists. Returns whether the next body writes its lists. `start` holds the
-/// numbers of commands and warnings before the body.
+/// Group the commands of a complete body. Take it back when it has too many
+/// for one batch with native lists. Returns whether the next body writes its
+/// lists. `start` holds the numbers of commands and warnings before the body.
 pub(super) fn complete(
     out: &mut Out,
     start: (usize, usize),
@@ -85,25 +84,24 @@ pub(super) fn complete(
     native: bool,
 ) -> Option<bool> {
     let limit = crate::transaction::SemanticLimits::default().max_operations();
-    let crowded = out.items.len() > limit;
     group(out, start.0);
-    let plan = out.marks.contents.as_ref();
-    let next = plan.and_then(|plan| plan.next_cache(&out.items, out.marks.waiting(), crowded));
-    let lists = match next {
-        Some(_) => lists,
-        None if lists && native && out.items.len() > limit => false,
-        None => return None,
-    };
+    if !lists
+        || !native
+        || out.items.len() <= limit
+        || out.marks.contents.as_ref().is_some_and(|p| p.can_omit())
+    {
+        return None;
+    }
     out.items.truncate(start.0);
     out.warnings.truncate(start.1);
     out.omitted_odt = 0;
     out.omitted_odt_urls = false;
     out.frames = Default::default();
     out.list_counts = Default::default();
-    let cache = next.unwrap_or(out.marks.cache);
+    let cache = out.marks.cache;
     out.marks = Default::default();
     out.marks.cache = cache;
-    Some(lists)
+    Some(false)
 }
 
 fn group_inlines(out: &mut Out, first: usize) {
@@ -277,7 +275,7 @@ fn layout_only(item: &BatchItem<'_>) -> bool {
 pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
     if let [set, run, rest @ ..] = &mut out.items[first..]
         && (rest.is_empty()
-            || out.marks.contents.is_some()
+            || out.marks.packs()
                 && !existing
                 && set.parent.as_deref() == Some("/body")
                 && rest[0].kind.is_some())
@@ -399,7 +397,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     // An index groups its links after the body paragraphs. Keep a lone
     // literal with its blank paragraph instead of moving a second command
     // for every unrelated paragraph through that group.
-    if out.marks.contents.is_some()
+    if out.marks.packs()
         && raw.len() <= marks::MAX_TEXT
         && plain
         && path.starts_with("/body/p[")

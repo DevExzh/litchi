@@ -1,5 +1,6 @@
 //! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
+use crate::batch::dump::odt::toc::{Cache, large_comment};
 use crate::batch::dump::trial;
 
 pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set: bool) {
@@ -21,7 +22,7 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
         out.set("/", settings);
         out.items.len() - 1
     };
-    if certainly_fits(&out.items) || super::super::toc::fits(out) {
+    if out.marks.packs() || certainly_fits(&out.items) {
         return;
     }
     let mut ranks = vec![0; out.items.len()];
@@ -58,7 +59,17 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
 /// The new suffix is in dependency order. Keep a replayable prefix
 /// under the same trial policy as other optional dump content.
 pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
-    if certainly_fits(&out.items) || super::super::toc::fits(out) {
+    if out.marks.packs() {
+        let mut keep = SemanticLimits::default().max_operations();
+        // Nothing falls back to a trial when a part of the outline is enough.
+        if out.marks.cache == (Cache::Omit { all: false })
+            && let Some(large) = out.items.iter().position(large_comment)
+        {
+            keep = keep.min(large);
+        }
+        return out.items.truncate(keep.max(required));
+    }
+    if certainly_fits(&out.items) {
         return;
     }
     let mut ranks = vec![0; required];

@@ -297,10 +297,10 @@ impl File {
                 }
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "odt")]
-                if out.marks.cut {
+                while let Some(cache) = out.marks.retry.take() {
                     out = Out::new(format);
                     out.items.push(meta());
-                    out.marks.cache = odt::toc::Cache::Only;
+                    out.marks.cache = cache;
                     document(&mut out, &root, format)?;
                 }
                 #[cfg(feature = "doc")]
@@ -1995,7 +1995,7 @@ fn paragraph(
         #[cfg(feature = "odt")]
         if out.format == FileFormat::Odt
             && (existing
-                || parent == "/body" && out.marks.contents.is_some()
+                || parent == "/body" && out.marks.packs()
                 || node
                     .as_odt()
                     .and_then(|n| n.leaf())

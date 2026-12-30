@@ -12,8 +12,8 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 pub(in crate::batch::dump) struct Marks {
     pub(in crate::batch::dump) contents: Option<Box<super::toc::Plan>>,
     pub(in crate::batch::dump) cache: super::toc::Cache,
-    /// The outline lost its room after the lines of its index were left out.
-    pub(in crate::batch::dump) cut: bool,
+    /// How to dump the document again, because the outline has no room.
+    pub(in crate::batch::dump) retry: Option<super::toc::Cache>,
     pub(super) emitted: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
@@ -242,9 +242,10 @@ pub(in crate::batch::dump) fn defer_break(
 }
 
 impl Marks {
-    /// The commands that wait until the text is complete.
-    pub(super) fn waiting(&self) -> usize {
-        self.comments.len() + self.breaks.len()
+    /// Whether text joins its paragraph, and the finished dump is measured as
+    /// a whole, so that no part of it needs a check or a trial of its own.
+    pub(in crate::batch::dump) fn packs(&self) -> bool {
+        self.contents.is_some() && self.cache != super::toc::Cache::Main
     }
 }
 

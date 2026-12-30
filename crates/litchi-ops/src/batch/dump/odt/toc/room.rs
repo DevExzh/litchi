@@ -25,24 +25,17 @@ std::thread_local! {
     pub(super) static HISTORY: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
-/// The number of leading items that a replay takes in both modes, with
-/// `later` publications still to come after all of them.
-pub(super) fn fitting<'a>(
-    items: impl Iterator<Item = &'a BatchItem<'static>>,
-    later: usize,
-) -> usize {
+/// The number of leading items that a replay takes in both modes.
+pub(super) fn fitting(items: &[BatchItem<'static>]) -> usize {
     let limit = SemanticLimits::default().max_snapshot_bytes();
     #[cfg(test)]
     let limit = limit.min(HISTORY.get());
     let mut room = Room::new();
-    items
-        .take_while(|item| {
-            room.push(item);
-            room.retained
-                .saturating_add(room.package().saturating_mul(1 + later))
-                <= limit
-        })
-        .count()
+    let fits = |item: &&BatchItem<'static>| {
+        room.push(item);
+        room.retained.saturating_add(room.package()) <= limit
+    };
+    items.iter().take_while(fits).count()
 }
 
 /// What the estimate charges for all items.

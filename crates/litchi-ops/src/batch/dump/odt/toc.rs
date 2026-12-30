@@ -1,6 +1,9 @@
-//! Keep the text that a dump without an outline has as the required replay.
-//! After it and its marks, restore headings and wrap the cached paragraphs in
-//! an index, as far as an estimate shows room. Nothing is replayed for that.
+//! Dump headings and outline indexes beside everything else.
+//!
+//! The finished dump is measured once, by an estimate of its replay. When it
+//! has no room for the whole outline, the document is dumped again: without
+//! the lines of the index, then without the outline, and at last exactly as
+//! without an index. So nothing that such a dump has gives way to the outline.
 pub(super) mod room;
 #[cfg(test)]
 mod tests;
@@ -10,18 +13,20 @@ use crate::{Code, Error, Key};
 use litchi_odt::body::{Attribute, Kind, Parts};
 use std::ops::Range;
 
-/// What happens to the lines that an index shows. A refresh makes them again,
-/// so they give way first when there is no room for the whole outline.
+/// The ways to dump a document with an index, in the order of trying them.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(in crate::batch::dump) enum Cache {
+    /// The whole outline, with the lines that the index shows.
     #[default]
     Keep,
-    /// `all`: only if that makes room for the whole outline, because the text
-    /// with the lines can replay. Otherwise any part of the outline is a gain.
+    /// Without those lines, because a refresh makes them again. `all`: only
+    /// if the whole outline fits then. Otherwise any part of it is a gain,
+    /// because the text with the lines has too many commands to replay.
     Omit { all: bool },
-    /// Even without them the text leaves no room, so keep them as plain
-    /// text and leave the outline out.
+    /// Without the outline, but its lines are in the text.
     Only,
+    /// The same commands as without an index, with the checks of their own.
+    Main,
 }
 
 #[derive(Default)]
@@ -106,37 +111,9 @@ impl Plan {
         Some(Box::new(plan))
     }
 
-    /// Whether the written body and the outline need another way to treat the
-    /// cached lines. `marks` commands follow the body before the outline.
-    /// A `crowded` body had too many commands and may have lost notes.
-    pub(super) fn next_cache(
-        &self,
-        items: &[BatchItem<'static>],
-        marks: usize,
-        crowded: bool,
-    ) -> Option<Cache> {
-        if !self.cached || self.cache == Cache::Only {
-            return None;
-        }
-        let outline = self.pending.len() + self.indexes.len();
-        let wanted = match self.cache {
-            Cache::Omit { all: false } => outline.min(1),
-            _ => outline,
-        };
-        let settled = |wanted: usize, marks: usize| {
-            let added = &self.pending[..wanted.min(self.pending.len())];
-            items.len() + marks + wanted <= operations()
-                && room::fitting(items.iter().chain(added), marks) == items.len() + added.len()
-        };
-        match self.cache {
-            // Only the number of commands rules out the text with its lines for
-            // sure. The estimate is a bound, so that text may still replay.
-            Cache::Keep if crowded || !settled(wanted, marks) => Some(Cache::Omit {
-                all: items.len() <= operations(),
-            }),
-            Cache::Omit { .. } if !settled(wanted, marks) => Some(Cache::Only),
-            _ => None,
-        }
+    /// Whether leaving out the lines of an index is still to be tried.
+    pub(super) fn can_omit(&self) -> bool {
+        self.cached && self.cache == Cache::Keep
     }
 
     // Called before emitting a body block, with its actual replay ordinals.
@@ -217,7 +194,7 @@ impl Plan {
                 return Ok(true);
             }
             let lost = leaf.heading_omissions();
-            if !lost.is_empty() {
+            if !lost.is_empty() && !matches!(self.cache, Cache::Main | Cache::Only) {
                 warnings.push(Error::new(
                     Code::UnsupportedProperty,
                     format!(
@@ -274,27 +251,17 @@ fn operations() -> usize {
     crate::transaction::SemanticLimits::default().max_operations()
 }
 
-/// Whether the estimate for a document with an index settles that the commands
-/// so far replay. The shared packages of its body need no trial then.
-pub(super) fn fits(out: &Out) -> bool {
-    out.marks.contents.is_some()
-        && out.items.len() <= operations()
-        && !out.items.iter().any(large_comment)
-        && room::fitting(out.items.iter(), 0) == out.items.len()
-}
-
-/// A long field of a comment can reach the patch limit once it is escaped.
-fn large_comment(item: &BatchItem<'static>) -> bool {
+/// A field of a comment can reach the patch limit once it is escaped.
+pub(super) fn large_comment(item: &BatchItem<'static>) -> bool {
     let texts = item.props.iter().flat_map(|props| props.iter());
     item.kind.as_deref() == Some("comment")
-        && texts
+        && !texts
             .filter_map(|(_, value)| value.as_text())
-            .map(str::len)
-            .sum::<usize>()
-            > 64 * 1024
+            .all(room::takes)
 }
 
-/// Append the outline as far as the estimate shows room for it.
+/// Append the outline as far as the estimate shows room for it, and decide
+/// whether to dump the document in another way.
 pub(super) fn finish(out: &mut Out) {
     let Some(mut plan) = out.marks.contents.take() else {
         return;
@@ -308,8 +275,9 @@ pub(super) fn finish(out: &mut Out) {
         }
     }
     let before = out.items.len();
-    let room = match plan.cache {
-        Cache::Only => 0,
+    let (cache, cached) = (plan.cache, plan.cached);
+    let room = match cache {
+        Cache::Main | Cache::Only => 0,
         _ => operations().saturating_sub(before),
     };
     // Keep wire order: an empty index and the following heading can
@@ -331,13 +299,32 @@ pub(super) fn finish(out: &mut Out) {
     let outline = plan.origins.len();
     let marks = plan.bookmarks.len();
     out.items.extend(plan.bookmarks);
-    let kept = match room.min(outline + marks) {
-        0 => 0,
-        room => room::fitting(out.items[..before + room].iter(), 0).saturating_sub(before),
+    out.items.truncate(before + room.min(outline + marks));
+    let fitting = match cache {
+        Cache::Main => before,
+        _ => room::fitting(&out.items),
     };
+    let kept = fitting.saturating_sub(before);
+    let complete = match cache {
+        // Without cached lines, any part of the outline is a gain.
+        Cache::Keep => !cached || kept >= planned,
+        Cache::Omit { .. } => kept >= planned,
+        Cache::Only | Cache::Main => true,
+    };
+    let all = before <= operations();
+    let whole = all && fitting >= before && complete && !out.items.iter().any(large_comment);
     out.items.truncate(before + kept);
-    // Headers or settings took the room. The lines must stand in for the rest.
-    out.marks.cut = plan.cache == Cache::Omit { all: true } && kept < planned;
+    if !whole {
+        out.marks.retry = match cache {
+            // The text with the lines has at least as many commands without
+            // an outline. Above the limit, that dump could not replay.
+            Cache::Keep if cached || !all => Some(Cache::Omit { all }),
+            Cache::Omit { all: false } if kept > 0 => None,
+            Cache::Keep | Cache::Omit { .. } => Some(Cache::Only),
+            Cache::Only => Some(Cache::Main),
+            Cache::Main => None,
+        };
+    }
     let mut headings = Vec::new();
     for &(toc, heading) in plan.origins.iter().skip(kept) {
         if toc != 0 {
