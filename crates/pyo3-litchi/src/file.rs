@@ -801,18 +801,7 @@ impl File {
         let mode = mode.to_core();
         let items = Items::of(items)?;
         let commit = py.detach(|| items.run(&file, mode))?;
-        let results = crate::results::item_results(py, commit.value())?;
-        let diagnostics = *commit.diagnostics();
-        let (file, patch, _) = commit.into_parts();
-        Commit::new(
-            py,
-            file,
-            Some(write::Patch::one(patch)),
-            diagnostics.changed(),
-            diagnostics.operations(),
-            Some(results),
-            None,
-        )
+        Commit::from_batch(py, commit)
     }
 
     /// Run one OfficeCLI batch item; return the Commit.
@@ -829,6 +818,20 @@ impl File {
     fn apply(&self, py: Python<'_>, item: Bound<'_, PyAny>) -> PyResult<Commit> {
         let file = self.handle()?;
         let item = write::item_of(&item).map_err(|failure| failure.with_item(0))?;
+        if item
+            .command
+            .command()
+            .is_some_and(litchi::batch::Command::is_read)
+        {
+            let commit =
+                py.detach(|| Items::Converted(vec![item]).run(&file, litchi::BatchMode::Atomic))?;
+            if let [litchi::ItemResult::Read(read)] = commit.value() {
+                for warning in &read.warnings {
+                    write::warn(py, warning.message())?;
+                }
+            }
+            return Commit::from_batch(py, commit);
+        }
         let commit = py.detach(|| file.apply(item).map_err(|error| Failure::read(&error)))?;
         let diagnostics = *commit.diagnostics();
         let (file, patch, applied) = commit.into_parts();
