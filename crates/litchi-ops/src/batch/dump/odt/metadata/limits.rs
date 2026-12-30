@@ -75,7 +75,7 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
 
 /// The wire item limit counts the declaration. Staging applies within an
 /// edit, so charging all the payloads together also covers grouped appends.
-fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
+pub(in crate::batch::dump::odt) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
     let limits = SemanticLimits::default();
     items.len() <= limits.max_operations()
         && retained(&mut items.iter()) <= limits.max_snapshot_bytes()

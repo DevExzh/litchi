@@ -61,10 +61,15 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
     }
     let before = out.items.len();
     let count = sets.len();
-    for (path, props) in sets {
-        out.set(&path, props);
+    // Earlier optional edits have already settled. If they exhausted the
+    // history estimate, keep their replay instead of trying the whole body
+    // a second time just to add cached values.
+    if metadata::limits::certainly_fits(&out.items) {
+        for (path, props) in sets {
+            out.set(&path, props);
+        }
+        metadata::limits::settle_tail(out, before);
     }
-    metadata::limits::settle_tail(out, before);
     if out.items.len() - before < count {
         metadata::warn(
             out,
