@@ -4331,7 +4331,7 @@ impl Edit {
     ///
     /// Internal sheet references become #REF! and hyperlinks keep their
     /// destinations. When the active tab is removed the
-    /// first remaining visible tab becomes active and selected.
+    /// next visible tab to the right becomes active, or the previous one if none follows.
     ///
     /// ```
     /// use litchi_xls::cell_values::{Selector};

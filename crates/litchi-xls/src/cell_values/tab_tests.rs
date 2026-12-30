@@ -683,3 +683,62 @@ fn revision_history_blocks_removal_but_allows_inserting_and_reordering() {
     edit.remove_sheet(0.into()).unwrap();
     edit.commit().unwrap();
 }
+
+fn check_window(hide_first: bool, selected_pair: bool, removed: usize, active: u16) {
+    // Give the first sheet a hidden predecessor, or select a second tab.
+
+    let source = Snapshot::from_bytes(fixture("FormulaSheetRange.xls"), Limits::default()).unwrap();
+    let mut stream = source.workbook_stream().to_vec();
+    let offsets = |bytes: &[u8], kind| {
+        Records::new(bytes, litchi_biff::Limits::default())
+            .unwrap()
+            .map_while(std::result::Result::ok)
+            .filter(|r| r.kind().get() == kind)
+            .map(|r| r.offset() + 4)
+            .collect::<Vec<_>>()
+    };
+    let window = offsets(&stream, 0x3d)[0];
+    let flags = offsets(&stream, 0x23e);
+    if hide_first || !selected_pair {
+        let first = offsets(&stream, 0x85)[0];
+        stream[first + 4] = u8::from(hide_first);
+        stream[window + 10] = 1;
+        stream[window + 12] = u8::from(hide_first);
+        stream[flags[0] + 1] &= !6;
+        stream[flags[1] + 1] |= 6;
+    } else {
+        stream[window + 14] = 2;
+        stream[flags[1] + 1] |= 2;
+    }
+    let bytes = tests::rerendered_artifact(&source, &stream);
+    let source = Snapshot::from_bytes(bytes, Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(Selector::from(removed)).unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let window = offsets(after.workbook_stream(), 0x3d)[0];
+    assert_eq!(after.workbook_stream()[window + 14], 1);
+    let reader = Reader::new(Cursor::new(after.bytes())).unwrap();
+    let window = reader.workbook_view().primary_window().unwrap();
+    assert_eq!(window.active_sheet_index(), active);
+    assert_eq!(window.first_visible_sheet_index(), u16::from(hide_first));
+    assert_eq!(window.selected_sheet_count(), 1);
+    assert_eq!(
+        patch.inverse().apply(&after).unwrap().bytes(),
+        source.bytes()
+    );
+}
+
+#[test]
+fn a_hidden_first_tab_stays_hidden_when_the_active_sheet_is_removed() {
+    check_window(true, false, 1, 1);
+}
+#[test]
+fn removing_a_selected_tab_updates_the_group_count() {
+    check_window(false, true, 1, 0);
+    check_window(false, true, 0, 0);
+}
+
+#[test]
+fn removing_the_active_middle_tab_selects_its_right_neighbour() {
+    check_window(false, false, 1, 1);
+}

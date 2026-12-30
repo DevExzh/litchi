@@ -22,6 +22,7 @@ mod ranges;
 pub(super) use ranges::Movement;
 
 use super::{Error, Result};
+use crate::sheet_visibility::window_offsets;
 use litchi_biff::Records;
 use litchi_core::binary;
 use litchi_core::edit::RefusalKind;
@@ -429,7 +430,12 @@ pub(super) fn rewrite(
 
     let globals = &workbook[..globals_end];
     let records = raw_records(globals)?;
-    let window_target = window_target(globals, &records, &old_to_new, &plan)?;
+    let mut windows = Vec::new();
+    let removed_windows = if let TabChangeKind::Remove { position, .. } = kind {
+        window_offsets(workbook, tabs[*position].start, WINDOW2)?
+    } else {
+        Vec::new()
+    };
     let mut output = Vec::new();
     output
         .try_reserve(workbook.len() + 512)
@@ -477,7 +483,12 @@ pub(super) fn rewrite(
                 }
             },
             WINDOW1 => {
-                let rewritten = remap_window1(payload, window_target, plan.len())?;
+                let selected = removed_windows
+                    .get(windows.len())
+                    .is_some_and(|&at| workbook[at + 1] & 2 != 0);
+                let target = window_target(payload, &old_to_new, &plan, selected)?;
+                windows.push((output.len() + 4, target));
+                let rewritten = remap_window1(payload, target, plan.len())?;
                 output.extend_from_slice(&record_bytes(WINDOW1, &rewritten)?);
             },
             RR_TAB_ID => {
@@ -573,8 +584,26 @@ pub(super) fn rewrite(
             .map(|(new, old)| new - old)
             .ok_or_else(|| Error::InvalidData("substream relocation overflows".into()))?;
         adjust_index_offsets(&mut output[start..], delta)?;
-        if Some(slot) == window_target.select_new_active {
-            select_window2(&mut output[start..])?;
+        if windows
+            .iter()
+            .any(|(_, w)| w.select_new_active == Some(slot))
+        {
+            let offsets = window_offsets(&output, start, WINDOW2)?;
+            for (&offset, &(at, window)) in offsets.iter().zip(&windows) {
+                if window.select_new_active == Some(slot) {
+                    let flags = binary::read_u16_le_at(&output, offset)?;
+                    if flags & WINDOW2_SELECTED == 0 {
+                        let count = window.selected.saturating_add(1).min(plan.len() as u16);
+                        output[at + 14..at + 16].copy_from_slice(&count.to_le_bytes());
+                    }
+                    let mask = if planned.body[5] == 2 {
+                        WINDOW2_SELECTED
+                    } else {
+                        WINDOW2_SELECTED | WINDOW2_PAGED
+                    };
+                    output[offset..offset + 2].copy_from_slice(&(flags | mask).to_le_bytes());
+                }
+            }
         }
     }
     if let TabChangeKind::Remove {
@@ -601,20 +630,11 @@ struct WindowTarget {
 }
 
 fn window_target(
-    globals: &[u8],
-    records: &[RawRecord],
+    payload: &[u8],
     old_to_new: &[Option<usize>],
     plan: &[Planned<'_>],
+    removed_selected: bool,
 ) -> Result<WindowTarget> {
-    let Some(window) = records.iter().find(|record| record.kind == WINDOW1) else {
-        return Ok(WindowTarget {
-            active: 0,
-            first: 0,
-            selected: 1,
-            select_new_active: None,
-        });
-    };
-    let payload = window.payload(globals)?;
     if payload.len() != 18 {
         return Err(Error::InvalidRecord {
             record_type: WINDOW1,
@@ -628,21 +648,25 @@ fn window_target(
     let old_active = usize::from(binary::read_u16_le_at(payload, 10)?);
     let old_first = usize::from(binary::read_u16_le_at(payload, 12)?);
     let old_selected = binary::read_u16_le_at(payload, 14)?;
-    let (active, select_new_active, selected) = match old_to_new.get(old_active).copied().flatten()
-    {
-        Some(active) => (active, None, old_selected),
-        None => (first_visible, Some(first_visible), 1),
+    let selected = old_selected.saturating_sub(u16::from(removed_selected));
+    let (active, select_new_active) = match old_to_new.get(old_active).copied().flatten() {
+        Some(active) => (active, None),
+        None => {
+            let next = (old_active..plan.len())
+                .find(|&i| plan[i].state == 0)
+                .or_else(|| plan.iter().rposition(|tab| tab.state == 0))
+                .unwrap_or(first_visible);
+            (next, Some(next))
+        },
     };
     let first = old_to_new
         .get(old_first)
         .copied()
         .flatten()
-        .unwrap_or(0)
+        .unwrap_or(first_visible)
         .min(active);
-    let selected = selected.clamp(
-        1,
-        u16::try_from(plan.len()).map_err(|_error| Error::InvalidData("tab count".into()))?,
-    );
+    let selected = selected
+        .min(u16::try_from(plan.len()).map_err(|_error| Error::InvalidData("tab count".into()))?);
     Ok(WindowTarget {
         active,
         first,
@@ -663,7 +687,7 @@ fn remap_window1(payload: &[u8], target: WindowTarget, count: usize) -> Result<V
     }
     output[10..12].copy_from_slice(&to_u16(target.active)?.to_le_bytes());
     output[12..14].copy_from_slice(&to_u16(target.first)?.to_le_bytes());
-    output[14..16].copy_from_slice(&target.selected.to_le_bytes());
+    output[14..16].copy_from_slice(&target.selected.max(1).to_le_bytes());
     Ok(output)
 }
 
@@ -825,10 +849,6 @@ fn window2_flags(stream: &mut [u8], set: u16, clear: u16) -> Result<()> {
         stream[offset..offset + 2].copy_from_slice(&flags.to_le_bytes());
     }
     Ok(())
-}
-
-fn select_window2(stream: &mut [u8]) -> Result<()> {
-    window2_flags(stream, WINDOW2_SELECTED | WINDOW2_PAGED, 0)
 }
 
 /// Sharing can be active without workbook protection. Excel retains the
