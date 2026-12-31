@@ -123,3 +123,26 @@ fn recorded_addresses_and_previous_formulas_follow_a_rename() {
     assert!(xml(&out).contains(&tracked.replace("Data.", "West.")));
     assert!(out.remove("/West").is_err());
 }
+
+#[test]
+fn copied_events_use_the_new_sheet_but_history_stays_with_the_original() {
+    let event = r##"<office:event-listeners xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><p:event-listener xlink:href="#Data.B3"/></office:event-listeners>"##;
+    let changes = r#"<table:tracked-changes><table:insertion table:id="i" table:type="table" table:position="2"/><table:insertion table:id="r" table:type="row" table:table="0" table:position="4"/></table:tracked-changes>"#;
+    let file = Book {
+        own: event,
+        before: changes,
+        ..PLAIN
+    }
+    .open();
+    let mut copy = litchi_ops::BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.from = Some("/Data".into());
+    copy.props = Some(litchi_ops::Props::new().with(Key::wire("name"), "Clone"));
+    copy.index = Some(0);
+    let result = file.apply(copy).must();
+    let out = xml(result.file());
+    assert_eq!(out.matches("#Clone.B3").count(), 1);
+    assert_eq!(out.matches("#Data.B3").count(), 1);
+    assert!(out.contains(r#"table:type="table" table:position="3""#));
+    assert!(out.contains(r#"table:table="1" table:position="4""#));
+}

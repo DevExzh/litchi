@@ -29,23 +29,30 @@ impl Grid<'_> {
                     ));
                 }
             },
-            (Some(SCRIPT | PRESENTATIONNS), "event-listener") => {
-                let target = field(SCRIPT, "macro-name")?.or(field(XLINK, "href")?);
-                if !target.as_deref().is_some_and(|t| t.starts_with('#')) {
+            (Some(SCRIPT | PRESENTATIONNS | OFFICE), "event-listener") => {
+                let procedure = field(SCRIPT, "macro-name")?;
+                let href = field(XLINK, "href")?;
+                if procedure.is_some() || !href.as_deref().is_some_and(|t| t.starts_with('#')) {
                     if matches!(change, Change::Drop) {
                         return Ok(false);
                     }
-                    let event = target.or(field(SCRIPT, "event-name")?).unwrap_or_default();
+                    let event = procedure
+                        .or(href)
+                        .or(field(SCRIPT, "event-name")?)
+                        .unwrap_or_else(|| s.local.clone());
                     return invalid(format!(
-                        "Cannot update the ODS event listener '{event}'. Detach the listener before editing sheets"
+                        "Cannot update ODS event listeners for '{event}'. Detach the listener before editing sheets"
                     ));
                 }
             },
             _ => return Ok(false),
         }
-        if !matches!(change, Change::Rename(_) | Change::Drop) {
-            return Ok(true);
-        }
+        // Edits inside the selected sheet apply only to the new fragment.
+        let change = match change {
+            Change::Copy(name) if selected => Change::Rename(name),
+            Change::Rename(_) | Change::Drop => change,
+            _ => return Ok(true),
+        };
         let raw = &self.xml[s.start..s.tag_end];
         let mut tag = None;
         for (key, value) in sf::tag_parts(raw)?.1 {

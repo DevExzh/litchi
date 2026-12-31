@@ -85,9 +85,12 @@ impl Grid<'_> {
                                 continue;
                             }
                             let at = value.parse::<u32>().map_err(|_| blocked())?;
+                            // The insertion after the last tab is a boundary,
+                            // not an index into the existing sheets.
+                            let append = local == "position" && s.local == "insertion";
                             let new = action
                                 .point(at)
-                                .filter(|_| (at as usize) < tabs.len())
+                                .filter(|_| (at as usize) < tabs.len() + usize::from(append))
                                 .ok_or_else(blocked)?;
                             // Preserve the entire interval of a movement. Inserting
                             // a sheet in its middle would include unrelated cells.
@@ -106,7 +109,8 @@ impl Grid<'_> {
                                 let last = at
                                     .checked_add(count.checked_sub(1).ok_or_else(blocked)?)
                                     .ok_or_else(blocked)?;
-                                if action.point(last) != new.checked_add(count - 1)
+                                if last as usize >= tabs.len() + usize::from(append)
+                                    || action.point(last) != new.checked_add(count - 1)
                                     || (s.local == "deletion" && at != new)
                                 {
                                     return Err(blocked());
