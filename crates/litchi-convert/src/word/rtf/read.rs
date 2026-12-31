@@ -1034,11 +1034,8 @@ pub(super) fn lower(
                 Location::Document,
                 Reason::NotYetSupported,
             )?,
-            E::MathZone(_) => rec.dropped(
-                Category::Equations,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?,
+            // The source inventory reports one loss across all stories.
+            E::MathZone(_) => {},
             E::Drawing(r::StoryDrawing::ShapeGroup(_)) | E::LegacyDrawing(_) => {
                 unsupported(rec, Category::Shapes)?
             },

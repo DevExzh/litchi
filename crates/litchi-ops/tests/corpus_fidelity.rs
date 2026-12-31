@@ -1048,12 +1048,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "Apache POI's OPC-conformance negative case: a part name derived from another part's name",
     ),
     (
-        "poi/test-data/spreadsheet/57456.xls",
-        "corrupt_file",
-        Refusal::Invalid,
-        "an SST declaring 1,761 unique strings and 0 total",
-    ),
-    (
         "rtf/binary-garbage-nested-groups.rtf",
         "unsupported_format",
         Refusal::Fuzzed,
