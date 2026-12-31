@@ -139,6 +139,13 @@ fn hidden_contents_return_after_unmerge() {
             edited.to_bytes().must()
         );
     }
+    let changed = file.set("/S/B1", props! {Key::wire("value")=>7}).must();
+    let shown = changed
+        .set("/S/A1:D1", props! {Key::wire("merge")=>false})
+        .must();
+    assert_eq!(prop(&shown, "/S/B1", "value").as_deref(), Some("7"));
+    assert_eq!(prop(&shown, "/S/C1", "cachedValue"), None);
+    assert_eq!(prop(&shown, "/S/D1", "value").as_deref(), Some("Hidden"));
     let deleted = file.remove("/S/col[A]").must();
     assert_eq!(prop(&deleted, "/S/A1", "value").as_deref(), Some("12"));
     assert_eq!(

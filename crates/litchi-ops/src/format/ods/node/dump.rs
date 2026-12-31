@@ -14,15 +14,21 @@ impl<'f> Node<'f> {
             shapes || pictures != 0 && !self.file.standard_drawings()
         });
         Ok(match (self.dump_omits_layout()?, features, drawings) {
-            (true, true, true) => {
-                Some("ODS row and column layout, links, merged spans and drawings")
-            },
+            (true, true, true) => Some(
+                "ODS row and column layout, links, merged spans (including any hidden values) and drawings",
+            ),
             (true, false, true) => Some("ODS row and column layout and drawings"),
-            (false, true, true) => Some("ODS links, merged spans and drawings"),
+            (false, true, true) => {
+                Some("ODS links, merged spans (including any hidden values) and drawings")
+            },
             (false, false, true) => Some("ODS drawings"),
-            (true, true, false) => Some("ODS row and column layout, links and merged spans"),
+            (true, true, false) => Some(
+                "ODS row and column layout, links and merged spans (including any hidden values)",
+            ),
             (true, false, false) => Some("ODS row and column layout"),
-            (false, true, false) => Some("ODS links and merged spans"),
+            (false, true, false) => {
+                Some("ODS links and merged spans (including any hidden values)")
+            },
             (false, false, false) => None,
         })
     }
