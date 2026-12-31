@@ -245,3 +245,34 @@ fn flattened_table_text_keeps_the_first_cells_formatting() {
         assert!(format.bold, "{kind}");
     }
 }
+
+#[test]
+fn cell_paragraph_edits_use_the_owning_story() {
+    let row = r"\trowd\cellx1600\pard\intbl Cell\cell\row\pard ";
+    for kind in ["header", "footer", "footnote", "endnote"] {
+        let input =
+            story(kind, &format!("{row}Tail")).replace(r"\pard Body", &format!("{row}Body"));
+        let file = open(input.as_bytes());
+        let cell = format!("/{kind}[1]/tbl[1]/tr[1]/tc[1]");
+        for suffix in ["p[1]", "p[1]/r[1]"] {
+            let path = format!("{cell}/{suffix}");
+            assert_eq!(text(&file, &path), "Cell");
+            let edited = file
+                .set(path.as_str(), litchi_ops::wire_props! {"text"=>"Changed"})
+                .unwrap();
+            assert_eq!(text(&edited, &cell), "Changed");
+            assert!(source(&edited).ends_with(&format!(r"{row}Body\par}}")));
+        }
+        let edited = run(
+            &file,
+            &format!(
+                r#"[
+            {{"command":"add","parent":"{cell}/p[1]","type":"run","props":{{"text":"Added","bold":true}}}},
+            {{"command":"remove","path":"{cell}/p[1]/r[1]"}}
+        ]"#
+            ),
+        );
+        assert_eq!(text(&edited, &cell), "Added");
+        assert!(source(&edited).ends_with(&format!(r"{row}Body\par}}")));
+    }
+}

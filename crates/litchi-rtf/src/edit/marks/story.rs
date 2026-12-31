@@ -376,11 +376,17 @@ impl StoryPlaces {
                 let model = self.package.sections().get(section);
                 let model = model.and_then(|s| s.headers_footers.get(index));
                 let model = model.ok_or_else(refused)?;
-                let look = model.paragraphs.iter().enumerate().find(|(i, _)| {
-                    self.package
-                        .header_paragraph_text(section, index, *i)
-                        .is_some_and(|s| !s.is_empty())
-                });
+                // A flat story can take its formatting from a table cell.
+                // Compare only a run shared by both views of the story.
+                let look = model
+                    .paragraphs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| !p.text.is_empty())
+                    .filter(|(i, p)| {
+                        self.package.header_paragraph_text(section, index, *i)
+                            == Some(p.text.as_ref())
+                    });
                 (
                     self.package
                         .editable_header(section, index)
@@ -391,13 +397,13 @@ impl StoryPlaces {
             },
             StoryId::Note(index) => {
                 let note = self.package.notes().get(index).ok_or_else(refused)?;
+                let text = self
+                    .package
+                    .note_paragraph_text(index)
+                    .ok_or_else(refused)?;
                 (
-                    std::borrow::Cow::from(
-                        self.package
-                            .note_paragraph_text(index)
-                            .ok_or_else(refused)?,
-                    ),
-                    Some(&note.formatting),
+                    std::borrow::Cow::from(text),
+                    (text == note.content).then_some(&note.formatting),
                 )
             },
         };
