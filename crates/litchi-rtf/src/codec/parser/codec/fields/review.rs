@@ -57,7 +57,7 @@ impl Parser<'_> {
             // An enclosing revision can also contain ordinary text.
             if standalone {
                 self.text_provenance
-                    .field_revisions
+                    .detached_revisions
                     .extend(first..self.revisions.len());
             }
         }

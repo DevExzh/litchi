@@ -377,9 +377,7 @@ impl Parser<'_> {
                                         ) =>
                                 {
                                     self.mark_unknown_syntax()?;
-                                    if inherited.active {
-                                        self.text_provenance.deleted_field_payloads += 1;
-                                    }
+                                    self.text_provenance.deleted_field_payloads += 1;
                                     self.skip_group()?;
                                     self.text_provenance.removed_field = true;
                                 },

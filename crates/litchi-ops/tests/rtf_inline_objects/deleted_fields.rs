@@ -158,3 +158,115 @@ fn a_removed_paragraph_keeps_both_unknown_groups_and_deleted_fields() {
     assert!(String::from_utf8_lossy(&next.to_bytes().unwrap()).contains(r"{\*\private untouched}"));
     assert_eq!(next.text().unwrap(), "A\nD\n");
 }
+
+#[test]
+fn a_deleted_field_crosses_a_table_with_tracked_cells() {
+    for cell in [
+        r"a{\deleted old}b",
+        r"a{\deleted\par}\pard\intbl b",
+        r"a{\revised new}b",
+    ] {
+        let table = format!(r"\trowd\cellx3000\pard\intbl {cell}\cell\row");
+        let input = format!(
+            r"{{\rtf1\ansi\pard First{DELETED}\par{table}\pard Second{{\field{{\*\fldinst {{\deleted DATE}}}}{{\fldrslt {{\deleted 88}}}}}}\par\pard Last\par}}"
+        );
+        let f = open_bytes(input.into_bytes()).unwrap();
+        for (path, before) in [
+            ("/body/p[1]", "/body/p[3]"),
+            ("/body/tbl[1]", "/body/p[1]"),
+            ("/body/p[2]", "/body/p[1]"),
+        ] {
+            let mut edit = BatchItem::new("move");
+            edit.path = Some(path.into());
+            edit.before = Some(before.into());
+            let next = check(&f, edit, DELETED);
+            let bytes = next.to_bytes().unwrap();
+            let source = String::from_utf8_lossy(&bytes);
+            assert!(source.contains("88") && source.contains(cell), "{path}");
+        }
+    }
+}
+
+#[test]
+fn a_deleted_paragraph_mark_leaves_with_its_row_or_table() {
+    let row = |a: &str, b: &str| {
+        format!(r"\trowd\cellx3000\pard\intbl {a}{{\deleted\par}}\pard\intbl {b}\cell\row")
+    };
+    let (first, second) = (row("one", "two"), row("three", "four"));
+    let input = format!(r"{{\rtf1\ansi\pard First\par{first}{second}\pard Last\par}}");
+    let f = open_bytes(input.into_bytes()).unwrap();
+    for (path, kept) in [
+        ("/body/tbl[1]/tr[1]", second.as_str()),
+        ("/body/tbl[1]/tr[2]", first.as_str()),
+        ("/body/tbl[1]", ""),
+    ] {
+        let mut edit = BatchItem::new("remove");
+        edit.path = Some(path.into());
+        let next = check(&f, edit, "Last");
+        assert_eq!(
+            String::from_utf8(next.to_bytes().unwrap()).unwrap(),
+            format!(r"{{\rtf1\ansi\pard First\par{kept}\pard Last\par}}")
+        );
+    }
+}
+
+#[test]
+fn a_deleted_mark_in_a_cell_is_outside_the_body_text() {
+    let mark = r"{\deleted\par}";
+    let input = format!(
+        r"{{\rtf1\ansi\pard Aaa {{\b Bbb}} ccc\par\trowd\cellx3000\pard\intbl one{mark}\pard\intbl two\cell\row\pard Last\par}}"
+    );
+    let f = open_bytes(input.into_bytes()).unwrap();
+    for edit in [
+        set("/body/p[1]/r[2]", "text", "New"),
+        set("/body/p[1]/r[2]", "bold", "false"),
+        set("/body/p[1]", "text", "LongerThanBefore"),
+        item("footnote", &[("text", "Note")]),
+        item("comment", &[("text", "Comment")]),
+        item("bookmark", &[("name", "Here")]),
+        item("field", &[("instruction", "PAGE")]),
+        item("hyperlink", &[("text", "x"), ("url", "https://e.org/")]),
+    ] {
+        check(&f, edit, mark);
+    }
+}
+
+#[test]
+fn a_link_with_a_deleted_picture_leaves_with_its_paragraph() {
+    let f = open_bytes(
+        br#"{\rtf1\ansi\pard First\par\pard {\field{\*\fldinst HYPERLINK "https://e.org/"}{\fldrslt {ab {\deleted {\pict\pngblip 89504e470d0a1a0a}} cd}}}\par\pard Last\par}"#,
+    )
+    .unwrap();
+    let mut edit = BatchItem::new("remove");
+    edit.path = Some("/body/p[2]".into());
+    let next = check(&f, edit, "Last");
+    assert_eq!(next.text().unwrap(), "First\nLast\n");
+}
+
+#[test]
+fn a_table_after_a_deleted_paragraph_mark_can_be_removed() {
+    let table = r"\trowd\cellx3000\pard\intbl cell\cell\row";
+    for mark in [
+        r"{\deleted\par}",
+        r"{\deleted\par \ltrrow}",
+        r"{\revised\deleted\par}",
+    ] {
+        for (tail, joined) in [
+            (r"\pard Last\par", "Second Last"),
+            (r"\pard{\deleted gone}{\par}", "Second "),
+        ] {
+            let start = format!(r"{{\rtf1\ansi\pard First\par\pard Second {mark}");
+            let f = open_bytes(format!("{start}{table}{tail}}}").into_bytes()).unwrap();
+            for path in ["/body/tbl[1]", "/body/tbl[1]/tr[1]"] {
+                let mut edit = BatchItem::new("remove");
+                edit.path = Some(path.into());
+                let next = check(&f, edit, "Second ");
+                assert_eq!(
+                    String::from_utf8(next.to_bytes().unwrap()).unwrap(),
+                    format!("{start}{tail}}}")
+                );
+                assert_eq!(next.text().unwrap(), format!("First\n{joined}\n"));
+            }
+        }
+    }
+}

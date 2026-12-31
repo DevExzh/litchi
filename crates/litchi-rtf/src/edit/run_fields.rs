@@ -37,18 +37,18 @@ pub(super) fn sources(
     mapped_run_sources(source, boundaries)
 }
 
-/// Whether a change covers ordinary runs, other than marks after tables and
-/// the results of deleted fields.
+/// Whether a change covers ordinary runs, other than marks after tables or in
+/// cells and the results of deleted fields.
 pub(super) fn revises_runs(package: &Package) -> bool {
     let provenance = package.model().text_provenance();
-    let count = package.revisions().len() - provenance.field_revisions.len();
+    let count = package.revisions().len() - provenance.detached_revisions.len();
     if count == 0 {
         return false;
     }
-    let mut fields = provenance.field_revisions.iter().copied().peekable();
+    let mut detached = provenance.detached_revisions.iter().copied().peekable();
     count != provenance.deleted_table_marks.len()
         || package.revisions().iter().enumerate().any(|(i, revision)| {
-            fields.next_if_eq(&i).is_none()
+            detached.next_if_eq(&i).is_none()
                 && (revision.revision_type != crate::RevisionType::Deletion
                     || revision.content != "\n")
         })
@@ -61,22 +61,49 @@ pub(super) const fn tracked() -> Error {
 /// An insertion can shift a revision, but must never become part of it.
 /// Check the actual result too, since even a paragraph mark can be revised.
 pub(super) fn verify_revisions(source: &Package, next: &Package) -> Result<(), Error> {
-    if source.revisions().len() != next.revisions().len()
-        || source
-            .revisions()
-            .iter()
-            .zip(next.revisions())
-            .any(|(a, b)| {
-                a.revision_type != b.revision_type
-                    || a.id != b.id
-                    || a.author != b.author
-                    || a.date != b.date
-                    || a.content != b.content
-            })
-    {
+    let (before, after) = (source.revisions(), next.revisions());
+    if before.len() != after.len() {
         return Err(tracked());
     }
-    Ok(())
+    if before.iter().zip(after).all(|(a, b)| same_revision(a, b)) {
+        return Ok(());
+    }
+    // A deleted field moves with its paragraph and a cell with its table,
+    // also past other revisions. Those must keep their order.
+    let split = |package: &Package| {
+        let mut detached = package
+            .model()
+            .text_provenance()
+            .detached_revisions
+            .iter()
+            .copied()
+            .peekable();
+        let (mut inside, outside): (Vec<_>, Vec<_>) =
+            (0..package.revisions().len()).partition(|index| detached.next_if_eq(index).is_some());
+        inside.sort_by_key(|&index| {
+            package
+                .revisions()
+                .get(index)
+                .map(|r| (r.content.clone(), r.id, r.date.clone()))
+        });
+        inside.extend(outside);
+        inside
+    };
+    let same = split(source).into_iter().zip(split(next)).all(|(a, b)| {
+        before
+            .get(a)
+            .zip(after.get(b))
+            .is_some_and(|(a, b)| same_revision(a, b))
+    });
+    if same { Ok(()) } else { Err(tracked()) }
+}
+
+pub(super) fn same_revision(a: &crate::Revision<'_>, b: &crate::Revision<'_>) -> bool {
+    a.revision_type == b.revision_type
+        && a.id == b.id
+        && a.author == b.author
+        && a.date == b.date
+        && a.content == b.content
 }
 
 /// Table membership is inherited by formatting groups. Row definitions

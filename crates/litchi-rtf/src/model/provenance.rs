@@ -171,6 +171,8 @@ pub(crate) struct TextProvenance {
     pub(crate) pending_deleted_mark: Option<(usize, Option<usize>)>,
     /// Revision indices of structural marks before tables, in document order.
     pub(crate) table_mark_revisions: Vec<usize>,
+    /// UTF-8 offsets of the same marks, including those without a revision.
+    pub(crate) deleted_mark_ends: Vec<usize>,
     /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
     pub(crate) deleted_breaks: Vec<(usize, usize, usize)>,
     deleted_formats: Vec<(usize, usize, crate::Formatting)>,
@@ -184,14 +186,15 @@ pub(crate) struct TextProvenance {
     pub(crate) discarded_field_result_controls: bool,
     pub(crate) deleted_drawing_text: bool,
     pub(crate) removed_field: bool,
-    /// Body revisions holding the results of deleted fields, in order. They
-    /// lie inside the field's group, apart from the paragraph's own runs.
-    pub(crate) field_revisions: Vec<usize>,
+    /// Revisions apart from the paragraphs' own runs, in order: results of
+    /// deleted fields, which lie inside the field's group, and deleted
+    /// paragraph marks in cells.
+    pub(crate) detached_revisions: Vec<usize>,
     /// Closing token of each field in the model, in parser completion order.
     pub(crate) field_ends: Vec<usize>,
     /// Complete standalone deleted fields in the body, as token ranges.
     pub(crate) deleted_body_fields: Vec<Range<usize>>,
-    /// Inert attachments inside deleted fields, counted as unknown syntax.
+    /// Deleted attachments inside fields, counted as unknown syntax.
     pub(crate) deleted_field_payloads: usize,
     pub(crate) removed_note: bool,
     pub(crate) removed_comment: bool,

@@ -105,12 +105,8 @@ impl<'a> Parser<'a> {
                     // Word treats a deletion between rows as a cell mark.
                     // Inserting a reset there would split the grid in two.
                     let next = rest.find(|t| {
-                        !matches!(
-                            t,
-                            Token::OpenBrace
-                                | Token::CloseBrace
-                                | Token::Control(C::Deleted(false))
-                        ) && !matches!(t, Token::Text(s) if s.is_empty())
+                        !matches!(t, Token::OpenBrace | Token::CloseBrace)
+                            && !matches!(t, Token::Text(s) if s.is_empty())
                     });
                     let continues = match next {
                         None => false,
@@ -187,6 +183,7 @@ impl<'a> Parser<'a> {
                 position,
                 crate::text::Break::Paragraph,
             ));
+            self.text_provenance.deleted_mark_ends.push(position);
             self.body_paragraph_breaks += 1;
             self.body_text_len += 1;
             self.body_after_last_paragraph_break = self.body_text_len;

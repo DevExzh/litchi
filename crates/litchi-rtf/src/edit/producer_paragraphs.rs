@@ -2127,7 +2127,7 @@ fn check_replaced_paragraph(
         ));
     }
     let end = start.saturating_add(paragraph.len());
-    let fields = &candidate.model().text_provenance().field_revisions;
+    let detached = &candidate.model().text_provenance().detached_revisions;
     if candidate
         .revisions()
         .iter()
@@ -2135,7 +2135,7 @@ fn check_replaced_paragraph(
         .any(|(index, revision)| {
             revision.position < end.max(start + 1)
                 && revision.range_end > start
-                && fields.binary_search(&index).is_err()
+                && detached.binary_search(&index).is_err()
         })
     {
         return Err(Error::unsupported_source(
@@ -2659,18 +2659,7 @@ fn segment_tokens(
                     // An empty first paragraph is its `\par` alone.
                     first_fallback = Some(span.start);
                 }
-                // A root-level deletion can end with an explicit switch.
-                // Leaving it with the next paragraph would extend the deletion.
-                let end = if deletion.is_some()
-                    && matches!(
-                        tokens.get(index + 1),
-                        Some(Token::Control(ControlWord::Deleted(false)))
-                    ) {
-                    spans.get(index + 1).map_or(span.end, |s| s.end)
-                } else {
-                    span.end
-                };
-                boundaries.push(boundary_end(input, end));
+                boundaries.push(boundary_end(input, span.end));
                 rows.push(structural);
             },
             Token::Control(
@@ -3326,7 +3315,49 @@ fn splice(
     Ok(output)
 }
 
-fn same_table(left: &crate::Table<'_>, right: &crate::Table<'_>) -> bool {
+fn same_table(
+    source: &Package,
+    left: &crate::Table<'_>,
+    candidate: &Package,
+    right: &crate::Table<'_>,
+) -> bool {
+    use crate::CellStoryEvent as Event;
+    if format!("{left:?}") == format!("{right:?}") {
+        return true;
+    }
+    // Cells refer to revisions by number. A deletion that moves to the other
+    // side of a table renumbers them, although the cells are the same.
+    if source
+        .model()
+        .text_provenance()
+        .detached_revisions
+        .is_empty()
+    {
+        return false;
+    }
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    left.collect_revision_events(&mut before);
+    right.collect_revision_events(&mut after);
+    let same = before.len() == after.len()
+        && before.iter().zip(&after).all(|pair| match pair {
+            (Event::RevisionStart(a), Event::RevisionStart(b))
+            | (Event::RevisionEnd(a), Event::RevisionEnd(b))
+            | (Event::RevisionDeletion(a), Event::RevisionDeletion(b)) => {
+                a.position == b.position
+                    && source
+                        .revisions()
+                        .get(a.index)
+                        .zip(candidate.revisions().get(b.index))
+                        .is_some_and(|(a, b)| super::run_fields::same_revision(a, b))
+            },
+            _ => false,
+        });
+    if !same {
+        return false;
+    }
+    let (mut left, mut right) = (left.clone(), right.clone());
+    left.clear_revision_references();
+    right.clear_revision_references();
     format!("{left:?}") == format!("{right:?}")
 }
 
@@ -3446,7 +3477,7 @@ fn verify_with_copies(
                 .tables()
                 .iter()
                 .zip(candidate.tables())
-                .all(|(left, right)| same_table(left, right));
+                .all(|(left, right)| same_table(source, left, candidate, right));
     if !same_tables {
         return Err(Error::unsupported_source(
             "a table of the body does not read back unchanged",

@@ -91,6 +91,30 @@ impl Deletion {
 }
 
 impl Parser<'_> {
+    /// A deleted paragraph mark in a cell joins two paragraphs of that cell.
+    /// It covers no run of the body, so body edits need not wait for a review.
+    pub(super) fn detach_cell_marks(&mut self) {
+        if !self.revisions.iter().any(crate::Revision::is_deleted_mark) {
+            return;
+        }
+        let mut events = Vec::new();
+        for table in &self.tables {
+            table.collect_revision_events(&mut events);
+        }
+        let marks = events.iter().filter_map(|event| match event {
+            crate::CellStoryEvent::RevisionDeletion(at) => self
+                .revisions
+                .get(at.index)
+                .is_some_and(crate::Revision::is_deleted_mark)
+                .then_some(at.index),
+            _ => None,
+        });
+        let detached = &mut self.text_provenance.detached_revisions;
+        detached.extend(marks);
+        detached.sort_unstable();
+        detached.dedup();
+    }
+
     pub(super) fn store_deletions(&mut self, story: DeletionStory, runs: Vec<DeletedRun>) {
         if !runs.is_empty() {
             self.text_provenance.deletions.insert(story, runs);
