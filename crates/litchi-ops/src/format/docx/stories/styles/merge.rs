@@ -28,10 +28,11 @@ fn word(ns: &ResolveResult<'_>) -> bool {
 
 impl<'a> Sheet<'a> {
     fn read(xml: &'a [u8], parent: usize) -> Result<Self> {
+        let origin = litchi_core::xml::ReaderOrigin::of(xml).skipped();
         let mut reader = NsReader::from_reader(xml);
         let mut sheet = Self::default();
         loop {
-            let start = reader.buffer_position() as usize;
+            let start = origin + reader.buffer_position() as usize;
             let event = reader.read_event().map_err(|_| invalid())?;
             if start < parent && !matches!(event, Event::Eof) {
                 continue;
@@ -53,7 +54,7 @@ impl<'a> Sheet<'a> {
                 if !known || (parent == 0 && local.as_ref() != b"styles") {
                     return Err(invalid());
                 }
-                sheet.open = reader.buffer_position() as usize;
+                sheet.open = origin + reader.buffer_position() as usize;
                 if empty {
                     sheet.empty = Some(&xml[start + 1..start + 1 + name.as_ref().len()]);
                     sheet.close = sheet.open;
@@ -85,7 +86,7 @@ impl<'a> Sheet<'a> {
             if !empty {
                 reader.read_to_end(name).map_err(|_| invalid())?;
             }
-            let span = start..reader.buffer_position() as usize;
+            let span = start..(origin + reader.buffer_position() as usize);
             if let Some(id) = id {
                 sheet.styles.entry(id).or_insert(&xml[span]);
             } else if defaults {

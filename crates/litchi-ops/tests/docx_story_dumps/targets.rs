@@ -349,3 +349,17 @@ fn a_chart_table_after_many_simple_paragraphs_keeps_its_grid_command() {
             .any(|item| item.kind.as_deref() == Some("chart"))
     );
 }
+
+#[test]
+fn style_offsets_include_a_leading_byte_order_mark() {
+    let source = sample(
+        "Open-XML-SDK/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestDataStorage/O14ISOStrict/Word/sectPr-Previous Section Properties-rsidSelect-004B4C75.docx",
+    );
+    let target = blank()
+        .set("/", Props::from_wire([("docDefaults.font", "Georgia")]))
+        .unwrap();
+    for mode in BOTH {
+        let (copy, _) = checked(&target, source.dump().unwrap().items(), mode);
+        assert!(xml(&copy, STYLES).contains("Georgia"));
+    }
+}

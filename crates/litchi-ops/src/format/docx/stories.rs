@@ -141,6 +141,7 @@ fn insert(
     section: Option<&str>,
     mut prefix: usize,
 ) -> Result<Vec<u8>> {
+    let origin = litchi_core::xml::ReaderOrigin::of(before).skipped();
     let mut reader = quick_xml::Reader::from_reader(before);
     let mut out = Vec::with_capacity(before.len());
     let mut copied = 0;
@@ -149,7 +150,7 @@ fn insert(
     let mut replaced = false;
     let mut final_section = false;
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = origin + reader.buffer_position() as usize;
         let event = reader.read_event().map_err(|_| invalid())?;
         let block = depth == 2 && matches!(event, Event::Start(_) | Event::Empty(_));
         let tail = depth == 2 && !final_section && matches!(event, Event::End(_));
@@ -177,7 +178,7 @@ fn insert(
                             reader.read_to_end(tag.name()).map_err(|_| invalid())?;
                         }
                         out.extend_from_slice(&before[copied..start]);
-                        copied = reader.buffer_position() as usize;
+                        copied = origin + reader.buffer_position() as usize;
                         out.extend_from_slice(xml.as_bytes());
                         continue;
                     }
