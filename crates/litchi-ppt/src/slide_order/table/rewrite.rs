@@ -524,11 +524,15 @@ pub(super) fn rewrite(
         payload[children_start..].rotate_left(new_cells - children_start);
     }
     // Readers recover the logical grid from the distinct cell origins.
-    if grid.mirror || starts[..cols + rows].contains(&false) {
+    let hidden = starts[..cols + rows].contains(&false);
+    if grid.mirror || hidden {
         let old = &payload[start + wire::HEADER_LEN..children_start];
-        // PowerPoint shrinks the whole table if joined text no longer fits
-        // the embedded copy. It grows the row of a native table instead.
-        let header = if joined.is_some() && !starts[..cols + rows].contains(&false) {
+        let texts = texts.unwrap_or_default();
+        // PowerPoint grows native rows to fit extra lines, but shrinks the
+        // entire table to fit the embedded frame. Keep it for hidden edges.
+        let header = if !hidden
+            && (joined.is_some() || texts.iter().any(|s| s.contains(['\r', '\n', '\u{b}'])))
+        {
             let mut native = old.to_vec();
             wire::drop_metro_blob(&mut native, 0)?;
             native
@@ -541,7 +545,7 @@ pub(super) fn rewrite(
                     heights: &grid.heights,
                     merges: &merges,
                     change: Some(change),
-                    texts: texts.unwrap_or_default(),
+                    texts,
                 },
             )?
         };

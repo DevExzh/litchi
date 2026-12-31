@@ -257,6 +257,8 @@ to `1` to split along the existing grid lines on that axis. The first
 cell keeps the text. Set spans separately from text and formatting.
 If merges hide a whole row or column boundary, split them before
 formatting cells. You can still edit text and sizes without splitting.
+While a boundary is hidden, PowerPoint may shrink text throughout the
+table if an edited cell needs more room.
 
 To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
 one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and

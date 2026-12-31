@@ -337,3 +337,70 @@ fn equal_band_sizes_keep_the_powerpoint_frame() {
         same(&file, &path, &[&format!("{key}={value}")]);
     }
 }
+
+#[test]
+fn multiline_seeds_let_powerpoint_grow_rows_on_either_axis() {
+    use litchi_ops::{Key, NewNode, Placement};
+    let file = open(GRIDS);
+    for (kind, key, text) in [
+        ("tr", "c3", "one\ntwo\nthree\nfour"),
+        ("col", "text", "one\rtwo\rthree\rfour"),
+    ] {
+        let node = NewNode::wire(kind)
+            .at(Placement::Position(litchi_core::Position::new(1)))
+            .prop(Key::wire(key), text);
+        let next = file.add("/slide[1]/table[1]", node).unwrap().file;
+        let column = if kind == "tr" { 3 } else { 2 };
+        let path = format!("/slide[1]/table[1]/tr[2]/tc[{column}]");
+        assert_eq!(super::text(&next, &path), "one\rtwo\rthree\rfour");
+        assert!(frame(&next, 1).is_none(), "{kind}");
+    }
+}
+
+#[test]
+fn column_commands_accept_multiline_seeds_in_both_batch_modes() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let file = open(GRIDS);
+    for kind in ["col", "column"] {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/slide[1]/table[1]".into());
+        item.kind = Some(kind.into());
+        item.index = Some(1);
+        item.props = Some(Props::from_wire([("text", "a\r\nb\nc\rd")]));
+        let single = file.apply(&item).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch([&item], mode).unwrap();
+            let next = batch.file();
+            assert!(next.to_bytes().unwrap() == single.file().to_bytes().unwrap());
+            for row in 1..=3 {
+                let path = format!("/slide[1]/table[1]/tr[{row}]/tc[2]");
+                assert_eq!(super::text(next, &path), "a\rb\rc\rd");
+            }
+            assert!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(next)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == file.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn multiline_insert_keeps_the_only_copy_of_a_hidden_column() {
+    use litchi_ops::{Key, NewNode, Placement};
+    let row = NewNode::wire("tr")
+        .at(Placement::Start)
+        .prop(Key::wire("c1"), "one\ntwo");
+    let file = open(GRIDS).add("/slide[4]/table[1]", row).unwrap().file;
+    let xml = frame(&file, 4).unwrap();
+    assert_eq!(xml.matches("<a:gridCol ").count(), 2);
+    assert_eq!(
+        super::text(&file, "/slide[4]/table[1]/tr[1]/tc[1]"),
+        "one\rtwo"
+    );
+}
