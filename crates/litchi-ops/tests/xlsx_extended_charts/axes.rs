@@ -354,7 +354,7 @@ fn a_new_axis_font_reaches_the_tick_labels_and_keeps_the_color_of_the_title() {
         )
     });
     let edit = file
-        .apply(&set(Props::from_wire([("axisFont", "12")])))
+        .apply(set(Props::from_wire([("axisFont", "12")])))
         .unwrap();
     let xml = source::xml(edit.file());
     assert!(xml.contains(r#"<a:rPr sz="1200"><a:solidFill><a:schemeClr val="accent2"/>"#));
