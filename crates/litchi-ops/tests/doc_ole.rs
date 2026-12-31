@@ -144,7 +144,8 @@ fn linked_objects_are_never_extracted() {
     writer.write_to(&mut out).unwrap();
     let file = open_bytes(out.into_inner()).unwrap();
     assert_eq!(property(&file, BOOK, "linked"), "true");
-    assert_eq!(property(&file, BOOK, "display"), "icon");
+    // Word takes the display mode from the field even if ObjInfo disagrees.
+    assert_eq!(property(&file, BOOK, "display"), "content");
     let dir = tempfile::tempdir().unwrap();
     let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
     assert_eq!(report.skipped[0].node, BOOK);
@@ -301,4 +302,21 @@ fn text_box_objects_are_numbered_within_their_own_box() {
             == stream(BOXES, &["ObjectPool", "_1860247804", "Package"])
     );
     assert!(file.to_bytes().unwrap() == BOXES);
+}
+
+#[test]
+fn word_supplies_the_display_mode_even_without_object_info() {
+    let file = open_bytes(BOXES.to_vec()).unwrap();
+    assert_eq!(
+        property(&file, "/body/textbox[1]/ole[1]", "display"),
+        "content"
+    );
+    assert_eq!(
+        property(&file, "/body/textbox[1]/ole[2]", "display"),
+        "icon"
+    );
+    assert_eq!(
+        property(&file, "/body/textbox[2]/ole[1]", "display"),
+        "content"
+    );
 }

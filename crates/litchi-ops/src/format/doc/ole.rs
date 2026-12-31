@@ -95,6 +95,20 @@ fn is_object(field: &&litchi_doc::Field) -> bool {
     )
 }
 
+// Word stores the display mode on each occurrence, even if it omitted
+// ObjInfo. Other writers use 0xff for the separator's unused byte.
+fn icon(reader: &litchi_doc::Document, field: &litchi_doc::Field) -> Option<bool> {
+    use litchi_doc::parts::fields::FieldMarkerValue;
+    let cp = field.separator_cp?;
+    let markers = reader.fields_table()?.story(field.story)?.markers();
+    let index = markers.binary_search_by_key(&cp, |m| m.position).ok()?;
+    match markers[index].descriptor.value {
+        FieldMarkerValue::Separator { ignored: 0 | 2 } => Some(false),
+        FieldMarkerValue::Separator { ignored: 1 | 3 } => Some(true),
+        _ => None,
+    }
+}
+
 pub(super) fn count(parent: &Node<'_>, p: &Paragraph) -> Result<usize> {
     Ok(fields(parent, p)?.1.iter().filter(is_object).count())
 }
@@ -149,6 +163,7 @@ fn append<'f>(parent: &Node<'f>, p: &Paragraph, nodes: &mut Vec<Node<'f>>) -> Re
             _ => Description::default(),
         };
         description.linked |= field.field_type == FieldType::Link;
+        description.icon = icon(reader, field).or(description.icon);
         let extent = separator
             .filter(|cp| cp + 1 < origin + field.end_cp)
             .and_then(|cp| run_at(cp + 1))

@@ -12,7 +12,8 @@ use litchi_cfb::{DirectoryEntry, SharedOleFile};
 pub struct Description {
     /// The user type from CompObj.
     pub name: Option<String>,
-    /// Whether Word shows the object as an icon.
+    /// The icon flag in the storage's `ObjInfo`, if present. Individual
+    /// fields can specify their own display mode.
     pub icon: Option<bool>,
     /// True if either object stream identifies a link.
     pub linked: bool,
@@ -101,9 +102,7 @@ impl Package {
         }
         Ok(Description {
             name,
-            icon: info.map(|i| i.display_as_icon).or_else(|| {
-                (!file.exists(&[OBJECT_POOL, &storage, OBJ_INFO_STREAM])).then_some(false)
-            }),
+            icon: info.map(|i| i.display_as_icon),
             linked,
             payload_size,
         })
