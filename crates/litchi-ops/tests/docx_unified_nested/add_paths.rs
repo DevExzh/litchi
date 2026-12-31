@@ -395,3 +395,44 @@ fn inline_objects_stay_next_to_their_anchor() {
         }
     }
 }
+
+#[test]
+fn a_guide_counts_inside_its_run_and_a_later_link_does_not_move_the_anchor() {
+    let ruby = "<w:r><w:ruby><w:rt><w:r><w:t>Guide</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>Base</w:t></w:r></w:rubyBase></w:ruby></w:r>";
+    let control =
+        "<w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>Control</w:t></w:r></w:sdtContent></w:sdt>";
+    let link = r#"<w:hyperlink w:anchor="ref"><w:r><w:t>Link</w:t></w:r></w:hyperlink>"#;
+    let plain = "<w:r><w:t>A</w:t></w:r>";
+    for (run, suffix, ordinal) in [(ruby, "", 4), (plain, link, 2)] {
+        let p = format!("<w:p>{run}{control}{plain}{suffix}</w:p>");
+        let f = open(
+            false,
+            package(&format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{p}<w:tbl><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl><w:sectPr/></w:body></w:document>"#
+            )),
+        );
+        for (i, parent) in ["/body/p[1]", "/body/tbl[1]/tr[1]/tc[1]/p[1]"]
+            .into_iter()
+            .enumerate()
+        {
+            let target = format!("{parent}/r[1]");
+            let added = f
+                .add(
+                    parent,
+                    NewNode::wire("run")
+                        .prop(Key::wire("text"), "NEW")
+                        .at(Placement::after(target.as_str()).unwrap()),
+                )
+                .unwrap();
+            let result = reopen(&added.file, false);
+            assert_eq!(added.path.to_string(), format!("{parent}/r[{ordinal}]"));
+            assert_eq!(text(&result, &added.path.to_string()), "NEW");
+            let xml = super::document_xml(&result);
+            assert_eq!(
+                xml.split_once(">NEW<").unwrap().0.matches(control).count(),
+                i,
+                "{xml}"
+            );
+        }
+    }
+}

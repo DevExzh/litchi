@@ -165,7 +165,8 @@ pub(in crate::format::docx) fn inline_anchor(
         let index = super::sibling_ordinal(doc, parent, Kind::Run, path)?;
         if let Some(RunLocation::Direct(run)) = paragraph.run_location(Position::new(index))? {
             return Ok(if matches!(placement, Some(Placement::After(_))) {
-                (RunAnchor::After(run), index + 1)
+                let at = RunAnchor::After(run);
+                (at, paragraph.run_anchor_ordinal(at)?.get())
             } else {
                 (RunAnchor::Before(run), index)
             });

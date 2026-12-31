@@ -470,6 +470,21 @@ impl<P: Clone> crate::document::Edit<P> {
             .insert_anchored_run(paragraph, anchor, run)
     }
 
+    /// Insert a run on either side of a direct run of a nested paragraph.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_run_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_run_at(
+        &mut self,
+        paragraph: &ElementPath,
+        anchor: RunAnchor,
+        run: &NewRun,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_anchored_run_at(paragraph, anchor, run)
+    }
+
     /// Insert a run at a hyperlink child boundary, returning its position
     /// among the paragraph's addressable runs.
     ///

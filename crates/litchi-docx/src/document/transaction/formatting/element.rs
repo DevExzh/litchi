@@ -1811,15 +1811,21 @@ impl Edit {
         at: Option<Position>,
         new_run: &NewRun,
     ) -> Result<Position> {
+        self.insert_anchored_run_at(owner, at.into(), new_run)
+    }
+
+    fn insert_anchored_run_at(
+        &mut self,
+        owner: &ElementPath,
+        at: super::RunAnchor,
+        new_run: &NewRun,
+    ) -> Result<Position> {
         if let Some(paragraph) = owner.body_paragraph() {
-            return match at {
-                Some(run) => self.insert_run(paragraph, run, new_run),
-                None => self.append_run(paragraph, new_run),
-            };
+            return self.insert_anchored_run(paragraph, at, new_run);
         }
         self.ensure_unmanaged("insert_run_at")?;
         let conformance = self.projected.conformance;
-        self.insert_inline(owner, at.into(), b"r", |prefix| {
+        self.insert_inline(owner, at, b"r", |prefix| {
             run_markup(prefix, conformance, new_run).map_err(spliced(Position::new(0)))
         })
     }

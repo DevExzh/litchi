@@ -271,39 +271,16 @@ impl Docx {
             },
             (NewKind::Run, Kind::Paragraph) => {
                 let owner = element_path(parent)?;
-                let Value::Paragraph { paragraph, .. } = &parent.value else {
-                    return Err(refusal("the run parent holds no paragraph"));
-                };
-                // Keep the native paragraph slot wherever it exists. In
-                // particular, after the last run of a link is outside it.
-                let relative = match placement {
-                    Some(Placement::Before(path) | Placement::After(path)) => Some(path),
-                    _ => None,
-                };
-                let locations = match run_locations(self, paragraph) {
+                let (direct, ordinal) = match inline_anchor(self, parent, placement) {
                     Err(e)
                         if e.code() == Code::UnsupportedCapability
-                            && let Some(path) = relative =>
+                            && let Some(Placement::Before(path) | Placement::After(path)) =
+                                placement =>
                     {
                         let anchor = resolve_path(self, path)?;
                         return self.add_beside_run(editor, parent, node, &anchor, budget);
                     },
                     result => result?,
-                };
-                let at = sibling_position(self, parent, Kind::Run, locations.len(), placement)?;
-                let ordinal = at.unwrap_or(locations.len());
-                let direct = match locations.get(ordinal).map(Vec::as_slice) {
-                    None => None,
-                    Some([ElementStep::Run(run)]) => Some(*run),
-                    Some(_) if let Some(path) = relative => {
-                        let anchor = resolve_path(self, path)?;
-                        return self.add_beside_run(editor, parent, node, &anchor, budget);
-                    },
-                    _ => {
-                        return Err(refusal(
-                            "choose a direct run or use the hyperlink as parent",
-                        ));
-                    },
                 };
                 let run = new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;

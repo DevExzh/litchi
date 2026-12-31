@@ -289,13 +289,7 @@ impl Docx {
                     },
                     result => result?,
                 };
-                let ordinal = match at {
-                    RunAnchor::Before(run) => value.run_insertion_ordinal(Some(run))?,
-                    RunAnchor::After(run) => {
-                        Position::new(value.run_insertion_ordinal(Some(run))?.get() + 1)
-                    },
-                    _ => value.run_insertion_ordinal(None)?,
-                };
+                let ordinal = value.run_anchor_ordinal(at)?;
                 (
                     PlannedNode::Run(Box::new(run)),
                     PlannedAnchor::Run {

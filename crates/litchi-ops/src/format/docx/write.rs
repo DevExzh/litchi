@@ -1668,11 +1668,11 @@ impl WorkEdit {
     pub(super) fn insert_run_at(
         &mut self,
         owner: &litchi_docx::document::ElementPath,
-        at: Option<Position>,
+        at: litchi_docx::document::RunAnchor,
         run: &litchi_docx::document::NewRun,
     ) -> Result<Position> {
         both!(self, |edit| edit
-            .insert_run_at(owner, at, run)
+            .insert_anchored_run_at(owner, at, run)
             .map_err(Error::from))
     }
 
