@@ -628,7 +628,9 @@ fn merge_refusal(error: xlsx::Error, key: &Key<'_>) -> Error {
 
 fn loss_message(file: &Xlsx, dropped: &[(MergeTarget, xlsx::Address)]) -> String {
     let mut message = String::new();
-    for group in dropped.chunk_by(|a, b| a.0 == b.0) {
+    // Share one sample across all sheets and ranges in the command.
+    let shown = dropped.len().min(4);
+    for group in dropped[..shown].chunk_by(|a, b| a.0 == b.0) {
         let (target, address) = group[0];
         if !message.is_empty() {
             message.push_str(". ");
@@ -642,6 +644,14 @@ fn loss_message(file: &Xlsx, dropped: &[(MergeTarget, xlsx::Address)]) -> String
         for (_, address) in &group[1..] {
             let _ = write!(message, ", {address}");
         }
+    }
+    if shown < dropped.len() {
+        let _ = write!(
+            message,
+            " and {} more ({} cells total)",
+            dropped.len() - shown,
+            dropped.len()
+        );
     }
     message
 }

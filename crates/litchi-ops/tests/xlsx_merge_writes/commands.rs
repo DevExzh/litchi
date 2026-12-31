@@ -382,3 +382,34 @@ fn empty_anchor_preserves_the_first_filled_cell_in_row_order() {
         Code::UnsupportedProperty
     );
 }
+
+#[test]
+fn merge_loss_notice_has_one_budget_for_all_ranges() {
+    let book = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/A1:B100", props! {Key::wire("value") => 1})
+        .unwrap();
+    let ranges = (1..=100)
+        .map(|r| format!("A{r}:B{r}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let changed = book
+        .apply(set(SHEET, Props::new().with(Key::wire("merge"), ranges)))
+        .unwrap();
+    let [warning] = &*changed.value().warnings else {
+        panic!("expected one warning")
+    };
+    let message = warning.message();
+    assert!(message.len() < 1024, "{message}");
+    assert!(
+        message.contains("100 cells")
+            && message.contains("96 more")
+            && message.contains("B1")
+            && !message.contains("B100"),
+        "{message}"
+    );
+    assert_eq!(
+        cell_property(changed.file(), "/Sheet1/A100", "merge").as_deref(),
+        Some("A100:B100")
+    );
+}
