@@ -15,7 +15,10 @@
 mod picture;
 mod scan;
 pub use picture::source::DrawingSource;
-pub use picture::{Effects, Gradient, PictureFormat, format_picture, format_shape};
+pub use picture::{
+    Effects, Gradient, PictureFormat, add_preview, format_picture, format_shape, replace_source,
+    replace_source_by_id, visit_relationships,
+};
 use scan::scan;
 
 use std::fmt::{self, Write as _};
@@ -802,7 +805,7 @@ fn relationship_attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String
         .flatten()
         .find_map(|attribute| {
             (attribute.key.local_name().as_ref() == key && attribute.key.prefix().is_some())
-                .then(|| String::from_utf8_lossy(&attribute.value).into_owned())
+                .then(|| decoded(&attribute.value))
         })
 }
 
@@ -1203,6 +1206,7 @@ fn write_picture_xml<W: fmt::Write>(
     spec: &PictureSpec,
     id: u32,
     relationship_id: &str,
+    svg: Option<&str>,
 ) -> Result<()> {
     spec.placement.validate()?;
     check_text(&spec.name, "name")?;
@@ -1221,9 +1225,16 @@ fn write_picture_xml<W: fmt::Write>(
         "<xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r=\"{RELATIONSHIP_NS}\" r:embed=\""
     );
     escaped(out, relationship_id)?;
+    if let Some(svg) = svg {
+        put(out, "\">")?;
+        put(out, svg)?;
+        put(out, "</a:blip>")?;
+    } else {
+        put(out, "\"/>")?;
+    }
     put(
         out,
-        "\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>",
+        "<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>",
     )?;
     xfrm(out, spec.placement, rotation, spec.flip_h, spec.flip_v);
     put(
@@ -1759,12 +1770,25 @@ pub fn picture_fragment(
     relationship_id: &str,
     limits: &Limits,
 ) -> Result<String> {
+    picture_with_preview(spec, id, relationship_id, None, limits)
+}
+
+/// Like [`picture_fragment`], with a second relationship for an SVG's PNG fallback.
+pub fn picture_with_preview(
+    spec: &PictureSpec,
+    id: u32,
+    source: &str,
+    preview: Option<&str>,
+    limits: &Limits,
+) -> Result<String> {
     let limits = limits.validate()?;
+    let relationship_id = preview.unwrap_or(source);
+    let svg = preview.map(|_| litchi_ooxml_common::picture::extension_list(source));
     let mut measured = LengthWriter::default();
-    write_picture_xml(&mut measured, spec, id, relationship_id)?;
+    write_picture_xml(&mut measured, spec, id, relationship_id, svg.as_deref())?;
     limits.drawing_bytes(measured.length)?;
     let mut fragment = String::with_capacity(measured.length);
-    write_picture_xml(&mut fragment, spec, id, relationship_id)?;
+    write_picture_xml(&mut fragment, spec, id, relationship_id, svg.as_deref())?;
     debug_assert_eq!(fragment.len(), measured.length);
     Ok(fragment)
 }
@@ -1943,12 +1967,17 @@ pub fn detach(xml: &[u8], kind: ElementKind, index: usize, limits: &Limits) -> R
     let span = select(xml, kind, index, limits)?;
     let mut out = Vec::with_capacity(xml.len());
     out.extend_from_slice(xml);
-    let fragment: Vec<u8> = out.drain(span).collect();
-    let rest = String::from_utf8_lossy(&out).into_owned();
-    let released = relationship_ids(&fragment)
-        .into_iter()
-        .filter(|id| !rest.contains(&format!("\"{id}\"")))
-        .collect();
+    out.drain(span.clone());
+    let mut released = Vec::new();
+    let mut retained = std::collections::HashSet::new();
+    visit_relationships(xml, &mut |pos, id| {
+        if span.contains(&pos) {
+            released.push(id.to_owned());
+        } else {
+            retained.insert(id.to_owned());
+        }
+    })?;
+    released.retain(|id| !retained.contains(id));
     Ok(Detached { xml: out, released })
 }
 

@@ -2,7 +2,6 @@
 use super::shape_style::unsupported;
 use super::{ChildChange, Result, child, drawing_children, element_attribute, qualified, root};
 use litchi_ooxml_common::relationships;
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
 use std::sync::Arc;
 
@@ -36,6 +35,26 @@ pub struct PictureFill {
     pub source_rect: Option<Option<RelativeRect>>,
     /// The relationship of the edited part to the image, once it is embedded.
     pub(super) relationship: Option<String>,
+    pub(super) preview: Option<String>,
+}
+
+/// The raster and optional SVG of a shape, table cell or background fill.
+pub(super) fn fill_blip(
+    fill: &[u8],
+    scope: &NamespaceResolver,
+) -> Result<Option<litchi_ooxml_common::picture::Blip>> {
+    let node = root(fill)?;
+    let kids = drawing_children(fill, &node, Some(scope))?;
+    let Some(tag) = child(fill, &kids, b"blip") else {
+        return Ok(None);
+    };
+    let inner = super::element_scope(fill, &node, scope)?;
+    Ok(litchi_ooxml_common::picture::Blip::scoped(
+        fill,
+        0,
+        tag.span.start,
+        Some(&inner),
+    ))
 }
 
 impl PictureFill {
@@ -117,25 +136,6 @@ fn rect_xml(prefix: &[u8], name: &str, rect: Option<RelativeRect>, strict: bool)
     xml
 }
 
-/// The relationship the `a:blip` element `xml` embeds.
-fn embedded(xml: &[u8], scope: &NamespaceResolver) -> Result<Option<String>> {
-    let node = root(xml)?;
-    let tag = super::guard::tag(xml, &node)?;
-    let mut scope = scope.clone();
-    scope
-        .push(&tag)
-        .map_err(|error| crate::Error::Xml(error.to_string()))?;
-    for attribute in tag.checked_attributes() {
-        let attribute = attribute.map_err(|error| crate::Error::Xml(error.to_string()))?;
-        if attribute.key.local_name().as_ref() == b"embed"
-            && is_relationships(&scope.resolve_attribute(attribute.key).0)
-        {
-            return Ok(Some(String::from_utf8_lossy(&attribute.value).into_owned()));
-        }
-    }
-    Ok(None)
-}
-
 fn is_relationships(namespace: &ResolveResult<'_>) -> bool {
     matches!(
         namespace,
@@ -173,7 +173,27 @@ impl PictureFill {
                     ));
                 };
                 match current {
-                    Some(fill) if picture_relationship(fill, &inner)?.as_deref() == Some(id) => {
+                    Some(fill) if memchr::memmem::find(fill, b"svgBlip").is_some() => {
+                        let blip = fill_blip(fill, &inner)?.ok_or_else(|| {
+                            unsupported(
+                                "image",
+                                "cannot identify the SVG picture, remove the image fill first",
+                            )
+                        })?;
+                        let raster = self.preview.as_deref().unwrap_or(id);
+                        let vector = self.preview.as_ref().map(|_| id);
+                        if vector.is_some() && blip.svg() == vector {
+                            Some(self.place(fill, &inner, strict)?)
+                        } else {
+                            let replaced = blip.replace(fill, raster, vector, strict);
+                            Some(self.place(&replaced, &inner, strict)?)
+                        }
+                    },
+                    Some(fill)
+                        if self.preview.is_none()
+                            && fill_blip(fill, &inner)?
+                                .is_some_and(|blip| blip.raster() == Some(id)) =>
+                    {
                         Some(self.place(fill, &inner, strict)?)
                     },
                     _ => Some(bind(self.new_fill(id, prefix, &inner, strict))?),
@@ -251,8 +271,17 @@ impl PictureFill {
             xml.push(b'"');
         }
         xml.extend_from_slice(b" r:embed=\"");
-        xml.extend_from_slice(litchi_drawingml::lexical::escape_attribute(id).as_bytes());
-        xml.extend_from_slice(b"\"/>");
+        let raster = self.preview.as_deref().unwrap_or(id);
+        xml.extend_from_slice(litchi_drawingml::lexical::escape_attribute(raster).as_bytes());
+        if self.preview.is_some() {
+            xml.extend_from_slice(b"\">");
+            xml.extend_from_slice(litchi_ooxml_common::picture::bound_list(id, strict).as_bytes());
+            xml.extend_from_slice(b"</");
+            xml.extend(name("blip"));
+            xml.push(b'>');
+        } else {
+            xml.extend_from_slice(b"\"/>");
+        }
         if let Some(rect) = self.source_rect.flatten() {
             xml.extend(rect_xml(prefix, "srcRect", Some(rect), strict));
         }
@@ -339,14 +368,4 @@ impl PictureFill {
         }
         Ok(fill_xml)
     }
-}
-
-fn picture_relationship(fill: &[u8], scope: &NamespaceResolver) -> Result<Option<String>> {
-    let node = root(fill)?;
-    let kids = drawing_children(fill, &node, Some(scope))?;
-    let scope = super::element_scope(fill, &node, scope)?;
-    child(fill, &kids, b"blip")
-        .map(|blip| embedded(&fill[blip.span.clone()], &scope))
-        .transpose()
-        .map(Option::flatten)
 }

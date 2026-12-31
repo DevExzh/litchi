@@ -46,12 +46,15 @@ pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text
     content.push(Key::wire("type"), ty);
 }
 
+use crate::format::picture_source::dump::WorksheetPicture;
+
 #[derive(Default)]
 pub(super) struct Drawings {
     items: Vec<(usize, ElementKind, Props<'static>)>,
     attachments: Vec<(usize, Props<'static>)>,
     media: std::collections::HashSet<String>,
     bytes: usize,
+    pictures: Vec<(usize, usize, WorksheetPicture)>,
 }
 
 impl Drawings {
@@ -105,8 +108,11 @@ impl Drawings {
                 &mut self.media,
                 &mut self.bytes,
                 &ids,
-                &mut |kind, props| {
+                &mut |kind, props, source| {
                     if self.items.len() < SemanticLimits::default().max_operations() {
+                        if let Some(source) = source {
+                            self.pictures.push((index, self.items.len(), source));
+                        }
                         self.items.push((index, kind, props));
                     } else if kind == ElementKind::Picture {
                         image = true;
@@ -605,7 +611,11 @@ impl Sheets {
                 }
             }
         }
+        out.xlsx_drawings.select_sources(book, &mut out.warnings);
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
+            if kind == ElementKind::Picture && props.is_empty() {
+                continue;
+            }
             self.add(
                 index,
                 match kind {

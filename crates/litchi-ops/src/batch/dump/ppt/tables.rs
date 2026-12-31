@@ -15,6 +15,9 @@ pub(super) struct Tables {
     plain: Vec<Grid>,
     merged: Vec<Grid>,
     numbers: Vec<usize>,
+    /// The slide, table number and stacking position of plain tables
+    /// that belong below a group.
+    positions: Vec<(usize, usize, usize)>,
 }
 
 struct Grid {
@@ -121,6 +124,26 @@ impl Tables {
         }
     }
 
+    /// The front of the replay stack holds the newly added tables.
+    /// Move them back among the collapsed groups before placing pictures.
+    pub(super) fn place(&mut self, slide: usize, front: &mut [Option<usize>], count: usize) {
+        let tables = front[..count].to_vec();
+        let mut next = count;
+        let mut dest = 0;
+        for (i, table) in tables.into_iter().enumerate() {
+            while next < front.len() && front[next] > table {
+                front[dest] = front[next];
+                dest += 1;
+                next += 1;
+            }
+            if dest != i {
+                self.positions.push((slide, count - i, front.len() - dest));
+            }
+            front[dest] = table;
+            dest += 1;
+        }
+    }
+
     // Structural edits cannot run on a slide with connector rules.
     pub(super) fn connected(&mut self, slide: usize, losses: &mut Losses) {
         let first = self.merged.partition_point(|grid| grid.slide < slide);
@@ -138,19 +161,32 @@ impl Tables {
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
+        complete: bool,
     ) -> bool {
         self.numbers
             .resize(self.merged.last().map_or(0, |g| g.slide), 0);
         let plain = std::mem::take(&mut self.plain);
         let planned = plain.len();
         let start = out.items.len();
-        self.write(plain, out, history, losses, false);
+        self.write(plain, out, history, losses, None);
         if out.items.len() - start != planned {
             // A cut can change the ordinal of every later table on the slide.
+            losses.limited = true;
             self.merged.clear();
             return false;
         }
+        for (slide, ordinal, z) in std::mem::take(&mut self.positions).into_iter().rev() {
+            if !complete || !super::stack(out, history, slide, "table", ordinal, z) {
+                losses.limited = true;
+                losses.add(Loss::Tables);
+                return false;
+            }
+        }
         true
+    }
+
+    pub(super) fn restacks(&self) -> bool {
+        !self.positions.is_empty()
     }
 
     pub(super) fn has_merged(&self) -> bool {
@@ -162,6 +198,7 @@ impl Tables {
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
+        near: bool,
     ) {
         if let Some(item) = out.items.last()
             && item.path.as_deref() == Some("/metadata")
@@ -179,12 +216,17 @@ impl Tables {
                 bytes += 256 + 4 * (key.as_str().len() + text);
             }
             if !history.revision(&[], 0, Some(bytes)) {
+                losses.uncertain = true;
+                if self.merged.is_empty() {
+                    return;
+                }
+                losses.limited = true;
                 losses.add(Loss::Shapes);
                 return;
             }
         }
         let merged = std::mem::take(&mut self.merged);
-        self.write(merged, out, history, losses, true);
+        self.write(merged, out, history, losses, Some(near));
     }
 
     fn write(
@@ -193,7 +235,8 @@ impl Tables {
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
-        merged: bool,
+        // For merged grids, whether the replay is already near its limit.
+        merged: Option<bool>,
     ) {
         if grids.is_empty() {
             return;
@@ -201,7 +244,7 @@ impl Tables {
         let required = out.items.len();
         let mut weights = vec![history.retained()];
         let mut single = None;
-        if merged
+        if merged.is_some()
             && let [grid] = grids.as_slice()
             && let [_, slide] = out.items.as_slice()
             && slide.kind.as_deref() == Some("slide")
@@ -224,13 +267,13 @@ impl Tables {
         } in grids
         {
             if !uncertain && !history.revision(&[slide], extra, Some(64 + extra / 1024)) {
-                if !merged {
+                if merged.is_none() {
                     losses.add(Loss::Shapes);
                     continue;
                 }
                 uncertain = true;
             }
-            if !merged {
+            if merged.is_none() {
                 weights.push(history.retained());
             }
             out.add(&format!("/slide[{slide}]"), ElementKind::Table, props);
@@ -254,8 +297,9 @@ impl Tables {
         // Merged grids form an independent suffix. Both batch modes
         // publish each table edit as its own revision. Leave headroom
         // for compound-file sector and allocation-table rounding.
-        if merged {
-            let near = uncertain || history.retained() > limit - limit / 8;
+        if let Some(near) = merged {
+            losses.uncertain |= uncertain;
+            let near = near || uncertain || history.retained() > limit - limit / 8;
             let keep = single.map_or_else(
                 || trial::settle_prefix(FileFormat::Ppt, &out.items, required, near),
                 |n| required + 1 + n,
@@ -263,6 +307,7 @@ impl Tables {
             if keep > required {
                 losses.add(Loss::MergedTables);
             }
+            losses.limited |= keep < out.items.len();
             for item in out.items.drain(keep..) {
                 losses.add(if item.path.is_some() {
                     Loss::Merges
