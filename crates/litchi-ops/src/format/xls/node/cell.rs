@@ -210,7 +210,9 @@ impl<'a> CellProps<'a> {
                 },
                 _ => None,
             },
-            CellKey::Empty => matches!(value, CellValue::Empty).then_some(Value::Bool(true)),
+            CellKey::Empty => {
+                (!cell.formula && matches!(value, CellValue::Empty)).then_some(Value::Bool(true))
+            },
             key => style::value(self.style.as_ref()?, key),
         }
     }

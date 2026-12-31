@@ -181,6 +181,12 @@ fn only_formulas_with_a_placeholder_result_are_uncalculated() {
     let mut edit = builder.build().unwrap().edit_sheet_features().unwrap();
     let area = Area::new(0, 0, 5, 1);
     assert_eq!(edit.uncalculated(0, area).unwrap(), [(1, 0), (2, 1)]);
+    // Excel also sets fAlwaysCalc on calculated empty text, including
+    // when all four unused bytes are zero.
+    let (_, layout) = edit.sheet(0).unwrap();
+    let first = layout.records.iter().find(|r| r.kind == 6).unwrap().start;
+    edit.stream[first + 12..first + 16].fill(0);
+    assert_eq!(edit.uncalculated(0, area).unwrap(), [(2, 1)]);
     // Without the calculation mark an empty result is a result.
     let (_, layout) = edit.sheet(0).unwrap();
     for r in layout.records.iter().filter(|r| r.kind == 6) {

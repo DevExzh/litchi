@@ -140,6 +140,9 @@ impl PreparedTopology {
                 None,
             )?;
             package.rebind_source_payloads(originals)?;
+            if self.state.retained().can_replay_removals {
+                self.retain_removal_metadata(&mut package)?;
+            }
         }
         package.mark_source_ingress_signature_policy();
         Ok(package)

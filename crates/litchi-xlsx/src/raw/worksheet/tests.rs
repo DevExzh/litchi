@@ -741,9 +741,9 @@ fn repairs_and_records_broken_shared_formula_groups() {
     plain_number(&store, "A1", "3");
     plain_number(&store, "A2", "5");
 
-    // Master not first in its range.
+    // Master outside its range.
     let store = read(
-        r#"<row r="2"><c r="A2"><f t="shared" ref="A1:A3" si="0">B2</f><v>1</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><f t="shared" ref="A3:A4" si="0">B2</f><v>1</v></c></row>"#,
         &["A2"],
     );
     scalar(&store, "A2", "B2");
