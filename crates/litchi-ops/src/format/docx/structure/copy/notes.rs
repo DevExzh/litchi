@@ -20,11 +20,6 @@ impl Notes {
     ) -> Result<String> {
         use StoryKind::{Comments, Endnotes, Footnotes};
         let (kind, flag) = match local {
-            b"bookmarkStart" | b"bookmarkEnd" => {
-                return Err(refusal(
-                    "copy the bookmarked content in Word or remove the bookmark first",
-                ));
-            },
             b"footnoteReference" => (Footnotes, 4),
             b"endnoteReference" => (Endnotes, 4),
             b"commentRangeStart" => (Comments, 1),

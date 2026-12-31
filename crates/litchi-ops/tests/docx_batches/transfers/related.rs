@@ -222,15 +222,44 @@ fn subdocument_links_have_an_independent_edge_to_the_same_child() {
 }
 
 #[test]
-fn bookmark_and_destination_copy_refusals_suggest_a_safe_alternative() {
+fn copying_a_heading_leaves_bookmarks_on_the_original() {
     let xml = super::super::XML.replace(
         "<w:body><w:p>",
-        r#"<w:body><w:p><w:bookmarkStart w:name="_Toc1" w:id="41"/><w:bookmarkEnd w:id="41"/>"#,
+        r#"<w:body><w:p><w:bookmarkStart w:name="_Toc1" w:id="41"/><w:bookmarkStart w:name="range" w:id="42"></w:bookmarkStart>"#,
+    ).replace("tail</w:t></w:r>", r#"tail</w:t></w:r><w:bookmarkEnd w:id="41"/>"#)
+    .replace("second</w:t></w:r>", r#"second</w:t></w:r><w:bookmarkEnd w:id="42"></w:bookmarkEnd>"#);
+    let file = litchi_ops::open_bytes(super::super::bytes_with_xml(&xml)).unwrap();
+    let copy = check(
+        &file,
+        r#"[
+        {"command":"add","parent":"/body","from":"/body/p[1]"},
+        {"command":"add","parent":"/body","from":"/body/p[2]"}
+    ]"#,
     );
-    let f = litchi_ops::open_bytes(super::super::bytes_with_xml(&xml)).unwrap();
-    let cmd = items(r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#);
-    let msg = f.apply(&cmd[0]).unwrap_err().to_string();
-    assert!(msg.contains("bookmark") && msg.contains("Word"), "{msg}");
+    assert_eq!(main_document_xml(&copy), xml.replace("<w:sectPr/>",
+        "<w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/>"));
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-math-navigation.docx")
+            .as_slice(),
+    )
+    .unwrap();
+    let copy = check(
+        &file,
+        r#"[{"command":"add","parent":"/body","from":"/body/p[6]"}]"#,
+    );
+    let xml = main_document_xml(&copy);
+    assert_eq!(xml.matches("w:name=\"_Toc242967666\"").count(), 1);
+    assert_eq!(
+        xml.matches("TOC_SOURCE_H1_005").count(),
+        main_document_xml(&file)
+            .matches("TOC_SOURCE_H1_005")
+            .count()
+            + 1
+    );
+}
+
+#[test]
+fn destination_copy_refusals_suggest_a_safe_alternative() {
     let setup = items(
         r#"[
         {"command":"add","parent":"/body","type":"sdt","props":{"text":"placeholder"}},

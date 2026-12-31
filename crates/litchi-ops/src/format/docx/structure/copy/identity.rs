@@ -199,7 +199,10 @@ impl Copy {
         let mut tables = 0;
         let mut notes = super::notes::Notes::default();
         loop {
-            let tag = match transfer::event(&mut reader)? {
+            let start = reader.buffer_position() as usize;
+            let event = transfer::event(&mut reader)?;
+            let opening = matches!(event, Event::Start(_));
+            let tag = match event {
                 Event::Start(t) => {
                     if t.local_name().as_ref() == b"AlternateContent" {
                         alternate += 1;
@@ -234,6 +237,18 @@ impl Copy {
             let is_word = uri == word.as_bytes();
             if is_word {
                 match name {
+                    // Word leaves bookmark names and both ends of every range
+                    // on the original, even if the copy includes just one end.
+                    b"bookmarkStart" | b"bookmarkEnd" => {
+                        if opening {
+                            reader
+                                .read_to_end(tag.name())
+                                .map_err(litchi_docx::Error::from)?;
+                        }
+                        copy.extend_from_slice(&source[from..start]);
+                        from = reader.buffer_position() as usize;
+                        continue;
+                    },
                     b"sectPr" | b"fldChar" | b"dataBinding" => {
                         return Err(refusal(
                             "choose content without section breaks, complex fields or data bindings",
