@@ -1,6 +1,7 @@
 //! Whole rows are cut at group boundaries. Locate each one by the parser's
 //! cell terminators, ignoring lookalike controls in other destinations.
 
+mod cells;
 mod definition;
 use definition::Definition;
 
@@ -26,6 +27,12 @@ pub enum TableChange<'a> {
     Rows(usize, usize, &'a [usize]),
     /// Append a cell to a table row with text and a width in twips.
     Cell(usize, usize, &'a str, u16),
+    /// Insert a cell at a zero-based position in one row, or all rows of the table.
+    InsertCell(usize, Option<usize>, usize, &'a str, u16),
+    /// Delete one cell or the same column across the table.
+    DeleteCell(usize, Option<usize>, usize),
+    /// Move a column to its final zero-based position in the table.
+    MoveColumn(usize, usize, usize),
     /// Remove an ordered selection of whole tables or whole rows.
     Remove(&'a [Target]),
 }
@@ -211,19 +218,22 @@ impl TableChange<'_> {
                 .start;
             return Ok(vec![(pos..pos, out)]);
         }
+        let mut places = None;
         let provenance = source.model().text_provenance();
         let mut edits = Vec::new();
         let mut removed = 0;
         let mut characters = super::super::producer_paragraphs::RowCharacters::default();
         for (t, table) in source.tables().iter().enumerate() {
             let whole = self.removes(t, None);
+            let width = self.deleted_width(t, table.rows());
             removed += usize::from(whole);
             for (r, row) in table.rows().iter().enumerate() {
                 let remove = self.removes(t, Some(r));
                 removed += usize::from(remove);
                 let insert = matches!(*self, Self::Rows(i, at, _) if i == t && at.min(table.row_count()-1)==r && at <= table.row_count());
                 let cell = matches!(*self, Self::Cell(i,j,..) if (i,j)==(t,r));
-                if !(remove || whole || insert || cell) {
+                let cells = self.cells(t, r, width);
+                if !(remove || whole || insert || cell || cells.is_some()) {
                     continue;
                 }
                 // The splice starts at the row definition. A field before
@@ -239,7 +249,17 @@ impl TableChange<'_> {
                         "a field precedes the first RTF row, move it inside the cell in Word before changing that row",
                     ));
                 }
-                if !simple(row, insert) {
+                if cells.is_some() {
+                    if !simple(row, true) {
+                        return Err(Error::unsupported_source(
+                            "resolve tracked changes or move the inner table out of this RTF row before changing cells",
+                        ));
+                    }
+                    self.check_cells(row)?;
+                    if places.is_none() {
+                        places = Some(crate::edit::StoryPlaces::for_cells(source)?);
+                    }
+                } else if !simple(row, insert) {
                     return Err(unsafe_row());
                 }
                 let anchor = |c| {
@@ -257,6 +277,7 @@ impl TableChange<'_> {
                 let mut definition = Vec::new();
                 let mut boundaries = 0;
                 let mut defs = Vec::new();
+                let mut raw = Vec::new();
                 let (mut end, depth) = loop {
                     let w = words.next().ok_or_else(unsafe_row)?;
                     let pos = w.span.start;
@@ -268,6 +289,7 @@ impl TableChange<'_> {
                             start = None;
                             reset = None;
                             defs.clear();
+                            raw.clear();
                             definition.clear();
                             boundaries = 0;
                         },
@@ -291,7 +313,7 @@ impl TableChange<'_> {
                         C::TableRow => break (w.span.end, w.depth),
                         _ => {},
                     }
-                    if (insert || cell)
+                    if (insert || cell || cells.is_some())
                         && boundaries < row.cell_count()
                         && (!definition.is_empty() || matches!(w.control, C::TableRowDefaults))
                     {
@@ -300,12 +322,28 @@ impl TableChange<'_> {
                         definition.push(w);
                         if boundary {
                             boundaries += 1;
-                            if boundaries == row.cell_count() {
+                            if boundaries == row.cell_count() && cells.is_some() {
+                                raw.append(&mut definition);
+                            } else if boundaries == row.cell_count() {
                                 defs.push((end, Definition::read(input, &definition)?));
                             }
                         }
                     }
                 };
+                if let Some(op) = cells {
+                    if !seen {
+                        return Err(unsafe_row());
+                    }
+                    op.plan(
+                        input,
+                        places.as_ref().ok_or_else(unsafe_row)?,
+                        (t, r),
+                        table,
+                        &raw,
+                        &mut edits,
+                    )?;
+                    continue;
+                }
                 let start = start
                     .filter(|&s| seen && s < first)
                     .ok_or_else(unsafe_row)?;
@@ -428,7 +466,9 @@ impl TableChange<'_> {
                 }
             }
         }
-        if !matches!(self, Self::Remove(targets) if removed == targets.len()) {
+        if places.is_some() {
+            super::order_edits(&mut edits);
+        } else if !matches!(self, Self::Remove(targets) if removed == targets.len()) {
             return Err(unsafe_row());
         }
         Ok(edits)
@@ -438,13 +478,15 @@ impl TableChange<'_> {
 impl TableChange<'_> {
     fn verify(&self, before: &Package, after: &Package) -> bool {
         // Word repeats the row's table style handle on its cell paragraphs.
-        // Removing that row also removes its otherwise unmodelled style control.
+        // Raw shading and absent borders belong to the cell definitions.
+        // All of them leave with their row or cell.
         let keep = |node: &&crate::opaque::Node| {
-            !matches!(self, Self::Remove(_))
-                || !node
-                    .source()
-                    .strip_prefix(br"\yts")
-                    .is_some_and(|v| v.trim_ascii_end().iter().all(u8::is_ascii_digit))
+            !matches!(
+                self,
+                Self::Remove(_) | Self::DeleteCell(..) | Self::MoveColumn(..)
+            ) || ![br"\yts".as_slice(), br"\cl", br"\brdrtbl"]
+                .iter()
+                .any(|name| node.source().starts_with(name))
         };
         if before.paragraph_count() != after.paragraph_count()
             || before
@@ -495,6 +537,12 @@ impl TableChange<'_> {
                     continue;
                 }
                 let Some(b) = rows.next() else { return false };
+                if let Some(op) = self.cells(t, r, None) {
+                    if !op.verify(before, after, (t, r), a, b) {
+                        return false;
+                    }
+                    continue;
+                }
                 let mut count = a.cell_count();
                 if let Self::Cell(i, j, text, width) = *self
                     && (i, j) == (t, r)

@@ -64,6 +64,7 @@ mod character_format;
 pub(super) mod grouping;
 pub(super) mod inheritance;
 mod merge;
+mod new_body;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
 mod table_edges;
@@ -1119,7 +1120,17 @@ fn stage_admitted_text_edits(
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
                         let scope = scope_at(shape)?;
-                        rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
+                        // A new slide inherits an empty placeholder with no runs.
+                        // Its paragraph mark carries formatting until text is typed.
+                        let properties = if matches!(edit.target, TextTarget::Shape { .. })
+                            && shape.placeholder().is_some()
+                            && shape.text() == Some("")
+                        {
+                            &edit.properties.with_empty_paragraph_mark()
+                        } else {
+                            &edit.properties
+                        };
+                        rewrite_shape(&elements[slot].2, edit.target, properties, &scope)?
                     },
                 }
             },
@@ -3642,11 +3653,18 @@ fn rewrite_shape(
     if !properties.has_body_properties() {
         return splices.apply(shape);
     }
-    let body = child(shape, &kids, b"txBody").ok_or(Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedTarget,
-        "set_text_properties",
-        "the shape has no text body",
-    ))?;
+    let Some(body) = child(shape, &kids, b"txBody") else {
+        if !matches!(target, TextTarget::Shape { .. }) || node.local(shape) != b"sp" || node.empty {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "set_text_properties",
+                "the shape has no text body",
+            ));
+        }
+        let at = child(shape, &kids, b"extLst").map_or(node.close_start, |ext| ext.span.start);
+        splices.insert(at, new_body::create(shape, &kids, properties, &scope)?);
+        return splices.apply(shape);
+    };
     let (paragraph, run, span) = match target {
         TextTarget::Shape { .. } => (None, None, None),
         TextTarget::Paragraph { paragraph, .. } => (Some(paragraph.get()), None, None),

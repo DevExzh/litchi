@@ -847,8 +847,8 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns an error for missing or ambiguous selectors, shapes without a
-    /// text body, malformed raw XML, invalid characters, or exceeded bounds,
+    /// Returns an error for missing or ambiguous selectors, drawings that cannot
+    /// carry text, malformed raw XML, invalid characters, or exceeded bounds,
     /// and a refusal for a shape inside alternate content or with an Office
     /// Math equation in its text body.
     pub fn set_shape_text<'s, 'k>(
@@ -858,50 +858,13 @@ impl Edit {
         text: impl AsRef<str>,
     ) -> Result<bool> {
         let selected_slide = self.drawing_part(slide.into())?;
-        let key = shape.into();
-        let text = text.as_ref();
-        let owner = self.working.get_part(&selected_slide.part_name)?;
-        crate::parts::validate_content_type(owner, selected_slide.content_type)?;
-        let shape_limits = self.semantic_limits().shape();
-        let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
-        let selected_shape = scene.shape(key)?;
-        if super::xml::shape_text_unchanged(selected_shape, text)? {
-            return Ok(false);
-        }
-        if selected_shape.common().text().is_none() {
-            return Err(invalid(
-                "opened-presentation selected shape has no text body",
-            ));
-        }
-        let span =
-            crate::tag::shape::selected_raw_span_for_shape(owner.blob(), &scene, selected_shape)?;
-        check_shape_text_owner(
-            owner.blob(),
-            &scene,
-            &span,
+        self.set_part_shape_text(
+            &selected_slide.part_name,
+            selected_slide.content_type,
+            shape.into(),
+            text.as_ref(),
             "set_shape_text",
-            EQUATION_SHAPE_REASON,
-        )?;
-        let xml = super::xml::rewrite_shape_text_with_limits(
-            owner.blob(),
-            span,
-            text,
-            self.source_ref()?.limits.max_text_bytes(),
-            shape_limits,
-            super::xml::TextRefusals::SHAPE,
-        )?;
-        let staged = crate::shape::Scene::read(&xml, shape_limits)?;
-        let staged_shape = staged.shape(key)?;
-        if !super::xml::matches_shape_text(staged_shape, text)? || staged.len() != scene.len() {
-            return Err(invalid(
-                "opened-presentation shape text did not round-trip semantically",
-            ));
-        }
-        self.working
-            .get_part_mut(&selected_slide.part_name)?
-            .set_blob(xml);
-        self.note_scene_read(&selected_slide.part_name);
-        Ok(true)
+        )
     }
 
     /// Replace the authored `p:cSld@name` while preserving every unrelated
