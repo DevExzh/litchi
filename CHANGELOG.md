@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
 - In ODS, deleting the first row or column of a merged range unmerges the remaining cells. Moving a covered row or column out of the range shortens the merge.
 - In PPT, edit text and formatting inside nested groups. Group frames follow as you move, resize, add or remove drawings. Setting a slide or its copy to Blank now clears an overriding PowerPoint layout.
@@ -29,6 +30,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
 - RTF headers, footers and notes support paragraph and table edits while retaining inline pictures, fields and note numbers. You can also edit detached field results and remove or reorder paragraphs with unknown commands or a missing final mark.
 - XLSX merges keep the top-left value and warn about cleared cells. If the top left is empty, the command identifies the first filled cell to move. Unmerge from a single cell or select the full range named in a partial unmerge error.
+- XLSX `remove` can delete a chart sheet while keeping its source cells, shared drawings and names on other sheets.
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
 - DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
 - ODP and FODP dumps restore supported pictures, nested groups and member labels, reuse shared image data and warn about omitted charts, audio and video.
