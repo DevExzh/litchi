@@ -58,10 +58,16 @@ impl super::Workbook {
                     _ => None,
                 };
                 column.totals_row_label = label.filter(|s| !s.is_empty()).cloned();
-                column.totals_row_function = if formula.is_some() {
-                    TotalsRowFunction::Custom
-                } else {
-                    TotalsRowFunction::None
+                // Excel stores a literal number as a custom total without BrtListTrFmla.
+                column.totals_row_function = match change.after().map(StoredCell::value) {
+                    None
+                    | Some(
+                        Value::Blank
+                        | Value::InlineString(_)
+                        | Value::RichString(_)
+                        | Value::SharedStringIndex(_),
+                    ) => TotalsRowFunction::None,
+                    Some(_) => TotalsRowFunction::Custom,
                 };
                 column.totals_row_formula = formula.map(|f| Formula {
                     array: false,

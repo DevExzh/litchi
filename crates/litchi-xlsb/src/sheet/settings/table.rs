@@ -125,6 +125,27 @@ impl Edit {
     /// Replace the table identifiers, its column captions and the texts of
     /// its totals row. Column formulas, formatting and extension collections keep their bytes.
     pub fn set_table_labels(&mut self, sheet: usize, index: usize, table: &Table) -> Result<bool> {
+        self.labels(sheet, index, table, 3)
+    }
+
+    /// Update headings after cell edits, keeping any totals those edits wrote.
+    #[doc(hidden)]
+    pub fn set_table_headings(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        table: &Table,
+    ) -> Result<bool> {
+        self.labels(sheet, index, table, 2)
+    }
+
+    fn labels(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        table: &Table,
+        column_fields: usize,
+    ) -> Result<bool> {
         let uri = self.table_uri(sheet, index)?;
         let data = self.staged.blob(&uri)?;
         let limits = self.staged.raw_limits();
@@ -155,7 +176,12 @@ impl Edit {
                 },
                 _ => continue,
             };
-            let Some(payload) = relabel(record.payload(), prefix, &texts, limits)? else {
+            let count = if record.kind() == kind::BEGIN_LIST_COL {
+                column_fields
+            } else {
+                texts.len()
+            };
+            let Some(payload) = relabel(record.payload(), prefix, &texts[..count], limits)? else {
                 continue;
             };
             out.extend_from_slice(&data[start..record.offset()]);

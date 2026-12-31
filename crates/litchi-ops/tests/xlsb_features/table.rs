@@ -334,7 +334,11 @@ fn cell_edits_replace_the_binary_total_and_preserve_the_other_columns() {
         let formula = item("/Sheet1/B4", "formula", "SUM(B2:B3)");
         let edit = file
             .batch(
-                [formula.clone(), item("/Sheet1/A4", "value", "Total")],
+                [
+                    item("/Sheet1/A1", "value", "Product"),
+                    formula.clone(),
+                    item("/Sheet1/A4", "value", "Total"),
+                ],
                 mode,
             )
             .unwrap();
@@ -363,7 +367,10 @@ fn cell_edits_replace_the_binary_total_and_preserve_the_other_columns() {
             .batch([item("/Sheet1/A4", "clear", "true"), number], mode)
             .unwrap();
         assert_eq!(prop(cleared.file(), TABLE, "totalLabel"), None);
-        assert_eq!(prop(cleared.file(), TABLE, "totalFunction"), None);
+        assert_eq!(
+            prop(cleared.file(), TABLE, "totalFunction").as_deref(),
+            Some("none,custom")
+        );
         let saved = litchi_xlsb::Package::from_bytes(&cleared.file().to_bytes().unwrap()).unwrap();
         let list = &saved.workbook().unwrap().structured_tables()[0].1;
         assert!(list.columns[1].totals_row_formula.is_none());
