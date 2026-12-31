@@ -246,6 +246,14 @@ impl Placeholders {
     }
 }
 
+fn outline_slot(geometry: Geometry, index: usize) -> usize {
+    if index == 1 && matches!(geometry, Geometry::TwoRowsColumn | Geometry::TwoColumnsRow) {
+        3
+    } else {
+        index
+    }
+}
+
 fn master_field(shape: &[u8]) -> Result<Option<(usize, u32)>> {
     scalar_field(shape, 0x0301)
 }
@@ -457,9 +465,9 @@ impl Transaction {
             if geometry == old.geometry && id == old.master_id {
                 return Ok(Replacement::default());
             }
-            if round_trip {
+            if round_trip && old.master_id != id {
                 return Err(refuse(
-                    "the slide also has a PowerPoint 2007 layout binding",
+                    "the slide has a PowerPoint 2007 layout binding. Change its master in PowerPoint",
                 ));
             }
             let mut output = source.to_vec();
@@ -479,6 +487,7 @@ impl Transaction {
                     master(view.snapshot, id, new_title)?,
                 ))
             };
+            let mut positions = [None; 8];
             let slide = drawing(
                 source,
                 PlaceholderContext::PresentationSlide,
@@ -490,8 +499,30 @@ impl Transaction {
                             .map(|field| (masters, field)),
                         None => None,
                     };
-                    if shape.placeholder.is_some() || binding.is_some() {
+                    // An unpositioned table header carries a placeholder but
+                    // does not claim a slot in either layout.
+                    if shape.placeholder.is_some_and(|ph| ph.position >= 0) || binding.is_some() {
                         super::order::placeholder(shape.bytes)?;
+                    }
+                    if old.geometry != geometry && let Some(ph) = shape.placeholder {
+                        let index = if ph.position >= 0 {
+                            Some(ph.position as usize)
+                        } else {
+                            // A detached outline placeholder still owns a
+                            // specific text header. Inline text has no slot.
+                            super::blank::find_nested(shape.bytes, &[0xf00d, RecordType::OutlineTextRefAtom as u16])?
+                                .map(|r|super::read_payload_u32(r,8))
+                                .transpose()?.map(|n| outline_slot(geometry,n as usize))
+                        };
+                        if let Some(pos) = index.and_then(|n|positions.get_mut(n)) {
+                            let slot = super::blank::find_nested(
+                                shape.bytes, &[0xf011, RecordType::OEPlaceholderAtom as u16],
+                            )?.ok_or_else(ambiguous)?;
+                            let offset = slot.as_ptr() as usize - shape.bytes.as_ptr() as usize;
+                            if pos.replace((shape.offset + offset + 8, ph.kind as u8)).is_some() {
+                                return Err(ambiguous());
+                            }
+                        }
                     }
                     if let Some(((before, after), (pos, reference))) = binding {
                         let role = before
@@ -507,11 +538,27 @@ impl Transaction {
                 },
             )?;
             if old.geometry != geometry {
-                let placeholders = hints(geometry, &slide.occupied)?;
+                let placeholders = hints(geometry, &slide.occupied)
+                    .or_else(|_| hints(geometry, &[0; 8]))?;
+                for (i, position) in positions.into_iter().enumerate() {
+                    if let Some((at,kind)) = position {
+                        let index = if placeholders[i] == kind { i as i32 } else { -1 };
+                        output[at..at + 4].copy_from_slice(&index.to_le_bytes());
+                    }
+                }
                 output[16..20].copy_from_slice(&(geometry as u32).to_le_bytes());
                 output[20..28].copy_from_slice(&placeholders);
             }
             output[28..32].copy_from_slice(&id.to_le_bytes());
+            if round_trip {
+                // PowerPoint prefers its saved custom layout over the legacy
+                // hints. An explicit layout change supersedes that binding.
+                output = super::objects::filter(&output, &mut |child| {
+                    let binding = RecordType::RoundTripContentMasterId12Atom.as_u16();
+                    Ok((wire::record_type(child)? == binding).then(Vec::new))
+                })?
+                .ok_or_else(ambiguous)?;
+            }
             Ok(Replacement {
                 slide: Some(output),
                 document: None,

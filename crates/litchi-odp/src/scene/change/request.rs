@@ -269,6 +269,13 @@ pub enum Change {
         /// Presentation attributes and their XML lexical values.
         properties: Vec<(super::super::ShowAttribute, String)>,
     },
+    /// Edit the accessible title and description of a shape in place.
+    SetShapeLabels {
+        /// The target drawing.
+        object: ObjectRef,
+        /// The SVG title and description, leaving absent assignments alone.
+        labels: [Option<String>; 2],
+    },
     /// Replace a picture's alternative text, preserving its separate title.
     SetPictureAlt {
         /// The picture frame.
@@ -600,6 +607,15 @@ impl<'a> Planner<'a> {
                 }
                 Ok(())
             },
+            Change::SetShapeLabels { object, labels } => {
+                let shape = self.object(object)?;
+                if labels.iter().flatten().any(|value| value.trim() != value) {
+                    return Err(super::unsupported(
+                        "shape labels cannot have outer whitespace",
+                    ));
+                }
+                self.labels(shape, [labels[0].as_deref(), labels[1].as_deref()])
+            },
             Change::SetPictureAlt { object, alt } => {
                 let frame = self.object(object)?;
                 if frame.content() != super::super::FrameContent::Image || alt.trim() != alt {
@@ -607,7 +623,7 @@ impl<'a> Planner<'a> {
                         "picture alt text requires an image and no outer whitespace",
                     ));
                 }
-                self.frame_title(frame, alt, true)
+                self.labels(frame, [None, Some(alt)])
             },
             Change::SetPageLayout { page, name } => {
                 let page = self.page(*page)?;

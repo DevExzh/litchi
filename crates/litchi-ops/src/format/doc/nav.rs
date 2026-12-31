@@ -252,9 +252,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                         .map(|cell| parent.cell(row, cell, index))
                 })))
             },
-            (_, Item::Cell(cell, _), Kind::Paragraph) => {
-                let paragraphs = cell.paragraphs()?;
-                self.story_paragraph(parent, paragraphs, select)
+            (_, Item::Cell(cell, width), Kind::Paragraph) => {
+                let Some(index) = pick(select, cell.direct_paragraph_indices().count()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|ordinal| {
+                    let index = cell.direct_paragraph_indices().nth(ordinal)?;
+                    Some(parent.child(
+                        Kind::Paragraph,
+                        Item::CellParagraph(Arc::clone(cell), index, *width),
+                        Position::new(ordinal),
+                    ))
+                })))
             },
             (_, Item::Story { story, .. }, Kind::Paragraph) => {
                 let paragraphs = story.paragraphs().to_vec();

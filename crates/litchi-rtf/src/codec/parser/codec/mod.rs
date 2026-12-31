@@ -2119,6 +2119,7 @@ pub(crate) struct Parser<'a> {
     /// Token range of the active footnote/endnote body text.
     current_note_text_tokens: Option<Range<usize>>,
     /// Source provenance of retained destination text stories.
+    cell_edits: bool,
     text_provenance: crate::model::provenance::TextProvenance,
 }
 

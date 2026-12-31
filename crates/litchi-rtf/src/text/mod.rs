@@ -13,6 +13,7 @@ pub(crate) mod stylesheet;
 
 pub(crate) use crate::model::types;
 
+pub use crate::api::story::cell::CellParagraph;
 pub use crate::api::{
     Break, Format, Inline, Inlines, Paragraph, ParagraphFormat, Paragraphs, Run, Runs, Story,
 };

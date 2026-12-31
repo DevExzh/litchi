@@ -1,5 +1,8 @@
 //! How an inserted, removed or moved line affects direct formula arguments.
 
+#[doc(hidden)]
+pub mod readers;
+
 /// The sensitivity of a function to a change along one axis of the grid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Sensitivity {
@@ -40,4 +43,20 @@ pub fn sensitivity(name: &str, rows: bool) -> Sensitivity {
         | "STDEVA" | "VARA" => Aggregate,
         _ => General,
     }
+}
+
+/// Index of the range that determines the shape of the third argument.
+#[doc(hidden)]
+pub fn search_range(name: &str) -> Option<usize> {
+    match name {
+        "LOOKUP" => Some(1),
+        "SUMIF" | "AVERAGEIF" => Some(0),
+        _ => None,
+    }
+}
+
+/// Inclusive result bounds for a projected range.
+#[doc(hidden)]
+pub fn result_end(start: [u32; 2], span: [u32; 2]) -> [u32; 2] {
+    [0, 1].map(|d| start[d].saturating_add(span[d]))
 }

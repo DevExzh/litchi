@@ -81,8 +81,8 @@ pub(crate) struct WriteCommit {
 /// One planned write: the scene changes of one call.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Plan {
-    // A text replacement can expand an empty cell and replaces its paragraphs.
-    // Format the resulting nodes in a second splice of the same edit.
+    // Expand an empty cell or drawing, or replace its text, before a
+    // second splice addresses the resulting elements in the same edit.
     cell_text: Vec<Change>,
     // Grid extents are constrained by one call. Comparisons that elide a
     // property must also see the results of all earlier calls.
@@ -108,6 +108,7 @@ struct Values {
     name: Option<String>,
     role: Option<String>,
     alt: Option<String>,
+    labels: [Option<String>; 2],
     src: Option<String>,
     crop_key: Option<String>,
     link: Option<String>,

@@ -1227,6 +1227,9 @@ pub(crate) fn decode_cached_value(
             if cursor.remaining() < 10 {
                 return Err(invalid("BrtFmlaString is missing formula metadata"));
             }
+            if value.is_empty() && payload[12] & 2 != 0 {
+                return Ok(crate::cell_values::Value::Blank);
+            }
             Ok(crate::cell_values::Value::FormulaStringCache(value))
         },
         kind::FMLA_NUM => {
