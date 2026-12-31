@@ -13,6 +13,11 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 The document view lists paragraphs and tables through `elements()`.
 DOC, DOCX, RTF and ODT keep them in body order. RTF numbers paragraphs and
 tables independently, so the first table is always `/body/tbl[1]`.
+When you add, move, copy or swap an RTF paragraph or table, positions
+count both kinds in reading order. For example, if a table follows
+`/body/p[1]`, placing a paragraph after that path puts it before the table.
+Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
+its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
 Runs carry their direct formatting.
 
@@ -109,12 +114,25 @@ Use `litchi add report.docx /body --from '/body/p[1]'` to copy a DOCX
 paragraph with its formatting. You can also copy tables and unbound block
 content controls to the body, runs to paragraphs and rows within their table.
 If the copy would touch another table, Litchi inserts an empty paragraph
-between them so Word keeps the tables separate.
-For a vertical merge, copy the whole table to keep the rows together.
+between them so Word keeps the tables separate. This shifts the paragraph
+numbers in later commands. For a vertical merge, copy the whole table.
+
 Use `from` in a batch in place of `type`. The copy keeps its styles and
-numbering. Any properties you supply apply to the new element. Copy
-drawings, notes, comments, range marks, tracked changes, complex fields,
-section breaks and data-bound controls in Word.
+numbering and inherits formatting from its new parent. Any properties
+you supply apply to the new element.
+
+To copy a chart to the first paragraph and change its title, use
+`litchi add report.docx '/body/p[1]' --from '/body/p[3]/chart[1]' --prop title=Forecast`.
+The copy has its own workbook. You can also copy a picture, hyperlink or
+embedded file into a paragraph. Pictures share the image data. For a
+drawing that shares a run with text, copy its paragraph. For linked text
+boxes, copy a block containing the entire chain. A copied subdocument
+link still points to the same file.
+
+Copy a paragraph with its footnotes, endnotes or complete comment threads
+to give the copy its own annotations. Use Word for partial comments, notes
+with embedded objects, other range marks, tracked changes, complex fields,
+section breaks and data-bound controls.
 
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
@@ -131,6 +149,12 @@ in table cells and rich text content controls. For example, swapping
 `/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`
 exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
+
+A bookmark or permission range covering one whole paragraph travels with
+it, including the paragraph mark. When only part of a range is moved or
+swapped, its boundary stays at the cut. A comment moves with its reference.
+Cutting only its end and reference turns it into a point comment.
+Keep table column ranges and tracked moves together.
 
 DOCX paths count paragraphs inside block-level custom XML alongside their
 neighbours. Adding a paragraph before or after a wrapped paragraph puts it
@@ -199,10 +223,11 @@ that several elements share is refused.
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
-In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
-cell, a field result and a line break do not take run numbers. You can
-change text or formatting, insert or remove a run, and move or swap runs
-within or between body paragraphs. The runs must stay within the same
+In RTF, a body run such as `/body/p[2]/r[1]` counts only text in that
+body paragraph. Table cells, field results and line breaks take no body
+run numbers. Each cell numbers its own runs within each paragraph.
+You can change text or formatting, insert or remove a run, and move or
+swap runs within or between body paragraphs. The runs must stay within the same
 bookmark and comment ranges. Choose paragraphs with the same style so the
 run keeps its inherited formatting.
 
@@ -223,6 +248,23 @@ Body edits preserve the transport of compressed RTF documents.
 Cell, header and note text can span several character formatting groups.
 Replacement text takes the first group's formatting.
 
+In an RTF table, each cell numbers its own paragraphs and runs. Use
+`tc > p > r` to query cell runs. A bare `r` still searches the body.
+You can read, edit, add and remove paragraphs and runs by path.
+Find and replace searches only the body, so use `text` to change cell
+contents. Removing the last paragraph clears its text and keeps the cell mark.
+
+```sh
+litchi query report.rtf 'tc > p > r[bold=true]'
+litchi set report.rtf '/body/tbl[1]/tr[1]/tc[2]/p[1]/r[1]' --prop text=Total
+litchi add report.rtf '/body/tbl[1]/tr[1]/tc[2]' --type paragraph --prop text=Tax
+```
+
+You can replace cell text across paragraph resets and format merged cells
+and the outer rows of a table that contains another table. Use Word to
+edit the contents of a cell that holds a nested table. A dump keeps
+paragraph breaks in cell text and warns when it omits formatting.
+
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
 as on a paragraph or run. For example, `fill` sets paragraph shading on
@@ -234,7 +276,7 @@ Removing an unlocked non-default style
 leaves the direct formatting in place. Detach dependent styles in Word
 before removing their parent.
 
-On a body run, `rStyle` selects a character style by name. Set `rStyle` to
+On a body or cell run, `rStyle` selects a character style by name. Set `rStyle` to
 an empty string to clear it. Explicit run settings in the same command
 take precedence.
 
@@ -780,8 +822,9 @@ Adjacent runs with identical formatting can merge. The returned path
 identifies the saved run containing the inserted text.
 
 On a DOC run, `font.ascii` and `font.hAnsi` select the two Latin faces
-separately. Use a name in the document’s font table. Set `font.hint` to
-`default`, `eastAsia` or `cs` for characters shared by multiple scripts.
+separately. With `set`, use a name in the document’s font table. Adding a run
+registers a missing name. Set `font.hint` to `default`, `eastAsia` or `cs`
+for characters shared by multiple scripts.
 The language keys `lang.latin`, `lang.ea` and `lang.cs` take Windows language
 tags such as `en-US`, `ja-JP` and `ar-SA`. Horizontal `scale` takes an integer
 percentage from 1 to 600. Set `em` to `dot`, `comma`, `circle`, `underDot`
@@ -855,8 +898,8 @@ Move a row by its zero-based index after removing it, or place it before
 or after another row. Use `--to` to move it to another table. To move or
 swap rows across tables, both tables must have the same column count
 throughout. Moved, swapped and copied rows take the destination table’s
-position, text direction and table style. They keep their cell widths,
-direct formatting and complete fields.
+position, alignment, indentation, text direction and table style. They keep
+their cell widths and direct formatting.
 
 ```sh
 litchi move report.doc '/body/tbl[1]/tr[2]' --to '/body/tbl[2]' --index 0
@@ -867,17 +910,32 @@ Move a whole table before or after a body paragraph or another table.
 A table move by index counts both paragraphs and tables in body order,
 starting at zero after detaching the table. An empty paragraph separates
 neighboring tables. Use `swap` to exchange two tables in place.
+Copy a paragraph or whole table with `add` under `/body` and `--from`.
+At a section boundary, `--after` the preceding paragraph keeps the pasted
+block in that section. Use `--before` the next paragraph to place it at
+the start of the new section.
 
 ```sh
 litchi move report.doc '/body/tbl[1]' --before '/body/p[2]'
 litchi swap report.doc '/body/tbl[1]' '/body/tbl[2]'
+litchi add report.doc /body --from '/body/tbl[1]' --before '/body/p[2]'
+litchi add report.doc /body --from '/body/p[1]'
 ```
 
+Moving a DOC body paragraph, row or table carries its complete fields,
+bookmarks, comments, notes and picture anchors. Copies get their own
+comments, notes and pictures. The original keeps the bookmark names.
+Swapping two paragraphs inside a bookmark keeps both in its range.
+Copied floating bitmaps can be replaced independently. Removing the
+last reference to an embedded object removes its storage. If ownership
+is unclear, the command warns that the DOC may still contain the data.
+Check the file in Word before sharing it. Resolve tracked text,
+dependent drawings and ranges that would be split before editing.
+
 Removing the last row removes its table. To remove a whole table directly,
-use `remove` on its path. A template row or copy source must have no nested
-table or merged cells. Edits that would split a vertical merge or detach a
-bookmark, note, comment, drawing or tracked change fail before the file is saved.
-A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
+use `remove` on its path. A template row or row copy source must have no
+nested table or merged cells. A new row uses one paragraph per cell.
+Copy the row to keep all its paragraphs.
 
 Add a `cell` to a DOC row or a `column` to a table. The optional `text`
 goes into each new cell. The default width is one inch (1440 twips), or
@@ -1159,6 +1217,36 @@ an end marker without its start.
 
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
+
+## Inline pictures in binary Word documents
+
+Add a `picture` to a paragraph in the body, a table cell, a header, a footer
+or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG
+and TIFF keep their encoding. Litchi embeds compatible bottom-up RGB,
+RLE8 and 16-bit bitfield BMPs with a 40-byte header as DIBs. It converts
+other BMPs and the first frame of a GIF to PNG so Word can display them.
+
+```sh
+litchi add report.doc '/header[1]/p[1]' --type picture --prop src=logo.png --prop width=3cm --prop alt="Company logo"
+```
+
+Set both `width` and `height` to choose the display size, or one to keep the
+aspect ratio. Each dimension must fit in 1 to 32,767 twips. Without a size,
+Litchi uses 96 pixels per inch and shrinks the picture to fit inside the page
+margins and the available width of a table cell. Supply a size when a header
+or note has no single page layout. Use `crop=5` to trim 5% on every side or
+`crop=10,0,5,0` for separate left, top, right and bottom percentages.
+You can also specify individual edges with `cropLeft`, `cropTop`,
+`cropRight` and `cropBottom`. Read the result at a path such as
+`/header[1]/p[1]/picture[1]`.
+
+A DOC dump keeps inline pictures it can replay. If pictures would displace
+tables or comments, the dump keeps those first. A warning gives the number
+of skipped pictures and the first affected location.
+
+You cannot remove an inline picture directly. Replacing its bitmap with
+`set` and `src` requires the same image format and encoded byte length.
+Word pictures with unsupported storage layouts cannot be replaced this way.
 
 ## DOCX pictures
 

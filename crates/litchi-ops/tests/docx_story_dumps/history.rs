@@ -1,5 +1,5 @@
 //! What the replay keeps for undo decides whether the stories travel.
-use super::{BatchMode, blank, modify, sample};
+use super::{BatchMode, blank, modify, parts, sample};
 use litchi_ops::{File, ItemResult};
 
 const BOTH: [BatchMode; 2] = [BatchMode::Atomic, BatchMode::BestEffort];
@@ -25,7 +25,7 @@ fn noted(count: usize, size: usize) -> File {
     })
 }
 
-fn check(file: &File, kept: bool, modes: &[BatchMode]) {
+fn check(file: &File, kept: bool) {
     let dump = file.dump().unwrap();
     let last = dump.items().last().unwrap();
     assert_eq!(last.command == "import", kept);
@@ -37,24 +37,27 @@ fn check(file: &File, kept: bool, modes: &[BatchMode]) {
         "{:?}",
         dump.warnings()
     );
-    for &mode in modes {
+    for mode in BOTH {
         let change = blank()
             .batch(dump.items(), mode)
             .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
         let failed = |r: &ItemResult| matches!(r, ItemResult::Failed(_));
         assert!(!change.value().iter().any(failed), "{mode:?}");
+        if kept {
+            let part = "word/footnotes.xml";
+            assert!(parts(file, part) == parts(change.file(), part), "{mode:?}");
+        }
     }
 }
 
 #[test]
 fn stories_stay_out_where_an_interrupted_run_of_additions_fills_the_history() {
-    check(&noted(80, 32_950), true, &BOTH);
-    // Best effort does not even take the paragraphs.
-    check(&noted(89, 32_950), false, &BOTH[..1]);
+    check(&noted(80, 32_950), true);
+    check(&noted(89, 32_950), false);
 }
 
 #[test]
-fn stories_stay_out_where_only_a_best_effort_replay_fills_the_history() {
-    check(&noted(480, 1024), true, &BOTH);
-    check(&noted(500, 1024), false, &BOTH);
+fn grouped_paragraphs_leave_room_for_footnotes_in_both_modes() {
+    check(&noted(480, 1024), true);
+    check(&noted(500, 1024), true);
 }

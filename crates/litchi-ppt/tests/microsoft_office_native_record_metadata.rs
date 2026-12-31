@@ -1,4 +1,6 @@
 //! Native legacy record metadata: typed reads and bounded source-preserving edits.
+#[path = "support/incremental.rs"]
+mod incremental;
 use litchi_core::{Position, edit::RefusalKind};
 use litchi_ppt::client_data::{self, Child, ChildKind, Limits};
 use litchi_ppt::text_edit::Target;
@@ -140,9 +142,8 @@ fn preserved_streams(a: &[u8], b: &[u8]) {
             assert!(data == &b[name], "changed {name:?}");
         }
     }
-    assert!(
-        b[&vec!["PowerPoint Document".into()]].starts_with(&a[&vec!["PowerPoint Document".into()]])
-    );
+    let doc = vec!["PowerPoint Document".into()];
+    incremental::assert_saved_prefix(&a[&doc], &b[&doc], &b[&vec!["Current User".into()]]);
 }
 fn preserved_document_children(a: &[u8], b: &[u8]) {
     let a = document(a);

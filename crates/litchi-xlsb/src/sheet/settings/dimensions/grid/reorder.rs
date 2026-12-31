@@ -58,7 +58,14 @@ impl Shift<'_> {
                     in_data = false;
                 },
                 kind::AC_BEGIN if in_data => prefix = Some(at),
-                kind::AC_END | kind::RW_DESCENT => {},
+                // The array or shared definition follows its owner. A
+                // what-if table definition precedes the first result.
+                kind::AC_END | kind::RW_DESCENT | kind::ARR_FMLA | kind::SHR_FMLA => {},
+                kind::TABLE => {
+                    if !self.rows {
+                        prefix = Some(at);
+                    }
+                },
                 kind::ROW_HDR => {
                     let start = prefix.take().unwrap_or(at);
                     if self.rows {
@@ -69,7 +76,7 @@ impl Shift<'_> {
                 },
                 k if is_cell_kind(k) => {
                     if !self.rows {
-                        run.record(at, get(r.payload(), 0)?, to)
+                        run.record(prefix.take().unwrap_or(at), get(r.payload(), 0)?, to)
                     }
                 },
                 _ if in_data => return Err(refused("cannot reorder rows with extra cell records")),

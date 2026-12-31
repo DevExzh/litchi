@@ -31,8 +31,23 @@ pub(crate) fn new_overlap(xml: &[u8], area: Rect, before: Option<Rect>) -> Resul
     Ok(find(xml, Search::Overlap(area, before, spills))?.is_some())
 }
 
+#[derive(Default)]
+pub(super) struct FormulaAttrs {
+    pub kind: Option<String>,
+    pub range: Option<String>,
+    pub group: Option<String>,
+}
+
+pub(super) fn inputs(
+    xml: &[u8],
+    visit: &mut dyn FnMut(Cell, &str, FormulaAttrs) -> bool,
+) -> Result<bool> {
+    Ok(find(xml, Search::Inputs(visit))?.is_none())
+}
+
 enum Search<'a> {
     Formula(&'a mut dyn FnMut(Cell, &str) -> bool),
+    Inputs(&'a mut dyn FnMut(Cell, &str, FormulaAttrs) -> bool),
     Occupied(Rect),
     Overlap(Rect, Option<Rect>, bool),
 }
@@ -40,7 +55,7 @@ enum Search<'a> {
 fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
     let area = match &search {
         Search::Occupied(area) | Search::Overlap(area, ..) => Some(*area),
-        Search::Formula(_) => None,
+        Search::Formula(_) | Search::Inputs(_) => None,
     };
     let overlap = matches!(search, Search::Overlap(..));
     let mut reader = NsReader::from_reader(xml);
@@ -50,6 +65,7 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
     let mut col = 0;
     let mut cell = None;
     let mut formula = None;
+    let mut attrs = FormulaAttrs::default();
     let mut value = false;
     let mut data = false;
     let mut merges = false;
@@ -159,8 +175,22 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                             return Ok(cell);
                         }
                         value = !empty && is(b"v");
-                    } else if !empty && is(b"f") {
-                        formula = Some(String::new());
+                    } else if is(b"f") {
+                        if let Search::Inputs(visit) = &mut search
+                            && let Some(at) = cell
+                        {
+                            attrs.kind = unqualified_attribute_value(&e, b"t", decoder)?;
+                            if attrs.kind.is_some() {
+                                attrs.range = unqualified_attribute_value(&e, b"ref", decoder)?;
+                                attrs.group = unqualified_attribute_value(&e, b"si", decoder)?;
+                            }
+                            if empty && visit(at, "", std::mem::take(&mut attrs)) {
+                                return Ok(cell);
+                            }
+                        }
+                        if !empty {
+                            formula = Some(String::new());
+                        }
                     }
                 }
                 if !empty {
@@ -198,9 +228,14 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                 match depth {
                     4 => {
                         value = false;
-                        if let (Some(at), Some(text), Search::Formula(matches)) =
-                            (cell, formula.take(), &mut search)
-                            && matches(at, &text)
+                        if let (Some(at), Some(text)) = (cell, formula.take())
+                            && match &mut search {
+                                Search::Inputs(visit) => {
+                                    visit(at, &text, std::mem::take(&mut attrs))
+                                },
+                                Search::Formula(matches) => matches(at, &text),
+                                _ => false,
+                            }
                         {
                             return Ok(cell);
                         }

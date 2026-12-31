@@ -160,7 +160,11 @@ fn read(
         assert!(flow.is_continue());
     } else {
         for cell in sheet.grid()?.cells_in("A1:XFD1048576")? {
-            let value = cell.cached_value().unwrap_or_else(|| cell.value());
+            let value = if cell.is_formula() {
+                cell.cached_value().unwrap_or(&CellValue::Empty)
+            } else {
+                cell.value()
+            };
             values.push((cell.row(), cell.column(), value.clone()));
         }
     }

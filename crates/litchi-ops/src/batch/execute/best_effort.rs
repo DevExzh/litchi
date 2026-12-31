@@ -1,20 +1,49 @@
 //! Publish compatible commands together. A retry always starts at the
 //! preceding successful revision and re-resolves paths in wire order.
 
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx"
+))]
 use super::{Applied, BatchOp, File, admit, report_changes};
 use super::{
     BatchItem, BatchMode, Code, Edit, FileFormat, ItemResult, Options, Result, TransactionError,
     Unsupported, Verb, apply_item, fatal,
 };
 
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+/// Run and picture additions emitted together by a DOC body dump. Each
+/// keeps its own rollback point, just like the replay's direct settings.
+#[cfg(feature = "doc")]
+fn inline(edit: &Edit, item: &BatchItem<'_>) -> bool {
+    edit.doc_replay
+        && Verb::of(item) == Verb::Add
+        && matches!(item.kind.as_deref(), Some("run" | "picture"))
+        && item
+            .parent
+            .as_deref()
+            .is_some_and(|p| p.starts_with("/body/p["))
+}
+
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx"
+))]
 pub(super) fn starts(
     file: &File,
     _edit: &Edit,
     item: &BatchItem<'_>,
+    replay: bool,
     #[cfg(feature = "odt")] outline: &mut bool,
 ) -> bool {
+    if !replay && matches!(file.format(), Some(FileFormat::Docx | FileFormat::Xls)) {
+        return false;
+    }
     // Standalone paragraph formatting gains nothing from a second savepoint.
     // Only a dump on the blank template needs to fold its trailing settings.
     #[cfg(feature = "doc")]
@@ -31,12 +60,49 @@ pub(super) fn starts(
             return false;
         }
     }
+    #[cfg(feature = "doc")]
+    if inline(_edit, item) {
+        return true;
+    }
     candidate(file, item)
 }
 
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
-pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx"
+))]
+pub(super) fn continues(
+    file: &File,
+    _edit: &Edit,
+    _first: &BatchItem<'_>,
+    next: &BatchItem<'_>,
+) -> bool {
+    #[cfg(feature = "doc")]
+    if inline(_edit, _first) {
+        return inline(_edit, next);
+    }
+    candidate(file, next)
+}
+
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx"
+))]
+fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
+        #[cfg(feature = "docx")]
+        File::Docx(_) => super::docx::replay_append(item),
+        #[cfg(feature = "xls")]
+        File::Xls(_) => Verb::of(item) == Verb::Set
+            && item.props.as_ref().is_some_and(
+                |p| matches!(p.as_slice(), [(k, _)] if matches!(k.as_str(), "value" | "height")),
+            ),
         #[cfg(feature = "odt")]
         File::Odt(_) => {
             crate::format::odt::write::coalesce::cell_command(item)
@@ -98,16 +164,34 @@ pub(super) fn single(
 
 #[cfg(all(
     feature = "xlsx",
-    any(feature = "odt", feature = "doc", feature = "pptx")
+    any(
+        feature = "odt",
+        feature = "doc",
+        feature = "docx",
+        feature = "xls",
+        feature = "pptx"
+    )
 ))]
 use super::xlsx::Input;
 #[cfg(all(
     not(feature = "xlsx"),
-    any(feature = "odt", feature = "doc", feature = "pptx")
+    any(
+        feature = "odt",
+        feature = "doc",
+        feature = "docx",
+        feature = "xls",
+        feature = "pptx"
+    )
 ))]
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
 
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx"
+))]
 pub(super) fn direct<'i>(
     file: &File,
     edit: &mut Edit,
@@ -150,7 +234,7 @@ pub(super) fn direct<'i>(
             items.len() < count
                 && *n < limits.max_operations()
                 && (!formatting || Verb::of(next) == Verb::Set)
-                && candidate(file, next)
+                && continues(file, edit, &items[0], next)
                 && super::buffer::fits(next, &mut budget)
         }) {
             items.push(item);
@@ -169,7 +253,7 @@ pub(super) fn direct<'i>(
         let mut apply = |edit: &mut Edit, item: &BatchItem<'_>| {
             single(format, edit, item, mode, unsupported, results)
         };
-        if formatting {
+        if formatting || inline(edit, &items[0]) {
             return edit.doc_replay_formatting(&items, apply);
         }
         if !*compact_doc {
@@ -212,7 +296,13 @@ pub(super) fn direct<'i>(
     )
 }
 
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx"
+))]
 fn stage(
     format: FileFormat,
     edit: &mut Edit,
@@ -257,12 +347,14 @@ fn stage(
                 _ => None,
             }
         },
-        #[cfg(any(feature = "doc", feature = "odt"))]
-        Ok(BatchOp::Set { props, .. }) if matches!(format, FileFormat::Doc | FileFormat::Odt) => {
+        #[cfg(any(feature = "doc", feature = "odt", feature = "xls"))]
+        Ok(BatchOp::Set { props, .. })
+            if matches!(format, FileFormat::Doc | FileFormat::Odt | FileFormat::Xls) =>
+        {
             edit.coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
                 .map(|changed| (changed, None))
         },
-        #[cfg(any(feature = "doc", feature = "odt"))]
+        #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
         Ok(BatchOp::Add { parent, node }) => {
             #[cfg(feature = "doc")]
             if format == FileFormat::Doc

@@ -248,14 +248,14 @@ fn cell_crud_is_atomic_reversible_and_source_preserving() {
 fn plain_cell_rewrite_preserves_neighbor_bytes_and_reopens_typed_formulas() {
     let baseline = crate::Package::new().expect("baseline");
     let mut package = baseline.inner.package.clone();
-    let source_sheet = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>SUM(A1,1)</f><v>2</v></c><c r="C1" t="inlineStr"><is><t>typed</t></is></c><x:c r="D1"><x:f>SUM(A1,3)</x:f><x:v>4</x:v></x:c></row></sheetData></worksheet>"#;
+    let source_sheet = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>SUM(1,1)</f><v>2</v></c><c r="C1" t="inlineStr"><is><t>typed</t></is></c><x:c r="D1"><x:f>SUM(A1,3)</x:f><x:v>4</x:v></x:c></row></sheetData></worksheet>"#;
     package
         .get_part_mut(&baseline.inner.sheets[0].part_uri)
         .expect("worksheet part")
         .set_blob(source_sheet.to_vec());
     let source = crate::Package::from_opc(package).expect("source workbook");
     let source_sheet_xml = part_text(&source, "/xl/worksheets/sheet1.xml").to_owned();
-    let untouched_formula = r#"<c r="B1"><f>SUM(A1,1)</f><v>2</v></c>"#;
+    let untouched_formula = r#"<c r="B1"><f>SUM(1,1)</f><v>2</v></c>"#;
     assert_eq!(
         source_sheet_xml.matches(untouched_formula).count(),
         1,
@@ -277,7 +277,7 @@ fn plain_cell_rewrite_preserves_neighbor_bytes_and_reopens_typed_formulas() {
     );
     assert!(changed_sheet_xml.contains(r#"<c r="A1" t="inlineStr">"#));
     assert!(changed_sheet_xml.contains(r#"<c r="C1" t="inlineStr"><is><t>typed</t></is></c>"#));
-    assert!(changed_sheet_xml.contains(r#"<x:c r="D1"><x:f>SUM(A1,3)</x:f><x:v>4</x:v></x:c>"#));
+    assert!(changed_sheet_xml.contains(r#"<x:c r="D1"><x:f>SUM(A1,3)</x:f></x:c>"#));
 
     let reopened = crate::Package::from_bytes(&committed.package().to_bytes().expect("serialized"))
         .expect("reopened workbook");
@@ -291,7 +291,7 @@ fn plain_cell_rewrite_preserves_neighbor_bytes_and_reopens_typed_formulas() {
     ));
     assert!(matches!(
         sheet.cell("B1").expect("B1").stored(),
-        Some(Cell::Formula(formula)) if formula.text() == "SUM(A1,1)"
+        Some(Cell::Formula(formula)) if formula.text() == "SUM(1,1)"
     ));
     assert!(matches!(
         sheet.cell("C1").expect("C1").stored(),

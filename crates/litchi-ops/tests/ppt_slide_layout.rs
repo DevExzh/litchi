@@ -56,9 +56,12 @@ fn layout_values_identify_the_compatible_native_geometry() {
         let file = change(&file, &["layoutType=twoColumns"]);
         assert_eq!(prop(&file, "layout"), "Two Content");
         assert_eq!(source.text().unwrap(), file.text().unwrap());
+        let blank = change(&source, &["layout=blank", "hidden=true"]);
+        assert_eq!(prop(&blank, "layoutType"), "blank");
+        assert_eq!(prop(&blank, "title"), prop(&source, "title"));
+        assert_eq!(blank.text().unwrap(), source.text().unwrap());
         for fields in [
-            &["layout=blank", "hidden=true"][..],
-            &["layoutType=titleOnly", "layout=Two Content"],
+            &["layoutType=titleOnly", "layout=Two Content"][..],
             &["masterId=2147483659"],
             &["layoutType=unknown"],
         ] {
@@ -512,5 +515,36 @@ fn vacant_body_slots_do_not_own_the_title() {
         let after = bodies(&changed);
         assert_eq!(after[0].text().unwrap(), "Next");
         assert_eq!(&bodies(&original)[1..], &after[1..]);
+    }
+}
+
+#[test]
+fn a_returning_layout_recovers_the_placeholders_outline_slots() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let file = litchi_ops::open_bytes(SHAPES.to_vec()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commands = [
+            ("layout", "blank"),
+            ("layout", "titleOnly"),
+            ("title", "Restored"),
+        ]
+        .map(|kv| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(SLIDE.into());
+            item.props = Some(Props::from_wire([kv]));
+            item
+        });
+        let done = file.batch(commands, mode).unwrap();
+        assert_eq!(prop(done.file(), "title"), "Restored");
+        assert_eq!(prop(done.file(), "layoutType"), "titleOnly");
+        assert!(
+            done.patch()
+                .inverse()
+                .apply(done.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == SHAPES
+        );
     }
 }

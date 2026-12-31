@@ -160,7 +160,7 @@ pub(crate) fn frames(
             Kind::Media => out.push((index, None, false)),
             _ => {
                 if media.is_none() {
-                    media = Some(file.reader()?.external_media()?);
+                    media = Some(file.media()?);
                 }
                 let movie = id.is_some_and(|id| {
                     media
@@ -485,6 +485,7 @@ impl Element {
                 program, linked, ..
             } => {
                 let picture = node.shape();
+                let media = super::media::Details::read(node)?;
                 props
                     .iter()
                     .map(|prop| match prop.name {
@@ -501,12 +502,12 @@ impl Element {
                         "progId" => program
                             .as_deref()
                             .map(|program| Value::Text(Cow::Borrowed(program))),
-                        "linked" => program.as_ref().map(|_| Value::Bool(*linked)),
+                        "linked" if program.is_some() => Some(Value::Bool(*linked)),
                         "x" => node.placed_bound(0),
                         "y" => node.placed_bound(1),
                         "width" => node.placed_bound(2),
                         "height" => node.placed_bound(3),
-                        _ => None,
+                        _ => media.as_ref()?.value(prop.name),
                     })
                     .collect()
             },

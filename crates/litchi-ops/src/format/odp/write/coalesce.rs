@@ -55,7 +55,9 @@ impl Footprint {
             Change::SetAttribute {
                 object, attribute, ..
             } => Self::Attribute(object.clone(), *attribute),
-            Change::SetPictureAlt { object, .. } => Self::Alt(object.clone()),
+            Change::SetPictureAlt { object, .. } | Change::SetShapeLabels { object, .. } => {
+                Self::Alt(object.clone())
+            },
             Change::SetShapeClick { object, .. } => Self::Click(object.clone()),
             // A connector label can expand a self-closing start tag, so a
             // later style or label edit must see it before planning.
@@ -158,9 +160,15 @@ impl Index {
                         .is_some_and(|turned| *turned || turns(*attribute))
             },
             // A second edit of the same object reads its new graphic style.
-            Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {
-                self.positions.contains_key(footprint)
+            // A new click listener and a new SVG label can share the
+            // insertion point. Each needs to see where the other landed.
+            Footprint::Alt(object) | Footprint::Click(object) => {
+                self.positions.contains_key(&Footprint::Alt(object.clone()))
+                    || self
+                        .positions
+                        .contains_key(&Footprint::Click(object.clone()))
             },
+            Footprint::Graphic(_) => self.positions.contains_key(footprint),
             Footprint::Table(target) => {
                 self.positions.contains_key(footprint) || self.stories.contains_key(target)
             },
@@ -268,6 +276,20 @@ impl Odp {
             return Ok(None);
         }
         let mut plan = plan_set(&nodes, props, limits, replay)?;
+        // Resolve a rename separately when the link or show can reject it,
+        // so warning mode can retry the remaining keys on the right item.
+        if let Some((_, name)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("name")) {
+            let xml = self.content_xml()?;
+            if name.as_text().is_some_and(|s| s.contains(','))
+                || *self.0.reference_names.get_or_init(|| {
+                    ["target=", "target ", "idref", ":begin=", ":end="]
+                        .iter()
+                        .any(|s| xml.contains(s))
+                })
+            {
+                return Ok(None);
+            }
+        }
         plan.placeholder_path = path.path().steps().iter().any(|step| {
             step.name().eq_ignore_ascii_case("ph")
                 || step.name().eq_ignore_ascii_case("placeholder")
@@ -712,6 +734,12 @@ impl Run {
                 attribute: Attribute::Placeholder,
                 value,
             } => scene.object(object).and_then(|o| o.class()) != value.as_deref(),
+            Change::SetShapeLabels { object, labels } => scene.object(object).is_none_or(|o| {
+                labels
+                    .iter()
+                    .zip([o.title(), o.description()])
+                    .any(|(value, old)| value.is_some() && value.as_deref() != old)
+            }),
             Change::SetStoryText { story, text } => {
                 scene.story(story).is_none_or(|s| s.text() != *text)
             },

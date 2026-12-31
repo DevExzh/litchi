@@ -25,6 +25,7 @@ impl Shift<'_> {
             kind::BEGIN_A_FILTER => "an auto-filter",
             kind::SHR_FMLA => "a shared formula",
             kind::ARR_FMLA => "an array formula",
+            kind::TABLE => "a what-if table",
             kind::MERGE_CELL => "a merge",
             kind::H_LINK => "a hyperlink",
             _ => return super::blocked(part, reason.reason()),
@@ -216,11 +217,20 @@ impl Shift<'_> {
             ));
         }
         self.range(data, 2 * axis, true)?;
-        if flags & 4 == 0 {
-            self.address(data, 16 + axis)?;
+        if self.point(header)? + 1 != get(data, 2 * axis)? {
+            return Err(super::split());
         }
-        if flags & 10 == 2 {
-            self.address(data, 24 + axis)?;
+        // Only live inputs are references. Excel retains the former
+        // coordinates of deleted inputs and reserves the unused pair.
+        for (offset, live) in [(16, flags & 4 == 0), (24, flags & 10 == 2)] {
+            if live {
+                if self.removed(get(data, offset + axis)?) {
+                    return Err(refused(
+                        "change the what-if table input before deleting its cell",
+                    ));
+                }
+                self.address(data, offset + axis)?;
+            }
         }
         Ok(())
     }
@@ -261,8 +271,7 @@ impl Shift<'_> {
             let p = r.payload();
             let end = records.offset();
             let context = if in_data { Stream::Data } else { stream };
-            if in_data && self.action == Action::Delete && matches!(k, kind::TABLE | kind::ARR_FMLA)
-            {
+            if in_data && matches!(k, kind::TABLE | kind::ARR_FMLA) {
                 let axis = if self.rows { 0 } else { 8 };
                 if local && self.removed(get(p, axis)?) && self.removed(get(p, axis + 4)?) {
                     content_changed = true;
@@ -272,21 +281,31 @@ impl Shift<'_> {
                     out.extend_from_slice(&data[r.offset()..end]);
                     if local {
                         let start = out.len() - p.len();
-                        self.move_table(&mut out[start..])?;
+                        self.move_table(&mut out[start..])
+                            .map_err(|error| self.obstacle(error, k, p, part))?;
                         content_changed |= &out[start..] != p;
                     }
                     continue;
                 }
             }
-            // The scenario inputs of an Excel what-if table can precede
-            // all of its result columns. Keep them only if none moves.
+            // A scenario can supply values to the same input cells. Move
+            // BrtSlc coordinates but keep the values and formats unchanged.
             if context == Stream::Sheet
-                && self.action == Action::Delete
                 && ((k == kind::BEGIN_SCEN_MAN && p.len() == 8 && get(p, 4)? == u32::MAX)
-                    || (k.get() == 504
-                        && (!local || get(p, if self.rows { 0 } else { 4 })? < self.at)))
+                    || k.get() == 504)
             {
                 out.extend_from_slice(&data[r.offset()..end]);
+                if local && k.get() == 504 {
+                    let start = out.len() - p.len();
+                    let axis = if self.rows { 0 } else { 4 };
+                    if self.removed(get(p, axis)?) {
+                        return Err(refused(
+                            "change the scenario input before deleting its cell",
+                        ));
+                    }
+                    self.address(&mut out[start..], axis)?;
+                    content_changed |= &out[start..] != p;
+                }
                 continue;
             }
             match role(context, k) {
@@ -396,9 +415,10 @@ impl Shift<'_> {
             let offset = out.len() - p.len();
             let bytes = &mut out[offset..];
             let still = !local
-                || (self.action == Action::Delete
-                    && matches!(k, kind::SHR_FMLA | kind::ARR_FMLA)
-                    && get(p, if self.rows { 4 } else { 12 })? < self.at)
+                || (matches!(k, kind::SHR_FMLA | kind::ARR_FMLA) && {
+                    let first = get(p, if self.rows { 0 } else { 8 })?;
+                    self.point(first).ok() == Some(first)
+                })
                 || is_cell_kind(k)
                     && if self.rows {
                         row_stays
