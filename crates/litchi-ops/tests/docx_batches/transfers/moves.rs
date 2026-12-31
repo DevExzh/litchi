@@ -467,3 +467,24 @@ fn a_text_box_and_the_body_can_share_a_part_and_a_bookmark_number() {
         assert_eq!(content(&moved, path), "box");
     }
 }
+
+#[test]
+fn transfers_explain_restricted_drawings_and_note_references() {
+    let file = setup();
+    for (src, dest, obstacle) in [
+        ("/body/p[2]", "/header[1]", "footnote"),
+        ("/body/p[3]", "/footnote[1]", "floating drawing"),
+    ] {
+        for cmd in [
+            format!(r#"[{{"command":"move","path":"{src}","to":"{dest}"}}]"#),
+            format!(r#"[{{"command":"swap","path":"{src}","path2":"{dest}/p[1]"}}]"#),
+        ] {
+            let error = file.apply(&items(&cmd)[0]).unwrap_err();
+            assert_eq!(error.code(), super::Code::UnsupportedCapability);
+            assert!(
+                error.message().contains(obstacle) && !error.message().contains("copy"),
+                "{error}"
+            );
+        }
+    }
+}

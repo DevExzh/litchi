@@ -72,7 +72,7 @@ impl Package {
             return Err(crate::Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "copy relationship",
-                "copy this content in Word to preserve its related parts",
+                "transfer this content in Word to preserve its related parts",
             )
             .into());
         };

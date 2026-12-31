@@ -245,7 +245,7 @@ impl<'a> Copy<'a> {
             reader
                 .resolver_mut()
                 .add(p, Namespace(uri))
-                .map_err(|_| refusal("invalid namespace on the copied element"))?;
+                .map_err(|_| refusal("invalid namespace on the selected element"))?;
         }
         let mut copy = Vec::with_capacity(source.len());
         let mut from = 0;
@@ -302,7 +302,7 @@ impl<'a> Copy<'a> {
                 )
             {
                 return Err(refusal(
-                    "change the floating drawing to an inline picture before copying it into a text box or note",
+                    "change the floating drawing to an inline picture before placing it in a text box or note",
                 ));
             }
             if is_word {
@@ -314,7 +314,7 @@ impl<'a> Copy<'a> {
                         if !matches!(self.receiver, Owner::Main) =>
                     {
                         return Err(refusal(
-                            "copy footnote and endnote references into the main document",
+                            "keep footnote and endnote references in the main document",
                         ));
                     },
                     b"commentReference" | b"commentRangeStart" | b"commentRangeEnd"
@@ -384,7 +384,7 @@ impl<'a> Copy<'a> {
                     (REL | STRICT_REL, b"id") => Role::Relationship,
                     (REL | STRICT_REL, _) => {
                         return Err(refusal(
-                            "copy this content in Word to preserve its related parts",
+                            "transfer this content in Word to preserve its related parts",
                         ));
                     },
                     (b"", b"id") if uri == WPS && matches!(name, b"txbx" | b"linkedTxbx") => {
@@ -513,7 +513,7 @@ impl<'a> Copy<'a> {
                 let start = (attr.value.as_ptr() as usize)
                     .checked_sub(source.as_ptr() as usize)
                     .filter(|p| (from..source.len()).contains(p))
-                    .ok_or_else(|| refusal("cannot locate the copied identifier"))?;
+                    .ok_or_else(|| refusal("cannot locate the selected identifier"))?;
                 copy.extend_from_slice(&source[from..start]);
                 copy.extend_from_slice(text.as_bytes());
                 from = start + attr.value.len();
