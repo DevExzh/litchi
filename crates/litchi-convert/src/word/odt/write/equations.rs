@@ -107,6 +107,28 @@ fn math(e: &Element) -> Option<String> {
             }
             element("math:mfrac", &a, &(arg(e, "num")? + &arg(e, "den")?))
         },
+        "m" => {
+            let mut rows = String::new();
+            for matrix_row in e.children.iter().filter(|n| n.local_name == "mr") {
+                let mut cells = String::new();
+                for cell in &matrix_row.children {
+                    cells.push_str(&element("math:mtd", "", &math(cell)?));
+                }
+                rows.push_str(&element("math:mtr", "", &cells));
+            }
+            element("math:mtable", "", &rows)
+        },
+        "acc" => {
+            let mark = child(e, "accPr")
+                .and_then(|p| child(p, "chr"))
+                .and_then(val)
+                .unwrap_or("\u{302}");
+            element(
+                "math:mover",
+                r#" accent="true""#,
+                &(arg(e, "e")? + &element("math:mo", "", &escaped(mark))),
+            )
+        },
         "rad" => {
             let base = arg(e, "e")?;
             if child(e, "deg").is_none_or(|d| d.children.is_empty()) {
