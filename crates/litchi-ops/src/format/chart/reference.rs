@@ -12,14 +12,11 @@ pub(super) const KEY: &str = "referenceline";
 
 // A free-form second field can also be a label, but never reinterpret
 // a recognized theme or system color as text.
-fn paint(text: &str) -> Result<Option<super::Argb>> {
+pub(super) fn paint(text: &str, key: &'static str) -> Result<Option<super::Argb>> {
     use crate::value::{Base, Color, ColorContext};
     let Ok(color) = Color::parse(text, ColorContext::Drawing) else {
         if text.starts_with('#') {
-            return Err(invalid(
-                "invalid reference line color, for example #FF0000",
-                KEY,
-            ));
+            return Err(invalid("invalid chart color, for example #FF0000", key));
         }
         return Ok(None);
     };
@@ -35,7 +32,7 @@ fn paint(text: &str) -> Result<Option<super::Argb>> {
             },
         ));
     }
-    Err(unsupported(KEY, "a reference line needs a fixed RGB color"))
+    Err(unsupported(key, "choose a fixed RGB color"))
 }
 
 pub(super) fn parse(
@@ -105,14 +102,14 @@ pub(super) fn parse(
         (points * 12_700.).round().max(1.) as u32
     };
     let red = super::Argb::opaque(super::Rgb::new(255, 0, 0));
-    let color = match paint(color)? {
+    let color = match paint(color, KEY)? {
         Some(rgb) => rgb,
         None if color.is_empty() => red,
         None if shorthand => {
             let rgb = if label.is_empty() {
                 red
             } else {
-                paint(label)?.ok_or_else(|| invalid("expected a reference line color", KEY))?
+                paint(label, KEY)?.ok_or_else(|| invalid("expected a reference line color", KEY))?
             };
             label = color;
             rgb

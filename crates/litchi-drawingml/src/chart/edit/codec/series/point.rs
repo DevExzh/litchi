@@ -132,7 +132,7 @@ impl Update<'_> {
 
     // Omit producer identities in extension lists. Keep the original
     // attribute spellings, including local prefixes.
-    fn copy_style(
+    pub(super) fn copy_style(
         &self,
         root: usize,
         edit: Option<Edit>,
