@@ -8,7 +8,7 @@ use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, StyleAllocator, node, start_tag_range,
     table::unsupported, xml,
 };
-use crate::elements::text::fixed;
+use crate::elements::text::{MAX_DECIMALS, fixed};
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,7 +161,7 @@ impl CellValue {
             let n = number(value)?;
             let raw = n.to_string();
             let display = if let Some((_, fraction)) = raw.split_once('.') {
-                fixed(n, fraction.len())?
+                fixed(n, fraction.len().min(MAX_DECIMALS))?
             } else {
                 raw.clone()
             };
@@ -445,7 +445,7 @@ impl CellValue {
     pub(super) fn data_style(&self, body: Body<'_>, styles: &mut StyleAllocator) -> String {
         use Format::*;
         let precision = if self.format == Number {
-            self.raw
+            self.display
                 .split_once('.')
                 .map_or(0, |(_, fraction)| fraction.len())
         } else {

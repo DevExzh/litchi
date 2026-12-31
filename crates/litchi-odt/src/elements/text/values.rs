@@ -134,6 +134,9 @@ impl Locale {
     }
 }
 
+/// Writer caps fixed decimal styles here even for smaller stored numbers.
+pub(crate) const MAX_DECIMALS: usize = 98;
+
 /// An amount with a fixed number of decimal places, as Writer shows it.
 pub(crate) fn fixed(value: f64, places: usize) -> Option<String> {
     Locale::English.decimal(&format!("{value:e}"), places, 1, false, false)
@@ -374,8 +377,9 @@ impl ValueStyles {
                             let declared = integer(b"decimal-places");
                             let general = (self.edited && declared.is_none()).then_some(2);
                             let min = integer(b"min-decimal-places");
-                            if let Some(places @ 0..=15) = declared.or(general)
-                                && let digits @ 0..=32 = integer(b"min-integer-digits").unwrap_or(1)
+                            if let Some(places @ 0..=MAX_DECIMALS) = declared.or(general)
+                                && let digits @ 0..=64 = integer(b"min-integer-digits").unwrap_or(1)
+                                && (self.edited || (places <= 15 && digits <= 32))
                                 && let required =
                                     min.unwrap_or(if general.is_some() { 0 } else { places })
                                 && (required == places || self.edited && required < places)

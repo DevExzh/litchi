@@ -26,7 +26,7 @@ pub(crate) use labels::Numbering;
 pub use labels::{ListContinuation, ListCounters, ListLabel, ListStyles};
 pub use model::{Block, Kind, LinkActuate, LinkShow};
 pub use values::ValueStyles;
-pub(crate) use values::{display_source, fixed};
+pub(crate) use values::{MAX_DECIMALS, display_source, fixed};
 
 /// Compatibility facade for the historic text-element collection name.
 pub type TextElements = Elements;

@@ -128,3 +128,36 @@ fn french_language_date_uses_writers_four_digit_year() {
     let edit = file.set(CELL, cli([("value", "2030-07-09")])).unwrap();
     check(&edit, CELL, &[("text", "09/07/2030")]);
 }
+
+#[test]
+fn very_small_numbers_round_only_the_display_at_writers_precision_limit() {
+    let file = one_cell("", "<text:p/>");
+    for (value, last) in [
+        ("5e-324", "0"),
+        ("1e-99", "0"),
+        ("5e-99", "1"),
+        ("1e-98", "1"),
+    ] {
+        let edited = file.set(CELL, cli([("value", value)])).unwrap();
+        let expected = format!("0.{}{last}", "0".repeat(97));
+        check(&edited, CELL, &[("text", &expected)]);
+        assert!(flat_xml(&edited).contains(r#"number:decimal-places="98""#));
+        let stored = super::prop(&edited, CELL, "value").unwrap();
+        assert_eq!(
+            stored.parse::<f64>().unwrap(),
+            value.parse::<f64>().unwrap()
+        );
+    }
+}
+
+#[test]
+fn imported_styles_can_keep_more_than_fifteen_fractional_places() {
+    let src = formatted("1.4", "de", "DE", "");
+    let xml = flat_xml(&src).replace(
+        r#"number:decimal-places="2""#,
+        r#"number:decimal-places="17""#,
+    );
+    let file = open_bytes(xml.into_bytes()).unwrap();
+    let edit = file.set(CELL, cli([("value", "2.5")])).unwrap();
+    check(&edit, CELL, &[("text", "2,50000000000000000")]);
+}
