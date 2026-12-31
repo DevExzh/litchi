@@ -7648,6 +7648,7 @@ mod bundle_collection_order_tests {
             &positions,
             &removed,
             &remaining,
+            &std::collections::HashSet::new(),
             &mut crate::cell_values::names::Scoped::default(),
             &context,
             &records,
