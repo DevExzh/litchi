@@ -354,13 +354,26 @@ pub(crate) fn equation_object_compound_file(
 ) -> Result<Vec<u8>> {
     let mut writer = OleWriter::new();
     writer.set_root_clsid(kind.clsid());
-    writer.create_stream(&[COMP_OBJ_STREAM], &comp_obj(kind))?;
-    writer.create_stream(&[OLE_STREAM], WORD_OLE)?;
-    writer.create_stream(&[OBJ_INFO_STREAM], WORD_OBJ_INFO)?;
-    writer.create_stream(&[EQUATION_NATIVE_STREAM], equation_native)?;
+    write_equation_streams(&mut writer, None, kind, equation_native)?;
     let mut output = Cursor::new(Vec::new());
     writer.write_to(&mut output)?;
     Ok(output.into_inner())
+}
+
+pub(crate) fn write_equation_streams(
+    writer: &mut OleWriter,
+    storage: Option<&str>,
+    kind: EquationKind,
+    native: &[u8],
+) -> std::result::Result<(), litchi_cfb::OleError> {
+    let mut stream = |name, bytes: &[u8]| match storage {
+        Some(id) => writer.append_new_stream(&["ObjectPool", id, name], bytes.to_vec()),
+        None => writer.create_stream(&[name], bytes),
+    };
+    stream(COMP_OBJ_STREAM, &comp_obj(kind))?;
+    stream(OLE_STREAM, WORD_OLE)?;
+    stream(OBJ_INFO_STREAM, WORD_OBJ_INFO)?;
+    stream(EQUATION_NATIVE_STREAM, native)
 }
 
 /// `CompObjStream` ([MS-OLEDS] 2.3.8) for `kind`, as Word writes it: the

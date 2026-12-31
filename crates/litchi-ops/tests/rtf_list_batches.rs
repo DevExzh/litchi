@@ -246,13 +246,11 @@ fn deferred_failures_name_the_original_command_and_key() {
     assert_eq!(error.item(), Some(1), "{error}");
     assert_eq!(error.property_wire(), Some("NuMiD"));
     let file = inherited(r"\pard A\par\pard\unknownkeep B\par\pard C\par");
-    let json =
-        br#"[{"command":"remove","path":"/body/p[3]"},{"command":"remove","path":"/body/p[2]"}]"#;
-    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
-    assert_eq!(
-        file.batch(&items, BatchMode::Atomic).unwrap_err().item(),
-        Some(1)
-    );
+    let edits = [3, 2].map(|i| format!(r#"{{"command":"remove","path":"/body/p[{i}]"}}"#));
+    let edited = apply(&file, &edits, 1);
+    let bytes = edited.to_bytes().unwrap();
+    assert!(String::from_utf8(bytes).unwrap().contains(r"\unknownkeep"));
+    matches_separate(&file, &edits);
 }
 
 #[test]
@@ -283,17 +281,31 @@ fn retried_assignments_do_not_publish_speculative_list_definitions() {
 
 #[test]
 fn repeated_removal_reports_the_first_unknown_survivor() {
-    let json =
-        br#"[{"command":"remove","path":"/body/p[1]"},{"command":"remove","path":"/body/p[1]"}]"#;
-    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
-    for (first, index) in [(r"\unknownkeep", 0), ("", 1)] {
+    let remove = r#"{"command":"remove","path":"/body/p[1]"}"#;
+    let commands = [remove.to_owned(), remove.to_owned()];
+    for (first, count) in [(r"\unknownkeep", 2), ("", 1)] {
         let file = inherited(&format!(
             r"\pard{first} A\par\pard\unknownkeep B\par\pard C\par"
         ));
+        let result = apply(&file, &commands, 1);
         assert_eq!(
-            file.batch(&items, BatchMode::Atomic).unwrap_err().item(),
-            Some(index)
+            String::from_utf8(result.to_bytes().unwrap())
+                .unwrap()
+                .matches(r"\unknownkeep")
+                .count(),
+            count
         );
+        assert_eq!(
+            result
+                .get("/body/p[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "C"
+        );
+        matches_separate(&file, &commands);
     }
 }
 

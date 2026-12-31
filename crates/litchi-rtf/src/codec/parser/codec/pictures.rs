@@ -152,6 +152,22 @@ impl<'a> Parser<'a> {
                 .push_picture(picture_index, self.body_text_len, token, Some(kind));
         }
         self.anchor_cell_picture(picture_index)?;
+        // Only adjacent sibling groups form a pair. Two cells, or the
+        // sides of a field, can share a body offset.
+        if kind == crate::PictureCompatibilityKind::ShapePicture {
+            self.shape_picture_end = Some(self.pos);
+        } else if let Some(end) = self.shape_picture_end.take()
+            && let Some(gap) = self.tokens.get(end..wrapper_start.saturating_sub(1))
+            && gap
+                .iter()
+                .all(|t| matches!(t, Token::Text(s) if s.trim_matches(['\r', '\n']).is_empty()))
+            && let Some(shape) = self.picture_compatibility_records.last()
+            && shape.position == self.body_text_len
+            && shape.picture_index + 1 == picture_index
+        {
+            self.text_provenance
+                .pair_pictures(&self.pictures, shape.picture_index, picture_index);
+        }
         let index = self.picture_compatibility_records.len();
         self.picture_compatibility_records
             .push(crate::PictureCompatibilityRecord {

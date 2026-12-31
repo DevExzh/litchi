@@ -510,7 +510,7 @@ fn a_text_box_lists_only_children_that_paths_reach() {
     );
     assert_eq!(
         child_paths(&open(&body, false)),
-        [format!("{BOX_PATH}/p[1]")]
+        [format!("{BOX_PATH}/tbl[1]"), format!("{BOX_PATH}/p[1]")]
     );
 }
 
@@ -551,19 +551,26 @@ fn unsupported_box_children_are_named_on_text_edits() {
     ] {
         let body = alternate_box().replace("<w:txbxContent>", &format!("<w:txbxContent>{tag}"));
         let file = open(&body, false);
-        for error in [
-            file.add(BOX_PATH, crate::NewNode::wire("paragraph"))
-                .unwrap_err(),
-            file.set(BOX_PATH, props! {Key::wire("text")=>"new"})
-                .unwrap_err(),
-            file.set("/body/textbox[1]/p[1]", props! {Key::wire("bold")=>true})
-                .unwrap_err(),
-        ] {
+        let add = file.add(BOX_PATH, crate::NewNode::wire("paragraph"));
+        let format = file.set("/body/textbox[1]/p[1]", props! {Key::wire("bold")=>true});
+        let check = |error: crate::Error| {
             assert!(
                 error.message().contains(BOX_PATH) && error.message().contains(reason),
                 "{error}"
             );
+        };
+        if reason == "table" {
+            for edited in [&add.unwrap().file, &format.unwrap()] {
+                assert_eq!(doc_xml(edited).matches(tag).count(), 2);
+            }
+        } else {
+            check(add.unwrap_err());
+            check(format.unwrap_err());
         }
+        check(
+            file.set(BOX_PATH, props! {Key::wire("text")=>"new"})
+                .unwrap_err(),
+        );
         check_box_warning(&file);
     }
 }

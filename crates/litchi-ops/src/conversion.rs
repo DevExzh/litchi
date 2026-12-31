@@ -10,7 +10,7 @@ use litchi_core::atomic::{self, Overwrite};
 use crate::{Code, Error, File, Result};
 
 pub use litchi_convert::{
-    Category, Finding, Limits, Location, OnLoss, Options, Reason, ReopenLimits,
+    Category, Finding, Limits, Location, OnLoss, Options, Reason, ReopenLimits, Severity,
 };
 
 struct Publish(atomic::Error);
