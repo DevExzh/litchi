@@ -2103,6 +2103,14 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();
     let mut copied_results = Vec::new();
+    let mut copies = if edits.nodes.values().any(|edit| edit.update_merges) {
+        table::copies::Copies::new(XmlSourcePart::load(
+            document.transaction_package(),
+            crate::constants::ODF_CONTENT,
+        )?)
+    } else {
+        table::copies::Copies::default()
+    };
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -2111,6 +2119,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 target,
                 &node_edits,
                 &mut edits.inserts,
+                &mut copies,
                 &mut splices,
                 &mut moves,
             )?;
@@ -2213,7 +2222,10 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let package = document.transaction_package();
     let mut publications = Vec::new();
     if !splices.is_empty() {
-        let part = XmlSourcePart::load(package, crate::constants::ODF_CONTENT)?;
+        let part = match copies.source() {
+            Some(part) => part,
+            None => XmlSourcePart::load(package, crate::constants::ODF_CONTENT)?,
+        };
         if part.bytes() != content.as_bytes() {
             return Err(invalid(
                 "ODT content.xml changed between indexing and publication",
@@ -2234,7 +2246,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         for splice in splices {
             let source = &content.as_bytes()[splice.range.clone()];
             let proof = part.checked_range(splice.range.clone(), source)?;
-            publication.replace(proof, classify(splice.bytes, splice.start_tag)?)?;
+            publication.replace(proof, copies.fragment(splice)?)?;
         }
         if let Some(candidate) = candidate {
             let bytes = litchi_odf_common::package::edit::replace_content_xml_spliced(

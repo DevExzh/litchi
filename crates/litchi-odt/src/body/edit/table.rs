@@ -1,5 +1,6 @@
 //! Copy-on-write formatting for ODF tables, rows and cells.
 
+pub(super) mod copies;
 pub(super) mod rows;
 
 use std::borrow::Cow;

@@ -204,3 +204,25 @@ fn promotion_cannot_rebind_a_producer_extension() {
     assert!(src.remove(ROW).is_err());
     assert!(flat_xml(&src).contains("<ext:tag/>anchor"));
 }
+
+#[test]
+fn first_row_promotion_keeps_the_space_between_runs_and_all_other_cells() {
+    let top = TOP.replace(
+        "anchor",
+        "<text:span>A</text:span> <text:span>B</text:span>",
+    );
+    let below = BELOW.replace(
+        "repeated=\"2\"/>",
+        "repeated=\"2\"><text:p text:style-name=\"Default\"/></table:covered-table-cell>",
+    );
+    let src = flat_table(
+        r#"<style:style style:name="Default" style:family="paragraph"/>"#,
+        COLUMNS,
+        &format!("{top}{below}{BELOW}"),
+    );
+    let file = reopen(&src.remove(ROW).unwrap());
+    assert!(text(&file, CELL).starts_with("A B"));
+    assert_eq!(prop(&file, CELL, "colspan").as_deref(), Some("2"));
+    assert_eq!(text(&file, &format!("{ROW}/tc[3]")), "below");
+    assert!(flat_xml(&file).contains("<text:span>A</text:span> <text:span>B</text:span>"));
+}
