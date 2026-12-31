@@ -188,6 +188,8 @@ impl Shift<'_> {
                     || (area && read_u16_le_at(data, cols + 2)? & flag != 0);
                 // Offsets in shared formulas and rules belong to a base cell.
                 // Moving only the base or only some dependents needs rebasing.
+                // Calculated columns and totals use ordinary PtgRef and
+                // PtgArea coordinates even when their relative bits are set.
                 if relative
                     && (applies || local)
                     && (matches!(data[start] & 0x1f, 12 | 13)
@@ -198,8 +200,6 @@ impl Shift<'_> {
                                 | kind::BEGIN_CF_RULE
                                 | kind::CFVO
                                 | kind::SHR_FMLA
-                                | kind::LIST_CC_FMLA
-                                | kind::LIST_TR_FMLA
                         ))
                 {
                     if k == kind::SHR_FMLA
@@ -293,5 +293,48 @@ impl Shift<'_> {
             }
         }
         Ok(affected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::formula::Context;
+
+    #[test]
+    fn calculated_columns_and_totals_store_coordinates_even_for_relative_references() {
+        let context = Context::default();
+        for rows in [true, false] {
+            let shift = Shift {
+                action: Action::Insert,
+                at: 0,
+                count: 1,
+                blank: false,
+                rows,
+                sheet: 0,
+                limits: crate::raw::Limits::DEFAULT,
+                context: &context,
+            };
+            // A11 and C11:C13, with both axes relative as saved by Excel.
+            let mut column = [0, 7, 0, 0, 0, 0x44, 10, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0];
+            let mut total = [
+                0, 13, 0, 0, 0, 0x25, 10, 0, 0, 0, 12, 0, 0, 0, 2, 0xc0, 2, 0xc0, 0, 0, 0, 0,
+            ];
+            let mut expected_column = column;
+            let mut expected_total = total;
+            expected_column[if rows { 6 } else { 10 }] += 1;
+            for at in if rows { [6, 10] } else { [14, 16] } {
+                expected_total[at] += 1;
+            }
+            let effects = Effects::default();
+            shift
+                .formulas(kind::LIST_CC_FMLA, &mut column, true, false, &effects)
+                .unwrap();
+            shift
+                .formulas(kind::LIST_TR_FMLA, &mut total, true, false, &effects)
+                .unwrap();
+            assert_eq!(column, expected_column);
+            assert_eq!(total, expected_total);
+        }
     }
 }
