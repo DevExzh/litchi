@@ -630,7 +630,7 @@ impl<'a> Parser<'a> {
         self.effective_text_encoding_for(state.formatting.font_ref, state.encoding)
     }
 
-    fn effective_text_encoding_for(
+    pub(super) fn effective_text_encoding_for(
         &self,
         font_ref: FontRef,
         fallback_encoding: RtfEncoding,

@@ -42,3 +42,14 @@ fn partial_instructions_and_nested_results_follow_their_own_scope() {
     assert!(p.fields()[1].result_events.is_empty());
     assert_eq!(p.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn link_text_uses_the_font_of_each_visible_and_removed_run() {
+    let input=br#"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset204 Arial Cyr;}}A{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt {\f1 \'ff{\deleted \'fe}{\f0 \'ff}\'ff}}}B}"#;
+    let file = Package::from_bytes(input).unwrap();
+    assert_eq!(file.fields()[0].result, "яÿя");
+    assert_eq!(
+        file.story_deletions(litchi_rtf::review::DeletionStory::Field(0))[0].text,
+        "ю"
+    );
+}

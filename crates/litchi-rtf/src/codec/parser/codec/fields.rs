@@ -249,7 +249,19 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                                 Token::Text(text) => {
-                                    let decoded = self.decode_transport_text(text)?;
+                                    let decoded = if in_result
+                                        && !text.is_ascii()
+                                        && let Some(font) =
+                                            link.as_ref().and_then(|label| label.format.font)
+                                    {
+                                        let encoding = self.effective_text_encoding_for(
+                                            font,
+                                            self.current_state()?.encoding,
+                                        )?;
+                                        self.decode_transport_text_with_encoding(text, encoding)?
+                                    } else {
+                                        self.decode_transport_text(text)?
+                                    };
                                     if in_instruction {
                                         instruction.extend_from_slice(decoded.as_bytes());
                                     } else if in_result {
