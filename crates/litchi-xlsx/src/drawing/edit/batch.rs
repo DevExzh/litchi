@@ -471,6 +471,9 @@ impl Batch {
                 }
             }
         }
+        if self.removed != 0 {
+            crate::drawing::empty::release(&mut self.edit.staged, self.sheet, &self.drawing)?;
+        }
         self.edit.commit()
     }
 }
