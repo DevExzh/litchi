@@ -48,7 +48,8 @@ pub(super) fn timed_slide(
         | (u16::from(hidden) << 2)
         | (u16::from(advance.automatic_enabled()) << 10);
     data[10..12].copy_from_slice(&flags.to_le_bytes());
-    let [direction, effect, speed] = visual.map_or([0, 0, 1], |v| v.wire);
+    let [direction, effect, speed] =
+        visual.map_or([crate::transition::NO_EFFECT_DIRECTION, 0, 1], |v| v.wire);
     data[8] = direction;
     data[9] = effect;
     data[12] = speed;
