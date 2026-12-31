@@ -141,6 +141,48 @@ pub(super) fn set_sheet_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    if let Some(pair) = props
+        .as_slice()
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("tabColor"))
+    {
+        admit_sheet_property(std::slice::from_ref(pair), limits)?;
+        for index in resolve_sheet_targets(file, &target, limits)? {
+            super::super::structure::tab_color_target(file, index, pair.0.as_str())?;
+        }
+    }
+    // Keep the resolved position across a rename, including for a query
+    // whose spelling or visibility would no longer match the changed tab.
+    if let [a, b] = props.as_slice() {
+        let (name, visibility) = if a.0.eq_ignore_ascii_case("name") {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        if name.0.eq_ignore_ascii_case("name")
+            && (visibility.0.eq_ignore_ascii_case("hidden")
+                || visibility.0.eq_ignore_ascii_case("visibility"))
+        {
+            let positions = resolve_sheet_targets(file, &target, limits)?;
+            if let [position] = positions.as_slice() {
+                let (_, n) = admit_sheet_property(std::slice::from_ref(name), limits)?;
+                let (_, v) = admit_sheet_property(std::slice::from_ref(visibility), limits)?;
+                super::super::structure::admit(1, n.saturating_add(v), limits)?;
+                let path = super::super::structure::sheet_path(*position);
+                let renamed = set_sheet_with_limits(
+                    file,
+                    target,
+                    &Props::new().with(name.0.reborrow(), name.1.reborrow()),
+                    limits,
+                )?;
+                return renamed.with_visibility(
+                    &path,
+                    Props::new().with(visibility.0.reborrow(), visibility.1.reborrow()),
+                    limits,
+                );
+            }
+        }
+    }
     if let Some((key, value)) = props
         .iter()
         .find(|(key, _)| SHEET_WRITE_TABLE.lookup(key.as_str()).is_some_and(|(_,entry)|
@@ -234,14 +276,37 @@ pub(super) fn set_sheet_with_limits(
             let mut edit = package
                 .edit_sheet_visibility()
                 .map_err(native_value_error)?;
-            edit.set_visibility_batch(positions.iter().map(|&index| {
-                (
+            let keep_very_hidden = state == litchi_xls::SheetVisibility::Hidden
+                && props.as_slice()[0].0.eq_ignore_ascii_case("hidden");
+            for index in positions {
+                if keep_very_hidden
+                    && file.owner().workbook().sheet(index)?.is_some_and(|tab| {
+                        tab.visibility() == litchi_xls::SheetVisibility::VeryHidden
+                    })
+                {
+                    continue;
+                }
+                edit.set_visibility(
                     litchi_xls::sheet_visibility::Selector::Position(Position::new(index)),
                     state,
                 )
-            }))
-            .map_err(native_value_error)?;
-            let native = edit.commit().map_err(native_value_error)?;
+                .map_err(native_value_error)?;
+            }
+            // The visibility value has already parsed. At commit the
+            // workbook must still have at least one visible tab.
+            let native = edit.commit().map_err(|error| {
+                if let litchi_xls::Error::Refused(refusal) = &error
+                    && refusal.kind() == litchi_core::edit::RefusalKind::InvalidValue
+                {
+                    return Error::new(
+                        Code::UnsupportedProperty,
+                        "show another tab before hiding the last visible XLS tab",
+                    )
+                    .with_format(FileFormat::Xls)
+                    .with_property_wire(props.as_slice()[0].0.as_str());
+                }
+                native_value_error(error)
+            })?;
             let (package, patch) = native.into_parts();
             if patch.is_noop() {
                 return no_op(file, limits);
@@ -267,9 +332,10 @@ pub(super) fn set_sheet_with_limits(
     let position = positions[0];
     super::super::structure::validate_sheet_name(file, Some(position), &name)?;
     if file
-        .worksheet_names()?
-        .get(position)
-        .is_some_and(|current| current == &name)
+        .owner()
+        .workbook()
+        .sheet(position)?
+        .is_some_and(|current| current.name() == name)
     {
         return no_op(file, limits);
     }

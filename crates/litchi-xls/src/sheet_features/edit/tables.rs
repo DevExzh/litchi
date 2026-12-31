@@ -71,16 +71,10 @@ impl Edit {
         {
             super::names::name_bytes(t.name())?;
         }
+        // DConName addresses the table. Excel keeps the cached pivot field
+        // names until refresh when a source column caption changes.
         if let Some(old) = before
-            && after.is_none_or(|new| {
-                new.name() != old.name()
-                    || new.range() != old.range()
-                    || new
-                        .columns()
-                        .iter()
-                        .map(crate::ListObjectColumn::name)
-                        .ne(old.columns().iter().map(crate::ListObjectColumn::name))
-            })
+            && after.is_none_or(|new| new.name() != old.name() || new.range() != old.range())
         {
             use crate::consolidation::{ConsolidationSource, DCON_NAME_RECORD_TYPE, parse_source};
             for r in &globals.records {

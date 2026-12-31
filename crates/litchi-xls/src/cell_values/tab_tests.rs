@@ -855,3 +855,53 @@ fn an_inactive_revision_log_can_store_a_unicode_user_without_blocking_removal() 
     edit.remove_sheet(0.into()).unwrap();
     edit.commit().unwrap();
 }
+
+#[test]
+fn copied_sheet_patches_replay_with_the_same_tab_kind_and_references() {
+    for (file, index) in [
+        ("FormulaSheetRange.xls", 0),
+        ("SimpleWithComments.xls", 0),
+        ("../../poi/test-data/spreadsheet/DrawingAndComments.xls", 0),
+        ("WithChart.xls", 1),
+        (
+            "../../microsoft-office/excel/excel-values-formulas-chart.xls",
+            0,
+        ),
+    ] {
+        let source = Snapshot::from_bytes(fixture(file), Limits::default()).unwrap();
+        let mut edit = source.edit();
+        edit.insert_tab(Position::new(0), "Duplicate", Some(index))
+            .unwrap();
+        let (copy, patch) = edit.commit().unwrap().into_parts();
+        let tabs = tabs::catalog(copy.workbook_stream()).unwrap();
+        assert_eq!(tabs[0].kind, tabs[index + 1].kind);
+        assert_eq!(tabs[0].name, "Duplicate");
+        if file == "FormulaSheetRange.xls" {
+            let cells = contents(copy.bytes());
+            assert_eq!(cells[0].1, cells[1].1);
+        }
+        let json = patch.semantic().to_deterministic_json().unwrap();
+        let replayed = SemanticPatch::from_deterministic_json(&json)
+            .unwrap()
+            .apply(&source)
+            .unwrap();
+        assert_eq!(replayed.into_parts().0.bytes(), copy.bytes());
+        assert_eq!(
+            patch.inverse().apply(&copy).unwrap().bytes(),
+            source.bytes()
+        );
+    }
+}
+
+#[test]
+fn copied_sheet_precedes_the_workbook_padding() {
+    let source =
+        Snapshot::from_bytes(fixture("SimpleWithPrintArea.xls"), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.insert_tab(Position::new(3), "Copy", Some(0)).unwrap();
+    let (copy, _) = edit.commit().unwrap().into_parts();
+    let book = copy.workbook_stream();
+    let tabs = tabs::catalog(book).unwrap();
+    assert_eq!(&book[tabs[3].start - 4..tabs[3].start], &[10, 0, 0, 0]);
+    assert!(book.ends_with(&[0; 1000]));
+}

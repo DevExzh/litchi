@@ -415,7 +415,6 @@ fn read_only_parts_refuse_writes() {
         ("/field[1]", "fieldType"),
         ("/body/shape[1]", "width"),
         ("/body/equation[1]", "latex"),
-        ("/body/tbl[1]/col[1]", "width"),
     ] {
         let error = file
             .set(path, props! { litchi_ops::Key::wire(key) => "1" })
@@ -424,4 +423,22 @@ fn read_only_parts_refuse_writes() {
         let error = file.remove(path).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{path}");
     }
+}
+
+#[test]
+fn deleting_a_column_shifts_widths_without_making_width_settable() {
+    use litchi_ops::{Code, Key, props};
+    let file = parts();
+    let path = "/body/tbl[1]/col[1]";
+    let error = file
+        .set(path, props! { Key::wire("width")=>"1" })
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let saved = reopen(&file.remove(path).unwrap());
+    assert_eq!(count(&saved, "/body/tbl[1]/col"), 2);
+    assert_eq!(prop(&saved, path, "width").as_deref(), Some("3cm"));
+    assert_eq!(
+        prop(&saved, "/body/tbl[1]/col[2]", "width").as_deref(),
+        Some("4.5cm")
+    );
 }

@@ -52,9 +52,24 @@ pub(crate) fn visit_formula_names(
     record_type: u16,
     visit: &mut dyn FnMut(Option<u16>, u32, usize),
 ) -> Result<()> {
+    visit_formula_links(tokens, record_type, &mut |xti, name, at| {
+        if let Some(ordinal) = name {
+            visit(xti, ordinal, at);
+        }
+    })
+}
+
+/// For 3-D references the offset addresses the XTI instead of a name ordinal.
+pub(crate) fn visit_formula_links(
+    tokens: &[u8],
+    record_type: u16,
+    visit: &mut LinkVisitor<'_>,
+) -> Result<()> {
     scan_extra_kinds(tokens, record_type, true, true, true, Some(visit))?;
     Ok(())
 }
+
+type LinkVisitor<'a> = dyn FnMut(Option<u16>, Option<u32>, usize) + 'a;
 
 fn scan_extra_kinds(
     tokens: &[u8],
@@ -62,7 +77,7 @@ fn scan_extra_kinds(
     reject_high_bit: bool,
     check_memory_cce: bool,
     reject_elf: bool,
-    mut names: Option<&mut dyn FnMut(Option<u16>, u32, usize)>,
+    mut names: Option<&mut LinkVisitor<'_>>,
 ) -> Result<Vec<FormulaExtraKind>> {
     let mut extras = Vec::new();
     let mut boundaries: Option<Vec<usize>> = None;
@@ -233,7 +248,16 @@ fn scan_extra_kinds(
             let xti = (base == 0x39)
                 .then(|| u16::from_le_bytes([tokens[position - 6], tokens[position - 5]]));
             let ordinal = litchi_core::binary::read_u32_le_at(tokens, position - 4)?;
-            visit(xti, ordinal, position - 4);
+            visit(xti, Some(ordinal), position - 4);
+        } else if matches!(base, 0x3a | 0x3b)
+            && let Some(visit) = names.as_mut()
+        {
+            let at = position - size + 1;
+            visit(
+                Some(litchi_core::binary::read_u16_le_at(tokens, at)?),
+                None,
+                at,
+            );
         }
         if let Some(boundaries) = boundaries.as_mut() {
             boundaries

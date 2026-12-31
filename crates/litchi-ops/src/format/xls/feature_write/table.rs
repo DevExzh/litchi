@@ -525,7 +525,15 @@ impl Xls {
         let style = self.table_style(old, &change, key(3))?;
         let style_len = style.name().len();
         let column_key = keys[10].unwrap_or(range_key);
-        let Headings { cols, headings } = headings(grid, old, area, header, text[10], column_key)?;
+        let Headings { mut cols, headings } =
+            headings(grid, old, area, header, text[10], column_key)?;
+        // The newly exposed totals row was checked empty above. A hidden
+        // total left in the column would resurrect a formula the user cleared.
+        if total && old.is_some_and(|t| !t.has_totals_row()) {
+            for column in &mut cols {
+                *column = ListObjectColumn::try_new(column.id(), column.name())?;
+            }
+        }
         let table = ListObject::try_new(id, name, range, cols, style)
             .map_err(|_| invalid(name_key, "invalid Excel table name"))?
             .with_header_row(header)
