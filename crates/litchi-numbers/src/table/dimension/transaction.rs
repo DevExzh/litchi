@@ -7,6 +7,7 @@ use thiserror::Error as ThisError;
 
 use super::{Dimension, Size};
 use crate::Package;
+pub use crate::package::table_dimension::selection::Sizes;
 
 /// A content-free semantic location associated with a dimension transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -3278,17 +3278,25 @@ impl Edit {
         Ok(Some(self))
     }
 
-    /// Remove a worksheet selected by its developer-facing name or checked
+    /// Remove a worksheet or chart sheet by its name or checked
     /// zero-based source position.
     ///
     /// `Ok(None)` means the selector did not resolve. The safe default refuses
     /// live formulas, unmodeled producer references, VBA projects, additional
     /// incoming relationships, and mixed mutation plans. Multiple independent
-    /// worksheet removals may be collected in one atomic transaction.
+    /// tab removals may be collected in one atomic transaction.
     pub fn remove<'a>(&mut self, selector: impl Into<Selector<'a>>) -> Result<Option<&mut Self>> {
-        let Some(sheet) = Snapshot::new(&self.base).worksheet(selector)? else {
+        let Some(sheet) = Snapshot::new(&self.base).tab(selector)? else {
             return Ok(None);
         };
+        if !matches!(
+            sheet.kind(),
+            WorksheetKind::Worksheet | WorksheetKind::Chart
+        ) {
+            return Err(Error::NotWorksheet {
+                sheet: sheet.name().to_owned(),
+            });
+        }
         let position = sheet.position();
         let name = sheet.name().to_owned();
         if self.has_non_removal() {
