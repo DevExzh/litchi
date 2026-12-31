@@ -1,0 +1,257 @@
+//! Packaged Writer objects keep their payload and their frame identities separate.
+#![cfg(feature = "odt")]
+
+use litchi_odf_common::core::OwnedPackage;
+use litchi_ops::{
+    BatchItem, BatchMode, File, Overwrite,
+    batch::{Options, Unsupported},
+    open_bytes,
+};
+use soapberry_zip::office::{StreamingArchiveLimits, StreamingArchiveWriter};
+
+const CHARTS: &[u8] = include_bytes!(
+    "../../../test-data/libreoffice-core/sw/qa/uibase/shells/data/ole-save-preview-update.odt"
+);
+
+fn property(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .to_string()
+}
+
+fn remove(file: &File, path: &str) -> File {
+    let bytes = file.to_bytes().unwrap();
+    let direct = file.remove(path).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.to_owned().into());
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let batch = file.batch_with([&item], &options).unwrap();
+        assert_eq!(batch.file().to_bytes().unwrap(), direct.to_bytes().unwrap());
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    open_bytes(direct.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn writer_charts_are_independently_addressable() {
+    let doc = open_bytes(CHARTS).unwrap();
+    assert_eq!(doc.query("chart").unwrap().count(), 2);
+    assert_eq!(doc.query("ole").unwrap().count(), 0);
+    let path = "/body/chart[1]";
+    assert_eq!(property(&doc, path, "name"), "Object1");
+    assert_eq!(property(&doc, path, "seriesCount"), "3");
+    assert_eq!(property(&doc, path, "legend"), "right");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("copy.odc");
+    doc.extract(path, &out, Overwrite::Refuse).unwrap();
+    let original = OwnedPackage::from_bytes(CHARTS.to_vec()).unwrap();
+    let saved = OwnedPackage::from_bytes(std::fs::read(out).unwrap()).unwrap();
+    let after = remove(&doc, path);
+    assert_eq!(property(&after, path, "name"), "Object2");
+    let result = OwnedPackage::from_bytes(after.to_bytes().unwrap()).unwrap();
+    for part in ["content.xml", "meta.xml", "styles.xml"] {
+        let first = format!("Object 1/{part}");
+        let second = format!("Object 2/{part}");
+        assert_eq!(
+            original.get_file(&first).unwrap(),
+            saved.get_file(part).unwrap()
+        );
+        assert!(!result.has_file(&first).unwrap());
+        assert_eq!(
+            original.get_file(&second).unwrap(),
+            result.get_file(&second).unwrap()
+        );
+    }
+    assert!(
+        !result
+            .package()
+            .unwrap()
+            .manifest()
+            .entries
+            .contains_key("Object 1/")
+    );
+    assert_eq!(doc.text().unwrap(), after.text().unwrap());
+}
+
+fn ole(extra: &str) -> File {
+    example(extra, "ObjectReplacements/Obj100", "")
+}
+
+fn example(extra: &str, preview: &str, media: &str) -> File {
+    let frame = format!(
+        r#"<draw:frame draw:name="Sheet" svg:width="4cm" svg:height="3cm" text:anchor-type="as-char"><draw:object-ole xlink:href="./Obj100"/><draw:image xlink:href="./{preview}"/></draw:frame>"#
+    );
+    let content = format!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:text><text:p>a{frame}b{extra}c</text:p></office:text></office:body></office:document-content>"#
+    );
+    let mime = "application/vnd.oasis.opendocument.text";
+    let manifest = format!(
+        r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="Obj100" manifest:media-type="application/vnd.sun.star.oleobject"/><manifest:file-entry manifest:full-path="{preview}" manifest:media-type="{media}"/></manifest:manifest>"#
+    );
+    let mut archive = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    let settings = br#"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.4"/>"#;
+    for (name, bytes) in [
+        ("mimetype", mime.as_bytes()),
+        (
+            "content.xml",
+            content.replace("DUPLICATE", &frame).as_bytes(),
+        ),
+        ("META-INF/manifest.xml", manifest.as_bytes()),
+        ("settings.xml", settings.as_slice()),
+        ("Obj100", b"payload"),
+        (
+            preview,
+            if media == "image/png" {
+                include_bytes!("../../../test-data/equations/x-squared.png").as_slice()
+            } else {
+                b"preview"
+            },
+        ),
+        ("opaque", b"other"),
+    ] {
+        archive.write_stored(name, bytes).unwrap();
+    }
+    open_bytes(archive.finish_to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn remove_only_the_last_reference_to_each_resource() {
+    let doc = ole("DUPLICATE");
+    let path = "/body/ole[1]";
+    assert_eq!(property(&doc, path, "fileSize"), "7");
+    assert_eq!(
+        property(&doc, path, "contentType"),
+        "application/vnd.sun.star.oleobject"
+    );
+    let one = remove(&doc, path);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("copy.bin");
+    one.extract(path, &out, Overwrite::Refuse).unwrap();
+    assert_eq!(std::fs::read(out).unwrap(), b"payload");
+    let last = remove(&one, path);
+    let present = OwnedPackage::from_bytes(one.to_bytes().unwrap()).unwrap();
+    let gone = OwnedPackage::from_bytes(last.to_bytes().unwrap()).unwrap();
+    for part in ["Obj100", "ObjectReplacements/Obj100"] {
+        assert!(present.has_file(part).unwrap());
+        assert!(!gone.has_file(part).unwrap());
+        assert!(
+            !gone
+                .package()
+                .unwrap()
+                .manifest()
+                .entries
+                .contains_key(part)
+        );
+    }
+    assert_eq!(gone.get_file("opaque").unwrap(), b"other");
+    assert_eq!(last.text().unwrap().trim(), "abc");
+}
+
+#[test]
+fn math_frames_stay_equations() {
+    let doc = open_bytes(
+        include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/parts.odt").as_slice(),
+    )
+    .unwrap();
+    for (kind, n) in [("ole", 0), ("chart", 0), ("equation", 2)] {
+        assert_eq!(doc.query(kind).unwrap().count(), n);
+    }
+}
+
+#[test]
+fn preview_can_outlive_the_object() {
+    let doc =
+        ole(r#"<draw:frame><draw:image xlink:href="./ObjectReplacements/Obj100"/></draw:frame>"#);
+    let file = remove(&doc, "/body/ole[1]");
+    let archive = OwnedPackage::from_bytes(file.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        archive.get_file("ObjectReplacements/Obj100").unwrap(),
+        b"preview"
+    );
+    assert!(!archive.has_file("Obj100").unwrap());
+}
+
+#[test]
+fn pictures_preview_is_pruned_and_ambiguous_frame_is_kept() {
+    let path = "/body/ole[1]";
+    let picture = "Pictures/preview.png";
+    let file = example("", picture, "image/png");
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("embedded ODT object"))
+    );
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    );
+    let removed = remove(&file, path);
+    let archive = OwnedPackage::from_bytes(removed.to_bytes().unwrap()).unwrap();
+    assert!(!archive.has_file(picture).unwrap());
+    let mixed = ole(
+        r#"<draw:frame><draw:object-ole xlink:href="./Obj100"/><draw:text-box><text:p>keep</text:p></draw:text-box></draw:frame>"#,
+    );
+    assert!(mixed.remove("/body/ole[2]").is_err());
+    assert_eq!(mixed.query("ole").unwrap().count(), 2);
+}
+
+#[test]
+fn object_directory_preserves_nested_members_and_their_declarations() {
+    let original = OwnedPackage::from_bytes(ole("").to_bytes().unwrap()).unwrap();
+    let mut archive = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    for name in [
+        "mimetype",
+        "content.xml",
+        "META-INF/manifest.xml",
+        "ObjectReplacements/Obj100",
+    ] {
+        let bytes = original.get_file(name).unwrap();
+        if name == "META-INF/manifest.xml" {
+            let xml=String::from_utf8(bytes).unwrap().replace(r#"full-path="Obj100" manifest:media-type="application/vnd.sun.star.oleobject"/>"#,r#"full-path="Obj100/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="Obj100/content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="Obj100/Chart/" manifest:media-type="application/vnd.oasis.opendocument.chart"/><manifest:file-entry manifest:full-path="Obj100/Chart/content.xml" manifest:media-type="text/xml"/>"#);
+            archive.write_stored(name, xml.as_bytes()).unwrap();
+        } else {
+            archive.write_stored(name, &bytes).unwrap();
+        }
+    }
+    archive.write_stored("Obj100/content.xml",br#"<sheet xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./ObjectReplacements/Obj100"/>"#).unwrap();
+    archive
+        .write_stored("Obj100/Chart/content.xml", b"<chart/>")
+        .unwrap();
+    let file = open_bytes(archive.finish_to_bytes().unwrap()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    let saved = OwnedPackage::from_bytes(std::fs::read(&report.saved[0].path).unwrap()).unwrap();
+    assert_eq!(saved.get_file("Chart/content.xml").unwrap(), b"<chart/>");
+    assert!(
+        saved
+            .package()
+            .unwrap()
+            .manifest()
+            .entries
+            .contains_key("Chart/")
+    );
+    let remaining = remove(&file, "/body/ole[1]");
+    assert!(
+        !OwnedPackage::from_bytes(remaining.to_bytes().unwrap())
+            .unwrap()
+            .has_file("Obj100/Chart/content.xml")
+            .unwrap()
+    );
+}
