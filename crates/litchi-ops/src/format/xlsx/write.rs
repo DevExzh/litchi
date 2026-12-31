@@ -3001,11 +3001,6 @@ pub(super) fn invalid_property(key: &str, message: &'static str) -> Error {
 }
 
 pub(super) fn native_error(error: xlsx::Error) -> Error {
-    if matches!(&error, xlsx::Error::Refused(r) if r.operation() == "replace_fill") {
-        return Error::from(error)
-            .with_format(FileFormat::Xlsx)
-            .with_property_wire("fill");
-    }
     Error::from(error).with_format(FileFormat::Xlsx)
 }
 
