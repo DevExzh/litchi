@@ -10,8 +10,8 @@ use super::{
 };
 use crate::value::{Length, LengthContext, LengthSpec, LengthStyle};
 use litchi_numbers::table::dimension::{
-    Dimension, Size, Sizes,
-    transaction::{Error, Refusal},
+    Dimension, Size,
+    transaction::{Error, Refusal, Sizes},
 };
 use litchi_numbers::{SheetSelector, TableSelector};
 
