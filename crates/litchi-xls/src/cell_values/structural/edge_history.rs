@@ -25,8 +25,9 @@ impl History {
         insert: bool,
         forward: &mut Fields,
         inverse: &mut Fields,
-    ) {
-        self.caches.write(forward, inverse);
+        results: &mut super::super::result_history::Bundles,
+    ) -> Result<()> {
+        self.caches.write(forward, inverse, results)?;
         if let Some(merges) = &self.merges {
             let target = if insert { &mut *forward } else { &mut *inverse };
             target.insert("edge_merges".into(), merges.as_hex().into());
@@ -39,6 +40,7 @@ impl History {
                 inverse.insert(name.into(), record_group::encode_patch(&areas.inverse));
             }
         }
+        Ok(())
     }
 
     pub(super) fn read(op: Option<&PatchOperation>) -> Result<Self> {
