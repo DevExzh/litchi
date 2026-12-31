@@ -344,7 +344,7 @@ impl Layout<'_> {
                         out.push_str(&joined);
                         out.push_str("</a:txBody>");
                     } else {
-                        text_body(&mut out, seed.flatten().copied().unwrap_or_default());
+                        text_body(&mut out, cell, seed.flatten().copied().unwrap_or_default())?;
                     }
                 } else if old.is_none()
                     && anchor
@@ -369,14 +369,59 @@ impl Layout<'_> {
     }
 }
 
-fn text_body(out: &mut String, text: &str) {
-    out.push_str("<a:txBody><a:bodyPr/><a:lstStyle/>");
+// Replace the text and keep the body, paragraph and character formats of
+// the last paragraph, like the native records of an inserted cell.
+fn text_body(out: &mut String, cell: &str, text: &str) -> Option<()> {
+    let body = parts(cell, "a:txBody")?.pop().unwrap_or_default();
+    let paragraphs = parts(body, "a:p")?;
+    let last = paragraphs.last().copied().unwrap_or_default();
+    let ppr = parts(last, "a:pPr")?.pop().unwrap_or_default();
+    // Keep only the character properties. The enclosing tag is a run
+    // for a non-empty paragraph and its final mark otherwise.
+    let run = parts(last, "a:rPr")?
+        .pop()
+        .or(parts(last, "a:endParaRPr")?.pop())
+        .filter(|run| !run.contains("<a:hlink"));
+    if let Some(first) = paragraphs.first() {
+        out.push_str(&body[..first.as_ptr() as usize - body.as_ptr() as usize]);
+    } else {
+        out.push_str("<a:txBody><a:bodyPr/><a:lstStyle/>");
+    }
     for p in text.split('\r') {
-        out.push_str("<a:p><a:r><a:t>");
-        out.push_str(&quick_xml::escape::escape(p));
-        out.push_str("</a:t></a:r></a:p>");
+        out.push_str("<a:p>");
+        out.push_str(ppr);
+        if !p.is_empty() {
+            out.push_str("<a:r>");
+        }
+        if let Some(run) = run {
+            let tag = if p.is_empty() {
+                "a:endParaRPr"
+            } else {
+                "a:rPr"
+            };
+            let tail = run
+                .strip_prefix("<a:rPr")
+                .or_else(|| run.strip_prefix("<a:endParaRPr"))?;
+            out.push('<');
+            out.push_str(tag);
+            if tail.ends_with("/>") {
+                out.push_str(tail);
+            } else {
+                out.push_str(tail.rsplit_once("</")?.0);
+                out.push_str("</");
+                out.push_str(tag);
+                out.push('>');
+            }
+        }
+        if !p.is_empty() {
+            out.push_str("<a:t>");
+            out.push_str(&quick_xml::escape::escape(p));
+            out.push_str("</a:t></a:r>");
+        }
+        out.push_str("</a:p>");
     }
     out.push_str("</a:txBody>");
+    Some(())
 }
 
 pub(super) fn update(header: &[u8], table: &TableShape, layout: Layout<'_>) -> Result<Vec<u8>> {
@@ -416,7 +461,7 @@ pub(in crate::slide_order) fn rewrite_text(
         let start = body.as_ptr() as usize - xml.as_ptr() as usize;
         let mut out = String::with_capacity(xml.len());
         out.push_str(&xml[..start]);
-        text_body(&mut out, text);
+        text_body(&mut out, cell, text)?;
         out.push_str(&xml[start + body.len()..]);
         Some(out)
     })?;

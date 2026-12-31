@@ -31,7 +31,7 @@ pub(super) fn frame(table: &TableShape) -> Option<String> {
         xml.push_str("<a:tr h=\"0\">");
         for c in 0..table.columns() {
             xml.push_str("<a:tc>");
-            text_body(&mut xml, table.cell(r, c)?);
+            text_body(&mut xml, "", table.cell(r, c)?)?;
             xml.push_str("<a:tcPr/></a:tc>");
         }
         xml.push_str("</a:tr>");

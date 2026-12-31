@@ -161,3 +161,33 @@ fn rounded_hidden_column_is_addressable_and_protected() {
         .is_err()
     );
 }
+#[test]
+fn inserted_bands_inherit_character_and_paragraph_properties() {
+    use litchi_ops::{Key, NewNode, Placement};
+    let file = open(GRIDS);
+    for (kind, key, r, c) in [("tr", "c2", 2, 2), ("col", "text", 2, 2)] {
+        let node = NewNode::wire(kind)
+            .at(Placement::Position(litchi_core::Position::new(1)))
+            .prop(Key::wire(key), "Seed");
+        let next = file.add("/slide[1]/table[1]", node).unwrap().file;
+        let xml = frame(&next, 1).unwrap();
+        let tc = cell(&xml, r, c);
+        assert!(
+            tc.contains("Seed") && tc.contains("7030A0") && tc.contains("sz=\"1800\""),
+            "{tc}"
+        );
+    }
+    let next = file
+        .add(
+            "/slide[5]/table[1]",
+            NewNode::wire("tr").at(Placement::Start),
+        )
+        .unwrap()
+        .file;
+    let xml = frame(&next, 5).unwrap();
+    let link = cell(&xml, 1, 2);
+    assert!(
+        link.contains("algn=\"ctr\"") && !link.contains("a:hlink"),
+        "{link}"
+    );
+}
