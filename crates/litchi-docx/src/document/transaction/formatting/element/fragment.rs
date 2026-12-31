@@ -139,7 +139,7 @@ impl Snapshot {
         )
         .refuse(Removal::Move)
         .map_err(refused(step.position()))?;
-        let (children, local) = container_children(self, &parent)?;
+        let (children, _) = container_children(self, &parent)?;
         let child = children
             .index_of(step.local(), step.position())
             .ok_or_else(not_found)?;
@@ -151,13 +151,15 @@ impl Snapshot {
             c.2.as_deref()
                 .filter(|k| matches!(*k, b"p" | b"tbl" | b"sdt" | b"customXml"))
         });
+        let last_in_cell =
+            after.is_none() && super::cell_end::closes_cell(self, &parent, child + 1)?;
         let keep = before.is_none() && after.is_none()
-            || local == b"tc" && after.is_none() && before != Some(b"p")
+            || last_in_cell && before != Some(b"p")
             || before == Some(b"tbl") && after == Some(b"tbl");
         let edges = if table {
             [
                 before == Some(b"tbl"),
-                after == Some(b"tbl") || local == b"tc" && after.is_none(),
+                after == Some(b"tbl") || last_in_cell,
             ]
         } else {
             [keep, false]

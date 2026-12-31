@@ -219,3 +219,20 @@ fn exchanging_a_table_and_a_numbered_paragraph_keeps_each_story_valid() {
             .contains("footnoteRef")
     );
 }
+
+#[test]
+fn a_table_swapped_into_the_last_control_of_a_cell_keeps_a_paragraph_after_it() {
+    let file = setup().batch(items(r#"[
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]","type":"sdt","props":{"type":"richText","text":"last"}},
+        {"command":"add","parent":"/header[1]","from":"/body/tbl[1]"}
+    ]"#), BatchMode::Atomic).unwrap().into_file();
+    let swapped = check(
+        &file,
+        r#"[{"command":"swap","path":"/body/tbl[1]/tr[1]/tc[1]/sdt[1]/p[1]","path2":"/header[1]/tbl[1]"}]"#,
+    );
+    assert_eq!(content(&swapped, "/header[1]/p[2]"), "last");
+    assert_eq!(
+        content(&swapped, "/body/tbl[1]/tr[1]/tc[1]/sdt[1]/p[1]"),
+        ""
+    );
+}
