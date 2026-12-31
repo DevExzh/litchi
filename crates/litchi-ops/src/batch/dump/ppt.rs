@@ -376,7 +376,12 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
         }
         drawings::finish_groups(out, &history, out.items.len(), pending);
     }
-    notes.write(out, &mut history, losses.limited || losses.uncertain);
+    notes.write(
+        out,
+        &mut history,
+        replayed,
+        losses.limited || losses.uncertain,
+    );
     file.check_source()?;
     Ok(grouped_drawings && losses.limited)
 }

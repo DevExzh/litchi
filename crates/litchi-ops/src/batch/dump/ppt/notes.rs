@@ -22,7 +22,13 @@ impl Notes {
         }
     }
 
-    pub(super) fn write(self, out: &mut Out, history: &mut History, uncertain: bool) {
+    pub(super) fn write(
+        self,
+        out: &mut Out,
+        history: &mut History,
+        slides: usize,
+        uncertain: bool,
+    ) {
         if self.0.is_empty() {
             return;
         }
@@ -33,8 +39,11 @@ impl Notes {
             .last()
             .is_some_and(|i| i.path.as_deref() == Some("/metadata"));
         let start = required - usize::from(metadata);
-        let mut near = uncertain;
         let count = self.0.len();
+        // Each slide and notes page takes an OfficeArt drawing ID, as
+        // do the main and notes masters. A sparse deck can reach the
+        // 12-bit drawing limit before it reaches the history limit.
+        let mut near = uncertain || slides + count + 2 > 0x0ffe;
         for (slide, text) in self
             .0
             .into_iter()
@@ -104,7 +113,7 @@ fn near_the_limit_only_notes_are_optional() {
     assert!(history.revision(&[1], 60 << 20, None));
     trial::REPLAYS.set(0);
     let notes = Notes(vec![(1, "First".into()), (1, "Duplicate".into())]);
-    notes.write(&mut out, &mut history, false);
+    notes.write(&mut out, &mut history, 1, false);
     assert!(trial::REPLAYS.get() > 0);
     assert_eq!(out.items.last().unwrap().path.as_deref(), Some("/metadata"));
     assert_eq!(
