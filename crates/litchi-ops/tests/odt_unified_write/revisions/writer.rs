@@ -427,3 +427,31 @@ fn an_incomplete_change_is_named_and_does_not_hide_complete_ones() {
         assert!(err.message().contains(part), "{}", err.message());
     }
 }
+
+#[test]
+fn rejecting_a_deletion_of_inserted_text_reveals_the_insertion_until_reviewed() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes xmlns:dc="http://purl.org/dc/elements/1.1/"><text:changed-region text:id="stack"><text:deletion><office:change-info><dc:creator>Second</dc:creator></office:change-info><text:p>added</text:p></text:deletion><text:insertion><office:change-info><dc:creator>First</dc:creator></office:change-info></text:insertion></text:changed-region></text:tracked-changes><text:p>A<text:change text:change-id="stack"/>B</text:p>"#,
+    );
+    assert_eq!(
+        text(&review(&file, "/revision", "reject"), "/body/p[1]"),
+        "AB"
+    );
+    let one = review(&file, "/revision[1]", "reject");
+    assert_eq!(text(&one, "/body/p[1]"), "AaddedB");
+    assert_eq!(text(&one, "/revision[1]"), "added");
+    assert_eq!(
+        prop(&one, "/revision[1]", "author").as_deref(),
+        Some("First")
+    );
+    assert_eq!(prop(&one, "/revision[1]", "type").as_deref(), Some("ins"));
+    assert_eq!(
+        text(&review(&one, "/revision", "reject"), "/body/p[1]"),
+        "AB"
+    );
+    assert_eq!(
+        text(&review(&file, "/revision[1]", "accept"), "/body/p[1]"),
+        "AB"
+    );
+}

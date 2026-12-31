@@ -117,14 +117,18 @@ pub(super) fn set(
     )?;
     bound(LimitKind::Operations, ids.len(), limits.max_operations())?;
     let mut edit = file.body_edit()?;
-    edit.review_changes(&ids, review)
-        .map_err(|error| match error {
-            litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(reason)) => {
-                crate::Error::new(Code::UnsupportedProperty, reason)
-                    .with_format(litchi_core::FileFormat::Odt)
-                    .with_property_wire(name)
-            },
-            error => staging_error(error).with_property_wire(name),
-        })?;
+    if all(target) && review == Review::Reject {
+        edit.reject_all_changes()
+    } else {
+        edit.review_changes(&ids, review)
+    }
+    .map_err(|error| match error {
+        litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(reason)) => {
+            crate::Error::new(Code::UnsupportedProperty, reason)
+                .with_format(litchi_core::FileFormat::Odt)
+                .with_property_wire(name)
+        },
+        error => staging_error(error).with_property_wire(name),
+    })?;
     finish(file, edit, ids.len(), limits)
 }

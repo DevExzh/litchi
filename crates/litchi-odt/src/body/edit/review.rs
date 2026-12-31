@@ -203,6 +203,7 @@ struct Selected<'a> {
     kind: ChangeType,
     declaration: &'a str,
     deleted: Option<&'a str>,
+    inserted: bool,
     found: bool,
 }
 
@@ -257,9 +258,26 @@ impl BodyEdits {
     }
 
     #[inline(never)]
-    pub(crate) fn review(&mut self, body: Body<'_>, ids: &[&str], reject: bool) -> Result<()> {
+    pub(crate) fn review(
+        &mut self,
+        body: Body<'_>,
+        selection: Option<&[&str]>,
+        reject: bool,
+    ) -> Result<()> {
+        let all;
+        let ids = match selection {
+            Some(ids) => ids,
+            None => {
+                all = body
+                    .revisions()?
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>();
+                &all
+            },
+        };
         let mut blocked = 0;
-        self.apply_review(body, ids, reject, &mut blocked)
+        self.apply_review(body, ids, reject, selection.is_none(), &mut blocked)
             .map_err(|error| {
                 let Error::Unsupported(reason) = error else {
                     return error;
@@ -283,6 +301,7 @@ impl BodyEdits {
         body: Body<'_>,
         ids: &[&str],
         reject: bool,
+        all: bool,
         blocked: &mut usize,
     ) -> Result<()> {
         let index = body.tree().revisions.as_ref().ok_or_else(unsupported)?;
@@ -314,20 +333,36 @@ impl BodyEdits {
                 *blocked = i;
                 let mut children = direct_children(inner)?.into_iter();
                 let (name, range) = children.next().ok_or_else(unsupported)?;
-                let deleted = children
-                    .find(|(n, _)| prefixes.is(n.as_bytes(), Ns::Text, "deletion"))
+                let next = children.next();
+                let inserted = next
+                    .as_ref()
+                    .is_some_and(|(n, _)| prefixes.is(n.as_bytes(), Ns::Text, "insertion"));
+                let deleted = next
+                    .filter(|(n, _)| prefixes.is(n.as_bytes(), Ns::Text, "deletion"))
                     .map(|(_, r)| &inner[r]);
+                if children.next().is_some() {
+                    return Err(unsupported());
+                }
                 let kind = match prefixes.resolve(name.as_bytes()) {
                     Some((Ns::Text, b"insertion")) => ChangeType::Insertion,
                     Some((Ns::Text, b"deletion")) => ChangeType::Deletion,
                     Some((Ns::Text, b"format-change")) => ChangeType::FormatChange,
                     _ => return Err(unsupported()),
                 };
-                let declaration = &inner[range];
+                let declaration = &inner[range.clone()];
+                // Rejecting one deletion uncovers the insertion below it.
+                // Reject All disposes of both layers at the same marker.
+                let span = if reject && !all && inserted && kind == ChangeType::Deletion {
+                    let base = span.start + tag.len();
+                    base + range.start..base + range.end
+                } else {
+                    span
+                };
                 selected[i] = Some(Selected {
                     kind,
                     declaration,
                     deleted,
+                    inserted,
                     found: false,
                 });
                 self.replace_revision(body, span, "")?;
@@ -414,6 +449,32 @@ impl BodyEdits {
                 }
                 self.changed_input(parent);
                 self.replace_revision(body, span, &restored)?;
+                continue;
+            }
+            if reject && change.inserted && kind == ChangeType::Deletion {
+                if all {
+                    self.replace_revision(body, span, "")?;
+                } else {
+                    let parent = body.node(*parent).ok_or_else(unsupported)?;
+                    let content = restore(change.declaration, parent)?;
+                    let mut value = String::new();
+                    for (local, following) in
+                        [("change-start", content.as_str()), ("change-end", "")]
+                    {
+                        prefixes.tag(&mut value, "<", Ns::Text, local, "");
+                        super::push_attribute(
+                            &mut value,
+                            prefixes,
+                            Ns::Text,
+                            "change-id",
+                            id.as_ref(),
+                        );
+                        value.push_str("/>");
+                        value.push_str(following);
+                    }
+                    self.changed_input(parent);
+                    self.replace_revision(body, span, &value)?;
+                }
                 continue;
             }
             if reject == ranged {

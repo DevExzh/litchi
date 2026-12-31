@@ -18,8 +18,18 @@ impl Edit {
         action: crate::tracked_changes::Review,
     ) -> FamilyResult<&mut Self> {
         self.stage_body(|edits, body| {
-            edits.review(body, ids, action == crate::tracked_changes::Review::Reject)
+            edits.review(
+                body,
+                Some(ids),
+                action == crate::tracked_changes::Review::Reject,
+            )
         })
+    }
+
+    /// Reject every body change, including insertions hidden by deletions.
+    #[doc(hidden)]
+    pub fn reject_all_changes(&mut self) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.review(body, None, true))
     }
 
     /// Edit one position in a Writer table or row.
