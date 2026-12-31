@@ -2154,12 +2154,7 @@ fn durable_destination_text<'a>(
         },
         "header-footer-text.replace" => {
             let target = super::parse_header_footer_target(&operation.target)?;
-            Ok(super::header_footer(source, target)?
-                .paragraphs
-                .get(target.paragraph)
-                .ok_or(Error::DestinationOutOfRange("header/footer paragraph"))?
-                .text
-                .as_ref())
+            super::header_text(source, target)
         },
         "annotation-text.replace" => {
             let index = super::parse_annotation_target(&operation.target)?;
@@ -2167,7 +2162,9 @@ fn durable_destination_text<'a>(
         },
         "note-text.replace" => {
             let index = super::parse_note_target(&operation.target)?;
-            Ok(super::note(source, index)?.content.as_ref())
+            source
+                .note_paragraph_text(index)
+                .ok_or(Error::DestinationOutOfRange("note"))
         },
         "shape-text.replace" => {
             let index = super::parse_shape_target(&operation.target)?;

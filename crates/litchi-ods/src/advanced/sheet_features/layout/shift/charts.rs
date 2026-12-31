@@ -23,8 +23,8 @@ pub(in crate::advanced) fn chart_member(package: &sf::Archive, path: &str) -> Re
 }
 
 impl Grid<'_> {
-    /// A move carries the whole frame. Only a rename changes the end
-    /// marker and the list of ranges that trigger a refresh.
+    /// Update the chart's refresh ranges even on a different sheet.
+    /// The enclosing frame shares the picture anchor rules for line edits.
     pub(super) fn chart_frame(
         &self,
         frame: usize,
@@ -32,9 +32,6 @@ impl Grid<'_> {
         selected: bool,
         edits: &mut Vec<Splice>,
     ) -> Result<bool> {
-        if change.rows().is_some() {
-            return Ok(false);
-        }
         let mut object = None;
         for (i, child) in sf::drawing::descendants(self.spans, frame) {
             if child.parent == object
@@ -67,9 +64,10 @@ impl Grid<'_> {
             );
         }
         if let Change::Rename(_) = change {
-            for i in [frame, object] {
-                self.chart_addresses(self.xml, self.spans, i, change, edits)?;
-            }
+            self.chart_addresses(self.xml, self.spans, frame, change, edits)?;
+        }
+        if matches!(change, Change::Rename(_)) || change.rows().is_some() {
+            self.chart_addresses(self.xml, self.spans, object, change, edits)?;
         }
         Ok(true)
     }
@@ -121,7 +119,7 @@ impl Grid<'_> {
     }
 
     /// A chart can occur in several frames. Publish its changes just once.
-    pub(super) fn rename_charts(
+    pub(super) fn update_charts(
         &self,
         change: Change<'_>,
         parts: &mut Vec<XmlSplicePublication>,
@@ -191,8 +189,9 @@ impl Grid<'_> {
                 }
             }
             if !edits.is_empty() {
-                if let (Some(name), Change::Rename(to)) = (local, change)
-                    && (self.is_sheet(&name) || name.to_lowercase() == to.to_lowercase())
+                if let Some(name) = local
+                    && (self.is_sheet(&name)
+                        || matches!(change, Change::Rename(to) if name.to_lowercase() == to.to_lowercase()))
                 {
                     if !workbook && self.is_sheet(&name) {
                         continue;

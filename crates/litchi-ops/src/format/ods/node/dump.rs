@@ -2,8 +2,13 @@
 use super::{CellValue, Format, Item, Node, Result, cell_type};
 
 impl<'f> Node<'f> {
-    pub(crate) fn dump_props(&self, omitted: &mut bool) -> Result<Format<'f>> {
-        self.file.finish(|| self.project_props(Some(omitted), true))
+    pub(crate) fn dump_props(
+        &self,
+        omitted: &mut bool,
+        number: &mut Option<&'static str>,
+    ) -> Result<Format<'f>> {
+        self.file
+            .finish(|| self.project_props(Some((omitted, number)), true))
     }
 
     /// Only retype the display when it reproduces the stored scalar.
