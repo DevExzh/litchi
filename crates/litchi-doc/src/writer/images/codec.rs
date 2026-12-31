@@ -209,6 +209,19 @@ fn write_shape_container(out: &mut Vec<u8>, shape_id: u32, alt: &str, crop: [i32
     );
     out.extend_from_slice(&shape_id.to_le_bytes());
     out.extend_from_slice(&(SP_FLAG_HAVE_ANCHOR | SP_FLAG_HAVE_SHAPE_TYPE).to_le_bytes());
+    write_picture_properties(out, crop, OPT_PIB_FIRST_BSE, alt, extra);
+    // OfficeArtClientAnchor: empty for inline pictures.
+    write_record_header(
+        out,
+        VERSION_ATOM,
+        0,
+        RECORD_CLIENT_ANCHOR,
+        CLIENT_ANCHOR_PAYLOAD_LEN,
+    );
+    out.extend_from_slice(&[0; CLIENT_ANCHOR_PAYLOAD_LEN as usize]);
+}
+
+fn write_picture_properties(out: &mut Vec<u8>, crop: [i32; 4], bse: u32, alt: &str, extra: u32) {
     // OfficeArtOPT properties are sorted by id, with complex data last.
     let count = 1 + crop.iter().filter(|v| **v != 0).count() as u16 + u16::from(!alt.is_empty());
     write_record_header(out, VERSION_OPT, count, RECORD_OPT, OPT_PAYLOAD_LEN + extra);
@@ -219,21 +232,12 @@ fn write_shape_container(out: &mut Vec<u8>, shape_id: u32, alt: &str, crop: [i32
         }
     }
     out.extend_from_slice(&OPT_PIB_BLIP_INDEX.to_le_bytes());
-    out.extend_from_slice(&OPT_PIB_FIRST_BSE.to_le_bytes());
+    out.extend_from_slice(&bse.to_le_bytes());
     if !alt.is_empty() {
         out.extend(0xc381u16.to_le_bytes()); // wzDescription
         out.extend((OPT_PAYLOAD_LEN + extra - u32::from(count) * 6).to_le_bytes());
         out.extend(alt.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
     }
-    // OfficeArtClientAnchor: empty for inline pictures.
-    write_record_header(
-        out,
-        VERSION_ATOM,
-        0,
-        RECORD_CLIENT_ANCHOR,
-        CLIENT_ANCHOR_PAYLOAD_LEN,
-    );
-    out.extend_from_slice(&[0; CLIENT_ANCHOR_PAYLOAD_LEN as usize]);
 }
 
 /// Append an `OfficeArtFBSE` record with the embedded `OfficeArtBlip` record for
@@ -336,7 +340,7 @@ pub(crate) fn write_picture_block(
     out: &mut Vec<u8>,
     limits: ImageLimits,
 ) -> Result<(), WriteError> {
-    write_inline_block(picture, shape_id, "", [0; 4], out, limits)
+    write_inline_block(picture, shape_id, "", picture.crop, out, limits)
 }
 
 /// Crop edges are signed 16.16 fractions in left, top, right, bottom order.
@@ -493,8 +497,9 @@ fn write_dg_container(
         out.extend_from_slice(&(SP_FLAG_HAVE_ANCHOR | SP_FLAG_HAVE_SHAPE_TYPE).to_le_bytes());
         match &shape.content {
             // OfficeArtOPT: pib referencing this picture's BSE.
-            FloatingShapeContent::Picture(_) => {
-                write_opt_record(out, &[(OPT_PIB_BLIP_INDEX, bse_index)]);
+            FloatingShapeContent::Picture(picture) => {
+                let extra = 6 * picture.crop.iter().filter(|v| **v != 0).count() as u32;
+                write_picture_properties(out, picture.crop, bse_index, "", extra);
                 bse_index += 1;
             },
             // OfficeArtOPT: fill/line colors and boolean style properties.

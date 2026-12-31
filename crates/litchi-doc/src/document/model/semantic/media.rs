@@ -55,13 +55,25 @@ impl Document {
         &self,
         image: &crate::image::Image,
     ) -> std::result::Result<Option<String>, crate::image::ImageError> {
+        self.image_attributes(image).map(|(alt, _)| alt)
+    }
+
+    /// Read the description and signed 16.16 crop fractions of an inline
+    /// or floating picture in left, top, right, bottom order.
+    ///
+    /// # Errors
+    /// Returns an error if the picture block or its shape is unreadable.
+    pub fn image_attributes(
+        &self,
+        image: &crate::image::Image,
+    ) -> std::result::Result<(Option<String>, [i32; 4]), crate::image::ImageError> {
         if let Some((header, shape_id)) = image.drawing_reference() {
-            return self.0.drawing_images.description(header, shape_id);
+            return self.0.drawing_images.attributes(header, shape_id);
         }
         let data_stream = self.get_data_stream(image.pic_offset()).ok_or(
             crate::image::ImageError::InvalidPicOffset(image.pic_offset()),
         )?;
-        image.inline_attributes(data_stream).map(|(alt, _)| alt)
+        image.inline_attributes(data_stream)
     }
 
     pub(super) fn floating_image_at(
