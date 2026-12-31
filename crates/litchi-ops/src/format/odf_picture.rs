@@ -68,7 +68,7 @@ pub(crate) fn dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
 }
 
 #[inline(never)]
-pub(super) fn natural(bytes: &[u8], [w, h]: [u32; 2]) -> [i64; 2] {
+pub(crate) fn natural(bytes: &[u8], [w, h]: [u32; 2]) -> [i64; 2] {
     let (x, y) = png_dpi(bytes)
         .or_else(|| jpeg_dpi(bytes))
         .filter(|&(x, y)| x > 0. && y > 0.)
