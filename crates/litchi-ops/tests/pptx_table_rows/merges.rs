@@ -93,6 +93,13 @@ fn contradictory_cells_refuse_grid_edits_without_partial_changes() {
     ] {
         let file = marked(data);
         let before = file.to_bytes().unwrap();
+        assert!(
+            file.set(
+                "/slide[1]/table[1]/tr[1]/tc[2]",
+                Props::from_wire([("fill", "123456")])
+            )
+            .is_err()
+        );
         for axis in ["tr", "col"] {
             let error = file.add(TABLE, insert(axis)).unwrap_err();
             assert_eq!(error.code(), Code::UnsupportedType, "{error}");

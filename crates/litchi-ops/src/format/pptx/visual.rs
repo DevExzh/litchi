@@ -547,12 +547,11 @@ impl super::TableItem {
         let table = self.table.table_index()?;
         let (r, c) = (self.row as usize, self.column as usize);
         let selected = table.cell(r, c)?;
-        let mut properties = selected
+        let properties = selected
             .map(Cell::properties)
             .transpose()?
             .unwrap_or_default();
         match table.format_anchor(r, c) {
-            Ok(None) => Ok((selected, properties)),
             Ok(Some((row, col))) => {
                 let anchor = table.cell(row, col)?;
                 let mut visible = anchor
@@ -562,13 +561,9 @@ impl super::TableItem {
                 visible.borders = properties.borders;
                 Ok((anchor, visible))
             },
-            Err(_) => {
-                // An inconsistent rectangle has no provable visible cell.
-                let borders = properties.borders;
-                properties = Default::default();
-                properties.borders = borders;
-                Ok((None, properties))
-            },
+            // Preserve the local projection on damaged grids. Writes require
+            // a validated rectangle before redirecting to another cell.
+            Ok(None) | Err(_) => Ok((selected, properties)),
         }
     }
 
