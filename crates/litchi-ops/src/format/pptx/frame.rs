@@ -514,6 +514,21 @@ impl Pptx {
                 || axes.iter().any(Option::is_some)
                 || (kind == Kind::Connector && drawing.line_fill.is_some()));
         let unavailable = |e: litchi_pptx::Error| {
+            if kind == Kind::Group
+                && let Some(reason) = e.refusal()
+                && matches!(reason.operation(), "width" | "height")
+            {
+                // Keeping the aspect ratio can change an axis the user omitted.
+                let key = match (axes[2], axes[3]) {
+                    (None, _) => "height",
+                    (_, None) => "width",
+                    _ => reason.operation(),
+                };
+                return super::write::request::spelled(
+                    props,
+                    error(Code::UnsupportedProperty, reason.reason()).with_property_wire(key),
+                );
+            }
             if shape_operation
                 && e.refusal().is_some_and(|reason| {
                     reason.kind() == litchi_core::edit::RefusalKind::UnsupportedProperty

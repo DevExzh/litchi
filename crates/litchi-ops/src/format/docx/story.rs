@@ -115,6 +115,19 @@ impl Docx {
         let kind = node.kind_name();
         let paragraph = kind.eq_ignore_ascii_case("p") || kind.eq_ignore_ascii_case("paragraph");
         let run = kind.eq_ignore_ascii_case("r") || kind.eq_ignore_ascii_case("run");
+        if (paragraph || run)
+            && parent
+                .address
+                .steps()
+                .iter()
+                .any(|s| s.kind == Kind::TextBox || is_story(s.kind))
+            && let Some(meta) =
+                super::structure::tracked::Insertion::parse(node.props())?.and_then(|p| p.metadata)
+        {
+            return Err(error(Code::UnsupportedProperty,
+                "tracking additions in headers, footers, notes and text boxes is unavailable. Add the text without tracking or edit the main body")
+                .with_property_wire(meta.key));
+        }
         if paragraph && parent.element_kind() == Kind::TextBox {
             return self.add_box_paragraph(editor, parent, node).map(Ok);
         }

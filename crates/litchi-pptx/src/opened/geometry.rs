@@ -7,6 +7,8 @@
 //! that distinction explicit.  It never serializes a shape or reconstructs a
 //! namespace context from a guessed prefix.
 
+mod models;
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -149,6 +151,7 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
             source,
         })?;
 
+    let mut groups = Vec::new();
     for &(position, requested) in replacements {
         let index = position.get();
         if !selected.insert(index) {
@@ -209,8 +212,19 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
         if current_bounds == requested {
             continue;
         }
+        if matches!(shape, crate::shape::Shape::Group(_))
+            && (current.width, current.height) != (requested.2, requested.3)
+            && memchr::memmem::find(&xml[span.clone()], b"model3d").is_some()
+        {
+            groups.push(models::Scale {
+                span,
+                before: [current.width, current.height],
+                after: [requested.2, requested.3],
+            });
+        }
         append_replacements(&mut edits, current, requested)?;
     }
+    models::resize(xml, &mut groups, &mut edits)?;
 
     if edits.is_empty() {
         return Ok(None);

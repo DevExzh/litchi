@@ -280,10 +280,10 @@ impl File {
     ///
     /// Atomic DOCX batches group consecutive direct-path paragraph/run
     /// formatting sets in one native commit. Text, selectors, metadata and
-    /// structural commands close the group. XLSX batches group distinct direct
-    /// cell payload assignments; repeated cells, fonts and selectors close the
-    /// group. XLSB batches group explicit row heights and column widths with
-    /// compatible direct cell values. Atomic batches also group direct cell
+    /// structural commands close the group. XLSX batches group direct cell
+    /// formats separately from payload assignments. Repeated addresses and
+    /// selectors close the group. XLSB batches group explicit row heights
+    /// and column widths with compatible direct cell values. Atomic batches also group direct cell
     /// removals. Best effort records individual XLSB failures within a
     /// group. If the whole group fails at a known item, the coordinator
     /// retries the preceding items together and dispatches that item alone.
@@ -295,7 +295,7 @@ impl File {
     /// Repeated shapes and selectors close the group.
     /// RTF dump replay groups consecutive additions. Best effort keeps
     /// confirmed refusals at their original positions when retrying the group.
-    /// XLSX row and drawing commands can share
+    /// XLSX row, column and drawing commands can share
     /// a worksheet edit. A failed group is divided in order until the
     /// individual failing command is isolated, including in best-effort mode.
     ///
