@@ -537,3 +537,46 @@ fn edits_beside_a_cell_equation_retain_its_source_and_position() {
     assert!(bytes.contains(r"{\mmath{\mr x}}Right"));
     assert_eq!(file.to_bytes().unwrap(), src);
 }
+
+#[test]
+fn a_batch_retains_only_the_first_and_last_table_snapshots() {
+    use litchi_ops::{EditOptions, ItemResult, batch::Options, transaction::SemanticLimits};
+    let rows = r"\trowd\cellx1440\cellx2880\pard\intbl A\cell B\cell\row ".repeat(128);
+    let bytes = format!(r"{{\rtf1\ansi{rows}}}").into_bytes();
+    let file = open_bytes(bytes.clone()).unwrap();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(bytes.len() * 12)
+        .unwrap()
+        .build()
+        .unwrap();
+    let edits: Vec<_> = (1..=20)
+        .map(|i| {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(format!("/body/tbl[1]/tr[{i}]/tc[1]/p[1]").into());
+            item.props = Some(Props::from_wire([("align", "center")]));
+            item
+        })
+        .collect();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new()
+            .mode(mode)
+            .edit_options(EditOptions::new().semantic_limits(limits));
+        let result = file.batch_with(&edits, &options).unwrap();
+        assert!(
+            result
+                .value()
+                .iter()
+                .all(|item| matches!(item,ItemResult::Applied(a) if a.changed))
+        );
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

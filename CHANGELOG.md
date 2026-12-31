@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - PPTX shapes accept text and formatting even without a text body. Slides inherit text frame settings from layouts and masters, and formatting a covered table cell updates the visible cell.
+- In RTF tables, insert and remove cells, add, remove and move columns, edit text and formatting in inner cells, and find and replace text within an outer cell.
 - DOCX and PPTX dumps restore supported charts and warn when they skip a chart with missing points. In DOCX, PPTX, XLSX and XLSB, use `colorRule` to color columns and bars by value and `--clear colorRule` to remove the rule.
 - In XLSB workbooks with chart sheets, insert worksheets and rename, move, swap or remove tabs. Removing a worksheet with XML-mapped cells keeps the workbook’s XML map.
 - XLS sheet copies preserve formulas and drawings and give workbook names that refer only to the source sheet a local scope on the copy. You can rename and hide chart and macro tabs and query rows by heading. Table edits keep totals in sync. Dumps restore column widths or keep the saved row heights.
@@ -1044,6 +1045,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Moving or removing an RTF paragraph now moves or removes its pictures, notes, fields and equations across a deleted paragraph mark. Paragraph edits also work beside deleted marks after table rows.
 - RTF conversion keeps pictures in headers, footers and table cells, preserves note pictures in DOCX and ODT, and warns about flattened text boxes, omitted pictures and equations.
 - RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
 - PowerPoint ODP files stay editable with linked notes drawings, shape text keeps its first run’s style, and you can edit accessible labels on groups, connectors, charts and pictures. ODF metadata edits preserve Word’s unknown character count.
