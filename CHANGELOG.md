@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In ODS, deleting the first row or column of a merged range unmerges the remaining cells. Moving a covered row or column out of the range shortens the merge.
+- In DOCX, one set can format paragraphs and runs together. Runs added beside a tracked insertion’s runs share its author and revision.
 - DOC paragraphs expose embedded and linked objects as `ole` nodes. Save embedded files or remove inline body objects without deleting storage still in use.
 - PPTX shapes accept text and formatting even without a text body. Slides inherit text frame settings from layouts and masters, and formatting a covered table cell updates the visible cell.
 - In RTF tables, insert and remove cells, add, remove and move columns, edit text and formatting in inner cells, and find and replace text within an outer cell.
@@ -52,6 +53,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - In binary PPT files, you can add, replace, remove and replay embedded WAV sounds and linked audio and video with posters and playback settings. Saving clears the data of sounds and attachments after their last use is removed.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
+- In PPT tables saved by PowerPoint, you can insert, remove or resize rows and columns, merge cells with text, and split them along grid lines while keeping the merged cell’s formatting. When all grid boundaries are visible, PowerPoint grows rows to fit joined text and multiline insertions.
 - In top-level native PPT tables, inserting or removing rows and columns adjusts merged cells. Dumps restore grid sizes and text and warn when merges must be omitted or stacking order can change.
 - In XLSB, you can edit one shared formula cell at a time and replace, clear or remove array and what-if table results by selecting their entire output range.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
@@ -1047,6 +1049,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Listing the equations of a DOC with very many equations takes seconds instead of minutes.
+- Converting DOCX, ODT and RTF to DOC keeps pictures in footnotes and endnotes, prevents duplicated table cells after pictures, and displays placeable WMF and supported Macintosh PICT images in Word.
 - Moving or removing an RTF paragraph now moves or removes its pictures, notes, fields and equations across a deleted paragraph mark. Paragraph edits also work beside deleted marks after table rows.
 - RTF conversion keeps pictures in headers, footers and table cells, preserves note pictures in DOCX and ODT, and warns about flattened text boxes, omitted pictures and equations.
 - RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.

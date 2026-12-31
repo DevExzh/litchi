@@ -190,3 +190,46 @@ fn unused_wrapper_prefixes_do_not_prevent_moving_plain_text() {
     let moved = doc.move_to(first, Placement::after(LINK).unwrap()).unwrap();
     assert!(document_xml(&moved).contains(">text</w:t></w:r></w:customXml>"));
 }
+
+#[test]
+fn adding_beside_an_inserted_run_keeps_the_original_revision() {
+    let original = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Keep</w:t></w:r><w:ins w:author="Ada" w:id="7"><w:r><w:t>Inside</w:t></w:r></w:ins></w:p></w:body></w:document>"#;
+    for (placement, n, expected) in [
+        ("before", 2, "KeepNewInside"),
+        ("after", 3, "KeepInsideNew"),
+    ] {
+        let json = format!(
+            r#"[{{"command":"add","parent":"/body/p[1]","type":"run","{placement}":"/body/p[1]/r[2]","props":{{"text":"New"}}}}]"#
+        );
+        let commands = litchi_ops::batch::from_bytes(json.as_bytes(), &Default::default()).unwrap();
+        let file = open(false, package(original));
+        let single = file.apply(&commands[0]).unwrap();
+        assert_eq!(
+            single.value().path.as_ref().unwrap().to_string(),
+            format!("/body/p[1]/r[{n}]")
+        );
+        assert_eq!(single.file().text().unwrap().trim(), expected);
+        let rejected = single
+            .file()
+            .set(
+                "/revision",
+                litchi_ops::Props::from_wire([("action", "reject")]),
+            )
+            .unwrap();
+        assert_eq!(rejected.text().unwrap().trim(), "Keep");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edited = file.batch(&commands, mode).unwrap();
+            assert_eq!(document_xml(edited.file()), document_xml(single.file()));
+            assert_eq!(
+                edited
+                    .patch()
+                    .inverse()
+                    .apply(edited.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
