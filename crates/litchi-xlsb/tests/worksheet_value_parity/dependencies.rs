@@ -151,3 +151,28 @@ fn formula_free_table_repairs_are_published_once() {
     }
     assert_eq!(repaired, 4);
 }
+
+#[test]
+fn structured_references_use_the_caption_instead_of_a_query_field_id() {
+    let source = include_bytes!(
+        "../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let part = ArchiveReader::new(source, ArchiveLimits::default())
+        .unwrap()
+        .read(TABLE)
+        .unwrap();
+    for caption in ["Value", "Quantity"] {
+        let changed = change(&part, kind::BEGIN_LIST_COL, |d| {
+            // Excel query tables store a field identifier and a display caption.
+            d[20..24].copy_from_slice(&17u32.to_le_bytes());
+            d.splice(24..40, [wide("17"), wide(caption)].concat());
+        });
+        let bytes = replace_part(source, TABLE, &changed, true, false);
+        let package = litchi_xlsb::Package::from_bytes(&bytes).unwrap();
+        let workbook = package.workbook().unwrap();
+        let columns = workbook.tables()[0].columns();
+        // Retain distinct field names if a duplicate caption cannot identify a column.
+        assert_eq!(columns[0], if caption == "Value" { "Value" } else { "17" });
+        assert_eq!(columns[1], "Quantity");
+    }
+}

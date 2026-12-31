@@ -219,3 +219,66 @@ fn a_live_local_name_rebinds_to_the_workbook_declaration_in_either_order() {
         );
     }
 }
+
+#[test]
+fn cross_sheet_local_name_in_a_cell_and_a_name_follows_the_workbook_binding() {
+    let mut builder = Builder::new();
+    builder.add_worksheet(builder::Worksheet::new("Data"));
+    let mut keep = builder::Worksheet::new("Keep");
+    let operand = vec![0x59, 0, 0, 2, 0, 0, 0];
+    keep.set_cell_formula_binary(
+        0,
+        0,
+        CellValue::Int(42),
+        litchi_xlsb::ParsedFormula {
+            rgce: operand.clone(),
+            rgcb: Vec::new(),
+        },
+        false,
+        0,
+    );
+    builder.add_worksheet(keep);
+    for (name, scope, tokens) in [
+        ("Unused", Some(0), vec![0x1e, 1, 0]),
+        ("Sales", Some(0), vec![0x1e, 42, 0]),
+        ("Sales", None, vec![0x1e, 7, 0]),
+        ("Total", None, operand),
+    ] {
+        builder.add_named_range(NamedRange::new(name.into(), scope).with_formula(tokens));
+    }
+    let source = builder.build().unwrap();
+    let value = |p| match super::cell_by_name(p, "Keep") {
+        CellValue::Formula { formula, .. } => formula,
+        _ => panic!("missing formula"),
+    };
+    assert_eq!(value(&source), "Data!Sales");
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Data").unwrap();
+    let commit = edit.commit().unwrap();
+    let after = commit.package();
+    assert_eq!(value(after), "Sales");
+    let names = after.workbook().unwrap().defined_name_entries().unwrap();
+    assert_eq!(names.len(), 2);
+    assert_eq!(names[1].formula.as_deref(), Some("Sales"));
+    assert_eq!(
+        after
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn deletion_keeps_an_admitted_name_without_a_shortcut() {
+    let source = litchi_xlsb::Package::from_bytes(include_bytes!(
+        "../../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet(3usize).unwrap();
+    let after = edit.commit().unwrap();
+    assert_eq!(after.package().workbook().unwrap().sheets().len(), 3);
+}

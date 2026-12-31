@@ -265,7 +265,7 @@ impl Headers {
         }
         publish(file, Ok(commit), maximum, &mut |edit| {
             for table in self.tables.iter().filter(|t| t.changed) {
-                edit.set_table_labels(self.sheet, table.index, &table.list)?;
+                edit.set_table_headings(self.sheet, table.index, &table.list)?;
             }
             Ok(())
         })

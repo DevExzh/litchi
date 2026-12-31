@@ -43,7 +43,7 @@ pub(crate) fn check_destination(file: &super::File, extension: &str) -> super::R
         #[cfg(feature = "docx")]
         super::File::Docx(doc) => doc.template_info()?.0,
         #[cfg(feature = "xlsx")]
-        super::File::Xlsx(book) => book.template_extension(),
+        super::File::Xlsx(book) => book.required_extension(),
         #[cfg(feature = "pptx")]
         super::File::Pptx(deck) => deck.template_info()?.0,
         // PowerPoint 97–2003 distinguishes templates by filename alone.
@@ -53,7 +53,7 @@ pub(crate) fn check_destination(file: &super::File, extension: &str) -> super::R
         if !extension.eq_ignore_ascii_case(name) {
             return Err(Error::new(
                 Code::InvalidArgument,
-                format!("use .{name} to save this template instead of .{extension}"),
+                format!("use .{name} to save this file instead of .{extension}"),
             ));
         }
     } else if !extension.eq_ignore_ascii_case("pot")

@@ -44,7 +44,8 @@ where
     pub(super) last_row: Option<u32>,
     pub(super) buf: Vec<u8>,
     pub(crate) scenarios: Option<crate::package::scenarios::Manager>,
-    pub(super) formula_groups: Vec<Arc<Group>>,
+    pub(super) formula_groups: Vec<((u32, u32), Arc<Group>)>,
+    pub(super) has_what_if_tables: bool,
     /// Merged cells found in the worksheet
     pub merged_cells: Vec<MergedCell>,
     /// Hyperlinks found in the worksheet
