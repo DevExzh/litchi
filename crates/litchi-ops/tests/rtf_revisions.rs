@@ -817,3 +817,28 @@ fn restoring_a_note_names_the_deleted_reference_that_hid_more_changes() {
     }
     assert_eq!(file.to_bytes().unwrap(), source);
 }
+
+#[test]
+fn word_applies_only_the_saved_paragraph_properties() {
+    for saved in [r"\ql", r"\pard\ql"] {
+        let source = format!(
+            r"{{\rtf1\ansi\pard\qr\li720\prauth1{{\*\oldpprops {saved}}}First\par\pard\qr{{\*\oldpprops \pard\qr}}Second\par}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        assert_eq!(file.query("revision").unwrap().count(), 1);
+        let edit = file.apply(item("/revision", "reject")).unwrap();
+        assert_eq!(prop(edit.file(), "/body/p[1]", "align"), "left");
+        assert_eq!(prop(edit.file(), "/body/p[1]", "indent"), "36pt");
+        assert!(edit.value().warnings.is_empty());
+    }
+}
+
+#[test]
+fn paragraph_changes_in_text_boxes_use_the_local_alignment() {
+    let source = br"{\rtf1\ansi\pard\ql {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \pard\qr\prauth0{\*\oldpprops \pard\ql}Label\par}}}After\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let edit = file.apply(item("/revision[1]", "reject")).unwrap();
+    let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+    assert!(raw.contains(r"\ql Label\par"), "{raw}");
+    assert!(raw.ends_with(r"After\par}"));
+}

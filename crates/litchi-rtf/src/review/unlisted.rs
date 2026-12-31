@@ -150,15 +150,16 @@ impl crate::Package {
     }
 
     fn scan_unlisted(&self, input: &str) -> crate::Result<Vec<UnlistedChange>> {
-        let mut listed: Vec<_> = self
-            .model()
-            .text_provenance()
-            .tracking
-            .iter()
-            .flat_map(|tracking| &tracking.parts)
-            .filter(|part| matches!(part.role, Role::Mark | Role::Previous))
-            .map(|part| part.bytes.clone())
-            .collect();
+        let mut listed = Vec::new();
+        if let Some(t) = &self.model().text_provenance().tracking {
+            listed.extend_from_slice(&t.unchanged);
+            listed.extend(
+                t.parts
+                    .iter()
+                    .filter(|part| matches!(part.role, Role::Mark | Role::Previous))
+                    .map(|part| part.bytes.clone()),
+            );
+        }
         listed.sort_unstable_by_key(|range| range.start);
         let mut listed = listed.into_iter().peekable();
 
@@ -202,11 +203,6 @@ impl crate::Package {
                         _ => None,
                     };
                     if let Some(place) = format
-                        && !(place == ChangePlace::ParagraphFormat
-                            && matches!(
-                                tokens.get(i + 2 + usize::from(starred)),
-                                Some(Token::CloseBrace)
-                            ))
                         && !is_listed
                         && !scope.skipped
                     {

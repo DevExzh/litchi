@@ -65,6 +65,8 @@ impl crate::Package {
 pub(crate) struct Tracking {
     pub changes: Vec<TrackedChange>,
     pub parts: Vec<Part>,
+    /// Saved paragraph definitions that Word treats as unchanged.
+    pub unchanged: Vec<Range<usize>>,
     /// End of the outer field, equation or drawing already visited.
     pub embedded_end: usize,
     pub open_move: Option<usize>,
