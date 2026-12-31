@@ -277,6 +277,16 @@ fn replay(script: &str, scratch: &Path, bin: &Path) -> Replay {
             fs::copy(entry.path(), work.join(&name)).expect("copy script input");
         }
     }
+    if script == "ppt/3d-model.sh" {
+        // The example omits its sun asset. Exercise the same GLB operations
+        // with the triangle from the PowerPoint import fixtures.
+        fs::create_dir(work.join("models")).unwrap();
+        fs::copy(
+            manifest_dir().join("../../test-data/microsoft-office/assets/colored-triangle-007.glb"),
+            work.join("models/sun.glb"),
+        )
+        .unwrap();
+    }
     let name = source_path.file_name().expect("script name");
     let source = fs::read_to_string(&source_path).expect("script text");
     fs::write(work.join(name), instrument(&source)).expect("instrumented script");
