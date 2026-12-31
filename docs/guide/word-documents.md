@@ -1157,7 +1157,7 @@ an end marker without its start.
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
 
-## Inline pictures in binary Word documents
+## Pictures in binary Word documents
 
 Add a `picture` to a paragraph in the body, a table cell, a header, a footer
 or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG
@@ -1183,9 +1183,24 @@ A DOC dump keeps inline pictures it can replay. If pictures would displace
 tables or comments, the dump keeps those first. A warning gives the number
 of skipped pictures and the first affected location.
 
-You cannot remove an inline picture directly. Replacing its bitmap with
-`set` and `src` requires the same image format and encoded byte length.
-Word pictures with unsupported storage layouts cannot be replaced this way.
+On an existing inline picture, `set` changes only the dimensions and crop
+edges you supply. Replacing `src` keeps the display size, cropping and alt
+text unless you also set them. Move a picture to a paragraph with `--to`,
+place it beside a run or picture with `--before` or `--after`, or copy it
+with `add --from`.
+
+```sh
+litchi set report.doc '/body/p[1]/picture[1]' --prop src=logo.png --prop width=3cm --prop cropLeft=5
+litchi add report.doc '/body/p[2]' --from '/body/p[1]/picture[1]'
+litchi move report.doc '/body/p[1]/picture[1]' --to '/header[1]/p[1]'
+litchi remove report.doc '/body/p[2]/picture[1]'
+```
+
+A floating picture has `floating=true`. You can change its `alt` text and
+remove it when it has an independent body anchor. Replacing a floating
+bitmap requires an unshared image of the same format and encoded length.
+Edit an embedded object through its owner. Its preview cannot be edited as
+an independent picture.
 
 ## DOCX pictures
 

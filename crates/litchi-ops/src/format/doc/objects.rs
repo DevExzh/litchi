@@ -16,9 +16,9 @@ pub(crate) struct Picture {
     /// `None` when the picture's payload cannot be read; the anchor is
     /// still listed so sibling addresses stay stable.
     extension: Option<&'static str>,
-    alt: Option<String>,
-    crop: [i32; 4],
-    extent: Option<(i32, i32)>,
+    pub(super) alt: Option<String>,
+    pub(super) crop: [i32; 4],
+    pub(super) extent: Option<(i32, i32)>,
     /// The object's program identifier when the picture is the cached
     /// preview in an `EMBED` or `LINK` field result.
     prog_id: Option<String>,

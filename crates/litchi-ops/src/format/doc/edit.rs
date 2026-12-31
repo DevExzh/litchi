@@ -1678,6 +1678,9 @@ impl Doc {
         let result = (|| {
             let nav = Nav::new(self);
             let node = crate::path::resolve::get(&nav, &path)?;
+            if let super::node::Item::Picture(pic) = node.item() {
+                return super::marks_write::picture::move_picture(&node, pic, &placement, limits);
+            }
             if node.element_kind() == super::spec::Kind::Section {
                 return super::marks_write::section::move_break(&node, &nav, &placement, limits);
             }
