@@ -154,8 +154,8 @@ fn stale(
                 }),
             };
             if (!local_change
-                && presence::local_only(xml, &sheet.data.has_formulas, &|name, named| {
-                    matches!(event, Event::Values) && resolve.unchanged(position, name, named)
+                && presence::local_only(xml, &sheet.data.has_formulas, &|name, binding| {
+                    matches!(event, Event::Values) && resolve.unchanged(position, name, binding)
                 }))
                 || !has_formulas(&sheet, book)
             {
