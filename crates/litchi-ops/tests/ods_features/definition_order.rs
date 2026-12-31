@@ -215,6 +215,16 @@ fn qualified_references_follow_the_local_name_only() {
     let book =
         super::structure::packed(&part(&book, "content.xml").replace("<table:table-row/>", other))
             .must();
+    let moved = book
+        .set(
+            "/namedrange[1]",
+            props! {Key::wire("scope")=>"Other",Key::wire("name")=>"Cost"},
+        )
+        .must();
+    assert_eq!(
+        super::prop(&moved, "/Other/A1", "formula").as_deref(),
+        Some("of:=$Other.Cost+$$Rate")
+    );
     for (index, expected) in [(1, "of:=$'S'.Cost+$$Rate"), (2, "of:=$'S'.Rate+$$Cost")] {
         let file = book
             .set(
