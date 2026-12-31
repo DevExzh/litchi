@@ -486,7 +486,9 @@ impl Drawings {
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
+        tables: &mut super::tables::Tables,
     ) -> (bool, Groups) {
+        let mut last_bound = None;
         let mut links = Some(self.links);
         // Later items may refer to those that are left out.
         let mut full = false;
@@ -519,6 +521,18 @@ impl Drawings {
                     break;
                 }
                 for (slide, kind, props) in group {
+                    // Only an emitted endpoint creates a solver rule. An
+                    // omitted target can leave a formerly bound line free.
+                    if kind == "connector"
+                        && tables.has_merged()
+                        && last_bound != Some(slide)
+                        && ["from", "to"]
+                            .into_iter()
+                            .any(|key| props.get(crate::Key::wire(key)).is_some())
+                    {
+                        tables.connected(slide, losses);
+                        last_bound = Some(slide);
+                    }
                     let mut item = BatchItem::new("add");
                     item.parent = Some(format!("/slide[{slide}]").into());
                     item.kind = Some(kind.into());
@@ -789,7 +803,7 @@ fn a_conservative_history_estimate_keeps_groups_that_replay() {
     }
     let mut losses = Losses::default();
     REPLAYS.set(0);
-    let (_, pending) = drawings.write(&mut out, &mut history, &mut losses);
+    let (_, pending) = drawings.write(&mut out, &mut history, &mut losses, &mut Default::default());
     let start = out.items.len();
     finish_groups(&mut out, start, pending);
     losses.warn(&mut out);

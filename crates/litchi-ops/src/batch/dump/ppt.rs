@@ -239,11 +239,11 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         keep(out, &mut history, &mut losses, command);
     }
     let (complete, pending) = match drawings {
-        Some(drawings) => drawings.write(out, &mut history, &mut losses),
+        Some(drawings) => drawings.write(out, &mut history, &mut losses, &mut tables),
         None => (true, Vec::new()),
     };
     let group_end = out.items.len();
-    let tables_complete = tables.write(out, &mut history, &mut losses, complete);
+    let tables_complete = tables.write_plain(out, &mut history, &mut losses, complete);
     let objects = pictures.write(
         reader,
         out,
@@ -251,9 +251,11 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         &mut losses,
         complete && tables_complete,
     );
-    losses.warn(out);
-    // Give the existing metadata command priority. Keep it last so its
-    // property streams do not grow the preceding snapshots.
+    // Reserve metadata, print settings and embedded objects before optional tables.
+    if !tables.has_merged() {
+        losses.warn(out);
+    }
+    // Print settings precede metadata so they need no property streams.
     let position = out.items.len();
     super::metadata::emit(out, source, history.total());
     if let Some(doc) = print {
@@ -304,7 +306,13 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         objects.write(reader, out, &mut history, &mut omitted, before);
         omitted.warn(out);
     }
+    // Merged tables are an optional suffix and stay behind the last group.
+    let crowded = !pending.is_empty();
     drawings::finish_groups(out, group_end, pending);
+    if tables.has_merged() {
+        tables.write_merged(out, &mut history, &mut losses, crowded);
+        losses.warn(out);
+    }
     file.check_source()
 }
 

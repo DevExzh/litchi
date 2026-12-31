@@ -102,12 +102,21 @@ pub(crate) fn remove_with_limits(
     let mut positions = slide_targets(nodes, limits)?;
     admit_structural_targets(positions.len(), limits)?;
     positions.sort_unstable_by(|left, right| right.cmp(left));
-    let native = commit_structural(file, positions.len(), limits, removals, &mut |edit| {
-        for &position in &positions {
-            edit.remove_slide(Position::new(position))?;
-        }
-        Ok(())
-    })?;
+    let mut single = litchi_ppt::package::edit::SlideRemovals::default();
+    let (checks, index) = removals.unwrap_or((&mut single, 0));
+    checks.follow_successors();
+    let native = commit_structural(
+        file,
+        positions.len(),
+        limits,
+        Some((checks, index)),
+        &mut |edit| {
+            for &position in &positions {
+                edit.remove_slide(Position::new(position))?;
+            }
+            Ok(())
+        },
+    )?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }

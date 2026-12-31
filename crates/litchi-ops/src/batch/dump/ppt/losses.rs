@@ -26,10 +26,13 @@ pub(super) enum Loss {
     Objects,
     Previews,
     Pictures,
+    Merges,
+    MergedTables,
+    ConnectedMerges,
 }
 
 /// In the order of [`Loss`].
-static MESSAGES: [&str; 20] = [
+static MESSAGES: [&str; 23] = [
     "PPT dump leaves out tables, charts, groups, further placeholders and shapes that cannot be added",
     "PPT dump leaves out properties of shapes and connectors that cannot be set",
     "PPT dump leaves out connections of connectors to drawings that it leaves out",
@@ -50,6 +53,9 @@ static MESSAGES: [&str; 20] = [
     "PPT dump leaves out linked, unreadable or unsupported objects and objects beyond the replay limits",
     "PPT dump substitutes a page icon for missing or unsupported object previews",
     "PPT dump restores embedded pictures with their size, position, crop and labels. Effects and stacking order can differ",
+    "PPT dump leaves out table merges that exceed replay limits",
+    "PPT dump restores grid sizes and text and places merged tables after pictures and plain tables, so formatting, names and stacking order can differ",
+    "PPT dump leaves out table merges on slides with connected drawings",
 ];
 
 /// The `set` commands that follow the slides, in the order of the dump.
@@ -159,6 +165,9 @@ impl Losses {
 
     pub(super) fn warn(&self, out: &mut Out) {
         for (i, message) in MESSAGES.iter().enumerate() {
+            if i == Loss::Tables as usize && self.kinds & (1 << Loss::MergedTables as usize) != 0 {
+                continue;
+            }
             if self.kinds & (1 << i) != 0 {
                 warning(out, Code::UnsupportedElement, (*message).to_owned());
             }

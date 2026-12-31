@@ -2423,9 +2423,8 @@ fn source_slide_order_rejects_limits_malformed_mce_and_invalid_owners() {
     edit.move_slide(Position::new(0), Position::new(2)).unwrap();
     let commit = edit.commit().unwrap();
     output.clear();
-    assert_refused_kind!(
-        editor.publish_slide_order_commit_to_stream(&mut output, &commit),
-        SlideOrderRefusal::PresentationProperties.kind()
-    );
-    assert!(output.is_empty());
+    editor
+        .publish_slide_order_commit_to_stream(&mut output, &commit)
+        .unwrap();
+    assert_eq!(slide_ids(&output), vec![257, 258, 256]);
 }

@@ -613,5 +613,49 @@ fn replay_counts_a_group_once_beside_an_object_a_picture_and_a_table() {
     }
 }
 
+#[test]
+fn replay_keeps_groups_beside_plain_and_merged_tables() {
+    let mut merge = BatchItem::new("set");
+    merge.path = Some(format!("{SLIDE}/table[2]/row[1]/cell[1]").into());
+    merge.props = Some(Props::from_wire([("colspan", "2")]));
+    let table = |data: &'static str| add("table", &[("rows", "2"), ("cols", "2"), ("data", data)]);
+    let file = blank()
+        .batch(
+            [
+                table("a,b;c,d"),
+                drawings()[0].clone(),
+                drawings()[1].clone(),
+                add("group", &[("shapes", "2,3"), ("name", "Pair")]),
+                table("e,;g,h"),
+                merge,
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    assert_eq!(property(&file, &format!("{SLIDE}/group[1]"), "zorder"), "2");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(file.dump().unwrap().items(), mode)
+            .unwrap()
+            .into_file();
+        for (path, key) in [
+            ("group[1]", "name"),
+            ("group[1]", "zorder"),
+            ("table[1]", "zorder"),
+            ("table[2]", "zorder"),
+            ("table[2]/row[1]/cell[1]", "colspan"),
+        ] {
+            let path = format!("{SLIDE}/{path}");
+            assert_eq!(
+                property(&file, &path, key),
+                property(&replay, &path, key),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
 #[path = "ppt_groups/adjustments.rs"]
 mod adjustments;

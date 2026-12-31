@@ -184,16 +184,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "set",
-            element: "slide",
-            context: "background-fill",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "Use a direct fill on a page with a unique background rectangle",
-        reason: "A slide without a unique background shape cannot accept a fill, so change its background in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "add",
             element: "notes",
             context: "notes-page",
@@ -226,11 +216,11 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         subject: Subject::OperationWire {
             verb: "add",
             element: "slide",
-            context: "layout-placeholders",
+            context: "slide-duplication",
         },
-        code: Code::InvalidValue,
-        follow_up: "Use a binary layout name, type or number with matching master placeholders",
-        reason: "A slide copy cannot also specify a layout or text, so use duplicateFrom alone and edit the copy afterwards.",
+        code: Code::UnsupportedCapability,
+        follow_up: "Duplicate the slide in PowerPoint",
+        reason: "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -289,8 +279,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Insert at a grid edge outside merged cells",
-        reason: "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -299,8 +289,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Insert at a grid edge outside merged cells",
-        reason: "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -309,8 +299,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Select a single row or column that leaves a visible grid",
-        reason: "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -319,8 +309,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Select a single row or column that leaves a visible grid",
-        reason: "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -349,8 +339,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-slide-dependencies",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT dependency-preserving slide removal",
-        reason: "A slide with unresolved dependencies cannot be removed, so remove references to it in PowerPoint first.",
+        follow_up: "Resolve review history or change the active slide show range in PowerPoint",
+        reason: "If review history or a numbered slide show range blocks slide removal, resolve the reviews or change the range in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {

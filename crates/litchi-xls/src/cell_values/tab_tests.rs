@@ -232,6 +232,7 @@ fn remove_drops_a_tab_and_restores_exactly() {
     edit.remove_sheet(Selector::Name("DROP")).unwrap();
     let (target, patch) = edit.commit().unwrap().into_parts();
     assert_eq!(names(&target), ["Keep"]);
+    assert!(target.inner.shared_strings.is_empty());
     assert_eq!(
         contents(target.bytes()),
         [("Keep".into(), vec!["0:0=Float(1.0)".to_string()])]
@@ -249,7 +250,30 @@ fn remove_drops_a_tab_and_restores_exactly() {
 }
 
 #[test]
-fn remove_refuses_the_last_tab_and_referenced_tabs() {
+fn removal_keeps_shared_strings_and_remaps_later_slots_across_continue_records() {
+    let mut builder = crate::Builder::new();
+    let drop = builder.add_worksheet("Drop").unwrap();
+    let keep = builder.add_worksheet("Keep").unwrap();
+    builder
+        .write_string(drop, 0, 0, &"gone".repeat(3000))
+        .unwrap();
+    builder.write_string(drop, 1, 0, "both").unwrap();
+    builder.write_string(keep, 0, 0, "both").unwrap();
+    builder
+        .write_string(keep, 1, 0, &"漢".repeat(5000))
+        .unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(contents(target.bytes()), contents(&bytes)[1..]);
+    assert_eq!(target.inner.shared_strings.len(), 2);
+    assert_eq!(patch.inverse().apply(&target).unwrap().bytes(), &bytes[..]);
+}
+
+#[test]
+fn removal_requires_a_tab_and_drops_unreferenced_local_names() {
     let source = Snapshot::from_bytes(
         crate::Package::new().unwrap().to_bytes().unwrap(),
         Limits::default(),
@@ -265,15 +289,19 @@ fn remove_refuses_the_last_tab_and_referenced_tabs() {
     let source =
         Snapshot::from_bytes(fixture("SimpleWithPrintArea.xls"), Limits::default()).unwrap();
     let mut edit = source.edit();
-    let refusal = edit.remove_sheet(Selector::Name("Sheet1"));
+    edit.remove_sheet(Selector::Name("Sheet1")).unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(names(&target), ["Sheet2", "Sheet3"]);
     assert!(
-        matches!(
-            refusal,
-            Err(Error::Refused(_) | Error::PatchConflict { .. } | Error::Internal(_))
-        ),
-        "{refusal:?}"
+        Reader::new(Cursor::new(target.bytes().to_vec()))
+            .unwrap()
+            .defined_names()
+            .is_empty()
     );
-    assert!(edit.tab_change.is_none());
+    assert_eq!(
+        patch.inverse().apply(&target).unwrap().bytes(),
+        source.bytes()
+    );
     // Sheet2 is unreferenced; the name keeps its scope and target.
     let mut edit = source.edit();
     edit.remove_sheet(Selector::Name("Sheet2")).unwrap();
@@ -287,7 +315,7 @@ fn remove_refuses_the_last_tab_and_referenced_tabs() {
 
 /// `FormulaSheetRange.xls` holds 3-D references over a tab range.
 #[test]
-fn three_dimensional_ranges_follow_or_refuse_tab_moves() {
+fn three_dimensional_ranges_follow_surviving_endpoints() {
     let bytes = fixture("FormulaSheetRange.xls");
     let source = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
     let catalog = names(&source);
@@ -313,32 +341,143 @@ fn three_dimensional_ranges_follow_or_refuse_tab_moves() {
     let target = edit.commit().unwrap().into_parts().0;
     assert_eq!(formulas(target.bytes()).len(), before.len());
     assert_eq!(sorted(contents(&bytes)), sorted(contents(target.bytes())));
-    // Splitting a 3-D range by moving an interior tab out is refused, as is
-    // removing a tab a range covers or inserting inside a range.
-    let mut split: Vec<_> = (0..catalog.len()).map(Selector::from).collect();
-    split.swap(2, catalog.len() - 1);
-    split.swap(1, 2);
+    for (removed, expected) in [
+        (1, "Sheet3:Sheet5"),
+        (2, "Sheet2:Sheet5"),
+        (4, "Sheet2:Sheet4"),
+    ] {
+        let mut edit = source.edit();
+        edit.remove_sheet(Selector::from(removed)).unwrap();
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        let cells = formulas(target.bytes());
+        assert_eq!(cells.len(), 2);
+        assert!(
+            !cells.iter().any(|cell| cell.contains("Float(")),
+            "stale results: {cells:?}"
+        );
+        assert!(
+            cells.iter().all(|cell| cell.contains(expected)),
+            "{cells:?}"
+        );
+        assert_eq!(
+            patch.inverse().apply(&target).unwrap().bytes(),
+            source.bytes()
+        );
+        assert_eq!(
+            patch
+                .semantic()
+                .apply(&source)
+                .unwrap()
+                .into_parts()
+                .0
+                .bytes(),
+            target.bytes()
+        );
+    }
     let mut edit = source.edit();
-    let refusals = [
-        edit.reorder_sheets(&[
-            Selector::Position(Position::new(2)),
-            Selector::Position(Position::new(0)),
-            Selector::Position(Position::new(1)),
-            Selector::Position(Position::new(3)),
-            Selector::Position(Position::new(4)),
-        ]),
-        source
-            .edit()
-            .remove_sheet(Selector::Position(Position::new(2))),
-        source.edit().insert_sheet(Position::new(2), "Inside"),
-    ];
+    edit.insert_sheet(Position::new(2), "Inside").unwrap();
+    let added = edit.commit().unwrap().into_parts().0;
     assert!(
-        refusals.iter().all(|result| matches!(
-            result,
-            Err(Error::Refused(_) | Error::PatchConflict { .. } | Error::Internal(_))
-        )),
-        "{refusals:?}"
+        formulas(added.bytes())
+            .iter()
+            .all(|cell| cell.contains("Sheet2:Sheet5"))
     );
+}
+
+#[test]
+fn crossing_a_neighbouring_endpoint_is_not_a_swap() {
+    let source = Snapshot::from_bytes(fixture("FormulaSheetRange.xls"), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(2.into()).unwrap();
+    let source = edit.commit().unwrap().into_parts().0;
+    let mut edit = source.edit();
+    edit.remove_sheet(2.into()).unwrap();
+    let source = edit.commit().unwrap().into_parts().0;
+    for (from, to, span) in [
+        (1, 2, "'Sheet5'!"),
+        (2, 1, "'Sheet2'!"),
+        (0, 0, "'Sheet5:Sheet2'!"),
+    ] {
+        let mut edit = source.edit();
+        if from == to {
+            edit.reorder_sheets(&[0.into(), 2.into(), 1.into()])
+                .unwrap();
+        } else {
+            edit.move_sheet(from, to).unwrap();
+        }
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        let cells = &contents(target.bytes())[0].1;
+        assert!(cells.iter().any(|cell| cell.contains(span)), "{cells:?}");
+        let json = patch.semantic().to_deterministic_json().unwrap();
+        let semantic = SemanticPatch::from_deterministic_json(&json).unwrap();
+        assert_eq!(
+            semantic.apply(&source).unwrap().into_parts().0.bytes(),
+            target.bytes()
+        );
+        let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+        assert_eq!(contents(restored.bytes()), contents(source.bytes()));
+        assert_eq!(
+            patch.inverse().apply(&target).unwrap().bytes(),
+            source.bytes()
+        );
+    }
+}
+
+#[test]
+fn swapping_endpoints_invalidates_order_sensitive_consumers() {
+    let mut bytes = fixture("FormulaSheetRange.xls");
+    // Change the first formula's optimized SUM to CONCATENATE, preserving
+    // the original 3-D operand and the size of the Formula record.
+    let formula = [0x3a, 0, 0, 10, 0, 0, 0xc0, 0x19, 0x10, 0, 0];
+    let at = bytes
+        .windows(formula.len())
+        .position(|w| w == formula)
+        .unwrap();
+    bytes[at + 7..at + 11].copy_from_slice(&[0x42, 1, 0x50, 1]);
+    let source = Snapshot::from_bytes(bytes, Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.reorder_sheets(&[0.into(), 4.into(), 2.into(), 3.into(), 1.into()])
+        .unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    let cells = &contents(target.bytes())[0].1;
+    assert!(
+        cells
+            .iter()
+            .any(|s| s.contains("CONCATENATE") && !s.contains("Float("))
+    );
+    assert!(
+        cells
+            .iter()
+            .any(|s| s.contains("SUM(") && s.contains("Float(60.0)"))
+    );
+    assert_eq!(
+        patch.inverse().apply(&target).unwrap().bytes(),
+        source.bytes()
+    );
+}
+
+#[test]
+fn removing_chart_hosts_and_sources_keeps_the_other_drawings() {
+    for (file, tab) in [
+        ("WithChart.xls", "Sheet1"),
+        ("WithThreeCharts.xls", "Sheet2"),
+        ("SimpleScatterChart.xls", "Chart1"),
+        ("SimpleWithImages.xls", "Sheet1"),
+    ] {
+        let source = Snapshot::from_bytes(fixture(file), Limits::default()).unwrap();
+        let mut edit = source.edit();
+        edit.remove_sheet(Selector::Name(tab)).unwrap();
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        assert!(!names(&target).iter().any(|name| name == tab));
+        assert_eq!(
+            patch.inverse().apply(&target).unwrap().bytes(),
+            source.bytes()
+        );
+        if file == "SimpleWithImages.xls" {
+            assert!(!source.workbook_stream().is_empty());
+            assert!(target.workbook_stream().len() < source.workbook_stream().len() / 2);
+        }
+    }
 }
 
 #[test]
@@ -474,4 +613,245 @@ fn fixture_with_chart_tab_reorders_complete_catalog() {
     let mut expected: Vec<_> = catalog.into_iter().map(|tab| tab.name).collect();
     expected.reverse();
     assert_eq!(names(&target), expected);
+}
+
+#[test]
+fn saved_reorder_without_a_move_keeps_all_original_tabs_in_the_span() {
+    // A saved reorder of FormulaSheetRange.xls from before moves and
+    // swaps had separate rules. The last tab moves to the front of the sum.
+    let json = br#"{"format":"litchi-xls.cell-values","forward_blobs":[],"operations":[{"forward":{"op":"sheet.reorder","preconditions":{"tab_names":["test","Sheet2","Sheet3","Sheet4","Sheet5"]},"target":"workbook/sheets","value":[0,4,1,2,3]},"inverse":{"op":"sheet.reorder","preconditions":{"tab_names":["test","Sheet5","Sheet2","Sheet3","Sheet4"]},"target":"workbook/sheets","value":[0,2,3,4,1]}}],"reverse_blobs":[],"version":1}"#;
+    let old = SemanticPatch::from_deterministic_json(json).unwrap();
+    let source = Snapshot::from_bytes(fixture("FormulaSheetRange.xls"), Limits::default()).unwrap();
+    let moved = old.apply(&source).unwrap().into_parts().0;
+    let formulas = contents(moved.bytes());
+    assert!(
+        formulas[0]
+            .1
+            .iter()
+            .any(|cell| cell.contains("'Sheet5:Sheet4'!"))
+    );
+    let restored = old.inverse().apply(&moved).unwrap().into_parts().0;
+    assert_eq!(restored.bytes(), source.bytes());
+
+    let mut edit = source.edit();
+    edit.reorder_sheets(&[0.into(), 4.into(), 1.into(), 2.into(), 3.into()])
+        .unwrap();
+    let (swapped, patch) = edit.commit().unwrap().into_parts();
+    assert!(
+        contents(swapped.bytes())[0]
+            .1
+            .iter()
+            .any(|cell| cell.contains("'Sheet5:Sheet2'!"))
+    );
+    let saved = patch.semantic().to_deterministic_json().unwrap();
+    let replay = SemanticPatch::from_deterministic_json(&saved).unwrap();
+    assert_eq!(
+        replay.apply(&source).unwrap().into_parts().0.bytes(),
+        swapped.bytes()
+    );
+    assert_eq!(
+        replay
+            .inverse()
+            .apply(&swapped)
+            .unwrap()
+            .into_parts()
+            .0
+            .bytes(),
+        source.bytes()
+    );
+}
+
+#[test]
+fn revision_history_blocks_removal_but_allows_inserting_and_reordering() {
+    for path in [
+        "../../microsoft-office/excel/excel-revisions.xls",
+        "../../govdocs1/xls/216485.xls",
+    ] {
+        let source = Snapshot::from_bytes(fixture(path), Limits::default()).unwrap();
+        let mut edit = source.edit();
+        let error = edit.remove_sheet(0.into()).unwrap_err();
+        assert!(error.to_string().contains("stop sharing"), "{error}");
+        assert!(edit.tab_change.is_none());
+        edit.insert_sheet(Position::new(1), "New").unwrap();
+        edit.commit().unwrap();
+        let mut edit = source.edit();
+        edit.move_sheet(0, 1).unwrap();
+        edit.commit().unwrap();
+    }
+    let source = Snapshot::from_bytes(fixture("WithCustomViews.xls"), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    edit.commit().unwrap();
+}
+
+fn check_window(hide_first: bool, selected_pair: bool, removed: usize, active: u16) {
+    // Give the first sheet a hidden predecessor, or select a second tab.
+
+    let source = Snapshot::from_bytes(fixture("FormulaSheetRange.xls"), Limits::default()).unwrap();
+    let mut stream = source.workbook_stream().to_vec();
+    let offsets = |bytes: &[u8], kind| {
+        Records::new(bytes, litchi_biff::Limits::default())
+            .unwrap()
+            .map_while(std::result::Result::ok)
+            .filter(|r| r.kind().get() == kind)
+            .map(|r| r.offset() + 4)
+            .collect::<Vec<_>>()
+    };
+    let window = offsets(&stream, 0x3d)[0];
+    let flags = offsets(&stream, 0x23e);
+    if hide_first || !selected_pair {
+        let first = offsets(&stream, 0x85)[0];
+        stream[first + 4] = u8::from(hide_first);
+        stream[window + 10] = 1;
+        stream[window + 12] = u8::from(hide_first);
+        stream[flags[0] + 1] &= !6;
+        stream[flags[1] + 1] |= 6;
+    } else {
+        stream[window + 14] = 2;
+        stream[flags[1] + 1] |= 2;
+    }
+    let bytes = tests::rerendered_artifact(&source, &stream);
+    let source = Snapshot::from_bytes(bytes, Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(Selector::from(removed)).unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let window = offsets(after.workbook_stream(), 0x3d)[0];
+    assert_eq!(after.workbook_stream()[window + 14], 1);
+    let reader = Reader::new(Cursor::new(after.bytes())).unwrap();
+    let window = reader.workbook_view().primary_window().unwrap();
+    assert_eq!(window.active_sheet_index(), active);
+    assert_eq!(window.first_visible_sheet_index(), u16::from(hide_first));
+    assert_eq!(window.selected_sheet_count(), 1);
+    assert_eq!(
+        patch.inverse().apply(&after).unwrap().bytes(),
+        source.bytes()
+    );
+}
+
+#[test]
+fn a_hidden_first_tab_stays_hidden_when_the_active_sheet_is_removed() {
+    check_window(true, false, 1, 1);
+}
+#[test]
+fn removing_a_selected_tab_updates_the_group_count() {
+    check_window(false, true, 1, 0);
+    check_window(false, true, 0, 0);
+}
+
+#[test]
+fn removing_the_active_middle_tab_selects_its_right_neighbour() {
+    check_window(false, false, 1, 1);
+}
+
+#[test]
+fn removing_a_chart_keeps_the_picture_store_of_the_other_tab() {
+    let source = Snapshot::from_bytes(
+        fixture("../../microsoft-office/excel/excel-chart-families.xls"),
+        Limits::default(),
+    )
+    .unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let store = |bytes: &[u8]| {
+        let mut data = Vec::new();
+        for r in Records::new(bytes, litchi_biff::Limits::default()).unwrap() {
+            let r = r.unwrap();
+            match r.kind().get() {
+                0xeb => data.extend_from_slice(r.payload()),
+                0x3c if !data.is_empty() => data.extend_from_slice(r.payload()),
+                _ if !data.is_empty() => break,
+                _ => {},
+            }
+        }
+        let start = data.windows(2).position(|p| p == [1, 0xf0]).unwrap();
+        data[start..].to_vec()
+    };
+    assert_eq!(
+        store(after.workbook_stream()),
+        store(source.workbook_stream())
+    );
+    assert_eq!(
+        patch.inverse().apply(&after).unwrap().bytes(),
+        source.bytes()
+    );
+}
+
+#[test]
+fn surviving_charts_forget_deleted_values_categories_and_linked_text() {
+    for (name, removed, expected) in [
+        ("WithChart.xls", 0, 2),
+        ("WithTwoCharts.xls", 0, 4),
+        ("WithThreeCharts.xls", 0, 5),
+        (
+            "../../microsoft-office/excel/excel-values-formulas-chart.xls",
+            1,
+            6,
+        ),
+    ] {
+        let source = Snapshot::from_bytes(fixture(name), Limits::default()).unwrap();
+        let mut edit = source.edit();
+        edit.remove_sheet(Selector::from(removed)).unwrap();
+        let (after, patch) = edit.commit().unwrap().into_parts();
+        let mut cache = false;
+        let mut count = 0;
+        let mut names = Vec::new();
+        for r in Records::new(after.workbook_stream(), litchi_biff::Limits::default())
+            .unwrap()
+            .map_while(std::result::Result::ok)
+        {
+            use crate::chart::wire::*;
+            let p = r.payload();
+            match r.kind().get() {
+                SERIES_TEXT => names.push(parse_short_text(p).unwrap()),
+                SERIES => assert_eq!(&p[4..8], &[1, 0, 1, 0], "{name}"),
+                SI_INDEX => cache = true,
+                EOF => cache = false,
+                NUMBER | BLANK | LABEL if cache => {
+                    assert_eq!(r.kind().get(), NUMBER);
+                    assert_eq!(&p[6..], &1f64.to_le_bytes());
+                    count += 1;
+                },
+                _ => {},
+            }
+        }
+        assert_eq!(count, expected, "{name}");
+        if removed == 1 {
+            assert_eq!(names, ["#REF!", "#REF!", "#REF!"]);
+        } else {
+            assert!(names.iter().any(|s| s == "1st Column"));
+        }
+        assert_eq!(
+            patch.inverse().apply(&after).unwrap().bytes(),
+            source.bytes()
+        );
+    }
+}
+
+#[test]
+fn an_inactive_revision_log_can_store_a_unicode_user_without_blocking_removal() {
+    let bytes = fixture("WithCustomViews.xls");
+    let mut ole = litchi_cfb::OleFile::open_slice(&bytes, OleFileLimits::default()).unwrap();
+    let mut log = ole.open_stream(&[crate::REVISION_LOG_STREAM_NAME]).unwrap();
+    // Expand the fixed 147-character field of UsrExcl without moving
+    // the end of the padded stream.
+    assert_eq!(&log[220..224], &[0x94, 1, 162, 0]);
+    log[222..224].copy_from_slice(&309u16.to_le_bytes());
+    log[238] = 1;
+    let wide: Vec<_> = log[239..386].iter().flat_map(|&v| [v, 0]).collect();
+    log[239..533].copy_from_slice(&wide);
+    log[533..537].copy_from_slice(&[10, 0, 0, 0]);
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer
+        .create_stream(&["Workbook"], &ole.open_stream(&["Workbook"]).unwrap())
+        .unwrap();
+    writer
+        .create_stream(&[crate::REVISION_LOG_STREAM_NAME], &log)
+        .unwrap();
+    let mut file = Cursor::new(Vec::new());
+    writer.write_to(&mut file).unwrap();
+    let source = Snapshot::from_bytes(file.into_inner(), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    edit.commit().unwrap();
 }

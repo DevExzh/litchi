@@ -30,8 +30,8 @@ pub(crate) use drawing::create_dg_container_with_tables;
 #[cfg(test)]
 pub(crate) use drawing::create_dgg_container;
 pub(crate) use drawing::{
-    append_dg_container_with_charts_and_groups, build_dgg_container, create_blank_dg_container,
-    create_dg_container_with_shapes,
+    append_background, append_dg_container_with_charts_and_groups, build_dgg_container,
+    create_blank_dg_container, create_dg_container_with_shapes,
 };
 pub(crate) use group::create_group_member_container;
 #[cfg(test)]

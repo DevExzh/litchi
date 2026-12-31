@@ -5280,15 +5280,6 @@
     },
     {
       "subject": "operation",
-      "verb": "set",
-      "element": "slide",
-      "context": "background-fill",
-      "code": "unsupported_property",
-      "followUp": "Use a direct fill on a page with a unique background rectangle",
-      "reason": "A slide without a unique background shape cannot accept a fill, so change its background in PowerPoint."
-    },
-    {
-      "subject": "operation",
       "verb": "add",
       "element": "notes",
       "context": "notes-page",
@@ -5318,10 +5309,10 @@
       "subject": "operation",
       "verb": "add",
       "element": "slide",
-      "context": "layout-placeholders",
-      "code": "invalid_value",
-      "followUp": "Use a binary layout name, type or number with matching master placeholders",
-      "reason": "A slide copy cannot also specify a layout or text, so use duplicateFrom alone and edit the copy afterwards."
+      "context": "slide-duplication",
+      "code": "unsupported_capability",
+      "followUp": "Duplicate the slide in PowerPoint",
+      "reason": "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet."
     },
     {
       "subject": "operation",
@@ -5374,8 +5365,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Insert at a grid edge outside merged cells",
-      "reason": "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
@@ -5383,8 +5374,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Insert at a grid edge outside merged cells",
-      "reason": "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
@@ -5392,8 +5383,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Select a single row or column that leaves a visible grid",
-      "reason": "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
     },
     {
       "subject": "operation",
@@ -5401,8 +5392,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Select a single row or column that leaves a visible grid",
-      "reason": "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
     },
     {
       "subject": "operation",
@@ -5428,8 +5419,8 @@
       "element": "slide",
       "context": "native-slide-dependencies",
       "code": "unsupported_capability",
-      "followUp": "PPT dependency-preserving slide removal",
-      "reason": "A slide with unresolved dependencies cannot be removed, so remove references to it in PowerPoint first."
+      "followUp": "Resolve review history or change the active slide show range in PowerPoint",
+      "reason": "If review history or a numbered slide show range blocks slide removal, resolve the reviews or change the range in PowerPoint."
     },
     {
       "subject": "operation",

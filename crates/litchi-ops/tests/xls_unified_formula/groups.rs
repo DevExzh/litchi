@@ -92,12 +92,10 @@ fn array_and_what_if_outputs_must_be_edited_together() {
             assert_eq!(e.property_wire(), Some(key));
             assert!(e.message().contains(range), "{e}");
         }
-        assert!(
-            book.remove(cell.as_str())
-                .unwrap_err()
-                .message()
-                .contains(range)
-        );
+        let error = book.remove(cell.as_str()).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().starts_with("remove the entire"));
+        assert!(error.message().contains(range));
         let changed = book
             .set(area.as_str(), props! {Key::wire("value")=>"new"})
             .unwrap();
@@ -147,5 +145,41 @@ fn partial_group_warnings_leave_the_formatting_in_either_order() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn separate_scalar_edits_to_formulas_share_a_single_snapshot() {
+    for eager in [false, true] {
+        let book = open_owner(SHARED, eager);
+        let commit = book
+            .edit(|tx| {
+                tx.set("/sheet[1]/B2", props! {Key::wire("value")=>2})?;
+                tx.remove("/sheet[1]/B3")?;
+                tx.set("/sheet[1]/B4", props! {Key::wire("clear")=>true})?;
+                tx.remove("/sheet[1]/B5")
+            })
+            .unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        assert_eq!(commit.diagnostics().operations(), 4);
+        assert_eq!(text(commit.file(), "/sheet[1]/B2"), "2");
+        for row in 2..=5 {
+            assert!(property(commit.file(), &format!("/sheet[1]/B{row}"), "formula").is_none());
+        }
+        let peer = "/sheet[1]/B6";
+        assert_eq!(
+            property(commit.file(), peer, "formula"),
+            property(&book, peer, "formula")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            SHARED
+        );
     }
 }
