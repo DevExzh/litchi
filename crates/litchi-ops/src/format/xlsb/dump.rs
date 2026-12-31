@@ -9,11 +9,11 @@ use crate::error::Result;
 use crate::node::{Prop, Value};
 use crate::{Key, Props};
 
-impl super::Xlsb {
+impl Node<'_> {
     /// Inspect only the workbook relationships. A dump never copies the project.
     pub(crate) fn dump_omits_vba(&self) -> Result<bool> {
         use super::XlsbOwner;
-        let rels = match &self.0.owner {
+        let rels = match &self.file().0.owner {
             XlsbOwner::Eager(p) => p.opc_package().main_document_part()?.rels(),
             XlsbOwner::Source(p) => p
                 .workbook()
@@ -25,9 +25,7 @@ impl super::Xlsb {
             .iter()
             .any(|rel| rel.reltype() == litchi_opc::constants::relationship_type::VBA_PROJECT))
     }
-}
 
-impl Node<'_> {
     pub(crate) fn dump_omits_tables(&self) -> bool {
         let Item::Sheet(sheet) = self.item() else {
             return false;
