@@ -478,3 +478,21 @@ fn rejecting_touching_deletions_keeps_the_following_words_inherited_style() {
     assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
     assert!(err.message().contains("/revision[1]"));
 }
+
+#[test]
+fn removing_a_tracked_row_moves_formula_addresses_with_the_surviving_cells() {
+    let rows = r#"<table:table-row><table:table-cell office:value-type="float" office:value="21"><text:p>21</text:p></table:table-cell><table:table-cell table:formula="ooow:&lt;A2&gt;*2" office:value-type="float" office:value="42"><text:p>42</text:p></table:table-cell></table:table-row>"#;
+    for (kind, action) in [("insertion", "reject"), ("deletion", "accept")] {
+        let doc = tracked_row(kind, rows, true);
+        assert_eq!(
+            prop(&doc, "/body/tbl[1]/tr[2]/tc[2]", "formula").as_deref(),
+            Some("<A2>*2")
+        );
+        let result = review(&doc, "/revision", action);
+        assert_eq!(
+            prop(&result, "/body/tbl[1]/tr[1]/tc[2]", "formula").as_deref(),
+            Some("<A1>*2")
+        );
+        assert_eq!(text(&result, "/body/tbl[1]/tr[1]/tc[2]"), "42");
+    }
+}
