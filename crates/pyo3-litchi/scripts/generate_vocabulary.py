@@ -153,11 +153,12 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                                 continue
                         if (
                             schema["format"] in ("odt", "odm", "oth", "odp") and kind in ("paragraph", "run")
-                        ) or (schema["format"] in ("odt", "odm", "oth") and kind == "style"):
+                        ) or (schema["format"] in ("odt", "odm", "oth") and kind in ("style", "cell")):
                             odf = registry.odf_text.setdefault(kind, {})
                             odf.setdefault(name, PropertyType()).add(spec)
-                            # Keep the published literals for named highlights and underline styles.
-                            if name in ("highlight", "underline"):
+                            # Writer cells use ODF border strings and value types.
+                            # Keep the spreadsheet literals in the shared dictionary.
+                            if kind == "cell" or name in ("highlight", "underline"):
                                 continue
                         prop = props.setdefault(name, PropertyType())
                         if kind == "cell" and name == "type" and schema["format"] in ("xls", "xlsx", "xlsb", "ods"):
