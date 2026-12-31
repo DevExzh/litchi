@@ -149,55 +149,121 @@ impl Edit {
         let uri = self.table_uri(sheet, index)?;
         let data = self.staged.blob(&uri)?;
         let limits = self.staged.raw_limits();
-        let mut out = Vec::with_capacity(data.len());
-        let mut columns = table.columns.iter();
-        let mut records = Records::new(data, limits);
-        let mut start = 0;
-        let mut depth = 0;
-        while let Some(r) = records.next() {
-            let record = r?;
-            let (prefix, texts) = match record.kind() {
-                kind::AC_BEGIN | kind::FRT_BEGIN => {
-                    depth += 1;
-                    continue;
-                },
-                kind::AC_END | kind::FRT_END => {
-                    depth -= 1;
-                    continue;
-                },
-                _ if depth != 0 => continue,
-                kind::BEGIN_LIST => (64, [&table.name, &table.display_name, &table.comment]),
-                kind::BEGIN_LIST_COL => {
-                    let column = columns.next().ok_or(invalid("missing table column"))?;
-                    (
-                        24,
-                        [&column.name, &column.caption, &column.totals_row_label],
-                    )
-                },
-                _ => continue,
-            };
-            let count = if record.kind() == kind::BEGIN_LIST_COL {
-                column_fields
-            } else {
-                texts.len()
-            };
-            let Some(payload) = relabel(record.payload(), prefix, &texts[..count], limits)? else {
-                continue;
-            };
-            out.extend_from_slice(&data[start..record.offset()]);
-            Encoder::new(&mut out, limits).write_record(record.kind(), &payload)?;
-            start = records.offset();
-        }
-        if columns.next().is_some() {
-            return Err(invalid("too many table columns"));
-        }
-        if start == 0 {
+        let Some(out) = rewrite(data, table, column_fields, None, limits)? else {
             return Ok(false);
-        }
-        out.extend_from_slice(&data[start..]);
-        table::parse_table_part(&out, limits)?;
+        };
         self.staged.replace_blob(&uri, out)
     }
+}
+
+pub(crate) fn write_totals(
+    data: &[u8],
+    table: &Table,
+    changed: &[usize],
+    limits: crate::raw::Limits,
+) -> Result<Vec<u8>> {
+    rewrite(data, table, 3, Some(changed), limits)?.ok_or(invalid("missing table total"))
+}
+
+/// Change only the requested fields. The list of changed totals is in
+/// column order and excludes style and cache edits.
+#[inline(never)]
+fn rewrite(
+    data: &[u8],
+    table: &Table,
+    column_fields: usize,
+    totals: Option<&[usize]>,
+    limits: crate::raw::Limits,
+) -> Result<Option<Vec<u8>>> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut columns = table.columns.iter().enumerate();
+    let mut changed = totals.unwrap_or_default().iter().copied().peekable();
+    let mut records = Records::new(data, limits);
+    let mut start = 0;
+    let mut depth = 0;
+    let mut replace = false;
+    let mut formula = None;
+    while let Some(r) = records.next() {
+        let record = r?;
+        let k = record.kind();
+        if depth == 0 && replace {
+            // A total follows the calculated formula and precedes XML maps.
+            if k != kind::LIST_CC_FMLA
+                && let Some(f) = formula.take()
+            {
+                out.extend_from_slice(&data[start..record.offset()]);
+                start = record.offset();
+                Encoder::new(&mut out, limits)
+                    .write_record(kind::LIST_TR_FMLA, &table::write::formula_payload(f))?;
+            }
+            if k == kind::LIST_TR_FMLA {
+                out.extend_from_slice(&data[start..record.offset()]);
+                start = records.offset();
+                continue;
+            }
+            if k == kind::END_LIST_COL {
+                replace = false;
+            }
+        }
+        let mut function = None;
+        let (prefix, texts, count) = match k {
+            kind::AC_BEGIN | kind::FRT_BEGIN => {
+                depth += 1;
+                continue;
+            },
+            kind::AC_END | kind::FRT_END => {
+                depth -= 1;
+                continue;
+            },
+            _ if depth != 0 => continue,
+            kind::BEGIN_LIST if totals.is_some() => {
+                if record.payload().get(20..24) != Some(&table.id.to_le_bytes()[..]) {
+                    return Err(invalid("table identity mismatch"));
+                }
+                continue;
+            },
+            kind::BEGIN_LIST => (64, [&table.name, &table.display_name, &table.comment], 3),
+            kind::BEGIN_LIST_COL => {
+                let (index, column) = columns.next().ok_or(invalid("missing table column"))?;
+                if totals.is_some() {
+                    if changed.next_if_eq(&index).is_none() {
+                        continue;
+                    }
+                    replace = true;
+                    function = Some(column.totals_row_function as u32);
+                    formula = column.totals_row_formula.as_ref();
+                }
+                (
+                    24,
+                    [&column.name, &column.caption, &column.totals_row_label],
+                    column_fields,
+                )
+            },
+            _ => continue,
+        };
+        let updated = relabel(record.payload(), prefix, &texts[..count], limits)?;
+        let payload = if let Some(f) = function {
+            let mut payload = updated.unwrap_or_else(|| record.payload().to_vec());
+            payload[4..8].copy_from_slice(&f.to_le_bytes());
+            payload
+        } else if let Some(payload) = updated {
+            payload
+        } else {
+            continue;
+        };
+        out.extend_from_slice(&data[start..record.offset()]);
+        Encoder::new(&mut out, limits).write_record(record.kind(), &payload)?;
+        start = records.offset();
+    }
+    if columns.next().is_some() || changed.next().is_some() {
+        return Err(invalid("table column count mismatch"));
+    }
+    if start == 0 {
+        return Ok(None);
+    }
+    out.extend_from_slice(&data[start..]);
+    table::parse_table_part(&out, limits)?;
+    Ok(Some(out))
 }
 
 /// Replace the nullable strings that [MS-XLSB] 2.4.100 and 2.4.101 put right

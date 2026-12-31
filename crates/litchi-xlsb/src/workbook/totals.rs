@@ -2,9 +2,7 @@
 
 use crate::cell_values::{Change, StoredCell, Value};
 use crate::package::error::{Error, Result};
-use crate::package::table::{self, Formula, Table, TotalsRowFunction};
-use crate::package::walker::RecordWalker;
-use crate::raw::{Cursor, Encoder, Limits, kind};
+use crate::package::table::{self, Formula, TotalsRowFunction};
 use litchi_opc::PackURI;
 
 impl super::Workbook {
@@ -93,82 +91,14 @@ impl super::Workbook {
                 .ok_or(Error::InvalidFormat("missing table relationship"))?
                 .target_partname()?;
             let part = self.package.get_part_mut(&dest)?;
-            let updated = rewrite(part.blob(), table, &changed, self.raw_limits)?;
+            let updated = crate::sheet::settings::write_totals(
+                part.blob(),
+                table,
+                &changed,
+                self.raw_limits,
+            )?;
             part.set_blob(updated);
         }
         Ok(())
     }
-}
-
-#[cold]
-fn rewrite(data: &[u8], table: &Table, changed: &[usize], limits: Limits) -> Result<Vec<u8>> {
-    let mut walker = RecordWalker::new(data, limits);
-    let begin = walker.required_begin(kind::BEGIN_LIST, "BrtBeginList")?;
-    let mut cursor = Cursor::new(begin.payload(), "BrtBeginList", limits);
-    cursor.skip(20)?;
-    if cursor.read_u32()? != table.id {
-        return Err(Error::InvalidFormat("table identity mismatch"));
-    }
-    let mut output = Vec::with_capacity(data.len());
-    let mut copied = 0;
-    let mut index = 0;
-    let mut pending = changed.iter().copied().peekable();
-    while let Some(rec) = walker.next()? {
-        match rec.kind() {
-            kind::BEGIN_LIST_COLS => continue,
-            kind::END_LIST_COLS => break,
-            kind::BEGIN_LIST_COL => {
-                index += 1;
-                if pending.next_if_eq(&(index - 1)).is_none() {
-                    walker.skip_unhandled(rec.kind(), "BrtBeginListCol")?;
-                    continue;
-                }
-            },
-            other => {
-                walker.skip_unhandled(other, "BrtBeginList")?;
-                continue;
-            },
-        }
-        let col = &table.columns[index - 1];
-        // Keep the styles, query field and any producer-specific tail.
-        let raw = rec.payload();
-        let mut cursor = Cursor::new(raw, "BrtBeginListCol", limits);
-        cursor.skip(24)?;
-        cursor.read_nullable_wide_string()?;
-        cursor.read_nullable_wide_string()?;
-        let mut payload = raw[..cursor.position()].to_vec();
-        payload[4..8].copy_from_slice(&(col.totals_row_function as u32).to_le_bytes());
-        cursor.read_nullable_wide_string()?;
-        table::write::write_nullable_wide_string(&mut payload, &col.totals_row_label);
-        payload.extend_from_slice(&raw[cursor.position()..]);
-        output.extend_from_slice(&data[copied..rec.offset()]);
-        Encoder::new(&mut output, limits).write_record(rec.kind(), &payload)?;
-        copied = walker.offset();
-        // A new total follows the calculated column formula, before XML maps.
-        let mut formula = col.totals_row_formula.as_ref();
-        loop {
-            let child = walker.required("BrtEndListCol")?;
-            if child.kind() != kind::LIST_CC_FMLA
-                && let Some(f) = formula.take()
-            {
-                output.extend_from_slice(&data[copied..child.offset()]);
-                copied = child.offset();
-                Encoder::new(&mut output, limits)
-                    .write_record(kind::LIST_TR_FMLA, &table::write::formula_payload(f))?;
-            }
-            match child.kind() {
-                kind::END_LIST_COL => break,
-                kind::LIST_TR_FMLA => {
-                    output.extend_from_slice(&data[copied..child.offset()]);
-                    copied = walker.offset();
-                },
-                other => walker.skip_unhandled(other, "BrtBeginListCol")?,
-            }
-        }
-    }
-    if pending.next().is_some() {
-        return Err(Error::InvalidFormat("missing table column"));
-    }
-    output.extend_from_slice(&data[copied..]);
-    Ok(output)
 }
