@@ -200,3 +200,24 @@ impl BodyEdits {
         Ok(())
     }
 }
+
+impl Node<'_> {
+    // A single styled run can keep its complete wrapper, including any
+    // extension attributes. A formatting assignment supplies its own style.
+    pub(super) fn value_span(self) -> Option<std::ops::Range<usize>> {
+        let paragraph = self.children().next()?;
+        if paragraph.kind() != Kind::Paragraph || paragraph.range() != self.content_range() {
+            return None;
+        }
+        let mut inner = paragraph;
+        while let Some(span) = inner.children().next().filter(|s| s.kind() == Kind::Span) {
+            if span.range() != inner.content_range() || span.is_empty_element() {
+                return None;
+            }
+            inner = span;
+        }
+        let range = inner.content_range();
+        (inner.kind() == Kind::Span && !self.body().content()[range.clone()].contains('<'))
+            .then_some(range)
+    }
+}

@@ -13,6 +13,32 @@
 //! group box, so a member of a rotated or flipped group reports the box it
 //! would have if the group were not rotated or flipped.
 
+use crate::PropValue;
+use std::borrow::Cow;
+
+/// The references of a `shapes` value.
+pub(crate) fn references<'v>(value: &'v PropValue<'_>) -> Vec<Cow<'v, str>> {
+    match value {
+        PropValue::List(items) => items.iter().map(|item| item.to_string().into()).collect(),
+        PropValue::Text(text) => {
+            // A name in a predicate can hold a comma.
+            let mut depth = 0_usize;
+            text.split(|c: char| {
+                match c {
+                    '[' => depth += 1,
+                    ']' => depth = depth.saturating_sub(1),
+                    _ => {},
+                }
+                c == ',' && depth == 0
+            })
+            .map(|item| item.trim().into())
+            .filter(|item: &Cow<'_, str>| !item.is_empty())
+            .collect()
+        },
+        other => vec![other.to_string().into()],
+    }
+}
+
 /// An axis-aligned affine map `p -> offset + scale * p`, per axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GroupSpace {

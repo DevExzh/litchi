@@ -112,7 +112,7 @@ impl Docx {
     }
 }
 
-fn matches_root(bytes: &[u8], kind: StoryKind) -> Result<bool> {
+pub(in crate::format::docx) fn matches_root(bytes: &[u8], kind: StoryKind) -> Result<bool> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::NsReader::from_reader(bytes);
     loop {

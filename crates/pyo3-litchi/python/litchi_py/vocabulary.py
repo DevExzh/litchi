@@ -5434,7 +5434,13 @@ TableProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Table``."""
 
-TcProps = TypedDict("TcProps", {}, total=False)
+TcProps = TypedDict(
+    "TcProps",
+    {
+        "text": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Tc``."""
 
 TextboxProps = TypedDict(

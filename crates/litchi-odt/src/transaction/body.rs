@@ -8,6 +8,18 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Set a Writer cell value together with its displayed text and number format.
+    ///
+    /// # Errors
+    /// Returns an error for an uneditable target or conflicting edits.
+    pub fn set_cell_value(
+        &mut self,
+        node: crate::body::NodeId,
+        value: &crate::body::CellValue,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.set_cell_value(body, node, value))
+    }
+
     /// Insert an outline index and return its zero-based position. An explicit
     /// cache count wraps that many consecutive paragraphs at the insertion point.
     ///

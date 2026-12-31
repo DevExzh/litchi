@@ -153,6 +153,30 @@ offset shadows. Picture commands follow the other drawings and use
 slide and picture number of each frame that cannot be restored or would
 exceed the replay budget.
 
+To group drawings directly on a PPT slide, give `shapes` at least two
+distinct paths or numbers. Numbers start at one at the back of the slide
+and skip placeholders. Keep tables, animated drawings and media with
+playback outside groups. PowerPoint can lose member animations and
+playback when grouping. The group takes the place of the frontmost member.
+
+Set `ungroup=true` on the group alone to return its members to the slide
+with their scale, rotation and reflections applied. If the group has a
+link or action, remove it in PowerPoint first. The command identifies
+a drawing if stretching the group would distort its adjustment handles
+or the outline of a newer preset. Ungroup it in PowerPoint in that case.
+
+You can change the stacking order of a member inside a group. Ungroup
+first to change a member's text or position. Dumps can recreate flat
+groups of shapes and connectors, including rotated members. They warn
+when they skip a nested, rotated or mirrored group or one containing a
+picture. Near the replay limit, dumps give tables and pictures priority
+and report how many groups they leave out.
+
+```sh
+litchi add deck.ppt '/slide[1]' --type group --prop 'shapes=1,/slide[1]/picture[1]' --prop name=Logo
+litchi set deck.ppt '/slide[1]/group[1]' --prop ungroup=true
+```
+
 Remove a whole picture, table or group by its slide path, such as
 `/slide[2]/picture[1]` or `/slide[5]/group[1]`. Removing a group removes
 all its members. Other frames that share an image keep their copy.
@@ -581,6 +605,41 @@ Moving or resizing a target updates the attached end. Set `from=none` or
 `to=none` to free an end. When adding a line with only one target, supply
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection
 rule and leaves the line in place.
+
+## Editing text and tables in ODP and FODP
+
+Use `add`, `move`, `swap` and `remove` on paragraphs and runs. To copy a
+paragraph with its formatting, fields and links, use its path as the source
+and the shape as the parent. For example, this inserts a copy at the start.
+
+```sh
+litchi add deck.odp '/slide[1]/shape[1]' --from '/slide[1]/shape[1]/paragraph[2]' --index 0
+```
+
+For a run, use its paragraph as the parent. Use `--before` or `--after` with
+a sibling path for relative placement. Moving, swapping or copying a
+paragraph keeps its list level, bullet style and numbering restart.
+The surrounding paragraphs keep their own levels. ID references stay
+with the original when copying. If moved text changes slides, the
+command removes its effects from the old slide and reports the change.
+
+In an existing table such as `/slide[1]/table[1]`, add a blank `tr` or
+`col`, then set the cells. Add a `tc` with optional `text` under a row
+such as `/slide[1]/table[1]/tr[1]`. Cell insertion shifts the following
+cells right and adds a blank cell at the end of every other row. Removing
+a cell shifts its neighbours left and pads the row with a blank cell.
+Move or swap rows and columns within the table and cells within a row.
+
+Inserting a row or column through a merge extends it. Removing a line
+shrinks the merge and keeps its content when the next covered cell can
+take it. Choose another position if a move would split a merge. Expand
+repeated rows and cells before editing the grid.
+
+Internal links and custom shows follow renamed slides. When you remove
+a target, the command reports links it clears, connector ends it detaches,
+animations it removes and changes to the slide show. Check the result in
+your presentation program. Dumps still omit tables and other unsupported
+slide content.
 
 ## Replaying ODP and FODP slides
 

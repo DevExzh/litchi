@@ -122,6 +122,15 @@ fn legacy_default_view() -> View {
 
 /// Parse a `BrtBeginWsView` payload.
 pub fn parse_view(data: &[u8], limits: crate::raw::Limits) -> Result<View> {
+    parse_view_with_tolerance(data, limits, &mut crate::leniency::Tolerance::refusing(), 0)
+}
+
+pub(crate) fn parse_view_with_tolerance(
+    data: &[u8],
+    limits: crate::raw::Limits,
+    tolerance: &mut crate::leniency::Tolerance<'_>,
+    location: u32,
+) -> Result<View> {
     let context = "BrtBeginWsView";
     let mut cursor = Cursor::new(data, context, limits.admit(data.len())?);
     let flags = cursor.read_u16()?;
@@ -141,7 +150,19 @@ pub fn parse_view(data: &[u8], limits: crate::raw::Limits) -> Result<View> {
 
     let current = scale(cursor.read_u16()?, context)?;
     let normal = optional_scale(cursor.read_u16()?, context)?;
-    let page_break_preview = optional_scale(cursor.read_u16()?, context)?;
+    let preview = cursor.read_u16()?;
+    let page_break_preview = if mode == Mode::Normal && preview == 1 {
+        tolerance.tolerate(
+            crate::leniency::LayoutDefect::PageBreakPreviewScale,
+            kind::BEGIN_WS_VIEW,
+            location,
+            u32::from(preview),
+            || malformed(context, "unexpected value"),
+        )?;
+        None
+    } else {
+        optional_scale(preview, context)?
+    };
     let page_layout = optional_scale(cursor.read_u16()?, context)?;
     let window = Window::new(cursor.read_u32()?);
     cursor.finish()?;
@@ -419,7 +440,12 @@ pub(crate) fn read_views<RS: std::io::Read>(
                 if views.len() >= MAX_SHEET_VIEWS {
                     return Err(malformed(context, "too many worksheet views"));
                 }
-                views.push(parse_view(buf, limits)?);
+                views.push(parse_view_with_tolerance(
+                    buf,
+                    limits,
+                    tolerance,
+                    u32::try_from(views.len()).unwrap_or(u32::MAX),
+                )?);
                 current = Some(views.len() - 1);
             },
             kind::END_WS_VIEW => {
@@ -461,5 +487,30 @@ pub(crate) fn read_views<RS: std::io::Read>(
             },
             _ => {},
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::leniency::{LayoutDefect, Tolerance, ToleranceReport};
+
+    #[test]
+    fn excel_inactive_preview_zoom_does_not_change_the_current_scale() {
+        let limits = crate::raw::Limits::DEFAULT;
+        let mut data = write_view_payload(None, limits).unwrap();
+        data[22..24].copy_from_slice(&1u16.to_le_bytes());
+        let mut report = ToleranceReport::default();
+        let view =
+            parse_view_with_tolerance(&data, limits, &mut Tolerance::recording(&mut report), 0)
+                .unwrap();
+        assert_eq!(view.zoom.current, Scale::DEFAULT);
+        assert_eq!(view.zoom.page_break_preview, None);
+        assert_eq!(report.count(LayoutDefect::PageBreakPreviewScale), 1);
+        data[18..20].copy_from_slice(&1u16.to_le_bytes());
+        assert!(
+            parse_view_with_tolerance(&data, limits, &mut Tolerance::recording(&mut report), 0)
+                .is_err()
+        );
     }
 }

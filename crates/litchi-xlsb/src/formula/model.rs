@@ -20,6 +20,21 @@ pub(super) fn read_u32_le_at(data: &[u8], offset: usize) -> Result<u32> {
     Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
+/// Order one axis of an area after a moving endpoint crosses the other.
+/// Shared formula expansion and replay of its A1 text must agree on which
+/// coordinate is relative.
+pub(crate) fn order_axis(
+    first: &mut u32,
+    last: &mut u32,
+    first_relative: &mut bool,
+    last_relative: &mut bool,
+) {
+    if *first > *last && (*first_relative || *last_relative) {
+        std::mem::swap(first, last);
+        std::mem::swap(first_relative, last_relative);
+    }
+}
+
 /// Inclusive worksheet range used by grouped and reference formulas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Range {

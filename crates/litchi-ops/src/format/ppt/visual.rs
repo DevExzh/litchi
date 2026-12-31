@@ -197,6 +197,37 @@ impl ShapeStyle {
         }
     }
 
+    /// PowerPoint stretches the stored rectangle before undoing its
+    /// quadrant swap. Keep the mapped centre and exchange the scale
+    /// factors used for a turned member's logical width and height.
+    pub(super) fn place_member(
+        &mut self,
+        space: crate::format::group_space::GroupSpace,
+        bounds: Option<(i32, i32, i32, i32)>,
+    ) {
+        if !litchi_ppt::Anchor::is_transposed(self.rotation) {
+            return;
+        }
+        let Some((x, y, w, h)) = bounds else {
+            return;
+        };
+        let [x, y, mw, mh] = space.map_box([x, y, w, h].map(i64::from));
+        let [_, _, height, width] = space.map_box([0, 0, h, w].map(i64::from));
+        for (key, v) in [
+            ("x", x + (mw - width) / 2.),
+            ("y", y + (mh - height) / 2.),
+            ("width", width),
+            ("height", height),
+        ] {
+            self.direct.push((
+                key,
+                Value::Length(Length::from_emu(crate::format::group_space::round(
+                    v * 1587.5,
+                ))),
+            ));
+        }
+    }
+
     pub(super) fn connections(&mut self, slide: &Slide<'_>, id: u32) {
         let Ok(Some(rule)) = slide.connector_rule(id) else {
             return;

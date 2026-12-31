@@ -87,7 +87,11 @@ pub(in crate::format::docx) struct Grid<'a> {
 
 impl<'a> Grid<'a> {
     pub(in crate::format::docx) fn read(doc: &'a Snapshot) -> Result<Self> {
-        let index = Index::read(doc.xml_bytes(), &super::HashMap::new(), false)?;
+        Self::from_xml(doc.xml_bytes())
+    }
+
+    pub(in crate::format::docx) fn from_xml(xml: &'a [u8]) -> Result<Self> {
+        let index = Index::read(xml, &super::HashMap::new(), false)?;
         // Each parent's members form one run in source order. A single
         // contiguous list avoids a separate allocation for every row.
         let mut siblings = Vec::new();

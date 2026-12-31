@@ -385,6 +385,21 @@ impl Inputs<'_> {
                         && !stretch(&tokens[..i], &mut graph.areas[areas..]);
                 continue;
             }
+            // A workbook-qualified name reads its indexed declaration.
+            // A tab edit may also have redirected it to a different name.
+            if !self.tabs
+                && let Token::ExternalName {
+                    sheet_index,
+                    name_index,
+                } = *token
+                && context.workbook_name_xti(sheet_index)
+                && let Some(ordinal) = Token::Name(name_index).name_ordinal()
+                && let Some(binding) = context.name_bindings.indexed(ordinal)
+                && !binding.kind.is_procedure()
+            {
+                graph.names.push(ordinal);
+                continue;
+            }
             let start = graph.areas.len();
             all |= matches!(token, Token::ExternalName { .. })
                 || Shift::reads(context, token, home, row, k, graph);
