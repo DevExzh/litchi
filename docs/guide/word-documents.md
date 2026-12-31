@@ -1067,6 +1067,67 @@ or a fixed length such as `14pt`.
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
 breaking and `overflowPunct` for hanging punctuation.
 
+## ODT and FODT table values
+
+Set `value` on a cell such as `/body/tbl[1]/tr[1]/tc[1]`. Writer stores the
+value separately from its displayed text. Read `valueType` to see the type
+and `text` to see the display. Setting `text` always writes a label, even
+when it matches a number or formula result. Use `type=string` with
+`value=01234` to keep the leading zero.
+
+The CLI recognizes the following `--prop` spellings. JSON and Rust strings
+stay text unless you specify `type`. Use a JSON number for a numeric cell,
+or pass `type` with the value, for example
+`{"type":"date","value":"2024-02-29"}`. The accepted types are `string`,
+`number` (also `float`), `date`, `time`, `currency` and `percentage`.
+
+| Assignment | Display | `valueType` |
+|---|---|---|
+| `value=42.5` | 42.5 | `float` |
+| `value=2024-02-29` | 2024-02-29 | `date` |
+| `value=09:30:00` | 09:30:00 | `time` |
+| `value=12.5%` | 12.50% | `percentage` |
+| `value=EUR 8.5` | EUR 8.50 | `currency` |
+| `value=USD 101.01` | $101.01 | `currency` |
+
+Use dates from 1582-10-15 onwards, clock times below 24 hours and
+three-letter uppercase currency codes. Durations of 24 hours or more
+are unsupported. Move footnotes and endnotes outside a cell before writing
+a typed value because Writer drops those notes when it opens the file.
+
+Changing a value of the same type keeps its number format, including
+decimal places, grouping, currency placement and numeric date order.
+If Litchi cannot reproduce a custom format, simplify it in Writer first.
+
+Writer formula results must be numeric, including dates, times, percentages
+or currency amounts. To write a formula, supply
+its cached result in the same command. Litchi stores the Writer expression
+without calculating it. For example, if A1 and B1 total 15, use
+
+```sh
+litchi set report.odt '/body/tbl[1]/tr[1]/tc[3]' --prop 'formula=SUM <A1:B1>' --prop value=15
+```
+
+You can also write `=A1+B1` or `SUM(A1:B1)`. Litchi converts references
+to Writer syntax. Use existing, uncovered cells. Litchi reports circular
+references, missing cells and unsupported expressions such as OpenFormula
+under `formula`.
+
+Changing an input clears dependent stored results and their displayed text
+until Writer recalculates them. Inserting, deleting or moving rows can
+change which cells a formula reads. Litchi clears the affected results
+but leaves the addresses in the formula unchanged. Review those references
+in Writer after changing rows.
+
+A different value replaces the previous formula unless you also supply
+`formula`. Dump warns when it can keep only the displayed text of a cell
+with a custom number format or when flattening merges prevents replay
+of a formula. A plain number takes one command. When the batch limit
+leaves no room for more cells, the dump warns about the omitted values.
+
+Word 2024 keeps the displayed text when it resaves an ODT table but drops
+the typed values and formulas.
+
 ## ODT and FODT table rows
 
 Add a `row` to `/body/tbl[1]` or remove a row such as
@@ -1234,8 +1295,10 @@ URI. These properties go beyond its size, crop and placement:
 
 For SVG pictures, `contentType` and `fileSize` describe the raster fallback.
 An SVG picture without a `fallback` is transparent in readers that do not
-support SVG. Replacing its `src` later takes a raster image and removes the
-SVG image from the picture.
+support SVG. Setting `src` to a raster image removes the SVG. Setting it to
+a new SVG replaces both the vector and the fallback with the new SVG and
+a transparent PNG. Setting the same SVG again keeps its existing preview.
+The picture keeps its size, crop, alt text and link.
 
 ## DOCX breaks and list levels
 

@@ -13,6 +13,7 @@ use quick_xml::name::NamespaceResolver;
 pub(in crate::opened) fn replace(
     xml: &[u8],
     fill: &str,
+    vector: Option<&str>,
     change: &crate::opened::BackgroundEdit,
     (p, a, r): (&str, &str, &str),
     limit: usize,
@@ -108,8 +109,15 @@ pub(in crate::opened) fn replace(
             if choices.next().is_some() || !guard::member(xml, paint, &scope, Drawing)? {
                 return Err(ambiguous());
             }
-            let result = if change.paint.is_none() {
-                update(&xml[paint.span.clone()], &scope)?
+            let current = &xml[paint.span.clone()];
+            let keep = vector.is_some()
+                && paint.local(xml) == b"blipFill"
+                && super::picture_fill::fill_blip(current, &scope)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|blip| blip.svg() == vector);
+            let result = if change.paint.is_none() || keep {
+                update(current, &scope)?
             } else {
                 generated
             };

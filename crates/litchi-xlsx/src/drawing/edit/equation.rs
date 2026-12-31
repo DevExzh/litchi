@@ -36,8 +36,6 @@ use litchi_equation::Justification;
 use litchi_opc::constants::relationship_type as rt;
 use litchi_opc::{BlobPart, PackURI};
 use quick_xml::events::Event;
-use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::{Edit, Limits, Marker, Placement, objects};
 use crate::drawing::math::{self, Block, Equation, EquationSource, EquationWrite, Level, Site};
@@ -49,7 +47,9 @@ const DEFAULT_FONT_SIZE_PT: f64 = 11.0;
 const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 const STRICT_XDR: &str = "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing";
 const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+#[cfg(test)]
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+#[cfg(test)]
 const STRICT_RELATIONSHIPS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 
 fn refused(operation: &'static str, reason: &'static str) -> Error {
@@ -564,28 +564,11 @@ fn resize(splice: &mut Splice, xml: &[u8], tag: &Range<usize>, size: (i64, i64))
 /// The relationship IDs `xml` refers to (attributes in the relationship
 /// namespace, transitional or strict).
 fn relationship_ids(xml: &[u8]) -> Result<BTreeSet<String>> {
-    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-    let mut reader = NsReader::from_reader(xml);
     let mut out = BTreeSet::new();
-    loop {
-        let (_, event) = reader
-            .read_resolved_event()
-            .map_err(|error| invalid(format!("drawing equations: {error}")))?;
-        match event {
-            Event::Start(ref element) | Event::Empty(ref element) => {
-                for attribute in element.checked_attributes().flatten() {
-                    let (namespace, _) = reader.resolver().resolve_attribute(attribute.key);
-                    if matches!(namespace, ResolveResult::Bound(Namespace(uri))
-                        if uri == RELATIONSHIPS.as_bytes() || uri == STRICT_RELATIONSHIPS.as_bytes())
-                    {
-                        out.insert(String::from_utf8_lossy(&attribute.value).into_owned());
-                    }
-                }
-            },
-            Event::Eof => return Ok(out),
-            _ => {},
-        }
-    }
+    objects::visit_relationships(xml, &mut |_, id| {
+        out.insert(id.to_owned());
+    })?;
+    Ok(out)
 }
 
 /// The equation at `index` and the block holding it, refused when the
@@ -1411,7 +1394,7 @@ mod tests {
     #[test]
     fn relationship_references_are_read_by_namespace() {
         let xml = format!(
-            r#"<x xmlns:r="{RELATIONSHIPS}" xmlns:q="{STRICT_RELATIONSHIPS}"><a r:embed="rId1"/><b q:id="rId2" id="rId3"/></x>"#
+            r#"<x xmlns:r="{RELATIONSHIPS}" xmlns:q="{STRICT_RELATIONSHIPS}"><a r:embed="rId1"/><b q:id='rI&#100;2' id="rId3"/></x>"#
         );
         assert_eq!(
             relationship_ids(xml.as_bytes()).unwrap(),

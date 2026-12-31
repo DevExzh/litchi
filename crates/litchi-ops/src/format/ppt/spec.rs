@@ -1835,7 +1835,24 @@ const fn link_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [Pr
     }
     properties
 }
-pub(super) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_FRAME.readable();
+pub(super) static GROUP_CAPABILITY_PROPS: &[PropSpec] = &{
+    let base = GROUP_FRAME.readable();
+    let mut props = [PropSpec::new("shapes", ValueType::List); GROUP_PROPS.len() + 2];
+    let mut i = 0;
+    while i < base.len() {
+        props[i] = base[i];
+        if same_name(base[i].name, "name") {
+            props[i].access.add = true;
+        }
+        i += 1;
+    }
+    props[i].access.get = false;
+    props[i].access.add = true;
+    props[i + 1] = PropSpec::new("ungroup", ValueType::Bool);
+    props[i + 1].access.get = false;
+    props[i + 1].access.set = true;
+    props
+};
 
 pub(super) fn is_character_key(key: &str) -> bool {
     RUN_PROPS[..RUN_PROPS.len() - 2]

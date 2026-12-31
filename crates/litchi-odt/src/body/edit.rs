@@ -32,6 +32,7 @@ pub(super) mod ruby;
 pub(super) mod table;
 mod tabs;
 pub(super) mod toc;
+pub(super) mod value;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -275,6 +276,10 @@ struct NodeEdit {
     numbering: Option<Box<numbering::Label>>,
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
+    cell_value: Option<Box<value::CellValue>>,
+    stale: bool,
+    copied_result: bool,
+    cell_label: bool,
     update_headers: bool,
     update_merges: bool,
     /// Raw replacement of the whole element (move source, swap).
@@ -313,6 +318,8 @@ enum Fragment {
 pub(crate) struct BodyEdits {
     pictures: Option<Box<drawing::Pictures>>,
     cell_formats: Vec<NodeId>,
+    sequence: usize,
+    inputs: std::collections::HashMap<NodeId, usize>,
     nodes: BTreeMap<u32, NodeEdit>,
     claims: Claims,
     /// Inserted fragments per offset, in final order.
@@ -539,7 +546,9 @@ impl BodyEdits {
         self.claim(body, id, target.range(), Claim::Whole)?;
         let edit = self.edit_mut(id);
         edit.text = Some(text);
+        edit.cell_value = None;
         edit.kept = kept;
+        self.changed_input(target);
         Ok(())
     }
 
@@ -576,6 +585,7 @@ impl BodyEdits {
         let pseudo = NodeId(u32::MAX - u32::try_from(self.fields.len()).unwrap_or(0));
         self.claim(body, pseudo, range.clone(), Claim::Whole)?;
         let markup = super::fields::render(body, range.clone(), text);
+        self.changed_at(body, range.start);
         self.fields.push((range, markup));
         Ok(())
     }
@@ -741,6 +751,7 @@ impl BodyEdits {
                 self.edit_mut(table.id()).update_headers = true;
             }
         }
+        self.changed_input(target);
         self.removed_pictures(target);
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
@@ -790,7 +801,20 @@ impl BodyEdits {
         } else {
             Fragment::Markup(markup)
         };
-        self.place(body, parent, location.placement, fragment)
+        self.place(body, parent, location.placement, fragment)?;
+        if matches!(
+            new.kind(),
+            Kind::Text
+                | Kind::Paragraph
+                | Kind::Heading
+                | Kind::Span
+                | Kind::Hyperlink
+                | Kind::List
+                | Kind::ListItem
+        ) {
+            self.changed_input(parent);
+        }
+        Ok(())
     }
 
     /// Preserve the style allocation order of separately committed paragraph
@@ -876,6 +900,13 @@ impl BodyEdits {
             self.claims.pop(start);
             return Err(error);
         }
+        self.changed_input(target);
+        if !matches!(
+            target.kind(),
+            Kind::Annotation | Kind::Footnote | Kind::Endnote | Kind::Frame | Kind::Bookmark
+        ) {
+            self.changed_input(parent);
+        }
         if merged_row {
             self.edit_mut(parent.id()).update_merges = true;
         }
@@ -930,6 +961,8 @@ impl BodyEdits {
         self.check_claim(body, right, &rb, Claim::Whole)?;
         self.claims.push(left.0, ra.clone(), Claim::Whole);
         self.claims.push(right.0, rb.clone(), Claim::Whole);
+        self.changed_input(a);
+        self.changed_input(b);
         self.edit_mut(left).replacement = Some(Replacement::Bytes(rb));
         self.edit_mut(right).replacement = Some(Replacement::Bytes(ra));
         Ok(())
@@ -1720,6 +1753,7 @@ struct StyleAllocator {
     keys: std::collections::HashMap<String, String>,
     lists: numbering::Lists,
     table_bytes: usize,
+    data_names: Option<HashSet<usize>>,
     shared: bool,
     definitions: Vec<String>,
     counter: usize,
@@ -2065,8 +2099,10 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         comment::bind_extension(body, &mut splices);
     }
     splices.append(&mut edits.flat_page);
+    edits.refresh_results(body)?;
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();
+    let mut copied_results = Vec::new();
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -2090,7 +2126,11 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             edit,
             expansion.as_deref(),
             &mut edits.styles,
-            &mut splices,
+            if edit.copied_result {
+                &mut copied_results
+            } else {
+                &mut splices
+            },
             &mut moves,
         )?;
         if let Some(label) = &edit.numbering {
@@ -2123,7 +2163,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             start_tag: false,
         });
     }
-    moves.repair(body, &node_edits, &mut splices)?;
+    moves.repair(body, &node_edits, &mut splices, copied_results)?;
     for marker in &edits.marker_removals {
         splices.push(Splice {
             range: marker.clone(),
@@ -2382,8 +2422,8 @@ fn node_splices(
         .iter()
         .map(|(ns, local, value)| (*ns, *local, value.clone()))
         .collect();
-    if !edit.table.is_empty() {
-        table::format(target, &edit.table, styles, &mut changes, out)?;
+    if !edit.table.is_empty() || edit.cell_value.is_some() {
+        table::format(target, edit, styles, &mut changes, out)?;
     }
     let formatting = edit.text_properties.is_some() || edit.paragraph_properties.is_some();
     let new_style = if formatting {
@@ -2466,22 +2506,26 @@ fn node_splices(
         changes.retain(|(held_ns, held_local, _)| !(*held_ns == ns && *held_local == local));
         changes.push((ns, local, Some(style.clone())));
     }
-    if kind == Kind::Cell && edit.text.is_some() {
+    if let Some(value) = &edit.cell_value {
+        value.attributes(&mut changes);
+    }
+    if edit.stale {
+        for &local in value::VALUE_ATTRIBUTES {
+            changes.push((Ns::Office, local, None));
+        }
+    } else if kind == Kind::Cell
+        && edit.cell_value.is_none()
+        && (edit.text.is_some() || edit.cell_label)
+    {
         changes.push((Ns::Office, "value-type", Some("string".to_owned())));
-        for local in [
-            "value",
-            "date-value",
-            "time-value",
-            "boolean-value",
-            "string-value",
-            "currency",
-        ] {
+        changes.push((Ns::Office, "currency", None));
+        for &local in value::VALUE_ATTRIBUTES {
             changes.push((Ns::Office, local, None));
         }
         changes.push((Ns::Table, "formula", None));
     }
     let original = target.start_tag();
-    let tag = if let Some(update) = edit.comment.as_deref() {
+    let mut tag = if let Some(update) = edit.comment.as_deref() {
         if edit.text.is_none() {
             return comment::splices(target, update, out);
         }
@@ -2496,6 +2540,9 @@ fn node_splices(
     } else {
         rewrite_tag(original, prefixes, &changes)
     };
+    if let Some(value) = &edit.cell_value {
+        value.bind_formula(&mut tag);
+    }
     if edit.text.is_none() && expansion.is_none() {
         if !changes.is_empty() {
             let empty = target.is_empty_element();
@@ -2510,7 +2557,15 @@ fn node_splices(
     // A whole replacement: start tag, new content, end tag.
     let mut bytes = open_form(&tag);
     if let Some(text) = &edit.text {
-        if kind == Kind::Cell
+        if (edit.cell_value.is_some() || edit.stale)
+            && edit.cell_paragraph.is_none()
+            && edit.kept.is_empty()
+            && let Some(inner) = target.value_span()
+        {
+            bytes.push_str(&content[target.content_range().start..inner.start]);
+            xml::encode_text(&mut bytes, prefixes, text);
+            bytes.push_str(&content[inner.end..target.content_range().end]);
+        } else if kind == Kind::Cell
             && let Some(style) = &edit.cell_paragraph
         {
             render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
