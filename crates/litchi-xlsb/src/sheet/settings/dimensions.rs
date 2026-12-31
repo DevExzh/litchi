@@ -241,12 +241,16 @@ impl Edit {
         flag(&mut changed[11], 16, layout.hidden);
         layout.group(&mut changed[11], 8)?;
         if changed != header {
+            let visibility = (header[11] ^ changed[11]) & 16 != 0;
             let replacement = super::record_with_limits(kind::ROW_HDR, &changed, limits)?;
             let mut result = splice(data, slot.span, &replacement);
             if layout.outline.is_some() {
                 outline_max(&mut result, limits, kind::ROW_HDR)?;
             }
             self.staged.replace_worksheet(&uri, result)?;
+            if visibility {
+                self.hidden.push((sheet, row.get()));
+            }
         }
         Ok(())
     }

@@ -11,6 +11,7 @@ use crate::workbook::EditOptions;
 pub(crate) struct Staged {
     operation: &'static str,
     source: Package,
+    pub(crate) sort_keys: crate::workbook::edit::arrays::BatchKeys,
     staged: litchi_opc::patch::Staged,
     max_retained_bytes: Option<usize>,
     recount_strings: bool,
@@ -33,11 +34,16 @@ impl Staged {
         Ok(Self {
             operation,
             source: package.clone(),
+            sort_keys: package.workbook_ref().sort_keys(),
             staged: Default::default(),
             recount_strings: false,
             removed_links: false,
             max_retained_bytes: options.max_retained_bytes_value(),
         })
+    }
+
+    pub(crate) fn source_workbook(&self) -> &crate::Workbook {
+        self.source.workbook_ref()
     }
 
     /// The staged OPC graph.
@@ -237,7 +243,7 @@ impl Staged {
             return Ok((source, patch));
         }
         crate::signature_policy::ensure_unsigned(&staged)?;
-        let package = match target {
+        let mut package = match target {
             Some(target) => target,
             None => source.derive(staged)?,
         };
@@ -256,6 +262,7 @@ impl Staged {
                 }));
             }
         }
+        package.workbook.set_sort_keys(self.sort_keys);
         Ok((package, patch))
     }
 }
