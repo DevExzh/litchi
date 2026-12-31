@@ -109,6 +109,8 @@ pub(crate) struct TextProvenance {
     pub(crate) note_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     /// Body text offset of each picture opened directly in the main story.
     pub(crate) pictures: Vec<InlinePicture>,
+    /// Indexed like the raw pictures. Only paired renditions have a selection.
+    pub(crate) picture_selection: Vec<Option<bool>>,
     pub(crate) unplaced_pictures: Vec<usize>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     pub(crate) table_starts: Vec<TableSource>,

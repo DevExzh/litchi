@@ -38,3 +38,54 @@ impl PictureCompatibilityRecord {
         Ok(())
     }
 }
+
+impl crate::model::provenance::TextProvenance {
+    pub(crate) fn pair_pictures(&mut self, pictures: &[crate::Picture<'_>]) {
+        let [.., shape, fallback] = pictures else {
+            return;
+        };
+        let preferred = readable(shape) || !readable(fallback);
+        self.picture_selection.resize(pictures.len() - 2, None);
+        self.picture_selection
+            .extend([Some(preferred), Some(!preferred)]);
+    }
+}
+
+// A blip type can survive a lost or truncated payload. Check the framing
+// without decoding an image on every open.
+fn readable(picture: &crate::Picture<'_>) -> bool {
+    use crate::ImageType;
+    let data = picture.data();
+    match crate::picture::detect_image_type(data) {
+        ImageType::Png => data.ends_with(b"IEND\xaeB\x60\x82"),
+        ImageType::Jpeg => data.ends_with(b"\xff\xd9"),
+        ImageType::Unknown => {
+            matches!(data.get(..4), Some([1 | 2, 0, 9, 0]))
+                || matches!(picture.image_type, ImageType::Pict | ImageType::Dib)
+        },
+        _ => true,
+    }
+}
+
+impl crate::Package {
+    /// Whether this raw picture is the unused rendition of a Word picture pair.
+    #[must_use]
+    pub fn picture_is_alternate(&self, index: usize) -> bool {
+        self.model().text_provenance().picture_selection.get(index) == Some(&Some(false))
+    }
+}
+
+impl crate::model::provenance::InlinePicture {
+    pub(crate) fn partner(&self, package: &crate::Package) -> Option<usize> {
+        package
+            .model()
+            .text_provenance()
+            .picture_selection
+            .get(self.index)?
+            .as_ref()?;
+        match self.wrapper? {
+            PictureCompatibilityKind::ShapePicture => self.index.checked_add(1),
+            PictureCompatibilityKind::NonShapePicture => self.index.checked_sub(1),
+        }
+    }
+}
