@@ -72,6 +72,10 @@
         {
           "element": "revision",
           "pathSegment": "revision"
+        },
+        {
+          "element": "watermark",
+          "pathSegment": "watermark"
         }
       ],
       "properties": {
@@ -7796,7 +7800,8 @@
       },
       "paths": {
         "positional": [
-          "/body/p[N]/ole[M]"
+          "/body/p[N]/ole[M]",
+          "/body/tbl[N]/tr[M]/tc[K]/p[L]/ole[J]"
         ]
       },
       "properties": {
@@ -8055,6 +8060,81 @@
     },
     {
       "format": "doc",
+      "element": "watermark",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "stable": [
+          "/watermark"
+        ]
+      },
+      "properties": {
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "opacity": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "size": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "width": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "height": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "doc",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -8215,13 +8295,6 @@
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "watermark",
-      "code": "unsupported_capability",
-      "followUp": "the DOC header WordArt watermark",
-      "reason": "this native DOC concept is not yet projected into generic paths and queries"
-    },
     {
       "subject": "element",
       "element": "sdt",

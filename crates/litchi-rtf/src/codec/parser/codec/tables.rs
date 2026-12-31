@@ -105,12 +105,8 @@ impl<'a> Parser<'a> {
                     // Word treats a deletion between rows as a cell mark.
                     // Inserting a reset there would split the grid in two.
                     let next = rest.find(|t| {
-                        !matches!(
-                            t,
-                            Token::OpenBrace
-                                | Token::CloseBrace
-                                | Token::Control(C::Deleted(false))
-                        ) && !matches!(t, Token::Text(s) if s.is_empty())
+                        !matches!(t, Token::OpenBrace | Token::CloseBrace)
+                            && !matches!(t, Token::Text(s) if s.is_empty())
                     });
                     let continues = match next {
                         None => false,
@@ -152,7 +148,7 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn start_cell_text(&mut self, text: &[u8], closed: bool) -> crate::Result<()> {
-        self.start_table_if_needed();
+        self.start_table_if_needed()?;
         self.append_table_text(text, 1)?;
         self.current_cell_text_tokens = None;
         if let Some(table) = self.text_provenance.table_starts.last_mut() {
@@ -170,12 +166,53 @@ impl<'a> Parser<'a> {
             + usize::from(self.body_text_len > self.body_after_last_paragraph_break)
     }
 
+    // A deleted paragraph mark joins adjacent paragraphs, but cannot join
+    // the text on opposite sides of a table. Keep a structural separator
+    // and identify the deletion that owns the mark for Word conversion.
+    fn separate_table(&mut self) -> crate::Result<()> {
+        let Some((position, event)) = self.text_provenance.pending_deleted_mark.take() else {
+            return Ok(());
+        };
+        if position == self.body_text_len
+            && self.body_text_len > self.body_after_last_paragraph_break
+            && let Some(last) = self.blocks.last()
+        {
+            let separator =
+                super::StyleBlock::new(Cow::Borrowed("\n"), last.formatting, last.paragraph);
+            self.body_boundaries.push(crate::story::Boundary::new(
+                position,
+                crate::text::Break::Paragraph,
+            ));
+            self.text_provenance.deleted_mark_ends.push(position);
+            self.body_paragraph_breaks += 1;
+            self.body_text_len += 1;
+            self.body_after_last_paragraph_break = self.body_text_len;
+            // Overlapping marks have no surviving revision on either
+            // decision, but their table still needs a layout boundary.
+            if let Some(index) =
+                event.and_then(|id| self.revision_event_indices.get(id).copied().flatten())
+                && self
+                    .revisions
+                    .get(index)
+                    .is_some_and(|mark| mark.content.ends_with('\n'))
+            {
+                self.text_provenance.table_mark_revisions.push(index);
+            }
+            self.prepare_body_block_push()?;
+            self.push_body_block(separator)?;
+        }
+        Ok(())
+    }
+
     /// Start a table if not already started.
-    pub(super) fn start_table_if_needed(&mut self) {
+    pub(super) fn start_table_if_needed(&mut self) -> crate::Result<()> {
         let in_body = self
             .current_state()
             .is_ok_and(|s| s.destination == Destination::DocumentBody);
         if self.current_table.is_none() {
+            if in_body && self.text_provenance.pending_deleted_mark.is_some() {
+                self.separate_table()?;
+            }
             let paragraphs = self.preceding_body_paragraphs();
             self.text_provenance
                 .set_table_start(self.tables.len(), in_body.then_some(paragraphs));
@@ -195,6 +232,7 @@ impl<'a> Parser<'a> {
         if self.current_row.is_none() {
             self.current_row = Some(super::super::super::table::Row::new());
         }
+        Ok(())
     }
 
     pub(super) fn ensure_nested_builder(
@@ -211,11 +249,12 @@ impl<'a> Parser<'a> {
         // A cell can start with a table. In that case its parent has
         // no text to open the intermediate row before the deeper one.
         if self.nested_table_builders.is_empty() {
-            self.start_table_if_needed();
+            self.start_table_if_needed()?;
         }
         while self.nested_table_builders.len() <= index {
             let next = self.nested_table_builders.len() as u8 + 2;
             let mut builder = NestedTableBuilder::new(next);
+            builder.search_start = self.search_start();
             self.take_leading_pictures(&mut builder);
             self.nested_table_builders.push(builder);
         }
@@ -232,16 +271,21 @@ impl<'a> Parser<'a> {
             self.text_provenance.formatted_cell_text = true;
         }
         let level = if raw_level >= 2 { raw_level } else { 1 };
-        if level == 1 {
+        // Deleted text stays outside the range that a replacement may change.
+        let deleted = self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
+        if level == 1 && !deleted {
             self.observe_cell_text();
             self.record_cell_run(text);
-        } else {
+        } else if !deleted {
             let (origin, end) = (self.text_origin, self.pos);
             super::provenance::extend(
                 &mut self.ensure_nested_builder(level)?.text_tokens,
                 origin,
                 end,
             );
+        }
+        if self.text_provenance.search.is_some() {
+            self.search_cell(level, text)?;
         }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
@@ -259,9 +303,12 @@ impl<'a> Parser<'a> {
             }
             // Keep the established validation order: the cell buffer is
             // updated before the parser validates the transport slice.
-            std::str::from_utf8(text).map_err(|_err| {
+            let decoded = std::str::from_utf8(text).map_err(|_err| {
                 crate::Error::MalformedDocument("invalid UTF-8 in table revision".to_string())
             })?;
+            if self.text_provenance.tracking.is_some() {
+                self.change_text(decoded);
+            }
             return Ok(());
         }
 
@@ -515,8 +562,10 @@ impl<'a> Parser<'a> {
             .checked_sub(1)
             .and_then(|i| self.token_spans?.get(i))
             .map(|span| span.start);
+        let end = self.search_start();
         let arena = self.arena;
         let builder = self.ensure_nested_builder(level)?;
+        let first = std::mem::replace(&mut builder.search_start, end);
         ceiling::TABLE_ROW_CELL_COUNT.check(builder.row.cell_count().saturating_add(1))?;
         let text = std::str::from_utf8(&builder.cell_text).map_err(|_err| {
             crate::Error::MalformedDocument("invalid UTF-8 in nested table cell".to_string())
@@ -540,6 +589,9 @@ impl<'a> Parser<'a> {
         let bytes = crate::table::charge_table_bytes(previous_bytes, cell.retained_bytes())?;
         builder.row.add_cell(cell);
         builder.cell_text.clear();
+        if let (Some(search), Some(mark)) = (&mut self.text_provenance.search, terminator) {
+            search.nested.push((mark, first..end));
+        }
         self.table_bytes = bytes;
         Ok(())
     }

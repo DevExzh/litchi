@@ -354,8 +354,23 @@ fn decode_sup_book_url(encoded: &str) -> Option<String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn render_cell(tokens: &[u8], context: Option<&FormulaContext>) -> Option<Rendered> {
     render_cell_result(tokens, context, false)
+}
+
+pub(crate) fn render_array(
+    owner: &crate::formula_metadata::array::Owner,
+    context: Option<&FormulaContext>,
+    pending: bool,
+) -> Option<Rendered> {
+    if owner.extra().is_empty() {
+        return render_cell_result(owner.tokens(), context, pending);
+    }
+    let mut decoder = FormulaDecoder::new(owner.tokens(), context, None).with_equals_sign();
+    decoder.extra = owner.extra();
+    decoder.pending = pending;
+    decoder.render_cell()
 }
 
 /// A shift leaves an empty result pending calculation. In this case a
@@ -683,6 +698,7 @@ enum ReferenceScan {
 /// consumes in place instead of building a new string for each token.
 struct FormulaDecoder<'a> {
     data: &'a [u8],
+    extra: &'a [u8],
     pos: usize,
     /// The rendered operands, after a fixed prefix of `base` bytes.
     text: String,
@@ -755,6 +771,7 @@ impl<'a> FormulaDecoder<'a> {
     ) -> Self {
         Self {
             data,
+            extra: &[],
             pos: 0,
             text: String::new(),
             base: 0,
@@ -1039,6 +1056,11 @@ impl<'a> FormulaDecoder<'a> {
                     _ => 8,
                 })?;
                 self.push_text("_")
+            },
+            0x20 if !self.extra.is_empty() => {
+                self.skip(7)?;
+                let text = crate::formula_expr::take_array(&mut self.extra).ok_or(())?;
+                self.push_text(&text)
             },
             0x2a | 0x2b if self.pending => {
                 self.skip(if base == 0x2a { 4 } else { 8 })?;

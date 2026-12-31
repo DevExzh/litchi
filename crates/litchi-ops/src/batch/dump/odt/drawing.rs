@@ -24,6 +24,7 @@ pub(in crate::batch::dump) struct Frames {
     cached: usize,
     emitted: bool,
     warned: bool,
+    warned_object: bool,
     partial: bool,
     payload: usize,
 }
@@ -208,6 +209,17 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
     }
     if !added {
         warn(out);
+    } else if !out.frames.warned_object
+        && frame
+            .as_odt()
+            .and_then(|n| n.leaf())
+            .is_some_and(|f| f.has_embedded_object())
+    {
+        out.frames.warned_object = true;
+        out.warnings.push(crate::Error::new(
+            crate::Code::UnsupportedElement,
+            "dump kept a preview but omitted the embedded ODT object or chart. Save the object separately before replay",
+        ));
     }
     Ok(())
 }

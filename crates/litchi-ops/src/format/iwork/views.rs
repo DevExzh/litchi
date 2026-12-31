@@ -106,7 +106,7 @@ pub(crate) fn view_json(file: &Iwork, mode: Mode) -> Result<Json> {
     file.checked_tree()?;
     #[cfg(feature = "pages")]
     file.check_regions()?;
-    let items = file.ordered(mode != Mode::Text);
+    let items = file.ordered(mode);
     file.check_materialized_parts()?;
     match mode {
         Mode::Text => {
@@ -173,7 +173,7 @@ pub(crate) fn view_to<W: fmt::Write>(file: &Iwork, mode: Mode, out: &mut W) -> R
     file.checked_tree()?;
     #[cfg(feature = "pages")]
     file.check_regions()?;
-    let items = file.ordered(mode != Mode::Text);
+    let items = file.ordered(mode);
     file.check_materialized_parts()?;
     let sink = |_: fmt::Error| {
         Error::new(Code::IoError, "the view output sink refused to write")

@@ -151,11 +151,14 @@ impl Band {
         );
         if self.touches(a) && !self.deletes(a) {
             if !self.whole(a) {
-                return Err(refused(if kind == ARRAY {
-                    "shift would split an array formula"
-                } else {
-                    "shift would split a shared formula"
-                }));
+                return Err(rules::split_group(
+                    if kind == ARRAY {
+                        "an array formula"
+                    } else {
+                        "a shared formula"
+                    },
+                    a,
+                ));
             }
             let to = self
                 .moved(a)?
@@ -272,7 +275,18 @@ impl Band {
                 0x009e | 0x009d if local => {
                     return Err(refused("shift cannot preserve an AutoFilter"));
                 },
-                HLINK => certify_hyperlink_target(p, limits, local, &name)?,
+                ROW if local && self.line.is_some() && self.vertical => {
+                    changed |= binary::read_u16_le_at(p, 0)? >= self.area.first_row;
+                },
+                HLINK => check_hyperlink(p, limits)?,
+                OBJ => {
+                    for range in objects::links(p)? {
+                        let tokens = &mut p[range];
+                        let old = (!changed).then(|| tokens.to_vec());
+                        self.tokens(tokens, &xti, tab, local, k, None, &mut results)?;
+                        changed |= old.is_some_and(|before| before != tokens);
+                    }
+                },
                 FORMULA | LBL | BRAI | DV | CF | rules::CF12 | ARRAY | SHARED_FORMULA => {
                     if records.get(i + 1).is_some_and(|r| r.kind == CONTINUE) {
                         return Err(refused("shift cannot preserve a continued XLS formula"));

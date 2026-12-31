@@ -548,6 +548,23 @@ impl Run {
             return true;
         }
         let BodyPlan { id, range, staged } = plan;
+        // Renaming a table back does not restore links broken by its first
+        // rename. Publish that change before replacing the name again.
+        if self.renamed
+            && staged
+                .attributes
+                .iter()
+                .any(|(key, _)| *key == super::Attribute::Name)
+            && self.touched.contains_key(&range.start)
+            && self
+                .base
+                .body()
+                .ok()
+                .and_then(|body| body.node(*id))
+                .is_some_and(|node| node.kind() == LeafKind::Table)
+        {
+            return true;
+        }
         // Resolve a formula against the table names published by earlier sets.
         if staged.value.is_some()
             && (self.renamed

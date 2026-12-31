@@ -163,14 +163,6 @@ fn cell_revision_metadata_requires_matching_mark() {
         )
         .is_err()
     );
-    // Conflicting revision markers on one cell are rejected.
-    assert!(
-        Tree::parse(
-            r"{\rtf1\trowd\clins\cldel\cellx900\intbl A\cell\row}",
-            litchi_rtf::read::OpenOptions::default()
-        )
-        .is_err()
-    );
     // Negative author indices are rejected.
     assert!(
         Tree::parse(
@@ -229,4 +221,17 @@ fn nested_table_cell_and_row_revision_round_trip() {
     );
     assert!(first.contains("\\trauth1"), "missing trauth in {first}");
     assert!(first.contains("\\cldel"), "missing cldel in {first}");
+}
+
+#[test]
+fn combined_cell_marks_keep_the_visible_cell_without_guessing_a_revision_kind() {
+    let bytes = br"{\rtf1\trowd\clins\cldel\clinsauth1\cellx900\cldel\clins\cldeldttm100\cellx1800\cldel\cellx2700\pard\intbl A\cell B\cell C\cell\row}";
+    let file = litchi_rtf::Package::from_bytes(bytes).unwrap();
+    assert!(!file.tolerance_report().is_clean());
+    let cells = file.tables()[0].rows()[0].cells();
+    assert_eq!(cells[0].text(), "A");
+    assert_eq!(cells[1].text(), "B");
+    assert!(cells[0].revision().is_none() && cells[1].revision().is_none());
+    assert_eq!(cells[2].revision().unwrap().kind, CellRevisionKind::Deleted);
+    assert_eq!(file.to_bytes().unwrap(), bytes);
 }

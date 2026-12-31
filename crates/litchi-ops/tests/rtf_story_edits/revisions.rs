@@ -26,7 +26,7 @@ fn replacement_is_outside_tracked_changes() {
             }
             if original.starts_with("Head") {
                 assert!(
-                    bytes.contains(r"compl{\revised }{\deleted }etely new words here"),
+                    bytes.contains(r"compl{\revised }{\deleted del }etely new words here"),
                     "{bytes}"
                 );
             } else {
@@ -274,5 +274,25 @@ fn cell_paragraph_edits_use_the_owning_story() {
         );
         assert_eq!(text(&edited, &cell), "Added");
         assert!(source(&edited).ends_with(&format!(r"{row}Body\par}}")));
+    }
+}
+
+#[test]
+fn a_story_cell_has_the_same_current_text_as_the_flattened_story() {
+    for kind in ["header", "footnote"] {
+        let row =
+            r"\trowd\cellx1600\pard\intbl Left{\deleted Gone}{\revised New}Right\cell\row\pard ";
+        let input = story(kind, row);
+        let file = open(input.as_bytes());
+        let path = format!("/{kind}[1]/tbl[1]/tr[1]/tc[1]");
+        assert_eq!(text(&file, &path), "LeftNewRight");
+        let p = litchi_rtf::Package::parse(&input).unwrap();
+        let flat = if kind == "header" {
+            p.sections()[0].headers_footers[0].text()
+        } else {
+            p.notes()[0].content.to_string()
+        };
+        assert_eq!(flat.trim(), "LeftNewRight");
+        assert_eq!(source(&file), input);
     }
 }
