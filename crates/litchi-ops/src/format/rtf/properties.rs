@@ -29,6 +29,7 @@ pub(crate) enum Props<'a> {
         text: Option<&'a str>,
         format: ParagraphFormat<'a>,
     },
+    Column(&'a Table<'a>, usize),
     Table(&'a Table<'a>),
     Row(&'a Row<'a>),
     Cell {
@@ -135,6 +136,13 @@ impl<'a> Props<'a> {
             Self::StoryParagraph { doc, text, format } => match index {
                 0 => Some(Value::Text(Cow::Borrowed(text?))),
                 _ => paragraph_value(doc, format, index),
+            },
+            Self::Column(table, c) => {
+                let (row, rows) = table.rows().split_first()?;
+                let width = cell_width(row, c)?;
+                rows.iter()
+                    .all(|r| cell_width(r, c) == Some(width))
+                    .then(|| Value::Length(Length::from_twips(width)))
             },
             Self::Table(table) => match index {
                 0 => int(table.row_count()),
