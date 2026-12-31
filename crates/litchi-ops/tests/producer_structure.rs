@@ -204,7 +204,7 @@ mod xls {
                     .unwrap()
                     + 10;
                 assert_eq!(expected[at..at + 8], 2f64.to_le_bytes());
-                expected[at..at + 8].copy_from_slice(&[3, 0, 0, 0, 0, 0, 255, 255]);
+                expected[at..at + 8].copy_from_slice(b"\x03\0LCHI\xff\xff");
                 expected[at + 8] |= 1;
             }
             let removed = added.file().remove(added.value()).unwrap();
