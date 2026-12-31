@@ -2406,14 +2406,25 @@ fn segment_tokens(
     // end if the group continues; see `Cut::Inline`.
     let mut pending_boundary = 0usize;
     let provenance = source.model().text_provenance();
-    let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
+    let mut deleted = provenance.deleted_table_marks.iter().peekable();
+    let mut joined_first = false;
     let mut marks = provenance
         .table_starts
         .iter()
         .filter_map(|t| t.separator)
         .peekable();
     for (index, (token, span)) in tokens.iter().zip(spans).enumerate() {
-        let structural = marks.next_if_eq(&index).is_some() || deleted.next_if_eq(&index).is_some();
+        let deletion = deleted.next_if(|mark| mark.token == index);
+        if deletion.is_some_and(|mark| mark.joins_object) {
+            // A later reset belongs to the text after the object. It cannot
+            // become the start of the first paragraph and strand the object.
+            if boundaries.is_empty() {
+                first_start = first_start.or(first_fallback);
+                joined_first = true;
+            }
+            continue;
+        }
+        let structural = marks.next_if_eq(&index).is_some() || deletion.is_some();
         if state == RootState::Section {
             match token {
                 Token::Control(control)
@@ -2517,6 +2528,20 @@ fn segment_tokens(
             Token::OpenBrace => {
                 let destination =
                     in_destination || opens_destination(bytes.get(span.end..).unwrap_or_default());
+                if depth == 1
+                    && destination
+                    && first_start.is_none()
+                    && first_fallback.is_none()
+                    && boundaries.is_empty()
+                    && deleted.peek().is_some_and(|mark| mark.joins_object)
+                {
+                    // A first paragraph can open directly with a destination.
+                    let mut anchor = anchors::Anchors::default();
+                    anchor.group(span.start, bytes.get(span.end..).unwrap_or_default());
+                    if anchor.has_object() {
+                        first_fallback = Some(span.start);
+                    }
+                }
                 if depth == 1 && !destination && first_start.is_none() {
                     // A group that opens with a paragraph reset is a
                     // paragraph of its own (an inserted one is written so).
@@ -2581,7 +2606,10 @@ fn segment_tokens(
             Token::Control(ControlWord::Par | ControlWord::TableCell)
                 if state == RootState::Row => {},
             Token::Control(ControlWord::Pard)
-                if depth == 1 && boundaries.is_empty() && state != RootState::Row =>
+                if depth == 1
+                    && boundaries.is_empty()
+                    && !joined_first
+                    && state != RootState::Row =>
             {
                 // The last paragraph reset before the first boundary opens
                 // the first paragraph; header destinations precede it, and
@@ -3382,7 +3410,8 @@ fn verify_with_copies(
         ));
     }
     if source.opaque().len().checked_add_signed(copied_unknown) != Some(candidate.opaque().len())
-        || model.unknown_syntax_markers() != candidate_model.unknown_syntax_markers()
+        || (model.unknown_syntax_markers() != candidate_model.unknown_syntax_markers()
+            && !(removed.is_some() && removal::removed_picture_properties(source, candidate)))
     {
         return Err(Error::unsupported_source(
             "the paragraph edit would duplicate or drop an unknown RTF control or destination, edit the text in place instead",

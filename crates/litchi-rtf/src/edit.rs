@@ -8401,7 +8401,11 @@ fn scan_run_sources(
     }
     let root_end = spans.pop().ok_or(Error::PatchConflict)?.start;
     let provenance = source.model().text_provenance();
-    let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
+    let mut deleted = provenance
+        .deleted_table_marks
+        .iter()
+        .map(|m| m.token)
+        .peekable();
     let mut prefixes = provenance
         .table_starts
         .iter()
