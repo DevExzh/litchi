@@ -241,6 +241,8 @@ static RANGE_CAPABILITIES: &[PropSpec] = &[
     range_format("numberformat"),
     range_format("alignment.horizontal"),
     range_format("value"),
+    range_format("formula"),
+    range_format("arrayformula"),
     PropSpec {
         ty: ValueType::Token(&crate::format::workbook::cell_type::XLS_TYPES),
         ..range_format("type")

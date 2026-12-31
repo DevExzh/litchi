@@ -1,12 +1,12 @@
 //! Write one owner after its first Formula and a pointer at every result.
 use super::{ARRAY, TABLE};
+use crate::DataTable;
 use crate::cell_values::{
     Edit, FormulaCache, Reference, Result, Selector, Storage, StructuralChange, StyleIndex, Value,
 };
 use crate::formula_metadata::{Cell, Range};
 use crate::sheet_features::edit::CellLinks;
 use crate::writer::biff;
-use crate::{DataTable, DataTableInputCell, DataTableKind, Error};
 
 /// An entire worksheet result range. The cells above and to the left of a
 /// what-if table hold its model and trial values, outside the output range.
@@ -48,22 +48,7 @@ impl Edit {
                     Cell::new(r.first_row(), r.first_col()),
                     Cell::new(r.last_row(), r.last_col()),
                 )?;
-                let valid = |input| {
-                    matches!(input, DataTableInputCell::Present {row, col}
-                    if !(r.first_row()-1..=r.last_row()).contains(&row) ||
-                       !(r.first_col()-1..=r.last_col()).contains(&col))
-                };
-                if !match *table.kind() {
-                    DataTableKind::OneVariable { input, .. } => valid(input),
-                    DataTableKind::TwoVariable {
-                        row_input,
-                        column_input,
-                    } => row_input != column_input && valid(row_input) && valid(column_input),
-                } {
-                    return Err(Error::InvalidFormula(
-                        "use distinct input cells outside the data table and its headings".into(),
-                    ));
-                }
+                table.validate_inputs()?;
                 table.set_always_calc(true);
                 (
                     area,
@@ -77,6 +62,7 @@ impl Edit {
         // Do not leave part of a rectangle staged if a member conflicts.
         let mut staged = self.clone();
         let data = &self.source.inner.sheets[sheet];
+        let default = StyleIndex::new(&self.source, 0)?;
         for row in area.first().row()..=area.last().row() {
             for column in area.first().col()..=area.last().col() {
                 let reference = Reference { row, column };
@@ -84,9 +70,7 @@ impl Edit {
                     let cell = &data.entries[index].cell;
                     (cell.storage, cell.value.clone(), cell.style)
                 });
-                let xf = before
-                    .as_ref()
-                    .map_or(StyleIndex::new(&self.source, 0)?, |c| c.2);
+                let xf = before.as_ref().map_or(default, |c| c.2);
                 let mut records = Vec::with_capacity(super::MEMBER);
                 biff::write_formula(&mut records, row.into(), column.into(), xf.get(), &pointer)?;
                 if Cell::new(row, column) == area.first() {
