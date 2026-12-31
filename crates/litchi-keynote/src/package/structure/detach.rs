@@ -4,6 +4,7 @@ use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::{ArchiveObject, Limits, RawMessage};
 
 use super::wire::{self, Fields};
+use super::workspace::Workspace;
 use super::{Package, StructureError, metadata, refs};
 use crate::package::{SLIDE_MESSAGE_TYPE, SLIDE_NODE_MESSAGE_TYPE, slide_build};
 
@@ -18,6 +19,7 @@ const INVALID: StructureError = StructureError::Unexpected("slide drawable refer
 
 pub(in crate::package) fn plan(
     package: &Package,
+    staged: Option<&Workspace<'_>>,
     slide: u64,
     payload: &[u8],
     drawable: u64,
@@ -101,7 +103,7 @@ pub(in crate::package) fn plan(
         let node = slide_build::slide_node(package, slide).map_err(|_| INVALID)?;
         cache = Some((node, fields.all(43).count()));
     }
-    check_dependents(package, &roots, uuid, wire)?;
+    check_dependents(package, staged, slide, &roots, uuid, wire)?;
     let data = fields.encode();
     if refs::object_references(SLIDE_MESSAGE_TYPE, &data, wire)?
         .iter()
@@ -114,14 +116,20 @@ pub(in crate::package) fn plan(
 
 fn check_dependents(
     package: &Package,
+    staged: Option<&Workspace<'_>>,
+    slide: u64,
     roots: &[u64],
     uuid: Option<metadata::Uuid>,
     wire: WireLimits,
 ) -> Result<(), StructureError> {
     // Group children, connector endpoints and build targets can be absent
     // from the aggregate header. A surviving owner must keep its target.
+    let owner = package.structure_object_component(slide).ok_or(INVALID)?;
     for component in package.state.source.components().iter() {
-        for object in &component.archive().objects {
+        let archive = staged
+            .and_then(|work| work.archive(component.name()))
+            .unwrap_or_else(|| component.archive());
+        for object in &archive.objects {
             for message in &object.messages {
                 let tags: &[u32] = match message.type_ {
                     3_008 | 3_009 => &[2, 3],
@@ -144,8 +152,16 @@ fn check_dependents(
                     }
                 }
                 if message.type_ == 3_009 {
-                    for field in other.all(4).chain(other.all(5)) {
-                        if Some(metadata::decode_uuid(field.message()?, wire)?) == uuid {
+                    for (tag, endpoint) in [(4, 3), (5, 2)] {
+                        let Some(field) = other.unique(tag)? else {
+                            continue;
+                        };
+                        let connected = metadata::decode_uuid(field.message()?, wire)?;
+                        if Some(connected) == uuid
+                            || (uuid.is_none()
+                                && component.name() == owner
+                                && other.unique(endpoint)?.is_none())
+                        {
                             return Err(StructureError::UnsupportedContent(message.type_));
                         }
                     }
@@ -287,5 +303,45 @@ mod tests {
             .apply_slide_drawables(&removed.patch().inverse())
             .unwrap();
         assert_eq!(restored.package().source_bytes(), original.source_bytes());
+    }
+
+    #[test]
+    fn only_surviving_connectors_block_their_endpoint() {
+        let source = fixture("table-discovery.key");
+        let mut work = Workspace::new(&source).unwrap();
+        let slide = source.slide_record_at(0).unwrap().unwrap().slide_identifier;
+        let member = source.structure_object_component(slide).unwrap();
+        let id = work.allocate().unwrap();
+        let endpoint = wire::Writer::new().varint(1, 12).varint(2, 34);
+        let data = wire::Writer::new().message(4, &endpoint).finish();
+        let connector = ArchiveObject::new(
+            id,
+            vec![RawMessage { type_: 3_009, data }],
+            work.archive_limits(),
+        )
+        .unwrap();
+        work.insert(member, connector).unwrap();
+        let target = source
+            .structure_component(member)
+            .unwrap()
+            .objects
+            .iter()
+            .find(|object| object.messages.iter().any(|message| message.type_ == 2011))
+            .unwrap()
+            .archive_info
+            .identifier
+            .unwrap();
+        let check = |work: &Workspace<'_>, uuid| {
+            check_dependents(&source, Some(work), slide, &[target], uuid, work.wire)
+        };
+        assert!(check(&work, None).is_err());
+        let uuid = metadata::Uuid {
+            lower: 12,
+            upper: 34,
+        };
+        assert!(check(&work, Some(uuid)).is_err());
+        assert!(check(&work, Some(metadata::Uuid { lower: 77, ..uuid })).is_ok());
+        work.remove_object(id).unwrap();
+        assert!(check(&work, Some(uuid)).is_ok());
     }
 }

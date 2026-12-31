@@ -5,7 +5,7 @@ use super::{
     Transition, Working, core, metadata, references, select, slide_table_names, unique_message,
     wire_limits,
 };
-use crate::package::structure::detach;
+use crate::package::structure::{StructureError, detach};
 use litchi_iwa_table::structure::budget::WireBudget;
 use litchi_iwa_table::structure::collect::{Census, verify_removed};
 use litchi_iwa_table::structure::plan::{
@@ -68,13 +68,14 @@ fn remove(source: &Package, target: &core::Target) -> Result<Published<Package>,
         });
     let removal = detach::plan(
         source,
+        None,
         slide,
         &object.messages[slide_index].data,
         info,
         uuid,
         wire,
     )
-    .map_err(|_| Error::Refused(Refusal::UnsupportedDependency))?;
+    .map_err(detach_error)?;
     let closure = census.private_closure(&working, &removal.roots)?;
 
     // The CalculationEngine owners of the removed contexts.
@@ -115,7 +116,7 @@ fn remove(source: &Package, target: &core::Target) -> Result<Published<Package>,
     let limits = working.archive_limits();
     if let Some((node, events)) = removal.cache {
         detach::update_cache(working.object_mut(node)?, events, wire, limits)
-            .map_err(|_| Error::InvalidSource)?;
+            .map_err(detach_error)?;
     }
     references::replace(
         working.object_mut(slide)?,
@@ -173,4 +174,19 @@ fn remove(source: &Package, target: &core::Target) -> Result<Published<Package>,
     let published = working.publish(&transition)?;
     verify_removed(&published.package, &removed)?;
     Ok(published)
+}
+
+fn detach_error(error: StructureError) -> Error {
+    match error {
+        StructureError::UnsupportedContent(_) => Error::Refused(Refusal::UnsupportedDependency),
+        StructureError::Allocation(amount) => Error::Allocation { amount },
+        StructureError::Limit {
+            observed, maximum, ..
+        } => Error::Limit {
+            kind: super::LimitKind::PayloadBytes,
+            observed,
+            maximum,
+        },
+        _ => Error::InvalidSource,
+    }
 }

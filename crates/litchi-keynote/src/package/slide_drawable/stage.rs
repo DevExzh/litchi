@@ -170,6 +170,7 @@ pub(super) fn remove(
     let component_id = component.identifier;
     let removal = detach::plan(
         workspace.package(),
+        Some(workspace),
         slide,
         payload,
         drawable,
