@@ -190,6 +190,7 @@ impl crate::Workbook {
             let sheet = self.catalog_position_for_worksheet(i)?;
             let mut row = 0;
             let mut grouped = None;
+            let mut tables = Vec::<super::what_if::Table>::new();
             // Validation may already have dropped a worksheet larger than
             // the cache budget. Read operands in place, materializing only
             // for shared or array pointers that need a group definition.
@@ -198,9 +199,26 @@ impl crate::Workbook {
                 let p = record.payload();
                 if record.kind() == kind::ROW_HDR {
                     row = super::get(p, 0)?;
+                    tables.retain(|t| t.outputs.row_last >= row);
                     continue;
                 }
                 let Some(flags) = super::flags_at(record.kind(), p)? else {
+                    if record.kind() == kind::TABLE {
+                        let table = graph.what_if(sheet, p, limits)?;
+                        let i = tables
+                            .partition_point(|t| t.outputs.col_first < table.outputs.col_first);
+                        tables.insert(i, table);
+                    } else if !tables.is_empty() && crate::binary_index::is_cell_kind(record.kind())
+                    {
+                        let col = super::get(p, 0)?;
+                        let i = tables.partition_point(|t| t.outputs.col_last < col);
+                        if let Some(table) = tables.get(i)
+                            && table.outputs.contains(row, col)
+                        {
+                            graph
+                                .reads_areas(Target::Cell((sheet, row, col)), table.inputs.clone());
+                        }
+                    }
                     continue;
                 };
                 let col = super::get(p, 0)?;
@@ -214,15 +232,7 @@ impl crate::Workbook {
                 if let Some((r, c)) = arithmetic(body) {
                     let start = graph.areas.len();
                     graph.areas.push((sheet, sheet, [r, r, c, c]));
-                    graph.nodes.push(Node {
-                        target: Target::Cell((sheet, row, col)),
-                        areas: start..start + 1,
-                        names: 0..0,
-                        all: false,
-                        text: false,
-                        visible: false,
-                        dirty: false,
-                    });
+                    graph.reads_areas(Target::Cell((sheet, row, col)), start..start + 1);
                     continue;
                 }
                 let length = cursor.read_u32()? as usize;
@@ -424,6 +434,22 @@ impl Inputs<'_> {
     }
 }
 impl Edit {
+    // A shifted formula can change a table heading even when the table
+    // moves intact. Leave the trials and their readers for Excel. Other
+    // formulas still go through the usual grid calculation.
+    pub(super) fn discard_tables(&mut self, pending: Effects, effects: &mut Effects) -> Result<()> {
+        let preview = self.preview()?;
+        self.outdated =
+            preview
+                .workbook()?
+                .readers(pending, &Inputs::default(), &BTreeSet::new())?;
+        for result in &self.outdated {
+            let (s, r, c) = result.cell;
+            effects.cells.remove(&pack(s, r, c));
+        }
+        self.write_results(None)
+    }
+
     pub(in crate::sheet::settings) fn invalidate_inputs(&mut self) -> Result<()> {
         if self.hidden.is_empty() && !self.date_changed && self.changed_tables.is_empty() {
             return Ok(());
