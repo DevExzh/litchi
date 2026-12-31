@@ -139,28 +139,15 @@ fn scan_with(
 
     // Excel uses UTF-16 for Power Query parts. Keep offsets in the decoded
     // buffer throughout the walk and preserve the source byte order on edit.
-    let (pairs, tail) = content[2..].as_chunks::<2>();
-    let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
-    if !tail.is_empty() {
-        return Err(malformed());
-    }
     let little = content[0] == 0xff;
-    let units = pairs.iter().map(|&pair| {
-        if little {
-            u16::from_le_bytes(pair)
-        } else {
-            u16::from_be_bytes(pair)
-        }
-    });
-    let decoded = char::decode_utf16(units)
-        .collect::<std::result::Result<String, _>>()
-        .map_err(|_| malformed())?;
+    let decoded = decode_utf16(&content[2..], little)?;
     let mut utf8 = Rewrites::new(decoded.as_bytes(), edits.order);
     let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded), visit)?;
     if hit.is_none()
         && let Some(after) = utf8.finish()
     {
-        let text = std::str::from_utf8(&after).map_err(|_| malformed())?;
+        let text = std::str::from_utf8(&after)
+            .map_err(|_| invalid("invalid UTF-16 in worksheet dependency XML"))?;
         let encode = if little {
             u16::to_le_bytes
         } else {
@@ -171,6 +158,25 @@ fn scan_with(
         edits.copied = content.len();
     }
     Ok(hit)
+}
+
+/// Decode a worksheet or dependency part after its byte order mark.
+pub(crate) fn decode_utf16(content: &[u8], little: bool) -> Result<String> {
+    let (pairs, tail) = content.as_chunks::<2>();
+    let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
+    if !tail.is_empty() {
+        return Err(malformed());
+    }
+    let units = pairs.iter().map(|&pair| {
+        if little {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        }
+    });
+    char::decode_utf16(units)
+        .collect::<std::result::Result<String, _>>()
+        .map_err(|_| malformed())
 }
 
 fn scan_xml(
