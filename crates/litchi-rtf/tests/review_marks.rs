@@ -41,3 +41,14 @@ fn deleting_a_comment_reference_drops_only_its_own_range() {
     assert_eq!(file.annotations()[0].text, "Kept");
     assert_eq!(file.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn a_shorter_replacement_cannot_leave_an_insertion_at_a_stale_offset() {
+    let s = br"{\rtf1\trowd\cellx1400\pard\intbl Long{\deleted Old}{\revised New}\cell\row}";
+    let p = Package::from_bytes(s).unwrap();
+    let mut edit = p.edit();
+    assert!(matches!(
+        edit.set_table_cell_text(litchi_rtf::TableCellPath::outer(0, 0, 0), "X"),
+        Err(litchi_rtf::edit::Error::Refused(_))
+    ));
+}
