@@ -67,9 +67,7 @@ pub(crate) fn copy_tables(book: &mut Vec<u8>, sheet: Range<usize>) -> Result<()>
         let mut updated = p.to_vec();
         match kind {
             HEADER if p.len() >= 27 && out.is_empty() => {},
-            FEATURE | FEATURE12
-                if read_u32_le_at(p, 35)? == 0 && read_u16_le_at(p, 12)? == ISF_LIST =>
-            {
+            FEATURE | FEATURE12 if read_u16_le_at(p, 12)? == ISF_LIST => {
                 original = Some(read_u32_le_at(p, 39)?);
                 loop {
                     id = id.checked_add(1).ok_or_else(unsupported)?;

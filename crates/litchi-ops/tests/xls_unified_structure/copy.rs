@@ -233,6 +233,7 @@ fn copy_rebinds_names_in_rules_and_validations_and_respects_shadowing() {
         Some("99")
     );
 }
+
 #[test]
 fn copies_filter_arrows_with_empty_list_formulas() {
     let source = open_owner(&test_data("../../biff8/filter-criteria.xls"), true);
@@ -247,4 +248,19 @@ fn copies_filter_arrows_with_empty_list_formulas() {
         property(&copy, "/Duplicate", "autoFilter").as_deref(),
         Some("A1:C10")
     );
+}
+
+#[test]
+fn linked_table_copy_names_the_connection_only_on_its_own_sheet() {
+    let source = open_owner(
+        &test_data("../../microsoft-office/excel/excel-connections.xls"),
+        true,
+    );
+    let error = source
+        .add("/", NewNode::copy_from("/sheet[1]"))
+        .err()
+        .unwrap();
+    assert!(error.message().contains("linked table"));
+    assert!(error.message().contains("Excel"));
+    source.add("/", NewNode::copy_from("/sheet[2]")).unwrap();
 }

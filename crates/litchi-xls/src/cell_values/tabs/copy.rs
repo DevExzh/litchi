@@ -65,6 +65,11 @@ pub(super) fn finish(
             | crate::list_object::FEATURE12_RECORD_TYPE
                 if binary::read_u16_le_at(r.payload(), 12)? == crate::list_object::ISF_LIST =>
             {
+                if binary::read_u32_le_at(r.payload(), 35)? != 0 {
+                    return Err(unsupported(
+                        "the sheet contains a linked table. Copy it in Excel to preserve the connection",
+                    ));
+                }
                 tables = true
             },
             MSO_DRAWING | OBJ => drawings = true,
