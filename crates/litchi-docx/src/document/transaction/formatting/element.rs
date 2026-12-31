@@ -1819,7 +1819,7 @@ impl Edit {
         }
         self.ensure_unmanaged("insert_run_at")?;
         let conformance = self.projected.conformance;
-        self.insert_inline(owner, at, b"r", |prefix| {
+        self.insert_inline(owner, at.into(), b"r", |prefix| {
             run_markup(prefix, conformance, new_run).map_err(spliced(Position::new(0)))
         })
     }
@@ -1836,7 +1836,7 @@ impl Edit {
     pub(crate) fn insert_picture_markup_at(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: super::RunAnchor,
         relationship: &str,
         picture: &PictureMarkup<'_>,
     ) -> Result<Position> {
@@ -2120,7 +2120,7 @@ impl Edit {
     pub(crate) fn insert_hyperlink_markup_at(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: super::RunAnchor,
         relationship: Option<&str>,
         anchor: Option<&str>,
         new_run: &NewRun,

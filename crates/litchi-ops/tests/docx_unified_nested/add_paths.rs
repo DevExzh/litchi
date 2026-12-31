@@ -347,3 +347,42 @@ fn relative_run_insertions_keep_the_named_side_of_a_wrapper() {
         }
     }
 }
+
+#[test]
+fn inline_objects_stay_next_to_their_anchor() {
+    let control =
+        "<w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>Label</w:t></w:r></w:sdtContent></w:sdt>";
+    let bytes = package(&format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p><w:r><w:t>A</w:t></w:r>{control}<w:r><w:t>B</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+    ));
+    let anchor = "/body/p[1]/r[1]";
+    let math = "<m:oMath><m:r><m:t>NEW</m:t></m:r></m:oMath>";
+    for eager in [false, true] {
+        let file = open(eager, bytes.clone());
+        for node in [
+            NewNode::wire("equation").prop(Key::wire("omml"), math),
+            NewNode::wire("field")
+                .prop(Key::wire("fieldType"), "PAGE")
+                .prop(Key::wire("text"), "NEW"),
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG_URI)
+                .prop(Key::wire("alt"), "NEW"),
+            NewNode::wire("hyperlink")
+                .prop(Key::wire("url"), "https://example.org/")
+                .prop(Key::wire("text"), "NEW"),
+        ] {
+            for (placement, after) in [
+                (Placement::before(anchor).unwrap(), false),
+                (Placement::after(anchor).unwrap(), true),
+            ] {
+                let added = file.add("/body/p[1]", node.clone().at(placement)).unwrap();
+                let result = reopen(&added.file, eager);
+                let xml = super::document_xml(&result);
+                let (before, _) = xml.split_once(control).unwrap();
+                let inserted = before.find("NEW").unwrap_or_else(|| panic!("{xml}"));
+                assert_eq!(before.find(">A<").unwrap() < inserted, after, "{xml}");
+                result.get(added.path.to_string().as_str()).unwrap();
+            }
+        }
+    }
+}
