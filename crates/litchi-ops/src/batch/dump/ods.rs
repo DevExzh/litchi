@@ -336,3 +336,226 @@ mod tests {
         assert_eq!(group.charge(true, None, 300, 400), 100);
     }
 }
+
+/// Consecutive equal formats travel as one range after the content edits.
+#[derive(Default)]
+pub(super) struct Numbers(Vec<(u32, (u32, u32, u32, u32), &'static str)>);
+
+impl Numbers {
+    pub(super) fn push(&mut self, sheet: u32, (x, y): (u32, u32), code: &'static str) {
+        if let Some((s, (r, c, end, last), held)) = self.0.last_mut()
+            && *s == sheet
+            && *held == code
+        {
+            if *r == y && *last + 1 == x {
+                *last = x;
+                return;
+            }
+            if *c == x && *last == x && *end + 1 == y {
+                *end = y;
+                return;
+            }
+        }
+        self.0.push((sheet, (y, x, y, x), code));
+    }
+}
+
+#[inline(never)]
+pub(super) fn extras(out: &mut Out, book: &crate::format::ods::Ods) {
+    use crate::{Code, ElementKind, Error, format::workbook::Label};
+    use litchi_ods::names::Definition;
+    let start = out.items.len();
+    let mut uncertain = false;
+    let mut skipped = false;
+    let definitions = match book.definitions() {
+        Ok(names) => names,
+        Err(_) => {
+            skipped = true;
+            &[]
+        },
+    };
+    for def in definitions {
+        if def.name().eq_ignore_ascii_case("Print_Titles")
+            && let Some(sheet) = def.scope().sheet_name()
+            && book.has_print_titles(sheet)
+        {
+            // The layout edit creates this local name together with the header bands.
+            continue;
+        }
+        let (reference, base) = match def {
+            Definition::Range(r) => {
+                if !r.usable_as.is_empty() {
+                    skipped = true;
+                    continue;
+                }
+                (r.cell_range_address.clone(), &r.base_cell_address)
+            },
+            Definition::Expression(e) => {
+                let text = &e.expression;
+                let token = if text.starts_with('=') || text.contains(":=") {
+                    text.clone()
+                } else {
+                    format!("of:={text}")
+                };
+                if !litchi_ods::codec::formula::pieces::complete(&token) {
+                    skipped = true;
+                    continue;
+                }
+                if !token.starts_with("of:=") {
+                    uncertain = true;
+                }
+                (token, &e.base_cell_address)
+            },
+        };
+        let mut props = Props::new()
+            .with(Key::wire("name"), def.name().to_owned())
+            .with(Key::wire("ref"), reference);
+        if let Some(sheet) = def.scope().sheet_name() {
+            props.push(
+                Key::wire("scope"),
+                if sheet.eq_ignore_ascii_case("workbook") {
+                    format!("'{sheet}'")
+                } else {
+                    sheet.to_owned()
+                },
+            );
+        }
+        if let Some(base) = base {
+            let valid = litchi_ods::advanced::sheet_features::parse_address(base).is_some_and(
+                |(owner, (r, c, y, x))| {
+                    (r, c) == (y, x)
+                        && owner.is_some_and(|name| {
+                            book.worksheets().is_ok_and(|sheets| {
+                                sheets.iter().any(|s| s.name.eq_ignore_ascii_case(&name))
+                            })
+                        })
+                },
+            );
+            if !valid {
+                skipped = true;
+                continue;
+            }
+            props.push(Key::wire("baseCell"), base.clone());
+        }
+        out.add("/", ElementKind::NamedRange, props);
+    }
+    let names = out.items.len();
+    for (sheet, (r, c, y, x), code) in std::mem::take(&mut out.ods_numbers.0) {
+        let mut path = format!("/sheet[{}]/{}", sheet + 1, Label::cell(c, r).as_str());
+        if (y, x) != (r, c) {
+            path.push(':');
+            path.push_str(Label::cell(x, y).as_str());
+        }
+        out.set(&path, Props::new().with(Key::wire("numberformat"), code));
+    }
+    let mut dropped = false;
+    if out.items.len() > start {
+        let limits = SemanticLimits::default();
+        let mut ranks = vec![0; start];
+        ranks.extend((1u32..).take(out.items.len() - start));
+        let near = uncertain
+            || (history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 2
+                && !compact_history(&out.items, limits.max_snapshot_bytes()));
+        trial::settle(
+            out.format,
+            &mut out.items,
+            &mut ranks,
+            near,
+            &|items, _| history(items),
+            &mut |_, rank, _| {
+                if start + rank as usize <= names {
+                    skipped = true;
+                } else {
+                    dropped = true;
+                }
+            },
+        );
+    }
+    if skipped {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            "dump skipped ODS named ranges or expressions that could not be replayed",
+        ));
+    }
+    if dropped {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            "dump skipped ODS number formats at the replay limit",
+        ));
+    }
+}
+
+// In a compact value grid, the same XML tags, style and namespace
+// declarations occur in every cell. Charge the variable text in full
+// and allow for compressed tags per cell in both modes.
+fn compact_history(items: &[BatchItem<'_>], limit: usize) -> bool {
+    let mut bytes = 8192usize;
+    let mut spent = 0usize;
+    for item in items {
+        let cell = item
+            .path
+            .as_deref()
+            .and_then(|p| p.rsplit_once('/'))
+            .is_some_and(|(sheet, addr)| {
+                sheet.starts_with("/sheet[") && addr.starts_with(|c: char| c.is_ascii_uppercase())
+            });
+        if item.kind.as_deref() == Some("picture") {
+            return false;
+        }
+        bytes = bytes.saturating_add(if cell { 48 } else { 1024 });
+        if let Some(props) = &item.props {
+            for (key, v) in props.iter() {
+                if cell
+                    && !matches!(
+                        key.as_str(),
+                        "value"
+                            | "font.bold"
+                            | "font.italic"
+                            | "alignment.wrapText"
+                            | "numberformat"
+                    )
+                {
+                    return false;
+                }
+                let n = v.as_text().map_or(0, str::len);
+                if n > 64 {
+                    return false;
+                }
+                bytes = bytes.saturating_add(8 + n);
+            }
+        }
+        spent = spent.saturating_add(bytes.saturating_mul(2));
+        if spent > limit {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn one_name_beside_a_formatted_column_needs_no_trial() -> crate::Result<()> {
+    use crate::{NewNode, create, props};
+    let file = create(litchi_core::FileFormat::Ods)?
+        .set(
+            "/Sheet1/A1:A1600",
+            props! {Key::wire("value")=>42,Key::wire("font.bold")=>true},
+        )?
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Area")
+                .prop(Key::wire("ref"), "Sheet1!$A$1:$A$1600"),
+        )?
+        .file;
+    trial::REPLAYS.set(0);
+    let dump = file.dump()?;
+    assert!(dump.items().len() >= 1600);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("namedrange"))
+    );
+    assert_eq!(trial::REPLAYS.get(), 0);
+    Ok(())
+}

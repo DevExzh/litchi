@@ -560,6 +560,8 @@ struct Out {
     charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "ods")]
+    ods_numbers: ods::Numbers,
     #[cfg(any(feature = "ods", feature = "xlsx"))]
     omitted_date_types: bool,
     #[cfg(feature = "rtf")]
@@ -666,6 +668,8 @@ impl Out {
             charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "ods")]
+            ods_numbers: ods::Numbers::default(),
             #[cfg(any(feature = "ods", feature = "xlsx"))]
             omitted_date_types: false,
             #[cfg(feature = "rtf")]
@@ -796,7 +800,12 @@ impl Out {
         let format = if let Some(ods) = node.as_ods()
             && matches!(element, ElementKind::Cell | ElementKind::Sheet)
         {
-            Some(ods.dump_props(&mut self.omitted_cell_styles)?)
+            let mut code = None;
+            let props = ods.dump_props(&mut self.omitted_cell_styles, &mut code)?;
+            if let (Some(code), Some(cell)) = (code, ods.cell()) {
+                self.ods_numbers.push(ods.sheet_position(), cell, code);
+            }
+            Some(props)
         } else {
             format
         };
@@ -2561,6 +2570,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     }
     #[cfg(feature = "ods")]
     bands.finish(out, sheets);
+    #[cfg(feature = "ods")]
+    if let File::Ods(book) = file {
+        ods::extras(out, book);
+    }
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         let locks = xlsb_settings(out, root, workbook_start)?;

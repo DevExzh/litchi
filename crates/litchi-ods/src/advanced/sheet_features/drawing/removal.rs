@@ -35,6 +35,14 @@ pub fn visit_line_drawings(
             && frame.role != Role::Preview
         {
             reported.insert(frame.span);
+            if picture
+                && frame.role == Role::Direct
+                && spans[frame.span]
+                    .parent
+                    .is_some_and(|i| positions.contains_key(&i))
+            {
+                continue;
+            }
             let kind = if picture { "picture" } else { "shape" };
             visit(
                 kind,

@@ -16,7 +16,27 @@ impl Grid<'_> {
         let s = &self.spans[i];
         match s.local.as_str() {
             "frame" if sf::drawing::picture_frame(self.spans, i) => {},
-            "frame" => return self.chart_frame(i, change, selected, edits),
+            "frame" => {
+                if !self.chart_frame(i, change, selected, edits)? {
+                    return Ok(false);
+                }
+                let Some(rows) = change.rows() else {
+                    return Ok(true);
+                };
+                if selected
+                    && let Some(cell) = s
+                        .parent
+                        .filter(|&p| is_element(&self.spans[p], sf::TABLE, "table-cell"))
+                {
+                    let (r, c) = self.cell_position(cell, positions)?;
+                    let at = if rows { r } else { c };
+                    if change.range(at, at).is_none() {
+                        return invalid(
+                            "the chart is anchored on the removed line. Move the chart first",
+                        );
+                    }
+                }
+            },
             "custom-shape" | "rect" | "ellipse" => {
                 // A shape with its own embedded object or link must not
                 // bypass the structural dependency checks.

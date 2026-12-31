@@ -25,6 +25,7 @@ mod formula_links;
 mod groups;
 mod layout;
 mod patch_size;
+mod publication;
 mod rename;
 mod result_history;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
@@ -736,6 +737,7 @@ struct Inner {
     normal_xf: StyleIndex,
     sheets: Vec<SheetData>,
     has_results: bool,
+    capture: Option<ObjectPackage>,
     source_policy: SourcePolicyFacts,
     /// Signed sources are read through the private, read-only probe.  The
     /// marker never authorizes changed publication; it only lets a final
@@ -963,6 +965,7 @@ impl Snapshot {
             cfb_limits,
             external_link_limits,
             false,
+            Some(package),
             verification,
         )
     }
@@ -991,6 +994,7 @@ impl Snapshot {
             external_link_limits,
             probe.is_signed(),
             None,
+            None,
         )
     }
 
@@ -1002,6 +1006,7 @@ impl Snapshot {
         cfb_limits: OleFileLimits,
         external_link_limits: crate::ExternalLinkLimits,
         signed: bool,
+        package: Option<ObjectPackage>,
         verification: Option<NumericTargetVerification<'_>>,
     ) -> Result<Self> {
         let source_version = fresh_snapshot_source_version();
@@ -1043,6 +1048,8 @@ impl Snapshot {
             verification.run(workbook, &source, &workbook_path, &workbook_stream)?;
         }
         drop(pending);
+        let capture =
+            publication::retain(package, has_results, source.len(), workbook_stream.len());
         Ok(Self {
             inner: Arc::new(Inner {
                 bytes: source,
@@ -1058,6 +1065,7 @@ impl Snapshot {
                 normal_xf,
                 sheets,
                 has_results,
+                capture,
                 source_policy,
                 signed,
                 published: None,
@@ -1098,12 +1106,19 @@ impl Snapshot {
         let source_policy = SourcePolicyFacts::from_workbook(&workbook, &sheets)?;
         verify_public_numeric_readback(&workbook, source_snapshot, changes)?;
 
+        let has_results = source_snapshot.inner.has_results;
         Ok(Self {
             inner: Arc::new(Inner {
-                bytes: source,
                 source_version: fresh_snapshot_source_version(),
                 limits: package.limits_value(),
                 cfb_limits: package.cfb_limits_value(),
+                capture: publication::retain(
+                    Some(package),
+                    has_results,
+                    source.len(),
+                    workbook_stream.len(),
+                ),
+                bytes: source,
                 external_link_limits: source_snapshot.inner.external_link_limits,
                 workbook_path: source_snapshot.inner.workbook_path.clone(),
                 workbook_stream,
@@ -1114,7 +1129,7 @@ impl Snapshot {
                 xf_records: Arc::clone(&source_snapshot.inner.xf_records),
                 normal_xf: source_snapshot.inner.normal_xf,
                 sheets,
-                has_results: source_snapshot.inner.has_results,
+                has_results,
                 source_policy,
                 signed: source_snapshot.inner.signed,
                 published: None,
@@ -1153,6 +1168,7 @@ impl Snapshot {
                 normal_xf: inner.normal_xf,
                 sheets: inner.sheets.clone(),
                 has_results: inner.has_results,
+                capture: inner.capture.clone(),
                 source_policy: inner.source_policy,
                 signed: inner.signed,
                 published: inner.published.clone(),
@@ -5064,20 +5080,7 @@ impl Edit {
             std::mem::take(&mut caches).into_fixed()
         };
         let workbook: Arc<[u8]> = Arc::from(workbook_bytes);
-        // Candidate admission must retain both profiles accepted by the
-        // immutable source owner.  The CFB profile is part of the source
-        // contract even when the object profile alone would accept the
-        // replacement stream.
-        let package = ObjectPackage::open_with_options(
-            self.source.inner.bytes.to_vec(),
-            OpenOptions::new()
-                .targets(Targets::default())
-                .limits(self.source.inner.limits)
-                .cfb_limits(self.source.inner.cfb_limits),
-        )?;
-        let mut editor = package.edit()?;
-        editor.put_stream_shared(&self.source.inner.workbook_path, workbook)?;
-        let package = editor.commit()?.into_package();
+        let package = self.source.inner.publish(workbook)?;
         let snapshot = if fixed_numeric {
             Snapshot::from_fixed_numeric_package_editor(
                 package,

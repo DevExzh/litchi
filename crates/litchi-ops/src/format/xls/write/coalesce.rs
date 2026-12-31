@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::mem::size_of;
 
 mod features;
+mod inputs;
 mod split;
 
 pub(crate) use split::Parts;
@@ -903,6 +904,18 @@ fn direct_target(
         );
     };
     let reference = Reference::new(row, column).map_err(native_value_error)?;
+    // Coordinate-only resolution skips the source scan that records
+    // table presence. On the first input in another tab, give that scan
+    // a chance to rule out tables before loading the whole workbook.
+    if source.is_some()
+        && file.0.table_rows.get().is_none()
+        && let Some(book) = file.owner().source_workbook()
+        && book.may_have_tables(node.sheet_position())
+        && let Some(sheet) = super::super::owner::SheetHandle::at(file, node.sheet_position())?
+    {
+        // Failure leaves the table lookup below on its full reader path.
+        let _ = sheet.cell((row, column));
+    }
     // Header changes also write the ListObject. Resolve them against
     // the previous command's published captions, including duplicates.
     if file.table_cell(node.sheet_position(), reference)?.is_some() {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use litchi_ops::batch::{BatchItem, ItemResult, Options, SourceLimits, Unsupported};
 use litchi_ops::capabilities::Capabilities;
-use litchi_ops::conversion::{Category, Finding, Location, Reason};
+use litchi_ops::conversion::{Category, Finding, Location, Reason, Severity};
 use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use litchi_ops::{BatchMode, Code, Error, File, Overwrite, Props, Result, SaveTo};
@@ -234,6 +234,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                         f.reason,
                         Reason::UnresolvedDeletion { .. } | Reason::OmittedEquations { .. }
                     )
+                    || (f.category == Category::Equations && f.severity == Severity::Dropped)
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,

@@ -145,6 +145,7 @@ impl Builder {
             properties.write_into(ole_writer)?;
         }
 
+        self.write_equation_objects(ole_writer)?;
         if let Some(project) = &self.vba_project {
             ole_writer.create_storage(&[VBA_PROJECT_STORAGE_NAME])?;
             project.write_into(ole_writer, &[VBA_PROJECT_STORAGE_NAME])?;
@@ -406,7 +407,25 @@ impl Builder {
             for item in paragraph.items() {
                 let run = match item {
                     super::super::model::Item::Run(run) => run,
-                    super::super::model::Item::Reference(reference) => {
+                    super::super::model::Item::Reference(
+                        Reference(ReferenceId::Equation(i)),
+                        before,
+                    ) => {
+                        let base =
+                            super::equations::typing_format(paragraph, before, &mut font_builder)?;
+                        self.write_equation(
+                            (i, base),
+                            text_fc_start,
+                            &mut text_stream,
+                            &mut data_stream,
+                            &mut chpx_entries,
+                            &mut field_char_cps,
+                        )?;
+                        para_chars += super::equations::FIELD_LENGTH;
+                        last_run_index_for_para = None;
+                        continue;
+                    },
+                    super::super::model::Item::Reference(reference, _) => {
                         note_end = self.write_reference(
                             reference,
                             text_fc_start,
@@ -1069,6 +1088,11 @@ impl Builder {
             .saturating_add(1)
             .max(self.section_header_footers.len())
             .max(1);
+        if self.page_setup.len() > section_count {
+            return Err(WriteError::InvalidData(
+                "DOC page setup refers to a missing section".into(),
+            ));
+        }
         let section_header_flags = |index: usize| {
             let selected = self.section_header_footers.get(index);
             let even_header = selected
@@ -1119,7 +1143,7 @@ impl Builder {
         let sepx_data = (0..section_count)
             .map(|index| {
                 let (flags, first_page) = section_header_flags(index);
-                crate::writer::section::generate_sepx_with_properties(
+                let mut sepx = crate::writer::section::generate_sepx_with_properties(
                     first_page,
                     flags,
                     section_revision,
@@ -1130,7 +1154,12 @@ impl Builder {
                     self.section_right_to_left,
                     self.section_text_flow,
                     self.section_page_borders.as_ref(),
-                )
+                )?;
+                if let Some(values) = self.page_setup.get(index) {
+                    crate::body_text::SectionValue::apply_page_setup(&mut sepx, values)
+                        .map_err(|e| WriteError::InvalidData(e.to_string()))?;
+                }
+                Ok::<_, WriteError>(sepx)
             })
             .collect::<Result<Vec<_>, _>>()?;
 

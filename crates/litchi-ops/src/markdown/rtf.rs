@@ -65,18 +65,12 @@ enum Insert {
     Image(EmbeddedImage),
 }
 
-fn collect_cell_pictures(table: &litchi_rtf::Table<'_>, ids: &mut [usize]) {
+fn collect_cell_pictures(table: &litchi_rtf::Table<'_>, ids: &mut [bool]) {
     for row in table.rows() {
         for cell in row.cells() {
-            // Body offsets do not distinguish neighbouring cells. Identify
-            // each local position by the first picture anchored there.
-            let mut anchor = None;
             for picture in cell.picture_references() {
-                if anchor.is_none_or(|(at, _)| at != picture.position) {
-                    anchor = Some((picture.position, picture.index));
-                }
                 if let Some(id) = ids.get_mut(picture.index) {
-                    *id = anchor.map_or(picture.index, |(_, id)| id);
+                    *id = true;
                 }
             }
             for nested in cell.nested_tables() {
@@ -243,22 +237,26 @@ impl RtfContext {
         let mut trailing_images = String::new();
         let mut cell_images = Vec::new();
         if images.export.is_some() {
-            use litchi_rtf::{ImageType, PictureCompatibilityKind};
+            use litchi_rtf::ImageType;
             let mut in_cells = Vec::new();
             if !document.pictures().is_empty() && !document.tables().is_empty() {
-                in_cells.resize(document.pictures().len(), usize::MAX);
+                in_cells.resize(document.pictures().len(), false);
                 for table in document.tables() {
                     collect_cell_pictures(table, &mut in_cells);
                 }
             }
             let mut wrappers = document.picture_compatibility_records().iter().peekable();
             let mut unplaced = document.unplaced_cell_pictures().iter().copied().peekable();
-            let mut preferred = None;
+            let mut retry = None;
             for (index, picture) in document.pictures().iter().enumerate() {
                 // Word may follow a preferred picture with an older rendering
                 // of the same object at the very same text offset.
                 let wrapper = wrappers.next_if(|record| record.picture_index == index);
-                let cell = in_cells.get(index).copied().filter(|v| *v != usize::MAX);
+                let cell = in_cells
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false)
+                    .then_some(index);
                 let Some(position) = cell
                     .or_else(|| unplaced.next_if_eq(&index).map(|_| usize::MAX))
                     .or_else(|| rtf.picture_offset(index))
@@ -266,12 +264,9 @@ impl RtfContext {
                 else {
                     continue;
                 };
-                if wrapper.is_some_and(|r| r.kind == PictureCompatibilityKind::NonShapePicture)
-                    && preferred.take() == Some((cell.is_some(), position))
-                {
+                if rtf.package().picture_is_alternate(index) && retry != Some(index) {
                     continue;
                 }
-                preferred = None;
                 let hint = match picture.image_type {
                     ImageType::Png => "png",
                     ImageType::Jpeg => "jpg",
@@ -281,12 +276,18 @@ impl RtfContext {
                     ImageType::Dib => "dib",
                     ImageType::Unknown => "",
                 };
-                if let Some(image) = images.picture(hint, picture.data(), "") {
-                    if !image.is_placeholder()
-                        && wrapper.is_some_and(|r| r.kind == PictureCompatibilityKind::ShapePicture)
-                    {
-                        preferred = Some((cell.is_some(), position));
-                    }
+                let image = images.picture(hint, picture.data(), "");
+                // A valid metafile may still fail to render for Markdown.
+                if image.as_ref().is_none_or(|i| i.is_placeholder())
+                    && wrapper.is_some_and(|r| {
+                        r.kind == litchi_rtf::PictureCompatibilityKind::ShapePicture
+                    })
+                    && rtf.package().picture_is_alternate(index + 1)
+                {
+                    retry = Some(index + 1);
+                    continue;
+                }
+                if let Some(image) = image {
                     if cell.is_some() {
                         cell_images.push((index, image));
                     } else if let Some((index, offset)) = locate(&ranges, position) {
