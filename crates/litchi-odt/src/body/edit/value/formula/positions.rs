@@ -15,6 +15,10 @@ pub(in crate::body::edit::value) struct Positions<'a> {
     unresolved: Vec<bool>,
     single: Option<(usize, usize, GridEdit)>,
     blank: bool,
+    // Merged cells that change their size. They widen a range at its edge.
+    resized: Vec<Area>,
+    // Each swapped row with the row that takes its place.
+    swaps: Vec<(Address, Address)>,
     copy: Option<(usize, usize, usize)>,
 }
 
@@ -33,6 +37,8 @@ impl<'a> Positions<'a> {
             unresolved: Vec::new(),
             single: None,
             blank: false,
+            resized: Vec::new(),
+            swaps: Vec::new(),
             copy: None,
         };
         let mut nested = Vec::new();
@@ -77,6 +83,14 @@ impl<'a> Positions<'a> {
                     map.copy = Some((table, from, to));
                 }
                 map.blank = matches!(action, GridEdit::Insert(_));
+                for (id, width, height) in rows.iter().flat_map(Row::sizes) {
+                    if let Some(area) = grid.address(id)
+                        && (area.last.col - area.first.col + 1 != width
+                            || area.last.row - area.first.row + 1 != height)
+                    {
+                        map.resized.push(area);
+                    }
+                }
                 for (row, line) in rows.iter().enumerate() {
                     for (col, (cell, occurrence)) in line.addresses() {
                         if let Some(base) = grid.place(cell) {
@@ -113,6 +127,8 @@ impl<'a> Positions<'a> {
     // writer, including a row moved to the very end of another table.
     fn rows(&mut self, body: Body<'_>, edits: &BodyEdits, table: usize, source: Node<'_>) {
         let mut row = 0;
+        // The new place of each row that stays.
+        let mut kept = Vec::new();
         let mut before = source.content_range().start;
         let end = source.content_range().end;
         for target in source
@@ -146,12 +162,32 @@ impl<'a> Positions<'a> {
                 Some(Replacement::Remove) => {
                     // A vertical merge survives in the next row.
                     self.row(body, target.id(), table, row, true);
+                    kept.push(None);
                     continue;
                 },
-                Some(Replacement::Bytes(_, id)) => self.row(body, *id, table, row, false),
+                Some(Replacement::Bytes(_, id)) => {
+                    let from = body.node(*id).and_then(|n| n.children().next());
+                    if let Some(from) = from.and_then(|cell| self.grid.address(cell.id())) {
+                        self.swaps
+                            .push((Address { table, row, col: 0 }, from.first));
+                    }
+                    self.row(body, *id, table, row, false);
+                },
                 None => self.row(body, target.id(), table, row, false),
             }
+            kept.push(Some(row));
             row += 1;
+        }
+        if row == kept.len() && !kept.contains(&None) {
+            return;
+        }
+        for &(area, _) in self.grid.table_cells(table) {
+            let height = area.last.row - area.first.row;
+            let place = |row: usize| kept.get(row).copied().flatten();
+            if height != 0 && place(area.first.row).map(|row| row + height) != place(area.last.row)
+            {
+                self.resized.push(area);
+            }
         }
     }
 
@@ -177,11 +213,8 @@ impl<'a> Positions<'a> {
         self.destinations[self.grid.place(id)?]
     }
 
-    // A repeated cell shares one source node, but the address index keeps
-    // a contiguous entry for each copy in Writer column order.
     fn endpoint(&self, at: Address) -> Option<Address> {
-        let first = self.grid.tables[at.table].rows[at.row][0];
-        self.destinations[self.grid.place(first)? + at.col]
+        self.destinations[self.grid.slot(at)?]
     }
 
     // Return whether a result still reads the same inputs. Write only tokens
@@ -196,7 +229,15 @@ impl<'a> Positions<'a> {
         let owner = cell.id();
         let at = grid.address(owner).expect("indexed formula").first;
         let here = at.table;
-        let Some(dest) = self.destination(owner).map(|a| a.table) else {
+        // A repeated formula remains as long as one of its copies does.
+        let first = grid.place(owner).expect("indexed formula");
+        let copies = grid.addresses(owner).count();
+        let Some(dest) = self.destinations[first..first + copies]
+            .iter()
+            .flatten()
+            .next()
+            .map(|a| a.table)
+        else {
             return (None, true);
         };
         let mut out = String::new();
@@ -235,10 +276,7 @@ impl<'a> Positions<'a> {
                 continue;
             }
             valid &= !missing_first && !missing_last;
-            let (Some(first), Some(last)) = (grid.cell(a), grid.cell(b)) else {
-                continue;
-            };
-            let Some(area) = grid.bounds([first, last]) else {
+            let Some(area) = grid.bounds([a, b]) else {
                 continue;
             };
             readers.push((area, owner));
@@ -274,6 +312,7 @@ impl<'a> Positions<'a> {
                 if a != b {
                     valid &= self.same_range(area, [a, b], [l, r])
                         || self.blank
+                            && !self.resized.iter().any(|cell| cell.overlaps(area))
                             && (self.single.is_none() || a.row == b.row)
                             && blank_preserves(cell, prefix, &expr[start + reference.len() + 1..]);
                 }
@@ -328,6 +367,17 @@ impl<'a> Positions<'a> {
                 },
                 _ => false,
             };
+        }
+        if self.resized.iter().any(|cell| cell.overlaps(area)) {
+            return false;
+        }
+        // A row from outside can take a place inside without moving a corner.
+        let within = |at: Address, p: Address, q: Address| {
+            at.table == p.table && (p.row.min(q.row)..=p.row.max(q.row)).contains(&at.row)
+        };
+        let mut swaps = self.swaps.iter();
+        if swaps.any(|&(at, from)| within(at, l, r) != within(from, a, b)) {
+            return false;
         }
         let same = |x: usize, y: usize, u: usize, v: usize| (x == v && y == u) || x + v == y + u;
         same(a.row, b.row, l.row, r.row) && same(a.col, b.col, l.col, r.col)

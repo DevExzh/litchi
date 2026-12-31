@@ -290,3 +290,98 @@ fn a_missing_corner_does_not_freeze_the_other_end_of_a_range() {
         .file;
     check(&moved, remote, &[("formula", "SUM <T.?:B1>"), ("text", "")]);
 }
+
+#[test]
+fn swapping_a_row_out_of_a_range_clears_its_result() {
+    let cell = |v: u32, more: &str| {
+        format!(
+            r#"<table:table-cell{more} office:value-type="float" office:value="{v}"><text:p>{v}</text:p></table:table-cell>"#
+        )
+    };
+    let row = |cells: String| format!("<table:table-row>{cells}</table:table-row>");
+    let rows = [
+        row(cell(1, "") + &cell(6, r#" table:formula="ooow:SUM &lt;A1:A3&gt;""#)),
+        row(cell(2, "") + &cell(0, "")),
+        row(cell(3, "") + &cell(0, "")),
+        row(cell(4, "") + &cell(10, r#" table:formula="ooow:SUM &lt;A1:A4&gt;""#)),
+    ];
+    let columns = r#"<table:table-column table:number-columns-repeated="2"/>"#;
+    let src = flat_table("", columns, &rows.concat());
+    let path = |row: u32| format!("/body/tbl[1]/tr[{row}]");
+    let out = src.swap(&path(2), &path(4)).unwrap();
+    assert_eq!(prop(&out, "/body/tbl[1]/tr[1]/tc[2]", "value"), None);
+    let within = src.swap(&path(2), &path(3)).unwrap();
+    check(
+        &within,
+        "/body/tbl[1]/tr[4]/tc[2]",
+        &[("formula", "SUM <A1:A4>"), ("value", "10")],
+    );
+}
+
+#[test]
+fn a_range_loses_its_result_when_a_merged_cell_at_its_edge_is_split() {
+    use litchi_ops::{NewNode, Placement};
+    let cell = |v: u32, more: &str| {
+        format!(
+            r#"<table:table-cell{more} office:value-type="float" office:value="{v}"><text:p>{v}</text:p></table:table-cell>"#
+        )
+    };
+    // Writer adds A2 as well, because B1 reaches the second row.
+    let rows = format!(
+        "<table:table-row>{}{}{}</table:table-row><table:table-row>{}<table:covered-table-cell/>{}</table:table-row>",
+        cell(1, ""),
+        cell(2, r#" table:number-rows-spanned="2""#),
+        cell(0, ""),
+        cell(4, ""),
+        cell(7, r#" table:formula="ooow:SUM &lt;A1:B1&gt;""#),
+    );
+    let columns = r#"<table:table-column table:number-columns-repeated="3"/>"#;
+    let src = flat_table("", columns, &rows);
+    let cell = NewNode::wire("cell").at(Placement::Start);
+    let file = src.add("/body/tbl[1]/tr[1]", cell).unwrap().file;
+    check(
+        &file,
+        "/body/tbl[1]/tr[2]/tc[3]",
+        &[("formula", "SUM <B1:C1>"), ("text", "")],
+    );
+    let row = NewNode::wire("row").at(Placement::Start);
+    let file = src.add("/body/tbl[1]", row).unwrap().file;
+    check(
+        &file,
+        "/body/tbl[1]/tr[3]/tc[3]",
+        &[("formula", "SUM <A2:B2>"), ("value", "7")],
+    );
+}
+
+#[test]
+fn copies_of_repeated_cells_keep_their_own_addresses() {
+    let cell = |v: u32, more: &str| {
+        format!(
+            r#"<table:table-cell{more} office:value-type="float" office:value="{v}"><text:p>{v}</text:p></table:table-cell>"#
+        )
+    };
+    let twice = r#" table:number-columns-repeated="2""#;
+    let rows = format!(
+        "<table:table-row>{}{}{}</table:table-row><table:table-row>{}{}{}</table:table-row>",
+        cell(5, &format!(r#"{twice} table:formula="ooow:&lt;C1&gt;""#)),
+        cell(5, ""),
+        cell(7, ""),
+        cell(2, twice),
+        cell(4, r#" table:formula="ooow:SUM &lt;A2:B2&gt;""#),
+        cell(0, ""),
+    );
+    let columns = r#"<table:table-column table:number-columns-repeated="4"/>"#;
+    let src = flat_table("", columns, &rows);
+    // The first copy goes, the second one still follows its input.
+    let file = src.remove("/body/tbl[1]/col[1]").unwrap();
+    check(
+        &file,
+        "/body/tbl[1]/tr[1]/tc[1]",
+        &[("formula", "<B1>"), ("value", "5")],
+    );
+    check(
+        &file,
+        "/body/tbl[1]/tr[2]/tc[2]",
+        &[("formula", "SUM <?:A2>"), ("text", "")],
+    );
+}

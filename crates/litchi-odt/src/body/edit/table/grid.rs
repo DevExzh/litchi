@@ -689,6 +689,12 @@ fn check_copy_row(row: Node<'_>) -> Result<()> {
 }
 
 impl Row<'_> {
+    /// The width and height of each stored cell after the edit.
+    pub(in crate::body::edit) fn sizes(&self) -> impl Iterator<Item = (NodeId, usize, usize)> + '_ {
+        let cells = self.slots.iter().filter(|s| !self.copy && s.width > 0);
+        cells.map(|s| (s.source, usize::from(s.width), s.height))
+    }
+
     // A copy leaves the original as the target of existing references.
     // Only the first slot of each horizontal span has a Writer address.
     pub(in crate::body::edit) fn addresses(
