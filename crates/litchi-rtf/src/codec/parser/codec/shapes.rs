@@ -530,9 +530,8 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::OpenBrace)
                     if !deleted
-                        && body_index.is_some()
                         && self.story_picture(
-                            crate::picture::Owner::TextBox(body_index.unwrap_or_default()),
+                            crate::picture::Owner::TextBox(body_index),
                             text.len(),
                             0,
                         )? => {},

@@ -73,6 +73,18 @@ fn pictures_keep_their_story_and_position() {
         assert_eq!(part.matches("<w:drawing").count(), 1, "{part}");
         assert_order(&part, &[left, "<w:drawing", extent, right]);
     }
+    let out = convert(input.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    for kind in ["footnote", "endnote"] {
+        assert!(out.report.findings_in(litchi_convert::Category::Images).any(|f| {
+            matches!(f.reason,litchi_convert::Reason::StoryPicture{message} if message.contains(kind))
+        }));
+    }
+    #[cfg(feature = "odt")]
+    check_odt(&input);
+}
+
+#[cfg(feature = "odt")]
+fn check_odt(input: &str) {
     let out = convert(input.as_bytes(), FileFormat::Odt, &Options::new()).unwrap();
     let pkg = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
     for (part, left, right) in [
@@ -187,4 +199,15 @@ fn a_nested_cell_can_start_with_a_picture() {
         ],
     );
     assert_eq!(data.matches("<w:drawing").count(), 1);
+}
+
+#[test]
+fn an_isolated_table_flag_keeps_the_wrappers_body_position() {
+    let source = format!(
+        r"{{\rtf1 Before\par\pard\intbl\itap2 {}\pard After}}",
+        pair()
+    );
+    let data = xml(&source, "document");
+    assert_order(&data, &["Before", "<w:drawing", "After"]);
+    assert!(!data.contains("<w:tbl>"));
 }

@@ -6,7 +6,8 @@ use crate::{Picture, math::Story};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Owner {
     Text(Story),
-    TextBox(usize),
+    /// Only a root shape in the main stream has a body shape index.
+    TextBox(Option<usize>),
     Comment(usize),
 }
 
@@ -32,7 +33,6 @@ pub(crate) struct Placements {
 impl crate::read::OpenOptions {
     /// Retain inline pictures in separate stories for conversion.
     #[doc(hidden)]
-    #[must_use]
     pub const fn with_story_pictures(mut self) -> Self {
         self.story_pictures = true;
         self

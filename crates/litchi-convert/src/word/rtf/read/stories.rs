@@ -53,27 +53,39 @@ pub(super) fn collect(
     let limits = rec.options().equation_limits;
     let mut stories = Stories::default();
     if source.story_pictures_truncated() {
-        rec.dropped(
-            Category::Images,
-            Location::Document,
-            Reason::StoryPicture {
-                message: "The RTF picture limit prevented conversion of further pictures.",
-            },
+        omitted(
+            rec,
+            "The RTF picture limit prevented conversion of further pictures.",
         )?;
     }
     let mut pictures = source.story_pictures().iter().peekable();
     for i in 0..=source.equation_count() {
         while let Some(item) = pictures.next_if(|p| p.equations <= i) {
-            let Some(pic) = &item.picture else {
-                rec.dropped(
-                    Category::Images,
-                    Location::Document,
-                    Reason::StoryPicture {
-                        message: "An unreadable inline picture was left out.",
-                    },
+            if item.owner == Owner::TextBox(None) {
+                omitted(
+                    rec,
+                    "A picture was left out because its text box is outside the body or inside another object.",
                 )?;
                 continue;
+            }
+            let Some(pic) = &item.picture else {
+                omitted(rec, "An unreadable inline picture was left out.")?;
+                continue;
             };
+            if target == FileFormat::Odt
+                && let Owner::Comment(index) = item.owner
+            {
+                rec.degraded(
+                    Category::Images,
+                    Location::Note {
+                        story: crate::report::Story::Comment,
+                        index,
+                    },
+                    Reason::StoryPicture {
+                        message: "Word may discard the picture in this ODT comment when saving.",
+                    },
+                )?;
+            }
             // The binary writer has text-only runs for notes and comments.
             if target == FileFormat::Doc {
                 let message = match item.owner {
@@ -90,11 +102,7 @@ pub(super) fn collect(
                     _ => None,
                 };
                 if let Some(message) = message {
-                    rec.dropped(
-                        Category::Images,
-                        Location::Document,
-                        Reason::StoryPicture { message },
-                    )?;
+                    omitted(rec, message)?;
                     continue;
                 }
             }
@@ -153,6 +161,14 @@ pub(super) fn collect(
     Ok(stories)
 }
 
+fn omitted(rec: &mut Recorder<'_>, message: &'static str) -> Result<()> {
+    rec.dropped(
+        Category::Images,
+        Location::Document,
+        Reason::StoryPicture { message },
+    )
+}
+
 impl Stories {
     pub(super) fn has_cells(&self) -> bool {
         !self.cells.is_empty()
@@ -188,12 +204,10 @@ impl Stories {
             .chain(self.comments)
         {
             if matches!(e.content, Some(Content::Picture(_))) {
-                rec.dropped(
-Category::Images, Location::Document,
-Reason::StoryPicture {message:
-"An inline picture was left out because its story could not be converted.",
-},
-)?;
+                omitted(
+                    rec,
+                    "An inline picture was left out because its story could not be converted.",
+                )?;
             } else if e.content.is_some() {
                 self.count += 1;
                 self.first = Some(self.first.map_or(e.index, |first| first.min(e.index)));
@@ -244,14 +258,17 @@ impl Cursor<'_> {
     ) -> Result<()> {
         // The composition text box carries plain text only. Keep its contents
         // together at the shape anchor, including picture-only boxes.
-        let Owner::TextBox(index) = self.owner else {
+        let Owner::TextBox(Some(index)) = self.owner else {
             return Ok(());
         };
         rec.degraded(
             Category::Images,
-            Location::Shape {container: ShapeContainer::Document,index},
+            Location::Shape {
+                container: ShapeContainer::Document,
+                index,
+            },
             Reason::StoryPicture {
-                message:"The converter moved a text box’s contents into the body to keep its pictures in order.",
+                message: "A text box was flattened into the body to keep its pictures in order.",
             },
         )?;
         let mut content = Vec::new();

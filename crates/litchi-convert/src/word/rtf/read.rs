@@ -648,8 +648,25 @@ pub(super) fn lower(
     let mut wrappers = raw.picture_compatibility_records().iter().peekable();
     for (i, pic) in source.pictures().iter().enumerate() {
         let wrapper = wrappers.next_if(|record| record.picture_index == i);
-        if source.picture_is_alternate(i) || source.cell_picture_order(i).is_some() {
+        if source.picture_is_alternate(i) {
             continue;
+        }
+        if source.cell_picture_order(i).is_some() {
+            // A stray table flag need not lead to a cell. A wrapper
+            // still has its original main-story position in that case.
+            if raw.unplaced_cell_pictures().binary_search(&i).is_err() {
+                continue;
+            }
+            if wrapper.is_none() {
+                rec.dropped(
+                    Category::Images,
+                    Location::Image { index: i },
+                    Reason::StoryPicture {
+                        message: "A picture was left out because its table cell has no location.",
+                    },
+                )?;
+                continue;
+            }
         }
         let at = wrapper
             .map(|r| r.position)
@@ -866,7 +883,7 @@ pub(super) fn lower(
     }
     for (shape_index, shape) in source.shapes().iter().enumerate() {
         unsupported(rec, Category::Shapes)?;
-        let mut pictures = stories.story(Owner::TextBox(shape_index));
+        let mut pictures = stories.story(Owner::TextBox(Some(shape_index)));
         if pictures.has_items() {
             pictures.text_box(
                 &shape.text,

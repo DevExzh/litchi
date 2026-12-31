@@ -54,7 +54,12 @@ fn table_at_the_start_of_an_intermediate_cell() {
         r"{\*\nesttableprops\itap2\trowd\cellx2000\nestrow}{\nonesttables\par}",
         r"\intbl\itap1 After\cell\row\pard Last\par}"
     );
-    for target in [FileFormat::Docx, FileFormat::Odt, FileFormat::Doc] {
+    for target in [
+        FileFormat::Docx,
+        #[cfg(feature = "odt")]
+        FileFormat::Odt,
+        FileFormat::Doc,
+    ] {
         let out = convert(input.as_bytes(), target, &Options::new()).unwrap();
         if target == FileFormat::Doc {
             let pkg = litchi_doc::Package::from_bytes(&out.output).unwrap();
