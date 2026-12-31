@@ -220,6 +220,7 @@ pub struct Tree {
     comment_runs: edit::comment::RunIndex,
     comment_ends: Vec<(u32, Range<u32>)>,
     revisions: Option<Box<revisions::Index>>,
+    story_changes: bool,
     indexes: Vec<Range<u32>>,
     contents: Vec<u32>,
     links: std::sync::OnceLock<links::Bindings>,

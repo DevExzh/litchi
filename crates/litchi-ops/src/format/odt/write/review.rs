@@ -6,6 +6,10 @@ use super::{
 };
 use litchi_odt::tracked_changes::Review;
 
+pub(super) fn all(target: &TargetArg<'_>) -> bool {
+    target.path().is_some_and(|path|matches!(path.path().steps(),[step] if step.name().eq_ignore_ascii_case("revision") && step.predicates().is_empty()))
+}
+
 pub(super) fn set(
     file: &Odt,
     target: &TargetArg<'_>,
@@ -61,7 +65,17 @@ pub(super) fn set(
         && let [step] = path.path().steps()
         && step.predicates().iter().all(|p| p.identity().is_some())
     {
-        for change in file.revisions()? {
+        let changes = file.revisions()?;
+        if all(target)
+            && let Some(warning) = file.revision_warning()
+        {
+            return Err(
+                crate::Error::new(Code::UnsupportedProperty, warning.message().to_owned())
+                    .with_format(file.format())
+                    .with_property_wire(name),
+            );
+        }
+        for change in changes {
             if step
                 .predicates()
                 .iter()
@@ -89,6 +103,12 @@ pub(super) fn set(
             };
             ids.push(change.id.as_str());
         }
+    }
+    if ids.is_empty() {
+        return Err(refusal(
+            Code::PathNotFound,
+            "no ODT revision matches this path",
+        ));
     }
     bound(
         LimitKind::ExpandedTargets,

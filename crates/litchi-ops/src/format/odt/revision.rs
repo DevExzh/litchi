@@ -30,6 +30,14 @@ impl Odt {
             Err(_) => return changes.map_err(super::core_error),
             Ok(_) => body.revision_warning().map(str::to_owned),
         };
+        if body.has_story_changes() {
+            self.0.revision_warning.get_or_init(|| {
+                let story=body.story_warning().unwrap_or_else(||"the styles part contains unlisted changes".into());
+                Box::new(crate::Error::new(crate::Code::UnsupportedCapability,format!(
+                    "{story}. Review header and footer changes in Writer before reviewing all body revisions."
+                )))
+            });
+        }
         if let Some(problem) = problem {
             self.0.revision_warning.get_or_init(|| Box::new(crate::Error::new(
                 crate::Code::UnsupportedCapability,
@@ -57,6 +65,7 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn has_revisions(&self) -> Result<bool> {
-        Ok(self.odt.body()?.revision_count() != 0)
+        let body = self.odt.body()?;
+        Ok(body.revision_count() != 0 || body.has_story_changes())
     }
 }

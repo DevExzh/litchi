@@ -719,6 +719,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
 ) -> Result<Commit> {
     file.check_source()?;
     let props = Props::from_props(props)?;
+    if review::all(&target) {
+        return review::set(file, &target, &[], &props, limits);
+    }
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
     if nodes
         .iter()

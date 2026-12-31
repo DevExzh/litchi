@@ -47,3 +47,66 @@ impl<'a> Body<'a> {
         }
     }
 }
+
+impl Body<'_> {
+    /// Whether the styles part contains revision declarations.
+    #[must_use]
+    pub fn has_story_changes(self) -> bool {
+        self.tree.story_changes
+    }
+
+    /// Describe the first change outside the body without numbering it as a body revision.
+    #[doc(hidden)]
+    pub fn story_warning(self) -> Option<String> {
+        use quick_xml::events::Event;
+        if !self.has_story_changes() {
+            return None;
+        }
+        let mut reader = quick_xml::Reader::from_str(self.styles);
+        let root = loop {
+            match reader.read_event().ok()? {
+                Event::Start(tag) => break tag,
+                Event::Eof => return None,
+                _ => {},
+            }
+        };
+        let mut ordinals = [0, 0];
+        for region in super::Parts::build(self).ok()?.view(self).regions() {
+            let header = region.kind().is_header();
+            let ordinal = &mut ordinals[usize::from(header)];
+            *ordinal += 1;
+            if !region.xml().contains("changed-region") {
+                continue;
+            }
+            let name = if header { "header" } else { "footer" };
+            let path = format!("/{name}[{ordinal}]");
+            // Use the source root bindings for the existing declaration reader.
+            let xml = format!(
+                "<{}>{}</{}>",
+                std::str::from_utf8(&root).ok()?,
+                region.xml(),
+                std::str::from_utf8(root.name().as_ref()).ok()?
+            );
+            let Ok(history) = codec::parse_change_declarations(&xml, true) else {
+                return Some(format!("unreadable revision history in {path}"));
+            };
+            if let Some(change) = history.changes.first() {
+                let kind = match change.change_type {
+                    crate::parser::ChangeType::Insertion => "insertion",
+                    crate::parser::ChangeType::Deletion => "deletion",
+                    crate::parser::ChangeType::FormatChange => "format change",
+                };
+                let author = change
+                    .author
+                    .as_deref()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("unknown author");
+                return Some(format!(
+                    "{path} contains an unlisted {kind} {} by {author}",
+                    change.id
+                ));
+            }
+        }
+        None
+    }
+}

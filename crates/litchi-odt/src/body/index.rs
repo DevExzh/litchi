@@ -108,6 +108,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
     let mut common_names = Vec::new();
     let mut common_insert = None;
     let mut shared_automatic = None;
+    let mut story_changes = false;
     if let Some(styles_xml) = styles {
         let first = styles_out.len();
         shared_automatic = common_styles(
@@ -115,6 +116,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
             &style_prefixes,
             &mut styles_out,
             &mut common_insert,
+            &mut story_changes,
         )?;
         has_common_formatting = styles_out[first..]
             .iter()
@@ -131,6 +133,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         list_ids: builder.list_ids,
         native_ids: builder.native_ids,
         revisions: builder.revisions,
+        story_changes,
         indexes: builder.indexes,
         contents: builder.contents,
         lists: Default::default(),
@@ -672,6 +675,7 @@ fn common_styles(
     prefixes: &Prefixes,
     out: &mut Vec<StyleData>,
     common_insert: &mut Option<AutomaticInsert>,
+    story_changes: &mut bool,
 ) -> Result<Option<std::ops::Range<u32>>> {
     let mut automatic = None;
     let mut insert = None;
@@ -693,6 +697,7 @@ fn common_styles(
                 let name = tag.name();
                 let resolved = prefixes.style_name(start, name.as_ref());
                 match resolved {
+                    Some((Ns::Text, b"changed-region")) => *story_changes = true,
                     Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
                         automatic = Some(start..end);
                         insert.get_or_insert(AutomaticInsert::Create(start));

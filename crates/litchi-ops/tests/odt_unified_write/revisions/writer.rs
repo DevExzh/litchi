@@ -308,3 +308,35 @@ fn writer_removes_whole_tracked_rows_but_keeps_rows_with_text_only_changes() {
         assert_eq!(ordinary.query("tr").unwrap().count(), 2);
     }
 }
+
+#[test]
+fn review_all_never_leaves_header_or_footer_history_silently() {
+    use litchi_ops::{Props, view::Mode};
+    for story in ["header", "footer"] {
+        for body in ["", &format!("{}{}", super::CHANGES, super::BODY)] {
+            let original = document("", body).to_bytes().unwrap();
+            let xml=String::from_utf8(original).unwrap().replace("<office:body>", &format!(r#"<office:master-styles><style:master-page style:name="Standard"><style:{story}><text:tracked-changes xmlns:dc="http://purl.org/dc/elements/1.1/"><text:changed-region text:id="extra"><text:insertion><office:change-info><dc:creator>Ada</dc:creator></office:change-info></text:insertion></text:changed-region></text:tracked-changes><text:p><text:change-start text:change-id="extra"/>keep<text:change-end text:change-id="extra"/></text:p></style:{story}></style:master-page></office:master-styles><office:body>"#));
+            let file = super::super::open_bytes(xml.into_bytes()).unwrap();
+            let before = file.to_bytes().unwrap();
+            let view = file.view(Mode::Annotated).unwrap();
+            let path = format!("/{story}[1]");
+            assert!(view.contains(&path), "{view}");
+            for action in ["accept", "reject"] {
+                let error = file
+                    .set("/revision", Props::from_wire([("Action", action)]))
+                    .unwrap_err();
+                assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+                assert_eq!(error.property_wire(), Some("Action"));
+                for word in [&*path, "extra", "Ada", "insertion"] {
+                    assert!(error.message().contains(word), "{}", error.message());
+                }
+                assert_eq!(file.to_bytes().unwrap(), before);
+            }
+            if !body.is_empty() {
+                let result = review(&file, "/revision[1]", "accept");
+                assert_eq!(result.query("revision").unwrap().count(), 2);
+                assert!(result.view(Mode::Annotated).unwrap().contains(&path));
+            }
+        }
+    }
+}

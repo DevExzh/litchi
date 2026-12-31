@@ -1324,8 +1324,11 @@ litchi set draft.odt /revision --prop action=accept
 ```
 
 An unnumbered path reviews all matching changes. Query again after an
-edit because the remaining changes are renumbered. For protected changes
-or overlapping marks that cannot be separated, use Writer. A dump
+edit because the remaining changes are renumbered. The listing covers the
+body. If headers or footers have their own changes, the listing warns you
+and a review of all changes stops before writing. Review those changes in
+Writer first. Use Writer for protected changes, overlapping marks that
+cannot be separated and missing prior paragraph settings. A dump
 recreates the visible text and warns that it omits the revision history.
 
 ## Pictures in binary Word documents
