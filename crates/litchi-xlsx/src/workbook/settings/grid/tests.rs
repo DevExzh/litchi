@@ -258,7 +258,7 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
             xml.as_bytes().to_vec(),
         )));
         assert!(
-            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2, &Default::default(), None)
+            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2, &Default::default(), None, None)
                 .is_err(),
             "{xml}"
         );
@@ -302,8 +302,16 @@ fn shape_links_are_refused_only_if_their_cells_move() {
             .unwrap()
             .rels_mut()
             .get_or_add_ext_rel(constants::relationship_type::HYPERLINK, target);
-        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default(), None) {
-            Ok(()) => assert!(!moved, "{target}"),
+        match super::markup::check_parts(
+            &pkg,
+            sheets,
+            0,
+            ROW_BEFORE_2,
+            &Default::default(),
+            None,
+            None,
+        ) {
+            Ok(_) => assert!(!moved, "{target}"),
             Err(error) => {
                 let text = error.to_string();
                 assert!(moved && text.contains(target) && text.contains("drawing1.xml"));

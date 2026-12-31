@@ -143,7 +143,7 @@ fn scan(
                             .map_err(|_| "unsupported workbook alternate content")?;
                         continue;
                     }
-                    if shift.band.is_some()
+                    if (shift.band.is_some() || objects)
                         && !workbook
                         && ns == guard::MC
                         && local.as_ref() == b"AlternateContent"
@@ -157,9 +157,18 @@ fn scan(
                         {
                             return Err(reason);
                         }
-                        shift
-                            .links(body, sheet, Some(selected))
-                            .map_err(|_| reason)?;
+                        if objects
+                            && depth == 1
+                            && memchr::memmem::find(body, b"controls").is_some()
+                        {
+                            shift
+                                .control_links(body, sheet, true, &mut edits, start)
+                                .map_err(|_| reason)?;
+                        } else {
+                            shift
+                                .links(body, sheet, Some(selected))
+                                .map_err(|_| reason)?;
+                        }
                         continue;
                     }
                     if shift.band.is_some()
@@ -339,6 +348,20 @@ fn scan(
         }
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
+        }
+        if name == "controls" && objects && depth == 1 && !workbook && !empty {
+            let reason = "cannot shift worksheet control links. Check the controls in Excel first";
+            reader.read_to_end(tag.name()).map_err(|_| reason)?;
+            shift
+                .control_links(
+                    &bytes[start..bytes.len() - reader.get_ref().len()],
+                    sheet,
+                    true,
+                    &mut edits,
+                    start,
+                )
+                .map_err(|_| reason)?;
+            continue;
         }
         if name == "oleObjects" && depth == 1 && !workbook && (objects || !selected)
             || name == "controls" && !selected && shift.band.is_some()

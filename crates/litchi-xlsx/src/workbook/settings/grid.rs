@@ -309,7 +309,11 @@ impl Package {
         }
         let rels = self.opc().get_part(owner)?.rels();
         let objects = embedded::present(rels);
-        let drawing = if objects {
+        let controls = rels
+            .iter()
+            .any(|r| matches!(r.reltype().rsplit('/').next(), Some("ctrlProp" | "control")));
+        let anchored = objects || controls;
+        let drawing = if anchored {
             litchi_spreadsheet_drawing::objects::drawing_of(rels)?
         } else {
             None
@@ -318,16 +322,21 @@ impl Package {
             let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
             match kind {
                 "hyperlink" | "printerSettings" => {},
-                "oleObject" | "image" | "package" if objects => {},
+                "oleObject" | "package" if objects => {},
+                "image" if anchored => {},
                 "pivotTable" if band.is_some() => {
                     let part = self.opc().get_part(&rel.target_partname()?)?;
                     shift
                         .pivot_location(part.blob())
                         .map_err(|e| shift.dependency(part.partname(), e))?;
                 },
-                "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp"
+                "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp" | "control"
                     if band.is_some() && live.is_empty()
-                        || objects && matches!(kind, "drawing" | "comments" | "vmlDrawing") =>
+                        || anchored
+                            && matches!(
+                                kind,
+                                "drawing" | "comments" | "vmlDrawing" | "ctrlProp" | "control"
+                            ) =>
                 {
                     let key = rel.target_partname()?.as_str().to_ascii_lowercase();
                     if parts.insert(key, false).is_some() {
@@ -352,9 +361,18 @@ impl Package {
                 },
             }
         }
-        markup::check_parts(self.opc(), sheets, sheet, shift, &parts, drawing.as_ref())?;
-        let mut changed = (band.is_some() || objects)
-            && shift.related(self, &mut staged, owner, name, &mut parts)?;
+        let mut changed = markup::check_parts(
+            self.opc(),
+            sheets,
+            sheet,
+            shift,
+            &parts,
+            drawing.as_ref(),
+            controls.then_some(&mut staged),
+        )?;
+        if band.is_some() || anchored {
+            changed |= shift.related(self, &mut staged, owner, name, &mut parts)?;
+        }
         // Read formulas at their old coordinates. A pure translation does
         // not change a value, but a resized or partly erased input can.
         use crate::workbook::edit::arrays;
@@ -390,7 +408,7 @@ impl Package {
                 if let Some(bytes) = xml::rewrite(
                     expanded.as_deref().unwrap_or(source),
                     shift,
-                    selected.then_some((change, objects)),
+                    selected.then_some((change, anchored)),
                     name,
                     sheet,
                     false,
@@ -401,7 +419,7 @@ impl Package {
                 }
             }
         }
-        if objects {
+        if anchored {
             changed |= embedded::relocate(
                 &mut staged,
                 owner,
