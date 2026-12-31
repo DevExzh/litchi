@@ -1050,6 +1050,29 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## Embedded objects in ODT
+
+Use `/body/chart[N]` for a packaged chart and `/body/ole[N]` for another
+embedded file, including a spreadsheet. Each path counts frames of its kind
+in body order, starting at one. Formula objects keep their `equation` paths.
+
+```console
+litchi query report.odt chart
+litchi get report.odt '/body/ole[1]'
+litchi get report.odt '/body/chart[1]' --save graph.odc
+litchi remove report.odt '/body/chart[1]' --out revised.odt
+```
+
+Both kinds report the frame name and dimensions when present. Charts also
+report the ODF chart type, title, legend position, axis titles, series
+count and alternative text when available. Other objects report their
+content type and, for a single file, its size in bytes.
+
+Extraction saves the embedded file or assembles a standalone OpenDocument
+package from its directory. Removing a frame keeps resources still in use
+elsewhere. Linked and inline objects are outside these two selections.
+A dump cannot recreate the live object. Extract it separately before replay.
+
 ## ODT and FODT document defaults
 
 Use `/` to set the default paragraph and character formatting. A paragraph

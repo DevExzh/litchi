@@ -1675,6 +1675,19 @@ pub(crate) fn remove_with_limits<'p>(
         return styles::modify(file, &nodes, None, limits);
     }
     if nodes.iter().any(|node| node.element_kind().is_part()) {
+        if nodes
+            .iter()
+            .all(|node| matches!(node.kind, Kind::Chart | Kind::Ole))
+        {
+            bound(LimitKind::Operations, nodes.len(), limits.max_operations())?;
+            let mut edit = file.body_edit()?;
+            let frames = nodes
+                .iter()
+                .map(Node::object_frame)
+                .collect::<Result<Vec<_>>>()?;
+            edit.remove_object_frames(&frames).map_err(odf_error)?;
+            return finish(file, edit, nodes.len(), limits);
+        }
         if nodes.iter().all(|node| node.element_kind() == Kind::Tab) {
             return remove_tabs(file, &nodes, limits);
         }
