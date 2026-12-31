@@ -148,6 +148,6 @@ fn an_inherited_clip_uses_the_svg_view_box_instead_of_the_frame() {
     let odt = to(&out, FileFormat::Odt);
     let package = litchi_odf_common::core::OwnedPackage::from_bytes(odt).unwrap();
     assert_eq!(package.get_file("Pictures/Image1.svg").unwrap(), svg);
-    let content = std::str::from_utf8(package.get_file("content.xml").unwrap()).unwrap();
+    let content = String::from_utf8(package.get_file("content.xml").unwrap()).unwrap();
     assert!(content.contains(r#"fo:clip="rect(0cm, 1.27cm, 0.254cm, -0.635cm)""#));
 }
