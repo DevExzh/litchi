@@ -4,6 +4,7 @@ use super::{
     Error, HashSet, PackURI, Records, Result, Workbook, canonical_sheet_removal_target, kind,
 };
 use crate::package::connections::{self, ParameterType, ParameterValue};
+use litchi_core::sheet::traits::WorkbookTrait as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, Relationship};
 use std::borrow::Cow;
@@ -159,17 +160,47 @@ pub(super) fn check_sources(
             book.package.get_part(part.partname())?.blob(),
             book.raw_limits_value(),
         ) {
-            if matches!(
-                item?.kind(),
-                kind::LIST_CC_FMLA | kind::LIST_TR_FMLA | kind::FRT_BEGIN
-            ) {
-                return Err(unsupported(
-                    "a table formula or extension may use this sheet. Check the table in Excel before deleting the sheet",
-                ));
-            }
+            let what = match item?.kind() {
+                kind::LIST_CC_FMLA => "calculated column",
+                kind::LIST_TR_FMLA => "table totals formula",
+                kind::FRT_BEGIN => "table extension",
+                _ => continue,
+            };
+            return Err(dependency(book, part.partname(), what, true));
         }
     }
     Ok(tables)
+}
+
+// Resolve the catalog position only on refusal. A chart tab counts in
+// the public path, and a worksheet part number need not match its tab.
+#[cold]
+pub(super) fn dependency(book: &Workbook, part: &PackURI, what: &str, table: bool) -> Error {
+    for sheet in 0..book.worksheet_count() {
+        let Ok(uri) = book.worksheet_uri(sheet) else {
+            continue;
+        };
+        let owns = if table {
+            book.package.get_part(&uri).is_ok_and(|p| {
+                p.rels().iter().any(|rel| {
+                    !rel.is_external()
+                        && matches!(rel.reltype(), rt::TABLE | rt::STRICT_TABLE)
+                        && rel.target_partname().as_ref().ok() == Some(part)
+                })
+            })
+        } else {
+            &uri == part
+        };
+        if owns && let Ok(tab) = book.catalog_position_for_worksheet(sheet) {
+            return Error::GridDependency {
+                reason: format!("the {what} on /sheet[{}] may use the selected sheet. Check it in Excel before deleting the sheet",tab + 1).into_boxed_str(),
+                placement: false,
+            };
+        }
+    }
+    unsupported(
+        "a worksheet formula or extension may use the selected sheet. Check it in Excel before deleting the sheet",
+    )
 }
 
 fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {

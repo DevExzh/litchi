@@ -160,3 +160,34 @@ fn a_surviving_extended_validation_tracks_a_deleted_sheet_without_changing_its_r
         p.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn refusal_identifies_the_worksheet_and_formula_kind() {
+    for (source, remove, expected) in [
+        (
+            &include_bytes!(
+                "../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+            )[..],
+            2usize,
+            "calculated column on /sheet[2]",
+        ),
+        (
+            &include_bytes!("../../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb")[..],
+            1,
+            "table on /sheet[2]",
+        ),
+        (
+            &include_bytes!(
+                "../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb"
+            )[..],
+            1,
+            "array formula on /sheet[1]",
+        ),
+    ] {
+        let p = Package::from_bytes(source).unwrap();
+        let mut edit = p.edit().unwrap();
+        let err = edit.remove_sheet(remove).unwrap_err().to_string();
+        assert!(err.contains(expected), "{err}");
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
