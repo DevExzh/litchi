@@ -94,6 +94,7 @@ fn warning_about_the_last_visible_macro_tab_keeps_the_rename() {
         for mut props in [
             [("nAme", "Budget"), ("hIdDen", "true")],
             [("vIsibility", "hidden"), ("name", "Budget")],
+            [("taBColor", "FF0000"), ("name", "Budget")],
         ] {
             let key = props
                 .iter()

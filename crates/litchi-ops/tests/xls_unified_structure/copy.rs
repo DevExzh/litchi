@@ -264,3 +264,34 @@ fn linked_table_copy_names_the_connection_only_on_its_own_sheet() {
     assert!(error.message().contains("Excel"));
     source.add("/", NewNode::copy_from("/sheet[2]")).unwrap();
 }
+
+#[test]
+fn explicitly_clearing_the_copied_color_keeps_the_source_color() {
+    let book = open_owner(&fixture(), true)
+        .set("/Data", Props::from_wire([("tabColor", "FF0000")]))
+        .unwrap();
+    let bytes = book.to_bytes().unwrap();
+    let items = litchi_ops::batch::from_bytes(
+        br#"[{"command":"add","parent":"/","from":"/Data","props":{"name":"Copy","tabColor":null}}]"#,
+        &Default::default(),
+    ).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = book.batch(items, mode).unwrap();
+        let result = reopen(commit.file());
+        assert_eq!(property(&result, "/Copy", "tabColor"), None);
+        assert_eq!(
+            property(&result, "/Data", "tabColor").as_deref(),
+            Some("#FF0000")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&result)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

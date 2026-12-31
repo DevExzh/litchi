@@ -122,6 +122,7 @@ pub(crate) fn add_sheet(
     require_workbook(file, parent)?;
     let mut name = None;
     let mut color = None;
+    let mut color_key = None;
     let mut filter = None;
     let mut hidden = None;
     for (key, value) in node.props().iter() {
@@ -151,6 +152,7 @@ pub(crate) fn add_sheet(
                             "duplicate worksheet tab color",
                         ));
                     }
+                    color_key = Some(key.as_str());
                     color = Some(
                         value
                             .map(|v| {
@@ -225,13 +227,8 @@ pub(crate) fn add_sheet(
         .map_err(native_edit_error)?;
     if let Some(path) = node.copy_source() {
         let source = resolve_sheet(file, &PathArg::parse(path)?)?;
-        if color.flatten().is_some()
-            && let Some((key, _)) = node
-                .props()
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("tabColor"))
-        {
-            tab_color_target(file, source, key.as_str())?;
+        if let Some(key) = color_key {
+            tab_color_target(file, source, key)?;
         }
         edit.copy_sheet(Position::new(source), Position::new(position), &name)
     } else {
@@ -240,7 +237,10 @@ pub(crate) fn add_sheet(
     .map_err(native_edit_error)?;
     let native = edit.commit().map_err(native_edit_error)?;
     let mut commit = finish_commit(file, native, 1, limits)?;
-    if color.flatten().is_some() || filter.is_some() {
+    // A copied worksheet can inherit a color even when the caller
+    // explicitly requested an uncolored tab.
+    let set_color = color.is_some() && (node.copy_source().is_some() || color.flatten().is_some());
+    if set_color || filter.is_some() {
         use super::feature_write::native;
         let mut page = litchi_xls::sheet_features::edit::PageChange::default();
         page.tab_color = color;
