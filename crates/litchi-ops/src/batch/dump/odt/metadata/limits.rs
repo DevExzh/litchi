@@ -2,7 +2,7 @@
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
 use crate::BatchMode;
 use crate::batch::dump::odt::toc::{Cache, large_comment, room};
-use crate::batch::dump::odt::{body_inline, drawing, group_inlines};
+use crate::batch::dump::odt::{drawing, group_inlines, grouped_charge};
 use crate::batch::dump::trial::{self, Uncertain};
 use crate::format::odt::write::coalesce::starts_outline;
 
@@ -166,9 +166,7 @@ fn fits_with_metadata(out: &mut Out, required: usize) -> bool {
         return false;
     }
     let (body, tail) = out.items.split_at(required);
-    let blocks = body.iter().filter(|item| !body_inline(item));
-    let inlines = body.iter().filter(|item| body_inline(item));
-    if room::charge(blocks.chain(inlines).chain(tail)) <= limits.max_snapshot_bytes() {
+    if grouped_charge(body, tail) <= limits.max_snapshot_bytes() {
         let tail = out.items.split_off(required);
         group_inlines(out, 1);
         out.items.extend(tail);

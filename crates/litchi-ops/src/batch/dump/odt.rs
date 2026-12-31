@@ -119,12 +119,13 @@ pub(super) fn complete(
 
 /// What the commands take in place, and with the text after all blocks.
 fn charges(items: &[BatchItem<'static>]) -> [usize; 2] {
+    [toc::room::charge(items), grouped_charge(items, &[])]
+}
+
+fn grouped_charge(items: &[BatchItem<'static>], tail: &[BatchItem<'static>]) -> usize {
     let blocks = items.iter().filter(|item| !body_inline(item));
     let inlines = items.iter().filter(|item| body_inline(item));
-    [
-        toc::room::charge(items),
-        toc::room::charge(blocks.chain(inlines)),
-    ]
+    toc::room::charge(blocks.chain(inlines).chain(tail))
 }
 
 /// Move the text of a finished dump behind all blocks if that takes less room.

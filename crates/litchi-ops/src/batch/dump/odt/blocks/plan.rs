@@ -132,9 +132,12 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     // Heading inlines are optional even when their plain titles fit.
     // Reserve every existing block and its marks before expanding them.
     let rich = pending.split_off(pending.partition_point(|e| !matches!(e, Extra::Heading(..))));
-    let count = pending.len() + cells.len() + body.len();
-    let blocks = pending.into_iter().chain(cells).chain(body);
-    for (index, extra) in blocks.chain(rich).enumerate() {
+    // The original allocation still has room for the extracted commands.
+    pending.extend(cells);
+    pending.extend(body);
+    let count = pending.len();
+    pending.extend(rich);
+    for (index, extra) in pending.into_iter().enumerate() {
         if index == count {
             // A flattened section with body headings changes their ordinals.
             room &= finish_marks(out, &mut budget) && (previous != "/body" || at.headings == 0);
