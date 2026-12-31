@@ -41,7 +41,7 @@ fn rect(a: Anchor) -> [f64; 4] {
     ]
 }
 
-fn stored([x, y, w, h]: [f64; 4], angle: i32) -> Result<Anchor> {
+pub(super) fn stored([x, y, w, h]: [f64; 4], angle: i32) -> Result<Anchor> {
     let edges = if Anchor::is_transposed(angle) {
         let offset = (w - h) / 2.;
         let [[l, r], [t, b]] = super::super::geometry::transposable([
@@ -103,7 +103,12 @@ fn patch(record: &[u8], a: Anchor, space: Option<Anchor>) -> Result<Vec<u8>> {
     Ok(updated)
 }
 
-fn refit(record: &[u8], group: &GroupShape<'_>, children: &[&[u8]]) -> Result<Vec<u8>> {
+fn refit(
+    record: &[u8],
+    group: &GroupShape<'_>,
+    parent: GroupTransform,
+    children: &[&[u8]],
+) -> Result<Vec<u8>> {
     let mut l = i32::MAX;
     let mut t = i32::MAX;
     let mut r = i32::MIN;
@@ -122,10 +127,14 @@ fn refit(record: &[u8], group: &GroupShape<'_>, children: &[&[u8]]) -> Result<Ve
         b = b.checked_add(1).ok_or_else(ambiguous)?;
     }
     let local = Anchor::full(l, t, r, b)?;
-    let map = GroupTransform::IDENTITY
+    // Unequal scales outside do not commute with this group's turn. Place
+    // the new frame on the slide, then return to the parent's coordinates.
+    let angle = group.orientation.0;
+    let slide = parent
         .enter(group)
-        .ok_or_else(ambiguous)?;
-    let outer = stored(map.project(rect(local), 0), group.orientation.0)?;
+        .ok_or_else(ambiguous)?
+        .project(rect(local), 0);
+    let outer = stored(parent.local(slide, angle), angle)?;
     let mut data = patch(header(record)?, outer, Some(local))?;
     for child in children {
         data.extend_from_slice(child);
@@ -217,7 +226,10 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
     let mut record = root;
     let mut stack = Vec::with_capacity(parents.len());
     let mut added = None;
+    // The transforms outside each parent, then the one inside the last.
+    let mut maps = vec![GroupTransform::IDENTITY];
     for g in parents {
+        maps.push(maps[stack.len()].enter(g).ok_or_else(ambiguous)?);
         let mut children = wire::child_list(record)?;
         if stack.is_empty()
             && let Change::Add(shape, ..) = change
@@ -244,7 +256,7 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
             let i = index(&children, id)?;
             changed = patch(children[i], a, None)?;
             children[i] = &changed;
-            refit(record, inner, &children[1..])?
+            refit(record, inner, maps[ancestors.len()], &children[1..])?
         },
         Change::Add(shape, a, at) => {
             if at >= children.len() || children.len() != inner.children().len() + 1 {
@@ -259,7 +271,7 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
                 None,
             )?;
             children.insert(at + 1, &changed);
-            refit(record, inner, &children[1..])?
+            refit(record, inner, maps[ancestors.len()], &children[1..])?
         },
         Change::Remove(id, owner, removed, limits) => {
             let i = index(&children, id)?;
@@ -271,10 +283,15 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
                 // PowerPoint dissolves the group when a single drawing remains.
                 removed.insert(owner.id());
                 let mut out = Vec::new();
-                super::promote(record, owner, Some(id), &mut out)?;
+                let lone = super::Lone {
+                    removed: id,
+                    outer: maps[ancestors.len()],
+                    inner: maps[parents.len()],
+                };
+                super::promote(record, owner, Some(lone), &mut out)?;
                 out
             } else {
-                refit(record, inner, &children[1..])?
+                refit(record, inner, maps[ancestors.len()], &children[1..])?
             }
         },
     };
@@ -292,7 +309,7 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
                 continue;
             }
         }
-        replacement = refit(record, g, &children[1..])?;
+        replacement = refit(record, g, maps[stack.len() - 1], &children[1..])?;
     }
     let (_, mut children, i) = stack.pop().ok_or_else(ambiguous)?;
     children[i] = &replacement;

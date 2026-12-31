@@ -469,75 +469,44 @@ pub(super) fn add_shape(
     )?;
     let (slide, element) = (drawing.slide, drawing.element);
     let mut at = 0;
-    let mut added = 0;
-    let group = parent
-        .shape_item()
-        .filter(|_| parent.element() == Kind::Group);
-    let mut position = 0;
-    if group.is_some() {
-        let len = parent
+    let mut nested = None;
+    if parent.element() == Kind::Group
+        && let Some(item) = parent.shape_item()
+    {
+        let members = parent
             .shape()
             .and_then(|s| s.as_group())
             .ok_or_else(|| unsupported_target("missing PPT group"))?
-            .children()
-            .len();
-        position = drawing.order.take().map_or(len, Position::get);
-        if position > len {
+            .children();
+        let position = drawing.order.take().map_or(members.len(), Position::get);
+        let Some(before) = members.get(..position) else {
             return Err(super::text::authored_key(
                 invalid_geometry("choose a position among the group members")
                     .with_property_wire("zorder"),
                 node.props(),
             ));
-        }
+        };
+        let ordinal = before
+            .iter()
+            .filter(|s| children::physical_kind(s) == Some(element))
+            .count();
+        let step = crate::node::PathStep::at(element.name(), Position::new(ordinal));
+        let steps = parent.steps().iter().cloned().chain([step]);
+        let path = Path::from_steps(steps.map(|s| s.to_step()));
+        nested = Some((&item.path, position, path));
     }
     let native = stage_structural(file, 1 + fonts.len(), limits, |edit| {
         fonts.stage(edit)?;
         at = drawing.stage(edit)?;
-        if let Some(group) = group {
-            added = edit.nest_drawing(
-                super::NativeTarget::new(slide, Position::new(at)),
-                &group.path,
-                position,
-            )?;
+        if let Some((group, position, _)) = &nested {
+            let target = super::NativeTarget::new(slide, Position::new(at));
+            edit.nest_drawing(target, group, *position)?;
         }
         Ok(())
     })
     .map_err(|e| super::connector::annotate(e, node.props()))?;
     let commit = finish_commit(file, native, limits)?;
-    if let Some(group) = group {
-        let missing = || {
-            unsupported_target(
-                "the added PPT drawing did not reopen at the requested group position",
-            )
-        };
-        let page = commit
-            .after
-            .reader()?
-            .slide_at(slide.get())?
-            .ok_or_else(missing)?;
-        let level = super::super::node::resolve_shape(page.shapes()?, &group.path)
-            .and_then(|s| s.as_group())
-            .ok_or_else(missing)?
-            .children();
-        if level
-            .get(position)
-            .is_none_or(|s| s.id() != added || children::physical_kind(s) != Some(element))
-        {
-            return Err(missing());
-        }
-        let ordinal = level[..position]
-            .iter()
-            .filter(|s| children::physical_kind(s) == Some(element))
-            .count();
-        let step = crate::node::PathStep::at(element.name(), Position::new(ordinal)).to_step();
-        let path = Path::from_steps(
-            parent
-                .steps()
-                .iter()
-                .cloned()
-                .map(|s| s.to_step())
-                .chain([step]),
-        );
+    if let Some((.., path)) = nested {
         return Ok((commit, path));
     }
     let page = Page::read(&commit.after, slide)?;

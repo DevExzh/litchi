@@ -97,33 +97,22 @@ fn member(
     use super::super::spec::{self, Kind};
     let mut fonts = Default::default();
     let kind = node.property_kind();
-    let mut text_key = None;
-    let mut frame_key = None;
-    let mut preset_key = None;
-    for (k, _) in props.iter() {
-        let key = k.as_str();
-        if !["x", "y", "width", "height", "zorder"]
-            .iter()
-            .any(|name| key.eq_ignore_ascii_case(name))
-        {
-            preset_key.get_or_insert_with(|| key.to_owned());
-        }
-        if spec::is_link_key(key) {
-            return Err(unsupported(
-                key,
-                "ungroup the drawing before editing its links",
-            ));
-        }
-        if spec::is_character_key(key) && kind == Kind::Shape {
-            text_key.get_or_insert_with(|| key.to_owned());
-        }
-        if ["x", "y", "width", "height", "rotation", "flipH", "flipV"]
-            .iter()
-            .any(|v| key.eq_ignore_ascii_case(v))
-        {
-            frame_key.get_or_insert_with(|| key.to_owned());
-        }
+    let first = |wanted: &dyn Fn(&str) -> bool| {
+        let mut keys = props.iter().map(|(k, _)| k);
+        keys.find(|k| wanted(k.as_str()))
+            .map(|k| k.as_str().to_owned())
+    };
+    let any = |key: &str, names: &[&str]| names.iter().any(|n| key.eq_ignore_ascii_case(n));
+    if let Some(key) = first(&spec::is_link_key) {
+        return Err(unsupported(
+            &key,
+            "ungroup the drawing before editing its links",
+        ));
     }
+    const FRAME: [&str; 7] = ["x", "y", "width", "height", "rotation", "flipH", "flipV"];
+    let frame_key = first(&|k| any(k, &FRAME));
+    let preset_key = first(&|k| !any(k, &FRAME[..4]) && !any(k, &["zorder"]));
+    let mut text_key = first(&|k| kind == Kind::Shape && spec::is_character_key(k));
     let body = if text_key.is_some() {
         Some(
             super::elements::body_values(

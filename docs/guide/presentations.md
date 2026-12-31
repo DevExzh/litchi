@@ -168,9 +168,11 @@ or the outline of a newer preset. Ungroup it in PowerPoint in that case.
 Address one member by its path, including through nested groups. You can
 change its text, formatting, size, position and stacking order. Positions
 are measured on the slide, including when the group is rotated or mirrored.
-The enclosing groups resize around their members. Use the group as the
-parent to add a shape, connector or picture. Removing one of the last two
-members dissolves the group and puts the remaining drawing in its place.
+The enclosing groups resize around their members. A connector in the
+group stays where it is, so move it as well when you move the drawing it
+is attached to. Use the group as the parent to add a shape, connector or
+picture. Removing one of the last two members dissolves the group and puts
+the remaining drawing in its place.
 Ungroup first to edit individual paragraphs, runs or links. For newer
 presets stored with a fallback outline, you can move, resize and restack
 the member. Use PowerPoint to rename it or change its appearance or text.

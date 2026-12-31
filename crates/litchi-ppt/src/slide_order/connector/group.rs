@@ -4,6 +4,7 @@
 use super::{Frame, fixed};
 use crate::odraw::ShapeExt as _;
 use crate::odraw::{self, Flags, Shape, prop::Id};
+use crate::shapes::GroupTransform;
 use crate::slide_order::{
     DrawingChange, Error, Position, Result, Transaction, add_shape, blank, drawing, records,
     stacking::identity,
@@ -93,7 +94,7 @@ fn relocate(
 pub(super) fn promote(
     record: &[u8],
     group: &Shape<'_>,
-    omit: Option<u32>,
+    lone: Option<Lone>,
     output: &mut Vec<u8>,
 ) -> Result<()> {
     if !group.interactions()?.is_empty() {
@@ -119,16 +120,16 @@ pub(super) fn promote(
             .next()
             .filter(|s| s.id() == id)
             .ok_or_else(ambiguous)?;
-        if omit == Some(id) {
+        if lone.is_some_and(|l| l.removed == id) {
             continue;
         }
         let (anchor, angle, flips) = frame.promote(bounds, shape)?;
-        let anchor = if group.flags().contains(Flags::CHILD) {
-            let angle_before = shape.props().get_int(Id::Rotation).unwrap_or_default();
-            let placed = anchor.for_rotation(angle_before, angle)?;
-            wire::encode(0xf00f, 0, 0, &placed.data().to_bytes())?
-        } else {
-            anchor.to_bytes()
+        let anchor = match lone {
+            Some(l) if group.flags().contains(Flags::CHILD) => {
+                let placed = l.place(shape, angle)?;
+                wire::encode(0xf00f, 0, 0, &placed.data().to_bytes())?
+            },
+            _ => anchor.to_bytes(),
         };
         output.extend_from_slice(&relocate(
             child,
@@ -142,6 +143,29 @@ pub(super) fn promote(
         return Err(ambiguous());
     }
     Ok(())
+}
+
+/// The member left when all others are gone, and the coordinates of the
+/// dissolving group and of its parent.
+#[derive(Clone, Copy)]
+pub(super) struct Lone {
+    removed: u32,
+    outer: GroupTransform,
+    inner: GroupTransform,
+}
+
+impl Lone {
+    // Unequal parent scales do not commute with the dissolving group's
+    // turn, so go through the member's box on the slide.
+    fn place(self, shape: &Shape<'_>, angle: i32) -> Result<crate::Anchor> {
+        let a = odraw::logical_anchor(shape)?.ok_or_else(ambiguous)?;
+        let before = shape.props().get_int(Id::Rotation).unwrap_or_default();
+        let slide = self.inner.project(
+            [a.left(), a.top(), a.width(), a.height()].map(f64::from),
+            before,
+        );
+        member::stored(self.outer.local(slide, angle), angle)
+    }
 }
 
 impl Transaction {

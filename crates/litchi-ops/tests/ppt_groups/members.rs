@@ -228,3 +228,41 @@ fn moving_a_newer_preset_preserves_its_design() {
         assert!(result.file().to_bytes().unwrap() == move_only.to_bytes().unwrap());
     }
 }
+
+// Unequal scales of the outer group do not commute with the inner turn.
+#[test]
+fn members_of_a_turned_group_stay_in_place_inside_a_stretched_group() {
+    let turned = blank()
+        .batch(drawings().into_iter().chain([group()]), BatchMode::Atomic)
+        .unwrap()
+        .into_file()
+        .set(OUTER, Props::from_wire([("rotation", "30")]))
+        .unwrap();
+    let file = apply(&turned, &[add("group", &[("shapes", "1,2")])], MODES[0])
+        .set(OUTER, Props::from_wire([("height", "3in")]))
+        .unwrap();
+    let place = |file: &File, path: &str| {
+        ["x", "y", "width", "height"].map(|k| {
+            litchi_ops::value::Length::parse(&property(file, path, k))
+                .unwrap()
+                .emu()
+        })
+    };
+    let near = |a: [i64; 4], b: [i64; 4]| {
+        assert!(
+            a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3 * 1588),
+            "{a:?} {b:?}"
+        );
+    };
+    let sibling = format!("{INNER}/shape[2]");
+    let before = place(&file, &sibling);
+    let mut target = place(&file, CHILD);
+    target[0] = 914_400;
+    for mode in MODES {
+        let moved = apply(&file, &[set(CHILD, &[("x", "1in")])], mode);
+        near(place(&moved, CHILD), target);
+        near(place(&moved, &sibling), before);
+    }
+    let alone = file.remove(CHILD).unwrap();
+    near(place(&alone, &format!("{OUTER}/shape[2]")), before);
+}
