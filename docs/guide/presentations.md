@@ -756,8 +756,9 @@ Use `add` on a slide with `audio`, `video` or `media`. The last takes its kind
 from the file. Supply `src` (also `path`), an optional `poster` image and the
 usual `name`, `alt`, `x`, `y`, `width` and `height`. The poster defaults to
 4 by 3 inches, 1 inch from the top and left. An unnamed clip gets a name
-such as `Audio 1` or `Video 2`. Use `set` on the same
-frame to change its source or poster. Keep the same kind of media when
+such as `Audio 1` or `Video 2`. PowerPoint can display the file name of a
+linked movie even when the frame has a different name. Use `set` on the
+same frame to change its source or poster. Keep the same kind of media when
 replacing a clip.
 
 A local WAV file or a base64 `data:audio/wav` URI embeds the samples.
