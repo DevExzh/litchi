@@ -100,6 +100,7 @@ pub(crate) fn apply_retaining_parse(
         .ok_or(Error::InvalidFormat(
             "the candidate worksheet part is missing",
         ))?;
+    parsed.sync_table_totals(worksheet_index, worksheet, commit.patch().changes())?;
     parsed.cached_worksheet(worksheet_index)?;
     validate_dependencies(commit.snapshot(), &parsed)?;
     parsed.invalidate_readers(worksheet_index, commit)?;

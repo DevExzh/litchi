@@ -247,6 +247,7 @@ impl<'a> Parser<'a> {
             C::MathPropertyMatrixCellJustify(param) => (N::MatrixCellJustify, param),
             C::MathPropertyRowSpacing(param) => (N::RowSpacing, param),
             C::MathPropertyRowSpacingRule(param) => (N::RowSpacingRule, param),
+            C::Unknown("mmaxDist", param) => (N::MaximumDistance, param),
             C::MathPropertyBreak(param) => (N::Break, param),
             C::MathPropertyArgumentSize(param) => (N::ArgumentSize, param),
             _ => return None,
@@ -312,7 +313,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     return Ok(());
                 },
-                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
+                Some(Token::OpenBrace) if self.is_math_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) => {
                     let starred = matches!(
                         self.tokens.get(self.pos + 1),
@@ -722,7 +723,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 },
-                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
+                Some(Token::OpenBrace) if self.is_math_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) => {
                     if properties.is_some()
                         || !matches!(
