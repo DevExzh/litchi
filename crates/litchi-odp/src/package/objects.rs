@@ -4,6 +4,14 @@ use litchi_core::Result;
 use litchi_odf_common::package::edit::is_chart;
 
 impl Presentation {
+    /// Declared plaintext size before loading a package member.
+    #[doc(hidden)]
+    pub fn member_size(&self, path: &str) -> Result<Option<u64>> {
+        self.owned_package()
+            .package()?
+            .member_materialized_size(path)
+    }
+
     /// Does the manifest identify the object directory as a chart?
     #[doc(hidden)]
     pub fn is_chart(&self, directory: &str) -> Result<bool> {
@@ -15,6 +23,12 @@ impl Presentation {
 }
 
 impl SourceBackedPresentation {
+    /// Declared plaintext size before loading a package member.
+    #[doc(hidden)]
+    pub fn member_size(&self, path: &str) -> Result<Option<u64>> {
+        self.effective()?.package.member_materialized_size(path)
+    }
+
     /// Does the manifest identify the object directory as a chart?
     #[doc(hidden)]
     pub fn is_chart(&self, directory: &str) -> Result<bool> {

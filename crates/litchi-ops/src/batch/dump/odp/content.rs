@@ -12,6 +12,7 @@ use litchi_odp::{annotation::Position, scene::Page};
 pub(super) struct Content {
     pub(super) items: Vec<BatchItem<'static>>,
     pub(super) inherited: bool,
+    pub(super) extended: bool,
     pub(super) skip_inherited: bool,
     pub(super) labels: Vec<BatchItem<'static>>,
     notes: Vec<BatchItem<'static>>,
@@ -41,7 +42,10 @@ impl Content {
         .into_iter()
         .zip(available)
         {
-            if safe && let Some(text) = value {
+            if safe
+                && !(kind == "picture" && key == "description")
+                && let Some(text) = value
+            {
                 put(&mut props, key, text.to_owned().into());
             }
         }

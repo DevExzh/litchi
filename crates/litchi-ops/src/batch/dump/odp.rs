@@ -2,6 +2,7 @@
 //! slide's positions, since its XML identifiers are allocated on attachment.
 mod content;
 mod fallback;
+mod pictures;
 pub(super) mod replay;
 mod stack;
 use super::{Code, ElementKind, Error, Out, Props, Result};
@@ -64,10 +65,12 @@ impl<'a> Targets<'a> {
     }
 }
 
-// The corners of the box before its turn. Only shapes that a new text box
-// can stand for: no group, table or linked content.
-fn turned_box(object: &Object) -> Option<[i64; 4]> {
-    if !object.children().is_empty() || object.table().is_some() || object.href().is_some() {
+// The corners of the box before its turn.
+fn turned_box(object: &Object, picture: bool) -> Option<[i64; 4]> {
+    if !object.children().is_empty()
+        || object.table().is_some()
+        || !picture && object.href().is_some()
+    {
         return None;
     }
     let [x, y] = placement::turned_position(object)?.map(Length::emu);
@@ -119,6 +122,7 @@ fn project(
     root: &Node<'_>,
     mut fallback: Option<&mut Fallback>,
     content: &mut content::Content,
+    extend: bool,
 ) -> Result<()> {
     let base = fallback.is_some();
     let file = root.file();
@@ -132,6 +136,7 @@ fn project(
         return file.check_source();
     }
     let xml = file.content_xml()?;
+    let mut pictures = pictures::Pictures::default();
     let mut names = std::collections::HashSet::new();
     // One overflow item proves the full list cannot fit. It is discarded
     // together with the rest of that projection before building the fallback.
@@ -157,6 +162,8 @@ fn project(
         let mut charts = false;
         let mut embedded = false;
         let mut media = false;
+        let mut lost_pictures = false;
+        let mut picture_count = 0;
         let role_start = content.items.len();
         let label_start = content.labels.len();
         let mut lost_labels = false;
@@ -264,6 +271,7 @@ fn project(
                 FrameContent::Plugin => media = true,
                 _ => {},
             }
+            let picture = object.content() == FrameContent::Image;
             let line = is_connector(object);
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
@@ -317,13 +325,15 @@ fn project(
                 Some(coords)
             } else if object.children().is_empty()
                 && object.table().is_none()
-                && object.href().is_none()
+                && (object.href().is_none() || extend && picture)
             {
                 connector::rectangle(object)
             } else {
                 None
             };
-            let turned = (!line).then(|| turned_box(object)).flatten();
+            let turned = (!line)
+                .then(|| turned_box(object, extend && picture))
+                .flatten();
             let bounds = turned.or(points).and_then(connector::bounds);
             let bounds = if let Some(bounds) = bounds {
                 bounds
@@ -350,6 +360,7 @@ fn project(
                     [cm, 5 * cm, 22 * cm, 12 * cm]
                 }
             } else {
+                lost_pictures |= picture;
                 placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
@@ -358,10 +369,34 @@ fn project(
             if object.transform().is_some() && turned.is_none()
                 || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
             {
+                lost_pictures |= picture;
                 placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
                 continue;
+            }
+            if picture {
+                if extend && let Some(props) = pictures.props(root, object, bounds) {
+                    number += 1;
+                    prefix[i + 1] = 1;
+                    if let (Some(id), Some(rect)) = (object.id(), points) {
+                        targets.insert(id, number, rect);
+                    }
+                    out.add(&path, ElementKind::Picture, props);
+                    content.extended = true;
+                    picture_count += usize::from(!grouped);
+                    if object.title().is_some() || object.description().is_some() {
+                        lost_labels |=
+                            grouped || !content.labels(&path, "picture", picture_count, object);
+                    }
+                    styled_shape |= shape_style;
+                    continue;
+                }
+                lost_pictures = true;
+                // Preserve the old text-box projection of inline frames.
+                if object.href().is_some() {
+                    continue;
+                }
             }
             let direct = if object.style_name().or(object.text_style_name()).is_some()
                 && let (outlines, fills) = *paint_flags.get_or_insert_with(|| {
@@ -577,7 +612,12 @@ fn project(
             item.index = Some(prefix[i] as i32);
             out.items.push(item);
         }
-        if !base && stack.keep_indices(&prefix) {
+        // Picture indices are read-only. Reapplying only their neighbours'
+        // indices could reorder a mixed slide in Impress.
+        if picture_count != 0 && page.objects().iter().any(|o| o.z_index().is_some()) {
+            warn(out, "explicit stacking indices", &path);
+        }
+        if !base && picture_count == 0 && stack.keep_indices(&prefix) {
             // Publish explicit indices only after every insertion and move.
             // An index on an earlier add could change later member positions.
             let mut counts = [0; 2];
@@ -639,6 +679,7 @@ fn project(
             (charts, "chart type, data, titles, colours and position"),
             (embedded, "embedded objects"),
             (media, "audio and video data and position"),
+            (lost_pictures, "pictures"),
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
             (lost_fill, "fills"),

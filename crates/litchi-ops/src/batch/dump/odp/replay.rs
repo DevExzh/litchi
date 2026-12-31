@@ -63,8 +63,25 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let header = out.items.len();
     let warnings = out.warnings.len();
     let mut content = super::content::Content::default();
-    project(out, root, None, &mut content)?;
+    project(out, root, None, &mut content, true)?;
     let limits = SemanticLimits::default();
+    if content.extended {
+        // Pictures and group members change positional references. Admit
+        // the entire projection, including the old tail, or rebuild it
+        // without these additions before settling the original commands.
+        out.items.append(&mut content.items);
+        out.items.append(&mut content.labels);
+        // Reserve the writable document properties appended by metadata.
+        if out.items.len() + 7 < limits.max_operations()
+            && bound(&out.items) <= limits.max_snapshot_bytes() / 2
+        {
+            return root.file().check_source();
+        }
+        out.items.truncate(header);
+        out.warnings.truncate(warnings);
+        content = super::content::Content::default();
+        project(out, root, None, &mut content, false)?;
+    }
     let near = out.items.len() >= limits.max_operations()
         || history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4
         || out
@@ -88,7 +105,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         out.warnings.truncate(warnings);
         content = super::content::Content::default();
         content.skip_inherited = true;
-        project(out, root, None, &mut content)?;
+        project(out, root, None, &mut content, false)?;
     }
     let count = out.items.len();
     if !near {
@@ -107,7 +124,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let before = out.warnings.len();
             let mut drawings = super::content::Content::default();
             drawings.skip_inherited = true;
-            project(out, root, None, &mut drawings)?;
+            project(out, root, None, &mut drawings, false)?;
             out.warnings.truncate(before);
             if super::content::Content::default().settle(out, weigh, header, true) {
                 return root.file().check_source();
@@ -118,7 +135,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     out.warnings.truncate(warnings);
     let mut fallback = Fallback::default();
     content = super::content::Content::default();
-    project(out, root, Some(&mut fallback), &mut content)?;
+    project(out, root, Some(&mut fallback), &mut content, false)?;
     fallback.settle(out, weigh);
     content.settle(out, weigh, out.items.len(), true);
     root.file().check_source()
@@ -178,6 +195,12 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
                     "layout" | "transition" | "placeholderType" | "title" | "description"
                 );
                 if let Some(text) = v.as_text() {
+                    if kind == Some("picture") && key == "src" {
+                        // The frame, ZIP member and manifest use less than
+                        // the base64 data URI plus the per-item charge.
+                        size += text.len();
+                        continue;
+                    }
                     // XML tokens and a single annotation's children have
                     // independent limits in addition to the package size.
                     if text.len() >= 1_000_000 || kind == Some("comment") && text.len() >= 65_000 {
@@ -239,7 +262,14 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
             {
                 Some(("paragraph", None))
             },
-            None if simple => Some(("settings", None)),
+            None if simple
+                && !item
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.contains("/picture[")) =>
+            {
+                Some(("settings", None))
+            },
             _ => None,
         };
         if previous.is_some() && previous != run {
@@ -264,6 +294,11 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
     let blank = create(litchi_core::FileFormat::Odp).unwrap();
     let frame = r#"<draw:frame svg:x="1cm" svg:y="1cm" svg:width="6cm" svg:height="4cm"><draw:text-box><text:p>Story</text:p></draw:text-box></draw:frame>"#;
     for (n, paint, extra) in [
+        (
+            700,
+            true,
+            r#"<draw:frame svg:width="3cm" svg:height="1cm"><draw:image><office:binary-data>R0lGODdhBAADAIEAAO4iEQAAAAAAAAAAACwAAAAABAADAAAICAABCBxIUGBAADs=</office:binary-data></draw:image></draw:frame>"#,
+        ),
         (
             700,
             false,
@@ -308,6 +343,12 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
             dump.items().len(),
             n + 2 + usize::from(extra.contains("<svg:title>"))
         );
+        if extra.contains("binary-data") {
+            assert_eq!(
+                dump.items().last().unwrap().kind.as_deref(),
+                Some("picture")
+            );
+        }
         assert_eq!(trial::REPLAYS.get(), 0);
         if paint {
             assert!(

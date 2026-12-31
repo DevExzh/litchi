@@ -164,6 +164,21 @@ fn object_reference(xml: &str, object: &Object) -> Option<String> {
 }
 
 impl Odp {
+    pub(crate) fn picture_bytes(&self, path: &str, limit: usize) -> Option<Vec<u8>> {
+        use super::OdpOwner;
+        let size = match &self.0.owner {
+            OdpOwner::Eager { presentation, .. } => presentation.member_size(path),
+            #[cfg(any(unix, windows))]
+            OdpOwner::Source { presentation, .. } => presentation.member_size(path),
+            OdpOwner::Flat(_) => return None,
+        }
+        .ok()??;
+        if size > limit as u64 {
+            return None;
+        }
+        self.member(path).ok()?.filter(|b| b.len() <= limit)
+    }
+
     // PowerPoint leaves presentation:class off chart frames. Their displayed
     // image can own the frame href, so consult the object itself.
     pub(crate) fn chart_frame(&self, xml: &str, object: &Object) -> Option<bool> {
