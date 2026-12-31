@@ -369,6 +369,12 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             insert(f, "/", "cell", &["ref=A1", "value=Hi"])
         },
         ("remove", "workbook", "non-sheet-elements") => f.remove("/").map(drop),
+        ("add", "sheet", "copy-linked-parts") => insert(
+            &fixture("microsoft-office/excel/excel-visual-analytics.xlsb"),
+            "/",
+            "sheet",
+            &["duplicateFrom=1", "name=Copy"],
+        ),
         (_, "sheet", "order-opaque-dependencies") => {
             let file = fixture("microsoft-office/excel/excel-revisions.xlsb");
             if verb == "add" {

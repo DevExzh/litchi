@@ -6148,6 +6148,15 @@
     },
     {
       "subject": "operation",
+      "verb": "add",
+      "element": "sheet",
+      "context": "copy-linked-parts",
+      "code": "unsupported_property",
+      "followUp": "Copy a worksheet without linked objects or use Excel.",
+      "reason": "Copy worksheets with pivot reports, linked tables, embedded objects or VBA code names in Excel."
+    },
+    {
+      "subject": "operation",
       "verb": "remove",
       "element": "workbook",
       "context": "non-sheet-elements",
@@ -6225,7 +6234,7 @@
       "context": "sheet-name-markup-compatibility",
       "code": "unsupported_capability",
       "followUp": "XLSB markup-compatibility-aware sheet-name dependency rewrites",
-      "reason": "A sheet reference inside alternate XML content cannot be renamed safely, so rename the sheet in Excel."
+      "reason": "Drawing text links follow a rename. For a chart or other unsupported reference in alternate XML content, rename the sheet in Excel."
     },
     {
       "subject": "operation",

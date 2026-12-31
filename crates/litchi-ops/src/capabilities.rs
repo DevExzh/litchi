@@ -1909,7 +1909,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 16] = [
+static XLSB_WRITE_GAPS: [GapSpec; 17] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -1931,6 +1931,16 @@ static XLSB_WRITE_GAPS: [GapSpec; 16] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
         reason: "Use Excel to insert a sheet if revision history or unrecognized workbook records block insertion.",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Add,
+            element: ElementKind::Sheet,
+            context: "copy-linked-parts",
+        },
+        code: Code::UnsupportedProperty,
+        follow_up: "Copy a worksheet without linked objects or use Excel.",
+        reason: "Copy worksheets with pivot reports, linked tables, embedded objects or VBA code names in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2020,7 +2030,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB markup-compatibility-aware sheet-name dependency rewrites",
-        reason: "A sheet reference inside alternate XML content cannot be renamed safely, so rename the sheet in Excel.",
+        reason: "Drawing text links follow a rename. For a chart or other unsupported reference in alternate XML content, rename the sheet in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
