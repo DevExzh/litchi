@@ -318,3 +318,21 @@ fn conflicting_aliases_skip_the_later_spelling() {
         }
     }
 }
+
+#[test]
+fn a_tracked_insertion_blocks_only_the_cell_text_key() {
+    use litchi_ops::wire_props;
+    let input = br"{\rtf1\ansi\pard A{\pict\pngblip\picwgoal6000 00}\par\trowd\cellx1400\pard\intbl Long{\deleted Old}{\revised New}\cell\row}";
+    for props in [
+        wire_props! {"TeXt"=>"X","nowrap"=>true},
+        wire_props! {"nowrap"=>true,"TeXt"=>"X"},
+    ] {
+        warned(
+            input,
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props.into_iter().collect(),
+            &["TeXt"],
+            wire_props! {"nowrap"=>true}.into_iter().collect(),
+        );
+    }
+}
