@@ -2498,10 +2498,8 @@ impl ChartEdit {
         }
         if let FormatKey::Axis(i) = key {
             if summary.extended {
-                let spec = self.rebuild(summary, property)?;
-                let change = axis::parse(i, value)?;
-                admission::check(spec, &[key])?;
-                return admission::apply_axis(spec, change);
+                axis::chart_changes(&mut self.axis_changes, None, i, value)?;
+                return admission::check(self.rebuild(summary, property)?, &[key]);
             }
             return axis::chart_changes(&mut self.axis_changes, Some(summary), i, value)
                 .map_err(|err| admission::axis_error(err, property));
@@ -2937,7 +2935,7 @@ impl ChartEdit {
         let reason = self.rebuild_format.map(admission::property);
         let original = &parsed.spec;
         let foreign = !authored && original.variant().kind.is_extended();
-        let refused_key = foreign.then(|| self.extended_key(reason));
+        let refused_key = foreign.then(|| self.rebuild_key(original)).flatten();
         let mut spec = self.rebuild.unwrap_or_else(|| parsed.spec.clone());
         if let Some(title) = self.title {
             spec = match title {
@@ -2995,7 +2993,7 @@ impl ChartEdit {
             appearance.axis_min = min;
             appearance.axis_max = max;
         }
-        if let Some(key) = refused_key {
+        if foreign {
             // Excel can store series that the authoring model cannot reconstruct.
             // A no-op leaves those bytes alone, including text-form bin values.
             if let Err(error) = spec.validate_appearance()
@@ -3006,11 +3004,7 @@ impl ChartEdit {
             admission::check(&spec, &self.requested)?;
             admission::extended(&mut spec, &mut self.axis_changes, &mut None)?;
             admission::resolve_palette(&mut spec);
-            return if spec == *original {
-                extended::patch(xml, original, self.formatting)
-            } else {
-                Err(admission::cannot_rebuild(key))
-            };
+            return extended::patch(xml, original, &spec, refused_key, reason, self.formatting);
         }
         if !self.requested.is_empty() {
             admission::validate(&spec, &self.requested)?;

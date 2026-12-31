@@ -78,6 +78,7 @@ pub(crate) fn change(
         }
     }
     let mut geometry = Geometry::default();
+    let mut assigned = shared::Assigned::default();
     for (key, value) in shared::defaults::type_first(props) {
         match target {
             Target::Chart => {
@@ -178,7 +179,7 @@ pub(crate) fn change(
                     .axes
                     .get(child)
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing", format))?;
-                let entry = shared::axis::resolve(key.as_str())?;
+                let entry = shared::axis::resolve(key.as_str(), axis, &mut assigned)?;
                 let name = entry.spec.name;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     staged.add(
@@ -196,6 +197,7 @@ pub(crate) fn change(
                         return Ok(());
                     }
                     edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
+                        .map_err(|e| e.with_property_wire(key.as_str()))
                 })?;
             },
         }
@@ -212,7 +214,7 @@ pub(crate) fn change(
         && props
             .iter()
             .any(|(key, _)| key.as_str().eq_ignore_ascii_case("majorUnit"));
-    if target == Target::Axis || single {
+    if (target == Target::Axis || single) && !summary()?.extended {
         part.check_intervals(&edit.axis_changes)?;
     }
     let scope = match edit.worksheet_formats() {

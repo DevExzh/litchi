@@ -61,13 +61,20 @@ pub(crate) fn lookup(props: &[PropSpec], order: &[usize], name: &str) -> Option<
     Some(order[k])
 }
 
-pub(crate) fn resolve(name: &str) -> Result<Entry<usize>> {
+pub(crate) fn resolve(
+    name: &str,
+    axis: &AxisSummary,
+    assigned: &mut super::Assigned,
+) -> Result<Entry<usize>> {
     const ORDER: [usize; PROPS.len()] = order(PROPS);
     let i = lookup(PROPS, &ORDER, name).ok_or_else(|| {
         Error::new(Code::UnsupportedProperty, "the axis has no such property")
             .with_property_wire(name.to_owned())
     })?;
     let spec = PROPS[i];
+    if axis.kind.is_none() {
+        assigned.assign(i, spec.name, name)?;
+    }
     let mut entry = Entry::read(spec);
     if spec.access.set {
         entry.access = Access::Set(i);
@@ -370,7 +377,10 @@ impl AxisSummary {
             Some(AxisType::Value) => Ok(()),
             Some(kind) => Err(inapplicable(key, kind)),
             None if self.role == Role::Value => Ok(()),
-            None => Err(unsupported(key)),
+            None => Err(super::admission::unsupported(
+                key,
+                "a category axis does not have numeric bounds",
+            )),
         }
     }
 
@@ -616,7 +626,26 @@ impl ChartEdit {
                     _ => return Err(unsupported(key)),
                 };
                 let change = parse(field, value)?;
-                axis.check(key, &change)?;
+                if axis.kind.is_none() {
+                    if !matches!(change, Change::Visible(_))
+                        && !(axis.role == Role::Value
+                            && matches!(
+                                change,
+                                Change::Format(_)
+                                    | Change::MajorUnit(_)
+                                    | Change::MinorUnit(_)
+                                    | Change::MajorGridlines(_)
+                                    | Change::MinorGridlines(_)
+                            ))
+                    {
+                        return Err(super::admission::unsupported(
+                            key,
+                            "this setting requires a compatible value axis",
+                        ));
+                    }
+                } else {
+                    axis.check(key, &change)?;
+                }
                 self.axis_changes.push((axis.id, change));
             },
         }
@@ -688,6 +717,20 @@ impl Summary {
         if self.extended {
             let spec = self.spec()?;
             return match key {
+                "visible" | "catAxisVisible" | "valAxisVisible" => {
+                    Some(Value::Bool(!spec.extended_settings().is_some_and(|s| {
+                        s.hidden[usize::from(axis.role == Role::Value)]
+                    })))
+                },
+                "minorUnit" if axis.role == Role::Value => {
+                    Value::number(spec.extended_settings()?.minor_unit()?)
+                },
+                "majorGridlines" if axis.role == Role::Value => {
+                    Some(Value::Bool(!spec.appearance().hide_gridlines))
+                },
+                "minorGridlines" if axis.role == Role::Value => {
+                    Some(Value::Bool(spec.appearance().minor_gridlines.is_some()))
+                },
                 "axisFont" => super::formatting::font_value(&spec.extended_text()?.axis),
                 "axisNumFmt" | "format" if axis.role == Role::Value => {
                     Some(text_value(spec.extended_text()?.number_format.as_ref()?))

@@ -55,10 +55,43 @@ pub(super) fn merge(spec: &mut Spec, format: Formatting) {
 pub(super) fn patch(
     xml: &[u8],
     original: &Spec,
+    spec: &Spec,
+    refused: Option<&'static str>,
+    reason: Option<&'static str>,
     change: Option<Box<Changes>>,
 ) -> Result<Option<Edited>> {
+    let mut axes = None;
+    if original != spec {
+        if let Some(key) = refused {
+            return Err(admission::cannot_rebuild(key));
+        }
+        let key = if original.category_axis_title() != spec.category_axis_title() {
+            "catTitle"
+        } else if original.value_axis_title() != spec.value_axis_title() {
+            "axisTitle"
+        } else {
+            reason.unwrap_or("axis")
+        };
+        let next = spec
+            .patch_extended_axes(xml, original)
+            .map_err(|e| match e {
+                litchi_drawingml::Error::Invalid(message) => {
+                    super::Error::new(super::Code::UnsupportedProperty, message)
+                        .with_property_wire(key)
+                },
+                _ => super::native(e, key),
+            })?;
+        if next != xml {
+            axes = Some(Edited {
+                xml: next,
+                names_changed: false,
+                data_changed: false,
+                spec: None,
+            });
+        }
+    }
     let Some(mut change) = change else {
-        return Ok(None);
+        return Ok(axes);
     };
     let property = change.property();
     let f = &mut change.format;
@@ -79,17 +112,40 @@ pub(super) fn patch(
         }
     }
     if *f == Formatting::default() {
-        return Ok(None);
+        return Ok(axes);
     }
-    let next =
-        Settings::patch_areas_and_title(xml, &f.chart, &f.plot, &f.title).map_err(|e| match e {
+    let source = axes.as_ref().map_or(xml, |edited| edited.xml.as_slice());
+    let next = Settings::patch_areas_and_title(source, &f.chart, &f.plot, &f.title).map_err(
+        |e| match e {
             litchi_drawingml::Error::Invalid(_) => admission::cannot_rebuild(property),
             _ => super::native(e, property),
-        })?;
+        },
+    )?;
     Ok((next != xml).then_some(Edited {
         xml: next,
         names_changed: false,
         data_changed: false,
         spec: None,
     }))
+}
+
+pub(super) fn check_visibility(keys: &[super::FormatKey]) -> Result<()> {
+    use super::{FormatKey::Axis, axis::Key};
+    let mut assigned = 0;
+    for &key in keys {
+        let mask = match key {
+            Axis(Key::AxisVisible) => 3,
+            Axis(Key::CatAxisVisible) => 1,
+            Axis(Key::ValAxisVisible) => 2,
+            _ => continue,
+        };
+        if assigned & mask != 0 {
+            return Err(admission::unsupported(
+                admission::property(key),
+                "set axisVisible or set the individual axis switches",
+            ));
+        }
+        assigned |= mask;
+    }
+    Ok(())
 }

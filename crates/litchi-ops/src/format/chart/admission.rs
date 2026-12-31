@@ -27,24 +27,47 @@ pub(super) fn cannot_rebuild(key: &'static str) -> Error {
     unsupported(key, "the chart contains content this edit cannot preserve")
 }
 
+impl FormatKey {
+    fn is_axis(self) -> bool {
+        use FormatKey as F;
+        matches!(
+            self,
+            F::Axis(_) | F::AxisMin | F::AxisMax | F::MajorUnit | F::Gridlines | F::MinorGridlines
+        )
+    }
+}
+
 impl super::ChartEdit {
-    pub(super) fn extended_key(&self, format: Option<&'static str>) -> &'static str {
-        if let Some(key) = format {
-            key
+    /// A request that cannot be spliced must name its own key on warning retries.
+    pub(super) fn rebuild_key(&self, original: &Spec) -> Option<&'static str> {
+        if let Some(&key) = self
+            .requested
+            .iter()
+            .find(|k| !k.is_axis() && !matches!(k, FormatKey::Formatting(_)))
+        {
+            return Some(property(key));
+        }
+        if self
+            .rebuild
+            .as_ref()
+            .is_some_and(|s| s.variant() != original.variant())
+        {
+            Some("chartType")
         } else if self.title.is_some() {
-            "title"
+            Some("title")
         } else if self.legend.is_some() {
-            "legend"
-        } else if let Some((id, _)) = self.axis_titles.first() {
-            if *id == 0 { "catTitle" } else { "axisTitle" }
+            Some("legend")
         } else if self.categories.is_some() {
-            "categories"
+            Some("categories")
         } else if self.data_replaced {
-            "data"
-        } else if self.rebuild.is_some() {
-            "chartType"
+            Some("data")
+        } else if !self.series_colors.is_empty()
+            || !self.series_names.is_empty()
+            || !self.series_values.is_empty()
+        {
+            Some("series")
         } else {
-            "chart"
+            None
         }
     }
 }
@@ -90,6 +113,34 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
             }
         }
         Some(kept)
+    }
+
+    #[cfg(any(feature = "docx", feature = "xlsx"))]
+    pub(crate) fn check_extended_duplicates(&self, props: &Props<'_>, paints: bool) -> Result<()> {
+        use formatting::Field as T;
+        let mut seen = super::Assigned::default();
+        for (key, _) in props.iter() {
+            let Some((i, entry)) = self.lookup(key.as_str()) else {
+                continue;
+            };
+            if seen.insert(i) {
+                continue;
+            }
+            let format = self.format_key(i);
+            let area = matches!(
+                format,
+                Some(FormatKey::Formatting(
+                    T::ChartFill | T::ChartAreaFill | T::PlotFill | T::ChartBorder | T::PlotBorder
+                ))
+            );
+            if (paints && area)
+                || format.is_some_and(FormatKey::is_axis)
+                || matches!(entry.spec.name, "axisTitle" | "catTitle")
+            {
+                return Err(super::Assigned::duplicate(entry.spec.name, key.as_str()));
+            }
+        }
+        Ok(())
     }
 
     /// Delayed validation works with canonical names. Warning retries must see
@@ -150,8 +201,19 @@ pub(super) fn axis_title(spec: Spec, category: bool, title: Option<String>) -> R
     {
         return Err(unsupported(name, "the chart has no such axis"));
     }
-    let title =
-        title.ok_or_else(|| unsupported(name, "a rebuilt chart cannot clear an axis title"))?;
+    let Some(title) = title else {
+        if !kind.is_extended() {
+            return Err(unsupported(
+                name,
+                "a rebuilt chart cannot clear an axis title",
+            ));
+        }
+        return Ok(if category {
+            spec.without_category_axis_title()
+        } else {
+            spec.without_value_axis_title()
+        });
+    };
     Ok(if category {
         spec.with_category_axis_title(title)
     } else {
@@ -170,6 +232,9 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
     let axes = !matches!(kind, K::Pie | K::Doughnut | K::Treemap | K::Sunburst);
     let numeric = axes && kind != K::Funnel;
     let mut chart_fill = false;
+    if kind.is_extended() {
+        super::extended::check_visibility(keys)?;
+    }
     for &key in keys {
         let extended = kind.is_extended();
         let applies = match key {
@@ -209,6 +274,8 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
             },
             F::Detail(i) => super::points::supports(spec, i)?,
             F::Axis(axis::Key::AxisFont) => axes,
+            F::Axis(axis::Key::AxisVisible | axis::Key::CatAxisVisible) if extended => axes,
+            F::Axis(axis::Key::ValAxisVisible | axis::Key::MinorUnit) if extended => numeric,
             F::Axis(axis::Key::AxisNumFmt) | F::AxisMin | F::AxisMax | F::MajorUnit => numeric,
             F::Gridlines => numeric || spec.appearance().hide_gridlines,
             F::MinorGridlines => numeric || spec.appearance().minor_gridlines.is_none(),
@@ -361,14 +428,33 @@ pub(super) fn extended(
     if let Some(change) = formatting.take() {
         super::extended::merge(spec, change.format);
     }
-    for (_, change) in axes.drain(..) {
-        apply_axis(spec, change)?;
+    for (id, change) in axes.drain(..) {
+        apply_axis(spec, id, change)?;
     }
     Ok(())
 }
 
-pub(super) fn apply_axis(spec: &mut Spec, change: AxisChange) -> Result<()> {
+fn apply_axis(spec: &mut Spec, id: u32, change: AxisChange) -> Result<()> {
     match change {
+        AxisChange::Visible(show) => {
+            let value = id != 0 && id != super::CATEGORY_AXIS_ID;
+            if !value || spec.variant().kind != Kind::Funnel {
+                spec.extended_settings_mut().hidden[usize::from(value)] = !show;
+            }
+        },
+        AxisChange::MinorUnit(unit) => spec
+            .extended_settings_mut()
+            .set_minor_unit(unit)
+            .map_err(|_| invalid("invalid minor interval", "minorUnit"))?,
+        AxisChange::MajorUnit(unit) => spec.appearance_mut().major_unit = Some(unit),
+        AxisChange::MajorGridlines(show) => spec.appearance_mut().hide_gridlines = !show,
+        AxisChange::MinorGridlines(show) => {
+            if show {
+                spec.appearance_mut().minor_gridlines.get_or_insert(None);
+            } else {
+                spec.appearance_mut().minor_gridlines = None;
+            }
+        },
         AxisChange::Font(size, color, name) => {
             let font = &mut spec.extended_text_mut().axis;
             if let Some(size) = size {
@@ -384,7 +470,11 @@ pub(super) fn apply_axis(spec: &mut Spec, change: AxisChange) -> Result<()> {
                 font.name = name;
             }
         },
-        AxisChange::Format(code) => spec.extended_text_mut().number_format = Some(code),
+        AxisChange::Format(code) => {
+            let settings = spec.extended_settings_mut();
+            settings.linked_number_format = false;
+            settings.text.number_format = Some(code);
+        },
         _ => {
             return Err(unsupported(
                 "chartType",
