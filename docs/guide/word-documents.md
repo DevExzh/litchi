@@ -1345,8 +1345,13 @@ ODT replies as separate comments and discards the resolved state on save.
 Use `query revision` or `view annotated` to see each changed region in
 declaration order. The path `/revision[1]` names the first one. Its `type`
 is `ins`, `del` or `format`. The text of a deletion comes from the saved
-content. The other two kinds show the text between the live marks. The
-author and date appear when the document supplies them.
+content. Insertions and formatting changes normally show the text between
+the live marks. The author and date appear when the document supplies them.
+
+Writer can store several changes in the same region. The listing shows
+the outer change first. For example, rejecting a deletion of inserted
+text can expose the earlier insertion. Rejecting all changes discards
+both layers.
 
 ```sh
 litchi query draft.odt 'revision[@author=Ada][@type=del]'
