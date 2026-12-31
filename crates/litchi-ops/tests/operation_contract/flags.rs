@@ -471,7 +471,7 @@ impl Checks {
                 "name=Heading",
             );
             let sound = fixture("poi/test-data/slideshow/sound.ppt");
-            self.check("audio", &sound, S, &["src=music.mp3"], "x=1in");
+            self.check("audio", &sound, S, &["src=music.mp3"], "x=2in");
             self.check("media", &sound, S, &["src=movie.mp4"], "volume=35");
             self.check(
                 "video",
