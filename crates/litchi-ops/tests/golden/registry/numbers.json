@@ -334,7 +334,7 @@
           "unit": "pt",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 2147483647
+            "maxEmu": 2147483580
           },
           "clearable": true,
           "add": false,
@@ -376,7 +376,7 @@
           "unit": "pt",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 2147483647
+            "maxEmu": 2147483580
           },
           "clearable": true,
           "add": false,

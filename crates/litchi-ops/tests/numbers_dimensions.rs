@@ -178,7 +178,17 @@ fn warn_skips_the_wrong_axis_key_but_refuses_bad_or_repeated_sizes() {
             }
         }
     }
-    for value in ["-1", "0pt", "bad", "999999999pt"] {
+    let maximum = file.apply(set(COL, "width", "2147483580emu")).unwrap();
+    let shown = read(maximum.file(), COL, "width").unwrap();
+    assert!(
+        !maximum
+            .file()
+            .apply(set(COL, "width", shown))
+            .unwrap()
+            .diagnostics()
+            .changed()
+    );
+    for value in ["-1", "0pt", "bad", "999999999pt", "2147483581emu"] {
         let item = set(COL, "WiDtH", value);
         let error = file.apply_with(item.clone(), &warn).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);

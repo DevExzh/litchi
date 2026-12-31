@@ -15,6 +15,11 @@ use litchi_numbers::table::dimension::{
 };
 use litchi_numbers::{SheetSelector, TableSelector};
 
+// At the 32-bit EMU boundary the adjacent native f32 sizes represent
+// 2147483481.25 and 2147483679.6875 EMU. Above their midpoint a write
+// rounds to a size that cannot be set again through the length parser.
+const MAX_EMU: i64 = 2_147_483_580;
+
 const SIZE: ValueType = ValueType::Length(LengthSpec::new(
     LengthContext::LineWidth,
     LengthStyle::PointsFirst,
@@ -24,7 +29,7 @@ const fn properties(name: &'static str) -> [PropSpec; 1] {
     let mut size = clearable_writable(name, SIZE);
     size.admission.constraint = crate::registry::Constraint::Length {
         min: Length::from_emu(1),
-        max: Length::from_emu(i32::MAX as i64),
+        max: Length::from_emu(MAX_EMU),
     };
     [size]
 }
@@ -106,7 +111,7 @@ impl Axes {
             let value = match size {
                 Ok(Size::Points(points)) => {
                     let emu = (f64::from(points.value()) * 12_700.0).round();
-                    if (1.0..=f64::from(i32::MAX)).contains(&emu) {
+                    if (1.0..=MAX_EMU as f64).contains(&emu) {
                         Some(Value::Length(Length::from_emu(emu as i64)))
                     } else {
                         file.0.view_warning.get_or_init(|| {
@@ -160,11 +165,7 @@ pub(super) fn set(
             }
             let size = prop
                 .with_coerced(SIZE, |value| match value {
-                    Some(Scalar::Length(length))
-                        if length > Length::ZERO
-                            && (f64::from(length.points() as f32) * 12_700.0).round()
-                                <= f64::from(i32::MAX) =>
-                    {
+                    Some(Scalar::Length(length)) if (1..=MAX_EMU).contains(&length.emu()) => {
                         Ok(Some(length))
                     },
                     None => Ok(None),
