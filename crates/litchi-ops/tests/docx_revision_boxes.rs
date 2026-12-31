@@ -513,7 +513,8 @@ fn an_unchanged_run_is_not_tracked_because_one_copy_preserves_space() {
     let tracked = file.apply(edit("NEW keep more")).unwrap().into_file();
     let document = xml(&tracked, "document");
     assert_eq!(document.matches("<w:ins ").count(), 2, "{document}");
-    assert_eq!(document.matches("<w:del ").count(), 0, "{document}");
+    assert_eq!(document.matches("<w:del ").count(), 2, "{document}");
+    assert_eq!(document.matches(">NEW</w:t>").count(), 2, "{document}");
     for (verb, text) in [("accept", "NEW keep more"), ("reject", "NEW keep")] {
         let done = tracked.apply(action("/revision", verb)).unwrap();
         assert!(
