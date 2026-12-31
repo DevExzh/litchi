@@ -1,7 +1,7 @@
 use super::{File, TEXT, open, same, set};
 
 #[test]
-fn edits_discard_only_the_changed_shapes_alternate_drawingml() {
+fn table_frames_keep_the_grid_and_cell_text_updates_both_copies() {
     use litchi_ppt::odraw::{Kind, RecordKind};
     let source = open(TEXT);
     let table = "/slide[3]/table[1]";
@@ -55,17 +55,40 @@ fn edits_discard_only_the_changed_shapes_alternate_drawingml() {
         (placeholder, "name=List"),
         (placeholder, "text=Fruit"),
     ] {
+        let file = set(&source, path, &[edit]);
+        let actual = records(&file);
         let mut expected = before.clone();
         if path == placeholder {
             expected[0].clear();
-        } else {
-            expected[1].clone_from(&table_props);
-            if path == cell {
-                expected[2].clear();
+        } else if path == cell {
+            expected[2].clear();
+            if edit == "text=Fruit" {
+                // Edits of the frame leave the grid alone. A text edit
+                // replaces its XML cell while keeping native row sizes.
+                let data = &actual[1];
+                assert_eq!(&data[..14], &before[1][..14]);
+                assert_eq!(&data[18..18 + rows], &before[1][18..18 + rows]);
+                let blob = &data[18 + rows..];
+                assert_eq!(
+                    u32::from_le_bytes(data[14..18].try_into().unwrap()) as usize,
+                    blob.len()
+                );
+                let reader = litchi_opc::phys_pkg::PhysPkgReader::new(
+                    blob,
+                    litchi_opc::SourceLimits::default(),
+                )
+                .unwrap();
+                let frame =
+                    String::from_utf8(reader.read_member("drs/e2oDoc.xml").unwrap()).unwrap();
+                assert!(frame.contains("<a:t>Fruit</a:t>"));
+                assert!(!frame.contains("<a:t>Item</a:t>"));
+                assert!(frame.contains("<a:t>Quantity</a:t>"));
+                expected[1].clone_from(data);
+            } else {
+                expected[1].clone_from(&table_props);
             }
         }
-        let file = set(&source, path, &[edit]);
-        assert!(records(&file) == expected, "{path} {edit}");
+        assert!(actual == expected, "{path} {edit}");
         same(&file, path, &[edit]);
     }
 }
