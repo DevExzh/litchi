@@ -82,3 +82,18 @@ fn retained_insertions_without_history_are_reported() {
         );
     }
 }
+
+#[test]
+fn a_deleted_link_keeps_each_cached_runs_reviewer_without_a_live_address() {
+    let s = br#"{\rtf1\ansi{\*\revtbl{First;}{Ada;}}A{\field{\*\fldinst {\deleted HYPERLINK "https://example.org/Old"}}{\fldrslt {\deleted\revauthdel1\revdttmdel132500111 Removed}{\deleted\revauthdel0 Other}}}B}"#;
+    let out = convert(s, FileFormat::Docx, &Options::new()).unwrap();
+    let doc = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    let bytes = doc.part_xml("/word/document.xml").unwrap().unwrap();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    assert!(doc.document().unwrap().hyperlinks().unwrap().is_empty());
+    assert!(!xml.contains("example.org") && !xml.contains("instrText"));
+    let (first, second) = xml.split_once("</w:del>").unwrap();
+    assert!(first.contains(">Removed<") && first.contains("w:author=\"Ada\""));
+    assert!(first.contains("w:date=\"2026-05-25T10:15:00Z\""));
+    assert!(second.contains(">Other<") && second.contains("w:author=\"First\""));
+}

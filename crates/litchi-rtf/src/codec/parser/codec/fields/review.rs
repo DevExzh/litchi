@@ -36,14 +36,19 @@ impl Parser<'_> {
         } else {
             // Body fields have their own parser group. Its inherited state
             // expires on close and cannot leak into the following run.
-            let state = self.current_state_mut()?;
-            if state.revision_type != Some(crate::RevisionType::Deletion) {
-                state.revision_type = Some(crate::RevisionType::Deletion);
-                state.revision_event_id = None;
-                state.revision_author_id = removed.author;
-                state.revision_date = removed.date;
-            }
             for run in runs {
+                let state = self.current_state_mut()?;
+                let author = run.author.or(removed.author);
+                let date = run.date.or(removed.date);
+                if state.revision_type != Some(crate::RevisionType::Deletion)
+                    || state.revision_author_id != author
+                    || state.revision_date != date
+                {
+                    state.revision_type = Some(crate::RevisionType::Deletion);
+                    state.revision_event_id = None;
+                    state.revision_author_id = author;
+                    state.revision_date = date;
+                }
                 self.append_semantic_text(&run.text)?;
             }
         }
