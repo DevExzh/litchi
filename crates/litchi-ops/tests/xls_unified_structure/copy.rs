@@ -276,7 +276,7 @@ fn explicitly_clearing_the_copied_color_keeps_the_source_color() {
         &Default::default(),
     ).unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        let commit = book.batch(items, mode).unwrap();
+        let commit = book.batch(&items, mode).unwrap();
         let result = reopen(commit.file());
         assert_eq!(property(&result, "/Copy", "tabColor"), None);
         assert_eq!(
