@@ -352,3 +352,21 @@ fn many_tables_preserve_spans_and_the_order_of_plain_neighbours() {
             .contains("125 DOCX tables with nested tables or column spans")
     }));
 }
+
+#[test]
+fn plain_short_rows_can_overflow_history_without_any_spans() {
+    let cell = "<w:tc><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:tc>";
+    let rows = format!("<w:tr>{cell}{cell}</w:tr><w:tr>{cell}</w:tr>");
+    let table = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid>{}</w:tbl><w:p/>"#,
+        rows.repeat(8)
+    );
+    let source = body(&table.repeat(100));
+    let dump = source.dump().unwrap();
+    assert!(dump.items().iter().any(|i| i.command == "import"));
+    both(&source, |s| {
+        assert_eq!(s.matches("</w:tbl>").count(), 100);
+        assert_eq!(s.matches("</w:tc>").count(), 2400);
+        assert_eq!(s.matches(">plain<").count(), 2400);
+    });
+}

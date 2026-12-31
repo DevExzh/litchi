@@ -623,12 +623,14 @@ pub(super) fn document(
         Some(_) => Selection::All,
     };
     let format = out.format;
-    let spans = prepare(out, doc, selection)?;
+    prepare(out, doc, selection)?;
     super::document(out, root, format)?;
-    // When even the required cell commands cannot fit, dropping the
-    // spans would only create more of them. Try all tables in the same
-    // checked import. Rebuild positions with the ordinary document walk.
-    if spans && !out.docx_tables.entries.is_empty() && history::tables_exceed(&out.items) {
+    // If even the required cell commands cannot fit, try all tables in
+    // the same checked import. Rebuild positions with the ordinary walk.
+    if selection == Selection::All
+        && !out.docx_tables.entries.is_empty()
+        && history::tables_exceed(&out.items)
+    {
         let mut packed = Out::new(format);
         packed.items.push(super::meta());
         prepare(&mut packed, doc, Selection::Tables)?;
@@ -642,11 +644,7 @@ pub(super) fn document(
     Ok(())
 }
 
-fn prepare(
-    out: &mut Out,
-    doc: &crate::format::docx::Docx,
-    mut selection: Selection,
-) -> Result<bool> {
+fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, mut selection: Selection) -> Result<()> {
     let mut losses = loop {
         let mut losses = Losses::default();
         match Stories::read(
@@ -676,10 +674,7 @@ fn prepare(
         warn(out, message);
     }
     out.docx_notes = losses.notes();
-    Ok(selection == Selection::All
-        && losses.additional
-        && losses.spans
-        && out.docx_stories.is_some())
+    Ok(())
 }
 
 /// A retry rebuilds the ordinary commands at their new positions. Keep the

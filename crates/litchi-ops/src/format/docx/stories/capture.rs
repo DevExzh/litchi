@@ -602,10 +602,7 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             },
             // A span on or past the last grid column has no following
             // column to cover. Keep the ordinary cell commands there.
-            b"gridSpan" if unit == "tbl" && cells < columns => {
-                losses.spans = true;
-                COMPLEX_TABLE
-            },
+            b"gridSpan" if unit == "tbl" && cells < columns => COMPLEX_TABLE,
             b"ins"
             | b"del"
             | b"delText"
@@ -713,7 +710,6 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
-    pub(crate) spans: bool,
     kinds: [(usize, &'static str, usize); 16],
     pub(crate) additional: bool,
     pub(crate) independent: bool,

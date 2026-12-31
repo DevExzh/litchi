@@ -731,3 +731,25 @@ fn uneven_tables_need_no_trial_for_locale_or_title() {
         assert_eq!(REPLAYS.get(), 0);
     }
 }
+
+#[test]
+fn table_bounds_include_formats_more_paragraphs_and_body_runs() {
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    let items = parse(&[
+        json!({"command":"meta","dumpVersion":2}),
+        json!({"command":"add","type":"table","parent":"/body","props":{"rows":2,"cols":2}}),
+        json!({"command":"set","path":cell,"props":{"valign":"center"}}),
+        json!({"command":"set","path":format!("{cell}/p[1]"),"props":{"align":"center"}}),
+        json!({"command":"add","type":"run","parent":format!("{cell}/p[1]"),"props":{"text":"A"}}),
+        json!({"command":"add","type":"paragraph","parent":cell}),
+        json!({"command":"add","type":"run","parent":format!("{cell}/p[2]"),"props":{"text":"B"}}),
+        json!({"command":"remove","path":"/body/tbl[1]/tr[2]/tc[2]"}),
+        json!({"command":"add","type":"paragraph","parent":"/body"}),
+        json!({"command":"add","type":"run","parent":"/body/p[1]","props":{"text":"after"}}),
+    ]);
+    let (least, most) = table_history(&items, &steps(&items));
+    assert!(least > 0 && most < usize::MAX);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        assert!((least..=most).contains(&spent(&items, mode)));
+    }
+}
