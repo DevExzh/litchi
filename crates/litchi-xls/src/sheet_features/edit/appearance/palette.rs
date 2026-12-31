@@ -1,0 +1,239 @@
+//! Reserve BIFF8 palette entries before changing any XF or font.
+
+use super::{CellAppearance, Color, Globals, Result, Styles, stream, u16_at};
+
+#[derive(Default)]
+struct Used(u64);
+
+impl Used {
+    fn reserve(&mut self, index: u16) {
+        self.0 |= 1u64.checked_shl(index.into()).unwrap_or(0);
+    }
+
+    fn number_format(&mut self, code: &str) {
+        for field in code.split('[').skip(1) {
+            if let Some((field, _)) = field.split_once(']')
+                && field
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("color"))
+                && let Ok(n @ 1..=56) = field[5..].trim().parse::<u16>()
+            {
+                self.reserve(n + 7);
+            }
+        }
+    }
+
+    fn extended(&mut self, props: &crate::XfProperties) {
+        use crate::XfProperty as P;
+        for prop in props.properties() {
+            let color = match prop {
+                P::ForegroundColor(c) | P::BackgroundColor(c) | P::TextColor(c) => *c,
+                P::GradientStop(stop) => stop.color(),
+                P::LeftBorder(b)
+                | P::RightBorder(b)
+                | P::TopBorder(b)
+                | P::BottomBorder(b)
+                | P::DiagonalBorder(b)
+                | P::HorizontalBorder(b)
+                | P::VerticalBorder(b) => b.color(),
+                _ => continue,
+            };
+            if let crate::XfColorSource::Indexed(index) = color.source() {
+                self.reserve(index.into());
+            }
+        }
+    }
+
+    fn record(&mut self, kind: u16, data: &[u8]) {
+        match kind {
+            stream::CF => {
+                let Ok(rule) = crate::conditional_format::parse_cf(data, None) else {
+                    self.0 = u64::MAX;
+                    return;
+                };
+                let style = rule.style();
+                if let Some(font) = style.font() {
+                    self.reserve(font.color_index() as u16);
+                }
+                if let Some(pattern) = style.pattern() {
+                    self.reserve(pattern.foreground_color_index().into());
+                    self.reserve(pattern.background_color_index().into());
+                }
+                if let Some(border) = style.border() {
+                    for &color in border.color_indexes() {
+                        self.reserve(color.into());
+                    }
+                }
+            },
+            crate::style_ext::STYLE_EXT_RECORD_TYPE => match crate::StyleExt::parse(data) {
+                Ok(style) => self.extended(style.properties()),
+                Err(_) => self.0 = u64::MAX,
+            },
+            crate::sheet_ext::SHEET_EXT_RECORD_TYPE => {
+                for i in [16, 20] {
+                    if let Some(index) = data.get(i) {
+                        self.reserve(u16::from(index & 0x7f));
+                    }
+                }
+            },
+            0x023e if data.len() >= 8 => self.reserve(u16_at(data, 6)), // Window2 grid lines
+            stream::BOF if data.len() <= 16 => {},
+            // Preserve possible indexed fallbacks in opaque chart and drawing data.
+            stream::MSO_DRAWING
+            | stream::MSO_DRAWING_GROUP
+            | stream::OBJ
+            | stream::BOF
+            | 0x1000..=0x1068 => {
+                for &byte in data {
+                    self.reserve(u16::from(byte & 0x7f));
+                }
+            },
+            // Differential formats can pack adjacent 7-bit fill and border colors.
+            stream::CF12 | stream::CF_EX | stream::AUTO_FILTER12 | 0x0872 | 0x0878 => {
+                for w in data.windows(2) {
+                    let bits = u16_at(w, 0);
+                    for shift in [0, 6, 7] {
+                        self.reserve((bits >> shift) & 0x7f);
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+impl Styles {
+    fn used(&self, bytes: &[u8], globals: &Globals) -> Result<Used> {
+        let mut used = Used::default();
+        for font in &self.fonts {
+            used.reserve(u16_at(font, 4));
+        }
+        for xf in self.formatting.extended_formats() {
+            used.reserve(xf.fill().foreground_color_index());
+            used.reserve(xf.fill().background_color_index());
+            let b = xf.borders();
+            for side in [b.left(), b.right(), b.top(), b.bottom(), b.diagonal()] {
+                used.reserve(side.color_index());
+            }
+        }
+        for ext in self.formatting.xf_extensions() {
+            use crate::ExtProp as P;
+            for prop in ext.properties() {
+                let color = match prop {
+                    P::FillForegroundColor(c)
+                    | P::FillBackgroundColor(c)
+                    | P::TextColor(c)
+                    | P::BorderLeftColor(c)
+                    | P::BorderRightColor(c)
+                    | P::BorderTopColor(c)
+                    | P::BorderBottomColor(c)
+                    | P::BorderDiagonalColor(c) => c,
+                    P::FillGradient { stops, .. } => {
+                        for stop in stops {
+                            if let crate::XfColorSource::Indexed(index) = stop.color().source() {
+                                used.reserve(index.into());
+                            }
+                        }
+                        continue;
+                    },
+                    _ => continue,
+                };
+                if color.color_type() == crate::FullColorType::Indexed {
+                    used.reserve(color.value() as u16);
+                }
+            }
+        }
+        for dxf in self.formatting.differential_formats() {
+            used.extended(dxf.properties());
+        }
+        for format in self.formatting.number_formats() {
+            used.number_format(format.code());
+        }
+        for r in &globals.records {
+            used.record(r.kind, r.payload(bytes));
+        }
+        for tab in &globals.bounds {
+            stream::visit_substream(bytes, tab.position, |r| {
+                used.record(r.kind, r.payload(bytes))
+            })?;
+        }
+        Ok(used)
+    }
+
+    pub(super) fn allocate(
+        &mut self,
+        bytes: &[u8],
+        globals: &Globals,
+        change: &mut CellAppearance,
+        approximations: &mut Vec<(Color, Color)>,
+    ) -> Result<bool> {
+        let mut allocated = false;
+        let mut used = self.used(bytes, globals)?;
+        let colors = [
+            change.font.color,
+            change.format.fill_foreground,
+            change.format.fill_background,
+        ];
+        if let Some(code) = &change.number_format {
+            used.number_format(code);
+        }
+        for color in colors
+            .into_iter()
+            .flatten()
+            .chain(change.format.border_colors.into_iter().flatten().flatten())
+        {
+            if let Some(i) = self
+                .palette
+                .palette_colors()
+                .iter()
+                .position(|c| *c == color)
+            {
+                used.reserve(i as u16 + 8);
+            }
+        }
+        for color in [
+            &mut change.font.color,
+            &mut change.format.fill_foreground,
+            &mut change.format.fill_background,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if self.palette.palette_colors().contains(color) {
+                continue;
+            }
+            let free = (8..64).rev().find(|i| used.0 & (1u64 << i) == 0);
+            if let Some(i) = free {
+                used.reserve(i);
+                self.palette.replace(i, *color);
+                allocated = true;
+            } else {
+                let nearest = self.palette.nearest(*color).1;
+                approximations.push((*color, nearest));
+                *color = nearest;
+            }
+        }
+        Ok(allocated)
+    }
+}
+
+pub(super) fn publish(bytes: &mut Vec<u8>, palette: &crate::Palette) -> Result<()> {
+    let globals = Globals::parse(bytes)?;
+    if let Some(i) = globals.first(stream::PALETTE) {
+        let rec = globals.records[i];
+        for (rgb, c) in bytes[rec.start + 6..rec.end]
+            .chunks_exact_mut(4)
+            .zip(palette.palette_colors())
+        {
+            rgb[..3].copy_from_slice(&[c.red(), c.green(), c.blue()]);
+        }
+    } else {
+        let at = globals.bounds[0].record.start;
+        let mut payload = vec![56, 0];
+        for c in palette.palette_colors() {
+            payload.extend([c.red(), c.green(), c.blue(), 0]);
+        }
+        stream::splice(bytes, at, at, &stream::record(stream::PALETTE, &payload)?)?;
+    }
+    Ok(())
+}
