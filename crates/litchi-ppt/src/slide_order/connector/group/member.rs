@@ -213,7 +213,16 @@ pub(in crate::slide_order::connector) fn remove(
     splice(slide, parents, Change::Remove(id, owner, removed, limits))
 }
 
+pub(in crate::slide_order) fn replace_table(
+    slide: &[u8],
+    parents: &[&GroupShape<'static>],
+    table: &[u8],
+) -> Result<Vec<u8>> {
+    splice(slide, parents, Change::Table(table))
+}
+
 enum Change<'a> {
+    Table(&'a [u8]),
     Place(u32, Anchor, Option<&'a TableShape>),
     Add(&'a odraw::Shape<'a>, Anchor, usize),
     Remove(
@@ -255,6 +264,16 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'static>], change: Change<'_>) ->
     let mut children = wire::child_list(record)?;
     let changed;
     let mut replacement = match change {
+        Change::Table(table) => {
+            let i = index(&children, identity(table)?.0)?;
+            let same = anchor(children[i])? == anchor(table)?;
+            children[i] = table;
+            if same {
+                wire::rebuild(record, &children.concat())?
+            } else {
+                refit(record, inner, maps[ancestors.len()], &children[1..])?
+            }
+        },
         Change::Place(id, a, table) => {
             let i = index(&children, id)?;
             let before = anchor(children[i])?;
@@ -338,6 +357,16 @@ impl Transaction {
         geometry: [Option<i64>; 4],
         changes: &[DrawingChange],
     ) -> Result<()> {
+        if changes.iter().any(crate::slide_order::table::is_size) {
+            self.size_member_table(group, members, changes)?;
+            let rest: Vec<_> = changes
+                .iter()
+                .filter(|c| !crate::slide_order::table::is_size(c))
+                .cloned()
+                .collect();
+            // Resolve any frame edit against the new grid and refitted parents.
+            return self.member_frame(group, members, geometry, &rest);
+        }
         let turn = changes.iter().find_map(|c| match c {
             DrawingChange::Scalar(Id::Rotation, angle) => Some(*angle),
             _ => None,
@@ -383,7 +412,7 @@ impl Transaction {
         if !changes.is_empty() {
             self.set_drawing(group, members, None, changes)?;
         }
-        let table = shape.as_table().filter(|t| t.embedded_grid.is_some());
+        let table = shape.as_table();
         self.stage_records(Some(group.slide()), false, |view| {
             let original = view.slide.ok_or_else(ambiguous)?.bytes;
             let updated = splice(original, &groups, Change::Place(id, new, table))?;

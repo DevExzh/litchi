@@ -482,9 +482,41 @@ pub(in crate::slide_order) fn resize_header(
     table: &TableShape,
     after: crate::Anchor,
 ) -> Result<Vec<u8>> {
-    if !table.has_hidden_edges() {
+    // Without the alternate drawing PowerPoint lifts a table out of its group.
+    let grouped =
+        table.embedded_grid.is_some() && blank::find_nested(header, &[super::ANCHOR])?.is_some();
+    if !table.has_hidden_edges() && !grouped {
         let mut native = header.to_vec();
-        wire::drop_metro_blob(&mut native, 0)?;
+        if table.embedded_grid.is_some() {
+            wire::drop_metro_blob(&mut native, 0)?;
+        }
+        // The client anchor scales cell coordinates, but PowerPoint takes
+        // row minimum heights directly from tableRowProperties, in master units.
+        if after.height() != i64::from(table.height())
+            && let Ok(height) = i32::try_from(after.height())
+            && height > 0
+            && let Some(opt) = blank::find_nested(&native, &[0xf122])?
+        {
+            use crate::odraw::{
+                Limits, Record,
+                prop::{Id, Props},
+            };
+            let limits = Limits::default();
+            let (record, _) = Record::parse(opt, 0, limits).map_err(crate::package::Error::from)?;
+            let props = Props::parse_with_duplicate_ids(&record, limits)
+                .map_err(crate::package::Error::from)?;
+            if let Some(rows) = props.get_array(Id::GroupTableRowProperties)
+                && rows.element_size() == 4
+                && usize::from(rows.element_count()) == table.rows()
+                && let Some(first) = rows.get_element(0)
+            {
+                let at = first.as_ptr() as usize - native.as_ptr() as usize;
+                let sizes = crate::shapes::shape_enum::extents(table.grid_edges().1, height);
+                for (dst, n) in native[at..].chunks_exact_mut(4).zip(sizes) {
+                    dst.copy_from_slice(&n.to_le_bytes());
+                }
+            }
+        }
         return Ok(native);
     }
     let (xs, ys) = table.grid_edges();

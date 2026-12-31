@@ -15,6 +15,7 @@ use crate::slide_order::{
 use crate::{RecordType, record_wire as wire, writer::escher};
 
 pub(super) mod member;
+pub(in crate::slide_order) use member::replace_table;
 
 const ROOT: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 
@@ -146,9 +147,8 @@ pub(super) fn promote(
         let resize = tables
             .next_if(|t| t.source_index() == Some(index) && t.id() == id)
             .filter(|t| {
-                t.embedded_grid.is_some()
-                    && (i64::from(t.width()) != anchor.width()
-                        || i64::from(t.height()) != anchor.height())
+                i64::from(t.height()) != anchor.height()
+                    || (t.embedded_grid.is_some() && i64::from(t.width()) != anchor.width())
             })
             .map(|t| (t, anchor));
         let anchor = if lone.is_some() && group.flags().contains(Flags::CHILD) {

@@ -8,6 +8,9 @@ use super::{
 use crate::{RecordType, record_wire as wire, shapes::shape_enum::TableShape, text_edit::Target};
 use std::collections::BTreeSet;
 
+mod group;
+use group::Site;
+pub(super) use group::is_size;
 mod join;
 pub(crate) mod metro;
 mod reset;
@@ -113,6 +116,13 @@ fn unsupported() -> Error {
     })
 }
 
+fn transformed() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "table",
+        reason: "remove the rotation or flip from the table and its cells before changing the grid",
+    })
+}
+
 fn split_merge() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "table",
@@ -210,8 +220,8 @@ struct Grid<'a> {
     ys: &'a [i32],
     widths: Vec<i32>,
     heights: Vec<i32>,
-    left: i16,
-    top: i16,
+    frame: crate::client_anchor::Data,
+    anchor: u16,
 }
 
 impl<'a> Grid<'a> {
@@ -239,31 +249,33 @@ impl<'a> Grid<'a> {
             [b, s, p, a] => (b, s, p, a),
             [b, s, opt, p, a] if wire::record_type(opt)? == 0xf00b => {
                 if rotated(opt)? {
-                    return Err(unsupported());
+                    return Err(transformed());
                 }
                 (b, s, p, a)
             },
             _ => return Err(unsupported()),
         };
+        let kind = wire::record_type(anchor)?;
+        if word(shape, 12)? & 0xc0 != 0 {
+            return Err(transformed());
+        }
         if wire::record_type(header)? != SHAPE
             || wire::record_type(bounds)? != 0xf009
             || wire::record_type(shape)? != FSP
             || shape.len() != 16
-            // Group and anchor only. In particular, neither flip flag may be set.
-            || word(shape, 12)? != 0x201
+            || !matches!((word(shape, 12)?, kind), (0x201, 0xf010) | (0x203, ANCHOR))
             || wire::record_type(properties)? != 0xf122
-            || !matches!(wire::record_instance(properties)?,2|3)
-            || wire::record_type(anchor)? != 0xf010
-            || anchor.len() != 16
+            || !matches!(wire::record_instance(properties)?, 2 | 3)
+            || (kind == ANCHOR && anchor.len() != 24)
         {
             return Err(unsupported());
         }
         let [x, y, right, bottom] = coordinates(wire::payload(bounds)?)?;
-        let short = |n: usize| i16::from_le_bytes([anchor[n], anchor[n + 1]]);
-        let (top, left) = (short(8), short(10));
+        // Ungrouping promotes the child anchor to a full-width client anchor.
+        let frame = crate::client_anchor::Data::parse(wire::payload(anchor)?, &Default::default())?;
         let width = right.checked_sub(x).ok_or_else(unsupported)?;
         let height = bottom.checked_sub(y).ok_or_else(unsupported)?;
-        if width <= 0 || height <= 0 || short(12) <= left || short(14) <= top {
+        if width <= 0 || height <= 0 || frame.width() <= 0 || frame.height() <= 0 {
             return Err(unsupported());
         }
         let data = wire::payload(properties)?;
@@ -301,8 +313,8 @@ impl<'a> Grid<'a> {
             ys,
             widths: table.column_widths(),
             heights: table.row_heights(),
-            left,
-            top,
+            frame,
+            anchor: kind,
         })
     }
 
@@ -320,13 +332,16 @@ impl<'a> Grid<'a> {
             .next()
             .transpose()?
             .ok_or_else(unsupported)?;
+        if word(sp, 12)? & 0xc0 != 0 {
+            return Err(transformed());
+        }
         if wire::record_type(sp)? != FSP || sp.len() != 16 || word(sp, 12)? != 0xa02 {
             return Err(unsupported());
         }
         if let Ok(Some(opt)) = blank::find_nested(child, &[0xf00b])
             && rotated(opt).unwrap_or(false)
         {
-            return Err(unsupported());
+            return Err(transformed());
         }
         let anchor = wire::payload(unique(child, &[ANCHOR])?)?;
         let [x1, y1, x2, y2] = coordinates(anchor)?;
@@ -419,14 +434,22 @@ impl<'a> Grid<'a> {
     }
 
     fn header(&self, right: i32, bottom: i32) -> Result<Vec<u8>> {
-        let right = i16::try_from(right).map_err(|_| invalid())?;
-        let bottom = i16::try_from(bottom).map_err(|_| invalid())?;
-        let bounds = [self.left, self.top, right, bottom]
-            .map(|v| i32::from(v).to_le_bytes())
-            .concat();
-        let anchor = [self.top, self.left, right, bottom]
-            .map(i16::to_le_bytes)
-            .concat();
+        let (left, top) = (self.frame.left(), self.frame.top());
+        let bounds = crate::Anchor::full(left, top, right, bottom)?
+            .data()
+            .to_bytes();
+        let anchor = if let crate::client_anchor::Data::Small(rect) = self.frame {
+            crate::Anchor::small(
+                rect.left(),
+                rect.top(),
+                right.try_into().map_err(|_| invalid())?,
+                bottom.try_into().map_err(|_| invalid())?,
+            )?
+            .data()
+            .to_bytes()
+        } else {
+            bounds.clone()
+        };
         let original = wire::payload(unique(self.header, &[0xf122])?)?;
         let offset = if self.mirror { 18 } else { 12 };
         let mut data = original[..offset + 6].to_vec();
@@ -439,7 +462,7 @@ impl<'a> Grid<'a> {
         }
         data.extend_from_slice(&original[offset + 6 + 4 * (self.ys.len() - 1)..]);
         let h = blank::replace_nested(self.header, &[0xf009], &bounds)?;
-        let h = blank::replace_nested(&h, &[0xf010], &anchor)?;
+        let h = blank::replace_nested(&h, &[self.anchor], &anchor)?;
         blank::replace_nested(&h, &[0xf122], &data)
     }
 }
@@ -448,6 +471,17 @@ impl Transaction {
     pub(crate) fn change_table(
         &mut self,
         target: Target,
+        change: TableChange,
+        size: Option<i32>,
+        texts: Option<&[&str]>,
+    ) -> Result<()> {
+        self.change_table_at(target, &[], change, size, texts)
+    }
+
+    pub(crate) fn change_table_at(
+        &mut self,
+        target: Target,
+        members: &[usize],
         change: TableChange,
         size: Option<i32>,
         texts: Option<&[&str]>,
@@ -464,11 +498,8 @@ impl Transaction {
             .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
         let presentation = self.working_presentation()?;
         let slide = presentation.slide_at(source)?.ok_or_else(unsupported)?;
-        let table = slide
-            .shapes()?
-            .get(target.shape().get())
-            .and_then(crate::shapes::ShapeEnum::as_table)
-            .ok_or_else(unsupported)?;
+        let site = Site::locate(&slide, target, members)?;
+        let table = site.table;
         if let TableChange::Merge {
             row,
             column,
@@ -555,7 +586,7 @@ impl Transaction {
         self.stage_records(Some(position), true, |view| {
             let record = view.slide.ok_or_else(unsupported)?.bytes;
             let document = view.document.ok_or_else(unsupported)?;
-            rewrite(record, document, table, refs.shape_ids, change, size, texts)
+            rewrite(record, document, &site, refs.shape_ids, change, size, texts)
         })?;
         if allocate {
             blank::validate(&self.working)?;
@@ -600,7 +631,7 @@ fn finish_group(payload: &mut Vec<u8>, owners: [&[u8]; 5]) -> Result<usize> {
 
 // Resize one axis only. Child and slide coordinates can have different
 // origins and scales. Leave the other axis and its minimum heights intact.
-fn resize_axis(header: &mut [u8], axis: usize, sizes: &[i32]) -> Result<Vec<i32>> {
+fn resize_axis(header: &mut [u8], kind: u16, axis: usize, sizes: &[i32]) -> Result<Vec<i32>> {
     if sizes.iter().any(|&n| n <= 0) {
         return Err(invalid());
     }
@@ -609,21 +640,28 @@ fn resize_axis(header: &mut [u8], axis: usize, sizes: &[i32]) -> Result<Vec<i32>
         Ok(data.as_ptr() as usize - header.as_ptr() as usize)
     };
     let bounds = offset(0xf009)? + 8 + axis * 4;
-    let anchor = offset(0xf010)? + (1 - axis) * 2;
-    let end = offset(0xf010)? + 4 + axis * 2;
+    let anchor = offset(kind)?;
+    let frame = crate::client_anchor::Data::parse(
+        wire::payload(unique(header, &[kind])?)?,
+        &Default::default(),
+    )?;
     let row_array = offset(0xf122)?
         + if wire::record_instance(unique(header, &[0xf122])?)? == 3 {
             24
         } else {
             18
         };
-    let start = i16::from_le_bytes([header[anchor], header[anchor + 1]]);
-    let positions = edges(i32::from(start), sizes)?;
+    let start = [frame.left(), frame.top()][axis];
+    let positions = edges(start, sizes)?;
     let last = *positions.last().ok_or_else(invalid)?;
-    let far = i16::try_from(last).map_err(|_| invalid())?;
-    header[bounds - 8..bounds - 4].copy_from_slice(&i32::from(start).to_le_bytes());
+    header[bounds - 8..bounds - 4].copy_from_slice(&start.to_le_bytes());
     header[bounds..bounds + 4].copy_from_slice(&last.to_le_bytes());
-    header[end..end + 2].copy_from_slice(&far.to_le_bytes());
+    let width = frame.encoded_len() / 4;
+    let end = anchor + width * (2 + axis);
+    if width == 2 && i16::try_from(last).is_err() {
+        return Err(invalid());
+    }
+    header[end..end + width].copy_from_slice(&last.to_le_bytes()[..width]);
     if axis == 1 {
         for (dst, n) in header[row_array..].chunks_exact_mut(4).zip(sizes) {
             dst.copy_from_slice(&n.to_le_bytes());
@@ -661,11 +699,31 @@ pub(super) fn format_grid(
     changes: &[DrawingChange],
     apply: &mut dyn FnMut(&[u8], &[DrawingChange]) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
+    format_at(
+        slide,
+        &Site {
+            table,
+            parents: Vec::new(),
+        },
+        cell,
+        changes,
+        apply,
+    )
+}
+
+fn format_at(
+    slide: &[u8],
+    site: &Site<'_>,
+    cell: Option<(Position, Position)>,
+    changes: &[DrawingChange],
+    apply: &mut dyn FnMut(&[u8], &[DrawingChange]) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
     use TableEdge::*;
+    let table = site.table;
     let drawing = unique(slide, &[DRAWING])?;
     let dg = unique(drawing, &[DG])?;
     let group = unique(dg, &[GROUP])?;
-    let original = selected_table(group, table.id())?;
+    let original = site.select(group)?;
     let mut grid = Grid::read(original, table)?;
     let (cols, rows) = (table.columns(), table.rows());
     let (left, top, right, bottom) = match cell {
@@ -699,7 +757,7 @@ pub(super) fn format_grid(
                 if *current != *n {
                     *current = *n;
                     let axis = usize::from(row);
-                    resized[axis] = Some(resize_axis(&mut header, axis, sizes)?);
+                    resized[axis] = Some(resize_axis(&mut header, grid.anchor, axis, sizes)?);
                 }
                 continue;
             },
@@ -709,7 +767,7 @@ pub(super) fn format_grid(
                     return Err(invalid());
                 }
                 if widths != &grid.widths {
-                    resized[0] = Some(resize_axis(&mut header, 0, widths)?);
+                    resized[0] = Some(resize_axis(&mut header, grid.anchor, 0, widths)?);
                     grid.widths.copy_from_slice(widths);
                 }
                 continue;
@@ -718,7 +776,7 @@ pub(super) fn format_grid(
                 requested_size = true;
                 if grid.heights.iter().any(|n| n != height) {
                     grid.heights.fill(*height);
-                    resized[1] = Some(resize_axis(&mut header, 1, &grid.heights)?);
+                    resized[1] = Some(resize_axis(&mut header, grid.anchor, 1, &grid.heights)?);
                 }
                 continue;
             },
@@ -748,7 +806,7 @@ pub(super) fn format_grid(
     }
     let start = original.as_ptr() as usize - slide.as_ptr() as usize;
     let mut out = slide[..start + wire::HEADER_LEN].to_vec();
-    if grid.mirror && requested_size && !table.has_hidden_edges() {
+    if grid.mirror && requested_size && !table.has_hidden_edges() && site.parents.is_empty() {
         wire::drop_metro_blob(&mut header, 0)?;
     } else if grid.mirror && requested_size {
         header = metro::update(
@@ -881,6 +939,6 @@ pub(super) fn format_grid(
         }
         wire::drop_metro_blob(&mut out, start + wire::HEADER_LEN)?;
     }
-    finish_group(&mut out, [slide, drawing, dg, group, original])?;
+    site.finish(&mut out, [slide, drawing, dg, group, original])?;
     Ok(out)
 }
