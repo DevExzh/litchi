@@ -156,3 +156,50 @@ fn hyperlink_addresses_belong_to_the_part_that_contains_the_paragraph() {
     assert_eq!(file.query("p").unwrap().count(), 2);
     assert_eq!(file.query("p:not(:empty)").unwrap().count(), 2);
 }
+
+#[test]
+fn a_table_copied_to_the_end_of_a_cell_leaves_a_paragraph_last() {
+    const PARAGRAPH: &str = "<w:p><w:r><w:t>last</w:t></w:r></w:p>";
+    const CONTROL: &str = "<w:sdt><w:sdtContent>";
+    let base = super::super::main_document_xml(&open(false));
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    for (content, parent) in [
+        (
+            format!("{PARAGRAPH}<w:proofErr w:type=\"spellEnd\"/>"),
+            cell.to_owned(),
+        ),
+        (
+            format!("{CONTROL}{PARAGRAPH}</w:sdtContent></w:sdt>"),
+            format!("{cell}/sdt[1]"),
+        ),
+        (
+            format!("{CONTROL}{CONTROL}{PARAGRAPH}</w:sdtContent></w:sdt></w:sdtContent></w:sdt>"),
+            format!("{cell}/sdt[1]/sdt[1]"),
+        ),
+    ] {
+        let xml = base.replace(
+            "<w:sectPr/>",
+            &format!("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl><w:sectPr/>"),
+        );
+        assert_ne!(xml, base);
+        let file = litchi_ops::open_bytes(super::super::bytes_with_xml(&xml)).unwrap();
+        let file = file
+            .batch(
+                items(r#"[{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1,"data":"inside"}}]"#),
+                BatchMode::Atomic,
+            )
+            .unwrap()
+            .into_file();
+        let copied = check(
+            &file,
+            &format!(
+                r#"[{{"command":"add","parent":"{parent}","from":"/body/tbl[2]","after":"{parent}/p[1]"}}]"#
+            ),
+        );
+        assert_eq!(
+            super::content(&copied, &format!("{parent}/tbl[1]/tr[1]/tc[1]/p[1]")),
+            "inside"
+        );
+        assert_eq!(super::content(&copied, &format!("{parent}/p[2]")), "");
+    }
+}
