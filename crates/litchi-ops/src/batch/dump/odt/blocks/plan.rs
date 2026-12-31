@@ -8,6 +8,7 @@ use std::ops::Range;
 pub(in crate::batch::dump::odt) struct Plan {
     pub(in crate::batch::dump::odt) writing: bool,
     pub(super) oversized: bool,
+    pub(in crate::batch::dump::odt) heading_inlines: bool,
     pub(in crate::batch::dump::odt) styles: Vec<u32>,
     pub(in crate::batch::dump::odt) outline: Range<usize>,
     pub(super) cells: Vec<(usize, litchi_odt::body::NodeId)>,
@@ -25,6 +26,7 @@ enum Extra {
         preceding: (usize, usize),
         through: (usize, usize),
     },
+    Heading(BlockRef, String, usize),
     Note(BlockRef, String),
     Field(String, Vec<(usize, String)>),
 }
@@ -37,6 +39,15 @@ impl Plan {
         if let Some(source) = node.as_odt().and_then(|n| n.block_ref()) {
             self.pending.push(Extra::Note(source, path));
         }
+    }
+
+    pub(in crate::batch::dump::odt) fn heading(
+        &mut self,
+        source: BlockRef,
+        path: String,
+        command: usize,
+    ) {
+        self.pending.push(Extra::Heading(source, path, command));
     }
 
     pub(super) fn field(&mut self, path: &str, gaps: Vec<(usize, String)>) {
@@ -120,6 +131,11 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         .collect();
     let count = pending.len() + cells.len() + body.len();
     for (index, extra) in pending.into_iter().chain(cells).chain(body).enumerate() {
+        if let Extra::Heading(_, _, command) = &extra
+            && !outline.contains(command)
+        {
+            continue;
+        }
         if !room || out.items.len() >= limit {
             skipped(out, &extra, source)?;
             continue;
@@ -130,7 +146,14 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         let mut wrap = None;
         let marks = out.marks.checkpoint();
         let frames = out.frames.checkpoint();
+        let mut exact = true;
         match &extra {
+            Extra::Heading(saved, path, _) => {
+                let node = saved.resolve(source)?;
+                out.marks.blocks.heading_inlines = true;
+                exact = super::inlines(out, &node, path, doc)?;
+                out.marks.blocks.heading_inlines = false;
+            },
             Extra::Field(path, gaps) => {
                 for (i, (before, text)) in gaps.iter().enumerate() {
                     out.add(
@@ -230,6 +253,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         let safe = !out.marks.blocks.oversized;
         let mut next = budget;
         if safe
+            && exact
             && out.items.len() <= limit
             && next.take(&out.items[start..])
             && (section.is_none()
@@ -238,6 +262,11 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         {
             if let Extra::Field(path, _) = &extra {
                 super::field_warning(out, path);
+            }
+            if let Extra::Heading(_, _, command) = &extra
+                && let Some(props) = &mut out.items[*command].props
+            {
+                props.retain(&mut |key, _| key != "text");
             }
             budget = next;
         } else {
@@ -250,7 +279,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             {
                 out.items.truncate(start);
                 skipped(out, &extra, source)?;
-                room = false;
+                if !matches!(extra, Extra::Heading(..)) {
+                    room = false;
+                }
                 continue;
             }
         }
@@ -339,6 +370,7 @@ fn skipped(out: &mut Out, extra: &Extra, root: &crate::format::odt::Node<'_>) ->
                 None => format!("{} at {}", node.kind(), node.positional_path()),
             }
         },
+        Extra::Heading(_, path, _) => format!("inline content of the heading at {path}"),
         Extra::Field(path, _) => format!("field results at {path}"),
         Extra::Note(_, path) => format!("section structure at {path}"),
     };

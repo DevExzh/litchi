@@ -110,6 +110,14 @@ pub(in crate::batch::dump) fn mark(
     }
     let mut props = out.props(node, kind, Command::Add, &["text", "font.latin"])?;
     if kind == ElementKind::Bookmark {
+        // The outline already emitted its link targets with the plain title.
+        if out.marks.blocks.heading_inlines
+            && leaf
+                .attribute(Attribute::Name)
+                .is_some_and(|name| super::toc::index_target(&name))
+        {
+            return Ok(());
+        }
         if leaf
             .attribute(Attribute::Name)
             .is_none_or(|name| name.is_empty() || name.len() > 1024)

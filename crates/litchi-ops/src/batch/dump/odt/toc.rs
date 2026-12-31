@@ -40,6 +40,8 @@ pub(in crate::batch::dump) struct Plan {
     pending: Vec<BatchItem<'static>>,
     bookmarks: Vec<BatchItem<'static>>,
     pub(super) late: Vec<(String, String)>,
+    // Pending command, heading path and source of its inline children.
+    rich: Vec<(usize, String, crate::format::odt::BlockRef)>,
     headings: usize,
     anchor: usize,
     cache: Cache,
@@ -204,7 +206,18 @@ impl Plan {
                 ));
                 return Ok(true);
             }
-            let lost = leaf.heading_omissions();
+            let mut lost = leaf.heading_omissions();
+            if matches!(self.cache, Cache::Keep | Cache::Omit { .. })
+                && (lost.contains(&"notes") || lost.contains(&"pictures or frames"))
+                && let Some(source) = node.as_odt().and_then(|n| n.block_ref())
+            {
+                self.rich.push((
+                    self.pending.len(),
+                    format!("/body/h[{}]", self.headings + 1),
+                    source,
+                ));
+                lost.retain(|kind| !matches!(*kind, "notes" | "pictures or frames"));
+            }
             if !lost.is_empty()
                 && !matches!(
                     self.cache,
@@ -233,9 +246,7 @@ impl Plan {
                 .filter(|n| n.kind() == Kind::Bookmark)
                 .filter_map(|n| n.attribute(Attribute::Name))
             {
-                if name.len() <= super::marks::MAX_TEXT
-                    && (name.starts_with("_Toc") || name.starts_with("__RefHeading__"))
-                {
+                if index_target(&name) {
                     let mut mark = item(
                         "bookmark",
                         Props::new().with(Key::wire("name"), name.into_owned()),
@@ -261,6 +272,11 @@ impl Plan {
         }
         Ok(false)
     }
+}
+
+pub(super) fn index_target(name: &str) -> bool {
+    name.len() <= super::marks::MAX_TEXT
+        && (name.starts_with("_Toc") || name.starts_with("__RefHeading__"))
 }
 
 fn operations() -> usize {
@@ -329,7 +345,8 @@ pub(super) fn finish(out: &mut Out) {
     // Keep wire order: an empty index and the following heading can
     // share an anchor. Spare slots go to indexes, then to bookmarks.
     let mut indexes = room.saturating_sub(plan.headings);
-    for (item, origin) in plan.pending.into_iter().zip(&mut plan.origins) {
+    plan.rich.reverse();
+    for (index, (item, origin)) in plan.pending.into_iter().zip(&mut plan.origins).enumerate() {
         if origin.0 != 0 {
             if indexes == 0 {
                 skipped(&mut out.warnings, origin.0);
@@ -337,6 +354,11 @@ pub(super) fn finish(out: &mut Out) {
                 continue;
             }
             indexes -= 1;
+        }
+        if plan.rich.last().is_some_and(|e| e.0 == index)
+            && let Some((_, path, source)) = plan.rich.pop()
+        {
+            out.marks.blocks.heading(source, path, out.items.len());
         }
         out.items.push(item);
     }

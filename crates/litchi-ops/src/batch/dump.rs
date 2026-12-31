@@ -2038,11 +2038,11 @@ fn paragraph(
     }
 }
 
-/// The runs, hyperlinks, breaks and tabs of the paragraph at `path`.
-fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+/// Emit inline content and report whether it accounts for the full text.
+fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<bool> {
     #[cfg(feature = "odt")]
     if out.format == FileFormat::Odt && odt::single_text_run(out, paragraph, path)? {
-        return Ok(());
+        return Ok(true);
     }
     let mut any = false;
     let mut runs = 0_usize;
@@ -2137,7 +2137,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         if out.format == FileFormat::Odt
             && odt::blocks::field_text(out, first, paragraph, path, &content)
         {
-            return Ok(());
+            return Ok(true);
         }
         // Text without a child node of its own (a field result, a content
         // control's runs) is not rebuilt.
@@ -2149,6 +2149,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 paragraph.positional_path()
             ),
         ));
+        return Ok(false);
     }
     if !any {
         // A format without run nodes keeps the paragraph's text itself.
@@ -2161,7 +2162,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             );
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc) -> Result<()> {

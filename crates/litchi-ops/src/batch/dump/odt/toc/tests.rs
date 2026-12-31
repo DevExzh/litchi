@@ -697,3 +697,43 @@ fn comments_before_independent_long_text_fit_without_a_trial() {
         }
     }
 }
+
+#[test]
+fn indexed_headings_keep_notes_and_text_boxes_between_their_runs() {
+    let dump = dump_outline(
+        r#"
+        <text:h text:outline-level="1">Intro</text:h>
+        <text:p>Body</text:p>
+        <text:h text:outline-level="2">Start<text:note text:note-class="footnote"><text:note-body><text:p>Source</text:p></text:note-body></text:note>Middle<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:width="3cm" svg:height="2cm" text:anchor-type="paragraph"><draw:text-box><text:p>Aside</text:p></draw:text-box></draw:frame>End</text:h>
+        <text:h text:outline-level="1">After<text:note text:note-class="endnote"><text:note-body><text:p>Later</text:p></text:note-body></text:note></text:h>
+    "#,
+    );
+    assert_eq!(REPLAYS.get(), 0);
+    for kind in ["toc", "footnote", "endnote", "textbox"] {
+        assert_eq!(count(&dump, kind), 1, "{kind}");
+    }
+    assert_eq!(count(&dump, "bookmark"), 3);
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = blank.batch(dump.items(), mode).unwrap();
+        assert!(
+            done.value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        let heading = done.file().get("/body/h[2]").unwrap();
+        let xml = heading.as_odt().unwrap().leaf().unwrap().xml();
+        let mut rest = xml;
+        for text in ["Start", "Source", "Middle", "Aside", "End"] {
+            rest = rest
+                .split_once(text)
+                .unwrap_or_else(|| panic!("{text}: {xml}"))
+                .1;
+        }
+        assert_eq!(
+            heading.view().text().unwrap().as_deref(),
+            Some("StartMiddleEnd")
+        );
+        assert!(done.file().get("/body/h[3]/endnote[1]").is_ok());
+    }
+}
