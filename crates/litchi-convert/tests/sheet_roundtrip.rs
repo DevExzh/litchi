@@ -89,38 +89,34 @@ fn binary_returns_to_xml_keep_literal_cell_and_cached_formula_escapes() {
 }
 
 #[test]
-fn unresolved_shared_formulas_report_the_follower_without_discarding_the_master() {
-    use litchi_convert::Location;
-
+fn shared_formulas_follow_the_actual_master_inside_the_range() {
     let source = include_bytes!("../../../test-data/ooxml/xlsx/FormatConditionTests.xlsx");
-    // The shared groups start above the cells that actually carry expressions.
-    // The reader can preserve those expressions, but cannot infer their followers.
-    for target in [
-        FileFormat::Xls,
-        FileFormat::Xlsb,
-        #[cfg(feature = "ods")]
-        FileFormat::Ods,
-    ] {
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
         let result = convert(source, target, &Options::new()).unwrap();
-        let mut rows = result
-            .report
-            .findings()
-            .iter()
-            .filter_map(|item| match item.location {
-                Location::Cell {
-                    sheet: 1,
-                    row,
-                    column: 0,
-                } if item.category == Category::Formulas
-                    && item.reason == Reason::CachedValueOnly =>
-                {
-                    Some(row + 1)
-                },
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        rows.sort_unstable();
-        assert_eq!(rows, [25, 30, 31], "{target:?}");
+        let workbook = book(&result.output, target);
+        for row in [24, 25, 29, 30, 31] {
+            let cell = &workbook.sheets[1].cells[&(row - 1, 0)];
+            assert_eq!(
+                cell.formula.as_ref().unwrap(),
+                &format!("TEXT(C{row},B{row})"),
+                "{target:?}"
+            );
+        }
+    }
+    #[cfg(feature = "ods")]
+    {
+        let result = convert(source, FileFormat::Ods, &Options::new()).unwrap();
+        let workbook = litchi_ods::Package::from_bytes(&result.output)
+            .unwrap()
+            .workbook()
+            .unwrap();
+        for row in [24, 25, 29, 30, 31] {
+            let cell = workbook.sheets()[1].cell(row - 1, 0).unwrap();
+            assert_eq!(
+                cell.formula.as_ref().unwrap(),
+                &format!("of:=TEXT([.C{row}];[.B{row}])")
+            );
+        }
     }
 }
 

@@ -299,6 +299,14 @@ fn a_dump_keeps_the_types_of_breaks() {
 
 /// `file` with a paragraph after the others.
 fn with_paragraph(file: &File, content: &str) -> File {
+    with_member(file, DOCUMENT, &|xml| {
+        let paragraph = format!("<w:p>{content}</w:p><w:sectPr");
+        assert_eq!(xml.matches("<w:sectPr").count(), 1, "{xml}");
+        xml.replace("<w:sectPr", &paragraph)
+    })
+}
+
+fn with_member(file: &File, member: &str, update: &dyn Fn(&str) -> String) -> File {
     let bytes = file.to_bytes().unwrap();
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -307,11 +315,8 @@ fn with_paragraph(file: &File, content: &str) -> File {
         let name = entry.name().unwrap().into_owned();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
-        if name == DOCUMENT {
-            let xml = String::from_utf8(bytes).unwrap();
-            let paragraph = format!("<w:p>{content}</w:p><w:sectPr");
-            assert_eq!(xml.matches("<w:sectPr").count(), 1, "{xml}");
-            bytes = xml.replace("<w:sectPr", &paragraph).into_bytes();
+        if name == member {
+            bytes = update(std::str::from_utf8(&bytes).unwrap()).into_bytes();
         }
         writer
             .start_file(name, zip::write::SimpleFileOptions::default())
@@ -493,6 +498,7 @@ fn surrounding_content_releases_only_discarded_objects_in_both_batch_modes() {
         assert_eq!(names(text_only.file()), names(&source));
         let commit = source.batch(&items, mode).unwrap();
         let after = commit.file();
+        assert!(matches!(after, File::Docx(doc) if doc.is_source_backed()));
         assert!(after.text().unwrap().contains("changed"));
         assert!(part(after, "word/footnotes.xml").contains("Private note"));
         assert!(
@@ -561,4 +567,281 @@ fn surrounding_content_removes_only_the_discarded_sections_header() {
     let entries = names(&after);
     assert!(!entries.contains(&"word/header1.xml".into()));
     assert!(entries.contains(&"word/header2.xml".into()));
+}
+
+fn shared_picture() -> File {
+    let file = picture(&[]);
+    let xml = part(&file, DOCUMENT);
+    let drawing = &xml
+        [xml.find("<w:drawing").unwrap()..xml.find("</w:drawing>").unwrap() + "</w:drawing>".len()];
+    with_paragraph(&file, &format!("<w:r>{drawing}</w:r>"))
+}
+
+#[test]
+fn source_picture_removals_keep_live_parts_and_replay_from_the_archive() {
+    let shared = shared_picture();
+    let two = add(&shared, "/body/p[2]", "picture", &[("src", PNG)]);
+    let original = two.to_bytes().unwrap();
+    let items = litchi_ops::batch::from_bytes(
+        br#"[{"command":"remove","path":"/body/p[1]/picture[1]"},
+            {"command":"set","path":"/body/p[1]","props":{"text":"kept"}},
+            {"command":"remove","path":"/body/p[2]/picture[2]"},
+            {"command":"remove","path":"/body/p[2]"}]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for (count, images) in [(1, 2), (3, 1), (4, 0)] {
+            let source = litchi_ops::open_bytes(original.clone()).unwrap();
+            let commit = source.batch(&items[..count], mode).unwrap();
+            let file = commit.file();
+            assert!(matches!(file, File::Docx(doc) if doc.is_source_backed()));
+            assert_eq!(
+                names(file)
+                    .iter()
+                    .filter(|n| n.starts_with("word/media/"))
+                    .count(),
+                images
+            );
+            if count > 1 {
+                assert!(file.text().unwrap().contains("kept"));
+            }
+            let bytes = file.to_bytes().unwrap();
+            let opened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+            let undone = commit.patch().inverse().apply(&opened).unwrap();
+            assert_eq!(undone.to_bytes().unwrap(), original);
+            assert_eq!(
+                commit.patch().apply(&undone).unwrap().to_bytes().unwrap(),
+                bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn accepting_a_tracked_picture_removal_keeps_the_source_archive() {
+    let file = add(&picture(&[]), "/body", "p", &[("text", "kept")]);
+    let tracked = litchi_ops::batch::from_bytes(
+        br#"[{"command":"remove","path":"/body/p[1]","props":{"revision.author":"Ada","revision.type":"del"}}]"#,
+        &Default::default(),
+    ).unwrap();
+    let pending = file.batch(&tracked, BatchMode::Atomic).unwrap();
+    let bytes = pending.file().to_bytes().unwrap();
+    let source = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let commit = source
+        .edit(|edit| edit.set("/revision", props(&[("action", "accept")])))
+        .unwrap();
+    assert!(matches!(commit.file(), File::Docx(doc) if doc.is_source_backed()));
+    assert!(
+        !names(commit.file())
+            .iter()
+            .any(|n| n.starts_with("word/media/"))
+    );
+    let reopened = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&reopened)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn source_removal_preserves_the_other_drawing_and_chart() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.docx");
+    let original = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let file = original.remove("/body/p[3]/picture[1]").unwrap();
+    assert!(matches!(&file, File::Docx(doc) if doc.is_source_backed()));
+    assert_eq!(
+        value(&file, "/body/p[9]/chart[1]", "chartType").as_deref(),
+        Some("doughnut")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("remaining.png");
+    file.extract(
+        "/body/p[4]/picture[1]",
+        &output,
+        litchi_ops::Overwrite::Refuse,
+    )
+    .unwrap();
+    assert!(std::fs::read(output).unwrap().starts_with(b"\x89PNG"));
+    let members = names(&file);
+    assert!(!members.contains(&"word/media/image1.jpg".into()));
+    assert!(members.contains(&"word/media/image2.png".into()));
+}
+
+#[test]
+fn consecutive_picture_paragraph_removals_publish_once() {
+    let mut file = sample();
+    for index in 2..=9 {
+        file = add(&file, "/body", "p", &[("text", "photo")]);
+        file = add(
+            &file,
+            &format!("/body/p[{index}]"),
+            "picture",
+            &[("src", PNG)],
+        );
+    }
+    let source = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let commit = source
+        .edit(|edit| {
+            for _ in 0..8 {
+                edit.remove("/body/p[2]")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(commit.diagnostics().commits(), 1);
+    assert_eq!(commit.file().text().unwrap(), "one");
+    assert!(
+        !names(commit.file())
+            .iter()
+            .any(|n| n.starts_with("word/media/"))
+    );
+}
+
+#[test]
+fn raster_replacement_drops_only_the_last_use_and_is_repeatable() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.docx");
+    let source = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let path = "/body/p[3]/picture[1]";
+    let keys = [("src", PNG), ("alt", "Replacement")];
+    for order in [keys, [keys[1], keys[0]]] {
+        let commit = source.edit(|edit| edit.set(path, props(&order))).unwrap();
+        let file = commit.file();
+        assert_eq!(value(file, path, "alt").as_deref(), Some("Replacement"));
+        assert!(!names(file).contains(&"word/media/image1.jpg".into()));
+        assert!(!part(file, "word/_rels/document.xml.rels").contains("image1.jpg"));
+        let saved = file.to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(saved.clone()).unwrap();
+        assert_eq!(
+            reopened
+                .set(path, props(&order))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        let undo = commit.patch().inverse().apply(&reopened).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), bytes.as_slice());
+        assert_eq!(
+            commit.patch().apply(&undo).unwrap().to_bytes().unwrap(),
+            saved
+        );
+    }
+}
+
+#[test]
+fn a_replaced_picture_can_share_its_original_with_another_paragraph() {
+    let other = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAHklEQVR4nGNgYPhPJTRq0KhBowaNGjRq0KhBA24QAIj/Pd8vm/oqAAAAAElFTkSuQmCC";
+    let commands = format!(
+        r#"[{{"command":"set","path":"{PICTURE}","props":{{"src":"{other}"}}}},
+        {{"command":"set","path":"/body/p[2]/picture[1]","props":{{"src":"{other}"}}}},
+        {{"command":"set","path":"{PICTURE}","props":{{"src":"{PNG}"}}}}]"#
+    );
+    let items = litchi_ops::batch::from_bytes(commands.as_bytes(), &Default::default()).unwrap();
+    let source = shared_picture();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let first = source.batch(&items[..1], mode).unwrap();
+        assert!(names(first.file()).contains(&"word/media/image1.png".into()));
+        let both = source.batch(&items[..2], mode).unwrap();
+        assert!(!names(both.file()).contains(&"word/media/image1.png".into()));
+        let back = source.batch(&items, mode).unwrap();
+        assert_eq!(
+            value(back.file(), PICTURE, "fileSize").as_deref(),
+            Some("75")
+        );
+        assert_eq!(
+            names(back.file())
+                .iter()
+                .filter(|n| n.starts_with("word/media/"))
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn a_picture_with_a_damaged_checksum_can_be_replaced() {
+    let mut bytes = picture(&[]).to_bytes().unwrap();
+    let name = b"word/media/image1.png";
+    let found: Vec<_> = (0..bytes.len() - name.len())
+        .filter(|&i| bytes[i..].starts_with(name))
+        .collect();
+    // The checksum stands 16 bytes before the name in the local header and
+    // 30 bytes before it in the central directory.
+    let [local, central] = found[..] else {
+        panic!("expected two headers, found {}", found.len())
+    };
+    bytes[local - 16] ^= 1;
+    bytes[central - 30] ^= 1;
+    let source = litchi_ops::open_bytes(bytes).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("damaged.png");
+    assert!(
+        source
+            .extract(PICTURE, &output, litchi_ops::Overwrite::Refuse)
+            .is_err()
+    );
+    let after = source.set(PICTURE, props(&[("src", PNG)])).unwrap();
+    assert_eq!(value(&after, PICTURE, "fileSize").as_deref(), Some("75"));
+}
+
+#[test]
+fn replacing_a_picture_keeps_an_image_named_with_a_character_reference() {
+    let source = with_member(&shared_picture(), DOCUMENT, &|xml| {
+        let at = xml.rfind(r#"r:embed="r"#).unwrap() + r#"r:embed=""#.len();
+        format!("{}&#x72;{}", &xml[..at], &xml[at + 1..])
+    });
+    let image = names(&source)
+        .into_iter()
+        .find(|n| n.starts_with("word/media/"))
+        .unwrap();
+    let other = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAHklEQVR4nGNgYPhPJTRq0KhBowaNGjRq0KhBA24QAIj/Pd8vm/oqAAAAAElFTkSuQmCC";
+    let after = source.set(PICTURE, props(&[("src", other)])).unwrap();
+    assert!(names(&after).contains(&image));
+    let second = "/body/p[2]/picture[1]";
+    assert_eq!(value(&after, second, "fileSize").as_deref(), Some("75"));
+}
+
+#[test]
+fn source_removal_keeps_opaque_relationship_markup() {
+    const RELS: &str = "word/_rels/document.xml.rels";
+    let source = with_member(&picture(&[]), RELS, &|xml| {
+        xml.replace(
+            "</Relationships>",
+            "<!-- other producer --></Relationships>",
+        )
+    });
+    let after = source.remove(PICTURE).unwrap();
+    assert!(matches!(&after, File::Docx(doc) if doc.is_source_backed()));
+    let xml = part(&after, RELS);
+    assert!(xml.contains("<!-- other producer -->"));
+    assert!(!xml.contains("image1.png"));
+}
+
+#[test]
+fn an_owning_edit_after_removals_does_not_restore_deleted_links() {
+    let file = add(&picture(&[]), "/body", "p", &[("text", "note")]);
+    let file = add(&file, "/body/p[1]", "chart", &[("data", "Old:42,7")]);
+    let file = add(&file, "/body/p[2]", "footnote", &[("text", "Old note")]);
+    let source = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let items = litchi_ops::batch::from_bytes(
+        br#"[{"command":"remove","path":"/body/p[1]"},
+             {"command":"remove","path":"/footnotes/footnote[1]"}]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let before = source.batch(&items[..1], mode).unwrap();
+        assert!(matches!(before.file(), File::Docx(doc) if doc.is_source_backed()));
+        let after = source.batch(&items, mode).unwrap();
+        for name in ["word/_rels/document.xml.rels", "[Content_Types].xml"] {
+            assert_eq!(part(after.file(), name), part(before.file(), name));
+        }
+    }
 }

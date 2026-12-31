@@ -172,6 +172,11 @@ fn formulas_are_written_into_absent_and_scalar_cells() {
         );
         // An authored formula has no cached result until recalculation.
         assert_eq!(property(&written, "/Data/B1", "cachedValue"), None);
+        assert_eq!(
+            property(&written, "/Data/B1", "evaluated").as_deref(),
+            Some("false")
+        );
+        assert_eq!(written.query("cell[evaluated=false]").unwrap().count(), 2);
         let published = written.to_bytes().unwrap();
         assert_eq!(
             native_cell(&published, 0, 1),
