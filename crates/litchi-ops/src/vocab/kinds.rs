@@ -116,7 +116,7 @@ element_kinds! {
     Num => "num",
     /// The `numbering` element (doc, docx, odm, odt, oth, rtf).
     Numbering => "numbering",
-    /// The `ole` element (docx, odp, ods, ppt, pptx, xls, xlsb, xlsx).
+    /// The `ole` element (doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx).
     Ole => "ole",
     /// The `page` element (odg).
     Page => "page",
