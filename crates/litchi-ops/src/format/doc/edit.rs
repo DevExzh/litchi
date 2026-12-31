@@ -1503,6 +1503,7 @@ impl Doc {
             .and_then(|count| start.checked_add(count))
             .ok_or_else(effect_target_error)?;
         let mut edit = self.native_edit(limits)?;
+        story_text::fonts(&mut edit, &assignment.formats)?;
         edit.insert_run(slot, start, text)?;
         let span = slot.span(start, end);
         for format in &assignment.formats {
