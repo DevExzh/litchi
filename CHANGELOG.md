@@ -10,8 +10,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX `remove` can delete a chart sheet while keeping its source cells, shared drawings and names on other sheets.
 - XLSX merges keep the top-left value and warn about cleared cells. If the top left is empty, the command identifies the first filled cell to move. Unmerge from a single cell or select the full range named in a partial unmerge error.
+- In RTF tables, insert and remove cells, add, remove and move columns, edit text and formatting in inner cells, and find and replace text within an outer cell.
+- DOCX and PPTX dumps restore supported charts and warn when they skip a chart with missing points. In DOCX, PPTX, XLSX and XLSB, use `colorRule` to color columns and bars by value and `--clear colorRule` to remove the rule.
+- In XLSB workbooks with chart sheets, insert worksheets and rename, move, swap or remove tabs. Removing a worksheet with XML-mapped cells keeps the workbook’s XML map.
+- XLS sheet copies preserve formulas and drawings and give workbook names that refer only to the source sheet a local scope on the copy. You can rename and hide chart and macro tabs and query rows by heading. Table edits keep totals in sync. Dumps restore column widths or keep the saved row heights.
+- ODT and FODT tables support inserting, removing and moving cells and columns, copying rows, and moving rows across merged cells. Grid edits clear affected formula results.
 - In DOC, resize, crop, replace, move, copy or remove inline pictures and change alt text or remove independently anchored floating pictures. DOCX and PPTX keep BMPs with unused alpha channels visible.
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
 - PPT users can group drawings, ungroup them with supported adjustments intact and add more pictures in a batch. `get` reports the correct position and size of rotated members. `dump` restores simple groups in order with clips and attachments and gives tables priority near the replay limit.
@@ -1041,6 +1045,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Moving or removing an RTF paragraph now moves or removes its pictures, notes, fields and equations across a deleted paragraph mark. Paragraph edits also work beside deleted marks after table rows.
+- RTF conversion keeps pictures in headers, footers and table cells, preserves note pictures in DOCX and ODT, and warns about flattened text boxes, omitted pictures and equations.
 - RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
 - PowerPoint ODP files stay editable with linked notes drawings, shape text keeps its first run’s style, and you can edit accessible labels on groups, connectors, charts and pictures. ODF metadata edits preserve Word’s unknown character count.
 - RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.

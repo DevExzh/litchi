@@ -1930,7 +1930,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "Use Excel to insert a sheet if revision history, separate chart titles or unrecognized workbook records block insertion.",
+        reason: "Use Excel to insert a sheet if revision history or unrecognized workbook records block insertion.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2050,7 +2050,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
+        reason: "Use Excel to reorder sheets if revision history or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2060,7 +2060,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
+        reason: "Use Excel to reorder sheets if revision history or unrecognized workbook records block the change.",
     },
 ];
 

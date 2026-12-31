@@ -435,6 +435,9 @@ pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 /// `color` (color | string): cell, conditionalFormatting, connector, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, series, shape, sparkline, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLOR: PropKey<Color> = PropKey::new("color");
 
+/// `colorrule` (string): chart in docx, pptx, xlsb, xlsx.
+pub const COLORRULE: PropKey<Text> = PropKey::new("colorrule");
+
 /// `colors` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
@@ -3494,6 +3497,10 @@ pub mod chart {
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
 
+    /// `colorrule` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const COLORRULE: PropKey<Text> = PropKey::new("colorrule");
+
     /// `colors` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const COLORS: PropKey<Text> = PropKey::new("colors");
@@ -4134,7 +4141,7 @@ pub mod column {
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `text` (string), scoped to the `column` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `typeName` (string, read only), scoped to the `column` element.
@@ -4142,7 +4149,7 @@ pub mod column {
     pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
 
     /// `width` (length | number | string), scoped to the `column` element.
-    /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
 }
 
@@ -16361,6 +16368,12 @@ pub mod rtf {
         /// `border.top` in `rtf`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const TOP: PropKey<Text> = PropKey::new("border.top");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `rtf`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
     }
     pub mod paragraph {
         use super::super::*;

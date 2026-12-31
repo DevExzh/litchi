@@ -18,6 +18,9 @@ count both kinds in reading order. For example, if a table follows
 `/body/p[1]`, placing a paragraph after that path puts it before the table.
 If Word tracks the deletion of a paragraph mark beside a table, the mark
 keeps its revision history and does not count as a paragraph.
+A picture, note, field or equation on its own before a deleted mark belongs
+to the following visible paragraph. Moving or removing that paragraph also
+moves or removes the object, even directly after a table.
 Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
 its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
@@ -262,8 +265,8 @@ takes the first visible group's formatting.
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
 You can read, edit, add and remove paragraphs and runs by path.
-Find and replace searches only the body, so use `text` to change cell
-contents. Removing the last paragraph clears its text and keeps the cell mark.
+To limit find and replace to one outer cell, pass the exact path of the cell,
+one of its paragraphs or one of its runs. Removing the last paragraph clears its text and keeps the cell mark.
 
 ```sh
 litchi query report.rtf 'tc > p > r[bold=true]'
@@ -271,10 +274,28 @@ litchi set report.rtf '/body/tbl[1]/tr[1]/tc[2]/p[1]/r[1]' --prop text=Total
 litchi add report.rtf '/body/tbl[1]/tr[1]/tc[2]' --type paragraph --prop text=Tax
 ```
 
-You can replace cell text across paragraph resets and format merged cells
-and the outer rows of a table that contains another table. Use Word to
-edit the contents of a cell that holds a nested table. A dump keeps
-paragraph breaks in cell text and warns when it omits formatting.
+Add or remove a `cell` under a row, or use `column` under a table to
+insert, remove or move the same cell position across its rows. A new
+column repeats its `text` in each row. Placement by `--index` starts at
+zero and paths start at one. You can also use `--before` or `--after`
+with a sibling path. A column reports a width when all rows agree.
+
+```sh
+litchi add report.rtf '/body/tbl[1]' --type column --index 1 --prop width=72pt
+litchi move report.rtf '/body/tbl[1]/col[2]' --index 0
+litchi remove report.rtf '/body/tbl[1]/tr[2]/tc[1]'
+```
+
+For rows with different cell counts, edit individual cells. Keep at least
+one cell in each row. Moving a column must leave merged cells together.
+Insert an empty cell inside a horizontal merge to extend it, or insert
+outside the merge to add visible text.
+
+Query `tc > tbl > tr > tc` for inner cells. Set their text and formatting
+by continuing the outer cell path, for example
+`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. Use Word to change the
+structure of a row containing an inner table. A dump keeps paragraph
+breaks in outer cell text and warns about omitted formatting and inner tables.
 
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
@@ -1120,10 +1141,10 @@ references, missing cells and unsupported expressions such as OpenFormula
 under `formula`.
 
 Changing an input clears dependent stored results and their displayed text
-until Writer recalculates them. Inserting, deleting or moving rows can
-change which cells a formula reads. Litchi clears the affected results
-but leaves the addresses in the formula unchanged. Review those references
-in Writer after changing rows.
+until Writer recalculates them. Moving, adding or deleting cells, columns
+or rows can change which cells a formula reads. Litchi clears affected
+results and leaves the addresses in the formula unchanged. Review those
+references in Writer after changing the grid.
 
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
@@ -1134,19 +1155,35 @@ leaves no room for more cells, the dump warns about the omitted values.
 Word 2024 keeps the displayed text when it resaves an ODT table but drops
 the typed values and formulas.
 
-## ODT and FODT table rows
+## ODT and FODT table grids
 
-Add a `row` to `/body/tbl[1]` or remove a row such as
-`/body/tbl[1]/tr[2]`. A vertical merge grows when you insert a row
-inside it and shrinks when you remove one of its rows. If you remove
-its first row, the merged cell keeps its contents in the first surviving
-row. Unmerge the cells first if a covered cell has its own content
-or formatting that this would replace.
+Use `cell` under a row and `column` or `row` under a table. Paths count
+from one. An insertion index counts from zero.
 
-A row path refers to one stored row. Removing a repeated row removes
-all its copies. Rows with horizontal merges can move within their table.
-Unmerge vertical cells before moving a row through them. Dump replays the table as a rectangular grid and warns
-when it omits merges.
+```sh
+litchi add report.odt '/body/tbl[1]/tr[1]' --type cell --index 1 --prop text=Tea
+litchi add report.odt '/body/tbl[1]' --type column --index 0
+litchi move report.odt '/body/tbl[1]/col[1]' --index 2
+litchi remove report.odt '/body/tbl[1]/tr[1]/tc[2]'
+litchi add report.odt '/body/tbl[1]' --from '/body/tbl[1]/tr[1]'
+```
+
+A new cell shifts the rest of its row right. The other rows gain a blank
+at the right edge. Removing a cell shifts the row left and leaves a blank
+at the end. In a one-row table it removes the column. Move a cell within
+its row or a column within its table. Column paths count each copy of a
+repeated declaration. A row or cell path names a stored element. Split
+a repeated row or cell in Writer to edit an individual copy.
+
+Inserting a row or column inside a merge extends it. Removing the first
+row or column keeps the merged content in the first surviving slot.
+A move that separates parts of a merge splits it into rectangles, keeping
+the content once. Copy a row within its table with `--from`. The copy
+keeps horizontal merges. For rows with named objects, notes or tracked
+changes, copy in Writer so it can assign new identities. If a covered
+cell contains text or fields, unmerge it in Writer before replacing it.
+
+Dump replays a rectangular grid and warns when it omits merges.
 
 ## ODT list definitions
 
