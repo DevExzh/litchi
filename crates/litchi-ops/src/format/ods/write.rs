@@ -770,12 +770,9 @@ fn set_name(
         "name"
     };
     let mut edit = file.leaf_edit()?;
-    edit.definitions(|definitions| {
-        definitions
-            .replace(Position::new(index), updated)
-            .map(|_| ())
-    })
-    .map_err(|error| names::change_error(error, props, key))?;
+    names::Change::Replace(index, updated)
+        .stage(&mut edit)
+        .map_err(|error| names::change_error(error, props, key))?;
     finish(file, edit, 1, limits)
 }
 
@@ -964,7 +961,8 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 "an ODS named-range removal takes one name per call",
             )?;
             let mut edit = file.leaf_edit()?;
-            edit.definitions(|definitions| definitions.remove(Position::new(index)).map(|_| ()))
+            names::Change::Remove(index)
+                .stage(&mut edit)
                 .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
             finish(file, edit, 1, limits)
         },
@@ -1392,7 +1390,8 @@ fn add_name(
     let definition = names::definition(file, None, node.props())?;
     let added = definition.clone();
     let mut edit = file.leaf_edit()?;
-    edit.definitions(|definitions| definitions.add(definition))
+    names::Change::Add(definition)
+        .stage(&mut edit)
         .map_err(|error| odf_leaf(error, Code::InvalidValue))?;
     let commit = finish(file, edit, 1, limits)?;
     // The names of a sheet stand before those of the workbook.

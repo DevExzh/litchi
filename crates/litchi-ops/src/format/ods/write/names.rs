@@ -4,6 +4,28 @@ use super::super::spec::{NAME_WRITE_TABLE, NameSetter};
 use super::{Code, Ods, Operation, Props, Result, Scalar, formula, leaf, range_address, refusal};
 use litchi_ods::model::names::{Definition, Expression, Range, Scope};
 
+pub(super) enum Change {
+    Add(Definition),
+    Replace(usize, Definition),
+    Remove(usize),
+}
+
+impl Change {
+    // Use one instantiation of the package transaction for all three verbs.
+    #[inline(never)]
+    pub(super) fn stage(
+        self,
+        edit: &mut super::Edit,
+    ) -> std::result::Result<(), litchi_odf_common::Error> {
+        use litchi_core::Position;
+        edit.definitions(|names| match self {
+            Self::Add(name) => names.add(name),
+            Self::Replace(index, name) => names.replace(Position::new(index), name).map(|_| ()),
+            Self::Remove(index) => names.remove(Position::new(index)).map(|_| ()),
+        })
+    }
+}
+
 #[cold]
 pub(super) fn definition(
     file: &Ods,
