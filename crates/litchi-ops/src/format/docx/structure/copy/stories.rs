@@ -229,7 +229,9 @@ pub(super) fn separate(fragment: &mut Vec<u8>, [left, right]: [bool; 2], namespa
     if left || right {
         let separator = format!(r#"<w:p xmlns:w="{namespace}"/>"#);
         if left {
-            fragment.splice(0..0, separator.bytes());
+            let mut first = separator.clone().into_bytes();
+            first.append(fragment);
+            *fragment = first;
         }
         if right {
             fragment.extend_from_slice(separator.as_bytes());

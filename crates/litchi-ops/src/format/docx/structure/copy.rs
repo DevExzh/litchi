@@ -2,6 +2,7 @@
 //! identities owned by a copied element are rewritten.
 mod identity;
 mod notes;
+mod ranges;
 mod relocate;
 mod stories;
 pub(in crate::format::docx) use identity::Reserved;

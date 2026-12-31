@@ -164,7 +164,7 @@ impl<'a> Copy<'a> {
         }
     }
     #[inline(never)]
-    fn reserve(&mut self, doc: &Docx, xml: &[u8]) -> Result<&mut Reserved> {
+    pub(super) fn reserve(&mut self, doc: &Docx, xml: &[u8]) -> Result<&mut Reserved> {
         if self.ids.is_none() {
             let mut ids = Reserved::default();
             if let Some(known) = doc.parts().copy_ids.get() {

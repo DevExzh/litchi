@@ -323,3 +323,49 @@ fn a_control_lock_protects_the_wrapper_and_a_content_lock_protects_its_children(
         super::Code::UnsupportedCapability
     );
 }
+
+#[test]
+fn a_moved_range_takes_a_number_that_is_free_in_the_other_part() {
+    let xml = super::super::main_document_xml(&open(false)).replace(
+        "<w:body>",
+        r#"<w:body><w:bookmarkStart w:id="0" w:name="Outer"/><w:p><w:r><w:t>outer</w:t></w:r></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p><w:bookmarkEnd w:id="0"/>"#,
+    );
+    let file = litchi_ops::open_bytes(super::super::bytes_with_xml(&xml)).unwrap();
+    let file = file
+        .batch(
+            items(
+                r#"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"head"}},
+        {"command":"add","parent":"/header[1]","type":"paragraph","props":{"text":"title"}},
+        {"command":"add","parent":"/header[1]/p[2]","type":"bookmark","props":{"name":"Inner"}}
+    ]"#,
+            ),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let header = String::from_utf8(parts(&file)["word/header1.xml"].to_vec()).unwrap();
+    assert!(header.contains(r#"w:id="0""#), "{header}");
+    let moved = check(
+        &file,
+        r#"[{"command":"move","path":"/header[1]/p[2]","after":"/body/p[1]"}]"#,
+    );
+    let xml = super::super::main_document_xml(&moved);
+    assert_eq!(xml.matches(r#"w:id="0""#).count(), 2, "{xml}");
+    let start = xml.find("w:name=\"Inner\"").unwrap();
+    let tag = &xml[xml[..start].rfind('<').unwrap()..];
+    let id = tag
+        .split("w:id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_ne!(id, "0");
+    assert_eq!(
+        xml.matches(&format!(r#"<w:bookmarkEnd w:id="{id}""#))
+            .count(),
+        1,
+        "{xml}"
+    );
+}

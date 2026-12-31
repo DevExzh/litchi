@@ -620,7 +620,10 @@ impl Boundary {
         if self.temporary > 0 {
             let at = memchr::memrchr(b'<', &block).ok_or_else(invalid)?;
             let start = at.checked_sub(self.temporary).ok_or_else(invalid)?;
-            block[start..].rotate_left(self.temporary);
+            let mut end = block.split_off(at);
+            let mut markers = block.split_off(start);
+            block.append(&mut end);
+            block.append(&mut markers);
         }
         if self.before.is_empty() && self.after.is_empty() {
             return Ok(block);

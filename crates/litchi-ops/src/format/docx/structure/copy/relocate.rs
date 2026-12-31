@@ -134,6 +134,7 @@ struct Transfer<'a> {
     edit: Edit,
     after: Option<Arc<Vec<u8>>>,
     graph: Option<litchi_docx::opc::Edit>,
+    ids: Option<super::Reserved>,
     budget: usize,
 }
 
@@ -152,6 +153,7 @@ impl<'a> Transfer<'a> {
             edit: package.edit()?,
             after: None,
             graph: None,
+            ids: None,
             budget,
         })
     }
@@ -173,8 +175,22 @@ impl<'a> Transfer<'a> {
         plan.graph = self.graph.take();
         let (bytes, _) =
             plan.fragment(self.doc, self.main.xml_bytes(), &source, path, node.kind)?;
-        self.graph = plan.graph;
-        Ok((snapshot, boundaries.enclose(bytes)?))
+        self.graph = plan.graph.take();
+        let mut bytes = boundaries.enclose(bytes)?;
+        if from.part() != to.part() {
+            let main = self.main.xml_bytes();
+            let other = match to.part() {
+                Some(name) => self.doc.property_package()?.part_xml(name.as_str())?,
+                None => None,
+            };
+            plan.ids = self.ids.take();
+            bytes =
+                super::ranges::renumber(bytes, other.as_deref().map_or(main, |x| x), &mut || {
+                    plan.reserve(self.doc, main)?.take()
+                })?;
+            self.ids = plan.ids;
+        }
+        Ok((snapshot, bytes))
     }
 
     fn change(
@@ -244,9 +260,8 @@ impl<'a> Transfer<'a> {
                         let run = scope
                             .make_self_contained(&block[label], &Default::default())
                             .map_err(litchi_docx::Error::from)?;
-                        let mut paragraph = incoming.clone();
-                        let at = Snapshot::note_label_offset(&paragraph)?;
-                        paragraph.splice(at..at, run.iter().copied());
+                        let at = Snapshot::note_label_offset(incoming)?;
+                        let paragraph = [&incoming[..at], &*run, &incoming[at..]].concat();
                         return splice(source.xml_bytes(), vec![(span, paragraph)], budget);
                     }
                     let tail = memchr::memrchr(b'<', block)
