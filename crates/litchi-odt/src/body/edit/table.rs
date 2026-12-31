@@ -715,6 +715,55 @@ impl StyleAllocator {
     }
 }
 
+/// The column declarations of a table with their places in the document and
+/// the number of columns that each stands for. Word wraps all of them once.
+fn declarations(table: Node<'_>, limit: usize) -> Result<Vec<(std::ops::Range<usize>, usize)>> {
+    let body = table.body();
+    let p = body.prefixes();
+    let grouped = || {
+        unsupported("ungroup the column declarations in Writer before changing the table columns")
+    };
+    let mut part = table.content_range();
+    let mut wrapped = false;
+    loop {
+        let mut out = Vec::new();
+        let mut left = limit;
+        let mut inner = None;
+        for (name, range) in direct_children(&body.content()[part.clone()])? {
+            let Some((Ns::Table, name)) = p.resolve(name.as_bytes()) else {
+                continue;
+            };
+            let range = part.start + range.start..part.start + range.end;
+            let tag = &body.content()[range.clone()];
+            match name {
+                b"table-column" => {
+                    let repeats = attribute(tag, p, Ns::Table, "number-columns-repeated")
+                        .map_or(Some(1), |v| v.parse::<usize>().ok())
+                        .filter(|n| *n != 0 && *n <= left)
+                        .ok_or_else(|| invalid("declare one ODT column per grid position"))?;
+                    left -= repeats;
+                    out.push((range, repeats));
+                },
+                b"table-columns" if !wrapped && inner.is_none() => {
+                    let start = xml::tag_end(tag.as_bytes(), 0).unwrap_or(tag.len());
+                    let end = tag.rfind("</").unwrap_or(start);
+                    inner = Some(range.start + start..range.start + end);
+                },
+                b"table-columns" | b"table-header-columns" | b"table-column-group" => {
+                    return Err(grouped());
+                },
+                _ => {},
+            }
+        }
+        match inner {
+            None => return Ok(out),
+            Some(_) if !out.is_empty() => return Err(grouped()),
+            Some(range) => part = range,
+        }
+        wrapped = true;
+    }
+}
+
 // Split a repeated declaration into individual columns. Keep unrelated attributes,
 // including default cell styles, and remove obsolete proportional widths.
 #[cold]
@@ -730,36 +779,15 @@ fn columns(
     let mut values = widths.split(',');
     let mut changed = false;
     let mismatch = || invalid("provide one width per declared ODT column");
-    let start = table.content_range().start;
-    let content = &body.content()[table.content_range()];
-    let mut count = 0usize;
     let mut total = 0usize;
-    for (name, range) in direct_children(content)? {
-        if matches!(
-            p.resolve(name.as_bytes()),
-            Some((
-                Ns::Table,
-                b"table-columns" | b"table-header-columns" | b"table-column-group"
-            ))
-        ) {
-            return Err(unsupported(
-                "nested ODT column declarations require editing their group",
-            ));
-        }
-        if !p.is(name.as_bytes(), Ns::Table, "table-column") {
-            continue;
-        }
-        let tag = &content[range.clone()];
+    for (range, repeat) in declarations(table, super::MAX_GENERATED_CELLS)? {
+        let tag = &body.content()[range.clone()];
         if !tag.ends_with("/>") {
             return Err(unsupported("ODT column declarations must be empty"));
         }
         let base = attribute(tag, p, Ns::Table, "style-name");
-        let repeat = attribute(tag, p, Ns::Table, "number-columns-repeated")
-            .map_or(Ok(1), |v| v.parse::<usize>())
-            .map_err(|_| mismatch())?;
-        count = count.saturating_add(repeat);
         total = total.saturating_add(tag.len().saturating_mul(repeat));
-        if repeat == 0 || count > super::MAX_GENERATED_CELLS || total > super::MAX_PACKAGE_BYTES {
+        if total > super::MAX_PACKAGE_BYTES {
             return Err(mismatch());
         }
         let old = base
@@ -805,7 +833,7 @@ fn columns(
         }
         changed = true;
         out.push(Splice {
-            range: start + range.start..start + range.end,
+            range,
             bytes,
             start_tag: false,
         });

@@ -302,3 +302,59 @@ fn removing_the_container_breaks_links_to_a_nested_table() {
         assert_eq!(text(&edited, reader), "");
     }
 }
+
+#[test]
+fn columns_in_the_wrapper_of_word_can_change() {
+    let wrapped = format!("<table:table-columns>{COLUMNS}</table:table-columns>");
+    let row = r#"<table:table-row><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell><table:table-cell><text:p>C</text:p></table:table-cell></table:table-row>"#;
+    let file = flat_table("", &wrapped, row);
+    let add = NewNode::wire("column").at(Placement::Start);
+    let file = reopen(&file.add(TABLE, add).unwrap().file);
+    assert_eq!(text(&file, &format!("{ROW}/tc[2]")), "A");
+    let file = reopen(&file.move_to(COL, Placement::End).unwrap());
+    let file = reopen(&file.remove(COL).unwrap());
+    assert_eq!(text(&file, CELL), "B");
+    let columns = r#"<table:table-columns><table:table-column table:number-columns-repeated="3"/></table:table-columns>"#;
+    assert!(flat_xml(&file).contains(columns));
+}
+
+#[test]
+fn formulas_count_each_copy_of_a_repeated_cell() {
+    let number = |n: u32, more: &str| {
+        format!(
+            r#"<table:table-cell{more} office:value-type="float" office:value="{n}"><text:p>{n}</text:p></table:table-cell>"#
+        )
+    };
+    let rows = format!(
+        "<table:table-row>{}{}</table:table-row><table:table-row>{}{}{}</table:table-row>",
+        number(5, r#" table:number-columns-repeated="2""#),
+        number(7, ""),
+        number(7, r#" table:formula="ooow:&lt;C1&gt;""#),
+        number(5, r#" table:formula="ooow:&lt;A1&gt;""#),
+        number(1, "")
+    );
+    let file = flat_table("", COLUMNS, &rows);
+    let file = reopen(
+        &file
+            .move_to(
+                "/body/tbl[1]/col[3]",
+                Placement::before("/body/tbl[1]/col[2]").unwrap(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(prop(&file, &format!("{SECOND}/tc[1]"), "value"), None);
+    assert_eq!(
+        prop(&file, &format!("{SECOND}/tc[3]"), "value").as_deref(),
+        Some("5")
+    );
+}
+
+#[test]
+fn a_shifted_cell_keeps_the_format_that_its_column_gave_it() {
+    let columns = r#"<table:table-column table:default-cell-style-name="A"/><table:table-column table:default-cell-style-name="B"/>"#;
+    let row = "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell><table:table-cell><text:p>b</text:p></table:table-cell></table:table-row>";
+    let styles = r#"<style:style style:name="A" style:family="table-cell"/><style:style style:name="B" style:family="table-cell"/>"#;
+    let file = flat_table(styles, columns, &row.repeat(2));
+    let xml = flat_xml(&reopen(&file.move_to(CELL, Placement::End).unwrap()));
+    assert!(xml.contains(r#"<table:table-cell table:style-name="B"><text:p>b</text:p></table:table-cell><table:table-cell table:style-name="A"><text:p>a</text:p>"#));
+}

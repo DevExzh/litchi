@@ -163,7 +163,7 @@ impl BodyEdits {
         while let Some((order, id)) = edits.pop() {
             pending.push(id);
             while let Some(id) = pending.pop() {
-                if let Some(at) = grid.address(id) {
+                for at in grid.addresses(id) {
                     readers.retain(|&(area, next)| {
                         let hit = area.contains(at);
                         if hit && self.inputs.get(&next).copied().unwrap_or(0) < order && mark(next)

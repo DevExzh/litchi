@@ -57,12 +57,27 @@ fn span(cell: Node<'_>, name: &str) -> usize {
         .max(1)
 }
 
+// Writer gives each copy of a repeated cell an address of its own.
+fn copies(cell: Node<'_>, spare: &mut usize) -> usize {
+    let n = if cell.start_tag().contains("columns-repeated") {
+        cell.raw_attribute(Ns::Table, "number-columns-repeated")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(1)
+            .clamp(1, *spare + 1)
+    } else {
+        1
+    };
+    *spare -= n - 1;
+    n
+}
+
 impl Grid {
     fn build(body: Body<'_>) -> Self {
         let mut grid = Self {
             places: vec![0; body.tree().len()],
             ..Self::default()
         };
+        let mut spare = 1_000_000;
         for node in body.nodes().filter(|n| n.kind() == Kind::Table) {
             let mut table = Table {
                 name: node
@@ -83,6 +98,7 @@ impl Grid {
                 for (stored, cell) in node
                     .children()
                     .filter(|c| matches!(c.kind(), Kind::Cell | Kind::CoveredCell))
+                    .flat_map(|cell| std::iter::repeat_n(cell, copies(cell, &mut spare)))
                     .enumerate()
                 {
                     let covered = cell.kind() == Kind::CoveredCell;
@@ -116,7 +132,10 @@ impl Grid {
                         ..at
                     };
                     grid.cells.push((Area { first: at, last }, cell.id()));
-                    grid.places[cell.id().0 as usize] = grid.cells.len() as u32;
+                    let place = &mut grid.places[cell.id().0 as usize];
+                    if *place == 0 {
+                        *place = grid.cells.len() as u32;
+                    }
                     cells.push(cell.id());
                 }
                 table.rows.push(cells);
@@ -133,6 +152,12 @@ impl Grid {
     }
     pub(super) fn address(&self, id: NodeId) -> Option<Area> {
         self.place(id).map(|place| self.cells[place].0)
+    }
+    /// The addresses of all copies of a cell.
+    pub(super) fn addresses(&self, id: NodeId) -> impl Iterator<Item = Area> {
+        let from = self.place(id).unwrap_or(self.cells.len());
+        let copies = self.cells[from..].iter();
+        copies.take_while(move |c| c.1 == id).map(|c| c.0)
     }
     fn place(&self, id: NodeId) -> Option<usize> {
         (*self.places.get(id.0 as usize)? as usize).checked_sub(1)
