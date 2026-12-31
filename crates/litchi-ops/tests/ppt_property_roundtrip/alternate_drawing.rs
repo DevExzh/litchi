@@ -303,3 +303,37 @@ fn ungrouping_a_scaled_table_uses_its_new_frame() {
     assert!(grid.contains("cx=\"3810000\""));
     assert_eq!(grid.matches("<a:gridCol ").count(), 4);
 }
+
+#[test]
+fn joining_populated_cells_lets_powerpoint_grow_the_row() {
+    let path = "/slide[1]/table[1]/tr[2]/tc[1]";
+    let next = set(&open(GRIDS), path, &["colspan=4"]);
+    assert_eq!(super::text(&next, path), "r2c1\rr2c2\rr2c3\rr2c4");
+    assert!(frame(&next, 1).is_none());
+}
+
+#[test]
+fn shrinking_table_bands_leaves_room_for_native_text() {
+    let file = open(GRIDS);
+    for (child, edit) in [
+        ("/col[2]", "width=30pt"),
+        ("/tr[2]", "height=12pt"),
+        ("", "colWidths=120pt,30pt,80pt,140pt"),
+        ("", "rowHeight=12pt"),
+    ] {
+        let path = format!("/slide[1]/table[1]{child}");
+        let next = set(&file, &path, &[edit]);
+        assert!(frame(&next, 1).is_none(), "{edit}");
+        same(&next, &path, &[edit]);
+    }
+}
+
+#[test]
+fn equal_band_sizes_keep_the_powerpoint_frame() {
+    let file = open(GRIDS);
+    for (child, key) in [("tr", "height"), ("col", "width")] {
+        let path = format!("/slide[1]/table[1]/{child}[2]");
+        let value = &super::props(&file, &path)[key];
+        same(&file, &path, &[&format!("{key}={value}")]);
+    }
+}

@@ -525,17 +525,26 @@ pub(super) fn rewrite(
     }
     // Readers recover the logical grid from the distinct cell origins.
     if grid.mirror || starts[..cols + rows].contains(&false) {
-        let header = super::metro::update(
-            &payload[start + wire::HEADER_LEN..children_start],
-            table,
-            super::metro::Layout {
-                widths: &grid.widths,
-                heights: &grid.heights,
-                merges: &merges,
-                change: Some(change),
-                texts: texts.unwrap_or_default(),
-            },
-        )?;
+        let old = &payload[start + wire::HEADER_LEN..children_start];
+        // PowerPoint shrinks the whole table if joined text no longer fits
+        // the embedded copy. It grows the row of a native table instead.
+        let header = if joined.is_some() && !starts[..cols + rows].contains(&false) {
+            let mut native = old.to_vec();
+            wire::drop_metro_blob(&mut native, 0)?;
+            native
+        } else {
+            super::metro::update(
+                old,
+                table,
+                super::metro::Layout {
+                    widths: &grid.widths,
+                    heights: &grid.heights,
+                    merges: &merges,
+                    change: Some(change),
+                    texts: texts.unwrap_or_default(),
+                },
+            )?
+        };
         let at = start + wire::HEADER_LEN;
         let to = at + header.len();
         let end = payload.len();

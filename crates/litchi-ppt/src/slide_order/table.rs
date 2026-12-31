@@ -748,7 +748,9 @@ pub(super) fn format_grid(
     }
     let start = original.as_ptr() as usize - slide.as_ptr() as usize;
     let mut out = slide[..start + wire::HEADER_LEN].to_vec();
-    if grid.mirror && requested_size {
+    if grid.mirror && requested_size && !table.has_hidden_edges() {
+        wire::drop_metro_blob(&mut header, 0)?;
+    } else if grid.mirror && requested_size {
         header = metro::update(
             &header,
             table,
