@@ -179,6 +179,7 @@ enum Part {
     Month(bool),
     Day(bool),
     Clock(usize, bool),
+    AmPm(bool),
 }
 
 /// Simple numeric and date styles for reconstructing missing displays.
@@ -284,6 +285,8 @@ impl ValueStyles {
         let mut parts = Vec::new();
         let mut literal = false;
         let mut percentage_style = false;
+        let mut french_date = false;
+        let mut german_clock = None;
         let mut locale = Locale::default();
         while let Ok(ev) = r.read_event() {
             if self.cells.len() + self.formats.len() >= crate::list_style::MAX_STYLES {
@@ -344,9 +347,22 @@ impl ValueStyles {
                             } else {
                                 current = None;
                             }
+                            if self.edited && local.as_ref() == b"time-style" {
+                                german_clock = match num(b"language").as_deref() {
+                                    Some("de") => Some(true),
+                                    Some("fr" | "en") | None => Some(false),
+                                    _ => None,
+                                };
+                            }
                             // Writer takes these formats from its locale data,
                             // not from the parts written here.
-                            if self.edited && num(b"format-source").as_deref() == Some("language") {
+                            french_date =
+                                self.edited && num(b"format-source").as_deref() == Some("language");
+                            if french_date
+                                && !(matches!(locale, Locale::French)
+                                    && local.as_ref() == b"date-style"
+                                    && num(b"automatic-order").as_deref() == Some("true"))
+                            {
                                 current = None;
                             }
                         },
@@ -384,6 +400,12 @@ impl ValueStyles {
                         b"day" => parts.push(Part::Day(long())),
                         b"month" if !matches!(num(b"textual").as_deref(), Some("true" | "1")) => {
                             parts.push(Part::Month(long()))
+                        },
+                        b"am-pm"
+                            if self.edited
+                                && let Some(german) = german_clock =>
+                        {
+                            parts.push(Part::AmPm(german));
                         },
                         b"hours" | b"minutes" | b"seconds"
                             if self.edited
@@ -436,6 +458,24 @@ impl ValueStyles {
                             | b"time-style"
                     ) && let Some(name) = current.take()
                     {
+                        // French short dates saved with language-dependent
+                        // ordering have no explicit field widths in the XML.
+                        if french_date {
+                            match &mut parts[..] {
+                                [
+                                    Part::Day(d),
+                                    Part::Literal(a),
+                                    Part::Month(m),
+                                    Part::Literal(b),
+                                    Part::Year(y),
+                                ] if a == "/" && b == "/" => {
+                                    *d = true;
+                                    *m = true;
+                                    *y = true;
+                                },
+                                _ => continue,
+                            }
+                        }
                         // Writer treats a literal French grouping separator
                         // as a plain space. Actual digit groups keep U+00A0.
                         if matches!(locale, Locale::French)
@@ -528,6 +568,20 @@ impl ValueStyles {
                 .ok()?,
                 Part::Day(long) => {
                     write!(out, "{:0width$}", day?.day, width = 1 + usize::from(*long)).ok()?
+                },
+                Part::Clock(0, long) if matches!(parts.last(), Some(Part::AmPm(_))) => {
+                    let hour = raw.get(..2)?.parse::<u8>().ok()?;
+                    let hour = (hour + 11) % 12 + 1;
+                    write!(out, "{hour:0width$}", width = 1 + usize::from(*long)).ok()?;
+                },
+                Part::AmPm(german) => {
+                    let pm = raw.get(..2)? >= "12";
+                    out.push_str(match (*german, pm) {
+                        (false, false) => "AM",
+                        (false, true) => "PM",
+                        (true, false) => "vorm.",
+                        (true, true) => "nachm.",
+                    });
                 },
                 Part::Clock(at, long) => {
                     let field = raw.split(':').nth(*at)?;

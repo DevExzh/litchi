@@ -99,3 +99,32 @@ fn writer_default_currency_uses_its_sign_once() {
         check(&edit, CELL, &[("text", expected)]);
     }
 }
+
+#[test]
+fn english_clock_uses_twelve_hours_across_noon_and_midnight() {
+    let file = styled(
+        "1.4",
+        r#"<number:time-style style:name="N" number:language="en" number:country="US"><number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long"/><number:text> </number:text><number:am-pm/></number:time-style><style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"#,
+        r#"office:value-type="time" office:time-value="PT1H""#,
+    );
+    for (value, expected) in [
+        ("09:05:07", "09:05:07 AM"),
+        ("12:05:07", "12:05:07 PM"),
+        ("00:05:07", "12:05:07 AM"),
+        ("23:59:59", "11:59:59 PM"),
+    ] {
+        let edit = file.set(CELL, cli([("value", value)])).unwrap();
+        check(&edit, CELL, &[("text", expected)]);
+    }
+}
+
+#[test]
+fn french_language_date_uses_writers_four_digit_year() {
+    let file = styled(
+        "1.4",
+        r#"<number:date-style style:name="N" number:language="fr" number:country="FR" number:automatic-order="true" number:format-source="language"><number:day/><number:text>/</number:text><number:month/><number:text>/</number:text><number:year/></number:date-style><style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"#,
+        r#"office:value-type="date" office:date-value="2024-02-29""#,
+    );
+    let edit = file.set(CELL, cli([("value", "2030-07-09")])).unwrap();
+    check(&edit, CELL, &[("text", "09/07/2030")]);
+}
