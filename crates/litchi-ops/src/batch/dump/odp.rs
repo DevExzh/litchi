@@ -136,7 +136,11 @@ fn project(
         return file.check_source();
     }
     let xml = file.content_xml()?;
-    let mut pictures = pictures::Pictures::default();
+    let mut pictures = if content.only_sizes {
+        pictures::Pictures::sizes()
+    } else {
+        pictures::Pictures::default()
+    };
     let mut names = std::collections::HashSet::new();
     // One overflow item proves the full list cannot fit. It is discarded
     // together with the rest of that projection before building the fallback.
@@ -161,6 +165,7 @@ fn project(
         let mut placeholders = false;
         let mut missing = Missing::default();
         let mut picture_text = false;
+        let mut lost_crop = false;
         let role_start = content.items.len();
         let label_start = content.labels.len();
         let mut lost_labels = false;
@@ -377,7 +382,8 @@ fn project(
                 // indexed frame only, including paragraphs inside draw:image.
                 picture_text |= object.story().is_some_and(|s| !s.paragraphs().is_empty())
                     || xml[object.range()].contains(":p>");
-                if extend && let Some(props) = pictures.props(root, object, bounds) {
+                if extend && let Some(props) = pictures.props(root, object, bounds, &mut lost_crop)
+                {
                     number += 1;
                     prefix[i + 1] = 1;
                     if let (Some(id), Some(rect)) = (object.id(), points) {
@@ -385,6 +391,7 @@ fn project(
                     }
                     out.add(&path, ElementKind::Picture, props);
                     content.extended = true;
+                    content.pictures = true;
                     stack.record(owner, stack::PICTURE, object, content);
                     styled_shape |= shape_style;
                     continue;
@@ -679,6 +686,7 @@ fn project(
             (missing.media, "audio and video data and position"),
             (missing.pictures, "pictures"),
             (picture_text, "picture text"),
+            (lost_crop, "picture crop"),
             (wrapper, "extra group wrapper content"),
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),

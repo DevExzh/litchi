@@ -835,7 +835,7 @@ base64 data URI. Without a size, the picture uses its pixel dimensions and
 resolution (96 dpi if unspecified). Supplying only `width` or `height` keeps
 its aspect ratio.
 
-A dump embeds supported pictures within the replay limits. Repeated uses
+A dump embeds supported pictures with their crop within the replay limits. Repeated uses
 share the first copy. For example, `src=odf:Pictures/image1.png` refers to
 an image already embedded in the destination ODP. Keep the picture commands
 in order when replaying the dump. Linked files are never fetched. A dump
