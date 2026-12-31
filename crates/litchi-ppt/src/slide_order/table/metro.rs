@@ -429,10 +429,12 @@ pub(in crate::slide_order) fn rewrite_text(
     slide: &[u8],
     (id, owner, row, column): (u32, Option<u32>, super::Position, super::Position),
     text: &str,
+    create: bool,
     repairs: &mut crate::ToleranceReport,
     notices: (super::Position, &mut Vec<String>),
 ) -> Result<Option<Vec<u8>>> {
-    let updated = crate::text_edit::rewrite_shape_text_by_id(slide, id, text, repairs, notices)?;
+    let updated =
+        crate::text_edit::rewrite_shape_text_by_id(slide, id, text, create, repairs, notices)?;
     let (Some(group), Some(bytes)) = (owner, &updated) else {
         return Ok(updated);
     };

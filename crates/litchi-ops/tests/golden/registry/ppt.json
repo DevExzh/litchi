@@ -5681,15 +5681,6 @@
       "reason": "A transition speed needs an effect, so set the effect before or alongside the speed."
     },
     {
-      "subject": "operation",
-      "verb": "set",
-      "element": "shape",
-      "context": "native-shape-preservation",
-      "code": "unsupported_capability",
-      "followUp": "PPT nested shape and dependent text edits",
-      "reason": "To change the text or position of a group member, set ungroup=true on the group first."
-    },
-    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",
