@@ -74,12 +74,32 @@ impl TreeContainer {
 
 impl super::Node<'_> {
     /// Replay creates the destination's masters and layouts. Look only for
-    /// drawings beyond the placeholder shapes, without building any scenes.
+    /// added drawings and customized placeholder trees without parsing scenes.
     pub(crate) fn has_design_drawings(&self) -> bool {
         use litchi_opc::constants::content_type::{PML_SLIDE_LAYOUT, PML_SLIDE_MASTER};
         let design = |ty: &str| matches!(ty, PML_SLIDE_MASTER | PML_SLIDE_LAYOUT);
         fn extra(xml: &[u8]) -> bool {
-            use memchr::memmem::{find, find_iter};
+            use litchi_pptx::presentation_properties::metadata::template;
+            use memchr::memmem::{find, find_iter, rfind};
+            // Compare only the drawing tree. Renaming a layout or changing
+            // its background does not change any placeholder.
+            fn tree(xml: &[u8]) -> Option<&[u8]> {
+                let start = find(xml, b"<p:spTree")?;
+                xml.get(start..rfind(xml, b"</p:spTree>")?)
+            }
+            static TREES: std::sync::LazyLock<Vec<&[u8]>> = std::sync::LazyLock::new(|| {
+                template::all_slide_layouts()
+                    .into_iter()
+                    .chain([template::default_slide_master_xml()])
+                    .filter_map(|part| tree(part.as_bytes()))
+                    .collect()
+            });
+            if tree(xml).is_some_and(|shapes| TREES.contains(&shapes)) {
+                return false;
+            }
+            if find(xml, b"bodyPr").is_some() && find(xml, b"nvSpPr").is_some() {
+                return true;
+            }
             if [
                 b"nvPicPr".as_slice(),
                 b"nvCxnSpPr",
