@@ -106,6 +106,19 @@ fn assert_opens_everywhere_recording(bytes: &[u8], defects: &[(Defect, u16)], la
 }
 
 #[test]
+fn openoffice_manifest_entries_supply_the_package_media_type() {
+    let bytes = odf_rezip::edit_member(&conforming_fixture(), MANIFEST, |xml| {
+        xml.replace(
+            "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0",
+            "http://openoffice.org/2001/manifest",
+        )
+    });
+    assert_opens_everywhere_recording(&bytes, &[], "OpenOffice manifest");
+    let owned = OwnedPackage::from_bytes(bytes).unwrap();
+    assert!(owned.package().unwrap().manifest().has_path("content.xml"));
+}
+
+#[test]
 fn rootless_manifest_opens_and_records_the_fallback() {
     let bytes = odf_rezip::edit_member(
         &conforming_fixture(),
