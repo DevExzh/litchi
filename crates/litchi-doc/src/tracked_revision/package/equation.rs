@@ -10,8 +10,9 @@
 //! and the field end (`0x15`).
 
 use super::{FcRun, PLCFFLD_MOM, Result, RevisionEditor, corrupted, put_fib_pair, read_units};
+use crate::sprm::Sprm;
 use crate::sprm_operations::{
-    SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_SPEC, SPRM_C_HPS_POS, SPRM_C_PIC_LOCATION,
+    SPRM_C_F_DATA, SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_SPEC, SPRM_C_HPS_POS, SPRM_C_PIC_LOCATION,
 };
 use crate::tracked_revision::codec::{retain_sprms, strict_sprms};
 
@@ -387,9 +388,18 @@ impl RevisionEditor {
         for run in &self.chpx {
             if let Some(offset) = location(&run.grpprl)?
                 && removed.contains(&offset)
-                && pieces.covering(run.start, run.end)?.next().is_some()
             {
-                removed.remove(&offset);
+                let sprms = strict_sprms(&run.grpprl)?;
+                let used = pieces.covering(run.start, run.end)?.any(|piece| {
+                    let width = if piece.unicode { 2 } else { 1 };
+                    let end = piece.fc + (piece.end - piece.start) * width;
+                    let from = piece.fc.max(run.start);
+                    let bytes = end.min(run.end).saturating_sub(from);
+                    self.data_owners(from, bytes, piece.unicode, &sprms) > 0
+                });
+                if used {
+                    removed.remove(&offset);
+                }
             }
         }
         let mut offsets: Vec<_> = removed.into_iter().collect();
@@ -398,6 +408,27 @@ impl RevisionEditor {
             self.erase_picture_block(offset)?;
         }
         Ok(())
+    }
+
+    /// How many of the `length` bytes of text at `from` show their Data
+    /// block. Word and Litchi also leave a picture location on paragraph
+    /// marks, field marks and notes; only a picture marker, or a field
+    /// mark with field data, reads it.
+    fn data_owners(&self, from: u32, length: u32, unicode: bool, sprms: &[Sprm]) -> usize {
+        let field_data = sprms
+            .iter()
+            .any(|sprm| sprm.opcode == SPRM_C_F_DATA && sprm.operand_bytes() != [0]);
+        let text = usize::try_from(from)
+            .ok()
+            .zip(usize::try_from(length).ok())
+            .and_then(|(from, length)| self.word.get(from..from.checked_add(length)?));
+        let width = if unicode { 2 } else { 1 };
+        let Some(text) = text else {
+            return usize::MAX;
+        };
+        text.chunks_exact(width)
+            .filter(|unit| field_data || unit[0] == 1 && unit.get(1).is_none_or(|high| *high == 0))
+            .count()
     }
 
     /// A cached preview points into Data. Only the enclosing field's OLE
@@ -497,9 +528,13 @@ impl RevisionEditor {
                 else {
                     continue;
                 };
-                let overlap = piece_end.min(*end).saturating_sub(piece.fc.max(*start));
-                let characters = usize::try_from(overlap / width).unwrap_or(usize::MAX);
-                count = count.saturating_add(characters);
+                let from = piece.fc.max(*start);
+                let overlap = piece_end.min(*end).saturating_sub(from);
+                count = count.saturating_add(if ole {
+                    usize::try_from(overlap / width).unwrap_or(usize::MAX)
+                } else {
+                    self.data_owners(from, overlap, piece.unicode, &sprms)
+                });
             }
         }
         Ok(count)

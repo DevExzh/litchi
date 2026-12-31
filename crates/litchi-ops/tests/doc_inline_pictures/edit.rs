@@ -185,3 +185,30 @@ fn a_copy_beside_its_source_can_move_and_change_independently() {
         assert_eq!(value(&left, PATHS[0], "alt"), "Original");
     }
 }
+
+#[test]
+fn a_removed_picture_leaves_no_image_data_although_other_marks_name_its_place() {
+    // Word stores the location of the first picture on field marks and
+    // drawing anchors, too.
+    let start = VISUALS
+        .windows(3)
+        .position(|bytes| bytes == [0xFF, 0xD8, 0xFF])
+        .unwrap()
+        + 2048;
+    let sample = &VISUALS[start..start + 32];
+    let holds = |bytes: &[u8]| bytes.windows(32).any(|part| part == sample);
+    let file = open_bytes(VISUALS.to_vec()).unwrap();
+    for path in ["/body/p[3]/picture[1]", "/body/p[3]"] {
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(path.into());
+        let removed = apply(&file, &[remove], BatchMode::Atomic);
+        assert!(!holds(&removed.to_bytes().unwrap()), "{path}");
+    }
+    let mut copy = BatchItem::new("add");
+    copy.parent = Some("/body/p[2]".into());
+    copy.from = Some("/body/p[3]/picture[1]".into());
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/p[3]/picture[1]".into());
+    let kept = apply(&file, &[copy, remove], BatchMode::Atomic);
+    assert!(holds(&kept.to_bytes().unwrap()));
+}
