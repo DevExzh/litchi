@@ -83,6 +83,11 @@ enum State<'f> {
         doc: &'f super::Rtf,
         body: Body<'f>,
     },
+    Story {
+        doc: &'f super::Rtf,
+        steps: Steps,
+        body: Body<'f>,
+    },
     Paragraph {
         doc: &'f super::Rtf,
         /// The path of the paragraph.
@@ -153,6 +158,16 @@ impl<'f> Children<'f> {
                 },
                 None => State::None,
             },
+            Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote if filter.is_none() => {
+                match parent.content_document(Kind::Table) {
+                    Some((doc, n)) if n > 0 => State::Story {
+                        doc,
+                        steps: parent.steps,
+                        body: Body::new(doc),
+                    },
+                    _ => State::Other(*parent),
+                }
+            },
             _ => State::Other(*parent),
         };
         Self {
@@ -199,6 +214,13 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
+            (State::Story { doc, steps, body }, _) => {
+                let (i, kind, item) = match body.next()? {
+                    Block::Paragraph(i, p) => (i, Kind::Paragraph, Item::Paragraph(p)),
+                    Block::Table(i, value) => (i, Kind::Table, Item::Table { table: i, value }),
+                };
+                return Some(Node::under(doc, steps, kind, item, Position::new(i)));
+            },
             (State::Body { doc, body }, Kind::Paragraph) => {
                 if !self.filter.contains(Kind::Table) {
                     return Some(Node::paragraph(doc, position, body.paragraphs.next()?));

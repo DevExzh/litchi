@@ -140,11 +140,41 @@ fn story_text_stays_with_its_owner() {
             .unwrap()
             .unwrap()
             .into_owned();
-        assert!(
-            text.find(before).unwrap() < text.find(cell).unwrap()
-                && text.find(cell).unwrap() < text.find(after).unwrap()
+        if path.starts_with("/body/") {
+            assert!(
+                text.find(before).unwrap() < text.find(cell).unwrap()
+                    && text.find(cell).unwrap() < text.find(after).unwrap()
+            );
+            assert_eq!(text.matches(cell).count(), 1);
+            continue;
+        }
+        // Like the body, the story exposes cells separately from editable
+        // paragraph text. The child sequence gives their reading order.
+        assert_eq!(text.trim_end(), format!("{before}\n{after}"));
+        let paths: Vec<_> = file
+            .get(path)
+            .unwrap()
+            .children()
+            .map(|n| n.unwrap().path().to_string())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                format!("{path}/p[1]"),
+                format!("{path}/tbl[1]"),
+                format!("{path}/p[2]")
+            ]
         );
-        assert_eq!(text.matches(cell).count(), 1);
+        let target = format!("{path}/tbl[1]/tr[1]/tc[1]");
+        assert_eq!(
+            file.get(target.as_str())
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            cell
+        );
     }
     let text = file.view(Mode::Text).unwrap();
     assert_eq!(
