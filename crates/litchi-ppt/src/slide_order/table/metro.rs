@@ -471,35 +471,43 @@ pub(in crate::slide_order) fn rewrite_text(
 // old extent. Only a hidden boundary requires keeping the alternate frame.
 pub(crate) fn resize(bytes: &[u8], table: &TableShape, after: crate::Anchor) -> Result<Vec<u8>> {
     replace_header(bytes, table.id(), &|header| {
-        if !table.has_hidden_edges() {
-            let mut native = header.to_vec();
-            wire::drop_metro_blob(&mut native, 0)?;
-            return Ok(native);
-        }
-        let (xs, ys) = table.grid_edges();
-        let sizes = |axis: &[i32], len: i64| -> Result<Vec<i32>> {
-            let n = i32::try_from(len)
-                .ok()
-                .filter(|&n| n > 0)
-                .ok_or_else(invalid)?;
-            let scaled = crate::shapes::shape_enum::extents(axis, n);
-            if scaled.contains(&0) {
-                return Err(invalid());
-            }
-            Ok(scaled)
-        };
-        update(
-            header,
-            table,
-            Layout {
-                widths: &sizes(xs, after.width())?,
-                heights: &sizes(ys, after.height())?,
-                merges: &[],
-                change: None,
-                texts: &[],
-            },
-        )
+        resize_header(header, table, after)
     })
+}
+
+pub(in crate::slide_order) fn resize_header(
+    header: &[u8],
+    table: &TableShape,
+    after: crate::Anchor,
+) -> Result<Vec<u8>> {
+    if !table.has_hidden_edges() {
+        let mut native = header.to_vec();
+        wire::drop_metro_blob(&mut native, 0)?;
+        return Ok(native);
+    }
+    let (xs, ys) = table.grid_edges();
+    let sizes = |axis: &[i32], len: i64| -> Result<Vec<i32>> {
+        let n = i32::try_from(len)
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or_else(invalid)?;
+        let scaled = crate::shapes::shape_enum::extents(axis, n);
+        if scaled.contains(&0) {
+            return Err(invalid());
+        }
+        Ok(scaled)
+    };
+    update(
+        header,
+        table,
+        Layout {
+            widths: &sizes(xs, after.width())?,
+            heights: &sizes(ys, after.height())?,
+            merges: &[],
+            change: None,
+            texts: &[],
+        },
+    )
 }
 
 fn replace_header(

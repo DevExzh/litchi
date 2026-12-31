@@ -4,6 +4,7 @@
 use super::{Frame, fixed};
 use crate::odraw::ShapeExt as _;
 use crate::odraw::{self, Flags, Shape, prop::Id};
+use crate::shapes::shape_enum::{GroupShape, TableShape};
 use crate::slide_order::{
     DrawingChange, Error, Position, Result, Transaction, add_shape, blank, drawing, records,
     stacking::identity,
@@ -26,6 +27,7 @@ fn relocate(
     anchor: &[u8],
     mirrors: Flags,
     rotation: Option<(i32, Vec<DrawingChange>)>,
+    resize: Option<(&TableShape, crate::Anchor)>,
 ) -> Result<Vec<u8>> {
     let group = wire::record_type(record)? == 0xf003;
     let header = if group {
@@ -81,6 +83,9 @@ fn relocate(
         }
     }
     wire::finish_drawing_edit(header, &mut moved, 0)?;
+    if let Some((table, after)) = resize {
+        moved = crate::slide_order::table::metro::resize_header(&moved, table, after)?;
+    }
     if group {
         moved.extend_from_slice(&wire::payload(record)?[header.len()..]);
         moved = wire::rebuild(record, &moved)?;
@@ -88,7 +93,12 @@ fn relocate(
     Ok(moved)
 }
 
-pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) -> Result<()> {
+pub(super) fn promote(
+    record: &[u8],
+    group: &Shape<'_>,
+    projected: &GroupShape<'static>,
+    output: &mut Vec<u8>,
+) -> Result<()> {
     if !group.interactions()?.is_empty() {
         return Err(fixed(
             "remove the link or action on the group in PowerPoint before ungrouping",
@@ -98,11 +108,16 @@ pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) ->
     let bounds = group.group_bounds().ok_or_else(ambiguous)?;
     // Each physical record must agree with the projected child ID.
     let mut members = group.children().iter();
+    let mut tables = projected
+        .children()
+        .iter()
+        .filter_map(crate::shapes::ShapeEnum::as_table)
+        .peekable();
     let mut seen = std::collections::BTreeSet::new();
     if members.len() == 0 {
         return Err(ambiguous());
     }
-    for child in wire::children(record)?.skip(1) {
+    for (index, child) in wire::children(record)?.skip(1).enumerate() {
         let child = child?;
         let id = identity(child)?.0;
         if !seen.insert(id) {
@@ -113,12 +128,23 @@ pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) ->
             .filter(|s| s.id() == id)
             .ok_or_else(ambiguous)?;
         let (anchor, angle, flips) = frame.promote(bounds, shape)?;
+        // A scaled table now uses slide coordinates. Match its original
+        // child index and ID even when the reader omitted another member.
+        let resize = tables
+            .next_if(|t| t.source_index() == Some(index) && t.id() == id)
+            .filter(|t| {
+                t.embedded_grid.is_some()
+                    && (i64::from(t.width()) != anchor.width()
+                        || i64::from(t.height()) != anchor.height())
+            })
+            .map(|t| (t, anchor));
         output.extend_from_slice(&relocate(
             child,
             shape,
             &anchor.to_bytes(),
             flips,
             Some((angle, DrawingChange::member_adjustments(group, shape)?)),
+            resize,
         )?);
     }
     if members.next().is_some() {
@@ -215,7 +241,14 @@ impl Transaction {
                 let rect =
                     crate::Anchor::full(a.left(), a.top(), a.right(), a.bottom())?.to_bytes();
                 let anchor = wire::encode(0xf00f, 0, 0, wire::payload(&rect)?)?;
-                children.extend_from_slice(&relocate(record, s, &anchor, Flags::empty(), None)?);
+                children.extend_from_slice(&relocate(
+                    record,
+                    s,
+                    &anchor,
+                    Flags::empty(),
+                    None,
+                    None,
+                )?);
                 if remaining == 0 {
                     // A row of horizontal lines can have zero height.
                     // Give its coordinate space one unit on that axis

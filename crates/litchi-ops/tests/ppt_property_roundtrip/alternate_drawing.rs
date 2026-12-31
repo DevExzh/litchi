@@ -292,3 +292,14 @@ fn timing_refusal_explains_the_blocked_structural_edit() {
     let err = file.remove("/slide[14]/table[1]/tr[1]").unwrap_err();
     assert!(err.message().contains("timing"), "{err}");
 }
+
+#[test]
+fn ungrouping_a_scaled_table_uses_its_new_frame() {
+    let file = open("ole/ppt/scaled-tables.ppt");
+    let visible = set(&file, "/slide[1]/group[1]", &["ungroup=true"]);
+    assert!(frame(&visible, 1).is_none());
+    let hidden = set(&file, "/slide[6]/group[1]", &["ungroup=true"]);
+    let grid = frame(&hidden, 6).unwrap();
+    assert!(grid.contains("cx=\"3810000\""));
+    assert_eq!(grid.matches("<a:gridCol ").count(), 4);
+}
