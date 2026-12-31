@@ -98,32 +98,22 @@ impl Docx {
             // chart series and axes, and equations.
             if nodes.iter().any(|node| {
                 use crate::format::docx::Kind;
-                // The main-body coalescer has no transaction positions in
-                // headers, footers or notes. Leave them to the story editor.
-                node.address.steps().first().is_some_and(|step| {
-                    matches!(
-                        step.kind,
-                        Kind::Header
-                            | Kind::Footer
-                            | Kind::Footnote
-                            | Kind::Endnote
-                            | Kind::Footnotes
-                            | Kind::Endnotes
+                // Only the story editor can resolve positions outside the body.
+                super::super::structure::tracked::stories::secondary(node)
+                    || matches!(
+                        node.element_kind(),
+                        Kind::Sdt
+                            | Kind::Cell
+                            | Kind::Chart
+                            | Kind::Series
+                            | Kind::Axis
+                            | Kind::Picture
+                            | Kind::Comment
+                            | Kind::SmartArt
+                            | Kind::Node
+                            | Kind::Column
+                            | Kind::Equation
                     )
-                }) || matches!(
-                    node.element_kind(),
-                    Kind::Sdt
-                        | Kind::Cell
-                        | Kind::Chart
-                        | Kind::Series
-                        | Kind::Axis
-                        | Kind::Picture
-                        | Kind::Comment
-                        | Kind::SmartArt
-                        | Kind::Node
-                        | Kind::Column
-                        | Kind::Equation
-                ) || super::text_box::inside(node)
                     || super::super::parts::is_part_kind(node.element_kind())
                     || super::super::marks::is_mark_kind(node.element_kind())
             }) {

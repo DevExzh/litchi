@@ -80,6 +80,20 @@ fn a_tracking_refusal_keeps_the_whole_story_edit_out_of_the_file() {
             .join("../../test-data")
             .join(name);
         let file = litchi_ops::open_bytes(std::fs::read(path_to_fixture).unwrap()).unwrap();
+        let file = file
+            .set(
+                path,
+                litchi_ops::Props::from_wire([
+                    ("revision.author", "Mira"),
+                    ("revision.id", "77"),
+                    if path.ends_with("p[1]") {
+                        ("align", "right")
+                    } else {
+                        ("italic", "true")
+                    },
+                ]),
+            )
+            .unwrap_or_else(|e| panic!("{path} {e}"));
         for props in [
             r#""RevISION.Author":"Tia","text":"TestNew","revision.id":77"#,
             r#""revision.id":77,"text":"TestNew","RevISION.Author":"Tia""#,
@@ -133,7 +147,7 @@ fn a_text_box_run_addition_reports_the_tracking_request_before_staging() {
     let file=litchi_ops::open_bytes(include_bytes!("../../../../../test-data/libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx").to_vec()).unwrap();
     unchanged(
         &file,
-        r#"[{"command":"add","parent":"/body/textbox[1]/p[1]","type":"run","props":{"revision.author":"Tia","text":"new"}}]"#,
+        r#"[{"command":"add","parent":"/body/textbox[1]/p[1]","type":"run","props":{"revision.author":"Tia","text":"new","revision.type":"del"}}]"#,
         &["revision.author"],
     );
 }

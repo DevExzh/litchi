@@ -201,23 +201,25 @@ pub(super) fn matches_subtotal(
     table: &str,
     heading: &str,
 ) -> bool {
+    builtin(text, range, sheet, table, heading) == Some(function)
+}
+
+fn builtin(text: &str, range: Rect, sheet: &str, table: &str, heading: &str) -> Option<Function> {
     use litchi_sheet::formula::{Expr, Function::Named, SheetScope, Target, text};
     let Ok(Expr::Call(Named(name), args)) = &text::parse(text) else {
-        return false;
+        return None;
     };
     let [Expr::Number(code), arg] = args.as_slice() else {
-        return false;
+        return None;
     };
-    if !name.eq_ignore_ascii_case("SUBTOTAL") || *code != f64::from(subtotal(function)) {
-        return false;
+    if !name.eq_ignore_ascii_case("SUBTOTAL") {
+        return None;
     }
-    match arg {
+    let matches = match arg {
         Expr::Structured(reference) => {
-            let Some((owner, field)) = reference.split_once('[') else {
-                return false;
-            };
+            let (owner, field) = reference.split_once('[')?;
             if !owner.is_empty() && !owner.eq_ignore_ascii_case(table) {
-                return false;
+                return None;
             }
             let mut escaped = String::new();
             for c in heading.chars() {
@@ -244,12 +246,12 @@ pub(super) fn matches_subtotal(
             if !matches!(&r.scope, SheetScope::Local)
                 && !matches!(&r.scope, SheetScope::Sheet(name) if name.eq_ignore_ascii_case(sheet))
             {
-                return false;
+                return None;
             }
             let (a, b) = match r.target {
                 Target::Cell(a) => (a, a),
                 Target::Area(a, b) => (a, b),
-                _ => return false,
+                _ => return None,
             };
             let first = range.start();
             a.column == first.column().get()
@@ -258,7 +260,14 @@ pub(super) fn matches_subtotal(
                 && a.row.max(b.row) + 1 == range.end().0
         },
         _ => false,
+    };
+    if !matches {
+        return None;
     }
+    use Function::{Average, Count, CountNums, Max, Min, StdDev, Sum, Var};
+    [Average, CountNums, Count, Max, Min, StdDev, Sum, Var]
+        .into_iter()
+        .find(|&f| *code == f64::from(subtotal(f)))
 }
 
 fn data_column(field: &str) -> Option<&str> {
@@ -277,6 +286,11 @@ impl crate::TableColumn {
     /// Does the stored formula match this column's declared total?
     #[doc(hidden)]
     pub fn holds_total(&self, cell: Option<&Cell>, range: Rect, sheet: &str, table: &str) -> bool {
+        if let Some(Cell::Value(value)) = cell {
+            return !matches!(value, Value::Text(_))
+                && self.totals_row_function == Some(Function::Custom)
+                && self.totals_row_formula.is_none();
+        }
         let (Some(Cell::Formula(formula)), Some(f)) = (cell, self.totals_row_function) else {
             return false;
         };
@@ -288,4 +302,102 @@ impl crate::TableColumn {
         }
         matches_subtotal(formula.text(), f, range, sheet, table, &self.heading())
     }
+}
+
+/// Apply the final cell payloads to the original columns in a single splice.
+#[cold]
+pub(crate) fn sync_totals(
+    xml: &[u8],
+    sheet: &str,
+    cells: &mut std::collections::BTreeMap<Address, crate::raw::worksheet::edit::Action>,
+) -> Result<Option<Vec<u8>>> {
+    use crate::raw::worksheet::edit::{Action, Payload};
+    let mut tags = Vec::new();
+    let table = crate::table::with_column_tags(xml, &mut tags)?
+        .ok_or_else(|| invalid("missing table definition"))?;
+    let area = table.range()?;
+    let row = area.end().0 - 1;
+    let first = area.start().row().get() + table.header_row_count.unwrap_or(1);
+    let mut output = Vec::new();
+    let mut copied = 0;
+    for (i, (column, tag)) in table.columns.iter().zip(tags).enumerate() {
+        let col = area.start().column().get() + i as u32;
+        let Some(action) = cells.get_mut(&Address::at(row, col)?) else {
+            continue;
+        };
+        let mut function = None;
+        let mut custom = None;
+        let label = match action {
+            Action::Remove => None,
+            Action::Update { payload, .. } => match payload {
+                None | Some(Payload::Cache(_)) => continue,
+                Some(Payload::Set(Content::Formula(f)))
+                | Some(Payload::SharedFormula {
+                    formula: Some(f), ..
+                }) => {
+                    function = Rect::at(first, col, row, col + 1).ok().and_then(|range| {
+                        builtin(
+                            f.text(),
+                            range,
+                            sheet,
+                            &table.display_name,
+                            &column.heading(),
+                        )
+                    });
+                    if function.is_none() {
+                        function = Some(Function::Custom);
+                        custom = Some(f.text());
+                    } else if let Some(text) = implicit_data(f.text()) {
+                        *f = Formula::new(text)?;
+                    }
+                    None
+                },
+                Some(
+                    Payload::Set(Content::Value(Value::Text(t)))
+                    | Payload::SharedString { text: t, .. },
+                ) => Some(t.as_str().to_owned()),
+                Some(Payload::Rich(t)) => Some(t.text()),
+                // Excel needs a function even for a numeric literal, but
+                // rejects a formula child when the cell has no formula.
+                Some(Payload::Set(Content::Value(_))) => {
+                    function = Some(Function::Custom);
+                    None
+                },
+                Some(_) => None,
+            },
+        };
+        let label = label.filter(|s| !s.is_empty() && s.encode_utf16().count() <= 255);
+        if column.totals_row_function == function
+            && column.total_label()? == label
+            && column.totals_row_formula.as_ref().map(|f| f.text.as_str()) == custom
+        {
+            continue;
+        }
+        let mut column_xml = super::attrs(
+            &xml[tag.clone()],
+            &[
+                ("totalsRowFunction", function.map(|f| f.as_str().to_owned())),
+                (
+                    "totalsRowLabel",
+                    label.as_deref().map(crate::workbook::edit::encoded_heading),
+                ),
+            ],
+        )?;
+        if custom.is_some() || column.totals_row_formula.is_some() {
+            column_xml = super::super::set_child(&column_xml, "totalsRowFormula", |_, q| {
+                Ok(custom.map(|text| {
+                    format!("<{q}>{}</{q}>", quick_xml::escape::escape(text)).into_bytes()
+                }))
+            })?;
+        }
+        output.extend_from_slice(&xml[copied..tag.start]);
+        output.extend_from_slice(&column_xml);
+        copied = tag.end;
+    }
+    if copied == 0 {
+        return Ok(None);
+    }
+    output.extend_from_slice(&xml[copied..]);
+    crate::parse_table_xml(&output)?.ok_or_else(|| invalid("invalid edited table"))?;
+    Ok(Some(output))
 }

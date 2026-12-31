@@ -90,6 +90,19 @@ fn definitions_require_the_immediately_preceding_anchor_and_cover_each_member() 
         let group = definition(typ, 2, TOKENS);
         let test = |records: &[&[u8]]| check(&with_body(&[row(1), records.concat()].concat()));
         test(&[&anchor, &group, &placeholder(3, 2)]).unwrap();
+        let wider = definition(typ, 1, TOKENS);
+        if typ == kind::SHR_FMLA {
+            test(&[&normal, &anchor, &wider, &placeholder(3, 2)]).unwrap();
+            assert!(matches!(
+                test(&[&anchor, &wider, &placeholder(3, 1)]),
+                Err(PackageError::InvalidFormula(_))
+            ));
+        } else {
+            assert!(matches!(
+                test(&[&anchor, &wider]),
+                Err(PackageError::InvalidFormula(_))
+            ));
+        }
         for records in [
             vec![&rk(1, 2), &record(typ, &[])],
             vec![&group],
@@ -98,7 +111,7 @@ fn definitions_require_the_immediately_preceding_anchor_and_cover_each_member() 
             vec![&anchor, &group, &group],
             vec![&anchor, &group, &placeholder(4, 2)],
             vec![&placeholder(2, 1), &group],
-            vec![&anchor, &definition(typ, 1, TOKENS)],
+            vec![&anchor, &definition(typ, 3, TOKENS)],
             vec![&anchor, &definition(typ, 2, &[1])],
         ] {
             let pieces = records.iter().map(|r| r.as_slice()).collect::<Vec<_>>();

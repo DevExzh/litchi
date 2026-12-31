@@ -50,7 +50,8 @@ odt = [
     "dep:litchi-odt",
     "dep:litchi-odf-common",
 ]
-rtf = ["word", "dep:litchi-rtf"]
+rtf = ["word", "rtf-equations"]
+rtf-equations = ["equations", "dep:litchi-rtf", "dep:roxmltree"]
 # OpenDocument Spreadsheet within the sheet family.
 ods = [
     "sheet",
