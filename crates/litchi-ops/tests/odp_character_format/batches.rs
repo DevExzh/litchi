@@ -294,9 +294,13 @@ fn nested_formatting_keeps_private_markup_and_the_other_style_users() {
         let new = file
             .set(
                 FIRST,
-                props! {Key::wire("text")=>"new", Key::wire("italic")=>false},
+                props! {Key::wire("text")=>"new\ttext", Key::wire("italic")=>false},
             )
             .unwrap();
+        assert_eq!(
+            new.get(FIRST).unwrap().view().text().unwrap().as_deref(),
+            Some("new\ttext")
+        );
         assert_eq!(
             prop(&reopen(&new), FIRST, "italic").as_deref(),
             Some("false")

@@ -625,9 +625,6 @@ impl<'a> Planner<'a> {
             self.link_edit(selected)?.replacement = Some(text);
             return Ok(());
         }
-        if selected.has_nested_styles() {
-            self.formats.replaced.insert(selected.start_tag.start);
-        }
         let content = &selected.content;
         if let Some((_, name)) = paragraph
             .objects
@@ -646,6 +643,14 @@ impl<'a> Planner<'a> {
         match selected.kind {
             RunKind::Link => unreachable!(),
             RunKind::Span => {
+                if selected.has_nested_styles() {
+                    // Leave the outer tag available for formatting in the same set.
+                    self.formats.replaced.insert(selected.start_tag.start);
+                    if !encoded.plain {
+                        self.push(selected.content.clone(), Fragment::Markup(encoded.markup));
+                        return Ok(());
+                    }
+                }
                 let tag_end = if selected.content.start > selected.range.start {
                     selected.content.start
                 } else {
