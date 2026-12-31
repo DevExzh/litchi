@@ -48,9 +48,11 @@ enum Source<'a> {
     #[cfg(feature = "ods")]
     Sheet(&'a str),
     #[cfg(any(
+        feature = "xls",
         feature = "pptx",
         feature = "doc",
         feature = "docx",
+        feature = "odt",
         feature = "odp",
         feature = "rtf"
     ))]
@@ -78,13 +80,15 @@ impl<'a> NewNode<'a> {
         self
     }
 
-    /// Copy an RTF body paragraph or table, a DOCX element, a DOC paragraph, table or row,
-    /// an ODP paragraph or run, or a PPTX slide or drawing within a file.
+    /// Copy an XLS sheet, an RTF body paragraph or table, a DOCX element, a DOC paragraph, table or row,
+    /// an ODT row, an ODP paragraph or run, or a PPTX slide or drawing within a file.
     /// The source is resolved when the add is staged.
     #[cfg(any(
+        feature = "xls",
         feature = "pptx",
         feature = "doc",
         feature = "docx",
+        feature = "odt",
         feature = "odp",
         feature = "rtf"
     ))]
@@ -99,9 +103,11 @@ impl<'a> NewNode<'a> {
 
     #[cfg(any(
         feature = "ods",
+        feature = "xls",
         feature = "pptx",
         feature = "doc",
         feature = "docx",
+        feature = "odt",
         feature = "odp",
         feature = "rtf"
     ))]
@@ -110,9 +116,11 @@ impl<'a> NewNode<'a> {
             #[cfg(feature = "ods")]
             Source::Sheet(path) => Some(path),
             #[cfg(any(
+                feature = "xls",
                 feature = "pptx",
                 feature = "doc",
                 feature = "docx",
+                feature = "odt",
                 feature = "odp",
                 feature = "rtf"
             ))]
@@ -184,9 +192,11 @@ impl<'a> NewNode<'a> {
             #[cfg(feature = "ods")]
             Source::Sheet(_) => "sheet",
             #[cfg(any(
+                feature = "xls",
                 feature = "pptx",
                 feature = "doc",
                 feature = "docx",
+                feature = "odt",
                 feature = "odp",
                 feature = "rtf"
             ))]

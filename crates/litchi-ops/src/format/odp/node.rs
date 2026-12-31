@@ -814,7 +814,7 @@ impl<'a> Props<'a> {
                 _ => super::slide::read(file, page, settings, index),
             },
             PropValues::Picture(object, file, props) => {
-                if index >= super::spec::FRAME_PROPS.len() {
+                if index >= super::spec::FRAME_PROPS.len() && key != "title" {
                     props.get(file, object, key, index)
                 } else {
                     object_value(object, key)
