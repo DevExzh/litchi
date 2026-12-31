@@ -48,6 +48,7 @@ pub(crate) struct Nav<'f> {
     pub(super) charts: super::chart::Domain,
     file: &'f Ppt,
     links: Links<'f>,
+    pub(super) removing: bool,
 }
 
 impl<'f> Nav<'f> {
@@ -56,6 +57,7 @@ impl<'f> Nav<'f> {
             file,
             charts: super::chart::Domain::Strict,
             links: Links::Resolved,
+            removing: false,
         }
     }
 
@@ -327,7 +329,8 @@ impl<'f> Nav<'f> {
             Select::Ordinal(_) => return Ok(Lookup::Missing),
             _ => return Ok(Lookup::NotApplicable),
         }
-        Ok(match slide_notes(self.file, slide)? {
+        let notes = self.file.target_notes(slide, self.removing)?;
+        Ok(match notes {
             Some(text) => Lookup::Found(Node::notes_node(self.file, slide, text)),
             None => Lookup::Missing,
         })
@@ -693,7 +696,15 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self::Children> {
-        self.finish(|| Ok(Children::walk(parent, kinds, self.charts, self.links)))
+        self.finish(|| {
+            Ok(Children::walk(
+                parent,
+                kinds,
+                self.charts,
+                self.links,
+                self.removing,
+            ))
+        })
     }
 
     fn available(
