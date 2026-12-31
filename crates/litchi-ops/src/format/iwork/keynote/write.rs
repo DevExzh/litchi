@@ -10,6 +10,7 @@
 
 mod cell;
 mod find;
+mod removal;
 use cell::direct_cell;
 pub(crate) use find::find;
 
@@ -2067,9 +2068,7 @@ fn removal_gap(node: &Node<'_>) -> Error {
         format!("removing a Keynote `{kind}` is not supported yet"),
     )
     .with_suggestion(match kind {
-        "table" | "chart" | "group" => {
-            "the leaf's drawable removal refuses tables, charts and groups"
-        },
+        "chart" | "group" => "remove the chart or group in Keynote",
         "placeholder" => "set its text to empty instead",
         "notes" => "set the notes text to empty instead",
         _ => "follow-up: Keynote unified structure",
@@ -2089,7 +2088,8 @@ pub(crate) fn remove(
     let mut lines: BTreeMap<Text, Vec<usize>> = BTreeMap::new();
     let mut pending = Pending::default();
     let mut media: Vec<(usize, usize)> = Vec::new();
-    for node in &nodes {
+    let mut tables = Vec::new();
+    for (index, node) in nodes.iter().enumerate() {
         let [slide, _, line, drawable] = node.item().leaf().map(|value| value as usize);
         match node.item().type_name() {
             "slide" => slides.push(slide),
@@ -2108,7 +2108,17 @@ pub(crate) fn remove(
                 }
                 pending.visibility.insert((slide, slot), (true, 0));
             },
-            "notes" | "table" | "chart" | "group" => {
+            "table" => {
+                if line == NONE {
+                    return Err(refusal(
+                        Code::UnsupportedCapability,
+                        format!("{} has no unambiguous stacking position", node.path()),
+                    )
+                    .with_suggestion("check the table order in Keynote"));
+                }
+                tables.push((slide, line, index));
+            },
+            "notes" | "chart" | "group" => {
                 return Err(removal_gap(node));
             },
             _ => return Err(element_refusal("remove", node)),
@@ -2140,7 +2150,18 @@ pub(crate) fn remove(
     }
     let mut chain = Chain::new(package.clone());
     if !pending.is_empty() {
-        pending.flush(&mut chain).map_err(|(error, _)| error)?;
+        pending.flush(&mut chain).map_err(|(error, _)| {
+            if let [node] = nodes.as_slice()
+                && matches!(node.kind(), "shape" | "picture" | "connector")
+                && error.code() == Code::UnsupportedCapability
+            {
+                return error.with_suggestion(format!(
+                    "check the objects linked to {} in Keynote",
+                    node.path()
+                ));
+            }
+            error
+        })?;
     }
     // Movies and audio, each slide's from its last, so the earlier source
     // positions hold.
@@ -2174,6 +2195,13 @@ pub(crate) fn remove(
             .map_err(|error| failure(LeafError::KeynoteMedia(error)))?;
         let patch = commit.patch().clone();
         push(&mut chain, commit.into_package(), Patch::Media(patch));
+    }
+    // The table selector counts tables in stacking order, independently
+    // of other drawable kinds and the slide's ownership order.
+    tables.sort_unstable();
+    tables.dedup_by_key(|(slide, table, _)| (*slide, *table));
+    for (slide, table, index) in tables.into_iter().rev() {
+        removal::table(&mut chain, slide, table, nodes[index])?;
     }
     slides.sort_unstable();
     slides.dedup();
