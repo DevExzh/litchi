@@ -363,3 +363,23 @@ fn style_offsets_include_a_leading_byte_order_mark() {
         assert!(xml(&copy, STYLES).contains("Georgia"));
     }
 }
+
+#[test]
+fn best_effort_keeps_ordinary_tables_beside_incoming_notes_and_pictures() {
+    let target = blank()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Existing"),
+        )
+        .unwrap()
+        .file;
+    for path in [
+        "microsoft-office/word/word-layout-extensions.docx",
+        "ooxml/docx/drawing.docx",
+    ] {
+        let source = sample(path);
+        let dump = source.dump().unwrap();
+        let change = target.batch(dump.items(), BatchMode::BestEffort).unwrap();
+        assert!(xml(change.file(), MAIN).contains("</w:tbl>"), "{path}");
+    }
+}

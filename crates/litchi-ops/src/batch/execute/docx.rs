@@ -13,6 +13,7 @@ use crate::props::PropValue;
 pub(super) struct Lists {
     ids: HashMap<i64, i64>,
     occupied: bool,
+    imported: bool,
 }
 
 const DEFINITION: &str = "/numbering/abstractNum[@id=";
@@ -373,23 +374,22 @@ pub(super) fn batch<'i>(
     file.run_stream(&mut appended, options)
 }
 
+// Headers and footers require replacing the existing section. Body
+// attachments instead have their own checked, collision-free relationships.
 fn appendable(props: &crate::Props<'_>) -> bool {
     props.get(crate::Key::wire("styles")).is_some()
-        && props.iter().all(|(k, _)| {
-            matches!(k.as_str(), "styles" | "theme" | "settings" | "section")
-                || k.as_str().starts_with("block/")
-        })
+        && !props
+            .iter()
+            .any(|(k, _)| k.as_str().starts_with("header/") || k.as_str().starts_with("footer/"))
 }
 
-/// A related story graph still requires a blank document. A dump that
-/// only packs formatting and independent blocks can append to an existing body.
 pub(super) fn stories(
     original: &crate::format::docx::Docx,
     edit: &mut Edit,
     item: &BatchItem<'_>,
     lists: &mut Lists,
 ) -> Result<Applied> {
-    if std::mem::replace(&mut lists.occupied, true) {
+    if std::mem::replace(&mut lists.imported, true) {
         return Err(super::pending(
             "DOCX stories can only follow ordinary dump items, once",
         ));
@@ -399,7 +399,7 @@ pub(super) fn stories(
         .props
         .as_ref()
         .ok_or_else(|| super::missing("missing Word stories"))?;
-    let prefix = original.story_prefix()?;
+    let prefix = original.story_prefix()?.or(lists.occupied.then_some(0));
     if item.path.as_deref() != Some("/") || prefix.is_some() && !appendable(props) {
         return Err(super::pending(
             "To replay linked Word stories, create a blank DOCX first",
