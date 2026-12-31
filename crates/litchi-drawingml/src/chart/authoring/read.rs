@@ -32,10 +32,15 @@ pub struct Parsed {
 impl Kind {
     /// Compare the source chart part with the XML a replay would write.
     /// Older treemaps and sunbursts used a value dimension, which Excel
-    /// leaves empty. Only that spelling can change during a replay.
+    /// leaves empty. Older charts also lack the end properties of the tick
+    /// labels, from which Office takes their font. Only these spellings can
+    /// change during a replay.
     #[must_use]
     pub fn matches_rebuild(self, source: &[u8], rebuilt: &[u8]) -> bool {
         if source == rebuilt {
+            return true;
+        }
+        if self.is_extended() && without_label_ends(source, rebuilt) {
             return true;
         }
         if matches!(self, Self::Treemap | Self::Sunburst)
@@ -47,6 +52,32 @@ impl Kind {
         }
         false
     }
+}
+
+/// Whether the parts only differ in the end properties of the tick labels,
+/// none of which the source has.
+fn without_label_ends(source: &[u8], rebuilt: &[u8]) -> bool {
+    const START: &str = "<a:endParaRPr";
+    const END: &str = "</a:endParaRPr>";
+    let (Ok(mut old), Ok(new)) = (std::str::from_utf8(source), std::str::from_utf8(rebuilt)) else {
+        return false;
+    };
+    let mut parts = new.split(START);
+    let first = parts.next().unwrap_or_default();
+    let Some(rest) = old.strip_prefix(first) else {
+        return false;
+    };
+    old = rest;
+    for part in parts {
+        let Some(rest) = part
+            .split_once(END)
+            .and_then(|(_, kept)| old.strip_prefix(kept))
+        else {
+            return false;
+        };
+        old = rest;
+    }
+    old.is_empty()
 }
 
 impl Parsed {

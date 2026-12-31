@@ -137,11 +137,15 @@ pub(in crate::edit) fn holds_no_text(after: Option<&[u8]>) -> bool {
 
 /// The source and its text, if inline objects can be edited in it.
 fn source_text(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
-    if !package.revisions().is_empty() {
+    if package.revisions().len() != package.model().text_provenance().detached_revisions.len() {
         return Err(Error::unsupported_source(
             "RTF inline editing requires resolved revisions",
         ));
     }
+    source_bytes_and_view(package)
+}
+
+fn source_bytes_and_view(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
     let bytes = package.source_bytes().ok_or_else(refused)?;
     if crate::compressed::is_compressed_rtf(bytes) {
         return Err(Error::unsupported_source(
@@ -207,8 +211,9 @@ impl Edit {
     /// Publish whole inline groups without reserializing any neighboring content.
     ///
     /// # Errors
-    /// Refuses protected or revised sources, ambiguous anchors, overlapping
-    /// groups, conflicting operations, limit violations and failed readback.
+    /// Refuses protected sources, ambiguous anchors, overlapping groups,
+    /// conflicting operations, limit violations and failed readback.
+    /// In a revised document only picture removal is supported here.
     /// Refuses places of another source, and a new bookmark whose name is in
     /// use in the package or occurs twice in the change.
     pub fn commit_inline(mut self, mut change: InlineChange<'_>) -> Result<Commit, Error> {
@@ -233,7 +238,13 @@ impl Edit {
             return Ok(Commit::new(self.source, package, 0, Vec::new()));
         }
         ensure_changed_publication_allowed(&package)?;
-        let (bytes, view) = source_text(&package)?;
+        // A picture's parser token identifies its entire group even among
+        // revisions. Only this removal needs no editable character position.
+        let (bytes, view) = if matches!(change, InlineChange::RemovePictures(_)) {
+            source_bytes_and_view(&package)?
+        } else {
+            source_text(&package)?
+        };
         let input = view.as_ref();
         let mut edits = Vec::with_capacity(count);
         let mut removed = Vec::new();
@@ -317,6 +328,7 @@ impl Edit {
         match change {
             InlineChange::Insert(places, items) => verify(&package, &next, places, &items)?,
             InlineChange::RemovePictures(indices) => {
+                crate::edit::run_fields::verify_revisions(&package, &next)?;
                 if picture::count(&next) + indices.len() != picture::count(&package) {
                     return Err(refused());
                 }

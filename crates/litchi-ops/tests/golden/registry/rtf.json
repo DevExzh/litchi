@@ -4412,25 +4412,7 @@
       "context": "native-source-closure",
       "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "picture",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
-      "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "nested-table-find-replace",
-      "code": "unsupported_type",
-      "followUp": "Search within an inner table.",
-      "reason": "Find and replace needs an exact outer cell, paragraph or run path, so set inner cell text directly."
+      "reason": "Keep the custom note mark in its original run when replacing paragraph text, or edit the runs beside it separately."
     },
     {
       "subject": "view",

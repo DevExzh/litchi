@@ -764,6 +764,7 @@ impl<'p> Reader<'p, '_> {
                     let (paragraph, join_next) = self.paragraph(node, context)?;
                     if *join && let Some(Block::Paragraph(previous)) = blocks.last_mut() {
                         previous.inlines.extend(paragraph.inlines);
+                        previous.props = paragraph.props;
                         previous.mark = paragraph.mark;
                     } else {
                         blocks.push(Block::Paragraph(paragraph));
