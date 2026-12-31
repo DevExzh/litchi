@@ -172,3 +172,40 @@ fn unknown_scope_refusal_names_the_control() {
         },
     }
 }
+
+#[test]
+fn tracked_and_table_layout_failures_name_the_obstacle() {
+    for (body, reason) in [
+        (r"Head {\revised ins }{\deleted del }tail", "tracked"),
+        (
+            r"Head\par \trowd\cellx1500\intbl Cell\cell\row\pard End",
+            "table",
+        ),
+    ] {
+        let data = story("header", body);
+        let file = open(data.as_bytes());
+        for path in ["/header[1]", "/header[1]/p[1]"] {
+            if let Err(err) = file.set(path, litchi_ops::wire_props! {"AlIgN"=>"center"}) {
+                assert!(err.message().contains(reason), "{err}");
+                assert_eq!(err.property_wire(), Some("AlIgN"));
+            }
+        }
+    }
+}
+
+#[test]
+fn two_tables_require_a_boundary_or_a_precise_refusal() {
+    let row = r"\trowd\cellx1600\pard\intbl Cell\cell\row\pard ";
+    let input = story("header", &format!(r"Top\par {row}Middle\par {row}Last"));
+    for value in ["NEW", ""] {
+        let result =
+            open(input.as_bytes()).set("/header[1]", litchi_ops::wire_props! {"TeXt"=>value});
+        match result {
+            Ok(edited) => assert_eq!(source(&edited).matches("Cell").count(), 2),
+            Err(e) => {
+                assert!(e.message().contains("table"), "{e}");
+                assert_eq!(e.property_wire(), Some("TeXt"));
+            },
+        }
+    }
+}

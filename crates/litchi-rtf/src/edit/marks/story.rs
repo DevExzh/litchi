@@ -386,6 +386,10 @@ impl StoryPlaces {
         });
         if same && same_text(&text, story.text()) {
             Ok(story)
+        } else if !story.revisions().is_empty() {
+            Err(Error::unsupported_source(
+                "tracked changes affect the story text, accept or reject them in Word before formatting it",
+            ))
         } else {
             Err(refused())
         }
@@ -794,11 +798,19 @@ impl Edit {
             && found.len() == held.len()
             && found.iter().zip(&held).all(|(found, b)| {
                 let a = found.as_ref();
-                a.is_some_and(|a| a.0 == b.0 && a.1 == b.1 && same_text(&a.2, &b.2))
+                a.is_some_and(|a| a.0 == b.0 && a.1 == b.1)
             });
         if !placed {
             return Err(Error::unsupported_source(
                 "a section of the RTF document has no settings of its own, so the header or footer would take effect in another section; save the document with Word first",
+            ));
+        }
+        if found.iter().zip(&held).any(|(item, expected)| {
+            item.as_ref()
+                .is_none_or(|held| !same_text(&held.2, &expected.2))
+        }) {
+            return Err(Error::unsupported_source(
+                "the edited story reads back with different text or paragraph breaks, edit its runs separately",
             ));
         }
         Ok(Commit::new(self.source, next, updates.len(), Vec::new()))

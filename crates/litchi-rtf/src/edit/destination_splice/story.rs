@@ -111,6 +111,11 @@ pub(super) fn replace(
             break;
         };
         if mark.before_table && line_end.is_none() {
+            if terminal_table {
+                return Err(Error::unsupported_source(
+                    "the story needs a paragraph break between tables, include a line feed or set each paragraph separately",
+                ));
+            }
             terminal_table = true;
         } else if line_end.is_none() {
             edits.push(Splice {

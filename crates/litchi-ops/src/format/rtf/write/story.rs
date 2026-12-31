@@ -561,10 +561,10 @@ impl Stories {
                 commit
             },
             Change::Set(props) => {
-                let document = self.document(index)?;
+                let document = self.document(index).map_err(|e| advise(e, props, None))?;
                 let target = IntoTarget::into_target(target)?;
                 let set = super::set_properties(&document, target, props.clone(), limits);
-                set.map_err(|error| advise(error, props))?
+                set.map_err(|error| advise(error, props, Some(&document)))?
             },
             Change::Remove => {
                 let document = self.document(index)?;
@@ -733,6 +733,9 @@ impl Stories {
                 };
 
                 if let Some(content) = self.places.replaced_text(id, text).map_err(|e| {
+                    if let litchi_rtf::edit::Error::Refused(r) = &e {
+                        return unsupported(key, r.reason());
+                    }
                     let err = Error::from(e);
                     if err.code() == Code::UnsupportedCapability {
                         unsupported(
@@ -756,7 +759,9 @@ impl Stories {
             }
             let mut altered = replaced;
             if !layout.is_empty() || !look.is_empty() {
-                let current = self.document(index)?;
+                let current = self.document(index).map_err(|err| {
+                    advise(err, if layout.is_empty() { &look } else { &layout }, None)
+                })?;
                 let mut commits = Vec::new();
                 for target in ["/body/p[1]", "/body > p > run"] {
                     let props = std::mem::replace(&mut layout, std::mem::take(&mut look));
@@ -774,7 +779,7 @@ impl Stories {
                     }
                     let target = IntoTarget::into_target(target)?;
                     let commit = super::set_properties(&current, target, props.clone(), limits);
-                    commits.push(commit.map_err(|error| advise(error, &props))?);
+                    commits.push(commit.map_err(|error| advise(error, &props, Some(&current)))?);
                 }
                 for commit in commits {
                     self.keep(index, commit, limits)?;
@@ -833,15 +838,22 @@ impl Stories {
 /// Name the first property in a refusal of the text of a story, and say what
 /// can be done instead.
 #[cold]
-fn advise(error: Error, props: &Props<'_>) -> Error {
+fn advise(error: Error, props: &Props<'_>, file: Option<&Rtf>) -> Error {
     match props.iter().next() {
         Some((key, _))
             if error.code() == Code::UnsupportedCapability && error.property_wire().is_none() =>
         {
-            unsupported(
-                key.as_str(),
-                "this RTF text has a named style or shares a paragraph with a field, picture or note. Edit the text in Word to preserve that content",
-            )
+            let reason = match error.leaf() {
+                _ if file.is_some_and(|doc| !doc.package().revisions().is_empty()) => {
+                    "tracked changes affect the story, accept or reject them in Word before formatting it"
+                },
+                _ if file.is_some_and(|doc| !doc.package().tables().is_empty()) => {
+                    "the story contains a table whose formatting must be preserved, edit the text or format the paragraph in Word"
+                },
+                crate::error::Source::RtfEdit(litchi_rtf::edit::Error::Refused(r)) => r.reason(),
+                _ => "the story formatting cannot be preserved, edit the runs separately",
+            };
+            unsupported(key.as_str(), reason)
         },
         _ => error,
     }
