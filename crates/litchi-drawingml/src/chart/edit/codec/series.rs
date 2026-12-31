@@ -243,9 +243,7 @@ impl Update<'_> {
 
         let path = match change {
             F::ColorRule(t, low, high) => {
-                return self
-                    .rule_points(ser, chart, drawing, t, [low, high])
-                    .map(Some);
+                return self.rule_points(ser, chart, drawing, t, [low, high]);
             },
             F::Marker(v) | F::SeriesMarker(_, v) => {
                 value = v.xml_value().into();
@@ -856,6 +854,11 @@ pub(crate) fn apply_one(
                 }
             }
         }
+    }
+    if count == 0 && matches!(change, F::ColorRule(..)) {
+        return Err(Error::Invalid(
+            "a color rule needs at least one cached column or bar value".into(),
+        ));
     }
     if count == 0 || index.is_some() && count != 1 {
         return Err(Error::Invalid(

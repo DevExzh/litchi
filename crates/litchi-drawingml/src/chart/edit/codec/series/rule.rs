@@ -83,7 +83,7 @@ impl Update<'_> {
         drawing: &[u8],
         threshold: f64,
         colors: [Argb; 2],
-    ) -> Result<Edit> {
+    ) -> Result<Option<Edit>> {
         if !threshold.is_finite() {
             return Err(invalid());
         }
@@ -111,7 +111,7 @@ impl Update<'_> {
             }
         }
         if assigned.is_empty() {
-            return Err(invalid());
+            return Ok(None);
         }
         let fills = colors.map(|c| self.solid_fill(drawing, c));
         let flag = element(chart, "invertIfNegative", r#" val="0""#, "");
@@ -195,7 +195,7 @@ impl Update<'_> {
             }
             body.push_str(&element(chart, "dPt", "", &(idx + &flag + shape)));
         }
-        Ok((start..end.end, body))
+        Ok(Some((start..end.end, body)))
     }
 
     fn rule_fill(&self, shape: usize, fill: &str) -> Result<Edit> {

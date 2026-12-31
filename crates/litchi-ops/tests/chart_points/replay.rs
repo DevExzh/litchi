@@ -142,3 +142,23 @@ fn series_labels_replay_and_rule_exceptions_are_named() {
         );
     }
 }
+
+#[test]
+fn empty_series_does_not_block_its_populated_neighbour() {
+    for format in EMBEDDED {
+        let (file, path) = column(format);
+        let changed = replace_xml(&file, |s| {
+            let series = &s[s.find("<c:ser>").unwrap()..s.find("</c:ser>").unwrap() + 8];
+            let mut empty = series.replace(r#"val="0""#, r#"val="1""#);
+            empty.replace_range(
+                empty.find("<c:pt idx=\"0\"><c:v>1").unwrap()..empty.find("</c:numCache>").unwrap(),
+                "",
+            );
+            s.replace("</c:ser>", &format!("</c:ser>{empty}"))
+        });
+        let edit = changed
+            .apply(set(&path, &[("colorRule", "2:FF0000:00FF00")]))
+            .unwrap();
+        assert_eq!(xml(edit.file()).matches("<c:dPt>").count(), 3);
+    }
+}
