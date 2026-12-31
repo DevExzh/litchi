@@ -155,6 +155,9 @@ impl Edit {
             )
             .map_err(stories::anchored)?;
         self.ensure_replacement_capacity(added + carried)?;
+        editor
+            .release_block_pictures(&self.editor, range)
+            .map_err(Error::Invalid)?;
         let unresolved = editor
             .release_block_objects(&self.editor, range)
             .map_err(Error::Invalid)?;
