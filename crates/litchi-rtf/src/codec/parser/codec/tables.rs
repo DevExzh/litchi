@@ -235,6 +235,13 @@ impl<'a> Parser<'a> {
         if level == 1 {
             self.observe_cell_text();
             self.record_cell_run(text);
+        } else {
+            let (origin, end) = (self.text_origin, self.pos);
+            super::provenance::extend(
+                &mut self.ensure_nested_builder(level)?.text_tokens,
+                origin,
+                end,
+            );
         }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
@@ -448,6 +455,7 @@ impl<'a> Parser<'a> {
                 &mut builder.cell_drawings.pictures,
                 builder.table.rows_mut().last_mut(),
             );
+            builder.table.inner_rows = std::mem::take(&mut builder.inner_rows).into();
             builder
                 .table
                 .validate_merges()
@@ -495,6 +503,18 @@ impl<'a> Parser<'a> {
         self.close_revision_at_cell_boundary(level)?;
         let previous_bytes = self.table_bytes;
         let paragraphs = self.finish_nested_cell_paragraphs(level)?;
+        // A nested table has a separate text cursor at each level. The
+        // parent's range must not absorb the text of any of its children.
+        let range = self
+            .ensure_nested_builder(level)?
+            .text_tokens
+            .take()
+            .and_then(|r| self.token_bytes(&r));
+        let terminator = self
+            .pos
+            .checked_sub(1)
+            .and_then(|i| self.token_spans?.get(i))
+            .map(|span| span.start);
         let arena = self.arena;
         let builder = self.ensure_nested_builder(level)?;
         ceiling::TABLE_ROW_CELL_COUNT.check(builder.row.cell_count().saturating_add(1))?;
@@ -502,6 +522,10 @@ impl<'a> Parser<'a> {
             crate::Error::MalformedDocument("invalid UTF-8 in nested table cell".to_string())
         })?;
         let mut cell = crate::Cell::new(Cow::Borrowed(arena.alloc_str(text)));
+        builder.sources.push(crate::model::provenance::StorySource {
+            text: range,
+            terminator,
+        });
         cell.set_paragraphs(paragraphs)?;
         cell.nested_tables_mut().append(&mut builder.cell_nested);
         let drawings = std::mem::take(&mut builder.cell_drawings);
@@ -539,6 +563,7 @@ impl<'a> Parser<'a> {
             self.record_table_width_repair(self.token_offset(self.pos.saturating_sub(1)));
         }
         let previous_bytes = self.table_bytes;
+        let row_mark = self.pos.saturating_sub(1);
         let builder = self.ensure_nested_builder(level)?;
         if !builder.cell_text.is_empty()
             || !builder.cell_nested.is_empty()
@@ -564,6 +589,7 @@ impl<'a> Parser<'a> {
             ));
         }
         attach_pictures(&mut builder.cell_drawings.pictures, Some(&mut builder.row));
+        let start = builder.definition.take().unwrap_or(row_mark);
         for (index, cell) in builder.row.cells_mut().iter_mut().enumerate() {
             if let Some((padding, spacing)) = state.cell_distances.get(index) {
                 cell.set_padding(padding.clone());
@@ -618,6 +644,10 @@ impl<'a> Parser<'a> {
             .map_err(crate::Error::MalformedDocument)?;
         let bytes =
             crate::table::charge_table_bytes(previous_bytes, builder.row.storage_overhead())?;
+        builder.inner_rows.push(crate::model::provenance::InnerRow {
+            cells: std::mem::take(&mut builder.sources),
+            definition: start..row_mark,
+        });
         builder.table.add_row(std::mem::take(&mut builder.row));
         self.table_bytes = bytes;
         Ok(())

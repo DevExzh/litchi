@@ -25,6 +25,13 @@ pub(crate) struct StorySource {
     pub(crate) terminator: Option<usize>,
 }
 
+/// Text span and the tokens from the row reset up to its closing mark.
+#[derive(Debug, Clone)]
+pub(crate) struct InnerRow {
+    pub(crate) cells: Vec<StorySource>,
+    pub(crate) definition: Range<usize>,
+}
+
 /// The source of one contiguous stretch of header, footer or note text.
 /// Pictures, fields and formatting controls occupy the spaces between runs.
 #[derive(Debug, Clone)]
