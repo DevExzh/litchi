@@ -52,6 +52,10 @@ omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
 cells. Excel recalculates them on open with automatic calculation enabled.
 In manual mode, recalculate the workbook in Excel.
 
+To set XLS cell colors, use `font.color=#123456` or `fill=#332255`.
+Litchi uses a free entry in the workbook's 56-color palette when needed.
+If all entries are in use, the command warns which nearest color it used.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.

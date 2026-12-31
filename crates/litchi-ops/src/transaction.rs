@@ -1057,11 +1057,11 @@ impl Edit {
                     (),
                 ),
                 #[cfg(feature = "xls")]
-                File::Xls(handle) => wrap_xls(
-                    handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
-                    (),
-                ),
+                File::Xls(handle) => {
+                    let commit = handle.set_with_limits(target, props, &operation_limits)?;
+                    commit.patch.color_warnings(_warnings);
+                    wrap_xls(handle, commit, ())
+                },
                 #[cfg(feature = "ppt")]
                 File::Ppt(handle) => wrap_ppt(
                     handle,
@@ -1321,6 +1321,15 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        self.add_reporting(_parent, _node, None)
+    }
+
+    pub(crate) fn add_reporting<'p, 'n>(
+        &mut self,
+        _parent: impl IntoPath<'p>,
+        _node: impl IntoNode<'n>,
+        _warnings: Option<(&mut Vec<crate::Error>, usize)>,
+    ) -> Result<Path<'static>> {
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             return self.add_docx(
@@ -1381,6 +1390,7 @@ impl Edit {
                     _node.into_node()?,
                     &operation_limits,
                 )?;
+                commit.patch.color_warnings(_warnings);
                 wrap_xls(handle, commit, path)
             },
             #[cfg(feature = "xlsx")]

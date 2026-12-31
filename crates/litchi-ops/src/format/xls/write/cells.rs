@@ -175,6 +175,39 @@ pub(super) fn set_cells_with_limits(
     }
     if let CellAssignment::Format(change) = &plan.assignment {
         file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+        let colors = [
+            change.font.color,
+            change.format.fill_foreground,
+            change.format.fill_background,
+        ];
+        if colors.iter().any(Option::is_some) {
+            let palette = super::super::node::styles(file)?.palette;
+            if colors
+                .into_iter()
+                .flatten()
+                .any(|c| !palette.palette_colors().contains(&c))
+                || (change.font.color.is_some() && targets.iter().any(|t| !t.present))
+            {
+                return super::cell_format::custom_colors(file, &targets, change, limits).map_err(
+                    |e| {
+                        if matches!(
+                            e.code(),
+                            Code::UnsupportedCapability | Code::DocumentProtected
+                        ) && let Some((key, _)) = props.iter().find(|(k, _)| {
+                            ["font.color", "fill", "fillBg"]
+                                .iter()
+                                .any(|v| k.eq_ignore_ascii_case(v))
+                        }) {
+                            Error::new(Code::UnsupportedProperty, e.message().to_owned())
+                                .with_format(FileFormat::Xls)
+                                .with_property_wire(key.as_str())
+                        } else {
+                            e
+                        }
+                    },
+                );
+            }
+        }
         if change.number_format.is_some() || change.font != Default::default() {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
             return file.set_appearance(&cells, change, limits).map_err(|e| {
@@ -646,6 +679,18 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                                 )
                             })?;
                     }
+                    if matches!(
+                        setter,
+                        CellSetter::FontColor | CellSetter::Fill | CellSetter::FillBg
+                    ) && let Some(Scalar::Color(c)) = &value
+                        && super::super::style::rgb(Some(Scalar::Color(*c))).is_none()
+                    {
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "the XLS palette needs an opaque RGB color",
+                        )
+                        .with_property_wire(key.as_str()));
+                    }
                     stage_format(change, setter, value)?;
                     staged_bytes = staged_bytes
                         .checked_add(8)
@@ -678,7 +723,17 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Xls))?;
+            .map_err(|error| {
+                let error = error.with_format(FileFormat::Xls);
+                if matches!(
+                    error.property_wire(),
+                    Some("font.color" | "fill" | "fillBg")
+                ) {
+                    error.with_property_wire(key.as_str())
+                } else {
+                    error
+                }
+            })?;
     }
     Ok(CellPlan {
         assignment,

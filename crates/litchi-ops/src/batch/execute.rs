@@ -618,7 +618,13 @@ impl Edit {
             #[cfg(feature = "numbers")]
             BatchOp::Import { path, text } => self.import_numbers_csv(path, text)?,
             BatchOp::Set { target, props } => self.set_command(target, props.as_ref(), warnings)?,
-            BatchOp::Add { parent, node } => return self.add_command(parent, node).map(Some),
+            BatchOp::Add { parent, node } => {
+                return match warnings {
+                    Some(channel) => self.add_reporting(parent, node, Some(channel)),
+                    None => self.add_command(parent, node),
+                }
+                .map(Some);
+            },
             BatchOp::Remove { target } => self.remove(target)?,
             BatchOp::Move { path, to } => self.move_to(path, to)?,
             BatchOp::Swap { first, second } => self.swap(first, second)?,
