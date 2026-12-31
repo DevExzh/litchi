@@ -205,7 +205,9 @@ pub(super) fn move_rows(
             if kind == FORMULA {
                 // A cleared FormulaValue can no longer own a String. Its
                 // group, if any, stands between those two records.
-                cleared = record.get(10..18) == Some(&results::empty()[..]);
+                cleared = record
+                    .get(4..)
+                    .is_some_and(crate::records::formula_is_pending);
             }
             if kind != CONTINUE {
                 drop_string = kind == STRING && cleared;
@@ -282,44 +284,14 @@ pub(crate) fn shift_cells(
         return Ok(());
     }
     let strings = results.invalidate(band, workbook, &records);
-    let mut positions: Vec<_> = bounds.iter().map(|b| b.position as usize).collect();
-    positions.sort_unstable();
-    positions.push(workbook.len());
-    // Rebuild each affected sheet once at its original position. The
-    // workbook splice relocates its INDEX when earlier sheets change size.
-    let mut replacements = Vec::new();
-    for pair in positions.windows(2).rev() {
-        let range = pair[0]..pair[1];
-        let current = range == target;
-        if !current
-            && !strings
-                .get(strings.partition_point(|&n| n < range.start))
-                .is_some_and(|pos| range.contains(pos))
-        {
-            continue;
-        }
-        let bytes = workbook
-            .get(range.clone())
-            .ok_or_else(|| refused("invalid XLS sheet bounds"))?;
-        let sheet;
-        let bytes = if current {
-            sheet = band.features(bytes, &splits)?;
-            sheet.as_slice()
-        } else {
-            bytes
-        };
-        let replacement = rebuild_sheet(
-            bytes,
-            range.start,
-            tab,
-            RowEdit::Shift(current.then_some(band)),
-            &[],
-            &[],
-            &[],
-        )?;
-        replacements.push((range.start, range.end, replacement));
-    }
-    replace_ranges_and_adjust_bounds(workbook, &replacements)?;
+    rebuild_sheets(
+        workbook,
+        &bounds,
+        &strings,
+        tab,
+        Some((target, &splits)),
+        band,
+    )?;
     if !band.insert
         && let Some(sst) = records.iter().find(|r| r.kind == super::super::SST)
     {
@@ -334,6 +306,54 @@ pub(crate) fn shift_cells(
         p.copy_from_slice(&total.to_le_bytes());
     }
     Ok(())
+}
+
+fn rebuild_sheets(
+    workbook: &mut Vec<u8>,
+    bounds: &[BoundSheet],
+    strings: &[usize],
+    tab: usize,
+    target: Option<(std::ops::Range<usize>, &shared::Splits)>,
+    band: Band,
+) -> Result<()> {
+    let mut positions: Vec<_> = bounds.iter().map(|b| b.position as usize).collect();
+    positions.sort_unstable();
+    positions.push(workbook.len());
+    // Rebuild each affected sheet once at its original position. The
+    // workbook splice relocates its INDEX when earlier sheets change size.
+    let mut replacements = Vec::new();
+    for pair in positions.windows(2).rev() {
+        let range = pair[0]..pair[1];
+        let current = target.as_ref().filter(|(sheet, _)| *sheet == range);
+        if current.is_none()
+            && !strings
+                .get(strings.partition_point(|&n| n < range.start))
+                .is_some_and(|pos| range.contains(pos))
+        {
+            continue;
+        }
+        let bytes = workbook
+            .get(range.clone())
+            .ok_or_else(|| refused("invalid XLS sheet bounds"))?;
+        let sheet;
+        let bytes = if let Some((_, splits)) = current {
+            sheet = band.features(bytes, splits)?;
+            sheet.as_slice()
+        } else {
+            bytes
+        };
+        let replacement = rebuild_sheet(
+            bytes,
+            range.start,
+            tab,
+            RowEdit::Shift(current.map(|_| band)),
+            &[],
+            &[],
+            &[],
+        )?;
+        replacements.push((range.start, range.end, replacement));
+    }
+    replace_ranges_and_adjust_bounds(workbook, &replacements)
 }
 
 #[cfg(test)]

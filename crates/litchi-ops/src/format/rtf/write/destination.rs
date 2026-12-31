@@ -340,7 +340,15 @@ pub(super) fn stage(
 ) -> Result<()> {
     let staged = match target {
         Target::Grid(TableTarget::Cell(table, row, cell)) => {
-            edit.set_table_cell_text(TableCellPath::outer(table, row, cell), text)
+            return edit
+                .set_table_cell_text(TableCellPath::outer(table, row, cell), text)
+                .map(|_| ())
+                .map_err(|err| match &err {
+                    litchi_rtf::edit::Error::Refused(r) if r.operation() == "text" => {
+                        super::appearance::unsupported("text", r.reason())
+                    },
+                    _ => err.into(),
+                });
         },
         Target::Grid(_) => {
             return Err(Error::new(
@@ -414,7 +422,14 @@ pub(super) fn publish_texts(
 
     let mut edit = file.0.package.edit_with_options(native_options(limits)?);
     for target in targets {
-        stage(&mut edit, file, *target, text)?;
+        stage(&mut edit, file, *target, text).map_err(|err| {
+            if err.property_wire() == Some("text")
+                && let Some((key, _)) = props.iter().next()
+            {
+                return err.with_property_wire(key.as_str());
+            }
+            err
+        })?;
     }
     finish(file, edit.commit().map_err(Error::from)?, limits)
 }

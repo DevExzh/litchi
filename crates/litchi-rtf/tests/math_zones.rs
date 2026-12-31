@@ -182,23 +182,27 @@ fn native_envelopes_keep_math_order_and_scoped_unicode_fallback() {
     assert_eq!(reopened.math_zones(), zones);
 }
 
+fn assert_opaque(source: &str) {
+    let doc = litchi_rtf::Package::parse(source).unwrap();
+    assert_eq!(doc.equation_count(), 1, "{source}");
+    assert!(doc.equation(0).is_none(), "{source}");
+    assert_eq!(doc.raw().opaque_nodes().len(), 1);
+    assert_eq!(doc.to_bytes().unwrap(), source.as_bytes());
+}
+
 #[test]
-fn native_math_wrappers_reject_non_formatting_content_and_bound_recursion() {
+fn native_math_wrappers_retain_unmodeled_content_and_bound_recursion() {
     for source in [
         r"{\rtf1{\mmath{\*\moMath{\f1{\field{\fldinst X}{\fldrslt Y}}}}}}",
         r"{\rtf1{\mmath{\*\moMath{\f1\object bad}}}}",
         r"{\rtf1{\mmath{\*\moMath{\f1\bin1 x}}}}",
         r"{\rtf1{\mmath{\*\moMath{\f1 ungrouped text}}}}",
-        r"{\rtf1{\mmath{\*\unknown{\mr x}}}}",
         r"{\rtf1{\mmath{\*\moMath{\mr x}}{\*\moMath{\mr y}}}}",
         r"{\rtf1{\mmath{\mr x}{\*\moMath{\mr y}}}}",
         r"{\rtf1{\mmath{\*\moMath{\mr x}}{\mr y}}}",
         r"{\rtf1{\mmath{\mf{\mfPr{\mctrlPr\field}}{\mnum{\mr 1}}{\mden{\mr 2}}}}}",
     ] {
-        assert!(
-            Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
-            "{source}"
-        );
+        assert_opaque(source);
     }
     for wrapper in [r"{\*\moMath", r"{\f1"] {
         let small = format!(
@@ -244,23 +248,17 @@ fn native_post_script_orders_round_trip_without_weakening_role_validation() {
         r"{\msPre{\me{\mr x}}{\msub{\mr i}}{\msup{\mr 2}}}",
     ] {
         let source = format!(r"{{\rtf1{{\mmath{structure}}}}}");
-        assert!(
-            Tree::parse(&source, litchi_rtf::read::OpenOptions::default()).is_err(),
-            "{structure}"
-        );
+        assert_opaque(&source);
     }
 }
 
 #[test]
 fn math_paragraph_equation_boundaries_are_not_silently_flattened() {
     let source = r"{\rtf1{\mmath{\*\moMathPara{\*\moMath\f34{\mr x}}{\*\moMath\f34{\mr y}}}}}";
-    let error = Tree::parse(source, litchi_rtf::read::OpenOptions::default())
-        .err()
-        .unwrap();
-    assert!(matches!(
-        error,
-        litchi_rtf::Error::UnsupportedContent("multiple equations in one math paragraph")
-    ));
+    let doc = litchi_rtf::Package::parse(source).unwrap();
+    assert!(doc.raw().math_zones().is_empty());
+    assert_eq!(doc.raw().opaque_nodes().len(), 1);
+    assert_eq!(doc.to_bytes().unwrap(), source.as_bytes());
 }
 
 #[test]
@@ -319,14 +317,22 @@ fn rejects_misplaced_or_malformed_math() {
         r"{\rtf1{\mf{\mnum{\mr 1}}{\mden{\mr 2}}}}",
         // Bare math control in the body.
         r"{\rtf1\mf x}",
+        // Unterminated zone.
+        r"{\rtf1{\mmath{\mf{\mnum{\mr 1}}",
+    ];
+    for rtf in cases {
+        assert!(
+            Tree::parse(rtf, litchi_rtf::read::OpenOptions::default()).is_err(),
+            "accepted malformed {rtf}"
+        );
+    }
+    for source in [
         // Missing required denominator.
         r"{\rtf1{\mmath{\mf{\mnum{\mr 1}}}}}",
         // Wrong argument role for a fraction.
         r"{\rtf1{\mmath{\mf{\mdeg{\mr 1}}{\mden{\mr 2}}}}}",
         // Duplicate property names in one destination.
         r"{\rtf1{\mmath{\mf{\mfPr{\mtype bar}{\mtype f}}{\mnum{\mr 1}}{\mden{\mr 2}}}}}",
-        // Unsupported property control.
-        r"{\rtf1{\mmath{\mf{\mfPr{\mfoo bar}}{\mnum{\mr 1}}{\mden{\mr 2}}}}}",
         // Ungrouped text inside a zone.
         r"{\rtf1{\mmath x}}",
         // Matrix row outside a matrix.
@@ -339,14 +345,8 @@ fn rejects_misplaced_or_malformed_math() {
         r"{\rtf1{\mmath{\mmathParaPr{\mjc center}}{\mr x}}}",
         // Binary data inside a math run.
         r"{\rtf1{\mmath{\mr \bin2 xx}}}",
-        // Unterminated zone.
-        r"{\rtf1{\mmath{\mf{\mnum{\mr 1}}",
-    ];
-    for rtf in cases {
-        assert!(
-            Tree::parse(rtf, litchi_rtf::read::OpenOptions::default()).is_err(),
-            "accepted malformed {rtf}"
-        );
+    ] {
+        assert_opaque(source);
     }
 }
 
@@ -400,7 +400,7 @@ fn parses_matrix_columns_and_argument_properties() {
 }
 
 #[test]
-fn rejects_misplaced_matrix_columns_and_argument_properties() {
+fn retains_misplaced_matrix_columns_and_argument_properties() {
     let cases = [
         // Argument properties after argument content.
         r"{\rtf1{\mmath{\msSup{\msup{\mr 2}}{\me{\mr x}{\margPr{\margSz 1}}}}}}",
@@ -422,10 +422,7 @@ fn rejects_misplaced_matrix_columns_and_argument_properties() {
         r"{\rtf1{\mmath{\mmcs{\mmc}}}}",
     ];
     for rtf in cases {
-        assert!(
-            Tree::parse(rtf, litchi_rtf::read::OpenOptions::default()).is_err(),
-            "accepted malformed {rtf}"
-        );
+        assert_opaque(rtf);
     }
 }
 

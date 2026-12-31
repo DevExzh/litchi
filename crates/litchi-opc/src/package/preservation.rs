@@ -169,6 +169,39 @@ impl PreservationProvenance {
 }
 
 impl OpcPackage {
+    // Promotion captures the current graph, but the retained ZIP still has
+    // the old relationships. Bind its member to the physical bytes so the
+    // writer cannot copy it over the edited collection.
+    pub(crate) fn rebind_removed_relationships(
+        &mut self,
+        name: &PackURI,
+        original: Arc<Vec<u8>>,
+        current: Arc<Vec<u8>>,
+        links: &crate::Relationships,
+    ) -> crate::Result<()> {
+        let part = self
+            .preservation
+            .as_mut()
+            .and_then(Arc::get_mut)
+            .and_then(|source| source.parts.get_mut(name))
+            .ok_or_else(|| crate::OpcError::PreservationUnavailable {
+                reason: "missing relationship owner in source archive".to_owned(),
+            })?;
+        part.relationships_xml = Arc::new(PreservedRelationshipsXml::Source(original));
+        self.retain_relationships_xml(name.clone(), current, links)
+    }
+
+    pub(crate) fn retain_content_types_manifest(
+        &mut self,
+        xml: Arc<Vec<u8>>,
+        declarations: Arc<super::ContentTypeMap>,
+    ) {
+        self.source_content_types_xml = Some(xml);
+        self.source_content_types = Some(declarations);
+        self.allow_unused_overrides = true;
+        self.content_types_source_state.reset();
+    }
+
     pub(crate) fn preserve_source_members(
         &mut self,
         source: crate::SourceArtifact,
@@ -176,10 +209,7 @@ impl OpcPackage {
         declarations: Arc<super::ContentTypeMap>,
         limits: crate::SourceLimits,
     ) -> crate::Result<()> {
-        self.source_content_types_xml = Some(xml);
-        self.source_content_types = Some(declarations);
-        self.allow_unused_overrides = true;
-        self.content_types_source_state.reset();
+        self.retain_content_types_manifest(xml, declarations);
         self.read_limits = limits;
         // The owning parts already hold the decoded payloads. Keep only a
         // handle to the checked source for raw copies of pristine members.
