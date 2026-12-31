@@ -113,12 +113,12 @@ impl Docx {
             self.check_review_policy()?;
         }
         self.publish_parts(
-            before,
-            after,
+            (before, after),
             operations,
             review || !stories.is_empty(),
             stories,
             budget,
+            Some(&source),
         )
     }
 
@@ -135,6 +135,7 @@ impl Docx {
     /// operation already maintains its own relationships and resources.
     pub(super) fn release_removed_content(
         &self,
+        candidate: &Docx,
         patch: &litchi_docx::document::Patch,
         operations: usize,
         budget: Option<usize>,
@@ -160,26 +161,41 @@ impl Docx {
         if !check || !released(patch.source().xml_bytes(), patch.target().xml_bytes()) {
             return Ok(None);
         }
+        // The native edit has already published and validated the XML.
+        if let DocxOwner::Source(package) = candidate.owner()
+            && let Some(cleaned) = patch
+                .source()
+                .try_release_main(&package.document_topology()?)
+        {
+            let next = candidate.adopt_source_package(package.with_prepared_topology(cleaned)?)?;
+            return Ok(Some(Commit::from_main(
+                next,
+                patch.source().shared_xml()?,
+                patch.target().shared_xml()?,
+                operations,
+            )));
+        }
         self.publish_parts(
-            patch.source().shared_xml()?,
-            patch.target().shared_xml()?,
+            (patch.source().shared_xml()?, patch.target().shared_xml()?),
             operations,
             false,
             Vec::new(),
             budget.unwrap_or(usize::MAX),
+            None,
         )
         .map(Some)
     }
 
     // Keep the OPC graph publication shared across the different edit closures.
+    #[inline(never)]
     fn publish_parts(
         &self,
-        before: Arc<Vec<u8>>,
-        after: Arc<Vec<u8>>,
+        (before, after): (Arc<Vec<u8>>, Arc<Vec<u8>>),
         operations: usize,
         review: bool,
         stories: Vec<StoryEdit>,
         budget: usize,
+        pending: Option<&litchi_docx::document::Snapshot>,
     ) -> Result<Commit> {
         // Pending deletions still own their content. Promote a source
         // only when an edit actually discards an object or note reference.
@@ -188,7 +204,28 @@ impl Docx {
             .filter(|part| released(&part.before, &part.after))
             .map(|part| &part.name)
             .collect();
-        let release = released(&before, &after) || !released_stories.is_empty();
+        // Native removals have already established the loss and tried
+        // their committed XML. Only a pending edit needs that work here.
+        let release =
+            pending.is_none() || !released_stories.is_empty() || released(&before, &after);
+        if release
+            && stories.is_empty()
+            && let Some(source) = pending
+            && let DocxOwner::Source(package) = self.owner()
+            && self.signature() != crate::format::signature::Signature::RemovalAuthorized
+        {
+            if !review {
+                package.check_document_edit_policy()?;
+            }
+            let graph = package.document_topology()?;
+            let main = graph.main_document_part()?;
+            if let Ok(changed) = graph.apply_xml_bytes(main.partname(), &before, after.clone())
+                && let Some(cleaned) = source.try_release_main(&changed)
+            {
+                let next = self.adopt_source_package(package.with_prepared_topology(cleaned)?)?;
+                return Ok(Commit::from_main(next, before, after, operations));
+            }
+        }
         let mut cleanup = None;
         let next = match self.owner() {
             DocxOwner::Source(package)

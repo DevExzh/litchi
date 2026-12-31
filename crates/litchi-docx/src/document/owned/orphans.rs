@@ -23,6 +23,23 @@ fn xml_error() -> Error {
     Error::Document(crate::Error::Xml("invalid Word XML".into()))
 }
 
+// The relationship an attribute names, also when characters of its
+// identifier are written as references.
+fn named(
+    attribute: &quick_xml::events::attributes::Attribute<'_>,
+    ids: &BTreeSet<String>,
+    decoder: quick_xml::encoding::Decoder,
+) -> Option<String> {
+    let raw = attribute.value.as_ref();
+    if raw.contains(&b'&') {
+        let value = attribute
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
+            .ok()?;
+        return ids.get(value.as_ref()).cloned();
+    }
+    ids.get(std::str::from_utf8(raw).ok()?).cloned()
+}
+
 impl Edit<Package> {
     /// Removing the last reference in a note or comment can also release
     /// a picture or embedded object owned by that story.
@@ -66,10 +83,8 @@ impl Edit<Package> {
                     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
                     for attribute in element.unchecked_attributes() {
                         let attribute = attribute.map_err(|_| xml_error())?;
-                        if let Ok(value) = std::str::from_utf8(attribute.value.as_ref())
-                            && ids.contains(value)
-                        {
-                            found.insert(value.to_owned());
+                        if let Some(id) = named(&attribute, &ids, reader.decoder()) {
+                            found.insert(id);
                         }
                     }
                 },

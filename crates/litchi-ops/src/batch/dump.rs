@@ -1320,6 +1320,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
         odt::marks::finish(out);
+        odt::blocks::finish(out, root, &doc)?;
     }
     Ok(())
 }
@@ -1524,6 +1525,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let warnings = out.warnings.len();
     #[cfg(feature = "odt")]
     let mut native = false;
+    #[cfg(feature = "odt")]
+    let mut blocks = odt::blocks::Blocks::default();
     let first_item = out.items.len();
     let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
@@ -1552,6 +1555,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         }
         match child.kind() {
             ElementKind::Paragraph => {
+                #[cfg(feature = "odt")]
+                blocks.anchor(out, ElementKind::Paragraph);
                 let paragraph_path = format!("{path}/p[{}]", paragraphs + 1);
                 #[cfg(feature = "doc")]
                 if let Node::Doc(node) = &child
@@ -1580,16 +1585,24 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             ElementKind::Table => {
                 let before = out.items.len();
                 table(out, &child, path, tables + 1, doc)?;
+                #[cfg(feature = "odt")]
+                if out.items.len() != before {
+                    blocks.anchor(out, ElementKind::Table);
+                }
                 tables += usize::from(out.format != FileFormat::Docx || out.items.len() != before);
             },
             #[cfg(feature = "odt")]
-            ElementKind::List if out.format == FileFormat::Odt => {
-                if _lists {
-                    odt::list(out, &child, doc, &mut paragraphs, 0)?;
-                } else if !native {
-                    out.skip(&child);
+            ElementKind::List | ElementKind::Section | ElementKind::Heading
+                if out.format == FileFormat::Odt =>
+            {
+                if child.kind() == ElementKind::List && !_lists {
+                    if !native {
+                        out.skip(&child);
+                    }
+                } else {
+                    blocks.body(out, &child, doc, &mut paragraphs, &mut tables)?;
                 }
-                native = true;
+                native |= child.kind() == ElementKind::List;
             },
             // Avoid loading the section inventory or adding a replay
             // operation when the template already supplies this layout.
@@ -1652,6 +1665,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         if let Some(lists) = odt::complete(out, start, _lists, native) {
             return self::body(out, body, path, doc, lists);
         }
+    }
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt {
+        odt::blocks::compact(out, body, first_item, warnings)?;
     }
     Ok(())
 }
@@ -2040,7 +2057,11 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
     #[cfg(feature = "odt")]
+    let first = out.items.len();
+    #[cfg(feature = "odt")]
     let mut run_end = 0;
+    #[cfg(feature = "odt")]
+    let mut notes = [0usize; 2];
     for child in children(paragraph) {
         let child = child?;
         any = true;
@@ -2103,7 +2124,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             },
             #[cfg(feature = "odt")]
             kind if out.format == FileFormat::Odt && odt::marks::is_mark(kind) => {
-                odt::marks::mark(out, &child, path, run_end)?;
+                odt::marks::mark(out, &child, path, run_end, doc, &mut notes)?;
             },
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},
@@ -2117,7 +2138,16 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
     }
     #[cfg(feature = "docx")]
     docx::Breaks::note(out, paragraph, path, &rebuilt)?;
-    if any && rebuilt != text(paragraph)? {
+    if any
+        && let content = text(paragraph)?
+        && rebuilt != content
+    {
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt
+            && odt::blocks::field_text(out, first, paragraph, path, &content)
+        {
+            return Ok(());
+        }
         // Text without a child node of its own (a field result, a content
         // control's runs) is not rebuilt.
         out.warnings.push(Error::new(
@@ -2251,9 +2281,16 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                     .unwrap_or_else(|| (9360 / columns).max(1) as u32);
                 docx::Tables::cell(out, docx, &cell_path, width)?;
             }
+            #[cfg(feature = "odt")]
+            let mut blocks = odt::blocks::Blocks::with_blank();
             let mut paragraphs = 0_usize;
             for child in children(cell) {
                 let child = child?;
+                #[cfg(feature = "odt")]
+                if out.format == FileFormat::Odt {
+                    blocks.block(out, &child, &cell_path, doc, 0)?;
+                    continue;
+                }
                 if child.kind() != ElementKind::Paragraph {
                     out.skip(&child);
                     continue;
