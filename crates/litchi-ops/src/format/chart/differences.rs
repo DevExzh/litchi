@@ -21,6 +21,8 @@ impl Summary {
             && (0..self.series.len()).any(|i| self.series_value(i, "marker").is_some());
         for &(key, spec) in &super::FORMAT_PROPS {
             if !spec.access.get
+                || (matches!(key,FormatKey::Detail(i) if i<24 && i%4==0)
+                    && props.get(Key::wire("colorrule")).is_some())
                 || (spec.name == "lineWidth" && props.get(Key::wire("seriesOutline")).is_some())
                 || (numbered && spec.name == "markerSize" && self.automatic_size())
                 || (numbered && matches!(spec.name, "marker" | "showMarker" | "showMarkers"))

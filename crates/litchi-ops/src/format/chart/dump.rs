@@ -72,6 +72,7 @@ pub(crate) fn embedded(
         }
         props.push(Key::wire("secondaryAxis"), secondary.join(","));
     }
+    source.dump_rule(&mut props);
     let build = |props: &Props<'_>| {
         let _notices = Notices::begin();
         let (spec, axes, format) = input(props).ok()?.into_chart().ok()?;

@@ -44,6 +44,7 @@ mod plot;
 mod points;
 mod preset;
 mod reference;
+mod rules;
 mod series;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
 mod type_changes;
@@ -355,6 +356,7 @@ pub(crate) enum FormatKey {
     ParentLabelLayout,
     Preset,
     ReferenceLine,
+    ColorRule,
     Series(u8),
     Detail(u8),
     SecondaryAxis,
@@ -592,7 +594,11 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
 
 use formatting::extra_alias;
 
-pub(crate) static REFERENCE_ALIASES: &[crate::registry::PropAlias] = &[
+pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &[
+    crate::registry::PropAlias {
+        alias: "conditionalcolor",
+        name: rules::KEY,
+    },
     crate::registry::PropAlias {
         alias: "refline",
         name: reference::KEY,
@@ -606,11 +612,11 @@ pub(crate) static REFERENCE_ALIASES: &[crate::registry::PropAlias] = &[
 fn format_index(key: &str) -> Option<usize> {
     let key = if preset::is_key(key) {
         "preset"
-    } else if REFERENCE_ALIASES
+    } else if let Some(alias) = CHART_ALIASES
         .iter()
-        .any(|a| key.eq_ignore_ascii_case(a.alias))
+        .find(|a| key.eq_ignore_ascii_case(a.alias))
     {
-        reference::KEY
+        alias.name
     } else {
         key
     };
@@ -800,6 +806,10 @@ const CORE_FORMATS: &[(FormatKey, PropSpec)] = &[
         read_write("parentLabelLayout", ValueType::Text),
     ),
     (FormatKey::Preset, write_only("preset", ValueType::Text)),
+    (
+        FormatKey::ColorRule,
+        write_only(rules::KEY, ValueType::Text),
+    ),
     (
         FormatKey::ReferenceLine,
         read_write(reference::KEY, ValueType::Text),
@@ -1264,6 +1274,7 @@ impl AddProps {
             u32::try_from(int()).map_err(|_| invalid("the value cannot be negative", property))
         };
         points::check_markers(&self.requested, key)?;
+        rules::conflicts(&self.requested, key)?;
         if key == FormatKey::ShowMarkers
             && defaults::skip_show(self.variant.map_or(Kind::Column, |v| v.kind), value)
         {
@@ -1273,6 +1284,10 @@ impl AddProps {
         let appearance = &mut self.appearance;
         match key {
             FormatKey::Preset => return self.preset(value),
+            FormatKey::ColorRule => self.formats.push(rules::parse(
+                value,
+                Some(self.variant.unwrap_or(Variant::new(Kind::Column))),
+            )?),
             FormatKey::ReferenceLine => {
                 self.reference = reference::parse(
                     value,
@@ -2079,6 +2094,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
         | FormatKey::Formatting(_)
         | FormatKey::Detail(_)
         | FormatKey::ReferenceLine
+        | FormatKey::ColorRule
         | FormatKey::Preset => return None,
         FormatKey::Colors => {
             let colors: Vec<String> = if appearance.colors.is_empty() {
@@ -2413,8 +2429,18 @@ impl ChartEdit {
     ) -> Result<()> {
         let variant = self.rebuild.as_ref().map(Spec::variant).or(summary.variant);
         points::check_markers(&self.requested, key)?;
+        rules::conflicts(&self.requested, key)?;
         if let FormatKey::Detail(i) = key {
             return self.detail(summary, i, value);
+        }
+        if key == FormatKey::ColorRule {
+            if self.requested.contains(&key) {
+                return Err(Assigned::duplicate(rules::KEY, property));
+            }
+            self.requested.push(key);
+            self.formats
+                .push((None, rules::KEY, rules::parse(value, variant)?));
+            return Ok(());
         }
         if key == FormatKey::ReferenceLine {
             if self.reference.is_some() {
@@ -2764,6 +2790,12 @@ impl ChartEdit {
                 edit.format(&change.format)
                     .map_err(|error| native(error, change.property()))?;
             }
+        }
+        if (!self.series_values.is_empty() || !self.sources.is_empty())
+            && !self.requested.contains(&FormatKey::ColorRule)
+            && let Some(rule) = SeriesFormat::color_rule(edit.value())
+        {
+            self.formats.push((None, "values", rule));
         }
         self.apply_points(&mut edit)?;
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;

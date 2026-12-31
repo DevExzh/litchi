@@ -280,3 +280,6 @@ mod inheritance;
 
 #[path = "chart_points/reference.rs"]
 mod reference;
+
+#[path = "chart_points/rules.rs"]
+mod rules;

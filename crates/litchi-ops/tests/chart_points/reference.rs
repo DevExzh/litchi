@@ -2,7 +2,7 @@
 use super::*;
 use std::io::{Cursor, Read};
 
-fn xml(file: &File) -> String {
+pub(super) fn xml(file: &File) -> String {
     let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut text = String::new();
     let name = zip
@@ -796,6 +796,25 @@ fn embedded_chart_properties_survive_both_replay_modes() {
                     "{format:?} {kind} {dump:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn stretching_the_percentage_axis_does_not_omit_the_chart() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let blank = create(format).unwrap();
+        let chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), "columnPercentStacked")
+            .prop(Key::wire("data"), "Budget:1,2,3")
+            .prop(Key::wire("refline"), "50");
+        let file = blank.add("/Sheet1", chart).unwrap().file;
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            assert_eq!(
+                xml(blank.batch(dump.items(), mode).unwrap().file()),
+                xml(&file)
+            );
         }
     }
 }

@@ -64,7 +64,7 @@ fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<
         // Settings that the chart type does not use make a replay warn.
         let notices = Notices::begin();
         let built = workbook::new_chart(host, &CHART_TABLE, props, &limits).ok()?;
-        notices.collect(Some(props), 0).is_empty().then_some(built)
+        (!notices.ignored()).then_some(built)
     };
     let mut built = build(&props)?;
     let variant = chart.summary().ok()?.variant;
@@ -104,6 +104,7 @@ fn first(chart: &ChartItem, name: String) -> Option<Props<'static>> {
     }
     props.push(Key::wire("name"), name);
     let summary = chart.summary().ok()?;
+    summary.dump_rule(&mut props);
     let count = summary.series.len();
     summary.dump_titles(&mut props);
     let read = |child: usize, wanted: &str| {
