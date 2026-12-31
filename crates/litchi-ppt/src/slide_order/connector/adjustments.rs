@@ -91,6 +91,18 @@ impl DrawingChange {
             f64::from(group.width()) / extent[0],
             f64::from(group.height()) / extent[1],
         ];
+        // PowerPoint draws the newer preset. On promotion only its
+        // outline survives, which would distort rings and arrow heads.
+        // Allow one percent for rounding to integral slide units.
+        if matches!(kind, 0 | 100)
+            && (scale[0] - scale[1]).abs() > scale[0].abs().max(scale[1].abs()) / 100.
+            && crate::record_wire::has_metro_blob(shape)?
+        {
+            let name = odraw::shape_labels(shape)
+                .0
+                .unwrap_or_else(|| shape.id().to_string());
+            return Err(Error::Refused(Refusal::NewerPreset { name }));
+        }
         let Some(rules) = handles(kind) else {
             if scale[0] != scale[1] {
                 return Err(unsupported());

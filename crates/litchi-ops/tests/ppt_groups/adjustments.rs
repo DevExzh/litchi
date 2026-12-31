@@ -136,3 +136,34 @@ fn curved_arrow_second_handle_uses_the_rounded_first_handle() {
         .unwrap();
     assert_eq!(adjustment(copy.file(), true, 1), Some(20572));
 }
+
+#[test]
+fn stretched_newer_presets_keep_their_powerpoint_shape() {
+    let bytes = include_bytes!("../../../../test-data/unified-ops/ppt-groups/preset-groups.ppt");
+    let source = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let ungroup = || Props::from_wire([("UnGroup", "true")]);
+    for slide in [1, 3] {
+        let path = format!("/slide[{slide}]/group[1]");
+        let err = source.set(&path, ungroup()).unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("UnGroup"));
+        assert!(
+            err.message().contains("Ring") && err.message().contains("PowerPoint"),
+            "{err}"
+        );
+        assert!(!err.message().contains("OfficeArt"));
+        assert_eq!(source.to_bytes().unwrap(), &bytes[..]);
+    }
+    for slide in [2, 4] {
+        let path = format!("/slide[{slide}]/group[1]");
+        source.set(&path, ungroup()).unwrap();
+    }
+    assert!(
+        source
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("Ring"))
+    );
+}

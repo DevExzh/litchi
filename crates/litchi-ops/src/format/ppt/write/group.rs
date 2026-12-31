@@ -23,6 +23,7 @@ fn named(key: &str, error: Error) -> Error {
                     litchi_ppt::slide_order::Error::Refused(
                         litchi_ppt::slide_order::Refusal::UnsupportedElement { .. }
                             | litchi_ppt::slide_order::Refusal::GroupAdjustment { .. }
+                            | litchi_ppt::slide_order::Refusal::NewerPreset { .. }
                     )
                 ))
             )
