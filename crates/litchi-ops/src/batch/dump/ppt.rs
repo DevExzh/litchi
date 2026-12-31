@@ -44,6 +44,20 @@ fn click_props(
 }
 
 pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
+    let start = out.items.len();
+    let warnings = out.warnings.len();
+    // Even without the group commands, the members themselves can crowd
+    // out tables and pictures. Rebuild once without them so every drawing
+    // number, link, stack position and connector is recorded in that order.
+    if plan(out, source, false)? {
+        out.items.truncate(start);
+        out.warnings.truncate(warnings);
+        plan(out, source, true)?;
+    }
+    Ok(())
+}
+
+fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
     if let Some(error) = crate::format::ppt::powerpoint95_refusal(source, "dumping") {
         return Err(error);
     }
@@ -56,6 +70,8 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let reader = file.reader()?;
     let mut history = History::default();
     let mut losses = Losses::default();
+    losses.skip_groups = skip_groups;
+    let mut grouped_drawings = false;
     let print = reader
         .live_document_ref()
         .ok()
@@ -130,7 +146,18 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         let mut has_drawings = false;
-        let mut front = pictures.on_slide(replayed).then(Vec::new);
+        let groups = page
+            .shapes()?
+            .iter()
+            .filter(|s| s.as_group().is_some())
+            .count();
+        let grouped = groups != 0 && !skip_groups;
+        if skip_groups {
+            losses.groups += groups;
+        }
+        grouped_drawings |= grouped;
+        let mut restored = 0;
+        let mut front = (pictures.on_slide(replayed) || grouped).then(Vec::new);
         for (at, shape) in page.shapes()?.iter().enumerate() {
             if let ShapeEnum::Table(table) = shape {
                 if tables.collect(replayed, table, &mut losses)
@@ -139,9 +166,11 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                     order.push(Some(at));
                 }
             } else {
-                has_drawings |= drawings::supported(shape);
+                has_drawings |=
+                    (!skip_groups || shape.as_group().is_none()) && drawings::supported(shape);
             }
         }
+        let table_count = front.as_ref().map_or(0, Vec::len);
         // Tables are added after the other drawings, in source order.
         if let Some(order) = &mut front {
             order.reverse();
@@ -153,6 +182,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             };
             let placeholders = drawings::placeholders(layout, added, &bodies);
             let source = (source, reader);
+            let before = drawings.group_count();
             drawings.read(
                 out,
                 source,
@@ -162,11 +192,25 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 &mut losses,
                 front.as_mut(),
             )?;
+            restored = drawings.group_count() - before;
         } else if let Some(order) = &mut front {
             let placeholders = drawings::placeholders(layout, added, &bodies);
             order.extend(placeholders.iter().rev().map(|p| p.map(|p| p.source)));
         }
-        if let Some(order) = front {
+        if grouped && restored < groups {
+            losses::warning(
+                out,
+                Code::UnsupportedElement,
+                format!(
+                    "PPT dump cannot rebuild all groups on /slide[{}]. Some members may appear separately or be missing",
+                    index + 1
+                ),
+            );
+        }
+        if let Some(mut order) = front {
+            if grouped && table_count > 0 {
+                tables.place(replayed, &mut order, table_count);
+            }
             pictures.place(replayed, &order);
         }
         for (slot, body) in bodies.into_iter().enumerate() {
@@ -234,9 +278,22 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     for command in commands {
         keep(out, &mut history, &mut losses, command);
     }
-    let complete =
-        drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses, &mut tables));
-    let tables_complete = tables.write_plain(out, &mut history, &mut losses);
+    let (mut complete, mut pending) = match drawings {
+        Some(drawings) => drawings.write(out, &mut history, &mut losses, &mut tables),
+        None => (true, Vec::new()),
+    };
+    losses.limited |= !complete;
+    // Appending a table or picture never changes earlier drawing numbers.
+    // Place the group revisions last in that case, so their growing file
+    // snapshots cannot displace tables or their subsequent cell merges.
+    // Explicit stacking positions, however, already count a group as one.
+    let later = !pending.is_empty() && !tables.restacks() && !pictures.restacks();
+    if !later {
+        pending = drawings::admit_groups(out, &mut history, pending);
+        complete &= pending.is_empty();
+    }
+    let group_end = out.items.len();
+    let tables_complete = tables.write_plain(out, &mut history, &mut losses, complete);
     let objects = pictures.write(
         reader,
         out,
@@ -245,7 +302,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         complete && tables_complete,
     );
     // Reserve metadata, print settings and embedded objects before optional tables.
-    if !tables.has_merged() {
+    if !tables.has_merged() && !later {
         losses.warn(out);
     }
     // Print settings precede metadata so they need no property streams.
@@ -297,13 +354,44 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             .is_some_and(|item| item.path.as_deref() == Some("/metadata"));
         let before = out.items.len() - usize::from(metadata);
         objects.write(reader, out, &mut history, &mut omitted, before);
+        losses.limited |= omitted.limited;
         omitted.warn(out);
     }
-    if tables.has_merged() {
-        tables.write_merged(out, &mut history, &mut losses);
+    let crowded = !later && !pending.is_empty();
+    if crowded {
+        drawings::finish_groups(out, &history, group_end, std::mem::take(&mut pending));
+    }
+    if tables.has_merged() || later {
+        tables.write_merged(out, &mut history, &mut losses, crowded);
         losses.warn(out);
     }
-    file.check_source()
+    if later && !losses.limited {
+        if !losses.uncertain {
+            pending = drawings::admit_groups(out, &mut history, pending);
+        }
+        drawings::finish_groups(out, &history, out.items.len(), pending);
+    }
+    file.check_source()?;
+    Ok(grouped_drawings && losses.limited)
+}
+
+fn stack(
+    out: &mut Out,
+    history: &mut History,
+    slide: usize,
+    kind: &str,
+    ordinal: usize,
+    z: usize,
+) -> bool {
+    if out.items.len() >= SemanticLimits::default().max_operations()
+        || !history.revision(&[slide], 64, None)
+    {
+        return false;
+    }
+    let mut props = Props::new();
+    push(&mut props, "zorder", z.to_string().into());
+    out.set(&format!("/slide[{slide}]/{kind}[{ordinal}]"), props);
+    true
 }
 
 /// Adds a command of one revision if a replay has room for it, or counts it

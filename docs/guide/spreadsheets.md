@@ -561,7 +561,7 @@ You can set either band independently. Both keys are write-only.
 
 On `/Sheet1/picture[1]`, set `src` to an image file path or a base64
 data URI to replace an embedded image while keeping its anchor. The edit
-refuses linked images and shared image relationships.
+refuses linked images and shared raster-only image relationships.
 
 Use `set` with a single row or column path, such as `/Sheet1/row[3]` or
 `/Sheet1/col[B]`. Layout edits require an unprotected worksheet with full
@@ -1164,6 +1164,14 @@ Remove each `ole` node before deleting its worksheet to remove the stored
 files as well.
 
 ## XLS, XLSX and XLSB pictures
+
+In XLSX and XLSB, `src` accepts SVG files and base64 SVG data URIs.
+Setting `src` replaces the image Excel displays and keeps the anchor, crop,
+alt text and link. A raster source removes the old SVG from the picture.
+A new SVG includes a transparent PNG for readers without SVG support.
+Setting the same SVG again keeps its existing preview. Other pictures that
+use the old image keep it. When the images would exceed the replay limit,
+an XLSX dump keeps the PNG preview and warns that it omitted the SVG.
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical

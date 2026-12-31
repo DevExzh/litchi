@@ -28,7 +28,7 @@ use litchi_drawingml::{chart::edit::formatting::Fill, geom::Preset, line::Preset
 /// A text box of the main story and the blocks of its own story.
 pub(super) struct TextBox {
     pub(super) shape: std::sync::Arc<litchi_docx::textbox::TextBox>,
-    story: Option<litchi_docx::textbox::Story>,
+    pub(super) story: Option<litchi_docx::textbox::Story>,
     blocks: std::sync::OnceLock<litchi_docx::Blocks>,
 }
 
