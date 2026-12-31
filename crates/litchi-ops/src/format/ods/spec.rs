@@ -917,7 +917,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "set",
         "cell",
         "formatting-properties",
-        "Cell formatting preserves distinct reproducible base styles. Unsupported data styles and custom multi-section number codes require separate edits. Only recognized number styles read back as codes. A number format change keeps cached display text. Dumps omit unsupported cell formatting.",
+        "You can format cells with different styles together, but some custom styles and number formats cannot be edited or replayed.",
     ),
     operation_gap(
         "set",

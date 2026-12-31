@@ -3889,7 +3889,7 @@
       "context": "formatting-properties",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Cell formatting preserves distinct reproducible base styles. Unsupported data styles and custom multi-section number codes require separate edits. Only recognized number styles read back as codes. A number format change keeps cached display text. Dumps omit unsupported cell formatting."
+      "reason": "You can format cells with different styles together, but some custom styles and number formats cannot be edited or replayed."
     },
     {
       "subject": "operation",
