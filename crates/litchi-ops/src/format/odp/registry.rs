@@ -22,6 +22,7 @@ pub(crate) enum Setter {
     Members,
     Ungroup,
     Alt,
+    Label(usize),
     Source,
     Crop(u8),
     Link,
@@ -398,7 +399,9 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 2> = {
         }
         i += 1;
     }
-    entries[5].access = Access::Set(Setter::Placeholder);
+    entries[5].access = Access::Set(Setter::Label(0));
+    entries[6].access = Access::Set(Setter::Label(1));
+    entries[7].access = Access::Set(Setter::Placeholder);
     place_placement(&mut entries, SHAPE_PROPS.len());
     compact(
         entries,

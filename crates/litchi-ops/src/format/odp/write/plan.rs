@@ -224,6 +224,25 @@ fn plan_node(
                     value: Some(role),
                 });
             }
+            if values.labels.iter().any(Option::is_some) {
+                for value in values.labels.iter().flatten() {
+                    plan.staged = plan.staged.saturating_add(value.len());
+                }
+                let shape = node.object().expect("shape label target");
+                let change = Change::SetShapeLabels {
+                    object: object.clone(),
+                    labels: values.labels,
+                };
+                // Expand an empty drawing before editing its start tag.
+                // A new click listener is positioned relative to the labels.
+                if values.link.is_some()
+                    || node.file().content_xml()?[shape.range()].ends_with("/>")
+                {
+                    plan.cell_text.push(change);
+                } else {
+                    plan.changes.push(change);
+                }
+            }
             if let Some(link) = values.link {
                 plan.staged = plan.staged.saturating_add(link.len());
                 plan.changes
