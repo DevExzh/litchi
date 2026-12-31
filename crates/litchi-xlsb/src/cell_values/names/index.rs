@@ -7,6 +7,23 @@ use crate::raw::{Header, Kind, Limits, Records, kind};
 use litchi_opc::{OpcPackage, PackURI};
 use litchi_sheet::Cell;
 
+/// Return the local operand of an explicitly qualified name. Other
+/// supporting links have their own name tables and must stay untouched.
+pub(super) fn qualified_name(
+    context: Option<&crate::package::formula::Context>,
+    token: &Token,
+) -> Option<u32> {
+    if let Token::ExternalName {
+        sheet_index,
+        name_index,
+    } = token
+        && context?.workbook_name_xti(*sheet_index)
+    {
+        return Some(*name_index);
+    }
+    None
+}
+
 /// A BIFF12 formula may have a reference, value, or array-class name token.
 /// This filter only establishes absence. All mutations use parser-proven spans.
 fn may_contain_name(bytes: &[u8], removed: u32, count: u32) -> bool {
@@ -126,18 +143,7 @@ impl Removal<'_> {
                 | crate::formula::Error::Encoding(_)) => other.into(),
             })?;
         for (token, span) in tokens {
-            let token = match token {
-                Token::ExternalName {
-                    sheet_index,
-                    name_index,
-                } if self
-                    .context
-                    .is_some_and(|c| c.workbook_name_xti(sheet_index)) =>
-                {
-                    Token::Name(name_index)
-                },
-                other => other,
-            };
+            let token = qualified_name(self.context, &token).map_or(token, Token::Name);
             match token {
                 Token::Name(index) if index > self.count => return Err(self.opaque(record)),
                 Token::Name(index) if index >= self.removed => {

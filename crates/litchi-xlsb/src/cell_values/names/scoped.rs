@@ -36,14 +36,12 @@ impl<'a> Scoped<'a> {
 
     fn references<'b>(&self, tokens: &'b [Token]) -> impl Iterator<Item = usize> + use<'a, 'b> {
         let context = self.context;
-        tokens.iter().filter_map(move |token| match token {
-            Token::ExternalName {
-                sheet_index,
-                name_index,
-            } if context.is_some_and(|c| c.workbook_name_xti(*sheet_index)) => {
-                name_index.checked_sub(1).map(|i| i as usize)
-            },
-            _ => token.name_ordinal(),
+        tokens.iter().filter_map(move |token| {
+            token.name_ordinal().or_else(|| {
+                index::qualified_name(context, token)
+                    .and_then(|i| i.checked_sub(1))
+                    .map(|i| i as usize)
+            })
         })
     }
 
