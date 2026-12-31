@@ -100,6 +100,7 @@ where
             buf,
             scenarios: None,
             formula_groups: Vec::new(),
+            has_what_if_tables: false,
             merged_cells: Vec::new(),
             hyperlinks: Vec::new(),
             column_infos,
@@ -263,12 +264,13 @@ where
                         return Ok(flow);
                     }
                 },
-                DataRecord::Other => {},
+                DataRecord::Other => self.has_what_if_tables |= typ == kind::TABLE,
             }
         }
     }
 
     pub(crate) fn publish(self, worksheet: &mut crate::sheet::Worksheet) -> ToleranceReport {
+        worksheet.has_what_if_tables = self.has_what_if_tables;
         worksheet.set_scenarios(self.scenarios);
         // Transfer advanced features from reader to worksheet
         for merged in self.merged_cells {
@@ -303,10 +305,10 @@ where
             |group| group.range,
         )?;
         let group = match role {
-            GroupRole::Definition(frame) => {
+            GroupRole::Definition(anchor, frame) => {
                 let group = Arc::new(frame.into_owned());
                 self.iter.next_record()?;
-                self.formula_groups.push(Arc::clone(&group));
+                self.formula_groups.push((anchor, Arc::clone(&group)));
                 Some(group)
             },
             GroupRole::Member(group) => Some(group),
@@ -457,6 +459,27 @@ where
             }
         }
 
+        Ok(())
+    }
+
+    /// Excel repeats the indexed style inside an extended rule. The
+    /// nested records have four extra bytes before the regular DXF fields.
+    pub(super) fn read_inline_style(&mut self) -> Result<()> {
+        let invalid = || Error::InvalidFormat("invalid inline conditional format style");
+        let style = self.iter.next_record()?;
+        if self.buf != [0, 0, 0, 0, 1, 0, 0, 0] || style.kind != kind::DXF {
+            return Err(invalid());
+        }
+        let data = self
+            .iter
+            .payload(style)
+            .strip_prefix(&[0; 4])
+            .ok_or_else(invalid)?;
+        crate::conditional_formatting::edit::DifferentialStyle::parse(data, self.raw_limits)?;
+        let end = self.iter.next_record()?;
+        if end.kind != kind::END_DXFS || !self.iter.payload(end).is_empty() {
+            return Err(invalid());
+        }
         Ok(())
     }
 

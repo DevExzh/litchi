@@ -640,3 +640,78 @@ fn pivot_cache_without_a_worksheet_pivot_has_no_pivot_node() {
         assert_code(&error, Code::PathNotFound);
     }
 }
+
+#[test]
+fn dump_identifies_the_sheet_with_out_of_order_merged_cells() {
+    use litchi_xlsb::merged_cells::MergedCell;
+    let mut book = Builder::new();
+    book.add_worksheet(builder::Worksheet::new("First"));
+    let mut sheet = builder::Worksheet::new("Second");
+    sheet.add_merged_cell(MergedCell::new(0, 0, 0, 1));
+    sheet.add_merged_cell(MergedCell::new(2, 2, 0, 1));
+    book.add_worksheet(sheet);
+    let mut package = book.build().unwrap().into_opc();
+    let uri = PackURI::new("/xl/worksheets/sheet2.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut bytes = part.blob().to_vec();
+    let mut records =
+        litchi_xlsb::raw::Records::new(part.blob(), litchi_xlsb::raw::Limits::DEFAULT);
+    let mut row = |number: u32| {
+        let record = records
+            .find(|r| r.as_ref().unwrap().kind() == litchi_xlsb::raw::kind::MERGE_CELL)
+            .unwrap()
+            .unwrap();
+        let start = records.offset() - record.payload().len();
+        bytes[start..start + 4].copy_from_slice(&number.to_le_bytes());
+        bytes[start + 4..start + 8].copy_from_slice(&number.to_le_bytes());
+    };
+    row(2);
+    row(0);
+    part.set_blob(bytes);
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    for file in both(&input) {
+        let err = file.dump().err().unwrap();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert!(
+            err.message().contains("/sheet[2]") && err.message().contains("merged cells"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn query_table_captions_bind_row_predicates_and_structured_references() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let data = include_bytes!(
+        "../../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let mut package = OpcPackage::from_bytes(data, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/tables/table1.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut records = Records::new(part.blob(), Limits::DEFAULT);
+    let col = records
+        .by_ref()
+        .filter_map(std::result::Result::ok)
+        .filter(|r| r.kind() == kind::BEGIN_LIST_COL)
+        .nth(1)
+        .unwrap();
+    let mut payload = col.payload().to_vec();
+    payload[20..24].copy_from_slice(&17u32.to_le_bytes());
+    payload.splice(24..28, [2, 0, 0, 0, b'1', 0, b'7', 0]);
+    let mut bytes = part.blob()[..col.offset()].to_vec();
+    litchi_xlsb::raw::Encoder::new(&mut bytes, Limits::DEFAULT)
+        .write_record(col.kind(), &payload)
+        .unwrap();
+    bytes.extend_from_slice(&part.blob()[records.offset()..]);
+    part.set_blob(bytes);
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    for file in both(&input) {
+        for query in ["row[Quantity>1]", "row[col.17>1]"] {
+            assert_eq!(query_paths(&file, query).unwrap().len(), 4);
+        }
+        let cell = file.get("/sheet[3]/B4").unwrap();
+        assert!(node_json(&cell, ViewOptions::default()).contains("SUM(Table1[Quantity])"));
+    }
+}

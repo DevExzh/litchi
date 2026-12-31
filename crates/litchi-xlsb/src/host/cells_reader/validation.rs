@@ -238,12 +238,27 @@ where
 
     pub(super) fn consume_extension_data_validations(&mut self, expected_count: u32) -> Result<()> {
         let start = self.data_validations.len();
+        let mut prelude = Prelude::default();
         loop {
             self.buf.clear();
             let typ = self.iter.read_type()?;
             let _ = self.iter.fill_buffer(&mut self.buf)?;
+            // An extended rule can have the same ACUID prefix as a classic
+            // rule. Its formula list belongs to the FRT header itself.
+            match prelude.feed(typ, &self.buf, self.raw_limits)? {
+                Step::Other => {},
+                Step::Begin | Step::End { list: false } => continue,
+                Step::Content if typ == kind::REVISION_PTR && self.buf.len() == 16 => continue,
+                _ => {
+                    return Err(Error::Unrecognized {
+                        typ: "BrtDVal14 identifier",
+                        val: "expected a worksheet validation identifier",
+                    });
+                },
+            }
             match typ {
                 kind::D_VAL14 => {
+                    prelude.take_list()?;
                     let location = u32::try_from(self.data_validations.len()).unwrap_or(u32::MAX);
                     self.data_validations
                         .push(Validation::parse_extension14_with(
@@ -255,6 +270,7 @@ where
                         )?);
                 },
                 kind::END_D_VALS14 => {
+                    prelude.finish()?;
                     if !self.buf.is_empty() {
                         return Err(Error::InvalidLength {
                             expected: 0,
@@ -410,11 +426,16 @@ where
         rule: &mut Rule,
         base: (u32, u32),
     ) -> Result<()> {
+        let mut inline_style = false;
         loop {
             self.buf.clear();
             let typ = self.iter.read_type()?;
             let _ = self.iter.fill_buffer(&mut self.buf)?;
             match typ {
+                kind::BEGIN_DXFS if !inline_style && rule.dxf_id.is_some() => {
+                    self.read_inline_style()?;
+                    inline_style = true;
+                },
                 kind::BEGIN_COLOR_SCALE14 => {
                     if rule.color_scale14.is_some() || !self.buf.is_empty() {
                         return Err(Error::Unrecognized {
@@ -515,7 +536,7 @@ where
                             val: "duplicate record or nonempty payload",
                         });
                     }
-                    rule.color_scale = Some(self.consume_color_scale(base)?);
+                    rule.color_scale = Some(self.consume_color_scale(base, rule.priority)?);
                 },
                 kind::BEGIN_DATABAR => {
                     if rule.data_bar.is_some() {
@@ -525,7 +546,7 @@ where
                         });
                     }
                     let begin = self.buf.clone();
-                    rule.data_bar = Some(self.consume_data_bar(&begin, base)?);
+                    rule.data_bar = Some(self.consume_data_bar(&begin, base, rule.priority)?);
                 },
                 kind::BEGIN_ICON_SET => {
                     if rule.icon_set.is_some() {
@@ -535,7 +556,7 @@ where
                         });
                     }
                     let begin = self.buf.clone();
-                    rule.icon_set = Some(self.consume_icon_set(&begin, base)?);
+                    rule.icon_set = Some(self.consume_icon_set(&begin, base, rule.priority)?);
                 },
                 kind::CF_RULE_EXT => {
                     if rule.classic_extension_guid.is_some() {
@@ -653,7 +674,18 @@ where
         }
     }
 
-    pub(super) fn consume_color_scale(&mut self, base: (u32, u32)) -> Result<Scale> {
+    fn threshold(&mut self, base: (u32, u32), priority: u32) -> Result<Value> {
+        Ok(Value::parse_with_tolerance(
+            &self.buf,
+            base,
+            self.formula_context,
+            self.raw_limits,
+            priority,
+            &mut Tolerance::recording(&mut self.tolerance),
+        )?)
+    }
+
+    pub(super) fn consume_color_scale(&mut self, base: (u32, u32), priority: u32) -> Result<Scale> {
         let mut cfvos = Vec::new();
         let mut colors = Vec::new();
         loop {
@@ -661,12 +693,7 @@ where
             let typ = self.iter.read_type()?;
             let _ = self.iter.fill_buffer(&mut self.buf)?;
             match typ {
-                kind::CFVO if colors.is_empty() => cfvos.push(Value::parse_with_context(
-                    &self.buf,
-                    base,
-                    self.formula_context,
-                    self.raw_limits,
-                )?),
+                kind::CFVO if colors.is_empty() => cfvos.push(self.threshold(base, priority)?),
                 kind::COLOR => colors.push(Color::parse(&self.buf, self.raw_limits)?),
                 kind::END_COLOR_SCALE if self.buf.is_empty() => break,
                 _ => {
@@ -755,7 +782,12 @@ where
         super::semantic::build_color_scale(cfvos, colors, "BrtBeginColorScale14 collection", true)
     }
 
-    pub(super) fn consume_data_bar(&mut self, begin: &[u8], base: (u32, u32)) -> Result<Bar> {
+    pub(super) fn consume_data_bar(
+        &mut self,
+        begin: &[u8],
+        base: (u32, u32),
+        priority: u32,
+    ) -> Result<Bar> {
         if begin.len() != 3 || begin[0] > begin[1] || begin[1] > 100 || begin[2] > 1 {
             return Err(Error::Unrecognized {
                 typ: "BrtBeginDatabar",
@@ -769,12 +801,7 @@ where
             let typ = self.iter.read_type()?;
             let _ = self.iter.fill_buffer(&mut self.buf)?;
             match typ {
-                kind::CFVO if color.is_none() => cfvos.push(Value::parse_with_context(
-                    &self.buf,
-                    base,
-                    self.formula_context,
-                    self.raw_limits,
-                )?),
+                kind::CFVO if color.is_none() => cfvos.push(self.threshold(base, priority)?),
                 kind::COLOR if color.is_none() => {
                     color = Some(Color::parse(&self.buf, self.raw_limits)?)
                 },
@@ -903,7 +930,12 @@ where
         })
     }
 
-    pub(super) fn consume_icon_set(&mut self, begin: &[u8], base: (u32, u32)) -> Result<IconSet> {
+    pub(super) fn consume_icon_set(
+        &mut self,
+        begin: &[u8],
+        base: (u32, u32),
+        priority: u32,
+    ) -> Result<IconSet> {
         if begin.len() != 6 {
             return Err(Error::InvalidLength {
                 expected: 6,
@@ -931,12 +963,7 @@ where
             let typ = self.iter.read_type()?;
             let _ = self.iter.fill_buffer(&mut self.buf)?;
             match typ {
-                kind::CFVO => cfvos.push(Value::parse_with_context(
-                    &self.buf,
-                    base,
-                    self.formula_context,
-                    self.raw_limits,
-                )?),
+                kind::CFVO => cfvos.push(self.threshold(base, priority)?),
                 kind::END_ICON_SET if self.buf.is_empty() => break,
                 _ => {
                     return Err(Error::Unrecognized {

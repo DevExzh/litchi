@@ -93,11 +93,25 @@ impl<'a> Compiler<'a> {
             CompileExpr::Area(first, last) => {
                 match encoding {
                     FormulaEncoding::Cell => {
+                        use crate::formula::order_axis;
+                        let (mut first, mut last) = (*first, *last);
+                        order_axis(
+                            &mut first.row,
+                            &mut last.row,
+                            &mut first.row_relative,
+                            &mut last.row_relative,
+                        );
+                        order_axis(
+                            &mut first.col,
+                            &mut last.col,
+                            &mut first.col_relative,
+                            &mut last.col_relative,
+                        );
                         output.push(0x25); // PtgArea, REFERENCE class
                         output.extend_from_slice(&first.row.to_le_bytes());
                         output.extend_from_slice(&last.row.to_le_bytes());
-                        output.extend_from_slice(&reference_column_bits(*first).to_le_bytes());
-                        output.extend_from_slice(&reference_column_bits(*last).to_le_bytes());
+                        output.extend_from_slice(&reference_column_bits(first).to_le_bytes());
+                        output.extend_from_slice(&reference_column_bits(last).to_le_bytes());
                     },
                     FormulaEncoding::Offset {
                         base_row, base_col, ..

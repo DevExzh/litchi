@@ -116,17 +116,14 @@ impl Docx {
         let paragraph = kind.eq_ignore_ascii_case("p") || kind.eq_ignore_ascii_case("paragraph");
         let run = kind.eq_ignore_ascii_case("r") || kind.eq_ignore_ascii_case("run");
         if (paragraph || run)
-            && parent
-                .address
-                .steps()
-                .iter()
-                .any(|s| s.kind == Kind::TextBox || is_story(s.kind))
-            && let Some(meta) =
-                super::structure::tracked::Insertion::parse(node.props())?.and_then(|p| p.metadata)
+            && super::structure::tracked::stories::secondary(parent)
+            && let Some(request) = super::structure::tracked::Insertion::parse(node.props())?
+            && let Some(meta) = request.metadata
         {
-            return Err(error(Code::UnsupportedProperty,
-                "tracking additions in headers, footers, notes and text boxes is unavailable. Add the text without tracking or edit the main body")
-                .with_property_wire(meta.key));
+            return meta
+                .add_story(self, editor, parent, node, &request.props, paragraph)
+                .map(Ok)
+                .map_err(|e| meta.refusal(e));
         }
         if paragraph && parent.element_kind() == Kind::TextBox {
             return self.add_box_paragraph(editor, parent, node).map(Ok);
@@ -278,13 +275,37 @@ impl Docx {
         path: &ElementPath,
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
+        let run = super::structure::new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
+        let (at, ordinal) = self.story_run_anchor(parent, node)?;
+        let mut edit = self.story_edit(editor)?;
+        let WorkEdit::Eager(eager) = &mut edit else {
+            return Err(error(
+                Code::InternalError,
+                "a story edit needs the package editor",
+            ));
+        };
+        eager.edit_story(target(key), |story| -> Result<Position> {
+            Ok(story.insert_run_at(path, at, &run)?)
+        })?;
+        let commit = edit.commit(self)?;
+        Ok((
+            commit,
+            path_with(parent, Some((Kind::Run, Position::new(ordinal)))),
+        ))
+    }
+
+    pub(super) fn story_run_anchor(
+        &self,
+        parent: &Node<'_>,
+        node: &NewNode<'_>,
+    ) -> Result<(Option<Position>, usize)> {
         let Value::Paragraph { paragraph, .. } = &parent.value else {
             return Err(error(
                 Code::InternalError,
                 "a paragraph node holds no paragraph",
             ));
         };
-        let run = super::structure::new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
+
         let locations = run_locations(self, paragraph)?;
         let index = super::nested::sibling_position(
             self,
@@ -306,21 +327,7 @@ impl Docx {
                 },
             },
         };
-        let mut edit = self.story_edit(editor)?;
-        let WorkEdit::Eager(eager) = &mut edit else {
-            return Err(error(
-                Code::InternalError,
-                "a story edit needs the package editor",
-            ));
-        };
-        eager.edit_story(target(key), |story| -> Result<Position> {
-            Ok(story.insert_run_at(path, at, &run)?)
-        })?;
-        let commit = edit.commit(self)?;
-        Ok((
-            commit,
-            path_with(parent, Some((Kind::Run, Position::new(ordinal)))),
-        ))
+        Ok((at, ordinal))
     }
 
     /// `remove` of story paragraphs and runs; `Err(editor)` when no target

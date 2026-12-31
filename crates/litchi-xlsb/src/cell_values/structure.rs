@@ -3860,7 +3860,7 @@ fn removal_candidate(
     let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed)?;
     let mut names = super::names::Scoped::new(workbook, &removed);
     reject_surviving_binary_sheet_dependencies(
-        &workbook.package,
+        workbook,
         &modeled_parts,
         &dropped_tables,
         workbook.raw_limits_value(),
@@ -4214,12 +4214,14 @@ fn modeled_sheet_removal_parts(
 }
 
 fn reject_surviving_binary_sheet_dependencies(
-    package: &litchi_opc::OpcPackage,
+    workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     dropped_tables: &HashSet<u32>,
     raw_limits: crate::raw::Limits,
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
+    let package = &workbook.package;
+    let mut blocked = children::FormulaDependency::default();
     for part in package.iter_parts() {
         if !part
             .content_type()
@@ -4234,11 +4236,27 @@ fn reject_surviving_binary_sheet_dependencies(
             let record = item?;
             match record.kind() {
                 kind::AC_BEGIN if children::layout(&mut stream)? => {},
-                kind::FRT_BEGIN | kind::AC_BEGIN | kind::ARR_FMLA | kind::SHR_FMLA => {
+                kind::FRT_BEGIN
+                    if children::rule_extension(
+                        &mut stream,
+                        raw_limits,
+                        names,
+                        dropped_tables,
+                    )? => {},
+                kind::ARR_FMLA | kind::SHR_FMLA => {
+                    let what = if record.kind() == kind::ARR_FMLA {
+                        "array formula"
+                    } else {
+                        "shared formula"
+                    };
+                    blocked.record(part.partname(), what);
+                    break;
+                },
+                kind::FRT_BEGIN | kind::AC_BEGIN => {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,
-                        "edit",
-                        "sheet removal requires a disposition for a surviving worksheet extension or formula-group record",
+                        "remove_sheet",
+                        "a worksheet extension may refer to the selected sheet. Check its references in Excel before deleting the sheet",
                     ));
                 },
                 kind::D_VAL
@@ -4286,7 +4304,7 @@ fn reject_surviving_binary_sheet_dependencies(
             }
         }
     }
-    Ok(())
+    blocked.check(workbook, false)
 }
 
 fn canonical_sheet_removal_target(
@@ -4435,7 +4453,7 @@ fn rewrite_workbook_remove(
     positions: &[usize],
     removed: &[bool],
     remaining: &[usize],
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
     raw_limits: crate::raw::Limits,
@@ -4669,10 +4687,17 @@ fn check_name_formula(
     removed: &[bool],
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
-    let definition =
-        crate::named_ranges::parse(payload, raw_limits).map_err(map_named_range_error)?;
+    // The workbook already admitted and reported repairs to these names.
+    // Use the same grammar while inspecting the untouched declaration.
+    let (definition, _, _) = crate::named_ranges::details(
+        payload,
+        0,
+        crate::leniency::Tolerance::recording(&mut crate::ToleranceReport::default()),
+        raw_limits,
+    )
+    .map_err(map_named_range_error)?;
     let formula = definition.formula.as_deref().unwrap_or_default();
     let scope = definition
         .sheet_id
@@ -4740,11 +4765,25 @@ fn check_formula_targets(
         let Some(xti) = formula_xti(&token)? else {
             continue;
         };
+        if matches!(token, Token::ExternalName { .. }) && context.workbook_name_xti(xti) {
+            // The declaration, rather than the XTI, determines the scope.
+            continue;
+        }
         // PtgRef3d and PtgArea3d keep their coordinates. The shared XTI
         // becomes a deleted sheet, or shrinks to the surviving endpoints.
         if name_formula_xti_removed(context, xti, removed, scope)?
             && !matches!(token, Token::CellRef3d { .. } | Token::AreaRef3d { .. })
         {
+            if let Token::TableReference(_) = token
+                && let Some(link) = context.external_sheets.get(usize::from(xti))
+                && let Ok(tab) = usize::try_from(link.first_sheet)
+                && link.first_sheet == link.last_sheet
+            {
+                return Err(Error::GridDependency {
+                    reason: format!("a formula refers to a table on /sheet[{}]. Redirect it in Excel before deleting the sheet",tab + 1).into_boxed_str(),
+                    placement: false,
+                });
+            }
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "remove_sheet",

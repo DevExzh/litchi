@@ -36,6 +36,9 @@ pub(crate) const MAX_RUN_AUTHORED: usize = 8 * 1024 * 1024;
 /// limit by itself, and the refusal must name its own item.
 pub(crate) const MAX_APPEND_AUTHORED: usize = 2 * 1024 * 1024;
 
+/// Keep typed Writer cells within the XML, staging and patch budgets.
+pub(crate) const VALUE_GROUP: usize = 1024;
+
 /// A run of planned sets sharing one leaf edit.
 pub(crate) struct Run {
     base: Odt,
@@ -54,6 +57,7 @@ pub(crate) struct Run {
     formatting: Option<NodeId>,
     operations: usize,
     staged_bytes: usize,
+    renamed: bool,
     /// Upper bound of the markup the appends and their formatting author.
     authored: usize,
     /// Source ranges of nodes the run edits, by start offset: `(end, node)`.
@@ -93,6 +97,7 @@ impl Run {
             formatting: None,
             operations: 0,
             staged_bytes: 0,
+            renamed: false,
             authored: 0,
             touched: BTreeMap::new(),
             replaced: BTreeMap::new(),
@@ -543,10 +548,33 @@ impl Run {
             return true;
         }
         let BodyPlan { id, range, staged } = plan;
+        // Resolve a formula against the table names published by earlier sets.
+        if staged.value.is_some()
+            && (self.renamed
+                || self.operations >= VALUE_GROUP
+                || self.staged_bytes.saturating_add(plan.staged_bytes())
+                    > self.limits.max_staged_bytes())
+        {
+            return true;
+        }
         if plan.operations() == 0
             && (!self.styles.is_empty()
                 || self.touched.range(range.clone()).next().is_some()
                 || self.formatting == Some(*id))
+        {
+            return true;
+        }
+        // An earlier input edit can have invalidated this cached result
+        // without touching the formula's own path.
+        if staged.reads_paragraph
+            && staged.value.is_none()
+            && !self.touched.is_empty()
+            && self
+                .base
+                .body()
+                .ok()
+                .and_then(|body| body.node(*id))
+                .is_some_and(|node| node.kind() == LeafKind::Cell && node.has_cell_formula())
         {
             return true;
         }
@@ -673,6 +701,11 @@ impl Run {
             self.limits.max_staged_bytes(),
         )?;
         plan.stage(&mut self.edit)?;
+        self.renamed |= plan
+            .staged
+            .attributes
+            .iter()
+            .any(|(key, _)| *key == super::Attribute::Name);
         if self.has_appends() {
             self.authored = self.authored.saturating_add(self.formatting_size(&plan));
             self.formatting = Some(plan.id);
@@ -762,6 +795,28 @@ pub(crate) fn starts_outline(item: &crate::BatchItem<'_>) -> bool {
 // to be resolved after a preceding edit and is handled individually.
 fn inline_key(key: &str) -> bool {
     super::spec::RUN_PROPS[2..].iter().any(|p| p.name == key)
+}
+
+/// Sets on cell paragraphs, their runs and the final typed value sets
+/// can share a native edit even when the document has no outline.
+pub(crate) fn cell_command(item: &crate::BatchItem<'_>) -> bool {
+    let Some(path) = item.path.as_deref().or(item.parent.as_deref()) else {
+        return false;
+    };
+    if !path.starts_with("/body/") || !path.contains("/tbl[") || !path.contains("/tc[") {
+        return false;
+    }
+    match item.command.as_str() {
+        "set" => {
+            path.ends_with("/p[1]")
+                || item
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.get(crate::Key::wire("value")).is_some())
+        },
+        "add" => item.kind.as_deref() == Some("run") && path.ends_with("/p[1]"),
+        _ => false,
+    }
 }
 
 pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {

@@ -282,7 +282,7 @@ fn unsupported_kind(kind: R, reason: &str) -> Error {
     .with_format(litchi_core::FileFormat::Docx)
 }
 
-fn word(ns: ResolveResult<'_>) -> bool {
+pub(super) fn word(ns: ResolveResult<'_>) -> bool {
     matches!(ns, ResolveResult::Bound(ns) if matches!(ns.as_ref(), b"http://schemas.openxmlformats.org/wordprocessingml/2006/main" | b"http://purl.oclc.org/ooxml/wordprocessingml/main"))
 }
 

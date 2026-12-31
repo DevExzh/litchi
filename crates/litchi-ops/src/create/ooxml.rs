@@ -87,7 +87,15 @@ pub(crate) fn template_info(
         && rels
             .iter()
             .any(|rel| rel.reltype() == litchi_opc::constants::relationship_type::VBA_PROJECT);
-    (ext, vba)
+    // The main part type determines the required suffix, even when a
+    // macro-enabled document does not yet contain a project.
+    let required = ext.or(match content_type {
+        ct::WML_DOCUMENT_MACRO_MAIN => Some("docm"),
+        ct::PML_PRES_MACRO_MAIN => Some("pptm"),
+        ct::PML_SLIDESHOW_MACRO_MAIN => Some("ppsm"),
+        _ => None,
+    });
+    (required, vba)
 }
 
 pub(crate) fn blank(
