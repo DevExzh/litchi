@@ -1,6 +1,7 @@
 //! Reserve BIFF8 palette entries before changing any XF or font.
 
 use super::{CellAppearance, Color, Globals, Result, Styles, stream, u16_at};
+use crate::chart::wire::{AREA_FORMAT, LINE_FORMAT, MARKER_FORMAT, TEXT, TICK};
 
 #[derive(Default)]
 struct Used(u64);
@@ -52,6 +53,11 @@ impl Used {
                     return;
                 };
                 let style = rule.style();
+                if let Some(crate::conditional_format::ConditionalNumberFormat::Custom(code)) =
+                    style.number_format()
+                {
+                    self.number_format(code);
+                }
                 if let Some(font) = style.font() {
                     self.reserve(font.color_index() as u16);
                 }
@@ -77,15 +83,25 @@ impl Used {
                 }
             },
             0x023e if data.len() >= 8 => self.reserve(u16_at(data, 6)), // Window2 grid lines
-            stream::BOF if data.len() <= 16 => {},
-            // Preserve possible indexed fallbacks in opaque chart and drawing data.
-            stream::MSO_DRAWING
-            | stream::MSO_DRAWING_GROUP
-            | stream::OBJ
-            | stream::BOF
-            | 0x1000..=0x1068 => {
-                for &byte in data {
-                    self.reserve(u16::from(byte & 0x7f));
+            LINE_FORMAT | MARKER_FORMAT | AREA_FORMAT | TICK | TEXT => {
+                let fields = match kind {
+                    LINE_FORMAT => 10..12,
+                    MARKER_FORMAT | AREA_FORMAT => 12..16,
+                    _ => 26..28,
+                };
+                if let Some(indices) = data.get(fields) {
+                    for index in indices.chunks_exact(2) {
+                        self.reserve(u16_at(index, 0));
+                    }
+                }
+            },
+            // The palette-index form of OfficeArtCOLORREF carries the
+            // index in its low word and fPaletteIndex in the high byte.
+            stream::MSO_DRAWING | stream::MSO_DRAWING_GROUP | stream::OBJ | 0x1066 => {
+                for color in data.windows(4) {
+                    if color[1..] == [0, 0, 1] {
+                        self.reserve(color[0].into());
+                    }
                 }
             },
             // Differential formats can pack adjacent 7-bit fill and border colors.
@@ -154,7 +170,23 @@ impl Styles {
         }
         for tab in &globals.bounds {
             stream::visit_substream(bytes, tab.position, |r| {
-                used.record(r.kind, r.payload(bytes))
+                // The sheet walker presents an embedded chart as one BOF.
+                if r.kind == stream::BOF && r.payload(bytes).len() > 16 {
+                    let Ok(records) = litchi_biff::Records::new(r.bytes(bytes), Default::default())
+                    else {
+                        used.0 = u64::MAX;
+                        return;
+                    };
+                    for rec in records {
+                        let Ok(rec) = rec else {
+                            used.0 = u64::MAX;
+                            break;
+                        };
+                        used.record(rec.kind().get(), rec.payload());
+                    }
+                } else {
+                    used.record(r.kind, r.payload(bytes));
+                }
             })?;
         }
         Ok(used)

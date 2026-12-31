@@ -125,3 +125,44 @@ fn a_full_palette_reports_both_colors_and_preserves_the_font_table() {
         );
     }
 }
+
+#[test]
+fn chart_and_picture_bytes_do_not_exhaust_the_palette() {
+    for (bytes, path) in [
+        (
+            include_bytes!("../../../../test-data/microsoft-office/excel/excel-chart-families.xls")
+                .as_slice(),
+            "/sheet[1]/A1",
+        ),
+        (
+            include_bytes!(
+                "../../../../test-data/microsoft-office/excel/excel-conditional-drawings.xls"
+            )
+            .as_slice(),
+            "/sheet[1]/A1",
+        ),
+        (
+            include_bytes!(
+                "../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xls"
+            )
+            .as_slice(),
+            "/Sheet1/A1",
+        ),
+    ] {
+        let book = open_owner(bytes, true);
+        let changed = book.apply(colors(path, "#123456", "#334455")).unwrap();
+        assert!(
+            changed.value().warnings.is_empty(),
+            "{:?}",
+            changed.value().warnings
+        );
+        assert_eq!(
+            property(changed.file(), path, "font.color").as_deref(),
+            Some("#123456")
+        );
+        assert_eq!(
+            property(changed.file(), path, "fill").as_deref(),
+            Some("#334455")
+        );
+    }
+}
