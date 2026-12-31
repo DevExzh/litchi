@@ -263,3 +263,42 @@ fn word_background_can_share_an_anchored_shape_id() {
         }
     }
 }
+
+const BOXES: &[u8] = include_bytes!("../../../test-data/ole/doc/objects/boxes.doc");
+
+#[test]
+fn text_box_objects_are_numbered_within_their_own_box() {
+    let file = open_bytes(BOXES.to_vec()).unwrap();
+    let boxes = [
+        ("/body/textbox[1]/ole[1]", "30pt"),
+        ("/body/textbox[1]/ole[2]", "40pt"),
+        ("/body/textbox[2]/ole[1]", "50pt"),
+    ];
+    let paths: Vec<_> = file
+        .query("ole")
+        .unwrap()
+        .map(|n| n.unwrap().path().to_string())
+        .collect();
+    assert_eq!(paths.len(), 5);
+    let annotated = file.view(Mode::Annotated).unwrap();
+    for (path, width) in boxes {
+        assert!(paths.iter().any(|v| v == path));
+        assert_eq!(property(&file, path, "width"), width);
+        assert!(annotated.contains(&format!("[{path}] Excel.Sheet.12")));
+        let error = file.remove(path).unwrap_err();
+        assert!(error.message().contains("outside the DOC body"), "{error}");
+    }
+    let first = file.get("/body/textbox[1]").unwrap();
+    assert_eq!(first.view().child_count().unwrap(), Some(2));
+    assert_eq!(first.view().children().count(), 2);
+    assert!(file.get("/body/textbox[2]/ole[2]").is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(report.saved.len(), 5, "{report:?}");
+    let last = report.saved.iter().find(|f| f.node == boxes[2].0).unwrap();
+    assert!(
+        std::fs::read(&last.path).unwrap()
+            == stream(BOXES, &["ObjectPool", "_1860247804", "Package"])
+    );
+    assert!(file.to_bytes().unwrap() == BOXES);
+}

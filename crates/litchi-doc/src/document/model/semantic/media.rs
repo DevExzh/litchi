@@ -305,6 +305,38 @@ impl Document {
         )
     }
 
+    /// Fields beginning in a main-document text box, in the order of
+    /// [`Self::text_boxes`]. Field CPs are relative to the textbox story.
+    #[must_use]
+    pub fn text_box_fields(&self, position: Position) -> &[Field] {
+        let (Some(entry), Some(table)) = (
+            self.0.textbox_entries.get(position.get()),
+            self.fields_table(),
+        ) else {
+            return &[];
+        };
+        let fields = table.fields(FieldStory::Textbox);
+        let first = fields.partition_point(|f| f.start_cp < entry.start_cp);
+        let rest = &fields[first..];
+        &rest[..rest.partition_point(|f| f.start_cp < entry.end_cp)]
+    }
+
+    /// Paragraphs of one main-document text box in [`Self::text_boxes`] order.
+    /// Returns an empty list for an absent box.
+    ///
+    /// # Errors
+    /// Returns an error if the stored range or its paragraphs are invalid.
+    pub fn text_box_paragraphs(&self, position: Position) -> Result<Vec<Paragraph>> {
+        let Some(entry) = self.0.textbox_entries.get(position.get()) else {
+            return Ok(Vec::new());
+        };
+        let (origin, end) = self.field_story_range(FieldStory::Textbox)?;
+        if entry.start_cp > entry.end_cp || entry.end_cp > end - origin {
+            return Err(PackageError::Corrupted("invalid text box range".into()));
+        }
+        self.extract_paragraphs_for_range(origin + entry.start_cp, origin + entry.end_cp)
+    }
+
     /// Get the text boxes anchored in the header/footer story.
     ///
     /// Like [`Self::text_boxes`], but for the header textbox story (counted

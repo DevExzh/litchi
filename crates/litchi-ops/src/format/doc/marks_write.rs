@@ -876,7 +876,7 @@ impl Doc {
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
             Item::Ole(object) => {
-                if node.top_kind() != Some(Kind::Body) {
+                if object.story != litchi_doc::FieldStory::Main {
                     return Err(unsupported("remove objects outside the DOC body in Word"));
                 }
                 let id = object.id.ok_or_else(|| {

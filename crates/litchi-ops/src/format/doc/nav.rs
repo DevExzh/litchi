@@ -546,6 +546,13 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::TextBox, _, Kind::Ole) => {
+                let nodes = super::ole::text_box_nodes(parent)?;
+                let Some(index) = pick(select, nodes.len()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|index| nodes.into_iter().nth(index))))
+            },
             (Kind::Body, _, Kind::Shape) => {
                 let anchors = doc.reader()?.shape_positions();
                 let Some(index) = pick(select, anchors.len()) else {
@@ -616,6 +623,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Item::Row(row), _) => out.kind("tc", row.cell_count()?),
             (Item::Cell(cell, _), _) => out.kind("p", cell.paragraphs()?.len()),
             (Item::Story { story, .. }, _) => out.kind("p", story.paragraphs().len()),
+            (Item::TextBox(_), _) => out.kind("ole", super::ole::text_box_count(parent)),
             (Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..), _) => out
                 .kind(
                     "r",

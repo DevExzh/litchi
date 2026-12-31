@@ -1,4 +1,4 @@
-//! An object belongs to the paragraph containing its field begin. The
+//! An object belongs to the paragraph or text box containing its field begin. The
 //! separator identifies the storage and the result identifies the preview.
 
 use super::node::{Item, Node};
@@ -27,6 +27,7 @@ pub(super) static PROPS: &[PropSpec] = &[
 
 #[derive(Debug)]
 pub(crate) struct Object {
+    pub(super) story: FieldStory,
     pub(super) start: u32,
     pub(super) id: Option<u32>,
     pub(super) program: Option<String>,
@@ -70,6 +71,7 @@ fn fields<'a>(parent: &Node<'a>, p: &Paragraph) -> Result<(u32, &'a [litchi_doc:
         return Ok((0, &[]));
     }
     let (story, field_story) = match parent.top_kind() {
+        Some(Kind::Body) if parent.kind == Kind::TextBox => (Story::Textbox, FieldStory::Textbox),
         Some(Kind::Body) => (Story::Main, FieldStory::Main),
         Some(Kind::Header | Kind::Footer) => (Story::Header, FieldStory::Header),
         Some(Kind::Footnote) => (Story::Footnote, FieldStory::Footnote),
@@ -97,10 +99,39 @@ pub(super) fn count(parent: &Node<'_>, p: &Paragraph) -> Result<usize> {
     Ok(fields(parent, p)?.1.iter().filter(is_object).count())
 }
 
+pub(super) fn text_box_count(parent: &Node<'_>) -> usize {
+    parent.own_position().map_or(0, |pos| {
+        parent
+            .doc
+            .parsed()
+            .text_box_fields(pos)
+            .iter()
+            .filter(is_object)
+            .count()
+    })
+}
+
+pub(super) fn text_box_nodes<'f>(parent: &Node<'f>) -> Result<Vec<Node<'f>>> {
+    let mut nodes = Vec::new();
+    if let Some(pos) = parent.own_position()
+        && text_box_count(parent) != 0
+    {
+        for p in parent.doc.parsed().text_box_paragraphs(pos)? {
+            append(parent, &p, &mut nodes)?;
+        }
+    }
+    Ok(nodes)
+}
+
 pub(super) fn nodes<'f>(parent: &Node<'f>, p: &Paragraph) -> Result<Vec<Node<'f>>> {
+    let mut nodes = Vec::new();
+    append(parent, p, &mut nodes)?;
+    Ok(nodes)
+}
+
+fn append<'f>(parent: &Node<'f>, p: &Paragraph, nodes: &mut Vec<Node<'f>>) -> Result<()> {
     let (origin, fields) = fields(parent, p)?;
     let reader = parent.doc.parsed();
-    let mut nodes = Vec::new();
     let runs = p.iter_runs().as_slice();
     let run_at = |cp| {
         let i = runs.partition_point(|r| r.cp_range().is_some_and(|range| range.end() <= cp));
@@ -131,6 +162,7 @@ pub(super) fn nodes<'f>(parent: &Node<'f>, p: &Paragraph) -> Result<Vec<Node<'f>
             .filter(|value| !value.starts_with('\\'))
             .map(|value| value.trim_matches('"').to_owned());
         let object = Object {
+            story: field.story,
             start: field.start_cp,
             id,
             program,
@@ -143,5 +175,5 @@ pub(super) fn nodes<'f>(parent: &Node<'f>, p: &Paragraph) -> Result<Vec<Node<'f>
             Position::new(nodes.len()),
         ));
     }
-    Ok(nodes)
+    Ok(())
 }
