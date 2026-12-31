@@ -261,6 +261,22 @@ fn scan_stream(
     limits: &StreamLimits,
     requested: Rect,
 ) -> StreamResult<(RangeScanOutcome, Option<Rect>)> {
+    // Only the materialized worksheet reader decodes UTF-16. Peek at the
+    // existing buffer so normal selections continue on the same stream.
+    if limits.validate().is_ok() {
+        let prefix = input.fill_buf().map_err(|error| StreamError::Input {
+            error,
+            prior_mce_error: None,
+            raw_error: None,
+            active_error: None,
+        })?;
+        if super::encoding::utf16(prefix).is_some() {
+            return Ok((
+                RangeScanOutcome::NotEligible(NotEligibleReason::UnsupportedStructure),
+                None,
+            ));
+        }
+    }
     scan_stream_with_targets(input, capabilities, limits, requested, None)
 }
 

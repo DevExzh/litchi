@@ -245,6 +245,12 @@ fn changed_utf16_worksheets_publish_as_utf8_and_undo_exactly() {
                 .unwrap();
         }
         let before = out.finish().unwrap().into_inner();
+        let mut shift = BatchItem::new("remove");
+        shift.path = Some("/Green/A1".into());
+        shift.props = Some(litchi_ops::Props::new().with(Key::wire("shift"), "up"));
+        let after = apply_with_undo(before.clone(), shift);
+        let moved = OpcPackage::from_bytes(&after, Default::default()).unwrap();
+        assert!(!xml(&moved, CALC).contains("SUM("));
         for (verb, expected) in [("remove", "SUM(Blue!A1)"), ("set", "SUM(First:Blue!A1)")] {
             let mut item = BatchItem::new(verb);
             item.path = Some("/Red".into());
