@@ -132,8 +132,8 @@ pub(crate) enum Item<'f> {
     },
     /// A paragraph of a table cell or a story.
     Paragraph(Arc<litchi_doc::Paragraph>),
-    /// A projected cell paragraph, indexed in the cell's complete content.
-    CellParagraph(Arc<litchi_doc::Cell>, usize),
+    /// Cell paragraph, its index including nested content and grid width in twips.
+    CellParagraph(Arc<litchi_doc::Cell>, usize, Option<i32>),
     /// A run. `span` is its UTF-16 range in a main-story paragraph's text,
     /// the leaf edit target; runs of other paragraphs have none.
     Run {
@@ -341,7 +341,7 @@ impl<'f> Node<'f> {
                 self.doc.current_paragraph(*position, *text).map(Some)
             },
             Item::Paragraph(p) => Ok(Some(super::tracked::paragraph_text(p)?)),
-            Item::CellParagraph(cell, index) => Ok(Some(super::tracked::paragraph_text(
+            Item::CellParagraph(cell, index, _) => Ok(Some(super::tracked::paragraph_text(
                 &cell.paragraphs_including_nested()[*index],
             )?)),
             _ => Ok(None),
@@ -373,7 +373,9 @@ impl<'f> Node<'f> {
                 Ok(built.get().map(AsRef::as_ref))
             },
             Item::Paragraph(paragraph) => Ok(Some(paragraph)),
-            Item::CellParagraph(cell, index) => Ok(cell.paragraphs_including_nested().get(*index)),
+            Item::CellParagraph(cell, index, _) => {
+                Ok(cell.paragraphs_including_nested().get(*index))
+            },
             _ => Ok(None),
         }
     }

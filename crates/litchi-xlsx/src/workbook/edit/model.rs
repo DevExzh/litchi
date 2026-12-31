@@ -3339,7 +3339,7 @@ pub(crate) fn workbook_retained_bytes(workbook: &Workbook, archive_hint: usize) 
         .saturating_add(archive_hint);
 
     #[cfg(feature = "encryption")]
-    if workbook.policy.is_some() {
+    if workbook.policy.as_ref().is_some_and(|p| !p.batch_only) {
         bytes = bytes.saturating_add(size_of::<crate::encryption::Limits>());
     }
 

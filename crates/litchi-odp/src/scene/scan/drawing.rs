@@ -99,6 +99,7 @@ impl Scanner<'_> {
             height: attribute(SVG_NS, b"height")?,
             transform: attribute(DRAW_NS, b"transform")?,
             href: None,
+            protected_labels: [false; 2],
             title: None,
             description: None,
             story: None,

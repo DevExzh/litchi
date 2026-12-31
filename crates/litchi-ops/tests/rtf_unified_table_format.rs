@@ -128,20 +128,33 @@ fn row_and_table_writes_have_distinct_scopes() {
 }
 
 #[test]
-fn ambiguous_rows_and_invalid_values_are_atomic() {
+fn outer_formatting_preserves_merges_and_inner_rows() {
     for input in [
         r"{\rtf1\trowd\clmgf\cellx1000\clmrg\cellx2000\intbl A\cell B\cell\row}",
         r"{\rtf1\trowd\cellx5000\intbl\itap2 Inner\nestcell{\*\nesttableprops\itap2\trowd\cellx1000\nestrow}\intbl\itap1\cell\row}",
     ] {
         let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let changed = file
+            .set(TABLE, props! {Key::wire("align")=>"center"})
+            .unwrap();
+        assert_eq!(prop(&changed, TABLE, "align"), "center");
         assert_eq!(
-            file.set(ROW, props! {Key::wire("height") => "12pt"})
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedCapability
+            String::from_utf8(changed.to_bytes().unwrap()).unwrap(),
+            input.replacen(r"\trowd", r"\trowd\trqc", 1)
         );
-        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        let changed = file
+            .set(FIRST, props! {Key::wire("valign")=>"center"})
+            .unwrap();
+        assert_eq!(prop(&changed, FIRST, "valign"), "center");
+        assert_eq!(
+            String::from_utf8(changed.to_bytes().unwrap()).unwrap(),
+            input.replacen(r"\cellx", r"\clvertalc\cellx", 1)
+        );
     }
+}
+
+#[test]
+fn invalid_values_are_atomic() {
     let file = open_bytes(input().into_bytes()).unwrap();
     for (key, value) in [
         ("fill", "123456"),
@@ -403,4 +416,64 @@ fn replaces_raw_shading_and_preserves_extensions_inside_borders() {
     assert!(out.contains(r"\foo\clbrdrt\brdrs"));
     assert!(!out.contains("raw"));
     assert_eq!(prop(&changed, FIRST, "fill"), "#0000FF");
+}
+
+#[test]
+fn reset_text_and_merged_cell_formatting_preserve_neighbours() {
+    let word = include_bytes!("../../../test-data/rtf/table-cell-vertical-merge.rtf");
+    let reset=br"{\rtf1\ansi\trowd\clmgf\cellx1000\clmrg\clvertalt\cellx2000\pard\intbl A\par\pard\intbl B\cell\cell\row}";
+    for bytes in [word.as_slice(), reset.as_slice()] {
+        let file = open_bytes(bytes).unwrap();
+        let first = "/body/tbl[1]/tr[1]/tc[1]";
+        let text = |f: &File| {
+            f.get(first)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned()
+        };
+        let initial = text(&file);
+        assert!(
+            file.set(first, props! {Key::wire("text")=>initial.as_str()})
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+        let json = format!(
+            r#"[
+            {{"command":"set","path":"{first}","props":{{"text":"New"}}}},
+            {{"command":"set","path":"{first}","props":{{"valign":"bottom"}}}},
+            {{"command":"set","path":"{TABLE}","props":{{"align":"right"}}}}
+        ]"#
+        );
+        let items = litchi_ops::batch::from_bytes(
+            json.as_bytes(),
+            &litchi_ops::batch::SourceLimits::default(),
+        )
+        .unwrap();
+        for mode in [
+            litchi_ops::BatchMode::Atomic,
+            litchi_ops::BatchMode::BestEffort,
+        ] {
+            let result = file.batch(&items, mode).unwrap();
+            let changed = result.file();
+            assert_eq!(text(changed), "New");
+            assert_eq!(prop(changed, first, "valign"), "bottom");
+            assert_eq!(prop(changed, TABLE, "align"), "right");
+            assert_eq!(prop(changed, CELL, "valign"), prop(&file, CELL, "valign"));
+            assert!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(changed)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
+    }
 }

@@ -23,11 +23,13 @@ fn outer_cell_retains_navigation_and_both_revision_kinds() {
         r#"{\deleted\revauthdel0\revdttmdel12 old}Z\cell}\row}"#,
     );
     let document = round_trip(source);
-    assert_eq!(document.text(), "Body");
+    // Without a paragraph mark before the row, Word includes the
+    // preceding literal in the first cell, ahead of the tracked runs.
+    assert_eq!(document.text(), "");
     assert_eq!(document.navigation_entries().len(), 1);
     assert_eq!(document.revisions().len(), 2);
     let cell = &document.tables()[0].rows()[0].cells()[0];
-    assert_eq!(cell.text(), "AnewZ");
+    assert_eq!(cell.text(), "BodyAnewZ");
     assert!(
         cell.story_events()
             .iter()

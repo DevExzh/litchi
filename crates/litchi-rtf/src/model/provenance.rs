@@ -12,6 +12,7 @@
 
 use std::ops::Range;
 
+pub(crate) mod grid;
 pub(crate) mod section;
 pub(crate) mod visibility;
 
@@ -49,18 +50,25 @@ pub(crate) struct TableSource {
     pub(crate) offset: Option<usize>,
     pub(crate) body: Option<usize>,
     pub(crate) separator: Option<usize>,
-    /// A manual break before the row definition belongs to the first cell,
+    /// Text or a manual break before the row definition belongs to the first cell,
     /// but its source is disjoint from the rest of that cell's text.
-    pub(crate) leading_line: Option<LeadingLine>,
+    pub(crate) leading_text: Option<LeadingText>,
+    /// Cached field immediately before the first row definition.
+    pub(crate) leading_field: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct LeadingLine {
+pub(crate) struct LeadingText {
     pub(crate) token: usize,
+    pub(crate) end: usize,
     pub(crate) separates_tables: bool,
 }
 
-impl LeadingLine {
+impl LeadingText {
+    pub(crate) fn span(self, spans: &[Range<usize>]) -> Option<Range<usize>> {
+        Some(spans.get(self.token)?.start..spans.get(self.end.checked_sub(1)?)?.end)
+    }
+
     /// Keep adjacent tables distinct when moving or replacing the break.
     pub(crate) fn replacement(self) -> Vec<u8> {
         if self.separates_tables {
@@ -89,6 +97,7 @@ pub(crate) struct TextProvenance {
     pub(crate) section_geometry: Vec<u8>,
     pub(crate) section_inheritance: Vec<u16>,
     cells: Vec<(CellKey, StorySource)>,
+    pub(crate) grid: Option<Box<grid::Grid>>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,
     annotations: Vec<(usize, StorySource)>,
@@ -103,12 +112,16 @@ pub(crate) struct TextProvenance {
     pub(crate) unplaced_pictures: Vec<usize>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     pub(crate) table_starts: Vec<TableSource>,
+    /// Deleted paragraph marks after grids take no visible space. Unlike
+    /// hidden separators, they must survive a change to the preceding table.
+    pub(crate) deleted_table_marks: Vec<usize>,
     pub(crate) cell_marks: bool,
     pub(crate) cell_annotations: Vec<usize>,
     pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
     pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
     pub(crate) pending_deleted_mark: Option<(usize, Option<usize>)>,
-    pub(crate) deleted_table_marks: Vec<usize>,
+    /// Revision indices of structural marks before tables, in document order.
+    pub(crate) table_mark_revisions: Vec<usize>,
     /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
     pub(crate) deleted_breaks: Vec<(usize, usize, usize)>,
     deleted_formats: Vec<(usize, usize, crate::Formatting)>,
@@ -126,6 +139,8 @@ pub(crate) struct TextProvenance {
     pub(crate) removed_comment: bool,
     pub(crate) story_insertions: u32,
     pub(crate) deletions: crate::review::deletions::Stories,
+    /// Field index and cell or row separators at byte offsets in its cache.
+    pub(crate) field_tables: Vec<(usize, Vec<(usize, char)>)>,
 }
 
 /// A visibility run. Offsets are UTF-8 bytes in the current
@@ -228,7 +243,8 @@ impl TextProvenance {
             offset: None,
             body,
             separator: None,
-            leading_line: None,
+            leading_text: None,
+            leading_field: None,
         };
         // An empty provisional table has no semantic table record. Reuse
         // its slot when the next table begins at the same index.
@@ -374,7 +390,7 @@ impl crate::Package {
     pub fn deleted_table_mark(&self, revision: usize) -> bool {
         self.model()
             .text_provenance()
-            .deleted_table_marks
+            .table_mark_revisions
             .binary_search(&revision)
             .is_ok()
     }

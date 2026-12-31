@@ -91,7 +91,7 @@ fn line_before_a_row_stays_before_its_text() {
     assert_eq!(file.view(Mode::Text).unwrap(), "First\n\nNext\nEnd\n");
     let input = format!(r"{{\rtf1 Before\line{}}}", row("Next"));
     let file = open_bytes(input.into_bytes()).unwrap();
-    assert_eq!(file.view(Mode::Text).unwrap(), "Before\n\nNext\n");
+    assert_eq!(file.view(Mode::Text).unwrap(), "Before\nNext\n");
 }
 
 #[test]
@@ -242,4 +242,19 @@ fn an_inserted_then_deleted_mark_still_separates_a_table() {
         assert_eq!(file.view(Mode::Text).unwrap(), "Before\nCell\nAfter\n");
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
+}
+
+#[test]
+fn table_separators_in_a_field_follow_the_visible_result_bytes() {
+    let source = concat!(
+        r"{\rtf1 Before {\field{\*\fldinst HYPERLINK http://example.org/}{\fldrslt Start\par",
+        r"\trowd\cellx1200\cellx2400\pard\intbl R{\deleted Old}ed\cell B{\deleted Removed}lue",
+        r"\cell\row\pard End}} after\par Next\par}",
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    assert_eq!(
+        file.view(Mode::Text).unwrap(),
+        "Before Start\nRed\tBlue\nEnd after\nNext\n"
+    );
+    assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
 }

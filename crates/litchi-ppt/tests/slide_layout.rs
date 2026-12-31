@@ -51,18 +51,38 @@ fn master_rebinding_tracks_the_persisted_slide_and_remaps_inherited_shapes() {
 }
 
 #[test]
-fn layout_keeps_positioned_title_and_refuses_incompatible_slots_atomically() {
+fn layout_keeps_the_title_when_its_slot_is_removed_and_refuses_unknown_masters() {
     let source = Package::from_bytes(SHAPES).unwrap();
     let pos = Position::new(0);
     let mut edit = source.edit().unwrap();
     edit.set_slide_layout(pos, Some(Layout::TitleOnly), None)
         .unwrap();
-    assert!(
-        edit.set_slide_layout(pos, Some(Layout::Blank), None)
-            .is_err()
-    );
     assert!(edit.set_slide_layout(pos, None, Some(0x8000_4444)).is_err());
     assert_eq!(edit.commit().unwrap().patch().after(), SHAPES);
+
+    let mut edit = source.edit().unwrap();
+    edit.set_slide_layout(pos, Some(Layout::Blank), None)
+        .unwrap();
+    let blank = edit.commit().unwrap();
+    let reader = blank.package().presentation().unwrap();
+    let page = reader.slide_at(0).unwrap().unwrap();
+    let original = source.presentation().unwrap();
+    let old = original.slide_at(0).unwrap().unwrap();
+    assert_eq!(page.layout().unwrap().geometry, Layout::Blank);
+    let mut expected = old.placeholder_atoms().unwrap();
+    expected[0].placeholder.position = -1;
+    assert_eq!(page.placeholder_atoms().unwrap(), expected);
+    assert_eq!(page.text().unwrap(), old.text().unwrap());
+    assert_eq!(
+        blank
+            .package()
+            .apply(&blank.patch().inverse())
+            .unwrap()
+            .patch()
+            .after(),
+        SHAPES
+    );
+
     let mut edit = source.edit().unwrap();
     edit.set_slide_layout(pos, Some(Layout::TitleBody), None)
         .unwrap();
