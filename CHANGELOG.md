@@ -1029,7 +1029,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Excel XLSB files with shared running totals, offset formula anchors or cross-sheet rules and local names now open and accept edits. Formulas that use local names keep their results after unrelated cell edits. Conversion reports unreadable sheets. XLSX exports keep and report saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
+- You can edit Excel XLSB files with shared running totals, shared formulas anchored inside their ranges, and rules or local names used across sheets. Removing a sheet identifies blocking formulas. Conversion reports unreadable sheets. XLSX exports report and keep saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
 - Best-effort replay uses less history for DOCX paragraphs and XLS cells. DOCX reports with lists or complex table cells, PPTX decks with repeated tables and some Excel pivot reports dump faster. PPTX dumps name the range of omitted slides.
 - RTF edits follow reading order, so `--index` counts both paragraphs and tables. Edits preserve inherited fonts and tracked paragraph deletions after tables. Text views show leading cell text and tables in field results.
 - XLSX and XLSB edits clear outdated formula results, including those from changed sheet ranges, and ask Excel to recalculate on open. XLSX batches warn when a sort uses a cell’s last saved result.
