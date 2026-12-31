@@ -1435,6 +1435,26 @@ removed. If a tracked change overlaps the object, accept or reject that
 change before removing the object. A dump warns about omitted objects.
 Save attachments separately before replaying the document.
 
+### Embedded charts in DOC
+
+Use `query chart` to find Microsoft Graph charts and chart sheets in
+embedded Excel chart objects. Each chart belongs to its `ole` field.
+A worksheet attachment remains an `ole` node. Litchi never follows links.
+
+```sh
+litchi query report.doc chart
+litchi get report.doc '/body/p[9]/ole[1]/chart[1]'
+litchi query report.doc 'chart > series'
+litchi query report.doc 'chart > axis'
+```
+
+These nodes are read-only. A chart reports its stored `title`, `chartType`
+and `seriesCount`. Series include the name, categories and comma-separated
+values when available. Select an axis by position or by a unique role,
+such as `axis[@role=value]`, to read its title and explicit scale settings.
+Save the parent object with `get --save` to keep the workbook separately
+from a dump.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`

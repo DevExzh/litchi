@@ -551,8 +551,26 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
-            (Kind::TextBox, _, Kind::Ole) => {
-                let nodes = super::ole::text_box_nodes(parent)?;
+            (Kind::TextBox, _, Kind::Ole)
+            | (Kind::Ole, _, Kind::Chart)
+            | (Kind::Chart, _, Kind::Series | Kind::Axis) => {
+                let nodes = match &parent.item {
+                    Item::Ole(object) => super::chart::nodes(parent, object)?,
+                    Item::Chart(chart) => chart.children(parent, &|kind| kind == step.kind),
+                    _ => super::ole::text_box_nodes(parent)?,
+                };
+                if step.kind == Kind::Axis
+                    && let Some(role) = identity(select, "role")
+                {
+                    let Some(role) = role else {
+                        return Ok(Lookup::NotApplicable);
+                    };
+                    let mut matches = nodes.into_iter().filter(|node| {
+                        matches!(&node.item, Item::Chart(chart) if chart.text(node).is_some_and(|s| s.eq_ignore_ascii_case(role)))
+                    });
+                    let first = matches.next();
+                    return Ok(found(first.filter(|_| matches.next().is_none())));
+                }
                 let Some(index) = pick(select, nodes.len()) else {
                     return Ok(Lookup::NotApplicable);
                 };

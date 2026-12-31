@@ -82,13 +82,17 @@ impl Object {
     }
 
     pub(super) fn content(&self, node: &Node<'_>) -> Result<Option<Content>> {
+        Ok(self.compound(node)?.map(|bytes| Content::new(bytes, None)))
+    }
+
+    pub(super) fn compound(&self, node: &Node<'_>) -> Result<Option<Vec<u8>>> {
         let (false, Some(id), DocSource::Retained(package)) =
             (self.description.linked, self.id, &node.doc.0.source)
         else {
             return Ok(None);
         };
         let bytes = package.object_compound(id).map_err(damaged)?;
-        Ok(Some(Content::new(bytes, None)))
+        Ok(Some(bytes))
     }
 }
 

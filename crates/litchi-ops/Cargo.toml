@@ -119,9 +119,11 @@ doc     = [
     "dep:litchi-doc",
     "dep:litchi-drawingml",
     "dep:litchi-imgconv",
+    "dep:litchi-ograph",
     "dep:litchi-ole-common",
     "dep:litchi-sign",
     "dep:litchi-vba",
+    "dep:litchi-xls",
 ]
 sign    = ["odf-sign", "litchi-ppt?/sign"]
 docx    = [

@@ -85,6 +85,12 @@ pub enum Kind {
     Column,
     /// A named header WordArt or picture.
     Watermark,
+    /// A chart in an embedded Excel or Microsoft Graph object.
+    Chart,
+    /// A chart's data series.
+    Series,
+    /// A chart axis.
+    Axis,
 }
 
 impl Kind {
@@ -130,6 +136,9 @@ impl Kind {
             Self::Picture => "picture",
             Self::Ole => "ole",
             Self::Watermark => "watermark",
+            Self::Chart => "chart",
+            Self::Series => "series",
+            Self::Axis => "axis",
             Self::Revision => "revision",
             Self::FormField => "formfield",
         }
@@ -140,7 +149,8 @@ impl Kind {
     /// bookmarks, fields, sections, tab stops, text boxes and shapes) are
     /// reached by path and query only, alongside the structural kinds.
     pub(crate) const fn is_structural(self) -> bool {
-        (self as u8) <= (Self::Comment as u8) || matches!(self, Self::Ole)
+        (self as u8) <= (Self::Comment as u8)
+            || matches!(self, Self::Ole | Self::Series | Self::Axis)
     }
 }
 
@@ -182,6 +192,9 @@ impl ElementKind for Kind {
             "embed" | "object" | "ole" | "oleobject" => Some(Self::Ole),
             "picture" | "img" | "image" => Some(Self::Picture),
             "watermark" => Some(Self::Watermark),
+            "chart" => Some(Self::Chart),
+            "series" => Some(Self::Series),
+            "axis" => Some(Self::Axis),
             "revision" => Some(Self::Revision),
             "formfield" => Some(Self::FormField),
             "equation" | "math" | "omath" | "oMath" => Some(Self::Equation),
@@ -224,6 +237,9 @@ impl ElementKind for Kind {
             Self::Picture => "picture",
             Self::Ole => "ole",
             Self::Watermark => "watermark",
+            Self::Chart => "chart",
+            Self::Series => "series",
+            Self::Axis => "axis",
             Self::Revision => "revision",
             Self::FormField => "formfield",
         }
@@ -1108,7 +1124,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "ole",
             &["embed", "object", "ole", "oleobject"],
             &[Kind::Paragraph, Kind::TextBox],
-            &[],
+            &[Kind::Chart],
             &[],
             &[
                 "/body/p[N]/ole[M]",
@@ -1121,6 +1137,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         FORM_FIELD,
         table::COLUMN,
         watermark::ELEMENT,
+        chart::CHART,
+        chart::SERIES,
+        chart::AXIS,
     ],
     // Concepts the native `litchi-doc` reader models but the unified adapter
     // does not yet project, under their OfficeCLI DOCX type names.
@@ -1143,21 +1162,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             reason: "Word 97-2003 binary documents have no structured document tags",
         },
         // OfficeCLI elements the DOC adapter has no kind for.
-        word_family_gap(
-            "chart",
-            "DOC charts as chart nodes",
-            "embedded charts are kept as objects; they are not projected as chart nodes",
-        ),
-        word_family_gap(
-            "series",
-            "DOC charts as chart nodes",
-            "chart series follow the chart gap",
-        ),
-        word_family_gap(
-            "axis",
-            "DOC charts as chart nodes",
-            "chart axes follow the chart gap",
-        ),
         word_family_gap(
             "bookmarkEnd",
             "not supported yet",
@@ -1303,6 +1307,7 @@ const fn word_family_gap(
     }
 }
 
+mod chart;
 mod watermark;
 pub(super) use watermark::PROPS as WATERMARK_PROPS;
 

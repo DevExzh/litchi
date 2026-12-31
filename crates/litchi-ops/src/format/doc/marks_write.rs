@@ -308,6 +308,9 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "embed",
                 "object",
                 "oleobject",
+                "chart",
+                "series",
+                "axis",
                 "watermark",
                 "img",
                 "image",
@@ -353,7 +356,7 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
-        if kind == Kind::Ole
+        if matches!(kind, Kind::Ole | Kind::Chart | Kind::Series | Kind::Axis)
             && let Some((key, _)) = props.iter().next()
         {
             return Err(Error::new(
