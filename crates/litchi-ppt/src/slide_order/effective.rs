@@ -26,28 +26,12 @@ impl<'a> Defaults<'a> {
     }
 
     pub(crate) fn for_slide(presentation: &'a Presentation, slide: &Slide<'_>) -> Self {
-        let mut masters = Vec::new();
-        if let Some(info) = slide.record().extract_slide_info()
-            && info.master_id != 0
-            && let Ok(inventory) = presentation.masters()
-        {
-            let mut id = info.master_id;
-            if let Some(title) = inventory
-                .title()
-                .iter()
-                .find(|m| m.identity().master_id() == id)
-            {
-                masters.push(title.record());
-                id = title.based_on().master_id();
-            }
-            if let Some(main) = inventory
-                .main()
-                .iter()
-                .find(|m| m.identity().master_id() == id)
-            {
-                masters.push(main.record());
-            }
-        }
+        let masters = slide
+            .record()
+            .extract_slide_info()
+            .filter(|info| info.master_id != 0)
+            .and_then(|info| presentation.style_masters(info.master_id).ok())
+            .unwrap_or_default();
         let scheme = std::iter::once(slide.record())
             .chain(masters.iter().copied())
             .find_map(|record| {

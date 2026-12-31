@@ -92,7 +92,7 @@ pub(crate) struct PresentationData {
     /// The most recently parsed slide's shapes.
     pub(crate) shape_memo: crate::slide::ShapeMemo,
     /// Persist IDs and matching record traversal positions for master lookups.
-    pub(crate) master_records: once_cell::sync::OnceCell<Vec<(u32, usize)>>,
+    pub(crate) master_records: crate::master::Cache,
     /// The `Equation Native` streams read so far, by persist identifier.
     pub(crate) equation_memo: crate::equation::Memo,
 }

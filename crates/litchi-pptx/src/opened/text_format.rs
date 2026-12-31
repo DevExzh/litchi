@@ -614,10 +614,15 @@ impl<'a> TextAssignment<'a> {
     }
     /// The picture fill of the edit with the relationship of its image.
     /// Another fill removes the picture.
-    pub(super) fn resolved_picture(&self, relationship: Option<&str>) -> Option<PictureFill> {
+    pub(super) fn resolved_picture(
+        &self,
+        relationship: Option<&str>,
+        preview: Option<&str>,
+    ) -> Option<PictureFill> {
         if let Some(picture) = self.properties.picture {
             return Some(PictureFill {
                 relationship: relationship.map(str::to_owned),
+                preview: preview.map(str::to_owned),
                 ..picture.clone()
             });
         }

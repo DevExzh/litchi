@@ -2025,18 +2025,6 @@ impl Edit {
                 if let Some(decorative) = rewrite.decorative {
                     picture::set_decorative(&before, span, decorative, conformance, &mut edits)?;
                 }
-                if rewrite.remove_svg {
-                    picture::remove_svg(&before, span, &mut edits)?;
-                }
-                if let Some(embed) = rewrite.embed {
-                    let range = span
-                        .blip
-                        .clone()
-                        .ok_or_else(|| invalid("the picture names no image"))?;
-                    let key = crate::picture_spans::attribute_named(&before[range], "embed")
-                        .ok_or_else(|| invalid("the picture names no image"))?;
-                    tag(&span.blip, &[(key.as_str(), embed)], &mut edits)?;
-                }
             },
         }
         edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
@@ -3180,12 +3168,9 @@ pub(crate) struct PictureRewrite<'a> {
     pub(crate) extent: Option<(i64, i64)>,
     pub(crate) name: Option<&'a str>,
     pub(crate) description: Option<&'a str>,
-    pub(crate) embed: Option<&'a str>,
     /// Applied by a rewrite of its own: it may replace the tag that a new
     /// name or description changes.
     pub(crate) decorative: Option<bool>,
-    /// Applied by a rewrite of its own, as `decorative` is.
-    pub(crate) remove_svg: bool,
     pub(crate) crop: [Option<i32>; 4],
     pub(crate) floating: Option<&'a crate::drawing::FloatingPosition>,
 }
