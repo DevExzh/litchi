@@ -267,5 +267,24 @@ pub(super) fn add_table(source: &Package, request: &Request<'_>) -> Result<Publi
             transition.reference(&registry, engine_component, info_component_id, new_info)?;
         }
     }
+    // Publish the UUIDs and raise the watermark together. References to
+    // later strips can then be checked against that watermark in groups.
+    if transition.external_additions.len() > super::REFERENCE_GROUP {
+        let remaining = transition
+            .external_additions
+            .split_off(super::REFERENCE_GROUP);
+        metadata::apply(
+            &mut working,
+            &transition,
+            inserted.last().map(|entry| entry.0),
+            &[],
+        )?;
+        transition = Transition::default();
+        for group in remaining.chunks(super::REFERENCE_GROUP) {
+            transition.external_additions.extend_from_slice(group);
+            metadata::apply(&mut working, &transition, None, &[])?;
+            transition.external_additions.clear();
+        }
+    }
     Ok(working.publish(&transition)?)
 }
