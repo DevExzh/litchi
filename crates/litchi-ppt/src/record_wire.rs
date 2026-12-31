@@ -73,6 +73,21 @@ pub(crate) fn finish_drawing_edit(before: &[u8], out: &mut Vec<u8>, start: usize
     if before == &out[start..] || out.len() == shape || record_type(&out[shape..])? != 0xf004 {
         return Ok(());
     }
+    // PowerPoint takes the table name and frame from the group itself.
+    // A header-only edit keeps its independent grid, which may be the
+    // only record of a boundary hidden by a merged cell.
+    let header = &out[shape..];
+    if header.get(10..12) == Some(&0xf009u16.to_le_bytes())
+        && (shape == start || payload(&before[HEADER_LEN..])? != payload(header)?)
+        && children(header)?.any(|child| {
+            child.is_ok_and(|c| {
+                record_type(c).ok() == Some(0xf122)
+                    && c[HEADER_LEN..].starts_with(&[0x9f, 3, 1, 0, 0, 0, 0xa0])
+            })
+        })
+    {
+        return Ok(());
+    }
     let old = out.len();
     drop_metro_blob(out, shape)?;
     if shape != start && old != out.len() {

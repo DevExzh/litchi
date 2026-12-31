@@ -282,13 +282,14 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (
                 Kind::Paragraph,
                 _,
-                kind @ (Kind::Hyperlink | Kind::Tab | Kind::Break | Kind::Equation),
+                kind @ (Kind::Hyperlink | Kind::Tab | Kind::Break | Kind::Equation | Kind::Ole),
             ) => {
                 let Some(paragraph) = parent.native_paragraph()? else {
                     return Ok(Lookup::Missing);
                 };
                 let nodes = match kind {
                     Kind::Hyperlink => link_nodes(parent, paragraph)?,
+                    Kind::Ole => super::ole::nodes(parent, paragraph)?,
                     Kind::Equation => super::equations::equation_nodes(parent, paragraph)?,
                     Kind::Break => break_nodes(parent, paragraph)?,
                     _ => tab_nodes(parent, paragraph),

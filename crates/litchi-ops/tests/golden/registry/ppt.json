@@ -2127,7 +2127,7 @@
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "c1": {
@@ -5264,7 +5264,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -5279,7 +5279,7 @@
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "text": {
@@ -5614,7 +5614,7 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
+      "followUp": "Use an ungrouped table without rotation or flips",
       "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
@@ -5623,7 +5623,7 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
+      "followUp": "Use an ungrouped table without rotation or flips",
       "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
@@ -5632,8 +5632,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
-      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
+      "followUp": "Use an ungrouped table without rotation or flips",
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
@@ -5641,17 +5641,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Use a top-level table with a visible grid",
-      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "tc",
-      "context": "table-merge",
-      "code": "unsupported_capability",
-      "followUp": "Set rowspan and colspan on one top-left cell",
-      "reason": "Merging would discard covered cell contents, so clear those cells before merging."
+      "followUp": "Use an ungrouped table without rotation or flips",
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
@@ -5660,7 +5651,7 @@
       "context": "native-cell-text",
       "code": "unsupported_capability",
       "followUp": "PPT nested tables and rich cell text",
-      "reason": "A covered cell cannot hold independent text, so edit the first cell of the merged range."
+      "reason": "Edit text in the first cell of a merge and split it before formatting if it hides a whole row or column boundary."
     },
     {
       "subject": "operation",
@@ -5679,15 +5670,6 @@
       "code": "unsupported_capability",
       "followUp": "Use one valid timing record per slide",
       "reason": "A transition speed needs an effect, so set the effect before or alongside the speed."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "shape",
-      "context": "native-shape-preservation",
-      "code": "unsupported_capability",
-      "followUp": "PPT nested shape and dependent text edits",
-      "reason": "To change the text or position of a group member, set ungroup=true on the group first."
     },
     {
       "subject": "view",

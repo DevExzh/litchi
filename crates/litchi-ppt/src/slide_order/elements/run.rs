@@ -27,7 +27,7 @@ impl Transaction {
                 .start
                 .checked_add(text.encode_utf16().count())
                 .ok_or_else(missing_record)?;
-            self.style_range(target, None, range.start..end, style, range.is_empty())?;
+            self.style_range(target, &[], None, range.start..end, style, range.is_empty())?;
         }
         Ok(())
     }

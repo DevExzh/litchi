@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
+- In PPT, edit text and formatting inside nested groups. Group frames follow as you move, resize, add or remove drawings. Setting a slide or its copy to Blank now clears an overriding PowerPoint layout.
+- DOC paragraphs expose embedded and linked objects as `ole` nodes. Save embedded files or remove inline body objects without deleting storage still in use.
 - PPTX shapes accept text and formatting even without a text body. Slides inherit text frame settings from layouts and masters, and formatting a covered table cell updates the visible cell.
 - In RTF tables, insert and remove cells, add, remove and move columns, edit text and formatting in inner cells, and find and replace text within an outer cell.
 - DOCX and PPTX dumps restore supported charts and warn when they skip a chart with missing points. In DOCX, PPTX, XLSX and XLSB, use `colorRule` to color columns and bars by value and `--clear colorRule` to remove the rule.
@@ -51,6 +53,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - In binary PPT files, you can add, replace, remove and replay embedded WAV sounds and linked audio and video with posters and playback settings. Saving clears the data of sounds and attachments after their last use is removed.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
+- In PPT tables saved by PowerPoint, you can insert, remove or resize rows and columns, merge cells with text, and split them along grid lines while keeping the merged cell’s formatting. When all grid boundaries are visible, PowerPoint grows rows to fit joined text and multiline insertions.
 - In top-level native PPT tables, inserting or removing rows and columns adjusts merged cells. Dumps restore grid sizes and text and warn when merges must be omitted or stacking order can change.
 - In XLSB, you can edit one shared formula cell at a time and replace, clear or remove array and what-if table results by selecting their entire output range.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
