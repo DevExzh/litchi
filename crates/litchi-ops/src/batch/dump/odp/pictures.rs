@@ -2,7 +2,10 @@
 use super::{Length, Node, Object, PropValue, Props, Value, placement, put};
 use crate::format::odf_picture;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use litchi_odf_common::{media::authoring, package::resolve_package_path};
+use litchi_odf_common::{
+    media::authoring,
+    package::{is_linked_href, resolve_package_path},
+};
 use std::collections::HashMap;
 
 // Leave room for base64 expansion and frame properties in a single patch.
@@ -23,7 +26,10 @@ impl Pictures {
         object: &Object,
         bounds: [i64; 4],
     ) -> Option<Props<'static>> {
-        if bounds[2..].contains(&0) || !object.text().is_empty() {
+        if bounds[2..].contains(&0)
+            || !object.text().is_empty()
+            || object.href().is_some_and(is_linked_href)
+        {
             return None;
         }
         let mut props = Props::new();
@@ -48,18 +54,17 @@ impl Pictures {
                 _ => {},
             }
         }
-        let src = self.source(root, object)?;
+        let text = object.name().map_or(0, str::len) + object.description().map_or(0, str::len);
+        let room = (4 * 1024 * 1024usize - 1024).checked_sub(text.saturating_mul(6))?;
+        let src = self.source(root, object, MAX_SOURCE.min(room / 4 * 3))?;
         put(&mut props, "src", src.into());
-        if let Some(alt) = object
-            .description()
-            .filter(|s| s.trim() == *s && object.editable_labels()[1])
-        {
+        if let Some(alt) = object.description().filter(|_| object.editable_labels()[1]) {
             put(&mut props, "alt", alt.to_owned().into());
         }
         Some(props)
     }
 
-    fn source(&mut self, root: &Node<'_>, object: &Object) -> Option<String> {
+    fn source(&mut self, root: &Node<'_>, object: &Object, limit: usize) -> Option<String> {
         let file = root.file();
         let path = object
             .href()
@@ -72,8 +77,10 @@ impl Pictures {
                 return known.clone();
             }
             // A broken shared member only needs one failed read.
-            self.paths.insert(path.clone(), None);
-            file.picture_bytes(path, MAX_SOURCE)?
+            if limit == MAX_SOURCE {
+                self.paths.insert(path.clone(), None);
+            }
+            file.picture_bytes(path, MAX_SOURCE).ok()??
         } else {
             let raw = root
                 .scene()
@@ -89,7 +96,7 @@ impl Pictures {
         let (src, reference) = if let Some(existing) = self.images.get(&bytes) {
             (existing.clone(), existing.clone())
         } else {
-            if bytes.len() > MAX_SOURCE
+            if bytes.len() > limit
                 || self.bytes + bytes.len()
                     > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
             {

@@ -53,7 +53,7 @@ impl<'a> Stack<'a> {
                 }
             }
         }
-        stack.visit(scene, xml, objects, 0, &mut path.to_owned(), content);
+        stack.visit(scene, xml, objects, 0, path, content);
         stack
     }
 
@@ -63,7 +63,7 @@ impl<'a> Stack<'a> {
         xml: &str,
         siblings: &'a [Object],
         depth: usize,
-        parent: &mut String,
+        parent: &str,
         content: &mut Content,
     ) {
         let fallback = self.fallback && depth == 0;
@@ -109,10 +109,8 @@ impl<'a> Stack<'a> {
                     self.levels.push(Vec::new());
                 }
                 let start = self.leaves.len();
-                let len = parent.len();
-                let _ = write!(parent, "/group[{}]", counts[0]);
-                self.visit(scene, xml, object.children(), depth + 1, parent, content);
-                parent.truncate(len);
+                let path = format!("{parent}/group[{}]", counts[0]);
+                self.visit(scene, xml, object.children(), depth + 1, &path, content);
                 self.levels[depth].push(Group {
                     object,
                     leaves: start..self.leaves.len(),
