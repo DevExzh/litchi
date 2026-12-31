@@ -3,7 +3,7 @@
 use super::{Kind, Node, Rtf, node::Item};
 use crate::node::PathStep;
 use litchi_core::Position;
-use litchi_rtf::{Row, Table, TableCellCoordinate, TableCellPath};
+use litchi_rtf::{Cell, Row, Table, TableCellCoordinate, TableCellPath};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy)]
@@ -108,6 +108,9 @@ impl Rtf {
             .get_or_init(|| Arc::new(Index::new(self)))
     }
     pub(super) fn nested_text(&self, id: usize) -> &str {
+        self.nested_cell(id).text()
+    }
+    pub(super) fn nested_cell(&self, id: usize) -> &Cell<'_> {
         let path = self.inner().target(id);
         let root = path.root;
         let mut cell = &self.package().tables()[root.table_index].rows()[root.row_index].cells()
@@ -116,7 +119,7 @@ impl Rtf {
             cell = &cell.nested_tables()[c.table_index].table.rows()[c.row_index].cells()
                 [c.cell_index];
         }
-        cell.text()
+        cell
     }
 }
 

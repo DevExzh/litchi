@@ -2112,6 +2112,13 @@ impl<'a> Cell<'a> {
         }
     }
 
+    fn collect_revision_events(&self, events: &mut Vec<CellStoryEvent>) {
+        events.extend(self.revision_events().copied());
+        for nested in &self.nested_tables {
+            nested.table.collect_revision_events(events);
+        }
+    }
+
     pub(crate) fn take_story_content(
         &mut self,
     ) -> (
@@ -2306,6 +2313,13 @@ impl<'a> Table<'a> {
 }
 
 impl Table<'_> {
+    /// Revision events of all cells, including those of nested tables.
+    pub(crate) fn collect_revision_events(&self, events: &mut Vec<CellStoryEvent>) {
+        for cell in self.rows.iter().flat_map(|row| &row.cells) {
+            cell.collect_revision_events(events);
+        }
+    }
+
     pub(crate) fn validate_merges(&self) -> Result<(), String> {
         let mut active_vertical: BTreeSet<(i32, i32)> = BTreeSet::new();
         for row in self.rows() {

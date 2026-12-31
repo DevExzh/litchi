@@ -403,3 +403,29 @@ fn matching_text_offsets_across_a_note_do_not_pair_two_pictures() {
             .ends_with(br"{\footnote Test}{\nonshppict{\pict\jpegblip ffd8ffd9}}B}")
     );
 }
+
+#[test]
+fn removing_grouped_picture_preserves_adjacent_revisions() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let source = br"{\rtf1\ansi\pard First{\revised Lead}{\i {\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}}{\deleted old} End\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let expected = br"{\rtf1\ansi\pard First{\revised Lead}{\i }{\deleted old} End\par}";
+    assert_eq!(file.remove(FIRST).unwrap().to_bytes().unwrap(), expected);
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some(FIRST.into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch([&remove], mode).unwrap();
+        assert_eq!(result.file().to_bytes().unwrap(), expected);
+        let reopened = open_bytes(expected.as_slice()).unwrap();
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+    }
+}
