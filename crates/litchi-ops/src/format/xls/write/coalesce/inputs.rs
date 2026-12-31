@@ -29,3 +29,29 @@ impl Run {
         self.stage(plan, index).ok()
     }
 }
+
+#[test]
+fn inputs_on_another_tab_do_not_materialize_the_workbook_for_tables() {
+    use crate::{BatchItem, BatchMode, File, Props};
+    for name in [
+        "poi/test-data/spreadsheet/15228.xls",
+        "ole/xls/FormulaEvalTestData.xls",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(name);
+        let file = crate::open(path).unwrap();
+        let File::Xls(book) = &file else {
+            unreachable!()
+        };
+        let items = ["/sheet[2]/F19", "/sheet[3]/B8"].map(|path| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire([("value", 87.5)]));
+            item
+        });
+        let commit = file.batch(items, BatchMode::BestEffort).unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        assert!(book.0.table_rows.get().is_none(), "{name}");
+    }
+}
