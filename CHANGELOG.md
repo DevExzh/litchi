@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
 - In XLSX, XLSB, DOCX and PPTX, `referenceline` draws a target across all categories on 2D column, line and area charts, and outlined negative columns keep their alternate fill.
 - In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
 - ODS row and column edits use blank space at the grid edge, keep notes aligned across hidden and filtered lines, resize merged ranges, keep formulas with `#REF!` for deleted inputs and warn when drawings or groups lose their anchors.
@@ -1021,6 +1022,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Excel XLSB files with shared running totals, offset formula anchors or rules and local names that refer to other sheets now open and accept edits. Conversion reports unreadable sheets. XLSX exports keep and report saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
+- RTF edits follow reading order, so `--index` counts both paragraphs and tables. Edits preserve inherited fonts and tracked paragraph deletions after tables. Text views show leading cell text and tables in field results.
 - XLSX and XLSB edits clear outdated formula results, including those from changed sheet ranges, and ask Excel to recalculate on open. XLSX batches warn when a sort uses a cell’s last saved result.
 - DOCX uses less memory when removing pictures or accepting their tracked deletion. Atomic batches group consecutive picture paragraph removals. Replacing a picture removes the old image after its last use.
 - ODT dumps preserve styled runs around fields, keep sections, headings and indexes in document order, and check document defaults faster on large files. Warnings identify skipped content and hidden text that replay can expose.
