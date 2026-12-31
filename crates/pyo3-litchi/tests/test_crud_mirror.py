@@ -271,18 +271,18 @@ class Checklist:
         if label == "seed":
             file = self.fixture(fmt, "create()")
             if fmt in ("odt", "oth", "odm"):
-                # Match the ruby seed in the Rust checklist for all three package types.
-                content = (
-                    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
-                    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">'
-                    "<office:body><office:text><text:p><text:ruby><text:ruby-base>山</text:ruby-base>"
-                    "<text:ruby-text>やま</text:ruby-text></text:ruby></text:p></office:text>"
-                    "</office:body></office:document-content>"
-                )
+                # Use the same Writer parts as the Rust checklist.
+                parts = TEST_DATA / "odf/writer-objects"
+                with zipfile.ZipFile(io.BytesIO(file.to_bytes())) as source:
+                    mime = source.read("mimetype")
+                manifest = (parts / "manifest.xml").read_bytes().replace(b"{mime}", mime)
                 data = io.BytesIO()
-                with zipfile.ZipFile(io.BytesIO(file.to_bytes())) as source, zipfile.ZipFile(data, "w") as dest:
-                    for name in source.namelist():
-                        dest.writestr(name, content if name == "content.xml" else source.read(name))
+                with zipfile.ZipFile(data, "w") as dest:
+                    dest.writestr("mimetype", mime)
+                    dest.writestr("META-INF/manifest.xml", manifest)
+                    dest.writestr("content.xml", (parts / "content.xml").read_bytes())
+                    dest.writestr("Chart/content.xml", (parts / "chart.xml").read_bytes())
+                    dest.writestr("Book.xls", (TEST_DATA / "ole/xls/SimpleWithColours.xls").read_bytes())
                 return L.open_bytes(data.getvalue())
             for step in SEEDS[fmt]:
                 if isinstance(step, AddStep):
