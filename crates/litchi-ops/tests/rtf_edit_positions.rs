@@ -667,6 +667,23 @@ fn removing_a_grid_preserves_the_font_of_the_next_empty_mark() {
 }
 
 #[test]
+fn removing_consecutive_rows_keeps_the_last_rows_font_on_the_empty_mark() {
+    let src = FONT_BODY.replace(
+        r"\pard\intbl Cell\cell\row ",
+        concat!(
+            r"\pard\plain\f0\fs30\b\cf1\intbl A\cell\row ",
+            r"\pard\plain\f0\fs30\b\cf1\intbl B\cell{\trowd\cellx2000\row }",
+        ),
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let mark = r"\pard\qc{\par}";
+    let font = inherited_at(&file, mark);
+    assert_eq!((&*font.0, font.1, font.2), ("Arial", 30, true));
+    let removed = file.remove("/body/tbl[1]").unwrap();
+    assert_eq!(inherited_at(&removed, mark), font);
+}
+
+#[test]
 fn inserting_before_a_section_keeps_the_spacing_at_its_page_break() {
     let src = concat!(
         r"{\rtf1\ansi\pard\plain\sa200\sl276\slmult1 ",
