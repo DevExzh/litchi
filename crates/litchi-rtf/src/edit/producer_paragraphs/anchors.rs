@@ -179,3 +179,19 @@ impl Anchors {
         splice_body_ranges(bytes, &changes, source.limits())
     }
 }
+
+// Removing a note or live field also removes the cache owned by a deleted
+// field inside it. Keep the full check for every other opaque marker.
+pub(super) fn keeps_unknown(before: &Package, after: &Package, removing: bool) -> bool {
+    let lost = if removing {
+        before
+            .model()
+            .text_provenance()
+            .deleted_field_payloads
+            .saturating_sub(after.model().text_provenance().deleted_field_payloads)
+    } else {
+        0
+    };
+    before.model().unknown_syntax_markers().checked_sub(lost)
+        == Some(after.model().unknown_syntax_markers())
+}

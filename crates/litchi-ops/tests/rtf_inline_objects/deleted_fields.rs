@@ -110,3 +110,31 @@ fn a_nested_deleted_result_does_not_hide_its_live_neighbours() {
         input.replace(target, "").as_bytes()
     );
 }
+
+#[test]
+fn removing_a_paragraph_preserves_deleted_link_data() {
+    let link = r#"{\field{\*\fldinst {\deleted HYPERLINK "http://example.org/old"}{\deleted{\*\datafield }}}{\fldrslt {\deleted Gone}}}"#;
+    let input = format!(r"{{\rtf1\ansi\pard A{DELETED}\par B\par C{link}D\par}}");
+    let f = open_bytes(input.as_bytes()).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/p[3]".into());
+    let next = check(&f, remove, link);
+    assert_eq!(next.query("field").unwrap().count(), 0);
+    assert_eq!(next.query("p").unwrap().count(), 2);
+    assert_eq!(next.text().unwrap(), "A\nB\n");
+    assert!(String::from_utf8_lossy(&next.to_bytes().unwrap()).contains(DELETED));
+}
+
+#[test]
+fn removing_a_note_parent_takes_only_its_own_field_payload() {
+    let inner = r#"{\field{\*\fldinst {\deleted HYPERLINK "http://example.org/old"}{\deleted{\*\datafield }}}{\fldrslt {\deleted Gone}}}"#;
+    let input = format!(
+        r"{{\rtf1\ansi\pard First{DELETED}\par Second{{\footnote N{inner}Z}}\par Third\par}}"
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/p[2]".into());
+    let next = check(&f, remove, DELETED);
+    assert_eq!(next.query("footnote").unwrap().count(), 0);
+    assert_eq!(next.text().unwrap(), "First\nThird\n");
+}

@@ -73,6 +73,7 @@ impl Parser<'_> {
             | crate::FieldOwner::FormField
             | crate::FieldOwner::Other => 0,
         };
+        let field_token = self.pos;
         self.pos += 1; // Skip \field
         let mut field_status = crate::FieldStatus::default();
         let mut field_status_seen = 0_u8;
@@ -376,6 +377,9 @@ impl Parser<'_> {
                                         ) =>
                                 {
                                     self.mark_unknown_syntax()?;
+                                    if inherited.active {
+                                        self.text_provenance.deleted_field_payloads += 1;
+                                    }
                                     self.skip_group()?;
                                     self.text_provenance.removed_field = true;
                                 },
@@ -669,6 +673,15 @@ impl Parser<'_> {
         if inherited.active {
             self.current_state_mut()?.destination = enclosing_destination;
             self.field_nesting_depth -= 1;
+            if field_owner == crate::FieldOwner::Body
+                && self.current_state()?.revision_type.is_none()
+                && let Some(open) = field_token.checked_sub(1)
+                && matches!(self.tokens.get(open), Some(Token::OpenBrace))
+            {
+                self.text_provenance
+                    .deleted_body_fields
+                    .push(open..self.pos + 1);
+            }
             return self.removed_field(inherited, deletions, field_position, parent);
         }
 

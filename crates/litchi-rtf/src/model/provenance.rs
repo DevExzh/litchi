@@ -140,6 +140,10 @@ pub(crate) struct TextProvenance {
     pub(crate) field_revisions: Vec<usize>,
     /// Closing tokens of deleted fields in parser completion order.
     pub(crate) deleted_field_ends: Vec<usize>,
+    /// Complete standalone deleted fields in the body, as token ranges.
+    pub(crate) deleted_body_fields: Vec<Range<usize>>,
+    /// Inert attachments inside deleted fields, counted as unknown syntax.
+    pub(crate) deleted_field_payloads: usize,
     pub(crate) removed_note: bool,
     pub(crate) removed_comment: bool,
     pub(crate) story_insertions: u32,

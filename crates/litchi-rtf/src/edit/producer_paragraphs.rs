@@ -115,6 +115,7 @@ const GROUP_CONTINUES: &str = "a paragraph ends inside a group that continues wi
 /// boundary through the end of its own `\par` (and the delimiter space that
 /// belongs to that control word).
 struct Segments {
+    deleted_fields: Vec<Range<usize>>,
     ranges: Vec<Range<usize>>,
     /// Every body block in source order: paragraph segments and table rows
     /// (`\trowd` or `\intbl` through `\row`), which are not body
@@ -187,13 +188,14 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
             // Splitting a group shifts the token indices of later hidden
             // and deleted marks as well as the byte offsets of cells.
             let provenance = source.model().text_provenance();
-            let anchors = if !source.tables().is_empty()
-                && (mode == Cut::Body
-                    || !provenance.deleted_table_marks.is_empty()
-                    || provenance
-                        .table_starts
-                        .iter()
-                        .any(|t| t.separator.is_some()))
+            let anchors = if !provenance.deleted_body_fields.is_empty()
+                || !source.tables().is_empty()
+                    && (mode == Cut::Body
+                        || !provenance.deleted_table_marks.is_empty()
+                        || provenance
+                            .table_starts
+                            .iter()
+                            .any(|t| t.separator.is_some()))
             {
                 Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
             } else {
@@ -2720,7 +2722,15 @@ fn segment_tokens(
         .iter()
         .filter_map(|&index| blocks.get(index).map(|block| block.range.clone()))
         .collect();
+    let mut deleted_fields = Vec::new();
+    for range in &provenance.deleted_body_fields {
+        let group = spans.get(range.clone()).ok_or(Error::PatchConflict)?;
+        if let [start, .., end] = group {
+            deleted_fields.push(start.start..end.end);
+        }
+    }
     Ok(Segments {
+        deleted_fields,
         ranges,
         blocks,
         paragraph_blocks,
@@ -3051,6 +3061,7 @@ fn replay(source: &[u8], cut: &Segments, offset: usize, output: &mut Vec<u8>) ->
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Item<'a> {
     Block(usize),
+    KeepDeletedFields(usize),
     New(&'a str),
 }
 
@@ -3085,7 +3096,11 @@ fn arrange<'a>(
         },
         Operation::RemoveParagraph { position, .. } => {
             let at = position_of(&items, block_of(*position)?)?;
-            items.remove(at);
+            if cut.deleted_fields.is_empty() {
+                items.remove(at);
+            } else {
+                *items.get_mut(at).ok_or_else(missing)? = Item::KeepDeletedFields(*position);
+            }
         },
         Operation::MoveParagraph {
             position,
@@ -3150,6 +3165,16 @@ fn splice(
     let mut previous: Option<usize> = None;
     for (index, item) in items.iter().enumerate() {
         match item {
+            Item::KeepDeletedFields(position) => {
+                // These groups have no current content. Keep their original
+                // instructions and results at the join for revision review.
+                let removed = cut.ranges.get(*position).ok_or(Error::PatchConflict)?;
+                for field in &cut.deleted_fields {
+                    if removed.contains(&field.start) && field.end <= removed.end {
+                        output.extend_from_slice(part(source, field.clone())?);
+                    }
+                }
+            },
             Item::New(text) => {
                 if index + 1 == items.len() && cut.unterminated_last {
                     output.extend_from_slice(br"\par");
@@ -3367,7 +3392,7 @@ fn verify_with_copies(
         )
         && kept(model.form_fields().len(), candidate_model.form_fields().len())
         && kept(model.math_zones().len(), candidate_model.math_zones().len())
-        && model.unknown_syntax_markers() == candidate_model.unknown_syntax_markers();
+        && anchors::keeps_unknown(source, candidate, removed.is_some());
     if !same_collections {
         return Err(Error::unsupported_source(
             "the paragraph anchors fields, pictures, bookmarks, notes or other content that the splice would drop or split",
