@@ -1,4 +1,5 @@
 pub(super) mod links;
+mod review;
 mod values;
 use super::ceiling;
 use super::{
@@ -13,12 +14,16 @@ impl Parser<'_> {
     /// Fields in RTF have the format:
     /// {\field{\*\fldinst INSTRUCTION}{\fldrslt RESULT}}
     pub(super) fn parse_field(&mut self) -> crate::Result<()> {
-        self.parse_field_with_deletion(super::deletions::Deletion::inherited(self.current_state()?))
+        self.parse_field_with_deletion(
+            super::deletions::Deletion::inherited(self.current_state()?),
+            None,
+        )
     }
 
     fn parse_field_with_deletion(
         &mut self,
-        inherited: super::deletions::Deletion,
+        mut inherited: super::deletions::Deletion,
+        parent: Option<&mut Vec<crate::review::DeletedRun>>,
     ) -> crate::Result<()> {
         ceiling::GROUP_NESTING_DEPTH.check(self.field_nesting_depth.saturating_add(1))?;
         self.field_nesting_depth += 1;
@@ -99,6 +104,7 @@ impl Parser<'_> {
                     self.preserve_unknown_control_in(token, crate::opaque::Context::Field)?;
                 },
                 Token::Control(control) => {
+                    inherited.control(control);
                     let status_control = match control {
                         ControlWord::FieldDirty(parameter) => Some(("flddirty", parameter, 1_u8)),
                         ControlWord::FieldEdit(parameter) => Some(("fldedit", parameter, 2_u8)),
@@ -207,9 +213,7 @@ impl Parser<'_> {
                         let mut inner_code = None;
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
-                            if in_result {
-                                scope.observe(Some(token), nested_depth);
-                            }
+                            scope.observe(Some(token), nested_depth);
                             let before = if in_result {
                                 result.len()
                             } else {
@@ -308,6 +312,25 @@ impl Parser<'_> {
                                         result.extend_from_slice(decoded.as_bytes());
                                     }
                                     self.pos += 1;
+                                },
+                                Token::OpenBrace
+                                    if scope.current.active
+                                        && matches!(
+                                            self.nested_control_word(),
+                                            Some(
+                                                ControlWord::Object
+                                                    | ControlWord::Picture
+                                                    | ControlWord::Shape(_)
+                                                    | ControlWord::ShapeGroup(_)
+                                                    | ControlWord::ShapePicture(_)
+                                                    | ControlWord::FormField
+                                                    | ControlWord::DataField
+                                            )
+                                        ) =>
+                                {
+                                    self.mark_unknown_syntax()?;
+                                    self.skip_group()?;
+                                    self.text_provenance.removed_field = true;
                                 },
                                 Token::OpenBrace if in_result && self.is_root_drawing_group() => {
                                     let capture = self.current_field_drawing_capture_mut()?;
@@ -456,7 +479,10 @@ impl Parser<'_> {
                                         state.formatting.hidden = link.hidden();
                                         state.explicit_visibility = true;
                                     }
-                                    self.parse_field_with_deletion(scope.current)?;
+                                    self.parse_field_with_deletion(
+                                        scope.current,
+                                        Some(&mut deletions),
+                                    )?;
                                     let state = self.current_state_mut()?;
                                     (state.formatting.hidden, state.explicit_visibility) = saved;
                                     self.skip_until_close_brace()?;
@@ -473,6 +499,20 @@ impl Parser<'_> {
                                         in_result;
                                     self.pos += 1;
                                 },
+                            }
+                            if in_instruction && scope.current.active && instruction.len() > before
+                            {
+                                if instruction
+                                    .get(..before)
+                                    .is_some_and(|s| s.trim_ascii().is_empty())
+                                    && instruction
+                                        .get(before..)
+                                        .is_some_and(|s| !s.trim_ascii().is_empty())
+                                {
+                                    inherited = scope.current;
+                                }
+                                self.text_provenance.removed_field = true;
+                                instruction.truncate(before);
                             }
                             if in_instruction && keyword < 9 {
                                 links::keyword(
@@ -538,13 +578,10 @@ impl Parser<'_> {
 
         // A deleted field has no current target or instruction. Its cached
         // words belong to the surrounding change at the field's anchor.
-        if inherited.active && enclosing_destination == Destination::DocumentBody {
+        if inherited.active {
             self.current_state_mut()?.destination = enclosing_destination;
-            for run in deletions {
-                self.append_semantic_text(&run.text)?;
-            }
             self.field_nesting_depth -= 1;
-            return Ok(());
+            return self.removed_field(inherited, deletions, field_position, parent);
         }
 
         // Create the generic field record if we have an instruction.

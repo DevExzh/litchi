@@ -10,8 +10,8 @@ use crate::review::{DeletedRun, DeletionStory};
 pub(super) struct Deletion {
     pub(super) active: bool,
     pub(super) format: LinkFormat,
-    author: Option<i32>,
-    date: Option<i32>,
+    pub(super) author: Option<i32>,
+    pub(super) date: Option<i32>,
 }
 
 impl Deletion {

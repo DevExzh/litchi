@@ -287,6 +287,13 @@ pub(super) fn lower(
             },
         ));
     }
+    if let Some(warning) = source.deletion_warning() {
+        rec.degraded(
+            Category::TrackedChanges,
+            Location::Document,
+            Reason::UnresolvedDeletion { warning },
+        )?;
+    }
     if source.has_deleted_drawing_text() {
         rec.degraded(
             Category::TrackedChanges,

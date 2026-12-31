@@ -119,6 +119,7 @@ pub(crate) struct TextProvenance {
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
     pub(crate) deleted_drawing_text: bool,
+    pub(crate) removed_field: bool,
     pub(crate) deletions:
         std::collections::BTreeMap<crate::review::DeletionStory, Vec<crate::review::DeletedRun>>,
 }
@@ -332,11 +333,12 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
-    /// Whether retained text could still contain an unresolved deletion.
-    /// Deleted runs are now stored separately from the displayed text.
+    /// Loss of deleted field instructions on conversion to other formats.
     #[must_use]
     pub fn deletion_warning(&self) -> Option<&'static str> {
-        None
+        self.model().text_provenance().removed_field.then_some(
+            "RTF deleted field content was omitted. Use the original file to restore field instructions and objects."
+        )
     }
 
     /// Whether the deletion ends at the paragraph boundary before a body table.

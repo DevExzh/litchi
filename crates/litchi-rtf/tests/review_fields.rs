@@ -1,0 +1,44 @@
+//! The instruction owns the field, independently of its cached result.
+use litchi_rtf::Package;
+
+#[test]
+fn deleted_instructions_leave_no_live_fields_or_targets() {
+    let deleted = r#"{\field{\*\fldinst {\deleted\revauthdel1 HYPERLINK "http://example.org/deleted"}}{\fldrslt {\deleted Old}}}"#;
+    for story in [
+        "A@B",
+        r"{\header A@B}Body",
+        r"{\footer A@B}Body",
+        r"A{\footnote @}B",
+        r"A{\footnote\ftnalt @}B",
+        r"\trowd\cellx1200\pard\intbl A@B\cell\row",
+    ] {
+        let input = format!(r"{{\rtf1\ansi {}}}", story.replace('@', deleted));
+        let p = Package::from_bytes(input.as_bytes()).unwrap();
+        assert!(p.fields().is_empty(), "{story}");
+        assert_eq!(p.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn a_deleted_field_owns_its_nested_results_and_payloads() {
+    let s=br#"{\rtf1 A{\field{\*\fldinst {\deleted QUOTE value}}{\fldrslt {\field{\*\fldinst PAGE}{\fldrslt 99}}{\pict\pngblip 0011}{\object{\*\objclass P}{\result Old}}}}{\field{\*\fldinst {\deleted FORMTEXT}{\*\formfield\fftype0{\*\ffname Hidden}}}{\fldrslt Hidden}}B}"#;
+    let p = Package::from_bytes(s).unwrap();
+    assert_eq!(p.text(), "AB");
+    assert!(p.fields().is_empty() && p.raw().form_fields().is_empty());
+    assert!(p.pictures().is_empty() && p.objects().is_empty());
+    assert_eq!(p.to_bytes().unwrap(), s);
+}
+
+#[test]
+fn partial_instructions_and_nested_results_follow_their_own_scope() {
+    let s=br#"{\rtf1 A{\field{\*\fldinst HYPERLINK "https://example.org/{\deleted Old}Keep"}{\fldrslt Link}}{\field{\*\fldinst {\deleted PAGE} NUMPAGES}{\fldrslt 99}}{\field{\*\fldinst QUOTE x}{\fldrslt X{\field{\*\fldinst {\deleted PAGE}}{\fldrslt 77}}Y}}B}"#;
+    let p = Package::from_bytes(s).unwrap();
+    assert_eq!(p.fields().len(), 2);
+    assert_eq!(
+        p.fields()[0].hyperlink().unwrap().external_target(),
+        Some("https://example.org/Keep")
+    );
+    assert_eq!(p.fields()[1].result, "XY");
+    assert!(p.fields()[1].result_events.is_empty());
+    assert_eq!(p.to_bytes().unwrap(), s);
+}

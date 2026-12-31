@@ -320,7 +320,7 @@ impl<'a> Parser<'a> {
                 *pending_paragraph_break = false;
             }
             self.pos += 1;
-            self.parse_field()?;
+            self.story_field(deletions)?;
             return self.skip_until_close_brace();
         }
         if matches!(
@@ -764,7 +764,7 @@ impl<'a> Parser<'a> {
             Some(Token::Control(ControlWord::Field))
         ) {
             self.pos += 1;
-            self.parse_field()?;
+            self.story_field(deletions)?;
             return self.skip_until_close_brace();
         }
         if !matches!(self.tokens.get(self.pos), Some(Token::OpenBrace)) {
