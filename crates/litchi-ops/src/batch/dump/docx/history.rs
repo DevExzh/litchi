@@ -24,6 +24,9 @@ const APPEND_BLANK: usize = 1600;
 /// The first run expands a self-closing paragraph to two tags.
 const EMPTY: &str = "<w:p/>";
 const END_TAG: usize = "<w:p></w:p>".len() - EMPTY.len();
+/// The table writer gives each empty cell a one- to ten-digit twip width.
+const EMPTY_CELL: usize =
+    r#"<w:tc><w:tcPr><w:tcW w:w="1" w:type="dxa"/></w:tcPr><w:p/></w:tc>"#.len();
 /// What the import writes to the main part beside its own text: a reference
 /// from the section for every header and footer, and their declarations.
 const REFERENCES: usize = 64 * 1024;
@@ -144,22 +147,34 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
     (main, spent)
 }
 
-/// A property edit and the import following it each retain a pair of
-/// main parts. The import payload is outside the append groups.
+/// The property edit retains a pair of main parts. A story import follows
+/// it, so charge its encoded payload only there, outside the append groups.
 pub(in crate::batch::dump) fn metadata_near(
-    items: &[BatchItem<'static>],
+    out: &mut super::Out,
     reserve: usize,
-    imports: usize,
+    position: usize,
     stories: usize,
 ) -> bool {
-    let extra = |main| reserve.saturating_add(import(main, imports + 1, stories));
-    let (main, spent) = charge((BLANK, 0), items);
+    let items = &out.items[..position];
+    let imports = out.items.len() - position;
+    let overhead = |main| reserve.saturating_add(import(main, imports + 1, stories));
     let limit = SemanticLimits::default().max_snapshot_bytes();
-    if spent.saturating_add(extra(main)) <= limit {
+    let (main, spent) = charge((BLANK, 0), items);
+    if spent.saturating_add(overhead(main)) <= limit {
         return false;
     }
-    let (main, atomic, best) = costs(items, false);
-    atomic.max(best).saturating_add(extra(main)) > limit
+    let steps = steps(items);
+    let (main, _) = ungrouped(&steps);
+    let extra = overhead(main);
+    if grouped(&steps, BatchMode::Atomic).saturating_add(extra) > limit {
+        let (least, most) = table_history(items, &steps);
+        if least > limit {
+            out.docx_prefix_full = Some(BatchMode::Atomic);
+        }
+        return most.saturating_add(extra) > limit;
+    }
+    grouped(&steps, BatchMode::BestEffort).saturating_add(extra) > limit
+        && least_best(&steps) <= limit
 }
 
 /// Only a best-effort prefix that can still fit needs an upper bound.
@@ -257,6 +272,28 @@ pub(super) fn room_for_tables(
     }
 }
 
+/// The final import needs one operation even if it has no linked parts.
+pub(super) fn tables_exceed(items: &[BatchItem<'_>]) -> bool {
+    let limits = SemanticLimits::default();
+    let limit = limits.max_snapshot_bytes();
+    items.len() >= limits.max_operations()
+        || (ceiling(items, items.len(), 0) > limit && table_history(items, &steps(items)).0 > limit)
+}
+
+/// The alternative includes all tables in the import. Reserve the
+/// ordinary commands, the optional header setting and the entire payload.
+pub(super) fn packed_fits(out: &super::Out) -> bool {
+    let Some(stories) = &out.docx_stories else {
+        return false;
+    };
+    let limits = SemanticLimits::default();
+    let imports = 1 + usize::from(stories.even);
+    let (main, spent) = charge((BLANK, 0), &out.items);
+    out.items.len() + imports <= limits.max_operations()
+        && spent.saturating_add(import(main, imports, stories.bytes()))
+            <= limits.max_snapshot_bytes()
+}
+
 /// How the replay commits an item. `joins` means the best-effort buffer
 /// has kept it with the preceding command. The native writer can still
 /// close the run, for example when the target paragraph changes.
@@ -334,10 +371,8 @@ fn table_markup(item: &BatchItem<'_>) -> Option<(usize, usize)> {
             _ => None,
         };
         let (rows, cols) = (count("rows")?, count("cols")?);
-        let cell = r#"<w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr><w:p/></w:tc>"#;
         let grid = r#"<w:gridCol w:w="9360"/>"#;
-        let row = cell
-            .len()
+        let row = (EMPTY_CELL + 3)
             .checked_mul(cols)?
             .checked_add("<w:tr></w:tr>".len())?;
         // The default table wrapper, automatic width and six borders.
@@ -590,6 +625,77 @@ fn least_best(steps: &[Step]) -> usize {
     spent
 }
 
+/// Bounds for either mode on a plain sequence of tables and paragraphs.
+/// The ordinary estimate allows every removal to grow the document. Here
+/// we know the writer created every spare cell with a width and a blank
+/// paragraph. A short row removes those bytes from all later snapshots.
+fn table_history(items: &[BatchItem<'_>], steps: &[Step]) -> (usize, usize) {
+    let (mut small, mut large) = (0_usize, APPEND_BLANK);
+    let (mut least, mut most) = (0_usize, 0_usize);
+    let mut table = false;
+    let mut previous = None;
+    for (item, step) in items.iter().zip(steps) {
+        let before = (small, large);
+        let added = step.most.bytes();
+        let separate = match step.kind {
+            Kind::Whole if step.least != 0 && is(item, &["table"]) => {
+                table = true;
+                small += step.least;
+                large += added;
+                true
+            },
+            Kind::Whole if table && item.command == "remove" && step.takes.is_some() => {
+                small = small.saturating_sub(EMPTY_CELL + 9);
+                large = large.saturating_sub(EMPTY_CELL);
+                true
+            },
+            Kind::Inserts if table && is(item, &["run"]) => {
+                // The dump visits each cell once, with all its runs in
+                // order. The first opens the self-closing paragraph.
+                let parent = item.parent.as_deref();
+                if !parent.is_some_and(|p| p.ends_with("]/p[1]")) {
+                    return (least, usize::MAX);
+                }
+                small += step.least + usize::from(parent != previous) * END_TAG;
+                previous = parent;
+                // An insertion after a table retains just the new bytes.
+                large += added;
+                most = most.saturating_add(added);
+                continue;
+            },
+            Kind::Paragraph { .. } => {
+                // Only the first paragraph after a table necessarily
+                // starts its own group. Charge them all for the ceiling.
+                small += step.least;
+                large += added;
+                std::mem::take(&mut table)
+            },
+            _ if small == 0 && (outside(item) || item.dump_version.is_some()) => false,
+            // Metadata follows an optional default language setting.
+            _ if item.command == "set"
+                && item.path.as_deref() == Some("/")
+                && item.props.as_ref().is_some_and(|p| {
+                    p.len() == 1 && p.get(crate::Key::wire("locale")).is_some()
+                }) =>
+            {
+                large += added;
+                false
+            },
+            // An unknown edit cannot undo the charge of the prefix.
+            _ => return (least, usize::MAX),
+        };
+        previous = None;
+        if separate {
+            least = least.saturating_add(before.0 + small);
+        }
+        most = most.saturating_add(before.1 + large);
+    }
+    if least == 0 {
+        return (0, usize::MAX);
+    }
+    (least, most)
+}
+
 /// Decide each mode separately. Only an uncertain mode needs a trial. In
 /// particular, if the required prefix already exceeds the best-effort
 /// limit, the import cannot affect that result.
@@ -633,17 +739,30 @@ pub(super) fn fits_with_optional(
     if !near.atomic && !near.best_effort {
         return true;
     }
-    if selection == Selection::Anchors {
-        return (!near.atomic || replays(out, ordinary, BatchMode::Atomic))
-            && (!near.best_effort || replays(out, ordinary, BatchMode::BestEffort));
-    }
     // After an atomic refusal a mixed import would need another trial
     // for the original anchors at different positions. Spend that trial
     // on the anchors alone. An independent import also yields if even
     // its prefix would need a separate atomic trial. A best-effort
     // refusal in the prefix doesn't disqualify the import.
-    if near.atomic && (selection == Selection::All || trial::far(together, limit)) {
+    if near.atomic
+        && selection != Selection::Anchors
+        && (selection == Selection::All || trial::far(together, limit))
+    {
         return false;
+    }
+    if near.atomic {
+        let (least, most) = table_history(items, &steps);
+        if least > limit {
+            out.docx_prefix_full = Some(BatchMode::Atomic);
+            return selection == Selection::Anchors;
+        }
+        if most.saturating_add(extra) <= limit {
+            return true;
+        }
+    }
+    if selection == Selection::Anchors {
+        return (!near.atomic || replays(out, ordinary, BatchMode::Atomic))
+            && (!near.best_effort || replays(out, ordinary, BatchMode::BestEffort));
     }
     let mut ranks = vec![0; count];
     ranks[optional] = 1;

@@ -358,6 +358,87 @@ fn moving_to_the_far_side_of_a_grid_can_use_the_paragraph_splice() {
 }
 
 #[test]
+fn a_paragraph_moved_away_from_a_word_row_can_be_edited_again() {
+    for direction in [r"\ltrrow", r"\rtlrow"] {
+        let src = format!(
+            r"{{\rtf1\ansi\pard\plain First\par\pard\plain\qc Second{{\par {direction}}}\trowd\cellx2000\pard\plain\intbl\fs22 Cell\cell{{\row}}\pard Third\par Last\par}}"
+        );
+        let file = open_bytes(src.as_bytes()).unwrap();
+        let moved = file
+            .move_to("/body/p[2]", Placement::after("/body/p[3]").unwrap())
+            .unwrap();
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/body".into());
+        add.kind = Some("p".into());
+        add.props = Some(Props::new().with(Key::wire("text"), "New"));
+        check(&moved, add, "First\nCell\nThird\nSecond\nLast\nNew\n");
+    }
+}
+
+#[test]
+fn a_deleted_mark_before_a_late_row_definition_is_not_a_body_paragraph() {
+    let mark = r"{\deleted\revauthdel1\revdttmdel666961920 \par \ltrrow}";
+    let src = format!(
+        r"{{\rtf1\ansi\pard First\par\pard Second\par\pard\plain{mark}\pard\intbl Cell\cell\pard\plain\intbl {{\trowd\cellx2000\row}}\pard Last\par}}"
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let mut insert = BatchItem::new("add");
+    insert.parent = Some("/body".into());
+    insert.from = Some("/body/p[1]".into());
+    insert.before = Some("/body/tbl[1]".into());
+    let mut take = BatchItem::new("remove");
+    take.path = Some("/body/p[2]".into());
+    let mut change = BatchItem::new("set");
+    change.path = Some("/body/p[3]/r[1]".into());
+    change.props = Some(Props::new().with(Key::wire("text"), "Changed"));
+    let mut paragraph = change.clone();
+    paragraph.path = Some("/body/p[3]".into());
+    let mut find = BatchItem::new("set");
+    find.path = Some("/".into());
+    find.props = Some(
+        Props::new()
+            .with(Key::wire("find"), "Last")
+            .with(Key::wire("replace"), "Changed"),
+    );
+    for (item, want) in [
+        (insert, "First\nSecond\nFirst\nCell\nLast\n"),
+        (take, "First\nCell\nLast\n"),
+        (change, "First\nSecond\nCell\nChanged\n"),
+        (paragraph, "First\nSecond\nCell\nChanged\n"),
+        (find, "First\nSecond\nCell\nChanged\n"),
+    ] {
+        check(&file, item.clone(), want);
+        let bytes = file.apply(item).unwrap().file().to_bytes().unwrap();
+        assert_eq!(String::from_utf8_lossy(&bytes).matches(mark).count(), 1);
+    }
+}
+
+#[test]
+fn grouped_word_list_labels_follow_their_items_across_the_row() {
+    let src = concat!(
+        r"{\rtf1\ansi\pard First{\par {\listtext\pard\plain 1.\tab}}Second{\par \ltrrow}",
+        r"\trowd\cellx2000\pard\plain\intbl Cell\cell{\row {\listtext\pard\plain 2.\tab}}",
+        r"\pard Third\par\pard Last\par}",
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let mut item = BatchItem::new("move");
+    item.path = Some("/body/p[2]".into());
+    item.after = Some("/body/tbl[1]".into());
+    check(&file, item.clone(), "First\nCell\nSecond\nThird\nLast\n");
+    let moved = file.apply(item).unwrap();
+    let bytes = moved.file().to_bytes().unwrap();
+    let input = std::str::from_utf8(&bytes).unwrap();
+    let (_, tail) = input.split_once(r"\row").unwrap();
+    assert!(tail.contains(r"{\listtext\pard\plain 1.\tab}Second"));
+    assert!(tail.contains(r"{\listtext\pard\plain 2.\tab}\pard Third"));
+    let removed = moved.file().remove("/body/p[4]").unwrap();
+    assert_eq!(
+        removed.view(Mode::Text).unwrap(),
+        "First\nCell\nSecond\nThird\n"
+    );
+}
+
+#[test]
 fn word_row_direction_after_a_paragraph_mark_keeps_the_tracked_break() {
     for direction in [r"\ltrrow", r"\rtlrow"] {
         let mark = format!(
@@ -667,6 +748,25 @@ fn removing_a_grid_preserves_the_font_of_the_next_empty_mark() {
 }
 
 #[test]
+fn removing_consecutive_rows_keeps_the_last_rows_font_on_the_empty_mark() {
+    let src = FONT_BODY.replace(
+        r"\pard\intbl Cell\cell\row ",
+        concat!(
+            r"\pard\plain\f0\fs30\b\cf1\intbl A\cell\row ",
+            r"\pard\plain\f0\fs30\b\cf1\intbl B\cell{\trowd\cellx2000\row }",
+        ),
+    );
+    for input in [&src, &src.replace(r"\row \pard", r"\row \pard\pard")] {
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let mark = r"\pard\qc{\par}";
+        let font = inherited_at(&file, mark);
+        assert_eq!((&*font.0, font.1, font.2), ("Arial", 30, true));
+        let removed = file.remove("/body/tbl[1]").unwrap();
+        assert_eq!(inherited_at(&removed, mark), font);
+    }
+}
+
+#[test]
 fn inserting_before_a_section_keeps_the_spacing_at_its_page_break() {
     let src = concat!(
         r"{\rtf1\ansi\pard\plain\sa200\sl276\slmult1 ",
@@ -750,4 +850,35 @@ fn inherited_runs_keep_the_original_paragraph_splice() {
         f.remove("/body/p[1]").unwrap().to_bytes().unwrap(),
         br"{\rtf1\ansi\pard \plain \fs32 \pard Second\par \pard\plain End\par}"
     );
+}
+
+#[test]
+fn an_object_before_a_deleted_mark_never_leaves_its_visible_paragraph() {
+    let picture = r"{\pict\pngblip\picw1\pich1\picwgoal20\pichgoal20 89504e470d0a1a0a}";
+    let note = r"{\super\chftn{\footnote\pard\plain {\super\chftn} Kept note}}";
+    for (object, kept) in [(picture, "89504e47"), (note, "Kept note")] {
+        let source = format!(
+            r"{{\rtf1\ansi{{\*\revtbl{{Unknown;}}{{Author;}}}}\pard Aa\par\pard {object}{{\deleted\revauthdel1\par}}\pard Bb\par\pard Cc\par}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/body/p[2]".into());
+        let mut mov = BatchItem::new("move");
+        mov.path = Some("/body/p[2]".into());
+        mov.after = Some("/body/p[3]".into());
+        for (item, removes) in [(remove, true), (mov, false)] {
+            // Either the object goes with its paragraph or nothing changes.
+            let Ok(edited) = file.apply(&item) else {
+                continue;
+            };
+            let bytes = edited.file().to_bytes().unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            let object_at = text.find(kept);
+            if removes {
+                assert_eq!(object_at, None, "{text}");
+            } else {
+                assert!(object_at.unwrap() > text.find("Cc").unwrap(), "{text}");
+            }
+        }
+    }
 }

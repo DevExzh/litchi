@@ -309,6 +309,52 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 
+    /// Change an inline picture at a document character position. Each
+    /// dimension is in twips. Crop fractions are signed 16.16 values in
+    /// left, top, right, bottom order. Omitted values stay unchanged.
+    /// For a floating picture supply its shape ID and only alternative text.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an object preview, a dependent drawing or invalid dimensions.
+    pub fn update_picture(
+        &mut self,
+        cp: u32,
+        shape_id: Option<u32>,
+        extent: [Option<u16>; 2],
+        alt: Option<&str>,
+        crop: Option<[i32; 4]>,
+        source: Option<&crate::writer::Picture>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .update_picture(cp, shape_id, extent, alt, crop, source)
+            .map_err(Error::from)
+    }
+
+    /// Move or copy an inline picture to another character position.
+    /// Both positions address the text before the edit.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a field, a tracked range or an object preview.
+    pub fn place_inline_picture(&mut self, cp: u32, at: u32, copy: bool) -> Result<()> {
+        self.inner_mut()?
+            .transfer_picture(cp, None, Some(at), copy)
+            .map_err(Error::from)
+    }
+
+    /// Remove one picture and its marker. Supply its shape ID for a
+    /// floating picture.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a dependent shape, field or tracked range.
+    pub fn remove_picture(&mut self, cp: u32, shape_id: Option<u32>) -> Result<()> {
+        self.inner_mut()?
+            .transfer_picture(cp, shape_id, None, false)
+            .map_err(Error::from)
+    }
+
     /// Insert a manual break before the document character position `at` of
     /// the main story, a note, a header or a footer.
     ///

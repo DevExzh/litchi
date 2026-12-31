@@ -2151,11 +2151,13 @@ impl RevisionEditor {
     }
 
     /// Whether any modeled CP-indexed table has a position strictly inside
-    /// `start..end`: a field, bookmark, note, comment, drawing or proofing
-    /// anchor that a deletion would collapse.
+    /// `start..end`: a field, bookmark, note, comment, drawing or other
+    /// anchor that a deletion would collapse. The spelling and grammar
+    /// caches are already adjusted by the text splice.
     pub(crate) fn has_cp_dependency_inside(&self, start: u32, end: u32) -> bool {
         self.cp_tables
             .iter()
+            .filter(|table| !matches!(table.index, 55 | 90))
             .any(|table| table.cps.iter().any(|cp| *cp > start && *cp < end))
     }
 
@@ -2167,7 +2169,12 @@ impl RevisionEditor {
                 "captured paragraph range is outside the main story",
             ));
         }
-        let units = read_units(&self.word, &self.pieces, start, end)?;
+        // The destination is UTF-16 even when the source contains
+        // compressed Windows-1252 punctuation.
+        let units = self
+            .decode_text_range(start, end)?
+            .encode_utf16()
+            .collect::<Vec<_>>();
         if units.last() != Some(&0x000D) {
             return Err(corrupted(
                 "captured range does not end with a paragraph mark",

@@ -16,13 +16,15 @@ pub(super) fn format_story(
     props: &crate::Props<'_>,
     limits: &super::SemanticLimits,
 ) -> Result<()> {
-    let paragraphs = node
+    let source = node
         .scene()
         .story(story)
-        .ok_or_else(|| unsupported_target("this ODP element has no text story"))?
-        .paragraphs();
-    // Replacing text discards spans. Apply the style to the resulting
-    // paragraphs, whose number can differ from the source.
+        .ok_or_else(|| unsupported_target("this ODP element has no text story"))?;
+    let paragraphs = source.paragraphs();
+    // A retained run style can override a paragraph's character properties.
+    let mut character = format.clone();
+    character.align = None;
+    character.attributes.retain(|(key, _)| !key.paragraph());
     let replacement = match plan.changes.last() {
         Some(Change::SetStoryText { story: owner, text }) if owner == story && only.is_none() => {
             Some(text)
@@ -42,6 +44,10 @@ pub(super) fn format_story(
         } else {
             text.split('\n').count()
         };
+        let styled = only.is_none()
+            && node.element() == super::Kind::Shape
+            && source.first_run_style().is_some()
+            && !character.is_empty();
         for i in 0..count {
             plan.changes.push(Change::SetTextProperties {
                 story: story.clone(),
@@ -49,6 +55,14 @@ pub(super) fn format_story(
                 run: None,
                 properties: format.clone(),
             });
+            if styled {
+                plan.changes.push(Change::SetTextProperties {
+                    story: story.clone(),
+                    paragraph: i,
+                    run: Some(0),
+                    properties: character.clone(),
+                });
+            }
         }
         return Ok(());
     }
@@ -73,9 +87,6 @@ pub(super) fn format_story(
             "the ODP text story has no paragraphs to format",
         ));
     }
-    let mut character = format.clone();
-    character.align = None;
-    character.attributes.retain(|(key, _)| !key.paragraph());
     let (start, count) = only.map_or((0, paragraphs.len()), |i| (i, 1));
     for (index, paragraph) in paragraphs.iter().enumerate().skip(start).take(count) {
         plan.changes.push(Change::SetTextProperties {

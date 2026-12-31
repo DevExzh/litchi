@@ -611,16 +611,42 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
     assert_eq!(count, 100);
 }
 
-pub(super) fn prepare(
+pub(super) fn document(
     out: &mut Out,
     doc: &crate::format::docx::Docx,
+    root: &Node<'_>,
     blocks: Option<usize>,
 ) -> Result<()> {
-    let mut selection = match blocks {
+    let selection = match blocks {
         None => Selection::None,
         Some(0) => Selection::Anchors,
         Some(_) => Selection::All,
     };
+    let format = out.format;
+    let spans = prepare(out, doc, selection)?;
+    super::document(out, root, format)?;
+    // When even the required cell commands cannot fit, dropping the
+    // spans would only create more of them. Try all tables in the same
+    // checked import. Rebuild positions with the ordinary document walk.
+    if spans && !out.docx_tables.entries.is_empty() && history::tables_exceed(&out.items) {
+        let mut packed = Out::new(format);
+        packed.items.push(super::meta());
+        prepare(&mut packed, doc, Selection::Tables)?;
+        if packed.docx_stories.is_some() {
+            super::document(&mut packed, root, format)?;
+            if history::packed_fits(&packed) {
+                *out = packed;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prepare(
+    out: &mut Out,
+    doc: &crate::format::docx::Docx,
+    mut selection: Selection,
+) -> Result<bool> {
     let mut losses = loop {
         let mut losses = Losses::default();
         match Stories::read(
@@ -651,7 +677,10 @@ pub(super) fn prepare(
     }
     out.docx_notes = losses.notes();
     out.embedded.unseen = losses.charts;
-    Ok(())
+    Ok(selection == Selection::All
+        && losses.additional
+        && losses.spans
+        && out.docx_stories.is_some())
 }
 
 /// A retry rebuilds the ordinary commands at their new positions. Keep the
