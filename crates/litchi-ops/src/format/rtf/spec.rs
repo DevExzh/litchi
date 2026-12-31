@@ -1742,7 +1742,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 3] = [
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
+        "Keep the custom note mark in its original run when replacing paragraph text, or edit the runs beside it separately.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,

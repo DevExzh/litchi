@@ -4364,7 +4364,7 @@
       "context": "native-source-closure",
       "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately."
+      "reason": "Keep the custom note mark in its original run when replacing paragraph text, or edit the runs beside it separately."
     },
     {
       "subject": "operation",
