@@ -639,7 +639,11 @@ pub(super) fn document(
     // the same checked import. Rebuild positions with the ordinary walk.
     if selection == Selection::All
         && !out.docx_tables.entries.is_empty()
-        && history::tables_exceed(&out.items)
+        // A mixed import would otherwise drop its extra blocks before
+        // retrying the anchors, adding even more cell commands.
+        && (out.docx_stories.as_ref().is_some_and(|s| s.selection == Selection::All)
+            && !history::packed_fits(out)
+            || history::tables_exceed(&out.items))
     {
         // Each list reference closes a best-effort append group. When
         // tables alone do not suffice, keep those paragraphs with them.

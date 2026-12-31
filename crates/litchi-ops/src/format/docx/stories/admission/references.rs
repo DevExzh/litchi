@@ -242,10 +242,10 @@ impl<'a> Graph<'a> {
             {
                 return None;
             }
-            if uri != WORD
-                && !(key == "theme" && uri == litchi_drawingml::theme::family::NAMESPACE)
-                && !NAMESPACES.contains(&uri)
-                && !PREFIXES.iter().any(|s| uri.starts_with(s))
+            if !(uri == WORD
+                || NAMESPACES.contains(&uri)
+                || PREFIXES.iter().any(|s| uri.starts_with(s))
+                || key == "theme" && uri == litchi_drawingml::theme::family::NAMESPACE)
             {
                 return None;
             }
