@@ -23,6 +23,7 @@ mod pictures;
 mod references;
 mod removal;
 pub(crate) mod results;
+mod uncover;
 use references::Origin;
 
 use super::compact;
@@ -124,6 +125,7 @@ pub(in crate::advanced) struct Grid<'a> {
 #[derive(Default)]
 struct Inserts {
     covered: merges::Covered,
+    uncover: uncover::Uncover,
     notes: Option<notes::Offsets>,
 }
 
@@ -357,7 +359,7 @@ impl Grid<'_> {
                 && original.contains("-spanned")
                 && let Some(rows) = change.rows()
             {
-                tag = self.merge(index, rows, change, &mut positions, &mut inserts.covered)?;
+                tag = self.merge(index, rows, change, &mut positions, &mut inserts)?;
             }
             let attrs = tag_parts(original)?.1;
             let attr = |name: &str| {
@@ -526,6 +528,7 @@ impl Grid<'_> {
             results.finish(self, change, edits, added)?;
         }
         inserts.covered.sort()?;
+        inserts.uncover.sort()?;
         Ok(inserts)
     }
 }
@@ -588,11 +591,12 @@ pub(in crate::advanced) fn shift(
                 from: u32::try_from(*at).unwrap_or(u32::MAX),
                 to: u32::try_from(*to).unwrap_or(u32::MAX),
             };
-            let mut edits = grid.plan(Change::Line { rows: true, action })?;
+            let (mut edits, inserts) =
+                grid.plan_with_rows(Change::Line { rows: true, action }, &[])?;
             grid.lines(
                 &row_runs(xml, spans, table)?,
                 action,
-                columns::Runs::Rows,
+                columns::Runs::Rows(&inserts.uncover),
                 after_rows(spans, table),
                 edits.len(),
                 &mut edits,
@@ -624,6 +628,14 @@ pub(in crate::advanced) fn shift(
         Action::Remove(at)
     };
     let (mut edits, inserts) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
+    if let Some(end) = inserts.uncover.end() {
+        let start = rows.partition_point(|r| r.first <= at);
+        let stop = rows.partition_point(|r| r.first < end);
+        inserts
+            .uncover
+            .rows(&grid, &rows[start..stop], &mut edits)?;
+        sf::sort_edits(&mut edits);
+    }
     let refs = edits.len();
     if let [row] = added
         && row.repeat() == 1

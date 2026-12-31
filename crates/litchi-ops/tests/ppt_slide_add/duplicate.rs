@@ -429,3 +429,41 @@ fn copy_text_respects_the_table_and_reports_removed_animation_targets() {
     };
     assert!(bounds(2).top() >= bounds(1).bottom());
 }
+
+#[test]
+fn explicit_blank_replaces_the_modern_layout_on_the_requested_slide_only() {
+    let file = eager(&fixture(
+        "microsoft-office/powerpoint/powerpoint-visual-objects.ppt",
+    ));
+    let bound = |file: &File, index| {
+        let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let deck = package.presentation().unwrap();
+        deck.slide_at(index)
+            .unwrap()
+            .unwrap()
+            .record()
+            .children
+            .iter()
+            .any(|c| c.record_type == litchi_ppt::RecordType::RoundTripContentMasterId12Atom)
+    };
+    assert!(bound(&file, 0));
+    for (key, layout) in [("layout", "Blank"), ("layoutType", "blank")] {
+        let props = Props::from_wire([(key, layout)]);
+        let edited = file.set("/slide[1]", props.clone()).unwrap();
+        assert!(!bound(&edited, 0));
+        assert!(bound(&edited, 1));
+        let repeated = edited.set("/slide[1]", props).unwrap();
+        assert!(edited.to_bytes().unwrap() == repeated.to_bytes().unwrap());
+    }
+    let copy = file
+        .add(
+            "/",
+            NewNode::wire("slide")
+                .prop(Key::wire("duplicateFrom"), 1)
+                .prop(Key::wire("layout"), "blank"),
+        )
+        .unwrap()
+        .file;
+    assert!(bound(&copy, 0));
+    assert!(!bound(&copy, 5));
+}

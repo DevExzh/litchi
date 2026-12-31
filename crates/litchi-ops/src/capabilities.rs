@@ -2132,7 +2132,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 6] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX dependency-aware and compatibility-aware merge edits",
-        reason: "A merge cannot discard data or overlap protected ranges, so clear the other cells and choose a free rectangle.",
+        reason: "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3431,7 +3431,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 4] = [
+static PPTX_WRITE_GAPS: [GapSpec; 3] = [
     pptx_create_gap(
         Code::UnsupportedCapability,
         "strict",
@@ -3445,22 +3445,12 @@ static PPTX_WRITE_GAPS: [GapSpec; 4] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Set,
-            element: ElementKind::Shape,
-            context: "native-shape-text-preservation",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX master and layout text-frame editing",
-        reason: "A shape without an editable text body cannot accept text formatting, so add a text box instead.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
             element: ElementKind::Tc,
-            context: "merged-cell-formatting",
+            context: "covered-cell-text",
         },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX merged cell formatting",
-        reason: "A covered cell cannot be formatted separately, so edit the first cell of the merged range.",
+        code: Code::UnsupportedProperty,
+        follow_up: "PPTX covered cell text",
+        reason: "Edit the first cell of the merged range to replace visible text. Split the range to edit hidden text.",
     },
 ];
 
