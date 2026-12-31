@@ -333,3 +333,28 @@ fn control_links_keep_escaped_names_and_surrounding_xml() {
         "<xml><x:FmlaLink>'A&B'!$B$1</x:FmlaLink><x:Val>7</x:Val></xml>"
     );
 }
+
+#[test]
+fn moving_only_a_control_on_a_utf16_worksheet_uses_decoded_spans() {
+    let bytes = include_bytes!(
+        "../../../../../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/activex_checkbox.xlsx"
+    );
+    let mut opc = crate::Package::from_bytes(bytes).unwrap().into_plain_opc();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let part = opc.get_part_mut(&uri).unwrap();
+    let xml = std::str::from_utf8(part.blob())
+        .unwrap()
+        .replace("UTF-8", "UTF-16BE");
+    part.set_blob(xml.encode_utf16().flat_map(u16::to_be_bytes).collect());
+    let book = crate::Package::from_opc(opc).unwrap();
+    let change = Change::Cells {
+        area: Rect::from_a1("B1").unwrap(),
+        up: true,
+    };
+    let (after, _) = book
+        .edit_grid(0, change, crate::EditOptions::default())
+        .unwrap()
+        .into_parts();
+    let xml = std::str::from_utf8(after.opc().get_part(&uri).unwrap().blob()).unwrap();
+    assert!(xml.contains("<xdr:row>2</xdr:row>"));
+}

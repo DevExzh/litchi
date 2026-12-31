@@ -322,6 +322,10 @@ pub(in crate::ole_objects) fn controls(
                     scan.reader.read_to_end(t.name()).map_err(xml_error)?;
                     continue;
                 }
+                scan.nodes += 1;
+                if scan.nodes > MAX_NODES || depth >= MAX_DEPTH {
+                    return Err(bad());
+                }
                 let node = make_node(&scan.reader, &t, scan.reader.decoder(), &mut scan.strings)?;
                 if node.namespace == "http://schemas.openxmlformats.org/markup-compatibility/2006"
                     && matches!(
@@ -368,6 +372,9 @@ pub(in crate::ole_objects) fn controls(
                         other.anchor = anchor;
                     }
                 } else {
+                    if found.len() >= crate::form_control::OwnerLimits::default().max_controls() {
+                        return Err(bad());
+                    }
                     found.insert(
                         id,
                         Control {

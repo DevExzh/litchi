@@ -152,7 +152,9 @@ pub(crate) fn relocate(
     shift: &dyn Fn(&mut OleObjectAnchor) -> Result<()>,
     sibling: &dyn Fn(&[u8]) -> Result<Option<String>>,
 ) -> Result<bool> {
-    let xml = staged.blob(sheet)?;
+    // A shift may move just the control, leaving the grid in its source encoding.
+    let decoded = crate::raw::worksheet::encoding::utf8(staged.blob(sheet)?)?;
+    let xml = decoded.as_ref();
     let layout = WorksheetLayout::for_settings(xml)?;
     let rels = staged.opc().get_part(sheet)?.rels();
     let objects = if super::present(rels) {
@@ -306,12 +308,9 @@ pub(crate) fn relocate(
             reason: "a separate VML shape also has a cell anchor. Move it first",
         });
     }
-    let mut changed = false;
-    for (part, edits) in [
-        (Some(sheet), worksheet_edits),
-        (Some(&legacy), vml_edits),
-        (drawing, drawing_edits),
-    ] {
+    let mut changed =
+        !worksheet_edits.is_empty() && staged.replace_blob(sheet, splice(xml, worksheet_edits)?)?;
+    for (part, edits) in [(Some(&legacy), vml_edits), (drawing, drawing_edits)] {
         if let Some(part) = part
             && !edits.is_empty()
         {
