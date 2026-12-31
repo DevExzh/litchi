@@ -1,0 +1,70 @@
+//! Excel lists worksheet titles before chart titles, regardless of tab order.
+
+use super::{Kind, Result, catalog::title_error};
+use crate::sheet::Tab;
+use litchi_ooxml_common::xml::sheet_name;
+use std::borrow::Cow;
+
+pub(super) struct Titles<'a> {
+    pub(super) names: Vec<&'a str>,
+    // Source catalog position to title slot. Empty for a single catalog.
+    slots: Vec<usize>,
+    worksheets: usize,
+}
+
+impl<'a> Titles<'a> {
+    pub(super) fn from_tabs(xml: &[u8], tabs: &[Tab<'a>]) -> Result<Self> {
+        let count = tabs.len();
+        let charts = tabs.iter().filter(|tab| tab.kind() == Kind::Chart).count();
+        if charts == 0
+            || !sheet_name::has_chart_titles(xml, count - charts, charts).map_err(title_error)?
+        {
+            return Ok(Self {
+                names: tabs.iter().map(Tab::name).collect(),
+                slots: Vec::new(),
+                worksheets: count,
+            });
+        }
+        let worksheets = count - charts;
+        let mut titles = vec![""; count];
+        let mut slots = Vec::with_capacity(count);
+        let mut next = [0, worksheets];
+        for tab in tabs {
+            let slot = &mut next[usize::from(tab.kind() == Kind::Chart)];
+            slots.push(*slot);
+            titles[*slot] = tab.name();
+            *slot += 1;
+        }
+        Ok(Self {
+            names: titles,
+            slots,
+            worksheets,
+        })
+    }
+
+    pub(super) fn insertion(&self, position: usize) -> usize {
+        if self.slots.is_empty() {
+            return position;
+        }
+        self.slots[..position]
+            .iter()
+            .filter(|&&slot| slot < self.worksheets)
+            .count()
+    }
+
+    // Both a permutation and a sorted selection retain relative order
+    // within each of the two groups.
+    pub(super) fn positions<'b>(&self, positions: &'b [usize]) -> Cow<'b, [usize]> {
+        if self.slots.is_empty() {
+            return Cow::Borrowed(positions);
+        }
+        let slots = positions.iter().map(|&position| self.slots[position]);
+        Cow::Owned(
+            slots
+                .clone()
+                .filter(|&i| i < self.worksheets)
+                .chain(slots.filter(|&i| i >= self.worksheets))
+                .collect(),
+        )
+    }
+}

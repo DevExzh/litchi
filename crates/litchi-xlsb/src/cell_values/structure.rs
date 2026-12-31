@@ -52,6 +52,7 @@ mod legacy;
 mod merges;
 mod order;
 mod queries;
+mod titles;
 
 use super::names::Target as NameTarget;
 use order::Order;
@@ -3139,11 +3140,6 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
     )?;
 
     let tabs = workbook.sheets().collect::<Vec<_>>();
-    let old_titles = tabs
-        .iter()
-        .map(|tab| tab.name().to_owned())
-        .collect::<Vec<_>>();
-    let title_refs = old_titles.iter().map(String::as_str).collect::<Vec<_>>();
     let mut replacements = Vec::new();
     replacements
         .try_reserve(package.part_count().saturating_add(2))
@@ -3157,10 +3153,12 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
+            let xml = package.get_part(part.partname())?.blob();
+            let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::insert_title(
-                package.get_part(part.partname())?.blob(),
-                &title_refs,
-                position,
+                xml,
+                &titles.names,
+                titles.insertion(position),
                 name,
                 excel_name_eq,
             )
@@ -3921,11 +3919,6 @@ fn removal_candidate(
     )?;
     names.resolve(workbook)?;
     let tabs = workbook.sheets().collect::<Vec<_>>();
-    let titles = tabs
-        .iter()
-        .map(|tab| tab.name().to_owned())
-        .collect::<Vec<_>>();
-    let title_refs = titles.iter().map(String::as_str).collect::<Vec<_>>();
     let volatile = crate::volatile_dependencies::reorder_owner(&workbook.package, catalog_len)?;
     replacements
         .try_reserve(workbook.package.part_count().saturating_add(2))
@@ -3939,10 +3932,12 @@ fn removal_candidate(
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
+            let xml = workbook.package.get_part(part.partname())?.blob();
+            let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::remove_titles_with_names(
-                workbook.package.get_part(part.partname())?.blob(),
-                &title_refs,
-                positions,
+                xml,
+                &titles.names,
+                &titles.positions(positions),
                 &excel_name_eq,
                 &|title| names.title(title),
             )
@@ -5335,11 +5330,6 @@ fn order_candidate(
     )?;
 
     let tabs = workbook.sheets().collect::<Vec<_>>();
-    let titles = tabs
-        .iter()
-        .map(|tab| tab.name().to_owned())
-        .collect::<Vec<_>>();
-    let title_refs = titles.iter().map(String::as_str).collect::<Vec<_>>();
     let mut replacements = Vec::new();
     replacements
         .try_reserve(workbook.package.part_count().saturating_add(2))
@@ -5354,10 +5344,12 @@ fn order_candidate(
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
+            let xml = workbook.package.get_part(part.partname())?.blob();
+            let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::reorder_titles(
-                workbook.package.get_part(part.partname())?.blob(),
-                &title_refs,
-                order,
+                xml,
+                &titles.names,
+                &titles.positions(order),
                 excel_name_eq,
             )
             .map_err(catalog::title_error)?
@@ -5993,19 +5985,12 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
         return Ok((false, false));
     }
     let kinds = tabs.iter().map(|tab| tab.kind()).collect::<Vec<_>>();
-    let old_sheet_titles = if dependency_positions.is_empty() {
-        Vec::new()
-    } else {
-        tabs.iter()
-            .map(|tab| tab.name().to_owned())
-            .collect::<Vec<_>>()
-    };
     let dependency_renames = dependency_positions
         .iter()
         .filter_map(|catalog_position| {
             names.get(catalog_position).map(|name| {
                 (
-                    old_sheet_titles[*catalog_position].clone(),
+                    tabs[*catalog_position].name().to_owned(),
                     (*name).to_owned(),
                 )
             })
@@ -6018,7 +6003,6 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
             .ok_or(Error::WorksheetNotFound(Some(*catalog_position)))?;
         *final_state = *state;
     }
-    drop(tabs);
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
     let uri = workbook.package.main_document_part()?.partname().clone();
     let source = workbook.package.get_part(&uri)?.blob().to_vec();
@@ -6112,7 +6096,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
         collect_sheet_name_dependency_replacements(
             &package,
             &dependency_renames,
-            &old_sheet_titles,
+            &tabs,
             raw_limits,
         )?
     };
@@ -6136,7 +6120,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
 fn collect_sheet_name_dependency_replacements(
     package: &litchi_opc::OpcPackage,
     dependency_renames: &[(String, String)],
-    old_sheet_titles: &[String],
+    tabs: &[crate::sheet::Tab<'_>],
     raw_limits: RawLimits,
 ) -> Result<Vec<(PackURI, Vec<u8>)>> {
     if dependency_renames.is_empty() {
@@ -6145,10 +6129,6 @@ fn collect_sheet_name_dependency_replacements(
     let renames = dependency_renames
         .iter()
         .map(|(before, after)| litchi_ooxml_common::xml::sheet_name::Rename { before, after })
-        .collect::<Vec<_>>();
-    let sheet_titles = old_sheet_titles
-        .iter()
-        .map(String::as_str)
         .collect::<Vec<_>>();
     let mut parts = Vec::new();
     parts
@@ -6189,6 +6169,7 @@ fn collect_sheet_name_dependency_replacements(
             }
             continue;
         }
+        let titles;
         let Some(payload) = litchi_ooxml_common::xml::sheet_name::rewrite(
             part.blob(),
             &renames,
@@ -6196,7 +6177,8 @@ fn collect_sheet_name_dependency_replacements(
                 .content_type()
                 .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
             {
-                &sheet_titles
+                titles = titles::Titles::from_tabs(part.blob(), tabs)?;
+                &titles.names
             } else {
                 &[]
             },
