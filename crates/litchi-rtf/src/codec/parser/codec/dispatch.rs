@@ -1242,7 +1242,10 @@ impl Parser<'_> {
                     };
                     ceiling::SHAPE_COUNT.check(count + 1)?;
                     let first = self.search_start();
-                    let mut shape = self.parse_shape_destination(true)?;
+                    let mut shape = self.parse_shape_destination(
+                        true,
+                        matches!(owner, RootDrawingOwner::Body).then_some(count),
+                    )?;
                     if matches!(owner, RootDrawingOwner::Body) {
                         self.search_owner(first, crate::edit::TextLocation::Shape(count));
                     } else if matches!(owner, RootDrawingOwner::Cell(_)) {

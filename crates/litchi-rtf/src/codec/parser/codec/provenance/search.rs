@@ -5,13 +5,6 @@ use crate::model::provenance::search::{Capture, Span, TextLocation};
 use std::ops::Range;
 
 impl Parser<'_> {
-    pub(crate) fn with_search(mut self, enabled: bool) -> Self {
-        if enabled {
-            self.text_provenance.search = Some(Box::default());
-        }
-        self
-    }
-
     pub(in crate::codec::parser::codec) fn search_start(&mut self) -> usize {
         self.text_provenance.search.as_mut().map_or(0, |s| {
             s.group += 1;

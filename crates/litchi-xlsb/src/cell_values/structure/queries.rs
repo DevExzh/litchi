@@ -125,7 +125,7 @@ pub(super) fn prune(
             )?;
         }
         let table = ty.eq_ignore_ascii_case(children::TABLE);
-        if ty.eq_ignore_ascii_case(maps::SINGLE_CELLS) {
+        if ty.eq_ignore_ascii_case(crate::xml_maps::SINGLE_CELLS_CONTENT_TYPE) {
             maps::single_cells(
                 package.get_part(part.partname())?.blob(),
                 limits,
@@ -167,7 +167,7 @@ pub(super) fn prune(
     let output = compact(package.get_part(&name)?.blob(), limits, &mut ids)?;
     let mut replacements = vec![(name, output)];
     if let Some(bindings) = bindings {
-        bindings.rebase(package, &ids, &mut replacements)?;
+        bindings.rebase(&ids, &mut replacements)?;
     }
     // The scan records the fields of each part together. Copy a part
     // only once, even when it has many single-cell lists.

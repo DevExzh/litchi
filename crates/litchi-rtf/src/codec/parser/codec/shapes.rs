@@ -33,7 +33,7 @@ impl<'a> Parser<'a> {
                 "RTF background destination must contain an unstarred shp destination".to_string(),
             ));
         }
-        let mut shape = self.parse_shape_destination(true)?;
+        let mut shape = self.parse_shape_destination(true, None)?;
         while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
             if !text.chars().all(char::is_whitespace) {
                 return Err(crate::Error::MalformedDocument(
@@ -65,6 +65,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_shape_destination(
         &mut self,
         allow_shape_result: bool,
+        body_index: Option<usize>,
     ) -> crate::Result<super::super::super::shape::Shape<'a>> {
         use super::super::super::shape::{Shape, ShapeType};
 
@@ -113,7 +114,7 @@ impl<'a> Parser<'a> {
                         text_drawing_order,
                         text_story_events,
                         text_background_color,
-                    ) = self.parse_shape_text_destination()?;
+                    ) = self.parse_shape_text_destination(body_index)?;
                     shape.text = Cow::Owned(text);
                     shape.text_shapes = text_shapes;
                     shape.text_shape_groups = text_shape_groups;
@@ -429,6 +430,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_shape_text_destination(
         &mut self,
+        body_index: Option<usize>,
     ) -> crate::Result<(
         String,
         Vec<super::super::super::shape::Shape<'a>>,
@@ -530,6 +532,13 @@ impl<'a> Parser<'a> {
                     (link_hidden, deleted) = visibility.pop().unwrap_or_default();
                     self.pos += 1;
                 },
+                Some(Token::OpenBrace)
+                    if !deleted
+                        && self.story_picture(
+                            crate::picture::Owner::TextBox(body_index),
+                            text.len(),
+                            0,
+                        )? => {},
                 Some(Token::OpenBrace) if self.is_story_math() => {
                     self.scoped_math(text.len(), "text box", deleted)?
                 },
@@ -1554,7 +1563,7 @@ impl<'a> Parser<'a> {
                     ceiling::SHAPE_GROUP_CHILD_COUNT.check(group.child_order.len() + 1)?;
                     saw_child = true;
                     self.pos += 1;
-                    group.add_shape(self.parse_shape_destination(false)?)?;
+                    group.add_shape(self.parse_shape_destination(false, None)?)?;
                 },
                 Token::OpenBrace
                     if matches!(
