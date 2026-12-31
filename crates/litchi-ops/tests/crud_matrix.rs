@@ -279,6 +279,7 @@ const SPECS: &[Spec] = &[
             // tab stops, a shape and a text box (hand-written).
             "unified-ops/acceptance-fixtures/parts.rtf",
             "equations/word/forms.rtf",
+            "libreoffice-core/sw/qa/extras/rtfimport/data/ole-inline.rtf",
         ],
     },
     Spec {
