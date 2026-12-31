@@ -15,6 +15,10 @@ fn value(file: &File, path: &str, key: &str) -> String {
 }
 
 fn word() -> File {
+    wrapped_word("funnel", "10/21")
+}
+
+fn wrapped_word(kind: &'static str, date: &str) -> File {
     let file = create(FileFormat::Docx)
         .unwrap()
         .add(
@@ -26,7 +30,7 @@ fn word() -> File {
         .add(
             "/body/p[1]",
             NewNode::wire("chart")
-                .prop(Key::wire("chartType"), "funnel")
+                .prop(Key::wire("chartType"), kind)
                 .prop(Key::wire("data"), "Sales:5,4,3")
                 .prop(Key::wire("title"), "Original"),
         )
@@ -36,7 +40,7 @@ fn word() -> File {
         let start = s.find("<w:drawing>").unwrap();
         let end = s.find("</w:drawing>").unwrap() + "</w:drawing>".len();
         format!(
-            r#"{}<w:t>Before</w:t><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice Requires="chart" xmlns:chart="http://schemas.microsoft.com/office/drawing/2015/10/21/chartex"> <!--chart--> {} </m:Choice><m:Fallback><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="Preview"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"/></a:graphicData></a:graphic></wp:inline></w:drawing></m:Fallback></m:AlternateContent><w:t>After</w:t>{}"#,
+            r#"{}<w:t>Before</w:t><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice Requires="chart" xmlns:chart="http://schemas.microsoft.com/office/drawing/2015/{date}/chartex"> <!--chart--> {} </m:Choice><m:Fallback><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="Preview"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"/></a:graphicData></a:graphic></wp:inline></w:drawing></m:Fallback></m:AlternateContent><w:t>After</w:t>{}"#,
             &s[..start],
             &s[start..end],
             &s[end..]
@@ -176,4 +180,47 @@ fn removing_a_shared_choice_leaves_sibling_content_alone() {
         s.replace("</m:Choice>", "<w:t>More</w:t></m:Choice>")
     });
     assert!(shared.remove("/body/p[1]/chart[1]").is_err());
+}
+
+#[test]
+fn wrapped_charts_keep_display_units_and_style_tick_labels() {
+    for (file, part, path) in [
+        (
+            wrapped_word("waterfall", "9/8"),
+            "/word/charts/chartEx1.xml",
+            "/body/p[1]/chart[1]",
+        ),
+        (slides(), "/ppt/charts/chartEx1.xml", "/slide[7]/chart[1]"),
+    ] {
+        let file = source::alter(&file, part, |s| {
+            let start = s.find("<cx:valScaling").unwrap();
+            let end = s[start..].find("/>").unwrap() + start + 2;
+            format!(
+                r#"{}<cx:valScaling max="9000"/><cx:units unit="thousands"/>{}"#,
+                &s[..start],
+                &s[end..]
+            )
+        });
+        let axis = format!("{path}/axis[2]");
+        assert_eq!(value(&file, &axis, "max"), "9000");
+        let mut update = set(Props::from_wire([
+            ("axisFont", "12:112233:Arial"),
+            ("axisTitle", "Profit"),
+        ]));
+        update.path = Some(path.into());
+        let result = file.apply(&update).unwrap();
+        assert_eq!(value(result.file(), &axis, "title"), "Profit");
+        assert_eq!(value(result.file(), path, "axisFont"), "12:112233:Arial");
+        assert!(!result.file().apply(&update).unwrap().value().changed);
+        let bytes = result.file().to_bytes().unwrap();
+        let pkg = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let xml = std::str::from_utf8(
+            pkg.get_part(&litchi_opc::PackURI::new(part).unwrap())
+                .unwrap()
+                .blob(),
+        )
+        .unwrap();
+        assert!(xml.contains(r#"<cx:units unit="thousands"/>"#));
+        assert_eq!(xml.matches(r#"<a:endParaRPr sz="1200">"#).count(), 2);
+    }
 }
