@@ -4,9 +4,7 @@ use crate::cell_values::{
     semantic_patch_limits, tabs,
 };
 use litchi_core::Position;
-use litchi_core::patch::{
-    BlobBundle, Patch as CorePatch, PatchOperation, Reversible, ReversibleOperation,
-};
+use litchi_core::patch::{PatchOperation, ReversibleOperation};
 use std::collections::BTreeMap;
 
 impl SemanticPatch {
@@ -103,17 +101,9 @@ impl SemanticPatch {
             movement.write(&mut forward, &mut inverse, &inverse_order);
         }
         let mut pair = ReversibleOperation::new(forward, inverse);
-        change.caches.attach(&mut pair);
-        let operations = vec![pair];
-        let inner = CorePatch::<Reversible>::new(
-            limits,
-            "litchi-xls.cell-values",
-            operations,
-            BlobBundle::new(limits.blobs()),
-            BlobBundle::new(limits.blobs()),
-        )
-        .map_err(patch_error)?;
-        Ok(Self { inner })
+        let mut history = crate::cell_values::result_history::Bundles::new();
+        change.caches.attach(&mut pair, &mut history)?;
+        history.finish(vec![pair])
     }
 }
 
