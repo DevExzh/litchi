@@ -198,7 +198,7 @@ element_kinds! {
     Tr => "tr",
     /// The `video` element (keynote, odp, ppt, pptx).
     Video => "video",
-    /// The `watermark` element (docx).
+    /// The `watermark` element (doc, docx).
     Watermark => "watermark",
     /// The `workbook` element (numbers, ods, xls, xlsb, xlsx).
     Workbook => "workbook",
