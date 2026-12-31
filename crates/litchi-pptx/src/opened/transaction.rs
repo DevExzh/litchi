@@ -1546,30 +1546,7 @@ impl Edit {
         let selected = self.drawing_part(slide.into())?;
         validate_bounds(bounds, "picture")?;
         validate_shape_text(name.as_ref(), self.source_ref()?.limits, "picture name")?;
-        if resource.data.is_empty() {
-            return Err(invalid(
-                "opened-presentation picture resource cannot be empty",
-            ));
-        }
-        if resource.data.len() > self.source_ref()?.limits.max_patch_bytes() {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::PatchBytes,
-                observed: resource.data.len(),
-                maximum: self.source_ref()?.limits.max_patch_bytes(),
-            });
-        }
-        if !resource.content_type.starts_with("image/") {
-            return Err(invalid(
-                "opened-presentation picture resource must use an image content type",
-            ));
-        }
-        let preferred = PackURI::new(&resource.part_name)
-            .map_err(|_error| invalid("opened-presentation resource part name is invalid"))?;
-        if !preferred.as_str().starts_with("/ppt/media/") {
-            return Err(invalid(
-                "opened-presentation picture resource must use a /ppt/media/ part name",
-            ));
-        }
+        let preferred = self.picture_name(resource)?;
         self.insert_picture(selected, name.as_ref(), preferred, Some(resource), bounds)
     }
 
@@ -1591,22 +1568,21 @@ impl Edit {
             self.working.read_limits(),
         )?;
         let mut candidate = self.working.clone();
-        let part_name = if let Some(resource) = resource {
-            let name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
-            candidate.try_add_part(Box::new(BlobPart::new(
-                name.clone(),
-                resource.content_type.clone(),
-                resource.data.as_slice().to_vec(),
-            )))?;
-            name
-        } else {
-            preferred
-        };
-        let target = part_name.relative_ref(selected.part_name.base_uri());
-        let relationship_id = candidate
-            .get_part_mut(&selected.part_name)?
-            .relate_to(&target, conformance_image_relationship(conformance));
-        let fragment = picture_fragment(name, bounds, shape_id, &relationship_id, conformance);
+        let (relationship_id, preview) = picture::install(
+            &mut candidate,
+            &selected.part_name,
+            preferred,
+            resource,
+            conformance,
+        )?;
+        let fragment = picture_fragment(
+            name,
+            bounds,
+            shape_id,
+            &relationship_id,
+            preview.as_deref(),
+            conformance,
+        );
         let xml = super::xml::append_shape_with_limit(
             candidate.get_part(&selected.part_name)?.blob(),
             fragment.as_bytes(),
@@ -4025,13 +4001,23 @@ fn picture_fragment(
     name: &str,
     bounds: (i64, i64, i64, i64),
     shape_id: u32,
-    relationship_id: &str,
+    source: &str,
+    preview: Option<&str>,
     conformance: crate::media_parts::Conformance,
 ) -> String {
+    let relationship_id = preview.unwrap_or(source);
+    let end = if preview.is_some() {
+        format!(
+            ">{}</a:blip>",
+            litchi_ooxml_common::picture::extension_list(source)
+        )
+    } else {
+        "/>".into()
+    };
     let (pml, dml, rel) = conformance_namespaces(conformance);
     let (x, y, width, height) = bounds;
     format!(
-        "<p:pic xmlns:p=\"{pml}\" xmlns:a=\"{dml}\" xmlns:r=\"{rel}\"><p:nvPicPr><p:cNvPr id=\"{shape_id}\" name=\"{}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{relationship_id}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
+        "<p:pic xmlns:p=\"{pml}\" xmlns:a=\"{dml}\" xmlns:r=\"{rel}\"><p:nvPicPr><p:cNvPr id=\"{shape_id}\" name=\"{}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{relationship_id}\"{end}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
         litchi_drawingml::lexical::escape_attribute(name)
     )
 }

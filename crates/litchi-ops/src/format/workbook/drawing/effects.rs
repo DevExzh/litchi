@@ -224,7 +224,13 @@ pub(crate) fn fill_refusal(error: Error, props: &Props<'_>) -> Error {
 // must identify the actual assignment, including the caller's capitalization.
 pub(crate) fn spelled(error: Error, props: &Props<'_>) -> Error {
     if let Some(name) = error.property_wire()
-        && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
+        && let Some((key, _)) = props.iter().find(|(k, _)| {
+            k.eq_ignore_ascii_case(name)
+                || (name == "src"
+                    && ["image", "path"]
+                        .iter()
+                        .any(|alias| k.eq_ignore_ascii_case(alias)))
+        })
     {
         return error.with_property_wire(key.as_str());
     }
