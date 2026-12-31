@@ -2256,9 +2256,10 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             && edits.named_splices.is_empty()
             && edits.regions.is_empty()
             && edits.metadata.is_empty()
-            && edits.pictures.is_none()
-            && (edits.grid.is_some() || node_edits.values().any(layout::changes_layout))
-        {
+            && match &edits.pictures {
+                Some(media) => !media.objects.is_empty(),
+                None => edits.grid.is_some() || node_edits.values().any(layout::changes_layout),
+            } {
             layout::candidate(content, &splices)
         } else {
             None
@@ -2277,7 +2278,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             if bytes.len() > MAX_PACKAGE_BYTES {
                 return Err(invalid("paragraph layout exceeds the package limit"));
             }
-            return Ok(Some(bytes));
+            return drawing::publish(edits.pictures, bytes).map(Some);
         }
         publications.push(publication);
     }
