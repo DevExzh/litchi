@@ -315,3 +315,42 @@ fn ambiguous_layout_defaults_leave_frame_settings_writable() {
         }
     }
 }
+
+#[test]
+fn empty_text_box_retains_character_format_in_the_paragraph_mark() {
+    for body in ["<a:p/>", r#"<a:p><a:endParaRPr lang="en-US"/></a:p>"#] {
+        let bytes = edit_part(&fixture(SAMPLE), SLIDE, |s| {
+            let start = s.find("<p:sp>").unwrap();
+            let end = s[start..].find("</p:sp>").unwrap() + start;
+            let mut xml = s.to_owned();
+            xml.replace_range(start..end, &format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Empty"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody>"#));
+            xml
+        });
+        let file = open_bytes(bytes.clone()).unwrap();
+        let format = set(
+            SHAPE,
+            Props::from_wire([("bold", "true"), ("size", "24pt")]),
+        );
+        let changed = file.apply(&format).unwrap();
+        assert!(changed.value().changed);
+        let result = changed.file().to_bytes().unwrap();
+        let reopened = open_bytes(result.clone()).unwrap();
+        assert_eq!(value(&reopened, SHAPE, "bold").as_deref(), Some("true"));
+        assert_reapply(&result, SHAPE, "size");
+        assert!(slide_xml(&reopened).contains("endParaRPr"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch([format.clone(), format.clone()], mode).unwrap();
+            assert!(batch.file().to_bytes().unwrap() == result);
+            assert!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
+    }
+}

@@ -1121,11 +1121,10 @@ fn stage_admitted_text_edits(
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
                         let scope = scope_at(shape)?;
-                        // A new slide inherits an empty placeholder with no runs.
-                        // Its paragraph mark carries formatting until text is typed.
+                        // An empty shape's paragraph mark carries its formatting
+                        // until text is typed, including on ordinary text boxes.
                         let properties = if matches!(edit.target, TextTarget::Shape { .. })
-                            && shape.placeholder().is_some()
-                            && shape.text() == Some("")
+                            && shape.text().is_none_or(str::is_empty)
                         {
                             &edit.properties.with_empty_paragraph_mark()
                         } else {
