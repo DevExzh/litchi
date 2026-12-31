@@ -7,6 +7,8 @@
     reason = "only the tokens that name cells matter here; the shift refuses unknown ones"
 )]
 
+mod values;
+
 use super::effect::{ANCHOR, Name, OFFSET, future, is_own_name};
 use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
 use crate::cell_values::CellError;
@@ -197,7 +199,7 @@ impl Shift<'_> {
                 let parsed = Parser::with_base_cell_and_extra(body, &p[extra], 0, 0, self.limits)
                     .parse_spanned()?;
                 for (i, (token, _)) in parsed.iter().enumerate() {
-                    all |= self.stretches(&parsed[..=i])
+                    all |= Self::stretches(&parsed[..=i])
                         || match self.named_sheet(&parsed[..=i]) {
                             Some(Some(sheet)) => {
                                 let all = [0, litchi_sheet::ROWS - 1, 0, litchi_sheet::COLUMNS - 1];
@@ -205,7 +207,7 @@ impl Shift<'_> {
                                 false
                             },
                             Some(None) => true,
-                            None => self.reads(token, home, row, k, graph),
+                            None => Self::reads(self.context, token, home, row, k, graph),
                         };
                     text |= future(self.context, token) == Some("FORMULATEXT");
                 }
@@ -217,6 +219,7 @@ impl Shift<'_> {
                     names: used..graph.names.len(),
                     all,
                     text,
+                    visible: false,
                     dirty: false,
                 });
             }
@@ -226,7 +229,7 @@ impl Shift<'_> {
 
     /// Record what a token reads. Returns true if that is not known.
     fn reads(
-        &self,
+        context: &crate::package::formula::Context,
         token: &Token,
         home: usize,
         row: u32,
@@ -281,13 +284,13 @@ impl Shift<'_> {
                 row_first_relative || row_last_relative || col_first_relative || col_last_relative,
             ),
             Token::Name(_) => {
-                if future(self.context, token) == Some(ANCHOR) {
+                if future(context, token) == Some(ANCHOR) {
                     return true;
                 }
                 return token.name_ordinal().map(|n| graph.names.push(n)).is_none();
             },
             Token::ExternalName { sheet_index, .. } => {
-                return is_own_name(self.context, sheet_index);
+                return is_own_name(context, sheet_index);
             },
             Token::TableReference(ref t) => {
                 if t.external.is_some() || t.invalid {
@@ -327,14 +330,10 @@ impl Shift<'_> {
         let (a, b) = match sheet {
             None => (home, home),
             Some(index) => {
-                let Some(xti) = self.context.external_sheets.get(usize::from(index)) else {
+                let Some(xti) = context.external_sheets.get(usize::from(index)) else {
                     return true;
                 };
-                match self
-                    .context
-                    .supporting_links
-                    .get(xti.external_link as usize)
-                {
+                match context.supporting_links.get(xti.external_link as usize) {
                     Some(SupportingLink::SameSheet) => (home, home),
                     Some(SupportingLink::SelfWorkbook) => {
                         let (Ok(a), Ok(b)) = (
@@ -370,12 +369,20 @@ struct Node {
     all: bool,
     /// It shows the text of a formula it names.
     text: bool,
+    visible: bool,
     dirty: bool,
 }
 
 /// Every formula with what it reads: first and last tab with rows and columns.
 #[derive(Default)]
 struct Graph {
+    // A name with one fixed area can be an endpoint or an OFFSET base.
+    bounds: Vec<Option<(usize, usize, [u32; 4])>>,
+    // Name, table, date or visibility changes need not edit a stored cell.
+    other_inputs: bool,
+    // Keep visibility separate from value changes. SUM and SUBTOTAL
+    // may read the same name but only one observes hidden rows.
+    hidden_names: Vec<bool>,
     nodes: Vec<Node>,
     areas: Vec<(usize, usize, [u32; 4])>,
     names: Vec<usize>,
@@ -397,8 +404,21 @@ impl Graph {
                 if node.dirty {
                     continue;
                 }
-                node.dirty = pass == PASSES
-                    || node.all && !cells.is_empty()
+                let hidden = !self.hidden_names.is_empty()
+                    && (node.visible || matches!(node.target, Target::Name(_)))
+                    && self.names[node.names.clone()]
+                        .iter()
+                        .any(|&n| self.hidden_names.get(n).copied().unwrap_or(true));
+                if hidden
+                    && let Target::Name(n) = node.target
+                    && let Some(mark) = self.hidden_names.get_mut(n)
+                    && !*mark
+                {
+                    *mark = true;
+                    changed = true;
+                }
+                node.dirty = node.visible && hidden || pass == PASSES
+                    || node.all && (self.other_inputs || !cells.is_empty())
                     || self.names[node.names.clone()]
                         .iter()
                         .any(|&n| effects.names.get(n).is_none_or(|n| n.changed))
@@ -556,7 +576,18 @@ impl Edit {
         if results.len() != self.outdated.len() {
             return Err(refused("one result is needed for each outdated formula"));
         }
-        let mut results = self.outdated.iter().zip(results).peekable();
+        self.write_results(Some(results))
+    }
+
+    // BIFF12 has no absent result field. An empty string and fAlwaysCalc
+    // request a fresh result, as for a newly authored formula.
+    fn write_results(&mut self, values: Option<&[Option<FormulaResult>]>) -> Result<()> {
+        let mut results = self
+            .outdated
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v, values.and_then(|r| r[i].as_ref())))
+            .peekable();
         let mut parts = Vec::new();
         while let Some(sheet) = results.peek().map(|(v, _)| v.cell.0) {
             let uri = self.staged.worksheet(sheet)?;
@@ -603,9 +634,16 @@ impl Edit {
                         value.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
                         kind::FMLA_STRING
                     },
+                    None if values.is_none() => {
+                        value.extend_from_slice(&0u32.to_le_bytes());
+                        kind::FMLA_STRING
+                    },
                     _ => return Err(self.result_error(*outdated, false)),
                 };
                 value.extend_from_slice(p.get(flags..).ok_or_else(outside)?);
+                if values.is_none() {
+                    value[12] |= 2;
+                }
                 out.extend_from_slice(&data[from..r.offset()]);
                 Encoder::new(&mut out, limits).write_record(k, &value)?;
                 from = records.offset();

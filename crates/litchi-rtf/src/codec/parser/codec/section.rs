@@ -373,6 +373,7 @@ impl Parser<'_> {
                     "RTF section break is not permitted in a table cell".into(),
                 ));
             }
+            self.finalize_table_before_non_table_body_content(true)?;
             {
                 self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                     crate::BodyStoryEvent::SectionBreak(crate::SectionBreak::new(

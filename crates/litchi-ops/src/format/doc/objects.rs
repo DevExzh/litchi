@@ -17,6 +17,7 @@ pub(crate) struct Picture {
     /// still listed so sibling addresses stay stable.
     extension: Option<&'static str>,
     alt: Option<String>,
+    crop: [i32; 4],
     extent: Option<(i32, i32)>,
     /// The object's program identifier when the picture is the cached
     /// preview in an `EMBED` or `LINK` field result.
@@ -77,7 +78,10 @@ pub(super) fn pictures<'f>(
                 // example a drawn-object placeholder in a SHAPE field result)
                 // reads without a payload instead of failing the query.
                 let extension = doc.image_data(&image).ok().map(|file| file.extension());
-                let alt = doc.image_description(&image).ok().flatten();
+                let (alt, crop) = match (image.drawing_shape_id(), doc.data_stream()) {
+                    (None, Some(data)) => image.inline_attributes(data).unwrap_or_default(),
+                    _ => (doc.image_description(&image).ok().flatten(), [0; 4]),
+                };
                 let extent = match image.drawing_shape_id() {
                     Some(id) => doc
                         .shape_positions()
@@ -121,6 +125,7 @@ pub(super) fn pictures<'f>(
                     image,
                     extension,
                     alt,
+                    crop,
                     extent,
                 };
                 nodes.push(parent.child(
@@ -134,6 +139,24 @@ pub(super) fn pictures<'f>(
     Ok(nodes)
 }
 
+/// A thousandth of a percent is finer than one OfficeArt crop unit.
+pub(crate) fn crop_text(crop: [i32; 4]) -> String {
+    crop.map(|edge| {
+        // Prefer hundredths when they round to the very same 16.16 edge.
+        // For instance both 10% and 10.001% encode as 6554.
+        let scaled = i64::from(edge) * 100_000;
+        let n = (scaled + scaled.signum() * 32768) / 65536;
+        let short = (n + n.signum() * 5) / 10 * 10;
+        let exact = if (scaled - short * 65536).abs() < 50_000 {
+            short
+        } else {
+            n
+        };
+        (exact as f64 / 1000.0).to_string()
+    })
+    .join(",")
+}
+
 pub(super) fn picture_value(pic: &Picture, index: usize) -> Option<Value<'_>> {
     match index {
         0 => pic.extent.map(|v| Value::Length(Length::from_twips(v.0))),
@@ -142,6 +165,7 @@ pub(super) fn picture_value(pic: &Picture, index: usize) -> Option<Value<'_>> {
         3 => pic.extension.map(|v| Value::Text(Cow::Borrowed(v))),
         4 => Some(Value::Bool(pic.image.drawing_shape_id().is_some())),
         5 => Some(Value::Int(i64::from(pic.cp))),
+        8 if pic.crop != [0; 4] => Some(Value::Text(Cow::Owned(crop_text(pic.crop)))),
         7 => pic
             .prog_id
             .as_deref()
@@ -261,6 +285,37 @@ pub(super) fn source(src: &str, maximum: usize) -> Result<Vec<u8>> {
 }
 
 impl Node<'_> {
+    /// Count markers in an omitted story or table, including nested
+    /// cells, without reading picture payloads or decoding OfficeArt.
+    pub(crate) fn inline_picture_count(&self) -> usize {
+        if self.doc.parsed().data_stream().is_none_or(<[u8]>::is_empty) {
+            return 0;
+        }
+        let count = |paragraphs: &[litchi_doc::Paragraph]| {
+            paragraphs
+                .iter()
+                .flat_map(|p| p.iter_runs())
+                .filter(|r| r.has_image())
+                .map(|r| r.text().map_or(0, |s| s.matches('\u{1}').count()))
+                .sum::<usize>()
+        };
+        match self.item() {
+            Item::Story { story, .. } => count(story.paragraphs()),
+            Item::Table(table) => {
+                let mut n = 0;
+                for row in table.iter_rows() {
+                    if let Ok(cells) = row.cells() {
+                        for cell in cells.iter() {
+                            n += count(cell.paragraphs_including_nested());
+                        }
+                    }
+                }
+                n
+            },
+            _ => 0,
+        }
+    }
+
     pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
         use crate::extract::damaged;
         let Item::Picture(pic) = &self.item else {

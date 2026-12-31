@@ -42,8 +42,11 @@ mod anchors;
 pub(super) mod appearance;
 mod control_names;
 mod controls;
+mod inheritance;
+pub(super) use inheritance::RowCharacters;
 mod insert;
 pub(super) mod labels;
+pub(super) mod order;
 mod removal;
 mod scope;
 pub(super) mod style;
@@ -68,6 +71,8 @@ enum Reset {
     None,
     Paragraph,
     Character,
+    CharacterProperty,
+    Section,
 }
 
 /// Where the body cut stands at the root while the tokens are read.
@@ -155,6 +160,10 @@ pub(super) fn syntax(bytes: &[u8]) -> Cow<'_, str> {
 }
 
 fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
+    cut_source(source, Cut::Paragraph).map(|(bytes, cut, _)| (bytes, cut))
+}
+
+fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, Package), Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
@@ -168,16 +177,31 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
     // A formatting group that holds several paragraphs is first rewritten
     // as one group per paragraph (the result is then value-exact, not
     // byte-exact); the readback below proves the rewrite kept every run.
-    let (source_bytes, cut) = match segments(source, input) {
-        Ok(cut) => (Cow::Borrowed(source_bytes), cut),
+    let (source_bytes, cut, anchors) = match segments_with(source, input, mode) {
+        Ok(cut) => (Cow::Borrowed(source_bytes), cut, source.clone()),
         Err(error @ Error::Refused(refusal))
             if refusal.kind() == super::RefusalKind::UnsupportedContent
                 && refusal.reason() == GROUP_CONTINUES
                 && matches!(view, Cow::Borrowed(_)) =>
         {
             let normalized = split_paragraph_groups(source, input)?.ok_or(error)?;
-            let cut = segments(source, &normalized)?;
-            (Cow::Owned(normalized.into_bytes()), cut)
+            // Splitting a group shifts the token indices of later hidden
+            // and deleted marks as well as the byte offsets of cells.
+            let provenance = source.model().text_provenance();
+            let anchors = if !source.tables().is_empty()
+                && (mode == Cut::Body
+                    || !provenance.deleted_table_marks.is_empty()
+                    || provenance
+                        .table_starts
+                        .iter()
+                        .any(|t| t.separator.is_some()))
+            {
+                Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
+            } else {
+                source.clone()
+            };
+            let cut = segments_with(&anchors, &normalized, mode)?;
+            (Cow::Owned(normalized.into_bytes()), cut, anchors)
         },
         Err(error) => return Err(error),
     };
@@ -186,7 +210,7 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
             "the body's paragraphs are not delimited by root-level \\par controls",
         ));
     }
-    Ok((source_bytes, cut))
+    Ok((source_bytes, cut, anchors))
 }
 
 /// Publishes one paragraph insertion, removal, move or swap on a producer
@@ -247,7 +271,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             ));
         },
     };
-    let (input, cut) = paragraph_segments(&source)?;
+    let (input, cut, anchors) = cut_source(&source, Cut::Paragraph)?;
     let source_bytes = input.as_ref();
     // The exact splice first; when a paragraph relied on state its old
     // neighbours set at the root, the splice again with that state replayed
@@ -262,7 +286,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             let state = removal::retain_state(&source, source_bytes, range.clone())?;
             super::splice_body(source_bytes, range.clone(), &state, source.limits())?
         } else {
-            splice(source_bytes, &cut, operation, &order, replay, &source)?
+            splice(source_bytes, &cut, operation, &order, replay, &anchors)?
         };
         let snapshot =
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
@@ -345,7 +369,7 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
     }
     let view = syntax(source_bytes);
     let input = view.as_ref();
-    let cut = segments_with(&source, input, true)?;
+    let cut = segments_with(&source, input, Cut::Inline)?;
     // Before the first table row or section break the cut and the reader
     // agree paragraph for paragraph; the readback below proves the match.
     if cut.ranges.len() != source.paragraph_count()
@@ -769,7 +793,7 @@ pub(super) fn commit_properties(
     }
     let view = syntax(source_bytes);
     let input = view.as_ref();
-    let cut = segments_with(&source, input, true)?;
+    let cut = segments_with(&source, input, Cut::Inline)?;
     if cut.ranges.len() != source.paragraph_count()
         && cut.paragraph_blocks.get(position) != Some(&position)
     {
@@ -1362,7 +1386,8 @@ pub(super) fn commit_properties(
             }
         })
         .collect();
-    if let Err(error) = verify_with_copies(&source, &snapshot, &order, None, copied_unknown) {
+    if let Err(error) = verify_with_copies(&source, &snapshot, &order, None, copied_unknown, false)
+    {
         return appearance::list_indent_override(&source, position, &expected, changes)
             .ok_or(error);
     }
@@ -2318,28 +2343,37 @@ pub(super) fn paragraph_ranges(source: &Package, input: &str) -> Result<Vec<Rang
     Ok(segments(source, input)?.ranges)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    Paragraph,
+    Inline,
+    // Preserve group boundaries around row direction controls when
+    // table positions refer to the parser's exact cell offsets.
+    Body,
+}
+
 /// Cuts the body into one source segment per paragraph.
 fn segments(source: &Package, input: &str) -> Result<Segments, Error> {
-    segments_with(source, input, false)
+    segments_with(source, input, Cut::Paragraph)
 }
 
 /// Cuts the body into one source segment per paragraph; with
-/// `inner_boundaries`, a paragraph that ends inside a formatting group that
+/// `Cut::Inline`, a paragraph that ends inside a formatting group that
 /// continues (`{\b one\par two\par}`) ends after its `\par`, inside the
 /// group, instead of being refused. Such segments do not stand alone, so only
 /// an edit inside one segment may use them.
-fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Result<Segments, Error> {
+fn segments_with(source: &Package, input: &str, mode: Cut) -> Result<Segments, Error> {
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
-    segment_tokens(source, input, inner_boundaries, &tokens, &spans)
+    segment_tokens(source, input, mode, &tokens, &spans)
 }
 
 fn segment_tokens(
     source: &Package,
     input: &str,
-    inner_boundaries: bool,
+    mode: Cut,
     tokens: &[Token<'_>],
     spans: &[Range<usize>],
 ) -> Result<Segments, Error> {
@@ -2365,20 +2399,28 @@ fn segment_tokens(
     let mut unknown = Vec::new();
     let mut grouped_text = None;
     // Where the paragraph a `\par` inside a formatting group ended would
-    // end if the group continues; see `inner_boundaries`.
+    // end if the group continues; see `Cut::Inline`.
     let mut pending_boundary = 0usize;
-    let mut marks = source
-        .model()
-        .text_provenance()
+    let provenance = source.model().text_provenance();
+    let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
+    let mut marks = provenance
         .table_starts
         .iter()
         .filter_map(|t| t.separator)
         .peekable();
     for (index, (token, span)) in tokens.iter().zip(spans).enumerate() {
-        let structural = marks.next_if_eq(&index).is_some();
+        let structural = marks.next_if_eq(&index).is_some() || deleted.next_if_eq(&index).is_some();
         if state == RootState::Section {
             match token {
-                Token::Control(control) if depth == 1 && !matches!(control, ControlWord::Pard) => {
+                Token::Control(control)
+                    if depth == 1
+                        && !matches!(control, ControlWord::Pard)
+                        && (mode != Cut::Body
+                            || !matches!(
+                                control,
+                                ControlWord::TableRowDefaults | ControlWord::InTable
+                            )) =>
+                {
                     continue;
                 },
                 _ => {
@@ -2401,17 +2443,12 @@ fn segment_tokens(
             }
         }
         if depth == 1
-            && matches!(token, Token::Control(_))
+            && let Token::Control(control) = token
             && !destinations.last().copied().unwrap_or(false)
         {
             let raw = bytes.get(span.clone()).unwrap_or_default();
             if sets_state(raw) {
-                let reset = match control_name(raw) {
-                    b"pard" => Reset::Paragraph,
-                    b"plain" => Reset::Character,
-                    _ => Reset::None,
-                };
-                controls.push((span.clone(), reset));
+                controls.push((span.clone(), Reset::of(control)));
             }
         }
         if (matches!(token, Token::Control(ControlWord::Unknown(..)))
@@ -2432,8 +2469,17 @@ fn segment_tokens(
                     }
                     continue;
                 },
+                // Word writes the direction of the following row at the end
+                // of the group that holds the preceding paragraph or row.
+                Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
+                    if mode == Cut::Body
+                        || (mode == Cut::Paragraph
+                            && (ends_row || !provenance.deleted_table_marks.is_empty())) =>
+                {
+                    continue;
+                },
                 Token::Text(text) if text.trim().is_empty() => continue,
-                _ if inner_boundaries && !ends_row => {
+                _ if mode == Cut::Inline && !ends_row => {
                     boundaries.push(pending_boundary);
                     rows.push(false);
                     state = RootState::Normal;
@@ -2484,7 +2530,13 @@ fn segment_tokens(
                 }
             },
             Token::Control(ControlWord::TableRowDefaults | ControlWord::InTable)
-                if depth == 1 && !in_destination && state != RootState::Row =>
+                if !in_destination
+                    && state != RootState::Row
+                    && (depth == 1
+                        || (depth == 2
+                            && root_end.is_none()
+                            && matches!(tokens.get(index - 1), Some(Token::OpenBrace))
+                            && matches!(token, Token::Control(ControlWord::TableRowDefaults)))) =>
             {
                 state = RootState::Row;
                 if boundaries.is_empty() && first_start.is_none() {
@@ -2559,6 +2611,21 @@ fn segment_tokens(
                     "producer paragraph splicing refuses table rows that do not open and close at the body's root",
                 ));
             },
+            Token::Control(ControlWord::Section)
+                if mode == Cut::Body
+                    && depth == 1
+                    && rows.last() == Some(&true)
+                    && state == RootState::Normal =>
+            {
+                // Keep the section boundary between grids at its original place.
+                state = RootState::Section;
+            },
+            Token::Control(ControlWord::Section)
+                if !in_destination && state == RootState::Normal =>
+            {
+                // Record the break with the root controls, but never replay it.
+                controls.push((span.clone(), Reset::Section));
+            },
             Token::Control(ControlWord::SectionBreak)
                 if depth == 1 && !in_destination && state == RootState::Normal =>
             {
@@ -2593,8 +2660,10 @@ fn segment_tokens(
     let root_end = root_end.ok_or(Error::unsupported_source(
         "the RTF root group is not closed",
     ))?;
-    // Document-level controls before the body are in effect everywhere.
-    controls.retain(|(range, _)| range.start >= first_start);
+    // A root font before the first \pard still applies until \plain.
+    controls.retain(|(range, kind)| {
+        range.start >= first_start || matches!(kind, Reset::Character | Reset::CharacterProperty)
+    });
     match state {
         RootState::Row | RootState::AwaitingGroupClose { ends_row: true } => {
             return Err(Error::unsupported_source(
@@ -2725,6 +2794,13 @@ fn split_paragraph_groups(source: &Package, input: &str) -> Result<Option<String
                 after_par = true;
                 continued = false;
             },
+            Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
+                if after_par
+                    && !source
+                        .model()
+                        .text_provenance()
+                        .deleted_table_marks
+                        .is_empty() => {},
             Token::Control(_) if depth == 2 && !in_destination => {
                 if let Some(group) = &mut open {
                     if after_par {
@@ -2947,16 +3023,17 @@ fn part(source: &[u8], range: Range<usize>) -> Result<&[u8], Error> {
 fn replay(source: &[u8], cut: &Segments, offset: usize, output: &mut Vec<u8>) -> Result<(), Error> {
     let before = cut
         .controls
-        .iter()
-        .take_while(|(range, _)| range.end <= offset)
-        .count();
+        .partition_point(|(range, _)| range.end <= offset);
     let controls = cut.controls.get(..before).unwrap_or_default();
     let last = |kind: Reset| controls.iter().rposition(|(_, reset)| *reset == kind);
     let start = match (last(Reset::Paragraph), last(Reset::Character)) {
         (Some(paragraph), Some(character)) => paragraph.min(character),
         _ => 0,
     };
-    for (range, _) in controls.get(start..).unwrap_or_default() {
+    for (range, kind) in controls.get(start..).unwrap_or_default() {
+        if *kind == Reset::Section {
+            continue;
+        }
         let raw = part(source, range.clone())?;
         output.extend_from_slice(raw.strip_suffix(b" ").unwrap_or(raw));
         output.push(b' ');
@@ -3082,8 +3159,38 @@ fn splice(
                     .get(*block)
                     .ok_or(Error::unsupported_source("paragraph segment is missing"))?;
                 let range = &current.range;
-                if (replay_state || !current.paragraph) && previous != block.checked_sub(1) {
-                    replay(source, cut, range.start, &mut output)?;
+                if previous != block.checked_sub(1) {
+                    let join = if matches!(operation, Operation::RemoveParagraph { .. })
+                        && !current.paragraph
+                        && let Some(prev) = previous
+                    {
+                        cut.joins_tables(package, source, prev, *block)?
+                    } else {
+                        false
+                    };
+                    if join {
+                        output.extend_from_slice(br"{\pard\v\par }");
+                    }
+                    let full = !join && (replay_state || !current.paragraph);
+                    let from = previous
+                        .and_then(|i| blocks.get(i))
+                        .map_or(first.range.start, |b| b.range.end);
+                    let before = output.len();
+                    cut.inherit(source, from, range, full, &mut output)?;
+                    // When the second paragraph takes the first one's
+                    // place, keep the original replay of its inherited style.
+                    if !full
+                        && previous.is_none()
+                        && *block == 1
+                        && first.paragraph
+                        && current.paragraph
+                        && output.len() != before
+                    {
+                        output.truncate(before);
+                        replay(source, cut, range.start, &mut output)?;
+                    } else if full {
+                        replay(source, cut, range.start, &mut output)?;
+                    }
                 }
                 output.extend_from_slice(part(source, range.clone())?);
                 // A moved final paragraph now has a successor. Delimit the
@@ -3108,6 +3215,10 @@ fn splice(
     Ok(output)
 }
 
+fn same_table(left: &crate::Table<'_>, right: &crate::Table<'_>) -> bool {
+    format!("{left:?}") == format!("{right:?}")
+}
+
 /// The candidate must read back as the source's paragraphs in `order`, each
 /// with its text, paragraph properties and runs, and with every collection
 /// the body can anchor unchanged.
@@ -3117,7 +3228,7 @@ fn verify(
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
 ) -> Result<(), Error> {
-    verify_with_copies(source, candidate, order, removed, 0)
+    verify_with_copies(source, candidate, order, removed, 0, false)
 }
 
 /// [`verify`], where the splice wrote `copied_unknown` more control words
@@ -3128,6 +3239,7 @@ fn verify_with_copies(
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
     copied_unknown: isize,
+    tables_checked: bool,
 ) -> Result<(), Error> {
     let expected: Vec<_> = source.body().paragraphs().collect();
     let observed: Vec<_> = candidate.body().paragraphs().collect();
@@ -3188,6 +3300,7 @@ fn verify_with_copies(
     }
     let model = source.model();
     let candidate_model = candidate.model();
+    order::check_bookmarks(model.bookmarks(), candidate_model.bookmarks())?;
     // A removed paragraph takes the content its segment holds whole
     // (fields, pictures, notes, objects are groups inside it), so those
     // collections may shrink, but a range it would split may not, and
@@ -3216,12 +3329,13 @@ fn verify_with_copies(
     };
     // Table rows are copied whole (with the state before them replayed
     // when their predecessor changed); they must read back unchanged.
-    let same_tables = source.tables().len() == candidate.tables().len()
-        && source
-            .tables()
-            .iter()
-            .zip(candidate.tables())
-            .all(|(left, right)| format!("{left:?}") == format!("{right:?}"));
+    let same_tables = tables_checked
+        || source.tables().len() == candidate.tables().len()
+            && source
+                .tables()
+                .iter()
+                .zip(candidate.tables())
+                .all(|(left, right)| same_table(left, right));
     if !same_tables {
         return Err(Error::unsupported_source(
             "a table of the body does not read back unchanged",
@@ -3245,8 +3359,7 @@ fn verify_with_copies(
             "the paragraph edit would duplicate or drop an unknown RTF control or destination, edit the text in place instead",
         ));
     }
-    let same_collections = source.tables().len() == candidate.tables().len()
-        && kept(source.fields().len(), candidate.fields().len())
+    let same_collections = kept(source.fields().len(), candidate.fields().len())
         && kept(source.objects().len(), candidate.objects().len())
         && kept(source.pictures().len(), candidate.pictures().len())
         && kept(source.shapes().len(), candidate.shapes().len())

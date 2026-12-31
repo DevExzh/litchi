@@ -91,7 +91,7 @@ fn line_before_a_row_stays_before_its_text() {
     assert_eq!(file.view(Mode::Text).unwrap(), "First\n\nNext\nEnd\n");
     let input = format!(r"{{\rtf1 Before\line{}}}", row("Next"));
     let file = open_bytes(input.into_bytes()).unwrap();
-    assert_eq!(file.view(Mode::Text).unwrap(), "Before\n\nNext\n");
+    assert_eq!(file.view(Mode::Text).unwrap(), "Before\nNext\n");
 }
 
 #[test]

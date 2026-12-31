@@ -347,11 +347,9 @@ fn formulas_write_and_read_back() {
                 property(file, "/Data/A2", "formula").as_deref(),
                 Some("(A1*2)")
             );
-            // The previous value is the cached result until Excel recalculates.
-            assert_eq!(
-                property(file, "/Data/A2", "cachedValue").as_deref(),
-                Some("2.5")
-            );
+            // Neither the previous value nor a placeholder is a result.
+            assert_eq!(property(file, "/Data/A2", "cachedValue"), None);
+            assert_eq!(property(file, "/Data/A3", "cachedValue"), None);
         }
         let same = edited
             .set(
