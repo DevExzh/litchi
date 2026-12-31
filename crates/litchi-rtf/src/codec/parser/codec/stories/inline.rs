@@ -112,6 +112,9 @@ impl Parser<'_> {
         first: &mut Option<super::Formatting>,
         destination: Destination<'_>,
     ) -> crate::Result<bool> {
+        if self.text_provenance.tracking.is_some() {
+            self.story_symbol();
+        }
         if matches!(
             self.tokens.get(self.pos),
             Some(Token::Control(C::Revised(true) | C::Deleted(true)))

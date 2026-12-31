@@ -2689,6 +2689,7 @@ impl Parser<'_> {
                     state.revision_date = None;
                     state.revision_event_id = None;
                 }
+                self.change_control(control);
             },
             ControlWord::Deleted(value) => {
                 if *value {
@@ -2714,6 +2715,7 @@ impl Parser<'_> {
                     state.revision_date = None;
                     state.revision_event_id = None;
                 }
+                self.change_control(control);
             },
             ControlWord::RevisionAuthor(value) => {
                 if state.revision_type.is_none() || state.revision_author_id.is_some() {
@@ -2722,6 +2724,7 @@ impl Parser<'_> {
                     ));
                 }
                 state.revision_author_id = Some(*value);
+                self.change_control(control);
             },
             ControlWord::DeletedRevisionAuthor(value) => {
                 if state.revision_type
@@ -2733,6 +2736,7 @@ impl Parser<'_> {
                     ));
                 }
                 state.revision_author_id = Some(*value);
+                self.change_control(control);
             },
             ControlWord::RevisionDate(value) => {
                 if state.revision_type.is_none() || state.revision_date.is_some() {
@@ -2741,6 +2745,7 @@ impl Parser<'_> {
                     ));
                 }
                 state.revision_date = Some(*value);
+                self.change_control(control);
             },
             ControlWord::DeletedRevisionDate(value) => {
                 if state.revision_type
@@ -2752,6 +2757,7 @@ impl Parser<'_> {
                     ));
                 }
                 state.revision_date = Some(*value);
+                self.change_control(control);
             },
 
             // Unicode

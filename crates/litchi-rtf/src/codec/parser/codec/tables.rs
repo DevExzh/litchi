@@ -178,9 +178,12 @@ impl<'a> Parser<'a> {
             }
             // Keep the established validation order: the cell buffer is
             // updated before the parser validates the transport slice.
-            std::str::from_utf8(text).map_err(|_err| {
+            let decoded = std::str::from_utf8(text).map_err(|_err| {
                 crate::Error::MalformedDocument("invalid UTF-8 in table revision".to_string())
             })?;
+            if self.text_provenance.tracking.is_some() {
+                self.change_text(decoded);
+            }
             return Ok(());
         }
 

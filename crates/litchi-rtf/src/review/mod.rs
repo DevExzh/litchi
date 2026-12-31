@@ -2,6 +2,8 @@
 
 pub(crate) mod annotation;
 pub(crate) mod bookmark;
+pub(crate) mod changes;
+pub use changes::TrackedChange;
 pub(crate) mod editable_region;
 pub(crate) mod move_bookmark;
 pub(crate) mod note_options;

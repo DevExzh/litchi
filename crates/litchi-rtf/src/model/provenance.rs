@@ -98,6 +98,7 @@ impl LeadingText {
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    pub(crate) tracking: Option<Box<crate::review::changes::Tracking>>,
     pub(crate) deleted_equations: usize,
     pub(crate) equations: Vec<crate::math::Equation>,
     /// Local targets of fields embedded in another field's instruction.

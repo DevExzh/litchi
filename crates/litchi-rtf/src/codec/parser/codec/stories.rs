@@ -534,6 +534,15 @@ impl<'a> Parser<'a> {
     /// Consume a text run in a formatted story. The bytes following the
     /// \uc fallback still belong to the same font as the Unicode character.
     pub(super) fn parse_story_text_run(&mut self) -> crate::Result<String> {
+        let origin = self.pos;
+        let text = self.decode_story_run()?;
+        if self.text_provenance.tracking.is_some() {
+            self.story_text(origin, self.pos, &text);
+        }
+        Ok(text)
+    }
+
+    fn decode_story_run(&mut self) -> crate::Result<String> {
         let first_code = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::Unicode(code))) => *code,
             Some(Token::Text(text)) => {
