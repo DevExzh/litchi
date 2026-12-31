@@ -425,8 +425,8 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
-        ("remove", "sheet", "non-worksheet-tabs") => {
-            fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx")
+        ("remove", "sheet", "macro-and-dialog-tabs") => {
+            fixture("microsoft-office/excel/excel-legacy-sheets.xlsm")
                 .remove(tab)
                 .map(drop)
         },
