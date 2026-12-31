@@ -3061,7 +3061,6 @@ fn replay(source: &[u8], cut: &Segments, offset: usize, output: &mut Vec<u8>) ->
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Item<'a> {
     Block(usize),
-    KeepDeletedFields(usize),
     New(&'a str),
 }
 
@@ -3094,14 +3093,8 @@ fn arrange<'a>(
             };
             items.insert(at, Item::New(text));
         },
-        Operation::RemoveParagraph { position, .. } => {
-            let at = position_of(&items, block_of(*position)?)?;
-            if cut.deleted_fields.is_empty() {
-                items.remove(at);
-            } else {
-                *items.get_mut(at).ok_or_else(missing)? = Item::KeepDeletedFields(*position);
-            }
-        },
+        // The splice keeps complete deleted fields at this block's position.
+        Operation::RemoveParagraph { .. } => {},
         Operation::MoveParagraph {
             position,
             final_position,
@@ -3157,6 +3150,14 @@ fn splice(
         ));
     };
     let items = arrange(cut, operation, order)?;
+    let removed = match operation {
+        Operation::RemoveParagraph { position, .. } => Some(
+            *cut.paragraph_blocks
+                .get(*position)
+                .ok_or(Error::PatchConflict)?,
+        ),
+        _ => None,
+    };
     let mut output = Vec::new();
     output
         .try_reserve_exact(source.len().saturating_add(64))
@@ -3165,10 +3166,10 @@ fn splice(
     let mut previous: Option<usize> = None;
     for (index, item) in items.iter().enumerate() {
         match item {
-            Item::KeepDeletedFields(position) => {
+            Item::Block(block) if Some(*block) == removed => {
                 // These groups have no current content. Keep their original
                 // instructions and results at the join for revision review.
-                let removed = cut.ranges.get(*position).ok_or(Error::PatchConflict)?;
+                let removed = &blocks.get(*block).ok_or(Error::PatchConflict)?.range;
                 for field in &cut.deleted_fields {
                     if removed.contains(&field.start) && field.end <= removed.end {
                         output.extend_from_slice(part(source, field.clone())?);
