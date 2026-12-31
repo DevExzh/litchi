@@ -114,8 +114,8 @@ fn sheet_name(file: &File, path: &str) -> String {
 }
 
 fn sheet_names(file: &File) -> Vec<String> {
-    (1..=4)
-        .filter_map(|position| {
+    (1..)
+        .map_while(|position| {
             let path = format!("/sheet[{position}]");
             file.find(&path)
                 .ok()

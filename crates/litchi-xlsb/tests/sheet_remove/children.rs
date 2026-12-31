@@ -612,3 +612,40 @@ fn deleting_a_mapped_sheet_keeps_the_xml_map_in_its_source_encoding() {
         );
     }
 }
+
+#[test]
+fn a_chart_inside_a_three_dimensional_range_never_becomes_its_endpoint() {
+    use super::{Position, extern_sheet_entries, kind, replace_workbook, rewrite_records};
+    let source = super::chart_first_package();
+    let mut edit = source.edit().unwrap();
+    edit.move_sheet(Position::new(0), Position::new(1)).unwrap();
+    let source = replace_workbook(edit.commit().unwrap().package(), |source, output| {
+        *output = rewrite_records(source, |k, payload, writer| {
+            let mut bytes = payload.to_vec();
+            if k == kind::EXTERN_SHEET {
+                let count = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+                bytes[..4].copy_from_slice(&(count + 1).to_le_bytes());
+                bytes.extend([0i32, 0, 2].into_iter().flat_map(i32::to_le_bytes));
+            }
+            writer.write_record(k, &bytes).unwrap();
+        });
+    });
+    for (from, to, expected) in [
+        (0, None, (0, 1, 1)),
+        (2, None, (0, 0, 0)),
+        (0, Some(2), (0, 1, 1)),
+        (2, Some(0), (0, 1, 1)),
+    ] {
+        let mut edit = source.edit().unwrap();
+        if let Some(to) = to {
+            edit.move_sheet(Position::new(from), Position::new(to))
+                .unwrap();
+        } else {
+            edit.remove_sheet(from).unwrap();
+        }
+        assert_eq!(
+            extern_sheet_entries(edit.commit().unwrap().package()).last(),
+            Some(&expected)
+        );
+    }
+}

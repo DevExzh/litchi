@@ -3909,7 +3909,7 @@ fn removal_candidate(
 
     let workbook_output = rewrite_workbook_remove(
         &workbook_source,
-        positions,
+        &catalog::unavailable_grids(workbook, &removed),
         &removed,
         &remaining,
         &mut names,
@@ -4498,7 +4498,7 @@ fn sheet_xml_replacements(
 
 fn rewrite_workbook_remove(
     source: &[u8],
-    positions: &[usize],
+    unavailable_grids: &[bool],
     removed: &[bool],
     remaining: &[usize],
     names: &mut super::names::Scoped<'_>,
@@ -4563,9 +4563,7 @@ fn rewrite_workbook_remove(
             "Workbook BrtBundleSh count differs from catalog size",
         ));
     }
-    if bundle_records.len() != catalog_len
-        || positions.iter().any(|position| *position >= catalog_len)
-    {
+    if bundle_records.len() != catalog_len || unavailable_grids.len() != catalog_len {
         return Err(Error::InvalidFormat(
             "sheet-removal catalog metadata is inconsistent",
         ));
@@ -4606,7 +4604,7 @@ fn rewrite_workbook_remove(
                     raw,
                     removed,
                     remaining,
-                    catalog_len,
+                    unavailable_grids,
                     context,
                     bundle_records,
                     raw_limits,
@@ -4622,11 +4620,12 @@ fn rewrite_workbook_record_remove(
     raw: &[u8],
     removed: &[bool],
     remaining: &[usize],
-    catalog_len: usize,
+    unavailable_grids: &[bool],
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
+    let catalog_len = removed.len();
     let (header, header_len) = Header::parse(raw, raw_limits)?;
     let payload = raw.get(header_len..).ok_or(Error::InvalidLength {
         expected: header_len,
@@ -4718,7 +4717,7 @@ fn rewrite_workbook_record_remove(
                 payload,
                 removed,
                 remaining,
-                catalog_len,
+                unavailable_grids,
                 context,
             )?;
             if rewritten != payload {
@@ -5099,7 +5098,7 @@ fn rewrite_extern_sheet_payload_remove(
     payload: &[u8],
     removed: &[bool],
     remaining: &[usize],
-    catalog_len: usize,
+    unavailable_grids: &[bool],
     context: &crate::package::formula::Context,
 ) -> Result<Vec<u8>> {
     if payload.len() < 4 {
@@ -5182,11 +5181,18 @@ fn rewrite_extern_sheet_payload_remove(
         let last = usize::try_from(last).map_err(|_error| {
             Error::InvalidFormula("internal BrtExternSheet last endpoint overflow")
         })?;
-        if last >= catalog_len || last >= removed.len() {
+        if last >= unavailable_grids.len() || last >= removed.len() {
             return Err(Error::InvalidFormula(
                 "internal BrtExternSheet range exceeds the sheet catalog",
             ));
         }
+        // Individual chart entries in the workbook's XTI table still
+        // identify that tab. Only a shrinking range needs a grid endpoint.
+        let removed = if first != last && (removed[first] || removed[last]) {
+            unavailable_grids
+        } else {
+            removed
+        };
         let first_remaining = (first..=last).find(|position| !removed[*position]);
         let Some(first_remaining) = first_remaining else {
             output[offset + 4..offset + 8].copy_from_slice(&(-1_i32).to_le_bytes());
@@ -5296,8 +5302,9 @@ fn apply_sheet_order(
         return Ok(false);
     }
     let moved = moved.or_else(|| catalog::moved_tab(&inverse));
+    let neighbor = catalog::move_neighbor(workbook, &inverse, moved);
     let package = order_candidate(workbook, order, &inverse, &|first, last| {
-        Ok(catalog::endpoints(&inverse, moved, first, last))
+        Ok(catalog::endpoints(&inverse, moved, neighbor, first, last))
     })?;
     let recalculate = catalog::any_internal_range(workbook, &|first, last| first != last);
     catalog::publish(workbook, package, recalculate)?;
@@ -7585,7 +7592,11 @@ mod bundle_collection_order_tests {
             &source,
             &reversed,
             &reversed,
-            &|first, last| Ok(super::catalog::endpoints(&reversed, None, first, last)),
+            &|first, last| {
+                Ok(super::catalog::endpoints(
+                    &reversed, None, None, first, last,
+                ))
+            },
             &context,
             Limits::DEFAULT,
         ));
@@ -7596,15 +7607,13 @@ mod bundle_collection_order_tests {
             .collect();
         let mut removed = vec![false; catalog_len];
         let mut remaining: Vec<usize> = (0..catalog_len).collect();
-        let mut positions = Vec::new();
         if let Some(last) = catalog_len.checked_sub(1) {
             removed[last] = true;
             remaining[last] = usize::MAX;
-            positions.push(last);
         }
         let remove = show(rewrite_workbook_remove(
             &source,
-            &positions,
+            &removed,
             &removed,
             &remaining,
             &mut crate::cell_values::names::Scoped::default(),
