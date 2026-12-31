@@ -4,6 +4,7 @@ use super::super::{BatchItem, Command, ElementKind, Node, Out, Result};
 use crate::format::odt::write::drawing;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::media::authoring::Format;
+use litchi_odt::body::Attribute;
 use std::collections::HashMap;
 
 const MAX_PAYLOAD: usize = 8 * 1024 * 1024;
@@ -65,7 +66,7 @@ impl Frames {
         let native = node.as_odt()?;
         let child = native.leaf()?;
         let path = child
-            .attribute(litchi_odt::body::Attribute::Href)
+            .attribute(Attribute::Href)
             .and_then(|s| litchi_odf_common::package::resolve_package_path(&s).ok());
         let (format, len, src) = match path.as_ref().and_then(|p| self.seen.get_mut(p)) {
             Some(Picture::Unsupported) => return None,
@@ -146,21 +147,23 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
         } else if out.marks.blocks.heading_inlines
             && kind == ElementKind::TextBox
             && let Some(leaf) = child.as_odt().and_then(|n| n.leaf())
-            && !leaf.plain_box()
             && let Some(parent) = leaf.parent()
-            && parent
-                .attribute(litchi_odt::body::Attribute::AnchorType)
-                .as_deref()
-                == Some("as-char")
             && !parent.needs_frame_context()
-            && !parent.relative_extent(true)
-            && !parent.relative_extent(false)
+            && match parent.attribute(Attribute::AnchorType).as_deref() {
+                Some("as-char") => !parent.relative_extent(true) && !parent.relative_extent(false),
+                // Word also marks fixed-size text boxes as scalable.
+                // Preserve their explicit size and paragraph anchor.
+                Some("paragraph") => {
+                    parent.attribute(Attribute::Width).is_some()
+                        && parent.attribute(Attribute::Height).is_some()
+                        && !parent.frame_style().missing
+                },
+                _ => false,
+            }
         {
-            // Writer can put another styled heading inside an inline
-            // text box. A textbox add accepts its visible text only.
             super::metadata::warn(
                 out,
-                "dump kept the text of an inline ODT heading box without its internal structure and formatting",
+                "dump kept the text box in an ODT heading without its internal structure, relative sizing or full formatting",
                 None,
             );
             (None, false)

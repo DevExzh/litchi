@@ -704,8 +704,8 @@ fn indexed_headings_keep_notes_and_text_boxes_between_their_runs() {
         r#"
         <text:h text:outline-level="1">Intro</text:h>
         <text:p>Body</text:p>
-        <text:h text:outline-level="2">Start<text:note text:note-class="footnote"><text:note-body><text:p>Source</text:p></text:note-body></text:note>Middle<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:width="3cm" svg:height="2cm" text:anchor-type="paragraph"><draw:text-box><text:p>Aside</text:p></draw:text-box></draw:frame>End</text:h>
-        <text:h text:outline-level="1">After<text:note text:note-class="endnote"><text:note-body><text:p>Later</text:p></text:note-body></text:note></text:h>
+        <text:h text:outline-level="2">Start<text:note text:note-class="footnote"><text:note-body><text:p>Source</text:p></text:note-body></text:note>Middle<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:width="3cm" svg:height="2cm" style:rel-width="scale" style:rel-height="scale" text:anchor-type="paragraph"><draw:text-box><text:p text:style-name="P">Aside</text:p></draw:text-box></draw:frame>End</text:h>
+        <text:h text:outline-level="1">After<text:span text:style-name="C"><text:note text:note-class="endnote"><text:note-body><text:p>Later</text:p></text:note-body></text:note></text:span></text:h>
         <text:h text:outline-level="1">Page <text:page-number>7</text:page-number><text:note text:note-class="footnote"><text:note-body><text:p>Note</text:p></text:note-body></text:note>!</text:h>
     "#,
     );

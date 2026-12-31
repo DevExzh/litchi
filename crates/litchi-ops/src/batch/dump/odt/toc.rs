@@ -211,7 +211,11 @@ impl Plan {
                 // Field results may have no addressable run. Preserve
                 // the entire plain title when their positions are unknown.
                 && !lost.contains(&"fields or other inline content")
-                && (lost.contains(&"notes") || lost.contains(&"pictures or frames"))
+                // Word wraps note references in styled spans. The body
+                // index exposes the note at the heading's insertion point.
+                && leaf.children().any(|n| {
+                    matches!(n.kind(), Kind::Footnote | Kind::Endnote | Kind::Frame)
+                })
                 && let Some(source) = node.as_odt().and_then(|n| n.block_ref())
             {
                 self.rich.push((
