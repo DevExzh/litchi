@@ -190,6 +190,7 @@ impl Shift<'_> {
                 // Moving only the base or only some dependents needs rebasing.
                 // Calculated columns and totals use ordinary PtgRef and
                 // PtgArea coordinates even when their relative bits are set.
+                // Only PtgRefN and PtgAreaN there use offsets from a base.
                 if relative
                     && (applies || local)
                     && (matches!(data[start] & 0x1f, 12 | 13)

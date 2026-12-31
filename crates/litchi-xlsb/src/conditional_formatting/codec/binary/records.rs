@@ -40,6 +40,24 @@ impl Value {
         context: &impl Resolution,
         limits: crate::raw::Limits,
     ) -> Result<Self> {
+        Self::parse_with_tolerance(
+            data,
+            base,
+            context,
+            limits,
+            0,
+            &mut crate::leniency::Tolerance::refusing(),
+        )
+    }
+
+    pub(crate) fn parse_with_tolerance(
+        data: &[u8],
+        base: (u32, u32),
+        context: &impl Resolution,
+        limits: crate::raw::Limits,
+        priority: u32,
+        tolerance: &mut crate::leniency::Tolerance<'_>,
+    ) -> Result<Self> {
         let mut cursor = CfCursor::new(data, "BrtCFVO", limits)?;
         let cfvo_type = u8::try_from(cursor.read_u32()?)
             .map_err(|_| invalid("BrtCFVO", "CFVO type overflow"))?;
@@ -55,16 +73,24 @@ impl Value {
         }
         let save_greater_than_or_equal = cursor.read_bool32()?;
         let greater_than_or_equal = cursor.read_bool32()?;
-        let declared_formula_size = cursor.read_u32()? as usize;
+        let declared_formula_size = cursor.read_u32()?;
         let formula_binary = if declared_formula_size == 0 {
             None
         } else {
             let formula = cursor.read_formula()?;
-            if formula.rgce.len() != declared_formula_size {
-                return Err(invalid(
-                    "BrtCFVO",
-                    "declared formula size does not match token stream",
-                ));
+            if formula.rgce.len() != declared_formula_size as usize {
+                tolerance.tolerate(
+                    crate::leniency::LayoutDefect::ConditionalFormulaLength,
+                    crate::raw::kind::CFVO,
+                    priority,
+                    declared_formula_size,
+                    || {
+                        invalid(
+                            "BrtCFVO",
+                            "declared formula size does not match token stream",
+                        )
+                    },
+                )?;
             }
             Some(formula)
         };
@@ -798,10 +824,15 @@ impl Rule {
                 )
             })?;
             if formula.rgce.len() != declared_size as usize {
-                return Err(invalid(
-                    "BrtBeginCFRule14",
-                    "formula declared token bytes, found",
-                ));
+                // Excel can count two extra bytes for a cross-sheet rule.
+                // The FRT header has already framed each expression.
+                tolerance.tolerate(
+                    crate::leniency::LayoutDefect::ConditionalFormulaLength,
+                    crate::raw::kind::BEGIN_CF_RULE14,
+                    u32::try_from(signed_priority).unwrap_or(0),
+                    declared_size,
+                    || invalid("BrtBeginCFRule14", "formula declared token bytes, found"),
+                )?;
             }
             formula_slots[index] = Some(formula);
         }

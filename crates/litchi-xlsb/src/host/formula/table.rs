@@ -17,13 +17,48 @@ impl Definition {
         display_name: impl Into<String>,
         columns: Vec<String>,
     ) -> Result<Self> {
+        Self::from_fields(
+            table_id,
+            sheet_index,
+            display_name.into(),
+            columns,
+            Vec::new(),
+        )
+    }
+
+    pub(crate) fn from_fields(
+        table_id: u32,
+        sheet_index: usize,
+        display_name: String,
+        mut columns: Vec<String>,
+        field_names: Vec<(usize, String)>,
+    ) -> Result<Self> {
         if table_id == 0 || table_id == u32::MAX {
             return Err(Error::InvalidFormula(
                 "table identifier is outside 14294967294",
             ));
         }
-        let display_name = display_name.into();
         validate_table_name(&display_name)?;
+        if let Err(error) = Self::validate_columns(&columns) {
+            // An imported table can have ambiguous captions. Keep its
+            // original field bindings when the captions cannot be used.
+            if field_names.is_empty() {
+                return Err(error);
+            }
+            for (index, field) in field_names {
+                columns[index] = field;
+            }
+            Self::validate_columns(&columns)?;
+        }
+        Ok(Self {
+            table_id,
+            sheet_index,
+            display_name,
+            columns: columns.into(),
+        })
+    }
+
+    fn validate_columns(columns: &[String]) -> Result<()> {
         if columns.is_empty() || columns.len() > 16_384 {
             return Err(Error::InvalidFormula("table has columns, outside 116384"));
         }
@@ -36,12 +71,7 @@ impl Definition {
                 return Err(Error::InvalidFormula("table contains duplicate column"));
             }
         }
-        Ok(Self {
-            table_id,
-            sheet_index,
-            display_name,
-            columns: columns.into(),
-        })
+        Ok(())
     }
 
     pub fn table_id(&self) -> u32 {

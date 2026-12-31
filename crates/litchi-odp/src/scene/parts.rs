@@ -639,7 +639,11 @@ pub(super) fn reserved_ids(xml: &str) -> litchi_core::Result<std::collections::H
 
 // Include identifiers and style uses in opaque XML without constructing a second scene.
 #[inline(never)]
-fn references(xml: &str, suffix: &[u8], visit: &mut dyn FnMut(&str)) -> litchi_core::Result<()> {
+pub(super) fn references(
+    xml: &str,
+    suffix: &[u8],
+    visit: &mut dyn FnMut(&str),
+) -> litchi_core::Result<()> {
     let mut reader = Reader::from_str(xml);
     loop {
         match reader
