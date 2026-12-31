@@ -630,3 +630,24 @@ fn promoting_a_merge_continuation_preserves_extension_bindings() {
         assert!(accepted.contains(r#":val="restart""#));
     }
 }
+
+#[test]
+fn replay_preserves_column_spans_in_a_table_beside_pending_revisions() {
+    let file = open(&format!(
+        r#"<w:p><w:ins w:id="1" w:author="Sam"><w:r><w:t>before</w:t></w:r></w:ins></w:p>{}<w:p/>"#,
+        restorable()
+    ));
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for item in replay.value() {
+            applied(item);
+        }
+        let result = xml(replay.file());
+        assert!(result.contains(r#"<w:gridSpan w:val="2"/>"#));
+        assert!(result.contains(r#"w:author="Sam""#));
+    }
+}

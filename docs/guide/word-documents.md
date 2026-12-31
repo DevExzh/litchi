@@ -1228,7 +1228,7 @@ Replay the entire batch, starting with its version declaration, on a newly
 created DOCX. Keep the final `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
 hold fields, bookmarks, controls, smart tags, links, pictures, embedded
-objects, shapes and nested tables at their original positions. Tracked
+objects, shapes, nested tables and column spans at their original positions. Tracked
 changes retain their authors, dates and deleted text. The import also
 carries headers, footers, notes and comments with their formatting and
 references. Several references to the same media part share one payload.
