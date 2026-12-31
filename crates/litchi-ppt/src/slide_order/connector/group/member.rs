@@ -18,13 +18,16 @@ fn header(record: &[u8]) -> Result<&[u8]> {
     Ok(record)
 }
 
-fn anchor(record: &[u8]) -> Result<Anchor> {
+fn anchor_field(record: &[u8]) -> Result<&[u8]> {
     let header = header(record)?;
     let a = blank::find_nested(header, &[0xf00f])?;
     let b = blank::find_nested(header, &[0xf010])?;
-    let field = a.xor(b).ok_or_else(ambiguous)?;
+    a.xor(b).ok_or_else(ambiguous)
+}
+
+fn anchor(record: &[u8]) -> Result<Anchor> {
     Ok(Anchor::new(Data::parse(
-        wire::payload(field)?,
+        wire::payload(anchor_field(record)?)?,
         &Default::default(),
     )?))
 }
@@ -39,19 +42,16 @@ fn rect(a: Anchor) -> [f64; 4] {
 }
 
 fn stored([x, y, w, h]: [f64; 4], angle: i32) -> Result<Anchor> {
-    let offset = if Anchor::is_transposed(angle) {
-        (w - h) / 2.
-    } else {
-        0.
-    };
-    let mut edges = [x + offset, y - offset, x + w - offset, y + h + offset].map(f64::round);
-    if Anchor::is_transposed(angle) {
+    let edges = if Anchor::is_transposed(angle) {
+        let offset = (w - h) / 2.;
         let [[l, r], [t, b]] = super::super::geometry::transposable([
             [x + offset, x + w - offset],
             [y - offset, y + h + offset],
         ]);
-        edges = [l, t, r, b];
-    }
+        [l, t, r, b]
+    } else {
+        [x, y, x + w, y + h].map(f64::round)
+    };
     if edges
         .iter()
         .any(|v| !(i32::MIN as f64..=i32::MAX as f64).contains(v))
@@ -66,12 +66,10 @@ fn stored([x, y, w, h]: [f64; 4], angle: i32) -> Result<Anchor> {
 
 fn patch(record: &[u8], a: Anchor, space: Option<Anchor>) -> Result<Vec<u8>> {
     let before = header(record)?;
-    anchor(before)?;
+    let field = anchor_field(before)?;
     // A child anchor has a fixed-width payload. Changing just those
     // coordinates keeps PowerPoint's alternate preset and its handles.
-    if space.is_none()
-        && let Some(field) = blank::find_nested(before, &[0xf00f])?
-    {
+    if space.is_none() && wire::record_type(field)? == 0xf00f {
         let payload = wire::payload(field)?;
         if payload.len() != 16 {
             return Err(ambiguous());
@@ -146,19 +144,12 @@ fn index(children: &[&[u8]], id: u32) -> Result<usize> {
 }
 
 fn enclosing<'a>(
-    mut shapes: &'a [ShapeEnum<'static>],
+    shapes: &'a [ShapeEnum<'static>],
     path: &[usize],
-) -> Result<Vec<&'a GroupShape<'static>>> {
+) -> Result<(GroupTransform, Vec<&'a GroupShape<'static>>)> {
     let mut parents = Vec::with_capacity(path.len());
-    for &at in path {
-        let g = shapes
-            .get(at)
-            .and_then(ShapeEnum::as_group)
-            .ok_or_else(ambiguous)?;
-        parents.push(g);
-        shapes = g.children();
-    }
-    Ok(parents)
+    let map = GroupTransform::walk(shapes, path, Some(&mut parents)).ok_or_else(ambiguous)?;
+    Ok((map, parents))
 }
 
 pub(in crate::slide_order::connector) fn find<'a>(
@@ -272,12 +263,7 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
         },
         Change::Remove(id, owner, removed, limits) => {
             let i = index(&children, id)?;
-            records::inspect_shape_atoms(children.remove(i), limits, |sp| {
-                if !removed.insert(crate::slide_order::read_payload_u32(sp, 8)?) {
-                    return Err(ambiguous());
-                }
-                Ok(())
-            })?;
+            super::super::collect_removed(children.remove(i), limits, removed)?;
             if !removed.contains(&id) {
                 return Err(ambiguous());
             }
@@ -343,8 +329,7 @@ impl Transaction {
         let mut path = vec![group.shape().get()];
         path.extend_from_slice(parents);
         let shapes = slide.shapes()?;
-        let map = GroupTransform::enclosing(shapes, &path).ok_or_else(ambiguous)?;
-        let groups = enclosing(shapes, &path)?;
+        let (map, groups) = enclosing(shapes, &path)?;
         let art = slide.officeart_drawing()?.ok_or_else(ambiguous)?;
         let child = native(art.shapes(), &groups)?
             .children()
@@ -402,8 +387,7 @@ impl Transaction {
         {
             return Err(fixed("add a shape, connector or picture to the group"));
         }
-        let parents = enclosing(shapes, path)?;
-        let map = GroupTransform::enclosing(shapes, path).ok_or_else(ambiguous)?;
+        let (map, parents) = enclosing(shapes, path)?;
         let art = page.officeart_drawing()?.ok_or_else(ambiguous)?;
         let shape = art
             .shapes()

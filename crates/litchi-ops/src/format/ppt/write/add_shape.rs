@@ -515,14 +515,10 @@ pub(super) fn add_shape(
             .reader()?
             .slide_at(slide.get())?
             .ok_or_else(missing)?;
-        let mut level = page.shapes()?;
-        for &i in group.path.iter() {
-            level = level
-                .get(i)
-                .and_then(|s| s.as_group())
-                .ok_or_else(missing)?
-                .children();
-        }
+        let level = super::super::node::resolve_shape(page.shapes()?, &group.path)
+            .and_then(|s| s.as_group())
+            .ok_or_else(missing)?
+            .children();
         if level
             .get(position)
             .is_none_or(|s| s.id() != added || children::physical_kind(s) != Some(element))

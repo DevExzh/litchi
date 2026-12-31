@@ -25,10 +25,21 @@ impl GroupTransform {
 
     /// Compose the groups at zero-based sibling indices, starting at the slide.
     #[must_use]
-    pub fn enclosing(mut level: &[ShapeEnum<'static>], groups: &[usize]) -> Option<Self> {
+    pub fn enclosing(level: &[ShapeEnum<'static>], groups: &[usize]) -> Option<Self> {
+        Self::walk(level, groups, None)
+    }
+
+    pub(crate) fn walk<'a>(
+        mut level: &'a [ShapeEnum<'static>],
+        groups: &[usize],
+        mut path: Option<&mut Vec<&'a GroupShape<'static>>>,
+    ) -> Option<Self> {
         let mut map = Self::IDENTITY;
         for &index in groups {
             let group = level.get(index)?.as_group()?;
+            if let Some(ref mut path) = path {
+                path.push(group);
+            }
             map = map.enter(group)?;
             level = group.children();
         }

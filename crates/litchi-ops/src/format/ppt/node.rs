@@ -1214,7 +1214,7 @@ fn common_properties<'a>(shape: &'a ShapeEnum<'static>) -> Option<&'a ShapePrope
     }
 }
 
-fn resolve_shape<'a>(
+pub(super) fn resolve_shape<'a>(
     source: &'a [ShapeEnum<'static>],
     path: &[usize],
 ) -> Option<&'a ShapeEnum<'static>> {

@@ -556,12 +556,7 @@ fn without_group(
                 group::promote(record, group, None, &mut out)?;
                 continue;
             }
-            records::inspect_shape_atoms(record, limits, |sp| {
-                if !removed.insert(super::read_payload_u32(sp, 8)?) {
-                    return Err(fixed("the group contains duplicate drawing IDs"));
-                }
-                Ok(())
-            })?;
+            collect_removed(record, limits, removed)?;
         } else {
             out.extend_from_slice(record);
         }
@@ -570,4 +565,18 @@ fn without_group(
         return Err(fixed("select a group or table directly on the slide"));
     }
     blank::replace_nested(slide, path, &out)
+}
+
+fn collect_removed(
+    record: &[u8],
+    limits: crate::SourceLimits,
+    removed: &mut BTreeSet<u32>,
+) -> Result<()> {
+    records::inspect_shape_atoms(record, limits, |sp| {
+        if !removed.insert(super::read_payload_u32(sp, 8)?) {
+            return Err(fixed("the group contains duplicate drawing IDs"));
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
