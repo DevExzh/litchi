@@ -194,6 +194,8 @@ pub enum MathPropertyName {
     RowSpacing,
     /// Row spacing rule (`\mrSpRule`).
     RowSpacingRule,
+    /// Align equation-array rows at the maximum distance (\mmaxDist).
+    MaximumDistance,
     /// Break (`\mbrk`).
     Break,
     /// Argument size (`\margSz`).

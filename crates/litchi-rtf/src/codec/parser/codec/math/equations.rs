@@ -3,7 +3,15 @@ use super::{ControlWord, Parser, Token, ceiling};
 use crate::math::{Equation, Place, ZoneSource};
 
 impl Parser<'_> {
-    pub(super) fn is_math_comment_marker(&self) -> bool {
+    pub(super) fn is_math_marker(&self) -> bool {
+        self.is_math_comment_marker()
+            || matches!(
+                self.nested_control_word(),
+                Some(ControlWord::BookmarkStart | ControlWord::BookmarkEnd)
+            )
+    }
+
+    fn is_math_comment_marker(&self) -> bool {
         matches!(
             self.tokens.get(self.pos..self.pos + 3),
             Some([
@@ -115,6 +123,7 @@ impl Parser<'_> {
             self.tokens.get(self.pos),
             Some(Token::Control(ControlWord::MathZoneDisplay))
         );
+        let text_before = self.math_text_bytes;
         let zone = match self.decode_zone(display, story.map_or(self.body_text_len, |(at, _)| at)) {
             Ok(zone) => Some(zone),
             Err(
@@ -126,6 +135,7 @@ impl Parser<'_> {
                 // Only the temporary formatting scopes and the run styles
                 // can have changed. Discard both, keeping the whole group
                 // inert, including its picture, at the original anchor.
+                self.math_text_bytes = text_before;
                 self.states.truncate(depth);
                 self.current_state_mut()?.formatting.font_ref = font;
                 let offset = self.token_offset(start.saturating_sub(1));

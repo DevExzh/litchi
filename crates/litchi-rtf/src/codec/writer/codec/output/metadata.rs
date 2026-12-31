@@ -696,6 +696,7 @@ impl<W: Write + ?Sized> Writer<W> {
             N::MatrixCellJustify => "mmcJc",
             N::RowSpacing => "mrSp",
             N::RowSpacingRule => "mrSpRule",
+            N::MaximumDistance => "mmaxDist",
             N::Break => "mbrk",
             N::ArgumentSize => "margSz",
         }
