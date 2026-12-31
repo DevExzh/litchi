@@ -191,3 +191,21 @@ fn inserted_bands_inherit_character_and_paragraph_properties() {
         "{link}"
     );
 }
+#[test]
+fn split_pieces_take_the_anchor_fill_and_character_format() {
+    let file = open(GRIDS);
+    for (slide, r, c) in [(2, 2, 2), (4, 1, 1)] {
+        let path = format!("/slide[{slide}]/table[1]/tr[{r}]/tc[{c}]");
+        let next = set(&file, &path, &["rowspan=1", "colspan=1"]);
+        let xml = frame(&next, slide).unwrap();
+        for (i, j) in [(r, c + 1), (r + 1, c), (r + 1, c + 1)] {
+            let tc = cell(&xml, i, j);
+            assert!(tc.contains("FFE699"), "{tc}");
+            assert!(
+                tc.contains("a:endParaRPr")
+                    && tc.contains(if slide == 2 { "7030A0" } else { "C00000" }),
+                "{tc}"
+            );
+        }
+    }
+}

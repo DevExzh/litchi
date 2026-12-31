@@ -196,23 +196,28 @@ impl Layout<'_> {
             return None;
         }
         let mut joined = String::new();
+        let mut split_source = None;
         if let Some(TableChange::Merge {
             row,
             column,
             columns,
             rows: height,
         }) = self.change
-            && table.cell_span(row.get(), column.get()) == Some((1, 1))
         {
-            for (r, tr) in rows.iter().enumerate().skip(row.get()).take(height) {
-                let cells = parts(tr, "a:tc")?;
-                for (c, tc) in cells.iter().enumerate().skip(column.get()).take(columns) {
-                    if !table.cell(r, c)?.is_empty() {
-                        for p in parts(tc, "a:p")? {
-                            joined.push_str(p)
+            if table.cell_span(row.get(), column.get()) == Some((1, 1)) {
+                for (r, tr) in rows.iter().enumerate().skip(row.get()).take(height) {
+                    let cells = parts(tr, "a:tc")?;
+                    for (c, tc) in cells.iter().enumerate().skip(column.get()).take(columns) {
+                        if !table.cell(r, c)?.is_empty() {
+                            for p in parts(tc, "a:p")? {
+                                joined.push_str(p)
+                            }
                         }
                     }
                 }
+            } else {
+                // All pieces inherit the original anchor, even on a one-axis split.
+                split_source = Some(*parts(rows[row.get()], "a:tc")?.get(column.get())?);
             }
         }
         let mut out = String::with_capacity(xml.len());
@@ -287,11 +292,17 @@ impl Layout<'_> {
             }
             for c in 0..self.widths.len() {
                 let (source_col, new_col) = self.source(false, c, cols.len());
-                let cell = cells[source_col];
+                let mut cell = cells[source_col];
                 let [x, y, right, bottom] = spans[r * self.widths.len() + c];
                 let span = right > 0;
                 let old = table.cell_span(source_row, source_col);
-                let seed = if new_row {
+                let seed = if let Some(source) = split_source
+                    && old.is_none()
+                    && (!span || (x, y) == (c, r))
+                {
+                    cell = source;
+                    Some(None)
+                } else if new_row {
                     Some(self.texts.get(c))
                 } else if new_col {
                     Some(self.texts.first())
