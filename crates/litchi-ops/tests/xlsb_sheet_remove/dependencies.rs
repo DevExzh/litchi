@@ -147,3 +147,36 @@ fn parameter_keeps_its_link_when_the_target_moves_or_is_deleted() {
     assert!(err.message().contains("connection parameter"));
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn a_deleted_parameter_target_does_not_block_another_removal() {
+    let source = open_owner(&with_parameter(1), false)
+        .add(
+            "/",
+            super::NewNode::wire("sheet").at(litchi_ops::Placement::Start),
+        )
+        .unwrap()
+        .file;
+    let broken = source.remove("/Sheet1").unwrap().to_bytes().unwrap();
+    let saved = remove(&broken, FIRST);
+    assert_eq!(part(&saved, CONNECTIONS), part(&broken, CONNECTIONS));
+    let workbook = part(&saved, "/xl/workbook.bin");
+    let xti = Records::new(&workbook, Default::default())
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::EXTERN_SHEET)
+        .unwrap();
+    assert_eq!(&xti.payload()[20..28], &[0xff; 8]);
+}
+
+#[test]
+fn parameter_refusals_identify_the_connection_and_parameter() {
+    for (link, path) in [(99, SECOND), (1, FIRST)] {
+        let file = open_owner(&with_parameter(link), false);
+        let error = file.remove(path).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        for name in ["Query - native-query-010", "Param"] {
+            assert!(error.message().contains(name), "{error}");
+        }
+        assert!(!error.message().contains("Provider="));
+    }
+}

@@ -1079,7 +1079,8 @@ fn resolve_remove_nodes<'f>(
     pending: Option<&'f litchi_ppt::package::edit::SlideRemovals>,
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
-    let nav = Nav::for_edit(file, target.path().is_some(), pending);
+    let mut nav = Nav::for_edit(file, target.path().is_some(), pending);
+    nav.removing = true;
     let mut push = |node: Node<'f>| -> Result<()> {
         let count = nodes
             .len()

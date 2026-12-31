@@ -495,9 +495,10 @@ and dumps use the left and right names. Strict workbooks store the
 corresponding start and end edges.
 
 When you switch between a pattern and a gradient, the new fill keeps
-extension attributes and children on the pattern or gradient. If a color
-or stop itself carries extension data, keep the same fill kind and stop
-positions so the extension stays attached to its owner.
+extension attributes and children on the pattern or gradient. Recoloring
+a pattern or a gradient stop at the same position keeps its extensions.
+When a color or stop disappears, its extensions stay with the original
+fill in the style table. Other cells that use that fill keep their formatting.
 
 ## XLSX merged cells
 

@@ -103,12 +103,12 @@ pub(super) fn prune(
         {
             let id = source.connection_id;
             if ids[&id] == 0
-                && source
+                && let Some(parameter) = source
                     .parameters
                     .iter()
-                    .any(|p| p.parameter_type == ParameterType::CellReference)
+                    .find(|p| p.parameter_type == ParameterType::CellReference)
             {
-                needs_output.push(id);
+                needs_output.push((source, parameter));
             } else {
                 ids.insert(id, id);
             }
@@ -155,10 +155,14 @@ pub(super) fn prune(
     }
     // Excel retains a Mashup connection after its last output disappears,
     // but cannot save it again if the connection still has a cell parameter.
-    if needs_output.iter().any(|id| ids[id] == 0) {
-        return Err(children::unsupported(
-            "removing the last output of a Power Query with a cell parameter prevents Excel from saving the workbook. Remove the parameter in Excel first",
-        ));
+    for (source, parameter) in needs_output {
+        if ids[&source.connection_id] == 0 {
+            return Err(children::parameter_error(
+                source,
+                parameter,
+                "would lose its last Power Query output and prevent Excel from saving the workbook. Remove the parameter in Excel first",
+            ));
+        }
     }
     for source in sources {
         let id = ids.get_mut(&source.connection_id).ok_or_else(unresolved)?;
