@@ -304,6 +304,10 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "tab",
                 "revision",
                 "picture",
+                "ole",
+                "embed",
+                "object",
+                "oleobject",
                 "img",
                 "image",
             ]
@@ -848,7 +852,8 @@ impl Doc {
             Kind::Footnote | Kind::Endnote => {
                 return super::edit::notes::remove(&node, limits).map(Some);
             },
-            Kind::Picture
+            Kind::Ole
+            | Kind::Picture
             | Kind::Section
             | Kind::Hyperlink
             | Kind::Bookmark
@@ -860,6 +865,15 @@ impl Doc {
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
+            Item::Ole(object) => {
+                if node.top_kind() != Some(Kind::Body) {
+                    return Err(unsupported("remove objects outside the DOC body in Word"));
+                }
+                let id = object.id.ok_or_else(|| {
+                    unsupported("the DOC object has no storage reference. Remove the field in Word")
+                })?;
+                edit.remove_object_field(object.start, id)?;
+            },
             Item::Picture(pic) => edit
                 .remove_picture(pic.cp, pic.image.drawing_shape_id())
                 .map_err(picture::placement_error)?,
