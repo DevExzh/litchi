@@ -38,22 +38,39 @@ impl<'a> Parser<'a> {
         let state = self.current_state()?;
         let level = state.table_nesting_level;
         let in_table = state.in_table;
-        // A picture can precede the first nested cell, or an itap control
-        // can occur without a table. Only table controls and text start rows.
-        if level >= 2
-            && let Some(cell) = self.nested_table_builders.get_mut(usize::from(level - 2))
-        {
-            cell.cell_drawings.pictures.push(crate::CellStoryReference {
-                index,
-                position: cell.cell_text.len(),
-            });
-        } else if level >= 2 || in_table {
-            self.current_cell_drawings
-                .pictures
-                .push(crate::CellStoryReference {
-                    index,
-                    position: self.current_cell_text.len(),
-                });
+        if level < 2 && !in_table {
+            return Ok(());
+        }
+        // A picture can be the first item in a nested cell. With no
+        // matching row, keep the existing unplaced-picture fallback.
+        let cell = if level >= 2 {
+            self.nested_table_builders.get_mut(usize::from(level - 2))
+        } else {
+            None
+        };
+        let (drawings, position, before) = if let Some(cell) = cell {
+            (
+                &mut cell.cell_drawings,
+                cell.cell_text.len(),
+                cell.cell_story_events.len(),
+            )
+        } else {
+            (
+                &mut self.current_cell_drawings,
+                self.current_cell_text.len(),
+                self.current_cell_story_events.len(),
+            )
+        };
+        drawings
+            .pictures
+            .push(crate::CellStoryReference { index, position });
+        if let Some(p) = self.text_provenance.placements.as_deref_mut() {
+            // After a nested row the table is still buffered until the
+            // parent's next text or cell mark emits its table event.
+            let before =
+                before + usize::from(self.nested_table_builders.len() >= usize::from(level.max(1)));
+            p.cells
+                .push((index, before, self.text_provenance.equations.len(), level));
         }
         Ok(())
     }
@@ -77,6 +94,63 @@ impl<'a> Parser<'a> {
             });
         }
         let wrapper_start = self.pos;
+        let picture_index = self.pictures.len();
+        let Some(token) = self.parse_wrapped_picture(starred)? else {
+            // Word writes a `\nonshppict` picture without data when the
+            // `\shppict` beside it holds the same blip. Retain the empty
+            // wrapper as inert syntax.
+            self.pos = wrapper_start;
+            let offset = self.token_offset(wrapper_start.saturating_sub(1));
+            self.preserve_unknown_destination()?;
+            self.tolerance.record(
+                crate::leniency::DestinationDefect::EmptyPictureCompatibility,
+                offset,
+            );
+            return Ok(());
+        };
+        if self
+            .picture_compatibility_records
+            .last()
+            .is_some_and(|record| record.position > self.body_text_len)
+        {
+            return Err(crate::Error::MalformedDocument(
+                "RTF picture-compatibility wrappers are out of body order".to_string(),
+            ));
+        }
+        let state = self.current_state()?;
+        if !state.in_table && state.table_nesting_level < 2 {
+            self.text_provenance
+                .push_picture(picture_index, self.body_text_len, token, Some(kind));
+        }
+        self.anchor_cell_picture(picture_index)?;
+        // Only adjacent sibling groups form a pair. Two cells, or the
+        // sides of a field, can share a body offset.
+        if kind == crate::PictureCompatibilityKind::ShapePicture {
+            self.shape_picture_end = Some(self.pos);
+        } else if let Some(end) = self.shape_picture_end.take()
+            && self.adjacent_picture(end, wrapper_start.saturating_sub(1))
+            && let Some(shape) = self.picture_compatibility_records.last()
+            && shape.position == self.body_text_len
+            && shape.picture_index + 1 == picture_index
+        {
+            self.text_provenance
+                .pair_pictures(&self.pictures, shape.picture_index, picture_index);
+        }
+        let index = self.picture_compatibility_records.len();
+        self.picture_compatibility_records
+            .push(crate::PictureCompatibilityRecord {
+                position: self.body_text_len,
+                kind,
+                picture_index,
+            });
+        self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
+            crate::BodyStoryEvent::PictureCompatibility(index),
+        ));
+        Ok(())
+    }
+
+    /// Read one compatibility wrapper, returning its pict token when nonempty.
+    pub(super) fn parse_wrapped_picture(&mut self, starred: bool) -> crate::Result<Option<usize>> {
         self.pos += if starred { 2 } else { 1 };
         while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
             if !text.chars().all(char::is_whitespace) {
@@ -100,17 +174,7 @@ impl<'a> Parser<'a> {
         let picture_index = self.pictures.len();
         self.parse_picture()?;
         if self.pictures.len() != picture_index + 1 {
-            // Word writes a `\nonshppict` picture without data when the
-            // `\shppict` beside it holds the same blip. Retain the empty
-            // wrapper as inert syntax.
-            self.pos = wrapper_start;
-            let offset = self.token_offset(wrapper_start.saturating_sub(1));
-            self.preserve_unknown_destination()?;
-            self.tolerance.record(
-                crate::leniency::DestinationDefect::EmptyPictureCompatibility,
-                offset,
-            );
-            return Ok(());
+            return Ok(None);
         }
         if !matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
             return Err(crate::Error::MalformedDocument(
@@ -133,52 +197,7 @@ impl<'a> Parser<'a> {
             ));
         }
         self.pos += 1;
-        if self
-            .picture_compatibility_records
-            .last()
-            .is_some_and(|record| {
-                record.position > self.body_text_len
-                    || (record.position == self.body_text_len && record.kind == kind)
-            })
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility wrappers are duplicated or out of body order"
-                    .to_string(),
-            ));
-        }
-        let state = self.current_state()?;
-        if !state.in_table && state.table_nesting_level < 2 {
-            self.text_provenance
-                .push_picture(picture_index, self.body_text_len, token, Some(kind));
-        }
-        self.anchor_cell_picture(picture_index)?;
-        // Only adjacent sibling groups form a pair. Two cells, or the
-        // sides of a field, can share a body offset.
-        if kind == crate::PictureCompatibilityKind::ShapePicture {
-            self.shape_picture_end = Some(self.pos);
-        } else if let Some(end) = self.shape_picture_end.take()
-            && let Some(gap) = self.tokens.get(end..wrapper_start.saturating_sub(1))
-            && gap
-                .iter()
-                .all(|t| matches!(t, Token::Text(s) if s.trim_matches(['\r', '\n']).is_empty()))
-            && let Some(shape) = self.picture_compatibility_records.last()
-            && shape.position == self.body_text_len
-            && shape.picture_index + 1 == picture_index
-        {
-            self.text_provenance
-                .pair_pictures(&self.pictures, shape.picture_index, picture_index);
-        }
-        let index = self.picture_compatibility_records.len();
-        self.picture_compatibility_records
-            .push(crate::PictureCompatibilityRecord {
-                position: self.body_text_len,
-                kind,
-                picture_index,
-            });
-        self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-            crate::BodyStoryEvent::PictureCompatibility(index),
-        ));
-        Ok(())
+        Ok(Some(token))
     }
 
     /// Parse picture/image content.

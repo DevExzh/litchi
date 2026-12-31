@@ -3602,6 +3602,16 @@
           "set": true,
           "get": true
         },
+        "colorrule": {
+          "type": "string",
+          "aliases": [
+            "conditionalcolor"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "series1": {
           "type": "string",
           "constraint": {

@@ -3262,6 +3262,13 @@
           "set": true,
           "get": true
         },
+        "colorrule": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "series1": {
           "type": "string",
           "add": true,

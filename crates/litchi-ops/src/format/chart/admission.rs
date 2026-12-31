@@ -69,7 +69,7 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
         let mut skipped = Vec::new();
         for (pos, (key, _)) in props.as_slice().iter().enumerate().rev() {
             if let Some((index, entry)) = self.lookup(key.as_str())
-                && !matches!(entry.spec.name, "preset" | "referenceline")
+                && !matches!(entry.spec.name, "preset" | "referenceline" | "colorrule")
                 && !self
                     .format_key(index)
                     .is_some_and(|k| k.is_layout() || matches!(k, FormatKey::Detail(_)))
@@ -260,6 +260,12 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
             F::ShowMarkers => {
                 matches!(kind, K::Line | K::Scatter | K::Radar | K::Combo)
                     || spec.appearance().marker == Some(super::MarkerStyle::None)
+            },
+            F::ColorRule => {
+                matches!(kind, K::Column | K::Bar)
+                    || kind == K::Combo
+                        && (0..spec.series().len())
+                            .any(|i| matches!(spec.series_kind(i), K::Column | K::Bar))
             },
             F::ComboTypes | F::ComboSplit => kind == K::Combo,
             _ => true,
