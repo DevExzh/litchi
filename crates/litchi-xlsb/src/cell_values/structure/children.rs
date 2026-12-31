@@ -10,10 +10,9 @@ use litchi_opc::{OpcPackage, Relationship};
 use std::borrow::Cow;
 
 pub(super) const TABLE: &str = "application/vnd.ms-excel.table";
-pub(super) const QUERY: &str =
+const QUERY: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable";
-pub(super) const STRICT_QUERY: &str =
-    "http://purl.oclc.org/ooxml/officeDocument/relationships/queryTable";
+const STRICT_QUERY: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/queryTable";
 
 /// Follow only known edges. The caller checks all incoming relationships
 /// against the complete set before publishing any deletion.
@@ -49,8 +48,6 @@ pub(super) fn collect(
         let uri = canonical_sheet_removal_target(package, edge)?;
         let child = package.get_part(&uri)?;
         let known = match (expected, edge.reltype()) {
-            // A ListObject owns its query part. A query linked directly
-            // from a worksheet can also require deleting a connection.
             (TABLE, QUERY | STRICT_QUERY) => child.content_type() == super::queries::QUERY_TYPE,
             (ct::OFC_DRAWING, rt::CHART | rt::STRICT_CHART) => {
                 child.content_type() == ct::DML_CHART
@@ -104,7 +101,6 @@ pub(super) fn layout(records: &mut Records<'_>) -> Result<bool> {
             .is_some_and(|end| end.kind() == kind::AC_END && end.payload().is_empty()))
 }
 
-/// Excel keeps workbook connections after dropping a query-backed table.
 /// A parameter formula or a surviving calculated column can still use a
 /// deleted sheet or name.
 pub(super) fn check_sources(

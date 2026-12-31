@@ -302,3 +302,41 @@ fn every_single_cell_list_follows_its_own_connection() {
         lists(1)
     );
 }
+
+#[test]
+fn a_removed_table_drops_an_ordinary_import_but_not_power_query() {
+    let source = imports();
+    let mut opc = source.opc_package().clone();
+    let connections = PackURI::new("/xl/connections.bin").unwrap();
+    let part = opc.get_part_mut(&connections).unwrap();
+    let mut bytes = part.blob().to_vec();
+    let provider: Vec<_> = "Microsoft.Mashup.OleDb.1"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let at = bytes
+        .windows(provider.len())
+        .position(|w| w == provider)
+        .unwrap();
+    bytes[at] = b'N';
+    part.set_blob(bytes);
+
+    for (book, count) in [(source, 2), (Package::from_opc(opc).unwrap(), 1)] {
+        let mut edit = book.edit().unwrap();
+        edit.remove_sheet("native-query-010").unwrap();
+        let commit = edit.commit().unwrap();
+        let result = commit.package();
+        let remaining = result.workbook().unwrap().connections().unwrap();
+        assert_eq!(remaining.connections.len(), count);
+        assert_eq!(remaining.by_id(1).unwrap().name, "native-query-010");
+        assert_eq!(
+            result
+                .apply(&commit.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            book.to_bytes().unwrap()
+        );
+    }
+}

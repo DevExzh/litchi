@@ -485,9 +485,10 @@ you insert or reorder sheets.
 Removing a sheet also removes its own printer settings, notes, pictures
 and simple charts. Pictures and printer settings used by another sheet stay
 in the workbook. You can remove a sheet with an unreferenced table, including
-a table backed by a query. Its workbook connection stays. A standalone
-query goes with its sheet, along with its import connection if no other
-query or table uses it. Power Query connections stay in the workbook.
+a table backed by a query. Both standalone queries and table queries go
+with their sheet. Excel import connections go with the last query that
+uses them. Power Query connections and connections used by other tables
+or XML maps stay in the workbook.
 Use Excel for connections with cell parameters and tables that other
 formulas still use.
 

@@ -3915,7 +3915,7 @@ fn removal_candidate(
         &roots,
         &modeled_parts,
     )?;
-    queries::prune(workbook, &mut package, &workbook_uri, &roots)?;
+    queries::prune(workbook, &mut package, &workbook_uri, &modeled_parts)?;
     let redirected = names.prune(workbook, &mut package)?;
     Ok((package, redirected))
 }

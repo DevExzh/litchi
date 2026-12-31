@@ -1,4 +1,4 @@
-//! Connections owned by standalone worksheet queries.
+//! Workbook connections used by worksheet queries and query-backed tables.
 
 mod maps;
 
@@ -50,28 +50,26 @@ fn binding(data: &[u8], table: bool, limits: crate::raw::Limits) -> Result<(u32,
     Err(unresolved())
 }
 
-/// A standalone import loses its connection after the last use. Power
+/// An ordinary import loses its connection after the last use. Power
 /// Query keeps its workbook connection even after the output disappears.
 pub(super) fn prune(
     book: &Workbook,
     package: &mut OpcPackage,
     workbook: &PackURI,
-    roots: &[PackURI],
+    removed: &HashSet<PackURI>,
 ) -> Result<()> {
     let limits = book.raw_limits_value();
     let mut deleted = HashSet::new();
-    for root in roots {
-        for edge in book.package.get_part(root)?.rels().iter() {
-            if edge.is_external()
-                || !matches!(edge.reltype(), children::QUERY | children::STRICT_QUERY)
-            {
-                continue;
-            }
-            let uri = super::canonical_sheet_removal_target(&book.package, edge)?;
-            if package.part_metadata(&uri).is_none() {
-                let (id, _) = binding(book.package.get_part(&uri)?.blob(), false, limits)?;
-                deleted.insert(id);
-            }
+    // The graph already excludes parts with surviving owners. Query
+    // tables can be children of either a worksheet or a ListObject.
+    for uri in removed {
+        if book
+            .package
+            .part_metadata(uri)
+            .is_some_and(|part| part.content_type() == QUERY_TYPE)
+        {
+            let (id, _) = binding(book.package.get_part(uri)?.blob(), false, limits)?;
+            deleted.insert(id);
         }
     }
     if deleted.is_empty() {
