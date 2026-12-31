@@ -20,6 +20,16 @@ pub(super) fn wrap(
     let change = |index| changes.iter().find(|c| c.index == index);
     let find = change(super::FIND);
     let path = structural_path(target)?;
+    if target.kind == NodeKind::Run
+        && path
+            .steps()
+            .iter()
+            .any(|step| matches!(step, litchi_docx::document::ElementStep::Hyperlink(_)))
+    {
+        return Err(refusal(
+            "select a direct paragraph run outside the hyperlink",
+        ));
+    }
     let scope = std::slice::from_ref(&path);
     let story = match edit {
         WorkEdit::Eager(e) => e.story_within(scope)?,
@@ -55,7 +65,15 @@ pub(super) fn wrap(
         let first = segments.next().ok_or_else(block)?.range();
         first.start..segments.last().map_or(first.end, |s| s.range().end)
     };
-    if !paragraph.is_text(selected.clone()) {
+    let mut group = None;
+    if !paragraph.is_text(selected.clone())
+        || paragraph.segments().any(|segment| {
+            let range = segment.range();
+            range.start < selected.end
+                && selected.start < range.end
+                && *group.get_or_insert(segment.group()) != segment.group()
+        })
+    {
         return Err(block());
     }
     let original = &paragraph.text()[selected.clone()];
@@ -128,6 +146,9 @@ pub(super) fn wrap(
             Ok(())
         })?
         .collect();
+    if index != count || count == 0 {
+        return Err(block());
+    }
     let paragraph = if target.kind == NodeKind::Run {
         path.split_last().ok_or_else(block)?.0
     } else {

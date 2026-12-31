@@ -140,3 +140,21 @@ fn a_control_never_swallows_a_range_marker_or_selects_an_ambiguous_match() {
         assert_eq!(document_xml(&f), xml);
     }
 }
+#[test]
+fn controls_in_custom_xml_count_and_hyperlinks_stay_intact() {
+    let bytes = package(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:customXml w:element="name"><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>First</w:t></w:r></w:sdtContent></w:sdt></w:customXml><w:r><w:t>Second</w:t></w:r><w:hyperlink w:anchor="dest"><w:r><w:t>Link</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#,
+    );
+    let f = open(false, bytes);
+    let wrapped = add(&f, RUN, "/body/p[1]/sdt[2]", &[("type", "text")]);
+    assert_eq!(text(&wrapped, "/body/p[1]/sdt[2]"), "Second");
+    for (path, props) in [
+        (P, Props::from_wire([("find", "SecondLink")])),
+        ("/body/p[1]/r[2]", Props::new()),
+    ] {
+        let err = f
+            .add(path, super::NewNode::wire("sdt").with_props(props).unwrap())
+            .unwrap_err();
+        assert!(err.message().contains("link"), "{err}");
+    }
+}

@@ -312,7 +312,16 @@ impl Snapshot {
                 }
             }
         }
-        Ok(Position::new(layout.count_before(b"sdt", index)))
+        let count = if layout.count_before(b"customXml", index) > 0 {
+            crate::document::blocks::BlockIndex::controls_before(
+                &xml[p.clone()],
+                &scope,
+                first - p.start,
+            )?
+        } else {
+            layout.count_before(b"sdt", index)
+        };
+        Ok(Position::new(count))
     }
 
     /// Resolve a hyperlink insertion to a direct child slot and its paragraph
