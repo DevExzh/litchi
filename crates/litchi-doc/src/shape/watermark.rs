@@ -98,3 +98,10 @@ pub struct WatermarkUpdate {
 pub(crate) fn turned(rotation: i32) -> bool {
     (45 << 16..135 << 16).contains(&rotation.rem_euclid(180 << 16))
 }
+
+impl WatermarkUpdate {
+    /// Longest font family name Word keeps, in UTF-16 code units.
+    pub const MAX_FONT_UNITS: usize = 31;
+    /// Maximum length of one WordArt string in UTF-16 code units.
+    pub const MAX_TEXT_UNITS: usize = 32767;
+}

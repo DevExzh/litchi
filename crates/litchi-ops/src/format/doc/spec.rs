@@ -83,6 +83,8 @@ pub enum Kind {
     FormField,
     /// The same cell ordinal across the rows of a table.
     Column,
+    /// A named header WordArt or picture.
+    Watermark,
 }
 
 impl Kind {
@@ -127,6 +129,7 @@ impl Kind {
             Self::Equation => "equation",
             Self::Picture => "picture",
             Self::Ole => "ole",
+            Self::Watermark => "watermark",
             Self::Revision => "revision",
             Self::FormField => "formfield",
         }
@@ -178,6 +181,7 @@ impl ElementKind for Kind {
             "shape" => Some(Self::Shape),
             "embed" | "object" | "ole" | "oleobject" => Some(Self::Ole),
             "picture" | "img" | "image" => Some(Self::Picture),
+            "watermark" => Some(Self::Watermark),
             "revision" => Some(Self::Revision),
             "formfield" => Some(Self::FormField),
             "equation" | "math" | "omath" | "oMath" => Some(Self::Equation),
@@ -219,6 +223,7 @@ impl ElementKind for Kind {
             Self::Equation => "equation",
             Self::Picture => "picture",
             Self::Ole => "ole",
+            Self::Watermark => "watermark",
             Self::Revision => "revision",
             Self::FormField => "formfield",
         }
@@ -607,6 +612,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Section,
         Kind::FormField,
         Kind::Revision,
+        Kind::Watermark,
     ],
     identities: &[],
     paths: &["/"],
@@ -1110,6 +1116,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         REVISION,
         FORM_FIELD,
         table::COLUMN,
+        watermark::ELEMENT,
     ],
     // Concepts the native `litchi-doc` reader models but the unified adapter
     // does not yet project, under their OfficeCLI DOCX type names.
@@ -1125,7 +1132,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "DOC EQ fields as `equation` nodes",
             reason: "legacy EQ field equations are read as fields, not projected as equation nodes",
         },
-        element_gap("watermark", "the DOC header WordArt watermark"),
         GapSpec {
             subject: Subject::ElementWire("sdt"),
             code: crate::Code::UnsupportedPath,
@@ -1192,6 +1198,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "watermark",
     "comment",
     "footnote",
     "endnote",
@@ -1249,6 +1256,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "watermark",
     "ole",
     "picture",
     "comment",
@@ -1291,14 +1299,8 @@ const fn word_family_gap(
     }
 }
 
-const fn element_gap(element: &'static str, follow_up: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::ElementWire(element),
-        code: crate::Code::UnsupportedCapability,
-        follow_up,
-        reason: "this native DOC concept is not yet projected into generic paths and queries",
-    }
-}
+mod watermark;
+pub(super) use watermark::PROPS as WATERMARK_PROPS;
 
 pub(crate) const fn alignment_name(
     justification: litchi_doc::parts::pap::Justification,

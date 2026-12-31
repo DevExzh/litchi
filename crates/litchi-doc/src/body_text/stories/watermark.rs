@@ -33,11 +33,16 @@ impl Edit {
         }
         if let Some(update) = update {
             let mut units = 0;
-            for v in [&update.text, &update.font].into_iter().flatten() {
-                if v.trim().is_empty() || v.chars().any(char::is_control) {
+            for (value, limit) in [
+                (&update.text, WatermarkUpdate::MAX_TEXT_UNITS),
+                (&update.font, WatermarkUpdate::MAX_FONT_UNITS),
+            ] {
+                let Some(v) = value else { continue };
+                let count = v.encode_utf16().count();
+                if count > limit || v.trim().is_empty() || v.chars().any(char::is_control) {
                     return Err(Error::Refused(Refusal::InvalidProperty));
                 }
-                units += v.encode_utf16().count();
+                units += count;
             }
             if update
                 .rotation
