@@ -10,39 +10,12 @@ use features::PictureKey;
 use xlsb::drawing::edit::{Change, Edit, PictureFormat, PictureSpec, Placement};
 
 /// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str, staged: usize) -> Result<Vec<u8>> {
-    let maximum = staged.min(xlsb::drawing::edit::MAX_IMAGE_BYTES);
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| invalid("src", "a data URI needs a comma before its payload"))?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            )
-            .with_property_wire("src"));
-        }
-        let payload = payload.trim();
-        let padding = payload.len() - payload.trim_end_matches('=').len();
-        if (payload.len() / 4 * 3).saturating_sub(padding.min(2)) > maximum {
-            return Err(invalid("src", "the image is too large"));
-        }
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload)
-            .map_err(|_| invalid("src", "the data URI payload is not base64"));
-    }
-    crate::format::picture_bytes(src, maximum, |size| {
-        if size > maximum {
-            return Err(invalid("src", "the image is too large"));
-        }
-        Ok(())
-    })
-}
-
 fn image_source(src: &str, staged: usize) -> Result<(Vec<u8>, &'static str, &'static str)> {
-    let image = read_source(src, staged)?;
+    let image = crate::format::picture_source::image(
+        src,
+        staged.min(xlsb::drawing::edit::MAX_IMAGE_BYTES),
+        FileFormat::Xlsb,
+    )?;
     let (content_type, extension) =
         crate::format::ooxml_picture::image_type(&image, FileFormat::Xlsb, "src")?;
     Ok((image, content_type, extension))

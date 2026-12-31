@@ -29,7 +29,7 @@ use super::{Docx, DocxEditor};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
 use crate::registry::{Access, Operation};
-use crate::transaction::{LimitKind, SemanticLimits};
+use crate::transaction::SemanticLimits;
 use crate::value::Scalar;
 
 fn error(code: Code, message: &'static str) -> Error {
@@ -38,41 +38,9 @@ fn error(code: Code, message: &'static str) -> Error {
         .with_property_wire("src")
 }
 
-fn bound(observed: usize, maximum: usize) -> Result<()> {
-    if observed > maximum {
-        return Err(crate::transaction::Error::Limit {
-            kind: LimitKind::StagedBytes,
-            observed,
-            maximum,
-        }
-        .into());
-    }
-    Ok(())
-}
-
-/// Read a picture source: a base64 `data:` URI or a local file path.
+/// Read a picture source: a base64 data URI or a local file path.
 pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest.split_once(',').ok_or_else(|| {
-            error(
-                Code::InvalidValue,
-                "a data URI needs a comma before its payload",
-            )
-        })?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            ));
-        }
-        // Base64 expands by 4/3; refuse before decoding.
-        bound(payload.len() / 4 * 3, maximum)?;
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
-            .map_err(|_| error(Code::InvalidValue, "the data URI payload is not base64"));
-    }
-    crate::format::picture_bytes(src, maximum, |size| bound(size, maximum))
+    crate::format::picture_source::image(src, maximum, FileFormat::Docx)
 }
 
 #[derive(Default)]

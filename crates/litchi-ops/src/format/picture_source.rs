@@ -9,10 +9,36 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_core::FileFormat;
 
+#[cfg(any(
+    feature = "odt",
+    feature = "ods",
+    feature = "odp",
+    feature = "docx",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "xlsx"
+))]
 pub(super) fn read(
     src: &str,
     maximum: usize,
     format: FileFormat,
+) -> Result<(Vec<u8>, Option<&str>)> {
+    read_with_limits(src, maximum, format, false)
+}
+
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+pub(super) fn image(src: &str, maximum: usize, format: FileFormat) -> Result<Vec<u8>> {
+    Ok(read_with_limits(src, maximum, format, true)?.0)
+}
+
+// Share file reads, the data URI grammar and the bounded decoder. A
+// worksheet picture has a native image limit in addition to staging limits.
+#[inline(never)]
+fn read_with_limits(
+    src: &str,
+    maximum: usize,
+    format: FileFormat,
+    picture: bool,
 ) -> Result<(Vec<u8>, Option<&str>)> {
     let error = |code, reason: &'static str| {
         Error::new(code, reason)
@@ -23,7 +49,9 @@ pub(super) fn read(
         if observed <= maximum {
             return Ok(());
         }
-        if format == FileFormat::Ods {
+        if format == FileFormat::Ods
+            || (picture && matches!(format, FileFormat::Xlsx | FileFormat::Xlsb))
+        {
             return Err(error(Code::InvalidValue, "the image is too large"));
         }
         Err(transaction::Error::Limit {
@@ -50,11 +78,21 @@ pub(super) fn read(
         };
         error(code, "only base64 data URIs are accepted")
     })?;
-    let payload = payload.trim();
-    let padding = payload.len() - payload.trim_end_matches('=').len();
-    check((payload.len() / 4 * 3).saturating_sub(padding.min(2)))?;
+    // Word budgets complete quanta before removing outer whitespace.
+    // XLSX has already compacted ASCII whitespace in its owned source.
+    let xlsx = picture && format == FileFormat::Xlsx;
+    let data = if xlsx { payload } else { payload.trim() };
+    let size = if picture && format == FileFormat::Docx {
+        payload.len() / 4 * 3
+    } else if xlsx && !data.len().is_multiple_of(4) {
+        data.len().div_ceil(4) * 3
+    } else {
+        let padding = data.len() - data.trim_end_matches('=').len();
+        (data.len() / 4 * 3).saturating_sub(padding.min(2))
+    };
+    check(size)?;
     let bytes = STANDARD
-        .decode(payload)
+        .decode(data)
         .map_err(|_| error(Code::InvalidValue, "the data URI payload is not base64"))?;
     let media = header.split(';').next().filter(|v| !v.is_empty());
     Ok((bytes, media))

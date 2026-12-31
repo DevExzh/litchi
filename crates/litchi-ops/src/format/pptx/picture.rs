@@ -29,7 +29,7 @@ pub(super) use crate::format::ooxml_picture::raster_type as classify;
 
 /// Read a picture source: a base64 `data:` URI or a local file path.
 pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
-    Ok(crate::format::picture_source::read(src, maximum, litchi_core::FileFormat::Pptx)?.0)
+    crate::format::picture_source::image(src, maximum, litchi_core::FileFormat::Pptx)
 }
 
 impl Pptx {

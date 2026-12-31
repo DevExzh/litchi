@@ -99,7 +99,8 @@ pub(crate) mod ooxml_picture;
     feature = "docx",
     feature = "ppt",
     feature = "pptx",
-    feature = "xlsx"
+    feature = "xlsx",
+    feature = "xlsb"
 ))]
 pub(crate) mod picture_source;
 #[cfg(feature = "ppt")]

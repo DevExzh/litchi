@@ -94,7 +94,7 @@ impl Xlsx {
         let src = src.ok_or_else(|| {
             error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
         })?;
-        let image = read_source(&src, limits.max_staged_bytes())?;
+        let image = read_source(src, limits.max_staged_bytes())?;
         let (content_type, extension) =
             crate::format::ooxml_picture::image_type(&image, litchi_core::FileFormat::Xlsx, "src")?;
         let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {

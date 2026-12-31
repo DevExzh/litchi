@@ -92,3 +92,35 @@ fn invalid_svg_reports_the_supplied_key() {
         }
     }
 }
+
+#[test]
+fn wrapped_worksheet_payloads_keep_their_base64_and_padding() {
+    let file = super::create(FileFormat::Xlsx).unwrap();
+    let picture = |data: &[u8]| {
+        let mut value = src(data);
+        let start = value.find(',').unwrap() + 5;
+        value.insert_str(start, " \r\n\t");
+        value.push(' ');
+        value
+    };
+    let file = file
+        .add(
+            "/sheet[1]",
+            super::NewNode::wire("picture").prop(Key::wire("src"), picture(SVG)),
+        )
+        .unwrap()
+        .into_file();
+    let path = "/sheet[1]/picture[1]";
+    assert_eq!(image(&file, path), SVG);
+    let replaced = file
+        .set(path, props! {Key::wire("src") => picture(PNG)})
+        .unwrap();
+    assert_eq!(image(&replaced, path), PNG);
+    let err = file
+        .set(
+            path,
+            props! {Key::wire("src") => "data:image/png;base64,YQ== Zg=="},
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::InvalidValue);
+}
