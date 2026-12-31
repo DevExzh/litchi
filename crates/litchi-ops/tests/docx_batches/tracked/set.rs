@@ -199,7 +199,7 @@ fn warning_retries_keep_the_other_key_and_bad_metadata_is_atomic() {
             let warning = &applied(&edit.value()[0]).warnings[0];
             assert_eq!(warning.property_wire(), Some("Revision.TYPE"));
             assert_eq!(warning.code(), Code::UnsupportedProperty);
-            assert_eq!(edit.file().text().unwrap().trim(), "two");
+            assert_eq!(edit.file().text().unwrap().trim(), "one");
         }
     }
     for keys in [
@@ -234,5 +234,92 @@ fn text_added_to_an_empty_paragraph_keeps_the_mark_and_bookmarks() {
         if body.contains("bookmark") {
             assert!(xml(&reject(&saved, "/revision")).contains("title"));
         }
+    }
+}
+
+#[test]
+fn formatting_a_pending_break_gives_its_history_a_fresh_id() {
+    for kind in ["ins", "del"] {
+        let file = open(&format!(
+            r#"<w:p><w:pPr><w:rPr><w:{kind} xmlns:x="urn:extra" x:id="keep" w:id="5" w:author="Ben"/></w:rPr></w:pPr><w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p>"#
+        ));
+        let changed = file
+            .set(
+                "/body/p[1]",
+                Props::from_wire([
+                    ("bold", "true"),
+                    ("revision.author", "Ada"),
+                    ("revision.id", "1"),
+                ]),
+            )
+            .unwrap();
+        let raw = xml(&changed);
+        assert_eq!(raw.matches(r#"x:id="keep""#).count(), 2);
+        for id in [1, 2, 3, 5] {
+            assert_eq!(raw.matches(&format!(r#"w:id="{id}""#)).count(), 1, "{raw}");
+        }
+        assert_eq!(changed.query("revision[@author=Ben]").unwrap().count(), 1);
+        assert_eq!(
+            reject(&changed, "/revision").text().unwrap(),
+            reject(&file, "/revision").text().unwrap()
+        );
+        assert_eq!(
+            accept(&changed).text().unwrap(),
+            accept(&file).text().unwrap()
+        );
+    }
+}
+
+#[test]
+fn blocked_find_names_the_field_or_control_that_owns_the_match() {
+    for (kind, blocked) in [
+        (
+            "fldSimple",
+            r#"<w:fldSimple w:instr="DATE"><w:r><w:t>match</w:t></w:r></w:fldSimple>"#,
+        ),
+        (
+            "sdt",
+            "<w:sdt><w:sdtContent><w:r><w:t>match</w:t></w:r></w:sdtContent></w:sdt>",
+        ),
+    ] {
+        let file = open(&format!(
+            "<w:p><w:r><w:t>match</w:t></w:r></w:p><w:p>{blocked}</w:p>"
+        ));
+        let err = file
+            .set(
+                "/body",
+                Props::from_wire([
+                    ("find", "match"),
+                    ("replace", "new"),
+                    ("Revision.Author", "Ada"),
+                ]),
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("Revision.Author"));
+        assert!(
+            err.message().contains(&format!("/body/p[2]/{kind}[1]")),
+            "{err}"
+        );
+        assert_eq!(file.query("revision").unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn wrapped_paragraph_text_does_not_depend_on_the_letters_in_a_run() {
+    for word in ["pins", "pens"] {
+        let file = open(&format!(
+            "<w:p><w:smartTag><w:r><w:t>{word}</w:t></w:r></w:smartTag></w:p>"
+        ));
+        let changed = file
+            .set(
+                "/body/p[1]",
+                Props::from_wire([("text", "new"), ("revision.author", "Ada")]),
+            )
+            .unwrap();
+        assert_eq!(accept(&changed).text().unwrap().trim(), "new");
+        assert_eq!(
+            reject(&changed, "/revision").text().unwrap(),
+            file.text().unwrap()
+        );
     }
 }

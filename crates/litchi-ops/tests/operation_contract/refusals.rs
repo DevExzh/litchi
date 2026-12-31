@@ -410,8 +410,13 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             "/sheet[1]/C5",
             &["value=New"],
         ),
+        ("remove", "sheet", "tracked-changes") => {
+            fixture("microsoft-office/excel/excel-revisions.xls")
+                .remove(tab)
+                .map(drop)
+        },
         ("remove", "sheet", "native-dependency-closure") => {
-            fixture("ole/xls/SimpleWithPrintArea.xls")
+            fixture("ole/xls/WithEmbeddedObjects.xls")
                 .remove(tab)
                 .map(drop)
         },
