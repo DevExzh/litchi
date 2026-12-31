@@ -31,13 +31,21 @@ fn string_attribute(
     if value.contains(['\n', '\t', '\r']) {
         let (_, range) = xml::attribute_span(tag, &format!("{}:{key}", p.prefix(ns)))
             .ok_or_else(|| invalid("missing control attribute"))?;
-        let escaped = tag[range.clone()]
-            .replace('\n', "&#10;")
-            .replace('\t', "&#9;")
-            .replace('\r', "&#13;");
+        let escaped = xml::spell_breaks(&tag[range.clone()], '\n', "&#10;");
+        let escaped = xml::spell_breaks(&escaped, '\t', "&#9;");
+        let escaped = xml::spell_breaks(&escaped, '\r', "&#13;");
         tag.replace_range(range, &escaped);
     }
     Ok(())
+}
+
+#[inline(never)]
+fn splice(out: &mut Vec<Splice>, range: Range<usize>, bytes: String) {
+    out.push(Splice {
+        range,
+        bytes,
+        start_tag: false,
+    });
 }
 
 impl Control {
@@ -190,17 +198,9 @@ impl Control {
                 // Expand only the closing delimiter. This keeps the original
                 // attribute spelling even when the same set changes the alias.
                 let end = source.end as usize;
-                splices.push(Splice {
-                    range: end - 2..end - 1,
-                    bytes: ">".into(),
-                    start_tag: false,
-                });
+                splice(&mut splices, end - 2..end - 1, ">".into());
                 range = end - 1..end;
-                splices.push(Splice {
-                    range: end..end,
-                    bytes: end_tag(&tag),
-                    start_tag: false,
-                });
+                splice(&mut splices, end..end, end_tag(&tag));
             }
             // Keep the enclosing run when text precedes a whitespace element.
             if !bytes.starts_with('<')
@@ -211,19 +211,11 @@ impl Control {
                     bytes = format!("<{prefix}:span>{bytes}</{prefix}:span>");
                 } else {
                     let markup = bytes.split_off(at);
-                    splices.push(Splice {
-                        range: range.start..range.start,
-                        bytes,
-                        start_tag: false,
-                    });
+                    splice(&mut splices, range.start..range.start, bytes);
                     bytes = markup;
                 }
             }
-            splices.push(Splice {
-                range,
-                bytes,
-                start_tag: false,
-            });
+            splice(&mut splices, range, bytes);
         }
         if tag != source.tag(xml) {
             tag_edits(
@@ -266,11 +258,11 @@ fn tag_edits(out: &mut Vec<Splice>, xml: &str, range: Range<usize>, tag: &str) {
         {
             // Include the quotes so even an all-space string is unambiguous.
             let quote = &original[slot.start - 1..slot.start];
-            out.push(Splice {
-                range: range.start + slot.start - 1..range.start + slot.end + 1,
-                bytes: format!("{quote}{value}{quote}"),
-                start_tag: false,
-            });
+            splice(
+                out,
+                range.start + slot.start - 1..range.start + slot.end + 1,
+                format!("{quote}{value}{quote}"),
+            );
         }
     }
     if let Some((key, _)) = after.next()
@@ -278,11 +270,11 @@ fn tag_edits(out: &mut Vec<Splice>, xml: &str, range: Range<usize>, tag: &str) {
     {
         let close = if tag.ends_with("/>") { 2 } else { 1 };
         let at = range.end - close;
-        out.push(Splice {
-            range: at..at,
-            bytes: tag[pair.start - 1..tag.len() - close].to_owned(),
-            start_tag: false,
-        });
+        splice(
+            out,
+            at..at,
+            tag[pair.start - 1..tag.len() - close].to_owned(),
+        );
     }
 }
 
@@ -318,15 +310,12 @@ impl BodyEdits {
                     "unlock the control or remove its references in Writer first".into(),
                 ));
             }
-            c.anchor
-                .iter()
-                .chain(std::iter::once(&range))
-                .map(|r| Splice {
-                    range: r.clone(),
-                    bytes: String::new(),
-                    start_tag: false,
-                })
-                .collect()
+            let mut deletions = Vec::new();
+            if let Some(anchor) = &c.anchor {
+                splice(&mut deletions, anchor.clone(), String::new());
+            }
+            splice(&mut deletions, range.clone(), String::new());
+            deletions
         };
         // Synthetic claim IDs occupy a separate range from fields and ruby.
         let id = NodeId(u32::MAX / 4 - self.control_edits.len() as u32);

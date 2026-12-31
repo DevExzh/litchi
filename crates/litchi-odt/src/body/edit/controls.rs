@@ -56,6 +56,7 @@ impl<'a> Body<'a> {
     }
 
     /// Control indices belonging to the root or to one paragraph.
+    #[inline(never)]
     pub fn control_range(self, parent: NodeId) -> Result<Range<usize>> {
         let all = self.controls()?;
         let start = all.partition_point(|c| c.source.parent < parent);
@@ -76,6 +77,21 @@ impl<'a> Body<'a> {
     }
 }
 
+// Avoid inlining the entity decoder and disposal of an owned value at
+// each of the many boolean attributes a control may carry.
+#[inline(never)]
+fn flag(tag: &str, p: &xml::Prefixes, ns: Ns, key: &str) -> bool {
+    matches!(
+        xml::attribute(tag, p, ns, key).as_deref(),
+        Some("true" | "1")
+    )
+}
+
+#[inline(never)]
+fn string(tag: &str, p: &xml::Prefixes, ns: Ns, key: &str) -> Option<String> {
+    xml::attribute(tag, p, ns, key).map(Into::into)
+}
+
 fn read(body: Body<'_>) -> Result<Vec<Control>> {
     let p = body.prefixes();
     let xml = body.content();
@@ -87,7 +103,7 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
             continue;
         };
         let attr = |key| xml::attribute(tag, p, ns, key);
-        let yes = |key| matches!(attr(key).as_deref(), Some("true" | "1"));
+        let yes = |key| flag(tag, p, ns, key);
         let inline = ns == Ns::Loext;
         let kind = match (ns, local) {
             (Ns::Form, b"text" | b"textarea") => "text",
@@ -105,9 +121,9 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
             kind,
             anchor: None,
             referenced: false,
-            name: attr(if inline { "alias" } else { "name" }).map(Into::into),
-            tag: attr("tag").map(Into::into),
-            lock: attr("lock").map(Into::into),
+            name: string(tag, p, ns, if inline { "alias" } else { "name" }),
+            tag: string(tag, p, ns, "tag"),
+            lock: string(tag, p, ns, "lock"),
             placeholder: yes("showing-place-holder"),
             text: String::new(),
             checked: None,
@@ -126,14 +142,11 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
             let id = attr("id");
             let xml_id = xml::attribute(tag, p, Ns::Xml, "id");
             c.referenced = id.is_some() && xml_id.is_some() && id != xml_id;
-            if let Some(key) = id.or(xml_id) {
-                let entry = ids.entry(key).or_insert(Some(controls.len()));
-                if *entry != Some(controls.len()) {
-                    c.referenced = true;
-                    if let Some(previous) = entry.take() {
-                        controls[previous].referenced = true;
-                    }
-                }
+            if let Some(key) = id.or(xml_id)
+                && let Some(previous) = ids.insert(key.into_owned(), controls.len())
+            {
+                c.referenced = true;
+                controls[previous].referenced = true;
             }
         }
         if kind == "checkbox" {
@@ -155,7 +168,7 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
         } else if local == b"listbox" {
             c.result.map(|i| c.items[i].clone()).unwrap_or_default()
         } else {
-            attr("current-value").unwrap_or_default().into_owned()
+            string(tag, p, ns, "current-value").unwrap_or_default()
         };
         if kind == "dropdown" && local == b"combobox" {
             c.result = c.items.iter().position(|s| s == &c.text);
@@ -170,14 +183,14 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
         let tag = source.tag(xml);
         if p.is(xml::tag_name(tag).as_bytes(), Ns::Draw, "control")
             && let Some(id) = xml::attribute(tag, p, Ns::Draw, "control")
-            && let Some(&Some(i)) = ids.get(&id)
+            && let Some(&i) = ids.get(id.as_ref())
         {
             let c = &mut controls[i];
             c.referenced |= c.anchor.replace(source.range()).is_some();
         }
         if let Some(ids_for) = xml::attribute(tag, p, Ns::Form, "for") {
             for key in ids_for.split_whitespace() {
-                if let Some(&Some(i)) = ids.get(key) {
+                if let Some(&i) = ids.get(key) {
                     controls[i].referenced = true;
                 }
             }
@@ -185,7 +198,7 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
     }
     // Paragraphs can nest in notes. Preserve source order within each owner.
     if !controls.is_sorted_by_key(|c| c.source.parent) {
-        controls.sort_unstable_by_key(|c| (c.source.parent, c.source.start));
+        litchi_core::private::sort_by_key(&mut controls, |c| c.source.parent);
     }
     Ok(controls)
 }
@@ -220,13 +233,13 @@ impl Control {
                     self.values.push(value.into_owned());
                 },
                 (Ns::Form, b"option" | b"item") if self.source.parent == NodeId::BODY => {
-                    if matches!(attr("current-selected").as_deref(), Some("true" | "1")) {
+                    if flag(raw, p, ns, "current-selected") {
                         selected += 1;
                         self.editable &= selected == 1;
                         self.result = (selected == 1).then_some(self.items.len());
                     }
                     self.items
-                        .push(attr("label").unwrap_or_default().into_owned());
+                        .push(string(raw, p, ns, "label").unwrap_or_default());
                     if local == b"option" {
                         self.options.push(range.start..end);
                     }
