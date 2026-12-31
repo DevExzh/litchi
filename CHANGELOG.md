@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLS supports copying sheets with formulas, local names and drawings, renaming and hiding chart and macro tabs, and querying rows by heading. Table edits keep totals in sync and dumps preserve automatic row heights.
+- XLS sheet copies keep formulas, drawings and names that refer to the copied sheet. You can rename and hide chart and macro tabs, query rows by heading and edit table totals. Dumps restore column widths or keep the saved row heights.
 - Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
 - DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
