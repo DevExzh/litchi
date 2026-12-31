@@ -266,14 +266,15 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     if !wraps.is_empty() {
         wrap_indexes(out, outline, wraps);
     }
-    let start = out.items.len();
-    super::super::marks::finish(out);
-    if out.items.len() > limit || !budget.take(&out.items[start..]) {
-        out.items.truncate(start);
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            "dump skipped additional ODT comments and breaks at the replay limit",
-        ));
+    if out.marks.waiting() != 0 {
+        let start = out.items.len();
+        super::super::marks::finish(out);
+        let tail = &out.items[start..];
+        if out.items.len() > limit || !budget.take(tail) {
+            let comments = tail.partition_point(|item| item.kind.is_some());
+            super::super::marks::lost(out, tail.len(), comments, 0);
+            out.items.truncate(start);
+        }
     }
     Ok(())
 }

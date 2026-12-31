@@ -348,21 +348,25 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
             .names
             .retain(|_, id| *id <= out.marks.published as i64);
     }
-    if requested > count && out.items.len() - before < requested {
+    lost(out, requested, count, out.items.len() - before);
+    super::toc::finish(out);
+}
+
+pub(super) fn lost(out: &mut Out, requested: usize, comments: usize, kept: usize) {
+    if requested > comments && kept < requested {
         warn(
             out,
             8192,
             "dump skipped ODT breaks to stay within the replay limits",
         );
     }
-    if out.items.len() - before < count {
+    if kept < comments {
         warn(
             out,
             64,
             "dump skipped ODT comments to stay within the replay limits",
         );
     }
-    super::toc::finish(out);
 }
 
 #[inline(never)]

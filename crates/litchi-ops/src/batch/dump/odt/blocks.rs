@@ -472,3 +472,20 @@ fn defaults_on_combined_section_text_need_no_trial() {
         360
     );
 }
+
+#[cfg(test)]
+#[test]
+fn section_and_field_omissions_do_not_report_nonexistent_marks() {
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+        <office:body><office:text><text:p>a<text:page-number>7</text:page-number>b</text:p>
+        {}<text:section text:name="Tail"><text:p>End</text:p></text:section>
+        </office:text></office:body></office:document>"#,
+        "<text:p>z</text:p>".repeat(4998)
+    );
+    let dump = crate::open_bytes(xml.into_bytes()).unwrap().dump().unwrap();
+    let warned = |s: &str| dump.warnings().iter().any(|w| w.message().contains(s));
+    assert!(warned("field results") && warned("Tail"));
+    assert!(!warned("comments") && !warned("breaks"));
+}
