@@ -2,6 +2,12 @@
 
 use super::{Category, Location, ParagraphItem, Reason, Recorder, Result, Writer, write_error};
 
+// Preserve the existing physical layout for a few objects. The reader
+// already counted equations while lowering the document.
+pub(super) fn assemble_together(recorder: &Recorder<'_>) -> bool {
+    recorder.converted_count(Category::Equations) > 8
+}
+
 pub(super) fn encode(
     latex: &str,
     location: Location,

@@ -78,6 +78,7 @@ impl Builder {
             section_right_to_left: false,
             section_text_flow: crate::TextFlow::default(),
             section_page_borders: None,
+            page_setup: Vec::new(),
             section_breaks: Vec::new(),
             numbering: NumberingWriter::new(),
             styles: Vec::new(),

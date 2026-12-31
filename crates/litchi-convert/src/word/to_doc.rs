@@ -69,7 +69,15 @@ pub(crate) fn write(
     resources: super::model::CompositionResources,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::Package> {
-    let (builder, pending_equations, sections) = prepare(model, resources, recorder)?;
+    let (mut builder, pending_equations, sections) = prepare(model, resources, recorder)?;
+    if equations::assemble_together(recorder) {
+        // The object pool can exceed the editor's directory budget. Emit
+        // the page settings in the same pass as the equation fields.
+        for (index, section) in sections.iter().enumerate() {
+            builder.push_page_setup(page_setup(index, section, recorder)?);
+        }
+        return builder.build().map_err(write_error);
+    }
     let edit = builder.into_finalizer().map_err(write_error)?;
     let edit = apply_equations(edit, &pending_equations, recorder)?;
     apply_sections(edit, &sections, recorder)?
@@ -257,42 +265,7 @@ fn apply_sections(
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::builder::Finalizer> {
     for (index, section) in sections.iter().enumerate() {
-        let mut values = section_values(section);
-        if [section.margin_top, section.margin_bottom]
-            .iter()
-            .any(|margin| margin.unsigned_abs() > MAX_VERTICAL_MARGIN)
-        {
-            recorder.degraded(
-                Category::Sections,
-                Location::Section { index },
-                Reason::Approximated,
-            )?;
-        }
-        let mut page_format = section.page_number_format;
-        if let Some(start) = section.page_number_start {
-            if start <= SectionValue::MAX_PAGE_START {
-                values.push(SectionValue::PageNumberStart(Some(start)));
-                // A w:pgNumType restart with omitted w:fmt uses decimal numbers.
-                page_format.get_or_insert(crate::word::model::NumberFormat::DECIMAL);
-            } else {
-                recorder.dropped(
-                    Category::Sections,
-                    Location::Section { index },
-                    Reason::NotRepresentable,
-                )?;
-            }
-        }
-        if let Some(format) = page_format {
-            if let Ok(format) = litchi_doc::parts::numbering::NumberFormat::try_from(format.0) {
-                values.push(SectionValue::PageNumberFormat(format));
-            } else {
-                recorder.dropped(
-                    Category::Sections,
-                    Location::Section { index },
-                    Reason::NotRepresentable,
-                )?;
-            }
-        }
+        let values = page_setup(index, section, recorder)?;
         edit = match edit.set_section_values(Position::new(index), &values) {
             Ok(edit) => edit,
             Err(error) => {
@@ -307,16 +280,60 @@ fn apply_sections(
                 ));
             },
         };
-        if !section.columns.explicit.is_empty() {
-            recorder.degraded(
-                Category::Sections,
-                Location::Section { index },
-                Reason::Approximated,
-            )?;
-        }
-        recorder.converted(Category::Sections, 1);
     }
     Ok(edit)
+}
+
+fn page_setup(
+    index: usize,
+    section: &SectionProps,
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<SectionValue>> {
+    let mut values = section_values(section);
+    if [section.margin_top, section.margin_bottom]
+        .iter()
+        .any(|margin| margin.unsigned_abs() > MAX_VERTICAL_MARGIN)
+    {
+        recorder.degraded(
+            Category::Sections,
+            Location::Section { index },
+            Reason::Approximated,
+        )?;
+    }
+    let mut page_format = section.page_number_format;
+    if let Some(start) = section.page_number_start {
+        if start <= SectionValue::MAX_PAGE_START {
+            values.push(SectionValue::PageNumberStart(Some(start)));
+            // A w:pgNumType restart with omitted w:fmt uses decimal numbers.
+            page_format.get_or_insert(crate::word::model::NumberFormat::DECIMAL);
+        } else {
+            recorder.dropped(
+                Category::Sections,
+                Location::Section { index },
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    if let Some(format) = page_format {
+        if let Ok(format) = litchi_doc::parts::numbering::NumberFormat::try_from(format.0) {
+            values.push(SectionValue::PageNumberFormat(format));
+        } else {
+            recorder.dropped(
+                Category::Sections,
+                Location::Section { index },
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    if !section.columns.explicit.is_empty() {
+        recorder.degraded(
+            Category::Sections,
+            Location::Section { index },
+            Reason::Approximated,
+        )?;
+    }
+    recorder.converted(Category::Sections, 1);
+    Ok(values)
 }
 
 /// The largest top or bottom margin of a DOC section, in twips
@@ -1000,9 +1017,7 @@ impl Writer<'_, '_, '_> {
                     }
                 },
                 Inline::Equation { latex, .. } => {
-                    // Preserve the existing physical layout for a few objects.
-                    // The reader counted these when it lowered the body.
-                    if main && self.recorder.converted_count(Category::Equations) > 8 {
+                    if main && equations::assemble_together(self.recorder) {
                         if field_depth == 0 {
                             self.push_equation(latex, location, &mut items)?;
                         } else {

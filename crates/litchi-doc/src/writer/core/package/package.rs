@@ -1088,6 +1088,11 @@ impl Builder {
             .saturating_add(1)
             .max(self.section_header_footers.len())
             .max(1);
+        if self.page_setup.len() > section_count {
+            return Err(WriteError::InvalidData(
+                "DOC page setup refers to a missing section".into(),
+            ));
+        }
         let section_header_flags = |index: usize| {
             let selected = self.section_header_footers.get(index);
             let even_header = selected
@@ -1138,7 +1143,7 @@ impl Builder {
         let sepx_data = (0..section_count)
             .map(|index| {
                 let (flags, first_page) = section_header_flags(index);
-                crate::writer::section::generate_sepx_with_properties(
+                let mut sepx = crate::writer::section::generate_sepx_with_properties(
                     first_page,
                     flags,
                     section_revision,
@@ -1149,7 +1154,12 @@ impl Builder {
                     self.section_right_to_left,
                     self.section_text_flow,
                     self.section_page_borders.as_ref(),
-                )
+                )?;
+                if let Some(values) = self.page_setup.get(index) {
+                    crate::body_text::SectionValue::apply_page_setup(&mut sepx, values)
+                        .map_err(|e| WriteError::InvalidData(e.to_string()))?;
+                }
+                Ok::<_, WriteError>(sepx)
             })
             .collect::<Result<Vec<_>, _>>()?;
 
