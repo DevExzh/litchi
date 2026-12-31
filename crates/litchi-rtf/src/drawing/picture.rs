@@ -9,6 +9,11 @@
 //! - DIB (Device Independent Bitmap)
 //! - BMP
 
+mod placement;
+pub(crate) use placement::Placements;
+#[doc(hidden)]
+pub use placement::{Owner, Placement};
+
 use std::borrow::Cow;
 
 pub(crate) const MAX_PICTURE_WRITE_BYTES: usize = 64 * 1_048_576;

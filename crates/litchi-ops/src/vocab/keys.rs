@@ -435,6 +435,9 @@ pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 /// `color` (color | string): cell, conditionalFormatting, connector, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, series, shape, sparkline, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLOR: PropKey<Color> = PropKey::new("color");
 
+/// `colorrule` (string): chart in docx, pptx, xlsb, xlsx.
+pub const COLORRULE: PropKey<Text> = PropKey::new("colorrule");
+
 /// `colors` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
@@ -3493,6 +3496,10 @@ pub mod chart {
     /// `chartborder` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
+
+    /// `colorrule` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const COLORRULE: PropKey<Text> = PropKey::new("colorrule");
 
     /// `colors` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.

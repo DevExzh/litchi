@@ -354,32 +354,39 @@ fn comments_are_added_and_set() {
 
 #[test]
 fn charts_are_counted_without_guessing_cached_values() {
-    use litchi_ops::Key;
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, Key, create};
     let mut file = open(&fixture(), false);
-    for _ in 0..3 {
+    for n in 1..=3 {
         file = file
             .add(
                 "/slide[1]",
                 NewNode::wire("chart")
                     .prop(Key::wire("chartType"), "line")
                     .prop(Key::wire("categories"), "A,B,C")
-                    .prop(Key::wire("data"), "Series:11,22,33"),
+                    .prop(Key::wire("data"), format!("Series:{n},22,33")),
             )
             .unwrap()
             .file;
     }
     let dump = file.dump().unwrap();
     assert!(
-        dump.items()
+        dump.warnings()
             .iter()
-            .all(|item| item.kind.as_deref() != Some("chart"))
+            .all(|w| !w.message().contains("chart"))
     );
-    let messages: Vec<_> = dump
-        .warnings()
-        .iter()
-        .filter(|w| w.message().contains("chart"))
-        .collect();
-    assert_eq!(messages.len(), 1);
-    assert!(messages[0].message().contains("/slide[1]/chart[1]"));
-    assert!(messages[0].message().contains("and 2 more"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let blank = create(FileFormat::Pptx).unwrap();
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        let copy = reopen(replay.file());
+        assert_eq!(copy.query("chart").unwrap().count(), 3);
+        assert_eq!(text(&copy, "/slide[1]/shape[1]"), "alpha");
+        for n in 1..=3 {
+            let chart = format!("/slide[1]/chart[{n}]");
+            assert_eq!(prop(&copy, &chart, "chartType").as_deref(), Some("line"));
+            assert_eq!(prop(&copy, &chart, "categories").as_deref(), Some("A,B,C"));
+            let series = format!("{chart}/series[1]");
+            assert_eq!(prop(&copy, &series, "values"), Some(format!("{n},22,33")));
+        }
+    }
 }

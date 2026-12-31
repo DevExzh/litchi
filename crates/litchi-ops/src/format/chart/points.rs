@@ -15,7 +15,7 @@ macro_rules! names {
 }
 static NAMES: [&str; 27] = names!(1, 2, 3, 4, 5, 6);
 pub(super) const COUNT: usize = NAMES.len();
-const SERIES: u8 = 24;
+pub(super) const SERIES: u8 = 24;
 
 pub(super) const fn row(i: usize) -> (FormatKey, PropSpec) {
     let ty = if i < SERIES as usize && i % 4 == 2 {
@@ -24,6 +24,10 @@ pub(super) const fn row(i: usize) -> (FormatKey, PropSpec) {
         ValueType::Text
     };
     (FormatKey::Detail(i as u8), PropSpec::new(NAMES[i], ty))
+}
+
+pub(super) fn fill(key: FormatKey) -> bool {
+    matches!(key, FormatKey::Detail(i) if i < SERIES && i % 4 == 0)
 }
 
 fn position(i: u8) -> usize {
@@ -111,9 +115,13 @@ impl super::AddProps {
 }
 
 impl super::ChartEdit {
-    pub(super) fn apply_points(&self, edit: &mut litchi_drawingml::chart::Edit) -> Result<()> {
+    pub(super) fn apply_points(
+        &self,
+        edit: &mut litchi_drawingml::chart::Edit,
+        clearing: bool,
+    ) -> Result<()> {
         for &(index, key, change) in &self.formats {
-            if change.is_point() {
+            if change.is_point() && matches!(change, F::ClearColorRule(..)) == clearing {
                 edit.format_series(index, change).map_err(|e| {
                     let error = super::native(e, key);
                     if error.code() == crate::Code::InvalidValue {
@@ -227,7 +235,7 @@ pub(super) fn color(xml: &[u8], line: bool) -> Option<Argb> {
     })
 }
 
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "docx", feature = "pptx"))]
 impl Summary {
     // A size supplied by an individual series symbol must not create
     // markers on the other series.
