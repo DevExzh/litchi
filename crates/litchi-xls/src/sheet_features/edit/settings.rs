@@ -231,7 +231,12 @@ impl Edit {
             if payload.len() != 2 || u16_at(payload, 0) > 1 {
                 return Err(unsupported("invalid BIFF8 Date1904 record"));
             }
-            self.stream[record.start + 4] = u8::from(enabled);
+            if payload[0] != u8::from(enabled) {
+                let mut candidate = self.stream.clone();
+                candidate[record.start + 4] = u8::from(enabled);
+                crate::cell_values::InputChange::DateSystem.invalidate(&mut candidate)?;
+                self.stream = candidate;
+            }
         } else if enabled {
             return Err(unsupported("the workbook has no Date1904 record"));
         }

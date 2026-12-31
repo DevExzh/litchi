@@ -41,6 +41,14 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if !spec.access.get || !spec.access.set || spec.raw {
         return false;
     }
+    // An outlined negative column can report the requested RGB while Office
+    // still inverts it. The chart writer also checks the point's inversion.
+    if matches!(node.item(), Item::Tree(tree) if tree.kind == Kind::Chart)
+        && spec.name.starts_with("point")
+        && spec.name.ends_with(".color")
+    {
+        return false;
+    }
     // A slide frame and its fallback picture have separate transforms.
     // Only slide edits can synchronize them. Masters and layouts keep the
     // ordinary comparison so their reported values remain exact no-ops.

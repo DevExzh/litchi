@@ -202,12 +202,14 @@ fn navigation_query_and_views_are_public_and_owner_parity_is_stable() {
         let formula = file.get("/sheet[1]/E5").expect("formula cell");
         assert_eq!(formula.kind().as_str(), "cell");
         assert_eq!(formula.path().to_string(), "/sheet[1]/E5");
-        // The builder leaves an empty string cache and requests recalculation;
-        // writing a formula does not invent a numeric result.
+        // The builder requests calculation without supplying a result.
+        assert_eq!(property_text(&formula, "type").as_deref(), Some("Number"));
         assert_eq!(
-            property_text(&formula, "type").as_deref(),
-            Some("SharedString")
+            property_text(&formula, "evaluated").as_deref(),
+            Some("false")
         );
+        assert_eq!(property_text(&formula, "cachedValue"), None);
+        assert_eq!(query_paths(file, "cell[evaluated=false]"), ["/sheet[1]/E5"]);
         assert_eq!(property_text(&formula, "formula").as_deref(), Some("C3*2"));
 
         assert!(file.find("/missing").expect("find missing sheet").is_none());
@@ -224,6 +226,7 @@ fn navigation_query_and_views_are_public_and_owner_parity_is_stable() {
         let text = file.view(Mode::Text).expect("text view");
         assert!(text.contains("header"));
         assert!(text.contains("42.5"));
+        assert!(text.contains("[/sheet[1]/row[5]] E5="));
         assert!(text.contains("tail"));
         let outline = serde_json::to_value(file.view_json(Mode::Outline).expect("outline view"))
             .expect("serialize outline");
@@ -551,5 +554,22 @@ fn defined_names_are_readable_on_both_owner_routes() {
             "/namedrange[1]"
         );
         assert_eq!(query_paths(file, "namedrange"), ["/namedrange[1]"]);
+    }
+}
+
+#[test]
+fn volatile_formula_with_saved_empty_text_is_evaluated() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/poi/test-data/spreadsheet/15228.xls");
+    let bytes = std::fs::read(fixture).unwrap();
+    let (_temporary, source) = source_file(&bytes);
+    for file in [&source, &eager(&bytes)] {
+        let result = file.get("/sheet[9]/F94").unwrap();
+        assert_eq!(property_text(&result, "evaluated").as_deref(), Some("true"));
+        assert_eq!(
+            property_text(&result, "type").as_deref(),
+            Some("SharedString")
+        );
+        assert_eq!(result.view().text().unwrap().as_deref(), Some(""));
     }
 }

@@ -193,6 +193,8 @@ impl Parser<'_> {
                         // wrap or split field instructions in formatting groups; those groups
                         // do not change the field-code text and must not discard it.
                         let mut nested_depth = 0usize;
+                        // One deletion flag per level of the bounded result group.
+                        let mut deleted = 0u64;
                         let mut inner_field = None;
                         let mut inner_code = None;
                         while let Some(token) = self.tokens.get(self.pos) {
@@ -229,6 +231,7 @@ impl Parser<'_> {
                                         inner_field = None;
                                     }
                                     nested_depth -= 1;
+                                    deleted >>= 1;
                                     self.pos += 1;
                                 },
                                 Token::Text(text) => {
@@ -295,6 +298,23 @@ impl Parser<'_> {
                                         result.extend_from_slice(decoded.as_bytes());
                                     }
                                     self.pos += 1;
+                                },
+                                Token::OpenBrace
+                                    if in_result
+                                        && self.is_story_math()
+                                        && !link
+                                            .as_ref()
+                                            .is_some_and(links::Capture::object_metadata) =>
+                                {
+                                    if let Some(link) = &mut link {
+                                        link.math();
+                                    }
+                                    self.scoped_math(
+                                        result.len(),
+                                        "field result",
+                                        deleted & 1 != 0,
+                                    )?;
+                                    continue;
                                 },
                                 Token::OpenBrace if in_result && self.is_root_drawing_group() => {
                                     let capture = self.current_field_drawing_capture_mut()?;
@@ -448,14 +468,16 @@ impl Parser<'_> {
                                     self.skip_until_close_brace()?;
                                 },
                                 Token::OpenBrace => {
+                                    deleted = (deleted << 1) | (deleted & 1);
                                     nested_depth =
                                         nested_depth.checked_add(1).ok_or_else(|| {
                                             ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX)
                                         })?;
                                     self.pos += 1;
                                 },
-                                Token::Control(ControlWord::Deleted(true)) if in_result => {
-                                    self.text_provenance.deleted_result = true;
+                                Token::Control(ControlWord::Deleted(on)) if in_result => {
+                                    deleted = (deleted & !1) | u64::from(*on);
+                                    self.text_provenance.deleted_result |= *on;
                                     self.text_provenance.discarded_field_result_controls = true;
                                     self.pos += 1;
                                 },

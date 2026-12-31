@@ -1,5 +1,5 @@
 //! Translate inert external-link metadata without opening the target.
-use litchi_sheet::formula::{Expr, text};
+use litchi_sheet::formula::{Expr, Reference, SheetScope, Target, text};
 use litchi_xls::writer::{ExternalCacheRowOptions, ExternalSheetOptions, book::ExternalLink};
 use litchi_xls::{CachedValue, ErrorValue};
 use litchi_xlsx::external_links::{Cell, CellType, Workbook};
@@ -49,13 +49,18 @@ pub(super) fn prepare(book: &Workbook) -> Option<ExternalLink> {
     for name in &book.defined_names {
         let body = name.refers_to.as_deref()?;
         let expr = text::parse(body.strip_prefix('=').unwrap_or(body)).ok()?;
-        let Expr::Reference(reference) = &expr else {
-            return None;
+        let reference = match &expr {
+            Expr::Reference(reference) => reference.clone(),
+            Expr::Error(litchi_sheet::formula::ErrorValue::Ref) => Reference {
+                scope: SheetScope::Local,
+                target: Target::Error,
+            },
+            _ => return None,
         };
         names.push((
             name.name.clone(),
             name.sheet_id.map(|v| v as usize),
-            reference.clone(),
+            reference,
         ));
     }
     ExternalLink::prepare(&book.target.target, sheets, names)

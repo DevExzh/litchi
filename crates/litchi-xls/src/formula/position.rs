@@ -17,6 +17,7 @@ pub(crate) struct ShiftFormula {
     pub three: Vec<Formula3dSpan>,
     pub origin: bool,
     pub dynamic: bool,
+    pub date_sensitive: bool,
     // OFFSET and implied ranges have a local base or an EXTERNSHEET index.
     pub offset_bases: Vec<(Option<u16>, Option<usize>)>,
     pub names: Vec<(usize, Option<u16>, u32)>,
@@ -30,6 +31,8 @@ pub(crate) struct ShiftFormula {
     // not its cached value. A computed reference can select any formula.
     pub text: Vec<(usize, bool)>,
     pub computed_text: bool,
+    pub coordinates: Vec<usize>,
+    pub visible: Vec<Range<usize>>,
 }
 
 impl ShiftFormula {
@@ -89,9 +92,20 @@ impl ShiftFormula {
                 let count = starts.len() + 1 - decoder.operands.len();
                 let first = starts.len() - count;
                 let args = &starts[first..];
+                if id == 344
+                    && let [selector, first, ..] = args
+                    && !matches!(tokens[*selector..*first], [0x1e, 1..=11, 0])
+                {
+                    // SUBTOTAL codes 101 through 111 omit manually hidden
+                    // rows. A computed selector may choose any of them.
+                    result.visible.push(*first..at);
+                }
                 if id == 64 {
                     matches.push(args[0]..decoder.pos);
                 }
+                // Calendar functions interpret or return serial dates. An
+                // add-in such as EOMONTH can use the date system as well.
+                result.date_sensitive |= matches!(id, 33 | 48 | 65 | 67..=70 | 74 | 140 | 220 | 221 | 255 | 351 | 429..=442 | 449..=472);
                 let function = biff8_by_index(id);
                 let kind = function.map_or(Sensitivity::General, |f| sensitivity(f.name, vertical));
                 match (id, args) {
@@ -160,9 +174,18 @@ impl ShiftFormula {
                 // ROW and COLUMN with no argument read the formula cell.
                 // CELL, GET.CELL and INDIRECT can depend on it too.
                 let axis = matches!(kind, Sensitivity::Position | Sensitivity::Length);
+                if (axis || kind == Sensitivity::OtherAxis)
+                    && let &[arg] = args
+                    && direct_base(&tokens[arg..at]).is_some()
+                {
+                    result.coordinates.push(arg);
+                }
                 result.origin |= (axis && count == 0)
                     || matches!(kind, Sensitivity::Indirect | Sensitivity::Cell);
-                result.dynamic |= kind == Sensitivity::Indirect;
+                // OFFSET with a known base is already tracked on that sheet.
+                // The other volatile functions can change on any calculation.
+                result.dynamic |= kind == Sensitivity::Indirect
+                    || function.is_some_and(|f| f.volatile && kind != Sensitivity::Offset);
                 let arg = match kind {
                     Sensitivity::Offset => Some(first), // OFFSET's base, not the scalar offsets
                     Sensitivity::Cell if count == 2 => Some(first + 1),
@@ -195,6 +218,9 @@ impl ShiftFormula {
             prior.end = prior.end.max(next.end);
             true
         });
+        // Excel can mark a function volatile even without a built-in
+        // function ID. Preserve the narrower dependency of a direct OFFSET.
+        result.dynamic |= tokens.starts_with(&[0x19, 1]) && result.offset_bases.is_empty();
         result.indirect = decoder.indirect;
         result.same = decoder.references;
         result.offsets = decoder.references_relative;

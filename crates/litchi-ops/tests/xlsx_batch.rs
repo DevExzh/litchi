@@ -414,3 +414,165 @@ fn alternating_row_bands_share_a_history_step_with_or_without_values() {
         );
     }
 }
+
+#[test]
+fn formats_and_column_widths_share_history_on_large_sheets() {
+    let bytes = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/A1:A10000", props! { Key::wire("value") => 7 })
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(16 * 1024 * 1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let cells = (1..=5000)
+        .rev()
+        .map(|i| {
+            set(
+                format!("/Sheet1/A{i}"),
+                props! {
+                    Key::wire("font.bold") => true,
+                    Key::wire("numberformat") => "0.000",
+                    Key::wire("border.all") => "thin"
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let widths = (1..=5000)
+        .map(|i| {
+            set(
+                format!("/Sheet1/col[{i}]"),
+                props! {Key::wire("width") => 16},
+            )
+        })
+        .collect::<Vec<_>>();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for commands in [&cells, &widths] {
+            let result = file
+                .batch_with_options(commands, mode, EditOptions::new().semantic_limits(limits))
+                .unwrap();
+            assert_eq!(result.diagnostics().operations(), commands.len());
+            assert_eq!(result.diagnostics().commits(), 1);
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|r| matches!(r, ItemResult::Applied(a) if a.changed))
+            );
+            let restored = result.patch().inverse().apply(result.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), bytes);
+            assert_eq!(
+                result.patch().apply(&restored).unwrap().to_bytes().unwrap(),
+                result.file().to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn format_runs_keep_style_order_noops_and_failure_positions() {
+    let cell = |at, props| set(format!("/sheet[1]/{at}"), props);
+    let commands = [
+        cell("C3", Props::from_wire([("font.bold", true)])),
+        cell("A1", Props::from_wire([("font.italic", true)])),
+        cell("C2", Props::from_wire([("border.all", "thin")])),
+        cell("C1", Props::from_wire([("numberformat", "0.000")])),
+        cell("C3", Props::from_wire([("font.bold", true)])),
+        cell("A1", Props::from_wire([("font.italic", false)])),
+        cell("C3", Props::from_wire([("font.bold", false)])),
+        cell("col[A]", Props::from_wire([("width", 16)])),
+        cell("col[C]", Props::from_wire([("width", 14)])),
+        cell("row[1]", Props::from_wire([("height", 24)])),
+        cell("col[A]", Props::from_wire([("width", 16)])),
+        cell("col[B]", Props::from_wire([("width", 16)])),
+        cell("col[E]", Props::from_wire([("width", 18)])),
+        cell("col[D]", Props::from_wire([("width", 18)])),
+    ];
+    for book in [
+        create(FileFormat::Xlsx).unwrap(),
+        litchi_ops::open_bytes(
+            include_bytes!("../../../test-data/ooxml/xlsx/SimpleNormal.xlsx").to_vec(),
+        )
+        .unwrap(),
+    ] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = Options::new().mode(mode);
+            compare(&book, &commands, &options);
+            let mut with_error = commands.to_vec();
+            with_error.insert(
+                2,
+                set("/sheet[1]/C4".into(), props! {Key::wire("font.size")=>-1}),
+            );
+            if mode == BatchMode::Atomic {
+                let error = book.batch_with(&with_error, &options).unwrap_err();
+                assert_eq!(error.item(), Some(2));
+                assert_eq!(
+                    error.message(),
+                    book.apply(&with_error[2]).unwrap_err().message()
+                );
+            } else {
+                compare(&book, &with_error, &options);
+            }
+            with_error[2] = set(
+                "/sheet[1]/C4".into(),
+                props! {Key::wire("border.LEFT.color")=>"#FF0000",Key::wire("font.bold")=>true},
+            );
+            let warn = options.unsupported(Unsupported::Warn);
+            compare(&book, &with_error, &warn);
+            with_error[2] = cell("C4", Props::from_wire([("NotAnXf", true), ("bold", true)]));
+            compare(&book, &with_error, &warn);
+            let commit = book.batch_with(&with_error, &warn).unwrap();
+            let ItemResult::Applied(applied) = &commit.value()[2] else {
+                panic!("the valid property should be applied");
+            };
+            assert!(applied.changed);
+            assert_eq!(applied.warnings[0].property_wire(), Some("NotAnXf"));
+        }
+    }
+}
+
+#[test]
+fn repeated_formats_observe_prior_changes_with_bounded_history() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let commands = (0..32)
+        .map(|i| {
+            set(
+                "/sheet[1]/A1".into(),
+                Props::from_wire([("font.bold", i % 2 == 0)]),
+            )
+        })
+        .collect::<Vec<_>>();
+    let charge = file
+        .apply(&commands[0])
+        .unwrap()
+        .diagnostics()
+        .snapshot_bytes();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let limits = SemanticLimits::builder()
+            .max_snapshot_bytes(6 * charge)
+            .unwrap()
+            .build()
+            .unwrap();
+        compare(
+            &file,
+            &commands,
+            &Options::new()
+                .mode(mode)
+                .edit_options(EditOptions::new().semantic_limits(limits)),
+        );
+        let limits = SemanticLimits::builder()
+            .max_snapshot_bytes(charge - 1)
+            .unwrap()
+            .build()
+            .unwrap();
+        let error = file
+            .batch_with_options(&commands, mode, EditOptions::new().semantic_limits(limits))
+            .unwrap_err();
+        assert_eq!(error.item(), Some(0));
+        assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
+    }
+}

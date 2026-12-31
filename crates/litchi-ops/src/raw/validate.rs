@@ -151,7 +151,7 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
                 ValidationLimits::default(),
             )
             .map_err(Error::Docx)?;
-            with_parts(leaf, bytes, limits)?
+            with_parts(leaf, bytes, limits, format)?
         },
         #[cfg(feature = "pptx")]
         FileFormat::Pptx => {
@@ -163,7 +163,7 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
                 ValidationLimits::default(),
             )
             .map_err(Error::Pptx)?;
-            with_parts(leaf, bytes, limits)?
+            with_parts(leaf, bytes, limits, format)?
         },
         #[cfg(any(feature = "xlsx", feature = "xlsb"))]
         FileFormat::Xlsx | FileFormat::Xlsb => {
@@ -175,7 +175,7 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
                 ValidationLimits::default(),
             )
             .map_err(Error::Opc)?;
-            with_parts(leaf, bytes, limits)?
+            with_parts(leaf, bytes, limits, format)?
         },
         #[cfg(feature = "xls")]
         FileFormat::Xls => {
@@ -304,6 +304,7 @@ fn with_parts(
     leaf: ValidateReport,
     bytes: Arc<Vec<u8>>,
     limits: SourceLimits,
+    _format: FileFormat,
 ) -> Result<ValidateReport> {
     let Ok(package) = litchi_opc::OpcPackage::from_shared_vec(bytes, limits) else {
         // The leaf report already records the ingress rejection.
@@ -311,7 +312,15 @@ fn with_parts(
     };
     let parts =
         litchi_opc::validate_parts(&package, ValidationLimits::default()).map_err(Error::Opc)?;
-    merge(&leaf, &parts)
+    let report = merge(&leaf, &parts)?;
+    #[cfg(feature = "xlsx")]
+    if _format == FileFormat::Xlsx {
+        let formulas =
+            litchi_xlsx::formula::validate_references(&package, ValidationLimits::default())
+                .map_err(Error::Report)?;
+        return merge(&report, &formulas);
+    }
+    Ok(report)
 }
 
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb"))]
