@@ -422,6 +422,7 @@ impl TextValues {
         // `run[N]` and `linebreak[N]` count their own kind of run alone.
         let mut properties = TextProperties::default()
             .with_kind_position()
+            .with_empty_shape_mark()
             .with_character_format(self.character())
             .with_text_frame(self.frame)
             .with_paragraph_format(self.paragraph);

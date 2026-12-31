@@ -259,6 +259,7 @@ pub struct TextProperties<'a> {
     // Shape-wide formatting keeps the existing attribute order.
     broadcast: bool,
     include_paragraph_mark: bool,
+    include_empty_shape_mark: bool,
     // Set during staging on run text in a body whose runs the same batch
     // splits: the replacement must not discard markup a split would refuse.
     keep_markup: bool,
@@ -1124,6 +1125,8 @@ fn stage_admitted_text_edits(
                         // An empty shape's paragraph mark carries its formatting
                         // until text is typed, including on ordinary text boxes.
                         let properties = if matches!(edit.target, TextTarget::Shape { .. })
+                            && (edit.properties.include_empty_shape_mark
+                                || shape.placeholder().is_some())
                             && shape.text().is_none_or(str::is_empty)
                         {
                             &edit.properties.with_empty_paragraph_mark()
