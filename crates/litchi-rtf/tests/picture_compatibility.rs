@@ -157,10 +157,6 @@ fn uninterpretable_or_empty_shape_picture_wrappers_are_retained() {
             r"{\rtf1{\*\shppict{\pict\pngblip 00}{\pict\pngblip 00}}}",
             litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
         ),
-        (
-            r"{\rtf1{\*\shppict{\pict\pngblip 00}}{\*\shppict{\pict\pngblip 01}}}",
-            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
-        ),
     ] {
         repair_support::assert_repaired(source, defect);
     }
@@ -187,4 +183,15 @@ fn a_complete_picture_with_trailing_bytes_stays_the_preferred_one() {
         assert_eq!(package.picture_is_alternate(0), !complete, "{kind} {data}");
         assert_eq!(package.picture_is_alternate(1), complete, "{kind} {data}");
     }
+}
+
+#[test]
+fn adjacent_preferred_pictures_reference_distinct_images() {
+    let source = r"{\rtf1{\*\shppict{\pict\pngblip 00}}{\*\shppict{\pict\pngblip 01}}}";
+    let doc = Tree::parse(source, Default::default()).unwrap();
+    let out = write(&doc);
+    let doc = Tree::parse_bytes(&out, Default::default()).unwrap();
+    assert_eq!(doc.picture_compatibility_records().len(), 2);
+    assert_eq!(doc.pictures()[0].data(), [0]);
+    assert_eq!(doc.pictures()[1].data(), [1]);
 }

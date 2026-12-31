@@ -64,7 +64,7 @@ fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<
         // Settings that the chart type does not use make a replay warn.
         let notices = Notices::begin();
         let built = workbook::new_chart(host, &CHART_TABLE, props, &limits).ok()?;
-        notices.collect(Some(props), 0).is_empty().then_some(built)
+        (!notices.ignored()).then_some(built)
     };
     let mut built = build(&props)?;
     let variant = chart.summary().ok()?.variant;
@@ -73,7 +73,11 @@ fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<
         None => xml == rebuilt,
     };
     if !matches(&built.xml) {
-        differences(&chart, &item(0, None, built.xml), xml, &mut props);
+        let plain = item(0, None, built.xml);
+        chart
+            .summary()
+            .ok()?
+            .differences(plain.summary().ok()?, xml, &mut props);
         built = build(&props)?;
         if !matches(&built.xml) {
             return None;
@@ -99,7 +103,10 @@ fn first(chart: &ChartItem, name: String) -> Option<Props<'static>> {
         }
     }
     props.push(Key::wire("name"), name);
-    let count = chart.summary().ok()?.series.len();
+    let summary = chart.summary().ok()?;
+    summary.dump_rule(&mut props);
+    let count = summary.series.len();
+    summary.dump_titles(&mut props);
     let read = |child: usize, wanted: &str| {
         let index = SERIES_PROPS.iter().position(|spec| spec.name == wanted)?;
         let series = chart.with_child(child);
@@ -133,52 +140,4 @@ fn block(categories: &str, last: &str) -> Option<String> {
     let header = row.parse::<u32>().ok()?.checked_sub(1).filter(|&r| r > 0)?;
     let end = last.rsplit(['!', ':']).next()?;
     Some(format!("{sheet}!{column}${header}:{end}"))
-}
-
-/// Add the settings of `chart` that `plain` does not have.
-fn differences(chart: &ChartItem, plain: &ChartItem, xml: &[u8], props: &mut Props<'static>) {
-    let Ok(summary) = chart.summary() else { return };
-    let separate_fill =
-        memchr::memmem::find(xml, b"<c:dPt>").is_some() && summary.dump_point_style(props);
-    let numbered = summary.series.len() <= 3
-        && (0..summary.series.len()).any(|i| summary.series_value(i, "marker").is_some());
-    for (index, spec) in CHART_TABLE.props.iter().enumerate() {
-        let known = matches!(spec.name, "categories" | "legend");
-        if known
-            || (spec.name == "lineWidth" && props.get(Key::wire("seriesOutline")).is_some())
-            || (numbered && spec.name == "markerSize" && summary.automatic_size())
-            || (numbered && matches!(spec.name, "marker" | "showMarker" | "showMarkers"))
-            || (!numbered && spec.name.starts_with("series") && spec.name.ends_with(".marker"))
-            || (spec.name == "colors" && (separate_fill || summary.individual_slices(xml)))
-            || matches!(spec.name, "plotLayout" | "titleLayout" | "legendLayout")
-            || !(spec.access.add && spec.access.get)
-            || props.get(Key::wire(spec.name)).is_some()
-        {
-            continue;
-        }
-        let read = |chart: &ChartItem| chart.value(Kind::Chart, index).map(|v| v.to_string());
-        if let Some(value) = read(chart)
-            && read(plain).as_ref() != Some(&value)
-        {
-            props.push(Key::wire(spec.name), value);
-        }
-    }
-    summary.finish_point_dump(xml, props);
-    let Some(color) = SERIES_PROPS.iter().position(|spec| spec.name == "color") else {
-        return;
-    };
-    for child in 0..summary.series.len() {
-        if child == 0 && separate_fill {
-            continue;
-        }
-        let read = |chart: &ChartItem| {
-            let series = chart.with_child(child);
-            series.value(Kind::Series, color).map(|v| v.to_string())
-        };
-        if let Some(value) = read(chart)
-            && read(plain).as_ref() != Some(&value)
-        {
-            props.push(Key::wire(format!("series{}.color", child + 1)), value);
-        }
-    }
 }

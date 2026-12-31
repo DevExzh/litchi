@@ -13,6 +13,8 @@ mod cell_format;
 mod fields;
 #[path = "docx_batches/frames.rs"]
 mod frames;
+#[path = "docx_batches/mixed.rs"]
+mod mixed;
 #[path = "docx_batches/property_reset.rs"]
 mod property_reset;
 #[path = "docx_batches/sections.rs"]
@@ -1047,13 +1049,16 @@ fn direct_paragraph_command_controls_normalize_and_preserve_transaction_boundari
                     .unwrap(),
                 bytes()
             );
-            for target in ["/body/p, r", "/body"] {
+            for (target, code) in [
+                ("/body/p, r", Code::UnsupportedProperty),
+                ("/body", Code::UnsupportedCapability),
+            ] {
                 let mut invalid = commands[1].clone();
                 invalid.path = Some(target.into());
                 let error = file
                     .batch([commands[1].clone(), invalid.clone()], BatchMode::Atomic)
                     .unwrap_err();
-                assert_eq!(error.code(), Code::UnsupportedCapability);
+                assert_eq!(error.code(), code);
                 assert_eq!(error.item(), Some(1));
                 let partial = file
                     .batch([commands[1].clone(), invalid], BatchMode::BestEffort)
@@ -1120,7 +1125,7 @@ fn command_text_selector_admission_keeps_diagnostics_and_target_scope() {
             ("p", Code::BareSelectorRejected),
             ("/body/p[text='missing']", Code::ZeroMatches),
             ("/body/p[not(unknown=secret)]", Code::InvalidSelector),
-            ("/body/p, r", Code::UnsupportedCapability),
+            ("/body/p, r", Code::UnsupportedProperty),
         ] {
             let mut set = BatchItem::new("set");
             set.path = Some(target.into());

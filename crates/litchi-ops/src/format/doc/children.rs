@@ -123,6 +123,9 @@ impl<'f> Children<'f> {
                 if wants(Kind::Picture) {
                     nodes.extend(super::objects::pictures(parent, paragraph)?);
                 }
+                if wants(Kind::Ole) {
+                    nodes.extend(super::ole::nodes(parent, paragraph)?);
+                }
                 if wants(Kind::Equation) {
                     nodes.extend(super::equations::equation_nodes(parent, paragraph)?);
                 }

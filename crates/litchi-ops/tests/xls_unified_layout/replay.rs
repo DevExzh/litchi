@@ -109,12 +109,11 @@ fn replay_commits(book: &File) -> usize {
 fn custom_general_on_every_column_is_the_default() {
     let book = source(20, 256, 164, 3, 1, 10, false);
     let dump = book.dump().unwrap();
-    assert!(
-        !dump
-            .items()
-            .iter()
-            .any(|item| item.path.as_deref().is_some_and(|p| p.contains("/col[")))
-    );
+    assert!(!dump.items().iter().any(|item| {
+        item.props
+            .as_ref()
+            .is_some_and(|p| p.get(Key::wire("numberformat")).is_some())
+    }));
     let result = create(FileFormat::Xls)
         .unwrap()
         .batch(dump.items(), BatchMode::Atomic)
