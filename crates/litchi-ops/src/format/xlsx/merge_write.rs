@@ -704,6 +704,12 @@ fn apply_merge_targets(
             index += 1;
         }
     }
+    // The table editor checks for empty headings before the native
+    // merge overlap check. Attribute only implicit clears to this key.
+    for (target, address) in &dropped {
+        edit.check_table_heading(target.sheet, *address, None)
+            .map_err(|e| merge_refusal(e, merge))?;
+    }
     Ok(dropped)
 }
 

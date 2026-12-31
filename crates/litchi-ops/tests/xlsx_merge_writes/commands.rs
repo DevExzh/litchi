@@ -230,20 +230,28 @@ fn refusal_names_the_assignment_that_touches_the_unknown_cell() {
 }
 
 #[test]
-fn a_protected_merge_does_not_block_an_independent_tab_rename() {
-    let book = open_owner(&follower_fixture(), false)
-        .set(SHEET, props! {Key::wire("protect") => true})
-        .unwrap();
+fn a_blocked_merge_preserves_headings_and_allows_an_independent_tab_rename() {
+    let book = open_owner(&follower_fixture(), false);
+    let mut table = BatchItem::new("add");
+    table.parent = Some(SHEET.into());
+    table.kind = Some("table".into());
+    table.props = Some(Props::new().with(Key::wire("ref"), "A1:B2"));
     let command = set(
         SHEET,
         Props::new()
             .with(Key::wire("mErGe"), "A1:B1")
             .with(Key::wire("name"), "Data"),
     );
-    let result = book
-        .apply_with(command, &Options::new().unsupported(Unsupported::Warn))
-        .unwrap();
-    assert_eq!(result.value().warnings.len(), 1);
-    assert_eq!(result.value().warnings[0].property_wire(), Some("mErGe"));
-    assert_eq!(text(result.file(), "/Data/B1"), "follower");
+    for file in [
+        book.set(SHEET, props! {Key::wire("protect") => true})
+            .unwrap(),
+        book.apply(table).unwrap().into_file(),
+    ] {
+        let result = file
+            .apply_with(&command, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(result.value().warnings.len(), 1);
+        assert_eq!(result.value().warnings[0].property_wire(), Some("mErGe"));
+        assert_eq!(text(result.file(), "/Data/B1"), "follower");
+    }
 }
