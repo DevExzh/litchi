@@ -439,7 +439,7 @@ impl Grid<'_> {
                         _ => continue,
                     },
                     "table:name" if named || validation => continue,
-                    "table:range-usable-as" if named && change.rows().is_none() => continue,
+                    "table:range-usable-as" if named => continue,
                     "style:apply-style-name" if map => continue,
                     "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,

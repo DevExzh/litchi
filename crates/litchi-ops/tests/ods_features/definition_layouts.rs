@@ -233,3 +233,21 @@ fn a_patch_with_moved_definitions_can_be_stored() {
     let read = litchi_ods::document::Patch::from_deterministic_json(&json, limits).unwrap();
     assert!(read.to_deterministic_json().unwrap() == json);
 }
+
+#[test]
+fn hidden_named_ranges_survive_edits() {
+    for usage in ["hidden", "hidden print-range"] {
+        let hidden = GLOBAL.replace(
+            r#"table:name="All""#,
+            &format!(r#"table:name="All" table:range-usable-as="{usage}""#),
+        );
+        let file = packed(&content("document-content", false, &hidden, LOCAL)).must();
+        let file = file.set("/S/B1", props! {Key::wire("value")=>7}).must();
+        assert!(part(&file, "content.xml").contains(&hidden));
+        let renamed = file
+            .set("/namedrange[All]", props! {Key::wire("name")=>"Totals"})
+            .must();
+        let xml = part(&renamed, "content.xml");
+        assert!(xml.contains(&format!(r#"table:range-usable-as="{usage}""#)));
+    }
+}

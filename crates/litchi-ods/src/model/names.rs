@@ -43,6 +43,8 @@ impl Scope {
 /// A special use declared by `table:range-usable-as`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Usage {
+    /// Calc hides the name in its name manager.
+    Hidden,
     /// The range can be used as a print range.
     PrintRange,
     /// The range can be used as filter criteria.
@@ -58,6 +60,7 @@ impl Usage {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Hidden => "hidden",
             Self::PrintRange => "print-range",
             Self::Filter => "filter",
             Self::RepeatRow => "repeat-row",
@@ -67,6 +70,7 @@ impl Usage {
 
     pub(crate) fn parse(token: &str) -> Result<Self> {
         match token {
+            "hidden" => Ok(Self::Hidden),
             "print-range" => Ok(Self::PrintRange),
             "filter" => Ok(Self::Filter),
             "repeat-row" => Ok(Self::RepeatRow),
