@@ -16147,7 +16147,8 @@ fn strict_content_type_mapping_key(
 
 /// Audit imported or restored producer bytes with the source policy (see
 /// [`SourceTopologyPlan::try_add_imported_part_shared`]).
-fn validate_imported_xml(part: &str, bytes: &[u8]) -> Result<()> {
+#[doc(hidden)]
+pub fn validate_imported_xml(part: &str, bytes: &[u8]) -> Result<()> {
     xml_minifier::audit::verify_source(bytes, xml_minifier::audit::Limits::default())
         .map(|_report| ())
         .map_err(|source| OpcError::XmlPublication {

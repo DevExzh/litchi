@@ -7,6 +7,7 @@ impl SlideBackground {
     pub(crate) fn background_fill(
         &self,
         id: Option<&str>,
+        svg: Option<&str>,
         strict: bool,
         unscaled: bool,
     ) -> Result<String> {
@@ -58,10 +59,17 @@ impl SlideBackground {
                 let id = id.ok_or(Error::Write)?;
                 write!(
                     xml,
-                    r#"<a:blipFill><a:blip r:embed="{}"/>"#,
+                    r#"<a:blipFill><a:blip r:embed="{}""#,
                     litchi_core::xml::escape_xml(id)
                 )
                 .map_err(|_| Error::Write)?;
+                if let Some(id) = svg {
+                    xml.push('>');
+                    xml.push_str(&litchi_ooxml_common::picture::extension_list(id));
+                    xml.push_str("</a:blip>");
+                } else {
+                    xml.push_str("/>");
+                }
                 if *style == PictureStyle::Tile {
                     xml.push_str("<a:tile/>");
                 } else {

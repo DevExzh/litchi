@@ -626,7 +626,16 @@ impl Edit {
             .get_part_mut(&drawing)?
             .relate_to(&media.relative_ref(drawing.base_uri()), rt::IMAGE);
         self.staged.touch(&drawing);
-        let fragment = objects::picture_fragment(spec, id, &relationship_id, &limits)?;
+        let preview = if spec.content_type == litchi_ooxml_common::picture::SVG {
+            let name = self.staged.free_name("/xl/media/image", ".png")?;
+            let id = objects::add_preview(self.staged.opc_mut()?, &drawing, &name, false)?;
+            self.staged.touch(&name);
+            Some(id)
+        } else {
+            None
+        };
+        let fragment =
+            objects::picture_with_preview(spec, id, &relationship_id, preview.as_deref(), &limits)?;
         Ok(self
             .staged
             .append(&drawing, &fragment, ElementKind::Picture)?

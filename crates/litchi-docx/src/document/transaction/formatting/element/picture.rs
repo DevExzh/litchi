@@ -8,7 +8,7 @@ use super::{Conformance, Error, PictureRewrite, Refusal, Result, refusal};
 use crate::drawing::{AxisPosition, FloatingPosition};
 use crate::picture_spans::{PictureSpan, with_attribute};
 
-pub(super) use marks::{property_children, remove_svg, set_decorative, svg_extension};
+pub(super) use marks::{property_children, set_decorative, svg_extension};
 
 fn invalid() -> Error {
     refusal(Refusal::ComplexContent)
@@ -301,6 +301,31 @@ pub(super) fn placement(
         }
     }
     Ok(applied)
+}
+
+impl super::Edit {
+    /// Locate the image after any earlier changes to the same paragraph.
+    pub(crate) fn picture_source(
+        &self,
+        paragraph: &super::ElementPath,
+        ordinal: litchi_core::Position,
+    ) -> Result<(std::sync::Arc<Vec<u8>>, litchi_ooxml_common::picture::Blip)> {
+        let located = super::locate(&self.projected, paragraph.steps())?;
+        let start = located.start;
+        let before = self.element_bytes(located)?;
+        let spans = crate::picture_spans::picture_spans(&before).map_err(Error::Document)?;
+        let span = spans
+            .get(ordinal.get())
+            .ok_or_else(|| refusal(Refusal::RunNotFound))?;
+        let at = span
+            .blip
+            .as_ref()
+            .ok_or_else(|| refusal(Refusal::UnmodelledProperty))?
+            .start;
+        let source = litchi_ooxml_common::picture::Blip::read_in(self.main_xml(), start, at)
+            .ok_or_else(|| refusal(Refusal::UnmodelledProperty))?;
+        Ok((before, source))
+    }
 }
 
 #[cfg(test)]
