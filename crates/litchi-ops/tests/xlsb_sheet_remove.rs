@@ -788,3 +788,32 @@ fn sheet_dependency_refusals_explain_the_excel_operation() {
     assert!(error.message().contains("revision tracking"), "{error}");
     assert_eq!(file.to_bytes().unwrap(), revisions);
 }
+
+#[test]
+fn rename_the_only_chart_then_insert_a_worksheet() {
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let source = open_owner(bytes, false);
+    let chart = source
+        .remove(scoped_sheet_query("sheet[name=Sheet1 or name=Sheet2]"))
+        .unwrap();
+    assert_eq!(sheet_names(&chart), ["Sales chart"]);
+    let renamed = chart
+        .set(
+            FIRST,
+            Props::new().with(litchi_ops::Key::wire("name"), "Sales"),
+        )
+        .unwrap();
+    let added = renamed
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Data"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(sheet_names(&added), ["Sales", "Data"]);
+    assert_eq!(active_tab_name(&added.to_bytes().unwrap()), "Sales");
+    let again = added.remove(SECOND).unwrap();
+    assert_eq!(sheet_names(&again), ["Sales"]);
+}

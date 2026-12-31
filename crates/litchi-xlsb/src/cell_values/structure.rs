@@ -3156,7 +3156,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
             let xml = package.get_part(part.partname())?.blob();
             let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::insert_title(
-                xml,
+                &titles.xml,
                 &titles.names,
                 titles.insertion(position),
                 name,
@@ -3935,7 +3935,7 @@ fn removal_candidate(
             let xml = workbook.package.get_part(part.partname())?.blob();
             let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::remove_titles_with_names(
-                xml,
+                &titles.xml,
                 &titles.names,
                 &titles.positions(positions),
                 &excel_name_eq,

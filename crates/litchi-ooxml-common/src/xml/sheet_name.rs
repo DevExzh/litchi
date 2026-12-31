@@ -6,8 +6,9 @@
 
 mod formula;
 mod groups;
-pub use groups::has_chart_titles;
 mod order;
+
+pub use groups::chart_title_groups;
 
 pub use order::{SheetOrder, ordered_endpoints};
 
@@ -1282,45 +1283,32 @@ fn scan_insert_metadata(content: &[u8]) -> Result<Option<InsertMetadata>> {
                             heading_variant_count.checked_add(1).ok_or_else(|| {
                                 invalid("extended-properties heading variant count overflow")
                             })?;
+                        let variant = Span {
+                            start: frame.start,
+                            end: event_end,
+                        };
                         match (heading.label, heading.count) {
-                            (Some(label), Some((count, span))) => {
-                                heading_pairs.push(InsertHeadingPair {
-                                    label,
-                                    count,
-                                    span,
-                                    whole: Span {
-                                        start: frame.start,
-                                        end: event_end,
-                                    },
-                                    variants: 1,
-                                });
-                            },
                             (Some(label), None) => {
-                                if pending_heading_label
-                                    .replace((label, frame.start))
-                                    .is_some()
-                                {
+                                if pending_heading_label.replace((label, variant)).is_some() {
                                     return Err(invalid(
                                         "extended-properties HeadingPairs has consecutive labels without counts",
                                     ));
                                 }
                             },
-                            (None, Some((count, span))) => {
-                                let (label, start) =
-                                    pending_heading_label.take().ok_or_else(|| {
-                                        invalid(
-                                            "extended-properties HeadingPairs count has no label",
-                                        )
-                                    })?;
+                            (label, Some((count, span))) => {
+                                let (label, separate_label) = match label {
+                                    Some(label) => (label, None),
+                                    None => {
+                                        let (label, range) = pending_heading_label.take().ok_or_else(|| invalid("extended-properties HeadingPairs count has no label"))?;
+                                        (label, Some(range))
+                                    },
+                                };
                                 heading_pairs.push(InsertHeadingPair {
                                     label,
                                     count,
                                     span,
-                                    whole: Span {
-                                        start,
-                                        end: event_end,
-                                    },
-                                    variants: 2,
+                                    variant,
+                                    separate_label,
                                 });
                             },
                             (None, None) => {
@@ -1607,15 +1595,6 @@ pub fn remove_titles_with_names(
         };
         replacements.push(Replacement { span, bytes });
     }
-    if dropped > 0 {
-        let pair = heading_pairs
-            .last()
-            .ok_or_else(|| invalid("missing named-range heading"))?;
-        replacements.push(Replacement {
-            span: pair.span,
-            bytes: (pair.count - dropped).to_string().into_bytes(),
-        });
-    }
     let new_size = titles.len() - positions.len() - dropped;
     replacements.push(Replacement {
         span: size_span,
@@ -1625,6 +1604,7 @@ pub fn remove_titles_with_names(
         &heading_pairs,
         &heading_vector,
         positions,
+        dropped,
         &mut replacements,
     )?;
     for &position in positions {
@@ -1734,8 +1714,8 @@ struct InsertHeadingBuilder {
 
 #[derive(Debug)]
 struct InsertHeadingPair {
-    whole: Span,
-    variants: usize,
+    variant: Span,
+    separate_label: Option<Span>,
     label: String,
     count: usize,
     span: Span,

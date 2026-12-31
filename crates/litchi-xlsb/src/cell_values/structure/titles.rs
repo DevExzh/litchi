@@ -6,6 +6,7 @@ use litchi_ooxml_common::xml::sheet_name;
 use std::borrow::Cow;
 
 pub(super) struct Titles<'a> {
+    pub(super) xml: Cow<'a, [u8]>,
     pub(super) names: Vec<&'a str>,
     // Source catalog position to title slot. Empty for a single catalog.
     slots: Vec<usize>,
@@ -13,19 +14,23 @@ pub(super) struct Titles<'a> {
 }
 
 impl<'a> Titles<'a> {
-    pub(super) fn from_tabs(xml: &[u8], tabs: &[Tab<'a>]) -> Result<Self> {
+    pub(super) fn from_tabs(xml: &'a [u8], tabs: &[Tab<'a>]) -> Result<Self> {
         let count = tabs.len();
         let charts = tabs.iter().filter(|tab| tab.kind() == Kind::Chart).count();
-        if charts == 0
-            || !sheet_name::has_chart_titles(xml, count - charts, charts).map_err(title_error)?
-        {
+        let worksheets = count - charts;
+        let groups = if charts == 0 {
+            None
+        } else {
+            sheet_name::chart_title_groups(xml, worksheets, charts).map_err(title_error)?
+        };
+        let Some(xml) = groups else {
             return Ok(Self {
+                xml: Cow::Borrowed(xml),
                 names: tabs.iter().map(Tab::name).collect(),
                 slots: Vec::new(),
                 worksheets: count,
             });
-        }
-        let worksheets = count - charts;
+        };
         let mut titles = vec![""; count];
         let mut slots = Vec::with_capacity(count);
         let mut next = [0, worksheets];
@@ -36,6 +41,7 @@ impl<'a> Titles<'a> {
             *slot += 1;
         }
         Ok(Self {
+            xml,
             names: titles,
             slots,
             worksheets,
