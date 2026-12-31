@@ -834,3 +834,6 @@ fn duplicated_groups_and_playback_use_independent_drawing_ids() {
         );
     }
 }
+
+#[path = "ppt_groups/members.rs"]
+mod members;
