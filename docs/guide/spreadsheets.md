@@ -572,8 +572,11 @@ keeps the chain. Adding, moving, swapping or removing a sheet discards it.
 A dump writes the cells individually and warns about array ranges and
 what-if tables that it cannot recreate.
 
-Moving or swapping sheets preserves VBA modules. To add or remove a sheet
-in a workbook with VBA, use Excel so it can update the sheet modules.
+Renaming, moving and swapping worksheets preserve their VBA code names.
+You can insert a blank worksheet or remove a worksheet without a code name
+while keeping the VBA project intact. To remove a worksheet with a VBA
+code name, use Excel so it can update the corresponding module. A dump
+warns that it leaves out the VBA project.
 Connections, the data model, slicers and timelines can stay in place when
 you insert or reorder sheets.
 
@@ -589,8 +592,13 @@ a table backed by a query. Both standalone queries and table queries go
 with their sheet. Excel import connections go with the last query that
 uses them. Power Query connections and connections used by other tables
 or XML maps stay in the workbook.
-Use Excel for connections with cell parameters and tables that other
-formulas still use.
+Cell parameters in connections follow the referenced sheet. If the sheet
+is removed, a direct cell parameter keeps a deleted sheet reference.
+References to a removed table in cells, defined names and calculated
+columns become `#REF!`. Excel recalculates the results on opening.
+Remove cell parameters in Excel before deleting a Power Query's last output.
+Use Excel for complex parameter formulas and worksheet rules that refer
+to a removed table.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an

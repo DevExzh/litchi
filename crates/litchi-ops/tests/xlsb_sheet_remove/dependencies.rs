@@ -1,0 +1,149 @@
+//! Binary references from surviving sheets and connection parameters.
+
+use super::{
+    BatchMode, Code, FIRST, FileFormat, SECOND, check_batch, create, open_owner, part, remove_batch,
+};
+use litchi_opc::{OpcPackage, PackURI};
+use litchi_xlsb::raw::{Encoder, Records, kind};
+
+fn remove(bytes: &[u8], path: &'static str) -> Vec<u8> {
+    let source = open_owner(bytes, false);
+    let saved = source.remove(path).unwrap().to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        check_batch(&source, remove_batch(path), mode, &saved);
+        let reopened = open_owner(&saved, true);
+        create(FileFormat::Xlsb)
+            .unwrap()
+            .batch(reopened.dump().unwrap().items(), mode)
+            .unwrap();
+    }
+    saved
+}
+
+#[test]
+fn deleting_a_table_sheet_breaks_only_its_structured_references() {
+    let data = include_bytes!("../../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb");
+    let saved = remove(data, SECOND);
+    let result = open_owner(&saved, true);
+    for (cell, expected) in [
+        ("B177", "SUM(#REF!)"),
+        ("B188", r#"SUMIF(#REF!,">15",#REF!)"#),
+    ] {
+        let path = format!("/Calc/{cell}");
+        let node = result.get(&path).unwrap();
+        let view = node.view();
+        let prop = |key: &str| {
+            view.format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .map(|p| p.value().to_string())
+        };
+        assert_eq!(prop("formula").as_deref(), Some(expected));
+        assert_eq!(prop("cachedValue"), None);
+    }
+    // Excel sets fInvalid and uses the deleted table ID, preserving
+    // the XTI, selectors and column ordinals. B188 has two operands.
+    let operands = |bytes: &[u8]| {
+        bytes
+            .windows(14)
+            .filter(|w| w[..4] == [0x18, 0x19, 1, 0])
+            .map(<[u8]>::to_vec)
+            .collect::<Vec<_>>()
+    };
+    let mut expected = operands(&part(data, "/xl/worksheets/sheet4.bin"));
+    assert_eq!(expected.len(), 6);
+    for token in &mut expected {
+        token[5] |= 0x10;
+        token[6..10].fill(0xff);
+    }
+    assert_eq!(
+        operands(&part(&saved, "/xl/worksheets/sheet4.bin")),
+        expected
+    );
+    let workbook = part(&saved, "/xl/workbook.bin");
+    assert!(
+        workbook
+            .windows(10)
+            .any(|w| w == [0x18, 0x19, 1, 0, 1, 0x10, 255, 255, 255, 255])
+    );
+}
+
+const CONNECTIONS: &str = "/xl/connections.bin";
+
+fn with_parameter(xti: u8) -> Vec<u8> {
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-connections.xlsb");
+    let mut opc = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let uri = PackURI::new(CONNECTIONS).unwrap();
+    let mut data = Vec::new();
+    let mut writer = Encoder::new(&mut data, Default::default());
+    for item in Records::new(opc.get_part(&uri).unwrap().blob(), Default::default()) {
+        let r = item.unwrap();
+        writer.write_record(r.kind(), r.payload()).unwrap();
+        if r.kind() == kind::END_EC_DB_PROPS {
+            // Excel's auto-refresh cell parameter, bound to $B$5.
+            writer
+                .write_record(kind::BEGIN_EC_PARAMS, &1u32.to_le_bytes())
+                .unwrap();
+            let mut payload = vec![10, 0, 12, 0, 0, 0, 0, 0];
+            Encoder::new(&mut payload, Default::default())
+                .write_wide_string("Param")
+                .unwrap();
+            payload.extend([9, 0, 0, 0, 0x3a, xti, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
+            writer.write_record(kind::BEGIN_EC_PARAM, &payload).unwrap();
+            writer.write_record(kind::END_EC_PARAM, &[]).unwrap();
+            writer.write_record(kind::END_EC_PARAMS, &[]).unwrap();
+        }
+    }
+    opc.replace_part_payloads(vec![(uri, data)]).unwrap();
+    let mut out = Vec::new();
+    opc.write_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn parameter_keeps_its_link_when_the_target_moves_or_is_deleted() {
+    let bytes = with_parameter(1);
+    let file = open_owner(&bytes, false);
+    let err = file.remove(FIRST).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("Power Query"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+    let extra = file
+        .add(
+            "/",
+            super::NewNode::wire("sheet").at(litchi_ops::Placement::Start),
+        )
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    for (source, path, tab) in [(&extra, FIRST, 1i32), (&bytes, SECOND, -1)] {
+        let saved = remove(source, path);
+        let param = |data: &[u8]| {
+            Records::new(data, Default::default())
+                .map(Result::unwrap)
+                .find(|r| r.kind() == kind::BEGIN_EC_PARAM)
+                .unwrap()
+                .payload()
+                .to_vec()
+        };
+        assert_eq!(
+            param(&part(&saved, CONNECTIONS)),
+            param(&part(&bytes, CONNECTIONS))
+        );
+        let workbook = part(&saved, "/xl/workbook.bin");
+        let links = Records::new(&workbook, Default::default())
+            .map(Result::unwrap)
+            .find(|r| r.kind() == kind::EXTERN_SHEET)
+            .unwrap();
+        assert_eq!(&links.payload()[20..24], &tab.to_le_bytes());
+        assert_eq!(&links.payload()[24..28], &tab.to_le_bytes());
+    }
+    let bytes = with_parameter(99);
+    let file = open_owner(&bytes, false);
+    let err = file.remove(SECOND).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("connection parameter"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

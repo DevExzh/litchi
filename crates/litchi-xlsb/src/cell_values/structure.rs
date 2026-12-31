@@ -3082,7 +3082,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
     if workbook.sheets().any(|tab| excel_name_eq(tab.name(), name)) {
         return Err(Error::InvalidFormat("duplicate sheet name"));
     }
-    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Insert)?;
+    let chain = check_catalog_dependencies(workbook, catalog::Change::Insert)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -3847,7 +3847,7 @@ fn removal_candidate(
 ) -> Result<(litchi_opc::OpcPackage, bool)> {
     let catalog_len = workbook.sheets().len();
     let (remaining, removed) = validate_sheet_removal_positions(positions, catalog_len)?;
-    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
+    let chain = check_catalog_dependencies(workbook, catalog::Change::Remove(&removed))?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -3902,7 +3902,13 @@ fn removal_candidate(
                 .parse()
                 .map_err(map_formula_error)?;
                 names.retain_references(&tokens);
-                check_formula_targets(tokens, &removed, &workbook.formula_context, Some(position))?;
+                check_formula_targets(
+                    tokens,
+                    &removed,
+                    &dropped_tables,
+                    &workbook.formula_context,
+                    Some(position),
+                )?;
             }
         }
     }
@@ -3912,6 +3918,7 @@ fn removal_candidate(
         &catalog::unavailable_grids(workbook, &removed),
         &removed,
         &remaining,
+        &dropped_tables,
         &mut names,
         &workbook.formula_context,
         &bundle_records,
@@ -3988,7 +3995,9 @@ fn removal_candidate(
         legacy::prune_direct_queries(workbook, &mut package, &workbook_uri, &roots)?;
     }
     let redirected = names.prune(workbook, &mut package)?;
-    Ok((package, redirected))
+    let invalidated = !dropped_tables.is_empty()
+        && children::invalidate_tables(&mut package, &workbook_uri, &dropped_tables, raw_limits)?;
+    Ok((package, redirected || invalidated))
 }
 
 fn validate_sheet_removal_positions(
@@ -4432,6 +4441,9 @@ fn sheet_xml_replacements(
     }
     for part in package.iter_parts() {
         if removed_parts.contains(part.partname())
+            // Printer settings are binary even though the media type
+            // contains "openxmlformats".
+            || part.content_type().eq_ignore_ascii_case(children::PRINTER_SETTINGS)
             || part
                 .content_type()
                 .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
@@ -4501,6 +4513,7 @@ fn rewrite_workbook_remove(
     unavailable_grids: &[bool],
     removed: &[bool],
     remaining: &[usize],
+    dropped_tables: &HashSet<u32>,
     names: &mut super::names::Scoped<'_>,
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
@@ -4545,9 +4558,14 @@ fn rewrite_workbook_remove(
                     "the tab list contains an unknown record. Remove the sheet in Excel",
                 ));
             },
-            kind::NAME => {
-                check_name_formula(record.payload(), removed, context, raw_limits, names)?
-            },
+            kind::NAME => check_name_formula(
+                record.payload(),
+                removed,
+                dropped_tables,
+                context,
+                raw_limits,
+                names,
+            )?,
             k if catalog::supported(k) => {},
             _other => {
                 return Err(Error::refused(
@@ -4732,6 +4750,7 @@ fn rewrite_workbook_record_remove(
 fn check_name_formula(
     payload: &[u8],
     removed: &[bool],
+    dropped_tables: &HashSet<u32>,
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
     names: &mut super::names::Scoped<'_>,
@@ -4764,7 +4783,7 @@ fn check_name_formula(
         _ => false,
     };
     names.declaration(&tokens, deleted);
-    check_formula_targets(tokens, removed, context, scope)
+    check_formula_targets(tokens, removed, dropped_tables, context, scope)
 }
 
 fn formula_xti(token: &Token) -> Result<Option<u16>> {
@@ -4805,6 +4824,7 @@ fn formula_xti(token: &Token) -> Result<Option<u16>> {
 fn check_formula_targets(
     tokens: Vec<Token>,
     removed: &[bool],
+    dropped_tables: &HashSet<u32>,
     context: &crate::package::formula::Context,
     scope: Option<usize>,
 ) -> Result<()> {
@@ -4821,6 +4841,14 @@ fn check_formula_targets(
         if name_formula_xti_removed(context, xti, removed, scope)?
             && !matches!(token, Token::CellRef3d { .. } | Token::AreaRef3d { .. })
         {
+            if let Token::TableReference(ref table) = token
+                && table
+                    .list_index
+                    .is_some_and(|id| dropped_tables.contains(&id))
+                && context.is_internal_single_sheet_xti(xti)
+            {
+                continue;
+            }
             if let Token::TableReference(_) = token
                 && let Some(link) = context.external_sheets.get(usize::from(xti))
                 && let Ok(tab) = usize::try_from(link.first_sheet)
@@ -5320,7 +5348,7 @@ fn order_candidate(
     endpoints: &Endpoints<'_>,
 ) -> Result<litchi_opc::OpcPackage> {
     let catalog_len = inverse.len();
-    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Reorder)?;
+    let chain = check_catalog_dependencies(workbook, catalog::Change::Reorder)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -5412,29 +5440,15 @@ fn validate_sheet_order(order: &[usize], catalog_len: usize) -> Result<Vec<usize
     Ok(inverse)
 }
 
-fn check_catalog_dependencies(
-    package: &litchi_opc::OpcPackage,
-    change: catalog::Change,
-) -> Result<bool> {
+fn check_catalog_dependencies(workbook: &Workbook, change: catalog::Change<'_>) -> Result<bool> {
     use catalog::Change;
     use litchi_opc::constants::content_type as ct;
+    let package = &workbook.package;
     let chain = crate::calculation_chain::present(package)?;
+    let mut check_modules = None;
     for part in package.iter_parts() {
         let content_type = part.content_type().to_ascii_lowercase();
         let part_name = part.partname().as_str().to_ascii_lowercase();
-        // Reordering keeps every worksheet part and its VBA code name.
-        // A change in the set of host modules needs a project edit.
-        if change != Change::Reorder
-            && (content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT)
-                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE)
-                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE_AGILE))
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_sheet_catalog",
-                "add or remove the sheet in Excel so its VBA module changes with it",
-            ));
-        }
         if !chain && (content_type.contains("calcchain") || part_name.contains("calcchain")) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -5454,8 +5468,14 @@ fn check_catalog_dependencies(
         }
         // Slicers and timelines refer to stable tab IDs. Queries and the
         // data model bind to names and relationships, not tab positions.
-        if change != Change::Remove {
+        let Change::Remove(removed) = change else {
             continue;
+        };
+        if content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT)
+            || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE)
+            || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE_AGILE)
+        {
+            check_modules = Some(removed);
         }
         if content_type.eq_ignore_ascii_case(crate::slicer::package::CACHE_CONTENT_TYPE)
             || content_type.eq_ignore_ascii_case(crate::slicer::package::VIEWS_CONTENT_TYPE)
@@ -5469,6 +5489,9 @@ fn check_catalog_dependencies(
                 "remove the sheet in Excel to update its slicer, timeline or data model dependencies",
             ));
         }
+    }
+    if let Some(removed) = check_modules {
+        catalog::check_sheet_modules(workbook, removed)?;
     }
     Ok(chain)
 }
@@ -7613,6 +7636,7 @@ mod bundle_collection_order_tests {
             &removed,
             &removed,
             &remaining,
+            &std::collections::HashSet::new(),
             &mut crate::cell_values::names::Scoped::default(),
             &context,
             &records,

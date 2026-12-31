@@ -332,6 +332,11 @@ impl Inputs<'_> {
         for (i, (token, _)) in tokens.iter().enumerate() {
             if let Token::CellRef3d { sheet_index, .. }
             | Token::AreaRef3d { sheet_index, .. }
+            | Token::TableReference(crate::formula::TableReference {
+                sheet_index,
+                invalid: true,
+                ..
+            })
             | Token::ReferenceError {
                 sheet_index: Some(sheet_index),
                 ..
