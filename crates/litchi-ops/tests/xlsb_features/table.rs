@@ -309,3 +309,72 @@ fn table_names_agree_in_both_orders() {
         .unwrap();
     assert_eq!(prop(&edited, TABLE, "displayName").unwrap(), "Sales");
 }
+
+#[test]
+fn cell_edits_replace_the_binary_total_and_preserve_the_other_columns() {
+    use litchi_ops::{BatchItem, BatchMode};
+    use litchi_xlsb::package::table::TotalsRowFunction;
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("table")
+                .prop(Key::wire("ref"), "A1:B4")
+                .prop(Key::wire("columns"), "Name,Price")
+                .prop(Key::wire("totalRow"), true),
+        )
+        .unwrap()
+        .file;
+    let item = |path: &'static str, key: &'static str, value: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::new().with(Key::wire(key), value));
+        item
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let formula = item("/Sheet1/B4", "formula", "SUM(B2:B3)");
+        let edit = file
+            .batch(
+                [formula.clone(), item("/Sheet1/A4", "value", "Total")],
+                mode,
+            )
+            .unwrap();
+        let bytes = edit.file().to_bytes().unwrap();
+        assert_eq!(
+            edit.file()
+                .apply(&formula)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let native = litchi_xlsb::Package::from_bytes(&bytes).unwrap();
+        let list = &native.workbook().unwrap().structured_tables()[0].1;
+        assert_eq!(list.columns[0].totals_row_label.as_deref(), Some("Total"));
+        let col = &list.columns[1];
+        assert_eq!(col.totals_row_function, TotalsRowFunction::Custom);
+        let total = col.totals_row_formula.as_ref().unwrap();
+        assert!(!total.tokens.is_empty());
+        let mut number = BatchItem::new("set");
+        number.path = Some("/Sheet1/B4".into());
+        number.props = Some(Props::new().with(Key::wire("value"), 42));
+        let cleared = edit
+            .file()
+            .batch([item("/Sheet1/A4", "clear", "true"), number], mode)
+            .unwrap();
+        assert_eq!(prop(cleared.file(), TABLE, "totalLabel"), None);
+        assert_eq!(prop(cleared.file(), TABLE, "totalFunction"), None);
+        let saved = litchi_xlsb::Package::from_bytes(&cleared.file().to_bytes().unwrap()).unwrap();
+        let list = &saved.workbook().unwrap().structured_tables()[0].1;
+        assert!(list.columns[1].totals_row_formula.is_none());
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
