@@ -850,6 +850,7 @@ impl Error {
     /// received the argument can tell the two apart.
     #[cfg(any(
         feature = "docx",
+        feature = "ppt",
         feature = "pptx",
         feature = "xlsx",
         feature = "xlsb",
