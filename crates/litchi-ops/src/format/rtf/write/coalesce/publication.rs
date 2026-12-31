@@ -190,6 +190,13 @@ pub(super) fn locate_failure(
         )
     {
         let failed = items.iter().find(|item| item.plan.changed).unwrap_or(first);
+        if error.code() == Code::UnsupportedCapability
+            && let Target::Destination(target) = failed.plan.target
+            && super::super::destination::has_cell_insertion(base, target)
+        {
+            let key = std::str::from_utf8(&failed.run_text_key).unwrap_or("text");
+            return super::super::destination::insertion_error(key).with_item(failed.index);
+        }
         let key = if matches!(failed.plan.family, Family::RunText)
             && super::super::refused_run_text(&error)
             || matches!(failed.plan.family, Family::Destination)

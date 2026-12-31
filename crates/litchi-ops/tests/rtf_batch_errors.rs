@@ -336,3 +336,27 @@ fn a_tracked_insertion_blocks_only_the_cell_text_key() {
         );
     }
 }
+
+#[test]
+fn a_cell_insertion_refused_at_commit_still_names_the_callers_key() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{Code, ItemResult};
+    let input = br"{\rtf1\trowd\cellx1400\pard\intbl Long{\deleted Old}{\revised New}\cell\row}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for replacement in ["X", "much-longer-text"] {
+        let item = set("/body/tbl[1]/tr[1]/tc[1]", "TeXt", replacement);
+        let single = file.apply_with(&item, &options).unwrap();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("TeXt"));
+        assert_eq!(single.file().to_bytes().unwrap(), input);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch_with([&item], &options.mode(mode)).unwrap();
+            let ItemResult::Applied(done) = &result.value()[0] else {
+                panic!("a refused text change should warn")
+            };
+            assert_eq!(done.warnings[0].code(), Code::UnsupportedProperty);
+            assert_eq!(done.warnings[0].property_wire(), Some("TeXt"));
+            assert_eq!(result.file().to_bytes().unwrap(), input);
+        }
+    }
+}

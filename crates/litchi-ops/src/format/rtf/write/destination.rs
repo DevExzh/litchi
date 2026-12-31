@@ -380,7 +380,14 @@ pub(super) fn stage(
     staged.map(|_| ()).map_err(Error::from)
 }
 
-fn has_cell_insertion(file: &Rtf, target: Target) -> bool {
+pub(super) fn insertion_error(key: &str) -> Error {
+    super::appearance::unsupported(
+        key,
+        "review the tracked insertion in Word before replacing the cell text",
+    )
+}
+
+pub(super) fn has_cell_insertion(file: &Rtf, target: Target) -> bool {
     let Target::Grid(TableTarget::Cell(table, row, cell)) = target else {
         return false;
     };
@@ -422,10 +429,7 @@ pub(super) fn publish_texts(
                     .iter()
                     .any(|target| has_cell_insertion(file, *target))
             {
-                return super::appearance::unsupported(
-                    key,
-                    "review the tracked insertion in Word before replacing the cell text",
-                );
+                return insertion_error(key);
             }
             err.with_format(FileFormat::Rtf)
         });
@@ -461,12 +465,15 @@ pub(super) fn publish_texts(
     }
     let native = edit.commit().map_err(|err| {
         let key = props.iter().next().map(|(key, _)| key.as_str());
-        if file.package().has_story_deletions()
-            || targets.iter().any(|t| has_cell_insertion(file, *t))
+        let err = Error::from(err);
+        if err.code() == Code::UnsupportedCapability
+            && targets.iter().any(|t| has_cell_insertion(file, *t))
         {
-            super::scripts::named_refusal(key, err.into())
+            insertion_error(key.unwrap_or("text"))
+        } else if file.package().has_story_deletions() {
+            super::scripts::named_refusal(key, err)
         } else {
-            err.into()
+            err
         }
     })?;
     finish(file, native, limits)
