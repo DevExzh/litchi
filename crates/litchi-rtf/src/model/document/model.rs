@@ -712,7 +712,7 @@ impl<'a> Tree<'a> {
                 .with_tolerance_report(lexer_report.clone())
                 .with_uninterpretable_groups(uninterpretable.clone())
                 .with_base(base)
-                .with_cell_edits(options.cell_edits);
+                .with_provenance(options);
             let mut retainable = None;
             let parsed = parser.parse_reporting_failure(&mut retainable);
             observe(attempt.allocated_bytes());

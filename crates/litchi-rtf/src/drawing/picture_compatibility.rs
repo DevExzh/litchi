@@ -58,7 +58,7 @@ impl crate::model::provenance::TextProvenance {
 
 // A blip type can survive a lost or truncated payload. Check the framing
 // without decoding an image on every open.
-fn readable(picture: &crate::Picture<'_>) -> bool {
+pub(crate) fn readable(picture: &crate::Picture<'_>) -> bool {
     use crate::ImageType;
     let data = picture.data();
     match crate::picture::detect_image_type(data) {

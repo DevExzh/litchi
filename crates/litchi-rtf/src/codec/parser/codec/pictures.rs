@@ -157,10 +157,7 @@ impl<'a> Parser<'a> {
         if kind == crate::PictureCompatibilityKind::ShapePicture {
             self.shape_picture_end = Some(self.pos);
         } else if let Some(end) = self.shape_picture_end.take()
-            && let Some(gap) = self.tokens.get(end..wrapper_start.saturating_sub(1))
-            && gap
-                .iter()
-                .all(|t| matches!(t, Token::Text(s) if s.trim_matches(['\r', '\n']).is_empty()))
+            && self.adjacent_picture(end, wrapper_start.saturating_sub(1))
             && let Some(shape) = self.picture_compatibility_records.last()
             && shape.position == self.body_text_len
             && shape.picture_index + 1 == picture_index
