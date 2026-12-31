@@ -435,27 +435,33 @@ fn writer_dependencies_see_the_order_of_changes_and_explicit_recaching() {
 }
 
 #[test]
-fn writer_row_edits_clear_only_results_that_read_shifted_cells() {
+fn writer_row_edits_follow_linked_results_in_both_tables() {
     let file = linked();
     let first = super::ROW;
     let insert = super::NewNode::wire("row").at(super::Placement::before(first).unwrap());
     let edited = file.add(super::TABLE, insert).unwrap().file;
-    for path in [
-        "/body/tbl[1]/tr[3]/tc[1]",
-        "/body/tbl[1]/tr[3]/tc[2]",
-        "/body/tbl[2]/tr[1]/tc[1]",
-        "/body/tbl[2]/tr[1]/tc[2]",
+    for (path, formula, value) in [
+        ("/body/tbl[1]/tr[3]/tc[1]", "SUM <A2:B2>", "30"),
+        ("/body/tbl[1]/tr[3]/tc[2]", "<A3>*2", "60"),
+        ("/body/tbl[2]/tr[1]/tc[1]", "<T.B3>*2", "120"),
+        ("/body/tbl[2]/tr[1]/tc[2]", "<T.B2>*2", "40"),
     ] {
-        assert_eq!(prop(&edited, path, "value"), None, "{path}");
-        assert_eq!(text(&edited, path), "");
-        assert!(prop(&edited, path, "formula").is_some());
+        check(
+            &edited,
+            path,
+            &[("formula", formula), ("value", value), ("text", value)],
+        );
     }
     let after = file.remove("/body/tbl[1]/tr[2]").unwrap();
     assert_eq!(prop(&after, "/body/tbl[2]/tr[1]/tc[1]", "value"), None);
     check(&after, "/body/tbl[2]/tr[1]/tc[2]", &[("value", "40")]);
     let swapped = file.swap(first, "/body/tbl[1]/tr[2]").unwrap();
-    assert_eq!(prop(&swapped, CELL, "value"), None);
-    assert_eq!(text(&swapped, SECOND), "");
+    check(
+        &swapped,
+        CELL,
+        &[("formula", "SUM <A2:B2>"), ("value", "30")],
+    );
+    check(&swapped, SECOND, &[("formula", "<A1>*2"), ("text", "60")]);
     check(&swapped, "/body/tbl[1]/tr[2]/tc[1]", &[("value", "10")]);
 }
 
