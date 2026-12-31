@@ -26,7 +26,7 @@ pub(in crate::batch::dump) struct Marks {
     // Path, trailing edge, column rather than page.
     breaks: Vec<(String, bool, bool)>,
     names: std::collections::HashMap<u32, i64>,
-    published: usize,
+    pub(super) published: usize,
     added_names: Vec<u32>,
     threaded: Option<bool>,
     /// Original body paragraph count and cumulative list paragraphs.

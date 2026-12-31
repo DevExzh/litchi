@@ -391,6 +391,20 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
         return Ok(true);
     }
     let plain = literal(raw);
+    if plain
+        && raw.len() > 1024
+        && raw.len() <= marks::MAX_TEXT
+        && !raw.contains('\\')
+        && matches!(out.marks.cache, toc::Cache::Late { .. })
+        && path.starts_with("/body/p[")
+        && let Some(plan) = &mut out.marks.contents
+        && let Some(item) = out.items.last()
+        && item.kind.as_deref() == Some("paragraph")
+        && item.props.is_none()
+    {
+        plan.late.push((path.to_owned(), raw.to_owned()));
+        return Ok(true);
+    }
     if plain {
         props.push(crate::Key::wire("text"), raw.to_owned());
     } else {

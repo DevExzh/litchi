@@ -30,7 +30,7 @@ enum Extra {
 }
 
 impl Plan {
-    pub(super) fn is_empty(&self) -> bool {
+    pub(in crate::batch::dump::odt) fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }
     pub(in crate::batch::dump::odt) fn note(&mut self, node: &Node<'_>, path: String) {
