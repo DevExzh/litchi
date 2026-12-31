@@ -191,9 +191,13 @@ that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
 
 Inserting a blank row or column inside a merged range extends the merge.
-Removing a covered line shortens it. Unmerge the cells first if the edit
-would separate the top-left cell from the rest of the merge. Sheets padded
-to the grid limit use the trailing blank rows or columns to make room.
+Deleting the row or column containing the top-left cell removes that cell
+and unmerges the remaining cells. Removing another line or moving it out
+of the range shortens the merge. For example, deleting row 3 from B2:D4
+leaves B2:D3 merged. Deleting row 2 from B2:D4 leaves B2:D3 unmerged.
+Unmerge first to move the top-left cell away or move another line into
+the merge. Sheets padded to the grid limit use the trailing blank rows
+or columns to make room.
 If the last line contains data, clear or move that data first.
 
 Cell notes move with their cells. When a note has a saved position, litchi
