@@ -1,6 +1,7 @@
 //! Layout and timing assignments through the binary PowerPoint facade.
 #![cfg(feature = "ppt")]
 
+#[path = "ppt_slide_layout/timing.rs"]
 mod timing;
 
 use litchi_ops::{Code, File, OpenOptions, SourceMode, props::wire_entries};
