@@ -126,6 +126,7 @@ fn attributes<'a>(
     range: bool,
     redundant_space: bool,
 ) -> impl Iterator<Item = std::result::Result<Attribute<'a>, AttrError>> {
+    let declares_word = tag.name().prefix().is_some_and(|p| p.into_inner() == b"w");
     let name = tag.local_name();
     let marker = matches!(
         name.as_ref(),
@@ -141,6 +142,7 @@ fn attributes<'a>(
                     && a.key.local_name().as_ref() == b"id"
                     && a.key.prefix() == tag.name().prefix()
                     || redundant_space && k == b"xml:space" && a.value.as_ref() == b"preserve"
+                    || declares_word && k == b"xmlns:w"
                     || k.starts_with(b"w:rsid")
                     || matches!(k, b"w14:paraId" | b"w14:textId")
             })
@@ -209,6 +211,22 @@ impl Ranges {
 
 type Selection = HashMap<usize, R>;
 
+// Word may compact only the DrawingML choice when saving a file from
+// another application. Keep offsets in each original copy, including its
+// own whitespace. Never discard whitespace in a text slot.
+fn next_event<'a>(reader: &mut NsReader<&'a [u8]>, text: bool) -> Result<(usize, Event<'a>)> {
+    loop {
+        let at = reader.buffer_position() as usize;
+        let event = reader.read_event().map_err(bad_xml)?;
+        if !text
+            && matches!(&event,Event::Text(t) if t.contains(&b'\n') && t.iter().all(u8::is_ascii_whitespace))
+        {
+            continue;
+        }
+        return Ok((at, event));
+    }
+}
+
 /// Verify both stories before editing either one. An empty selection only
 /// checks correspondence, for a writer preparing new changes.
 pub(in crate::format::docx) fn pair(
@@ -220,16 +238,14 @@ pub(in crate::format::docx) fn pair(
     let mut text = false;
     let mut left = NsReader::from_reader(a.xml.as_slice());
     let mut right = NsReader::from_reader(b.xml.as_slice());
+    left.config_mut().expand_empty_elements = true;
+    right.config_mut().expand_empty_elements = true;
     left.read_event().map_err(bad_xml)?;
     right.read_event().map_err(bad_xml)?;
     let (mut x, mut y) = (Selection::new(), Selection::new());
     loop {
-        let (i, j) = (
-            left.buffer_position() as usize,
-            right.buffer_position() as usize,
-        );
-        let l = left.read_event().map_err(bad_xml)?;
-        let r = right.read_event().map_err(bad_xml)?;
+        let (i, l) = next_event(&mut left, text)?;
+        let (j, r) = next_event(&mut right, text)?;
         match (&l, &r) {
             (Event::Start(t), Event::Start(u)) | (Event::Empty(t), Event::Empty(u))
                 if t.name() == u.name()
@@ -260,12 +276,6 @@ pub(in crate::format::docx) fn pair(
                 return Ok([x, y]);
             },
             (Event::Start(_) | Event::Empty(_), _) => break,
-            // Pretty-printed choices and fallbacks can have different
-            // indentation. Preserve whitespace in actual text nodes.
-            (Event::Text(x), Event::Text(y))
-                if !text
-                    && x.iter().all(u8::is_ascii_whitespace)
-                    && y.iter().all(u8::is_ascii_whitespace) => {},
             (Event::End(x), Event::End(y)) if x == y => text = false,
             _ if l == r => {},
             _ => break,
@@ -281,7 +291,7 @@ pub(in crate::format::docx) struct Pair<'a> {
     pub copies: &'a [Story],
     pub paired: bool,
     start: usize,
-    owners: &'a [usize],
+    pub(in crate::format::docx) owners: &'a [usize],
 }
 
 /// Visit the copies of each logical text box in document order. Word groups

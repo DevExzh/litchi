@@ -335,7 +335,24 @@ impl Metadata {
             found = true;
             let copies = group.copies;
             if group.paired {
-                boxes::pair(&copies[0],&copies[1],&Default::default()).map_err(|_|crate::Error::new(crate::Code::UnsupportedCapability,format!("the copies of /body/textbox[{}] differ. Synchronize them in Word before tracking edits",index+1)))?;
+                boxes::pair(&copies[0], &copies[1], &Default::default()).map_err(|_| {
+                    crate::Error::new(
+                        crate::Code::UnsupportedCapability,
+                        format!("the copies of /body/textbox[{}] differ. Synchronize them in Word before tracking edits", index+1),
+                    )
+                })?;
+            }
+            let origin = litchi_core::xml::ReaderOrigin::of(main);
+            for &at in group.owners {
+                if !records.iter().any(|r| {
+                    r.source_offset().and_then(|pos| origin.offset(pos as u64)) == Some(at)
+                        && r.revision_type() == litchi_docx::revision::RevisionType::Insert
+                        && r.author() == Some(&self.author)
+                }) {
+                    return Err(refusal(
+                        "review the text box insertion or deletion before editing its contents",
+                    ));
+                }
             }
             for story in copies {
                 let mut tree = Tree::from_xml(story.xml.as_ref().clone(), Default::default())?;

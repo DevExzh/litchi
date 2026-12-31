@@ -469,3 +469,27 @@ fn different_copies_block_a_tracked_edit_even_with_warnings() {
         );
     }
 }
+
+#[test]
+fn word_can_compact_one_copy_while_preserving_the_other() {
+    let file = fixture("spacing");
+    let before = xml(&file, "document");
+    let fallback = before.split_once("<mc:Fallback").unwrap().1;
+    let expanded = fallback
+        .replace(
+            "<w:ins ",
+            r#"<w:ins xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        )
+        .replace("<w:r>", "\n    <w:r>");
+    let changed = replace(&file, fallback, &expanded);
+    for verb in ["accept", "reject"] {
+        let result = changed.apply(action("/revision", verb)).unwrap();
+        assert!(result.value().warnings.is_empty());
+        assert_eq!(
+            xml(result.file(), "document")
+                .matches(if verb == "accept" { ">NEW<" } else { ">OLD<" })
+                .count(),
+            2
+        );
+    }
+}
