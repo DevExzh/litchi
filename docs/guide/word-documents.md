@@ -191,6 +191,18 @@ when the mark has formatting of its own. An empty paragraph keeps the
 formatting on its mark. Reading the paragraph does not return these keys: read
 its runs instead.
 
+One DOCX `set` can format paragraphs and runs together. For example,
+`litchi set report.docx "/body/p[2], r[text='Total']" --prop bold=true`
+formats the second paragraph and each run containing exactly “Total”.
+A run selected with its paragraph receives the same character formatting
+once. A key such as `direction` sets the paragraph direction on selected
+paragraphs and the text direction on selected runs.
+
+Use keys that both kinds of target accept. For paragraph-only keys such
+as `align`, select paragraphs alone. When replacing text, select a paragraph
+or its runs separately because a replacement can remove the original runs.
+A `find` with formatting changes only the matching text.
+
 To see where DOCX text gets its formatting, use `get` or `find` on the
 paragraph or run at the default depth. Child listings and depth-zero views
 show local formatting only. For example, `effective.size` might be `14pt`
