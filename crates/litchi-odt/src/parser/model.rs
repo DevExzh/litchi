@@ -36,6 +36,22 @@ pub struct TrackChange {
     pub content: String,
 }
 
+impl TrackChange {
+    pub(crate) fn review_label(&self) -> String {
+        let kind = match self.change_type {
+            ChangeType::Insertion => "insertion",
+            ChangeType::Deletion => "deletion",
+            ChangeType::FormatChange => "format change",
+        };
+        let author = self
+            .author
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .unwrap_or("unknown author");
+        format!("{kind} {} by {author}", self.id)
+    }
+}
+
 /// Type of tracked change
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeType {

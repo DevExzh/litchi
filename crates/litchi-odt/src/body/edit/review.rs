@@ -268,19 +268,10 @@ impl BodyEdits {
                     && let Ok(changes) = body.revisions()
                     && let Some((i, change)) = changes.iter().enumerate().find(|(_, c)| c.id == id)
                 {
-                    let kind = match change.change_type {
-                        ChangeType::Insertion => "insertion",
-                        ChangeType::Deletion => "deletion",
-                        ChangeType::FormatChange => "format change",
-                    };
-                    let author = change
-                        .author
-                        .as_deref()
-                        .filter(|a| !a.is_empty())
-                        .unwrap_or("unknown author");
                     return Error::Unsupported(format!(
-                        "/revision[{}] ({kind} {id} by {author}) — {reason}",
-                        i + 1
+                        "/revision[{}] ({}) — {reason}",
+                        i + 1,
+                        change.review_label()
                     ));
                 }
                 Error::Unsupported(reason)

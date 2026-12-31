@@ -91,19 +91,9 @@ impl Body<'_> {
                 return Some(format!("unreadable revision history in {path}"));
             };
             if let Some(change) = history.changes.first() {
-                let kind = match change.change_type {
-                    crate::parser::ChangeType::Insertion => "insertion",
-                    crate::parser::ChangeType::Deletion => "deletion",
-                    crate::parser::ChangeType::FormatChange => "format change",
-                };
-                let author = change
-                    .author
-                    .as_deref()
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or("unknown author");
                 return Some(format!(
-                    "{path} contains an unlisted {kind} {} by {author}",
-                    change.id
+                    "{path} contains an unlisted {}",
+                    change.review_label()
                 ));
             }
         }

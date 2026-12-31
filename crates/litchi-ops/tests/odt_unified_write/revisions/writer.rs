@@ -409,3 +409,21 @@ fn a_partial_cell_range_cannot_remove_its_structurally_marked_row() {
     let result = review(&file, "/revision[1]", "reject");
     assert_eq!(text(&result, "/body/tbl[1]/tr[1]/tc[1]"), "retained");
 }
+
+#[test]
+fn an_incomplete_change_is_named_and_does_not_hide_complete_ones() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes xmlns:dc="http://purl.org/dc/elements/1.1/"><text:changed-region text:id="live"><text:insertion><office:change-info/></text:insertion></text:changed-region><text:changed-region text:id="incomplete"><text:insertion><office:change-info><dc:creator>Ada</dc:creator></office:change-info></text:insertion></text:changed-region></text:tracked-changes><text:p><text:change-start text:change-id="live"/>first<text:change-end text:change-id="live"/><text:change-start text:change-id="incomplete"/>later</text:p>"#,
+    );
+    assert_eq!(text(&file, "/revision[1]"), "first");
+    let err = file
+        .set(
+            "/revision",
+            litchi_ops::Props::from_wire([("action", "accept")]),
+        )
+        .unwrap_err();
+    for part in ["Ada", "/revision[2]", "insertion", "incomplete"] {
+        assert!(err.message().contains(part), "{}", err.message());
+    }
+}

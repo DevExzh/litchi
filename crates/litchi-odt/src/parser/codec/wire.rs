@@ -694,11 +694,21 @@ pub(crate) fn correlate_change_ranges(
             "incomplete change-range XML structure".to_string(),
         ));
     }
-    let incomplete = ranges
-        .pending
-        .keys()
-        .min()
-        .map(|id| format!("unclosed text:change-start for '{id}'"));
+    let incomplete = if ranges.pending.is_empty() {
+        None
+    } else {
+        changes
+            .iter()
+            .enumerate()
+            .find(|(_, c)| ranges.pending.contains_key(&c.id))
+            .map(|(i, c)| {
+                format!(
+                    "unclosed text:change-start for /revision[{}] ({})",
+                    i + 1,
+                    c.review_label()
+                )
+            })
+    };
     if incomplete.is_some() {
         changes.retain(|c| !ranges.pending.contains_key(&c.id));
     }
