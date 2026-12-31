@@ -307,26 +307,31 @@ impl RevisionEditor {
             candidate.commit()?;
         }
         if !shared {
-            let mut path = storage_path(storage_id);
-            let pool = object_pool_path();
-            let mut matches = self.package.child_storage_paths(&pool).filter(|p| {
-                p.last()
-                    .and_then(|s| s.strip_prefix('_')?.parse::<u32>().ok())
-                    == Some(storage_id)
-            });
-            if let Some(actual) = matches.next() {
-                if matches.next().is_some() {
-                    return Err(corrupted("ambiguous ObjectPool storage number"));
-                }
-                path = actual.to_vec();
-            }
-            candidate.package.remove_storage_at(&path)?;
+            self.remove_storage_from(&mut candidate, storage_id)?;
         }
         // The package changed after the last stream publication; a render
         // retained by that publication no longer shows it.
         candidate.release_retained_render();
         candidate.changed = true;
         *self = candidate;
+        Ok(())
+    }
+
+    pub(crate) fn remove_storage_from(&self, candidate: &mut Self, storage_id: u32) -> Result<()> {
+        let mut path = storage_path(storage_id);
+        let pool = object_pool_path();
+        let mut matches = self.package.child_storage_paths(&pool).filter(|p| {
+            p.last()
+                .and_then(|s| s.strip_prefix('_')?.parse::<u32>().ok())
+                == Some(storage_id)
+        });
+        if let Some(actual) = matches.next() {
+            if matches.next().is_some() {
+                return Err(corrupted("ambiguous ObjectPool storage number"));
+            }
+            path = actual.to_vec();
+        }
+        candidate.package.remove_storage_at(&path)?;
         Ok(())
     }
 
@@ -544,7 +549,7 @@ impl RevisionEditor {
     }
 
     /// How many object field separators name the storage `_<storage_id>`.
-    fn object_references(&self, storage_id: u32) -> Result<usize> {
+    pub(crate) fn object_references(&self, storage_id: u32) -> Result<usize> {
         self.characters_located_at(storage_id, true)
     }
 

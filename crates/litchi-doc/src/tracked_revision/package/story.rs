@@ -66,7 +66,7 @@ impl StorySlot {
         }
     }
 
-    const fn fields(self) -> usize {
+    pub(crate) const fn fields(self) -> usize {
         match self {
             Self::Main => PLCFFLD_MOM,
             Self::Footnote => 18,
@@ -286,14 +286,17 @@ impl RevisionEditor {
     /// fields and no drawing, note mark, page number character or edge of
     /// another range.
     pub(crate) fn story_range_is_free(&self, start: u32, end: u32) -> Result<bool> {
-        Ok(self.safe_markers(start, end, false)?
-            && !self.cp_tables.iter().any(|t| {
-                t.index != PLCFFLD_MOM
-                    && !super::advisory::is_advisory(t.index)
-                    && t.cps[..t.cps.len() - 1]
-                        .iter()
-                        .any(|&cp| cp > start && cp < end)
-            }))
+        Ok(self.safe_markers(start, end, false)? && !self.has_interior_anchor(start, end))
+    }
+
+    pub(crate) fn has_interior_anchor(&self, start: u32, end: u32) -> bool {
+        self.cp_tables.iter().any(|t| {
+            t.index != PLCFFLD_MOM
+                && !super::advisory::is_advisory(t.index)
+                && t.cps[..t.cps.len() - 1]
+                    .iter()
+                    .any(|&cp| cp > start && cp < end)
+        })
     }
 
     /// Whether the 0x01 at `cp` holds field data and no picture
