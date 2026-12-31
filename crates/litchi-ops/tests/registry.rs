@@ -63,6 +63,7 @@ fn registry_goldens_follow_enabled_formats() {
         if matches!(
             format,
             FileFormat::Doc
+                | FileFormat::Rtf
                 | FileFormat::Docx
                 | FileFormat::Xls
                 | FileFormat::Xlsx
