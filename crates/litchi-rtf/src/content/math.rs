@@ -462,7 +462,100 @@ pub struct MathStructure<'a> {
     pub children: Vec<MathStructureChild<'a>>,
 }
 
-/// An inert math zone anchored at a body-text position.
+/// An occurrence in source order. Body zones live in the body model.
+#[derive(Debug, Clone)]
+pub(crate) struct Equation {
+    pub(crate) place: Place,
+    pub(crate) source: ZoneSource,
+    pub(crate) has_deletion: bool,
+    pub(crate) base_size: u16,
+    /// Foreground palette index and half-point size (zero inherits the base).
+    pub(crate) runs: Vec<(u16, u16)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) enum ZoneSource {
+    #[default]
+    Opaque,
+    Body(usize),
+    // The raw model also indexes cell equations in the body stream, but
+    // their body offset cannot identify a cell during reconstruction.
+    Cell(usize),
+    Story(Box<MathZone<'static>>),
+}
+
+/// The enclosing story at the opening brace, also for opaque equations.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Place {
+    Body(usize),
+    Cell(crate::model::provenance::CellKey, bool),
+    Story(&'static str),
+}
+
+impl crate::raw::Tree<'_> {
+    /// The number of current equations and the first one's source location.
+    #[must_use]
+    pub fn equation_summary(&self) -> Option<(usize, String)> {
+        Some((
+            self.text_provenance().equations.len(),
+            self.equation_location(0)?,
+        ))
+    }
+
+    /// The indexed equation's path and enclosing story, in source order.
+    #[must_use]
+    pub fn equation_location(&self, index: usize) -> Option<String> {
+        let owner = match self.text_provenance().equations.get(index)?.place {
+            Place::Body(p) => format!("/body/p[{}]", p + 1),
+            Place::Cell((table, row, cell), nested) => {
+                let extra = if nested { " (nested table)" } else { "" };
+                format!(
+                    "/body/tbl[{}]/tr[{}]/tc[{}]{extra}",
+                    table + 1,
+                    row + 1,
+                    cell + 1
+                )
+            },
+            Place::Story(name) => name.to_owned(),
+        };
+        Some(format!("{owner} (/equation[{}])", index + 1))
+    }
+}
+
+impl crate::Package {
+    /// Number of native math destinations in source order across all stories.
+    /// Includes opaque equations and repeated header or footer definitions.
+    #[must_use]
+    pub fn equation_count(&self) -> usize {
+        self.raw().text_provenance().equations.len()
+    }
+
+    /// Byte offset and math zone index in the main paragraph text, excluding
+    /// table cells, field results, opaque equations and separate stories.
+    #[must_use]
+    pub fn equation_body_anchor(&self, index: usize) -> Option<(usize, usize)> {
+        let ZoneSource::Body(zone) = self.raw().text_provenance().equations.get(index)?.source
+        else {
+            return None;
+        };
+        Some((self.raw().math_zones().get(zone)?.position, zone))
+    }
+
+    /// Decoded native math destination at a zero-based source index.
+    /// Returns None for opaque equations and out-of-range indices.
+    #[must_use]
+    pub fn equation(&self, index: usize) -> Option<&MathZone<'_>> {
+        match &self.raw().text_provenance().equations.get(index)?.source {
+            ZoneSource::Body(index) | ZoneSource::Cell(index) => {
+                self.raw().math_zones().get(*index)
+            },
+            ZoneSource::Story(zone) => Some(zone),
+            ZoneSource::Opaque => None,
+        }
+    }
+}
+
+/// An inert math zone anchored in a text story.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathZone<'a> {
     /// Zone kind (inline or display).
@@ -471,7 +564,7 @@ pub struct MathZone<'a> {
     pub paragraph_properties: Option<MathProperties<'a>>,
     /// Ordered top-level objects.
     pub content: Vec<MathObject<'a>>,
-    /// UTF-8 byte offset in the document body text where the zone is anchored.
+    /// UTF-8 byte offset in the text story where the zone is anchored.
     pub position: usize,
 }
 

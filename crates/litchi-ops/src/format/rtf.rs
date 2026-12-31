@@ -7,6 +7,7 @@ pub(crate) mod breaks;
 mod cell;
 pub(crate) mod children;
 mod document;
+pub(crate) mod equation;
 pub(crate) mod links;
 mod nav;
 mod node;

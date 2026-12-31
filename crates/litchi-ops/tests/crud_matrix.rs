@@ -278,6 +278,7 @@ const SPECS: &[Spec] = &[
             // Sections, bookmarks, fields, a table of contents,
             // tab stops, a shape and a text box (hand-written).
             "unified-ops/acceptance-fixtures/parts.rtf",
+            "equations/word/forms.rtf",
         ],
     },
     Spec {
@@ -1617,6 +1618,20 @@ const RECIPES: &[Recipe] = &[
         fixture: "create() + add slide",
         parent: "/slide[1]",
         props: &[("src", MP3), ("poster", PNG)],
+        start: false,
+    },
+    Recipe {
+        format: "pptx",
+        element: "model3d",
+        fixture: "create() + add slide",
+        parent: "/slide[1]",
+        props: &[(
+            "src",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/microsoft-office/assets/colored-triangle-007.glb"
+            ),
+        )],
         start: false,
     },
     Recipe {

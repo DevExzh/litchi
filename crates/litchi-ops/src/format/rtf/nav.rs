@@ -541,6 +541,19 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, Kind::Equation) => {
+                let Some(index) = pick(select, package.equation_count()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.map(|index| {
+                    Node::top(
+                        doc,
+                        Kind::Equation,
+                        Item::Equation(index),
+                        Position::new(index),
+                    )
+                })))
+            },
             (Kind::Document, kind @ (Kind::Field | Kind::Toc)) => {
                 let indexes: Vec<usize> = super::parts::fields(doc, kind == Kind::Toc).collect();
                 let Some(ordinal) = pick(select, indexes.len()) else {

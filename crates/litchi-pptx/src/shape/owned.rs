@@ -286,7 +286,7 @@ struct Data {
 // other drawings does not need to parse any unselected choice.
 struct Zooms {
     source: Xml,
-    frames: OnceLock<Box<[super::zoom::Frame]>>,
+    frames: OnceLock<super::zoom::frame::Frames>,
 }
 
 enum Xml {
@@ -407,7 +407,9 @@ impl Scene {
         let source_math = processed.as_ref().map(|_| equation_markup(input.bytes()));
         let mut zooms = None;
         let xml = if let Some(processed) = processed {
-            if memchr::memmem::find(input.bytes(), b"Zm").is_some() {
+            if memchr::memmem::find(input.bytes(), b"Zm").is_some()
+                || memchr::memmem::find(input.bytes(), b"model3d").is_some()
+            {
                 zooms = Some(Box::new(Zooms {
                     source: input,
                     frames: OnceLock::new(),
@@ -607,12 +609,47 @@ impl Handle {
     /// The PowerPoint zoom represented by this fallback picture or group.
     #[must_use]
     pub fn zoom(&self) -> Option<&super::zoom::Frame> {
+        let (frame, model) = self.compatibility_frame()?;
+        model.is_none().then_some(frame)
+    }
+
+    /// PowerPoint frame and model metadata of a fallback picture. No media is read.
+    #[must_use]
+    pub fn model3d(&self) -> Option<(&super::zoom::Frame, &crate::model3d::Frame)> {
+        let (frame, model) = self.compatibility_frame()?;
+        Some((frame, model.as_ref()?))
+    }
+
+    /// Whether a replay of the model's geometry reproduces its scene markup.
+    /// Unrecognized or extended scenes need a warning on export.
+    #[must_use]
+    pub fn model3d_scene_matches(&self, fit: crate::model3d::Fit) -> bool {
+        let Some((frame, m)) = self.model3d() else {
+            return false;
+        };
+        let Some(source) = self.scene.data.zooms.as_ref() else {
+            return false;
+        };
+        let xml = source.source.bytes();
+        let [Some(x), Some(y), Some(z)] = m.rotation else {
+            return false;
+        };
+        let (transform, lighting) = fit.scene(
+            [x, y, z],
+            m.viewport
+                .unwrap_or_else(|| frame.bounds[2].min(frame.bounds[3])),
+        );
+        xml.get(m.transform.clone()) == Some(transform.as_bytes())
+            && xml.get(m.lighting.clone()) == Some(lighting.as_bytes())
+    }
+
+    fn compatibility_frame(&self) -> Option<&super::zoom::frame::Located> {
         let source = self.scene.data.zooms.as_ref()?;
         let id = self.view().id()?;
         let frames = source
             .frames
             .get_or_init(|| super::zoom::frame::list(source.source.bytes()));
-        frames.get(frames.binary_search_by_key(&id, |f| f.id).ok()?)
+        frames.find(id)
     }
 
     /// Zero-based depth-first pre-order position in the owning scene.

@@ -4619,7 +4619,7 @@ where
             } => (
                 value_from_record(record, Some(scan.formatting)).expect("a formula has a value"),
                 self.formulas.render(formula).or_else(|| {
-                    if matches!(value, FormulaValue::Empty) && metadata.always_calculate() {
+                    if matches!(value, FormulaValue::Empty) && metadata.pending_result {
                         crate::formula::render_cell_result(formula, None, true)
                     } else {
                         None
