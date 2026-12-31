@@ -120,6 +120,7 @@ pub(crate) struct TextProvenance {
     pub(crate) discarded_field_result_controls: bool,
     pub(crate) deleted_drawing_text: bool,
     pub(crate) removed_field: bool,
+    pub(crate) removed_note: bool,
     pub(crate) deletions:
         std::collections::BTreeMap<crate::review::DeletionStory, Vec<crate::review::DeletedRun>>,
 }
@@ -333,12 +334,22 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
-    /// Loss of deleted field instructions on conversion to other formats.
+    /// Loss of deleted field instructions or note references during conversion.
     #[must_use]
     pub fn deletion_warning(&self) -> Option<&'static str> {
-        self.model().text_provenance().removed_field.then_some(
-            "RTF deleted field content was omitted. Use the original file to restore field instructions and objects."
-        )
+        let p = self.model().text_provenance();
+        match (p.removed_field, p.removed_note) {
+            (true, true) => Some(
+                "RTF deleted field content and deleted note references were omitted. Use the original to restore them.",
+            ),
+            (true, false) => Some(
+                "RTF deleted field content was omitted. Use the original to restore instructions and objects.",
+            ),
+            (false, true) => Some(
+                "RTF deleted note references and their notes were omitted. Use the original to restore them.",
+            ),
+            _ => None,
+        }
     }
 
     /// Whether the deletion ends at the paragraph boundary before a body table.

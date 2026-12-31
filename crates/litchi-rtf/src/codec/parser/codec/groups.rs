@@ -229,6 +229,7 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::Control(ControlWord::Footnote | ControlWord::Endnote)) => {
                     // The deleted reference has no position in the current story.
+                    self.text_provenance.removed_note = true;
                     self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
                     self.states.pop();
                     return Ok(());

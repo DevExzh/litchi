@@ -55,7 +55,10 @@ impl crate::Package {
     #[must_use]
     pub fn has_story_deletions(&self) -> bool {
         let source = self.model().text_provenance();
-        !source.deletions.is_empty() || source.deleted_drawing_text || source.removed_field
+        !source.deletions.is_empty()
+            || source.deleted_drawing_text
+            || source.removed_field
+            || source.removed_note
     }
 
     /// Whether converting the plain text of a text box omits revision history.
