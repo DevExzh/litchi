@@ -84,7 +84,7 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         )
     };
     match (verb, element, context) {
-        ("set", _, "mixed-paragraph-run-fanout") => change(&b, "/body/p, r", &["align=center"]),
+        ("set", _, "overlapping-paragraph-run-text") => change(&b, "/body/p, r", &["text=Other"]),
         ("set", _, "complex-leaf-content") => {
             let file =
                 fixture("libreoffice-core/sw/qa/extras/layout/data/inline-textbox-position.docx");
@@ -135,25 +135,12 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     let body = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}}{\header First\par Second\par}\pard One {\b two}\par Other\par}";
     let file = open_bytes(body.as_slice()).unwrap();
     let run = "/body/p[1]/r[1]";
-    let cell = "/body/tbl[1]/tr[1]/tc[1]";
-    let grid = || {
-        open_bytes(
-            br"{\rtf1\ansi\trowd\clmgf\cellx1000\clmrg\cellx2000\pard\intbl A\cell B\cell\row}"
-                .as_slice(),
-        )
-        .unwrap()
-    };
     match (verb, element, context) {
+        ("set", "cell", "nested-table-find-replace") => rejected_batch(
+            &fixture("microsoft-office/word/word-tables-layout.rtf"),
+            r#"[{"command":"set","path":"/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]","props":{"find":"N2","replace":"New"}}]"#,
+        ),
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        ("set", "cell", "table-cell-find-replace") => rejected_batch(
-            &grid(),
-            r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"find":"A","replace":"X"}}]"#,
-        ),
-        ("set", "cell", "nested-table-cells") => change(
-            &grid(),
-            &format!("{cell}/tbl[1]/tr[1]/tc[1]"),
-            &["text=New"],
-        ),
         ("set", "hyperlink", "native-field-editor") => {
             let f = add(
                 &file,
@@ -210,7 +197,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             element,
             &["duplicateFrom=1", "title=Copy"],
         ),
-        ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(
             &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
             s,
@@ -257,11 +243,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             change(&shapes(), "/slide[1]/table[1]/tr[1]/tc[1]", &["colspan=2"])
         },
         ("set", "native-visibility-record") => change(&deck, s, &["transitionSpeed=fast"]),
-        ("set", "native-shape-preservation") => change(
-            &fixture("microsoft-office/powerpoint/powerpoint-visual-objects.ppt"),
-            "/slide[5]/group[1]/shape[1]",
-            &["x=1in"],
-        ),
         _ => panic!("PPT {element} {verb} {context}"),
     }
 }
@@ -281,12 +262,7 @@ fn pptx(f: &File, (verb, element, context): Operation) -> Result<()> {
             deck.add(parent, node).map(drop)
         },
         ("remove", "master-or-layout") => deck.remove("/slideMaster[1]/shape[1]").map(drop),
-        ("set", "native-shape-text-preservation") => change(
-            &fixture("libreoffice-core/sd/qa/unit/data/pptx/tdf89064.pptx"),
-            "/slide[1]/shape[1]",
-            &["bold=true"],
-        ),
-        ("set", "merged-cell-formatting") => {
+        ("set", "covered-cell-text") => {
             let grid = add(&deck, "/slide[1]", "table", &["rows=2", "cols=2"]);
             let merged = set(&grid, "/slide[1]/table[1]/tr[1]/tc[1]", &["colspan=2"]);
             change(&merged, "/slide[1]/table[1]/tr[1]/tc[2]", &["text=New"])
@@ -472,7 +448,7 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
 fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
     Some(match (fmt, op) {
         (Ppt, ("remove", "notes", "notes-page")) => {
-            "A shared or dangling notes reference requires inconsistent slide records."
+            "Three slides pointing to one page require inconsistent slide records."
         },
         (Xlsb, ("remove", "namedrange", "opaque-name-reference")) => {
             "Requires an opaque formula referencing a shifted name index."

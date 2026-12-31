@@ -84,13 +84,20 @@ fn group_connector_length_is_measured_on_the_slide() {
 }
 
 #[test]
-fn group_member_geometry_writes_stay_refused() {
-    let file = open(false);
-    let error = file
-        .set(
-            "/slide[5]/group[1]/shape[1]",
-            litchi_ops::props! { litchi_ops::Key::wire("x") => "1in" },
-        )
-        .unwrap_err();
-    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+fn a_member_moves_in_slide_units_and_the_group_follows() {
+    let group = "/slide[5]/group[1]";
+    let first = "/slide[5]/group[1]/shape[1]";
+    let second = "/slide[5]/group[1]/shape[2]";
+    for eager in [true, false] {
+        let source = open(eager);
+        let file = source
+            .set(
+                first,
+                litchi_ops::Props::from_wire([("x", "1in"), ("height", "2in")]),
+            )
+            .unwrap();
+        assert_eq!(geometry(&file, first), [914400, 2743200, 2743200, 1828800]);
+        assert_eq!(geometry(&file, group), [914400, 2743200, 9601200, 2286000]);
+        assert_eq!(geometry(&file, second), geometry(&source, second));
+    }
 }

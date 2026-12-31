@@ -355,7 +355,7 @@ fn unknown_predicate_negation_is_diagnostic_and_mutation_is_atomic() {
 }
 
 #[test]
-fn mixed_paragraph_and_run_query_refuses_before_any_assignment() {
+fn mixed_paragraph_and_run_query_requires_a_shared_key() {
     let original = open_source();
     let mixed = original
         .query("/body/p, r")
@@ -373,8 +373,9 @@ fn mixed_paragraph_and_run_query_refuses_before_any_assignment() {
             "/body/p, r",
             props! { litchi_ops::Key::wire("align") => "center" },
         )
-        .expect_err("one mutation cannot mix paragraph and run targets");
-    assert_code(error, Code::UnsupportedCapability);
+        .expect_err("align is not a run property");
+    assert_eq!(error.property_wire(), Some("align"));
+    assert_code(error, Code::UnsupportedProperty);
     assert_eq!(snapshot(&original, "/body/p[1]"), before_paragraph);
     assert_eq!(snapshot(&original, "/body/p[1]/r[1]"), before_run);
 }

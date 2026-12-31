@@ -45,8 +45,9 @@ impl Edit {
         self.stage(1, |edit| edit.ungroup(slide, id))
     }
 
-    /// Remove a direct drawing, including all members of a group or table,
-    /// its connector rules and unshared picture data.
+    /// Remove a drawing by ID, including all members of a group or table,
+    /// its connector rules and unshared picture data. A group with only one
+    /// remaining drawing dissolves into its parent.
     ///
     /// # Errors
     ///
