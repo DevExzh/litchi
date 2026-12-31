@@ -134,12 +134,6 @@ fn comment_target(node: &Node<'_>) -> Result<(Position, Position)> {
 #[derive(Debug, Clone)]
 pub(super) enum Action {
     Order(super::NativeTarget, Position),
-    Member(
-        super::NativeTarget,
-        std::sync::Arc<[usize]>,
-        Vec<litchi_ppt::slide_order::DrawingChange>,
-        Option<Position>,
-    ),
     Connect(super::NativeTarget, litchi_ppt::slide_order::Attachment),
     Table(
         super::NativeTarget,
@@ -181,9 +175,6 @@ impl Action {
             Self::Comment(slide, comment, change) => edit.set_comment(slide, comment, &change),
             Self::Connect(target, line) => super::connector::stage(&line, edit, target),
             Self::Order(target, position) => edit.set_shape_order(target, position),
-            Self::Member(group, path, changes, to) => {
-                edit.set_group_member(group, &path[1..], &changes, to)
-            },
             Self::Table(target, change, _) => edit.change_table(target, change),
             Self::CellText(target, row, col, text) => {
                 edit.set_table_cell_text(target, row, col, &text)

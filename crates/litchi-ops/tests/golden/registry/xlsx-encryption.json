@@ -7567,7 +7567,7 @@
       "context": "merge-native-preservation-guards",
       "code": "unsupported_capability",
       "followUp": "XLSX dependency-aware and compatibility-aware merge edits",
-      "reason": "A merge cannot discard data or overlap protected ranges, so clear the other cells and choose a free rectangle."
+      "reason": "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges."
     },
     {
       "subject": "operation",
@@ -7577,15 +7577,6 @@
       "code": "unsupported_property",
       "followUp": "XLSX row/column payload and table write admission",
       "reason": "Row and column layout targets cannot accept cell values, so set the values on a cell range."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "fill-replacement-opaque-content",
-      "code": "unsupported_property",
-      "followUp": "XLSX fill replacements that remove extended colors or stops",
-      "reason": "If a fill color or gradient stop has extension data, keep the fill type and stop positions when changing colors."
     },
     {
       "subject": "operation",
