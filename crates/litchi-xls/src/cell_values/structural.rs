@@ -267,6 +267,7 @@ pub(crate) use band::{Band, shift_cells};
 mod edge_history;
 #[cfg(test)]
 mod edge_tests;
+mod entry_cache;
 use edge_history::Cursor as EdgeCursor;
 pub(super) use edge_history::History;
 mod pivots;
@@ -2066,7 +2067,7 @@ fn rewrite_worksheet(
     let worksheet = workbook
         .get(start..end)
         .ok_or_else(|| Error::InvalidData("worksheet range is outside Workbook".into()))?;
-    let mut replacement = rebuild_sheet(
+    let replacement = rebuild_sheet(
         worksheet,
         start,
         sheet,
@@ -2075,7 +2076,6 @@ fn rewrite_worksheet(
         layout,
         shared_strings,
     )?;
-    anchors::retarget(&mut replacement, source, operations)?;
     replace_range_and_adjust_bounds(workbook, start, end, &replacement)
 }
 
@@ -2814,6 +2814,11 @@ fn rebuild_sheet(
     }
     apply_row_layout(&mut rows, layout)?;
     patch_row_extents(&mut rows)?;
+    if let RowEdit::Changes(source, changes, _) = edit {
+        // The array layout check must see shared peers pointing at their
+        // new owner before another array can claim their original anchor.
+        anchors::retarget(anchors::Cells::Rows(&mut rows), source, changes)?;
+    }
 
     // Without INDEX, the records from DEFCOLWIDTH on stand where the
     // records after INDEX stand.
@@ -2949,7 +2954,9 @@ fn rebuild_sheet(
         },
         Some(stored)
             if inclusive(computed)
-                && stored == (computed.0, computed.1 - 1, computed.2, computed.3 - 1) =>
+                && stored == (computed.0, computed.1 - 1, computed.2, computed.3 - 1)
+                // Array participants must lie inside the exclusive bounds.
+                && !raw_records(&new_rows)?.iter().any(|r| r.kind == ARRAY) =>
         {
             stored
         },
@@ -3103,6 +3110,11 @@ fn replace_rowless_cells(
         });
     }
     output.extend_from_slice(&worksheet[copied..]);
+    anchors::retarget(anchors::Cells::Rowless(&mut output), source, operations)?;
+    if top.iter().any(|(_, r)| r.kind == entry_cache::ENT_EX_U2) {
+        let records = raw_records(&output)?;
+        entry_cache::discard(&mut output, &records);
+    }
     Ok(output)
 }
 
@@ -3258,7 +3270,7 @@ fn axis_shift(operation: &StructuralChange) -> Option<AxisShift> {
 }
 
 fn patch_coordinate_dependencies(
-    worksheet: &mut [u8],
+    worksheet: &mut Vec<u8>,
     operations: &[&StructuralChange],
     source: Option<(&[u8], &[RawRecord])>,
 ) -> Result<()> {
@@ -3311,6 +3323,7 @@ fn patch_coordinate_dependencies(
         };
         patch_drawing_stream(worksheet, &records, shift, sizes.as_ref())?;
     }
+    entry_cache::discard(worksheet, &records);
     Ok(())
 }
 

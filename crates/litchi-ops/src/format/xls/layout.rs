@@ -174,6 +174,15 @@ pub(crate) fn add_axis(
     Ok((commit, axis_path(sheet, axis, index)))
 }
 
+fn axis_error(error: litchi_xls::EditError) -> Error {
+    match error {
+        litchi_xls::EditError::CellValues(litchi_xls::Error::UnsupportedFeature(reason)) => {
+            Error::new(Code::UnsupportedCapability, reason).with_format(FileFormat::Xls)
+        },
+        other => native_edit_error(other),
+    }
+}
+
 impl Xls {
     fn insert_span(
         &self,
@@ -201,7 +210,7 @@ impl Xls {
         let mut edit = self
             .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
             .edit()
-            .map_err(native_edit_error)?;
+            .map_err(axis_error)?;
         let native = match direction {
             CellShift::Down => edit.insert_rows(sheet, index as u16, count as u16),
             CellShift::Right => edit.insert_columns(sheet, index as u8, count as u8),
@@ -211,20 +220,23 @@ impl Xls {
         .and_then(|()| edit.commit());
         match native {
             Ok(commit) => finish_commit(self, commit, count, limits),
-            Err(litchi_xls::package::edit::Error::CellValues(litchi_xls::Error::Refused(r)))
+            Err(litchi_xls::EditError::CellValues(litchi_xls::Error::Refused(r)))
                 if r.kind() == litchi_core::edit::RefusalKind::UnsupportedOperation
                     && r.operation() == "edit cells" =>
             {
                 let edit = self.feature_edit(limits.max_snapshot_bytes())?;
                 let changed = edit
                     .shift_lines(sheet, index as u16, count as u16, direction)
-                    .map_err(super::feature_write::native)?;
+                    .map_err(|error| match error {
+                        litchi_xls::sheet_features::edit::Error::Records(e) => axis_error(e.into()),
+                        other => super::feature_write::native(other),
+                    })?;
                 if !changed.diagnostics().changed() {
                     return Err(refusal(Code::UnsupportedCapability, r.reason()));
                 }
                 self.publish_features(changed, limits)
             },
-            Err(e) => Err(native_edit_error(e)),
+            Err(e) => Err(axis_error(e)),
         }
     }
 }

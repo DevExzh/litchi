@@ -476,3 +476,167 @@ fn conflicting_content_and_invalid_inputs_fail_in_either_order() {
         }
     }
 }
+
+/// Excel refuses to open a worksheet whose cache of formula cells (`EntExU2`)
+/// lists a cell among the results of a what-if table.
+#[test]
+fn a_what_if_table_never_covers_a_cell_in_the_formula_cache() {
+    // One cached entry of Sheet1. Its cell is H6: row index 5, column index 7.
+    let listed = [2, 0, 5, 0, 1, 0, 9, 9, 7, 0, 0, 0];
+    let lists_h6 = |bytes: &[u8]| bytes.windows(listed.len()).any(|w| w == listed);
+    let book = open_owner(GROUPS, false);
+    assert!(lists_h6(GROUPS));
+
+    let mut over = BatchItem::new("set");
+    over.path = Some("/Sheet1/H6:H7".into());
+    over.props = Some(Props::new().with(Key::wire("formula"), "TABLE(,A20)"));
+    // Two new columns move this table from F5:F6 onto H6.
+    let mut beside = over.clone();
+    beside.path = Some("/Sheet1/F5:F6".into());
+    let mut column = BatchItem::new("add");
+    column.parent = Some("/Sheet1".into());
+    column.kind = Some("column".into());
+    column.props = Some(Props::new().with(Key::wire("name"), "A"));
+
+    for items in [vec![over], vec![beside, column.clone(), column]] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changed = book.batch(items.clone(), mode).unwrap();
+            assert!(!lists_h6(&changed.file().to_bytes().unwrap()));
+            let undone = changed.patch().inverse().apply(changed.file()).unwrap();
+            assert_eq!(undone.to_bytes().unwrap(), GROUPS);
+        }
+    }
+}
+
+#[test]
+fn a_cache_collision_cannot_move_to_another_table() {
+    let book = open_owner(GROUPS, true);
+    let low = assign("H6:H7", "formula", "TABLE(,A20)");
+    let high = assign("H32774:H32775", "formula", "TABLE(,A20)");
+    for items in [[low.clone(), high.clone()], [high, low]] {
+        let step = book.batch(items, BatchMode::Atomic).unwrap();
+        let changed = step.file().to_bytes().unwrap();
+        for upper in [0, 128] {
+            let entry = [2, 0, 5, upper, 1, 0, 9, 9, 7, 0, 0, 0];
+            assert!(!changed.windows(entry.len()).any(|w| w == entry));
+        }
+        assert_eq!(
+            step.patch()
+                .inverse()
+                .apply(step.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            GROUPS
+        );
+    }
+}
+
+#[test]
+fn replacing_the_shared_anchor_retargets_every_surviving_pointer() {
+    for eager in [true, false] {
+        let book = open_owner(SHARED, eager);
+        for (range, peer) in [("B2", "B3"), ("B2:B4", "B5"), ("A12:C12", "D12")] {
+            let mut item = assign(range, "arrayformula", "A1");
+            item.path = Some(format!("/sheet[1]/{range}").into());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let step = book.batch([item.clone()], mode).unwrap();
+                let bytes = step.file().to_bytes().unwrap();
+                let saved = open_owner(&bytes, eager);
+                let at = format!("/sheet[1]/{}", range.split(':').next().unwrap());
+                assert_eq!(property(&saved, &at, "arrayref").as_deref(), Some(range));
+                for cell in [peer, if peer == "D12" { "H12" } else { "B8" }] {
+                    let path = format!("/sheet[1]/{cell}");
+                    for key in ["formula", "cachedValue"] {
+                        let expected = property(&book, &path, key).unwrap();
+                        assert_eq!(property(&saved, &path, key), Some(expected), "{path}");
+                    }
+                }
+                assert_eq!(
+                    step.patch()
+                        .inverse()
+                        .apply(step.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    SHARED
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shifts_name_the_group_they_would_split() {
+    use litchi_ops::{NewNode, Placement};
+    let book = open_owner(GROUPS, false);
+    for (axis, index, label) in [("row", 4, "J4:J7"), ("column", 13, "M4:P7")] {
+        let err = book
+            .add(
+                "/Sheet1",
+                NewNode::wire(axis).at(Placement::Position(litchi_core::Position::new(index))),
+            )
+            .unwrap_err();
+        assert!(err.message().contains(label), "{err}");
+    }
+    let array = create(FileFormat::Xls)
+        .unwrap()
+        .apply(assign("C4:D7", "arrayformula", "A4:B7*2"))
+        .unwrap();
+    for path in ["/Sheet1/row[5]", "/Sheet1/col[D]"] {
+        let err = array.file().remove(path).unwrap_err();
+        assert!(err.message().contains("C4:D7"), "{err}");
+    }
+}
+
+#[test]
+fn array_results_fit_the_regenerated_dimensions() {
+    for path in [
+        "poi/test-data/spreadsheet/SimpleWithColours.xls",
+        "govdocs1/xls/510875.xls",
+    ] {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data")
+                .join(path),
+        )
+        .unwrap();
+        let book = open_owner(&bytes, false);
+        let target = "/sheet[1]/A1";
+        let step = book
+            .edit(|tx| tx.set(target, props! {Key::wire("arrayformula")=>"B2+1"}))
+            .unwrap();
+        let saved = open_owner(&step.file().to_bytes().unwrap(), true);
+        assert_eq!(property(&saved, target, "formula").as_deref(), Some("B2+1"));
+        assert_eq!(
+            step.patch()
+                .inverse()
+                .apply(step.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn a_constant_array_retains_its_formula_on_read_and_replay() {
+    let source = create(FileFormat::Xls).unwrap();
+    let step = source
+        .apply(assign("B2:C3", "arrayformula", "{1,2;3,4}*A1"))
+        .unwrap();
+    let book = open_owner(&step.file().to_bytes().unwrap(), false);
+    assert_eq!(
+        property(&book, "/Sheet1/C3", "formula").as_deref(),
+        Some("{1,2;3,4}*A1")
+    );
+    let dump = book.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = source.batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            property(replay.file(), "/Sheet1/B2", "formula"),
+            property(&book, "/Sheet1/C3", "formula")
+        );
+    }
+}

@@ -46,6 +46,11 @@ impl Xls {
         structure::admit(count, count * super::WRITE_ENTRY_OVERHEAD, limits)?;
         let edit = self.feature_edit(limits.max_snapshot_bytes())?;
         let native = edit.shift_cells(sheet, area, dir).map_err(|e| match e {
+            Leaf::Records(litchi_xls::Error::UnsupportedFeature(reason)) => {
+                Error::new(Code::UnsupportedProperty, reason)
+                    .with_format(FileFormat::Xls)
+                    .with_property_wire(key)
+            },
             Leaf::Refused(reason) => {
                 invalid(Code::UnsupportedProperty, reason.reason()).with_property_wire(key)
             },

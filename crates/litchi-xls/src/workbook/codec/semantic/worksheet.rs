@@ -6,7 +6,7 @@ use super::super::wire::{SharedFormulaTemplate, parse_shared_formula_template};
 use super::cells::{CellSlot, CellStore};
 use crate::cell::{Cell, Scalar};
 use crate::error::{Error, Result};
-use crate::formula::{FormulaContext, ptg_exp_anchor, render_cell};
+use crate::formula::{FormulaContext, ptg_exp_anchor, render_array};
 use crate::formula_metadata::array::{self, Owner as ArrayFormula};
 use crate::formula_metadata::{Cell as FormulaCell, Defect as FormulaDefect, FlagDefect};
 use crate::leniency::{EncodingDefect, RecordRepairs, ToleranceReport, WorksheetDefect};
@@ -813,6 +813,10 @@ impl<R: Read + Seek> Reader<R> {
                             parsed_dimensions.last_col,
                         )?;
                         dimensions = Some(parsed_dimensions);
+                    } else if dimensions.is_none() && let Some(prefix) = record.payload().get(..14) {
+                        // Some exporters append private bytes. Use the checked
+                        // BIFF8 prefix for array bounds and leave the tail intact.
+                        dimensions = DimensionsRecord::parse(prefix).ok();
                     }
                 }
                 0x0201 | 0x0203 | 0x027E | 0x00FD => { // Blank, Number, RK, LabelSst
@@ -1238,8 +1242,8 @@ impl<R: Read + Seek> Reader<R> {
                     });
                 }
                 if let Some(cell) = cell {
-                    let rendered = rendered
-                        .get_or_insert_with(|| render_cell(owner.tokens(), formula_context));
+                    let rendered =
+                        rendered.get_or_insert_with(|| render_array(owner, formula_context));
                     cell.set_rendered_formula_arc(rendered.clone());
                     let attached = cell.set_array_formula(Arc::clone(owner));
                     debug_assert!(attached, "a Formula slot holds a Formula cell");
