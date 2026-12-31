@@ -161,7 +161,15 @@ fn compact_paragraphs(out: &mut Out) {
         .as_ref()
         .map_or(0, |stories| stories.operations());
     if out.items.len() + stories > crate::transaction::SemanticLimits::default().max_operations() {
+        // A table containing a chart can still have its own add command.
+        // Update its pending layout index while compacting the prefix.
+        let mut entries = out.docx_tables.entries.iter_mut().peekable();
+        let (mut index, mut removed) = (0, 0);
         out.items.dedup_by(|run, paragraph| {
+            index += 1;
+            if let Some(table) = entries.next_if(|t| t.add == index) {
+                table.add -= removed;
+            }
             if paragraph.kind.as_deref() == Some("paragraph")
                 && paragraph.parent.as_deref() == Some("/body")
                 && paragraph.props.is_none()
@@ -174,6 +182,7 @@ fn compact_paragraphs(out: &mut Out) {
                 })
             {
                 paragraph.props = run.props.take();
+                removed += 1;
                 true
             } else {
                 false

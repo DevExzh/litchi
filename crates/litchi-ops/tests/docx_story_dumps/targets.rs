@@ -329,3 +329,23 @@ fn list_levels_name_omitted_paragraph_style_links() {
             .any(|w| w.message().contains("pStyle"))
     );
 }
+
+#[test]
+fn a_chart_table_after_many_simple_paragraphs_keeps_its_grid_command() {
+    let cell = "/body/tbl[2]/tr[1]/tc[1]/p[1]";
+    let chart = NewNode::wire("chart").prop(Key::wire("data"), "Sales:1,2,3");
+    let file = super::styles::styled().add(cell, chart).unwrap().file;
+    let source = modify(&file, MAIN, |s| {
+        s.replace(
+            "<w:body>",
+            &format!("<w:body>{}", super::paragraph("Before").repeat(5100)),
+        )
+    });
+    let dump = source.dump().unwrap();
+    assert!(dump.items().len() <= 10000);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("chart"))
+    );
+}
