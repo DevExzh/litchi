@@ -1699,7 +1699,7 @@ impl WorkEdit {
             return Ok(Commit::from_parts(source.clone(), patch, diagnostics));
         }
         if let Some(commit) =
-            source.release_removed_content(&patch, diagnostics.operations(), budget)?
+            source.release_removed_content(&file, &patch, diagnostics.operations(), budget)?
         {
             return Ok(commit);
         }
