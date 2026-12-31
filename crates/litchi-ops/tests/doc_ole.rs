@@ -307,6 +307,13 @@ fn text_box_objects_are_numbered_within_their_own_box() {
         std::fs::read(&last.path).unwrap()
             == stream(BOXES, &["ObjectPool", "_1860247804", "Package"])
     );
+    let workbook = dir.path().join("second.xlsx");
+    file.extract(boxes[1].0, &workbook, Overwrite::Refuse)
+        .unwrap();
+    assert!(
+        std::fs::read(workbook).unwrap()
+            == stream(BOXES, &["ObjectPool", "_1860247803", "Package"])
+    );
     assert!(file.to_bytes().unwrap() == BOXES);
 }
 
