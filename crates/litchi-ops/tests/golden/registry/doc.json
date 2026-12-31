@@ -633,6 +633,10 @@
         {
           "element": "picture",
           "pathSegment": "picture"
+        },
+        {
+          "element": "ole",
+          "pathSegment": "ole"
         }
       ],
       "properties": {
@@ -7776,6 +7780,87 @@
     },
     {
       "format": "doc",
+      "element": "ole",
+      "parent": "paragraph",
+      "elementAliases": [
+        "embed",
+        "object",
+        "oleobject"
+      ],
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/ole[M]"
+        ]
+      },
+      "properties": {
+        "objectType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "progId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "linked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "display": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "doc",
       "element": "revision",
       "parent": "document",
       "operations": {
@@ -8130,13 +8215,6 @@
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "ole",
-      "code": "unsupported_capability",
-      "followUp": "DOC embedded objects as `ole` nodes",
-      "reason": "this native DOC concept is not yet projected into generic paths and queries"
-    },
     {
       "subject": "element",
       "element": "watermark",

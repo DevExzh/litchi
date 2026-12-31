@@ -1463,7 +1463,8 @@ impl Pptx {
                     },
                 ),
                 (TextKind::Cell, Item::Cell(cell)) => {
-                    let (target, cells) = merge::target(cell, values.span)?;
+                    let (target, cells) = merge::target(cell, &values)
+                        .map_err(|e| super::request::spelled(props, e))?;
                     area = cells;
                     (cell.table.container, target)
                 },
