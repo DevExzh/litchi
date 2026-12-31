@@ -31,6 +31,7 @@ pub struct Parser<'a> {
     memory_expression_ends: Vec<usize>,
     control_flow_targets: Vec<usize>,
     pub(crate) legacy_jumps: bool,
+    pub(crate) display_offsets: bool,
     base_cell: Option<(u32, u32)>,
     limits: crate::raw::Limits,
 }
@@ -51,6 +52,7 @@ impl<'a> Parser<'a> {
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
             legacy_jumps: false,
+            display_offsets: false,
             base_cell: None,
             limits,
         }
@@ -68,6 +70,7 @@ impl<'a> Parser<'a> {
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
             legacy_jumps: false,
+            display_offsets: false,
             base_cell: None,
             limits,
         }
@@ -90,6 +93,7 @@ impl<'a> Parser<'a> {
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
             legacy_jumps: false,
+            display_offsets: false,
             base_cell: Some((row, col)),
             limits,
         }
@@ -113,6 +117,7 @@ impl<'a> Parser<'a> {
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
             legacy_jumps: false,
+            display_offsets: false,
             base_cell: Some((row, col)),
             limits,
         }
@@ -815,25 +820,39 @@ impl<'a> Parser<'a> {
         let col_last_data = read_u16_le_at(self.data, self.offset + 10)?;
         self.offset += 12;
 
-        let col_first_relative = (col_first_data & 0x4000) != 0;
-        let row_first_relative = (col_first_data & 0x8000) != 0;
-        let col_last_relative = (col_last_data & 0x4000) != 0;
-        let row_last_relative = (col_last_data & 0x8000) != 0;
-        let (row_first, col_first) = self.resolve_reference(
+        let mut col_first_relative = (col_first_data & 0x4000) != 0;
+        let mut row_first_relative = (col_first_data & 0x8000) != 0;
+        let mut col_last_relative = (col_last_data & 0x4000) != 0;
+        let mut row_last_relative = (col_last_data & 0x8000) != 0;
+        let (mut row_first, mut col_first) = self.resolve_reference(
             row_first_data,
             col_first_data & 0x3FFF,
             row_first_relative,
             col_first_relative,
             offset_reference,
         )?;
-        let (row_last, col_last) = self.resolve_reference(
+        let (mut row_last, mut col_last) = self.resolve_reference(
             row_last_data,
             col_last_data & 0x3FFF,
             row_last_relative,
             col_last_relative,
             offset_reference,
         )?;
-        Range::new(row_first, row_last, col_first, col_last)?;
+        // A relative end may pass a fixed one. Excel displays a shared
+        // formula in operand order, but an ordinary area stores ordered
+        // bounds, each with its own row and column anchoring.
+        if offset_reference && !self.display_offsets {
+            if row_first > row_last {
+                std::mem::swap(&mut row_first, &mut row_last);
+                std::mem::swap(&mut row_first_relative, &mut row_last_relative);
+            }
+            if col_first > col_last {
+                std::mem::swap(&mut col_first, &mut col_last);
+                std::mem::swap(&mut col_first_relative, &mut col_last_relative);
+            }
+        } else if !offset_reference {
+            Range::new(row_first, row_last, col_first, col_last)?;
+        }
 
         Ok(Token::AreaRef {
             row_first,

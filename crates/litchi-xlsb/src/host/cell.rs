@@ -94,6 +94,7 @@ impl CheckedFormula {
             Some((row, col)) => Parser::with_base_cell_and_extra(tokens, extra, row, col, limits),
             None => Parser::with_extra(tokens, extra, limits),
         };
+        parser.display_offsets = true;
         let expression = parser
             .parse()
             .and_then(|tokens| Compiler::try_tokens_to_string_with_resolution(&tokens, context));
