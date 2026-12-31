@@ -658,7 +658,16 @@ pub(super) fn document(
         }
     }
     if styled && !out.docx_stories.as_ref().is_some_and(|s| s.has_styles()) {
-        warn(out, "dump could not import DOCX table style borders, shading, cell margins, conditional formatting and default typography together".into());
+        let tables = doc
+            .cached_body()
+            .is_some_and(|b| b.count(litchi_docx::BlockKind::Table) != 0)
+            || out.docx_stories.as_ref().is_some_and(|s| s.related_table());
+        let message = if tables {
+            "dump could not import DOCX table style borders, shading, cell margins, conditional formatting and default typography together"
+        } else {
+            "dump skipped the DOCX default typography"
+        };
+        warn(out, message.into());
     }
     Ok(())
 }

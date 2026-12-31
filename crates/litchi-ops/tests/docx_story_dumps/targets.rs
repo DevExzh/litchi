@@ -263,3 +263,20 @@ fn missing_font_and_spacing_do_not_replace_the_target_language() {
         }
     }
 }
+
+#[test]
+fn a_header_without_a_table_only_warns_about_missing_typography() {
+    let dump = sample("word/review/hdr.docx").dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .all(|w| !w.message().contains("table style"))
+    );
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("typography"))
+            .count(),
+        1
+    );
+}
