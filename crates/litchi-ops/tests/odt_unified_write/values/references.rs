@@ -70,3 +70,26 @@ fn totals_from_all_four_corners_lose_stale_results() {
         check(&new, TOTAL, &[("value", "67")]);
     }
 }
+
+#[test]
+fn a_range_crossing_a_merged_row_uses_the_actual_endpoint_cells() {
+    let first = r#"<table:table-cell table:number-columns-spanned="2"><text:p>11</text:p></table:table-cell><table:covered-table-cell/><table:table-cell><text:p>13</text:p></table:table-cell><table:table-cell><text:p>14</text:p></table:table-cell>"#;
+    let second = "<table:table-cell><text:p>1</text:p></table:table-cell>".repeat(4);
+    let file = table(first, &second, "C1:A2");
+    let change = |path| file.set(path, props! {Key::wire("value")=>500}).unwrap();
+    assert_eq!(
+        prop(&change("/body/tbl[1]/tr[2]/tc[4]"), TOTAL, "value"),
+        None
+    );
+    let invalid = file.set(
+        TOTAL,
+        props! {Key::wire("value")=>99,Key::wire("formula")=>"SUM <D1:A2>"},
+    );
+    assert_eq!(invalid.unwrap_err().code(), Code::UnsupportedProperty);
+    let narrow = table(first, &second, "B1:C2");
+    for (col, expected) in [(2, Some("66")), (3, None), (4, Some("66"))] {
+        let path = format!("/body/tbl[1]/tr[2]/tc[{col}]");
+        let edited = narrow.set(&path, props! {Key::wire("value")=>500}).unwrap();
+        assert_eq!(prop(&edited, TOTAL, "value").as_deref(), expected);
+    }
+}

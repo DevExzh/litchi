@@ -160,7 +160,7 @@ impl BodyEdits {
 
             for token in expr.split('<').skip(1) {
                 if let Some((reference, _)) = token.split_once('>')
-                    && let Some(area) = grid.area(at.table, reference)
+                    && let Some(area) = grid.area(at.first.table, reference)
                 {
                     let next =
                         shifted.partition_point(|&row| row < (area.first.table, area.first.row));
@@ -171,7 +171,7 @@ impl BodyEdits {
                         if mark(id) {
                             changes.push((usize::MAX, id));
                         }
-                    } else if grid.cell(area.first).is_some() && grid.cell(area.last).is_some() {
+                    } else {
                         readers.push((area, id));
                     }
                 }

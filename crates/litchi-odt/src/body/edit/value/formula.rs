@@ -2,6 +2,7 @@
 //! Resolve both endpoints against the original table, once per document.
 
 use super::{Body, Kind, Node, NodeId, Ns};
+
 #[derive(Debug, Default)]
 struct Table {
     name: String,
@@ -13,7 +14,7 @@ struct Table {
 pub(in crate::body) struct Grid {
     tables: Vec<Table>,
     /// In the order of the addresses.
-    cells: Vec<(Address, NodeId)>,
+    cells: Vec<(Area, NodeId)>,
     /// One more than the place in `cells` for each node, or zero.
     places: Vec<u32>,
     levels: std::sync::OnceLock<Vec<u32>>,
@@ -27,17 +28,20 @@ pub(super) struct Address {
     pub col: usize,
 }
 
-#[derive(Clone, Copy)]
+/// Occupied grid slots, including the covered slots of a merged cell.
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Area {
     pub first: Address,
     pub last: Address,
 }
 
 impl Area {
-    pub(super) fn contains(self, at: Address) -> bool {
-        self.first.table == at.table
-            && (self.first.row..=self.last.row).contains(&at.row)
-            && (self.first.col..=self.last.col).contains(&at.col)
+    pub(super) fn contains(self, at: Area) -> bool {
+        self.first.table == at.first.table
+            && self.first.row <= at.first.row
+            && at.last.row <= self.last.row
+            && self.first.col <= at.first.col
+            && at.last.col <= self.last.col
     }
 }
 
@@ -86,13 +90,13 @@ impl Grid {
                         skip -= 1;
                         continue;
                     }
+                    let height = span(cell, "number-rows-spanned");
                     let width = if covered {
                         tall.iter()
                             .find(|(col, _, _)| *col == stored)
                             .map_or(1, |(_, width, _)| *width)
                     } else {
                         let width = span(cell, "number-columns-spanned");
-                        let height = span(cell, "number-rows-spanned");
                         if height > 1 {
                             tall.push((stored, width, row.saturating_add(height - 1)));
                         }
@@ -102,9 +106,14 @@ impl Grid {
                     let at = Address {
                         table: grid.tables.len(),
                         row,
-                        col: cells.len(),
+                        col: stored,
                     };
-                    grid.cells.push((at, cell.id()));
+                    let last = Address {
+                        row: row.saturating_add(height - 1),
+                        col: stored.saturating_add(width - 1),
+                        ..at
+                    };
+                    grid.cells.push((Area { first: at, last }, cell.id()));
                     grid.places[cell.id().0 as usize] = grid.cells.len() as u32;
                     cells.push(cell.id());
                 }
@@ -120,13 +129,13 @@ impl Grid {
             .writer_grid
             .get_or_init(|| Box::new(Self::build(body)))
     }
-    pub(super) fn address(&self, id: NodeId) -> Option<Address> {
+    pub(super) fn address(&self, id: NodeId) -> Option<Area> {
         self.place(id).map(|place| self.cells[place].0)
     }
     fn place(&self, id: NodeId) -> Option<usize> {
         (*self.places.get(id.0 as usize)? as usize).checked_sub(1)
     }
-    pub(super) fn cell(&self, at: Address) -> Option<NodeId> {
+    fn cell(&self, at: Address) -> Option<NodeId> {
         self.tables
             .get(at.table)?
             .rows
@@ -137,14 +146,12 @@ impl Grid {
 
     fn point(&self, table: usize, s: &str) -> Option<Address> {
         let (table, local) = if let Some((name, local)) = s.rsplit_once('.') {
-            {
-                let mut named = (0..self.tables.len()).filter(|&i| self.tables[i].name == name);
-                let table = named.next()?;
-                if named.next().is_some() {
-                    return None;
-                }
-                (table, local)
+            let mut named = (0..self.tables.len()).filter(|&i| self.tables[i].name == name);
+            let table = named.next()?;
+            if name.is_empty() || named.next().is_some() {
+                return None;
             }
+            (table, local)
         } else {
             (table, s)
         };
@@ -162,7 +169,7 @@ impl Grid {
             col: col - 1,
         })
     }
-    pub(super) fn area(&self, table: usize, text: &str) -> Option<Area> {
+    fn endpoints(&self, table: usize, text: &str) -> Option<[NodeId; 2]> {
         let (from, to) = text
             .split_once(':')
             .map_or((text, None), |(a, b)| (a, Some(b)));
@@ -172,19 +179,43 @@ impl Grid {
         } else {
             first
         };
-        // Writer also reads a range from its other corners.
-        (first.table == last.table).then(|| Area {
-            first: Address {
-                table: first.table,
-                row: first.row.min(last.row),
-                col: first.col.min(last.col),
-            },
-            last: Address {
-                table: first.table,
-                row: first.row.max(last.row),
-                col: first.col.max(last.col),
-            },
-        })
+        if first.table != last.table {
+            return None;
+        }
+        Some([self.cell(first)?, self.cell(last)?])
+    }
+
+    // Resolve the two Writer names before ordering the physical corners.
+    // B1 can occupy the same column as C2 in a row with a horizontal merge.
+    fn bounds(&self, [a, b]: [NodeId; 2]) -> Option<Area> {
+        if a == b {
+            return self.address(a);
+        }
+        let a = self.address(a)?;
+        let b = self.address(b)?;
+        let table = a.first.table;
+        let mut first = Address {
+            table,
+            row: a.first.row.min(b.first.row),
+            col: a.first.col.min(b.first.col),
+        };
+        let last = Address {
+            table,
+            row: a.last.row.max(b.last.row),
+            col: a.last.col.max(b.last.col),
+        };
+        // Writer starts at a complete cell in the top row.
+        let row = &self.tables[table].rows[first.row];
+        let pos = row.partition_point(|&id| {
+            self.address(id)
+                .is_some_and(|cell| cell.first.col < first.col)
+        });
+        first.col = self.address(*row.get(pos)?)?.first.col;
+        Some(Area { first, last })
+    }
+
+    pub(super) fn area(&self, table: usize, text: &str) -> Option<Area> {
+        self.bounds(self.endpoints(table, text)?)
     }
 }
 
@@ -277,12 +308,12 @@ impl Node<'_> {
             }
             let grid = Grid::of(self.body());
             let at = grid.address(self.id())?;
-            let area = grid.area(at.table, raw)?;
-            if area.contains(at) {
+            let points = grid.endpoints(at.first.table, raw)?;
+            if grid.bounds(points)?.contains(at) {
                 return None;
             }
-            for p in [area.first, area.last] {
-                let target = self.body().node(grid.cell(p)?)?;
+            for p in points {
+                let target = self.body().node(p)?;
                 if target.kind() != Kind::Cell {
                     return None;
                 }
@@ -320,15 +351,15 @@ impl Grid {
                 counts[index] = 1;
                 continue;
             };
-            let table = self.cells[place].0.table;
+            let table = self.cells[place].0.first.table;
             for reference in expr.split('<').skip(1).filter_map(|s| s.split_once('>')) {
                 let Some(area) = self.area(table, reference.0) else {
                     continue;
                 };
-                let from = formulas.partition_point(|&p| self.cells[p].0 < area.first);
+                let from = formulas.partition_point(|&p| self.cells[p].0.first < area.first);
                 for (input, &place) in formulas.iter().enumerate().skip(from) {
                     let at = self.cells[place].0;
-                    if at > area.last {
+                    if at.first > area.last {
                         break;
                     }
                     if budget == 0 {
@@ -391,7 +422,7 @@ impl super::BodyEdits {
             return Err(super::unsupported("missing Writer cell address"));
         };
         let mut seen = std::collections::HashSet::new();
-        let mut stack = vec![(target.table, std::borrow::Cow::Borrowed(expression))];
+        let mut stack = vec![(target.first.table, std::borrow::Cow::Borrowed(expression))];
         let refused = |reason| {
             litchi_core::Error::Refused(litchi_core::edit::Refusal::new(
                 litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -408,39 +439,31 @@ impl super::BodyEdits {
                 if area.contains(target) {
                     return Err(refused("a Writer formula cannot depend on its own cell"));
                 }
-                if grid.cell(area.first).is_none() || grid.cell(area.last).is_none() {
-                    continue;
-                }
-                for row in area.first.row..=area.last.row {
-                    for col in area.first.col..=area.last.col {
-                        if left == 0 {
-                            return Err(refused(
-                                "simplify the reference chain to check the Writer formula",
-                            ));
-                        }
-                        left -= 1;
-                        let Some(id) = grid.cell(Address {
-                            table: area.first.table,
-                            row,
-                            col,
-                        }) else {
-                            continue;
-                        };
-                        if !seen.insert(id) {
-                            continue;
-                        }
-                        let input = if self.inputs.contains_key(&id) {
-                            self.nodes
-                                .get(&id.0)
-                                .and_then(|e| e.cell_value.as_ref())
-                                .and_then(|v| v.formula.as_deref())
-                                .map(std::borrow::Cow::Borrowed)
-                        } else {
-                            body.node(id).and_then(Node::cell_formula)
-                        };
-                        if let Some(input) = input {
-                            stack.push((area.first.table, input));
-                        }
+                let from = grid.cells.partition_point(|(at, _)| at.first < area.first);
+                for &(at, id) in &grid.cells[from..] {
+                    if at.first > area.last {
+                        break;
+                    }
+                    if left == 0 {
+                        return Err(refused(
+                            "simplify the reference chain to check the Writer formula",
+                        ));
+                    }
+                    left -= 1;
+                    if !area.contains(at) || !seen.insert(id) {
+                        continue;
+                    }
+                    let input = if self.inputs.contains_key(&id) {
+                        self.nodes
+                            .get(&id.0)
+                            .and_then(|e| e.cell_value.as_ref())
+                            .and_then(|v| v.formula.as_deref())
+                            .map(std::borrow::Cow::Borrowed)
+                    } else {
+                        body.node(id).and_then(Node::cell_formula)
+                    };
+                    if let Some(input) = input {
+                        stack.push((area.first.table, input));
                     }
                 }
             }
