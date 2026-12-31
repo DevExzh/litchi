@@ -8,6 +8,8 @@ use super::{
 use crate::{RecordType, record_wire as wire, shapes::shape_enum::TableShape, text_edit::Target};
 use std::collections::BTreeSet;
 
+mod join;
+pub(crate) mod metro;
 mod reset;
 mod rewrite;
 use rewrite::rewrite;
@@ -27,8 +29,8 @@ pub enum TableChange {
     RemoveRow(Position),
     /// Remove this column and its contents.
     RemoveColumn(Position),
-    /// Expand one cell over empty neighbors. Every row and column must
-    /// still have a visible starting edge elsewhere in the grid.
+    /// Join nonempty cells in row order, separating them by paragraph
+    /// marks. Set a span back to one to split along existing grid lines.
     Merge {
         /// Top row of the merged cell.
         row: Position,
@@ -74,6 +76,36 @@ impl TableChange {
     }
 }
 
+impl TableShape {
+    /// Whether an edge is covered across the entire grid and can be
+    /// recovered only from PowerPoint's embedded DrawingML table.
+    #[must_use]
+    pub fn has_hidden_edges(&self) -> bool {
+        self.embedded_grid == Some(true)
+    }
+}
+
+pub(super) fn cell_ids(
+    table: &TableShape,
+    row: Position,
+    column: Position,
+    appearance: bool,
+) -> Result<(u32, Option<u32>)> {
+    let id = table
+        .cell_shape_id(row.get(), column.get())
+        .ok_or(Error::Refused(Refusal::UnsupportedElement {
+            element: "table cell",
+            reason: "the cell is covered by a merged cell",
+        }))?;
+    if appearance && table.has_hidden_edges() {
+        return Err(Error::Refused(Refusal::UnsupportedElement {
+            element: "table cell",
+            reason: "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint",
+        }));
+    }
+    Ok((id, table.has_hidden_edges().then(|| table.id())))
+}
+
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "table",
@@ -84,7 +116,7 @@ fn unsupported() -> Error {
 fn split_merge() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "table",
-        reason: "the edit would split a merged cell or hide a grid edge",
+        reason: "the area cuts an existing merged cell. Split it before editing this range",
     })
 }
 
@@ -173,6 +205,7 @@ impl Part<'_> {
 
 struct Grid<'a> {
     header: &'a [u8],
+    mirror: bool,
     xs: &'a [i32],
     ys: &'a [i32],
     widths: Vec<i32>,
@@ -191,7 +224,18 @@ impl<'a> Grid<'a> {
         let mut children = wire::children(group)?;
         let header = children.next().transpose()?.ok_or_else(unsupported)?;
         let fields = wire::child_list(header)?;
-        let (bounds, shape, properties, anchor) = match fields.as_slice() {
+        let fields = match fields.as_slice() {
+            [fields @ .., client] if wire::record_type(client)? == 0xf011 => {
+                for child in wire::children(client)? {
+                    if !matches!(wire::record_type(child?)?, 0xbc3 | 0x41f) {
+                        return Err(unsupported());
+                    }
+                }
+                fields
+            },
+            fields => fields,
+        };
+        let (bounds, shape, properties, anchor) = match fields {
             [b, s, p, a] => (b, s, p, a),
             [b, s, opt, p, a] if wire::record_type(opt)? == 0xf00b => {
                 if rotated(opt)? {
@@ -208,7 +252,7 @@ impl<'a> Grid<'a> {
             // Group and anchor only. In particular, neither flip flag may be set.
             || word(shape, 12)? != 0x201
             || wire::record_type(properties)? != 0xf122
-            || wire::record_instance(properties)? != 2
+            || !matches!(wire::record_instance(properties)?,2|3)
             || wire::record_type(anchor)? != 0xf010
             || anchor.len() != 16
         {
@@ -224,13 +268,21 @@ impl<'a> Grid<'a> {
         }
         let data = wire::payload(properties)?;
         let rows = table.rows();
-        if data.len() != 18 + 4 * rows
+        let mirror = wire::record_instance(properties)? == 3;
+        let offset = if mirror { 18 } else { 12 };
+        if mirror {
+            metro::validate(data)?
+        }
+        let array = data
+            .get(offset..offset + 6 + 4 * rows)
+            .ok_or_else(unsupported)?;
+        if (!mirror && data.len() != 18 + 4 * rows)
             || data[..7] != [0x9f, 3, 1, 0, 0, 0, 0xa0]
             || !matches!(data[7], 0x83 | 0xc3)
-            || word(data, 8)? as usize != data.len() - 12
-            || data[12..14] != (rows as u16).to_le_bytes()
-            || u16::from_le_bytes([data[14], data[15]]) < rows as u16
-            || data[16..18] != [4, 0]
+            || word(data, 8)? as usize != array.len()
+            || array[..2] != (rows as u16).to_le_bytes()
+            || u16::from_le_bytes([array[2], array[3]]) < rows as u16
+            || array[4..6] != [4, 0]
         {
             return Err(unsupported());
         }
@@ -244,6 +296,7 @@ impl<'a> Grid<'a> {
         }
         Ok(Self {
             header,
+            mirror,
             xs,
             ys,
             widths: table.column_widths(),
@@ -259,7 +312,6 @@ impl<'a> Grid<'a> {
         child: &'a [u8],
         table: &TableShape,
         occupied: &mut [bool],
-        formatting: bool,
     ) -> Result<Part<'a>> {
         if wire::record_type(child)? != SHAPE || wire::record_version(child)? != 15 {
             return Err(unsupported());
@@ -289,21 +341,47 @@ impl<'a> Grid<'a> {
         if c > end || r > bottom || (c == end && r == bottom) {
             return Err(unsupported());
         }
-        // Formatting keeps every child. PowerPoint sometimes puts extra
-        // fill or group flags between the primary properties and anchor.
-        let extra = formatting && blank::find_nested(child, &[0xf122])?.is_some();
+        // PowerPoint places checksum and paragraph metadata around the
+        // child anchor. A preceding text edit can leave only the latter.
+        let extra = blank::find_nested(child, &[0xf122])?.is_some()
+            || blank::find_nested(child, &[0xf011])?.is_some();
         if extra {
             let fields = wire::child_list(child)?;
-            if fields.len() != 4 + usize::from(!part.line())
-                || wire::record_type(fields[1])? != 0xf00b
-                || wire::record_type(fields[2])? != 0xf122
-                || wire::record_type(fields[3])? != ANCHOR
-                || (!part.line() && wire::record_type(fields[4])? != TEXT)
-                || options(fields[2])?
-                    .iter()
-                    .any(|p| !matches!(u16::from_le_bytes([p[0], p[1]]), 0x1bf | 0x3bf))
-            {
+            let [_, primary, tail @ ..] = fields.as_slice() else {
                 return Err(unsupported());
+            };
+            if wire::record_type(primary)? != 0xf00b {
+                return Err(unsupported());
+            }
+            let tail = match tail {
+                [secondary, rest @ ..] if wire::record_type(secondary)? == 0xf122 => {
+                    if options(secondary)?.iter().any(|p| {
+                        !matches!(
+                            u16::from_le_bytes([p[0], p[1]]),
+                            0x1bf | 0x3bf | 0x1ff | 0xc3a9
+                        )
+                    }) {
+                        return Err(unsupported());
+                    }
+                    rest
+                },
+                other => other,
+            };
+            let [anchor, tail @ ..] = tail else {
+                return Err(unsupported());
+            };
+            if wire::record_type(anchor)? != ANCHOR {
+                return Err(unsupported());
+            }
+            match tail {
+                [] if part.line() => {},
+                [body] if !part.line() && wire::record_type(body)? == TEXT => {},
+                [client, body]
+                    if !part.line()
+                        && wire::record_type(client)? == 0xf011
+                        && metro::cell_metadata(client)?
+                        && wire::record_type(body)? == TEXT => {},
+                _ => return Err(unsupported()),
             }
         }
         if part.line() {
@@ -349,14 +427,17 @@ impl<'a> Grid<'a> {
         let anchor = [self.top, self.left, right, bottom]
             .map(i16::to_le_bytes)
             .concat();
-        let mut data = wire::payload(unique(self.header, &[0xf122])?)?[..18].to_vec();
+        let original = wire::payload(unique(self.header, &[0xf122])?)?;
+        let offset = if self.mirror { 18 } else { 12 };
+        let mut data = original[..offset + 6].to_vec();
         let n = self.heights.len() as u16;
         data[8..12].copy_from_slice(&(6 + 4 * u32::from(n)).to_le_bytes());
-        data[12..14].copy_from_slice(&n.to_le_bytes());
-        data[14..16].copy_from_slice(&n.to_le_bytes());
+        data[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
+        data[offset + 2..offset + 4].copy_from_slice(&n.to_le_bytes());
         for v in &self.heights {
             data.extend(v.to_le_bytes());
         }
+        data.extend_from_slice(&original[offset + 6 + 4 * (self.ys.len() - 1)..]);
         let h = blank::replace_nested(self.header, &[0xf009], &bounds)?;
         let h = blank::replace_nested(&h, &[0xf010], &anchor)?;
         blank::replace_nested(&h, &[0xf122], &data)
@@ -411,17 +492,29 @@ impl Transaction {
                     return Err(unsupported());
                 }
                 let mut records = data.data.as_slice();
+                let mut unknown = false;
                 while !records.is_empty() {
                     // Slide flags, creation time and comments have no cell targets.
+                    let kind = RecordType::from(wire::record_type(records)?);
+                    if matches!(kind, RecordType::ExtTimeNode | RecordType::BuildList) {
+                        return Err(Error::Refused(Refusal::UnsupportedElement {
+                            element: "table",
+                            reason: "slide timing may reference table cells. Edit the table in PowerPoint or remove the timing first",
+                        }));
+                    }
                     if !matches!(
-                        RecordType::from(wire::record_type(records)?),
+                        kind,
                         RecordType::GridSpacing10Atom
                             | RecordType::SlideTime10Atom
                             | RecordType::Comment2000
                     ) {
-                        return Err(unsupported());
+                        // PowerPoint often puts a hash before the timing tree.
+                        unknown = true;
                     }
                     records = &records[wire::HEADER_LEN + wire::payload(records)?.len()..];
+                }
+                if unknown {
+                    return Err(unsupported());
                 }
             }
         }
@@ -434,6 +527,7 @@ impl Transaction {
             || table.merged_cells().any(|(r, c, w, h)| match change {
                 TableChange::RemoveRow(at) => r == at.get() && h > 1,
                 TableChange::RemoveColumn(at) => c == at.get() && w > 1,
+                TableChange::Merge { row, column, .. } => (r, c) == (row.get(), column.get()),
                 _ => false,
             });
         if allocate {
@@ -470,7 +564,7 @@ impl Transaction {
     }
 }
 
-fn selected_table<'a>(group: &'a [u8], table: &TableShape) -> Result<&'a [u8]> {
+fn selected_table(group: &[u8], id: u32) -> Result<&[u8]> {
     let mut selected = None;
     for child in wire::children(group)? {
         let child = child?;
@@ -479,7 +573,7 @@ fn selected_table<'a>(group: &'a [u8], table: &TableShape) -> Result<&'a [u8]> {
                 .next()
                 .transpose()?
                 .ok_or_else(unsupported)?;
-            if wire::shape_id_of(header)? == Some(table.id()) && selected.replace(child).is_some() {
+            if wire::shape_id_of(header)? == Some(id) && selected.replace(child).is_some() {
                 return Err(unsupported());
             }
         }
@@ -517,7 +611,12 @@ fn resize_axis(header: &mut [u8], axis: usize, sizes: &[i32]) -> Result<Vec<i32>
     let bounds = offset(0xf009)? + 8 + axis * 4;
     let anchor = offset(0xf010)? + (1 - axis) * 2;
     let end = offset(0xf010)? + 4 + axis * 2;
-    let row_array = offset(0xf122)? + 18;
+    let row_array = offset(0xf122)?
+        + if wire::record_instance(unique(header, &[0xf122])?)? == 3 {
+            24
+        } else {
+            18
+        };
     let start = i16::from_le_bytes([header[anchor], header[anchor + 1]]);
     let positions = edges(i32::from(start), sizes)?;
     let last = *positions.last().ok_or_else(invalid)?;
@@ -566,8 +665,8 @@ pub(super) fn format_grid(
     let drawing = unique(slide, &[DRAWING])?;
     let dg = unique(drawing, &[DG])?;
     let group = unique(dg, &[GROUP])?;
-    let original = selected_table(group, table)?;
-    let grid = Grid::read(original, table)?;
+    let original = selected_table(group, table.id())?;
+    let mut grid = Grid::read(original, table)?;
     let (cols, rows) = (table.columns(), table.rows());
     let (left, top, right, bottom) = match cell {
         Some((r, c)) => {
@@ -582,23 +681,44 @@ pub(super) fn format_grid(
     let mut borders = [None; 6];
     let mut header = grid.header.to_vec();
     let mut resized = [None, None];
+    let mut requested_size = false;
     let mut remaining = 0;
     let mut direct = Vec::new();
     for change in changes {
         let (edge, stroke) = match change {
             DrawingChange::TableBorder(edge, stroke) => (edge, stroke),
+            DrawingChange::ResizeRow(pos, n) | DrawingChange::ResizeColumn(pos, n) => {
+                requested_size = true;
+                let row = matches!(change, DrawingChange::ResizeRow(..));
+                let sizes = if row {
+                    &mut grid.heights
+                } else {
+                    &mut grid.widths
+                };
+                let current = sizes.get_mut(pos.get()).ok_or_else(invalid)?;
+                if *current != *n {
+                    *current = *n;
+                    let axis = usize::from(row);
+                    resized[axis] = Some(resize_axis(&mut header, axis, sizes)?);
+                }
+                continue;
+            },
             DrawingChange::ColumnWidths(widths) => {
+                requested_size = true;
                 if widths.len() != cols {
                     return Err(invalid());
                 }
                 if widths != &grid.widths {
                     resized[0] = Some(resize_axis(&mut header, 0, widths)?);
+                    grid.widths.copy_from_slice(widths);
                 }
                 continue;
             },
             DrawingChange::RowHeight(height) => {
+                requested_size = true;
                 if grid.heights.iter().any(|n| n != height) {
-                    resized[1] = Some(resize_axis(&mut header, 1, &vec![*height; rows])?);
+                    grid.heights.fill(*height);
+                    resized[1] = Some(resize_axis(&mut header, 1, &grid.heights)?);
                 }
                 continue;
             },
@@ -628,6 +748,21 @@ pub(super) fn format_grid(
     }
     let start = original.as_ptr() as usize - slide.as_ptr() as usize;
     let mut out = slide[..start + wire::HEADER_LEN].to_vec();
+    if grid.mirror && requested_size && !table.has_hidden_edges() {
+        wire::drop_metro_blob(&mut header, 0)?;
+    } else if grid.mirror && requested_size {
+        header = metro::update(
+            &header,
+            table,
+            metro::Layout {
+                widths: &grid.widths,
+                heights: &grid.heights,
+                merges: &[],
+                change: None,
+                texts: &[],
+            },
+        )?;
+    }
     if cell.is_none() && !direct.is_empty() {
         out.extend(apply(&header, &direct)?);
     } else {
@@ -657,7 +792,7 @@ pub(super) fn format_grid(
     let mut outlined = false;
     for child in wire::children(original)?.skip(1) {
         let child = child?;
-        let part = Grid::part(grid.xs, grid.ys, child, table, &mut occupied, true)?;
+        let part = Grid::part(grid.xs, grid.ys, child, table, &mut occupied)?;
         let [x, y, end, base] = part.rect;
         let mut resized_child;
         let child = if resized.iter().any(Option::is_some) {
@@ -734,6 +869,17 @@ pub(super) fn format_grid(
     }
     if occupied[..rows * cols].contains(&false) {
         return Err(unsupported());
+    }
+    if grid.mirror && borders.iter().any(Option::is_some) && out[start..] != *original {
+        // PowerPoint imports cached borders over edited divider strokes.
+        // Use the same invalidation as a native cell appearance edit.
+        if table.has_hidden_edges() {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "table border",
+                reason: "split the merged cells before formatting a hidden table edge",
+            }));
+        }
+        wire::drop_metro_blob(&mut out, start + wire::HEADER_LEN)?;
     }
     finish_group(&mut out, [slide, drawing, dg, group, original])?;
     Ok(out)
