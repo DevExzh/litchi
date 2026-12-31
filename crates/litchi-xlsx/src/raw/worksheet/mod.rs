@@ -6,6 +6,7 @@
 
 mod codec;
 pub(crate) mod edit;
+pub(crate) mod encoding;
 pub(crate) mod lane;
 mod model;
 pub(crate) mod scalar;
@@ -488,6 +489,8 @@ pub(crate) fn parse_with_repairs<'a, F>(
 where
     F: FnOnce() -> Result<Option<&'a [Text]>>,
 {
+    let xml = encoding::utf8(content)?;
+    let content = xml.as_ref();
     let needs_extension_capture = x14ac::may_contain_descent(content);
     let extensions = if needs_extension_capture {
         x14ac::capture(content)?

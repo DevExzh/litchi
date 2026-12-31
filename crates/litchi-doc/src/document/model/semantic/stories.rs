@@ -76,6 +76,8 @@ impl StoryBlockKind {
 /// Reading it builds nothing; [`StoryBlocks::element`] builds the block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoryBlock {
+    /// End of the preceding block, before any skipped table separator.
+    pub(crate) previous_end: u32,
     kind: StoryBlockKind,
     position: usize,
     ordinal: usize,
@@ -254,7 +256,12 @@ impl StoryIndex {
         let end = usize::try_from(record.end).ok()?;
         let (start_cp, _) = self.paragraph_span(first)?;
         let (_, end_cp) = self.paragraph_span(end.checked_sub(1)?)?;
+        let previous_end = match position.checked_sub(1) {
+            Some(i) => self.paragraph_ends[self.blocks[i].end as usize - 1],
+            None => start_cp,
+        };
         Some(StoryBlock {
+            previous_end,
             kind: record.kind,
             position,
             ordinal: usize::try_from(record.ordinal).ok()?,
