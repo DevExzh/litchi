@@ -1,5 +1,7 @@
 //! Lossless extended-properties synchronization for worksheet structure.
 
+mod headings;
+
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::escape_xml;
 use litchi_ooxml_common::xml::decode_xml_reference;
@@ -72,7 +74,16 @@ struct Title {
 }
 
 #[derive(Debug, Default)]
+struct Headings {
+    vector: Option<(usize, usize, Tag)>,
+    variants: Vec<Variant>,
+}
+
+#[derive(Debug, Default)]
 struct Variant {
+    annotated: bool,
+    start: usize,
+    end: usize,
     label: Option<String>,
     count: Option<(usize, usize, usize)>,
 }
@@ -162,7 +173,7 @@ pub(crate) fn arrange_sheets(
         return Ok(None);
     }
 
-    let (vector, titles, variants) = scan(content)?;
+    let (vector, titles, headings) = scan(content)?;
     let Some(vector) = vector else {
         return Ok(None);
     };
@@ -254,7 +265,7 @@ pub(crate) fn arrange_sheets(
         bytes: arranged,
     });
 
-    if let Some(count) = variants.windows(2).find_map(|pair| {
+    if let Some(count) = headings.variants.windows(2).find_map(|pair| {
         let label = pair[0].label.as_deref()?;
         matches!(label, "Worksheet" | "Worksheets")
             .then_some(pair[1].count)
@@ -304,6 +315,7 @@ pub(crate) fn remove_sheets(
     content: &[u8],
     existing: &[&str],
     removed: &[usize],
+    is_chart: &dyn Fn(usize) -> bool,
 ) -> Result<Option<Vec<u8>>> {
     if removed.is_empty() {
         return Ok(None);
@@ -315,7 +327,7 @@ pub(crate) fn remove_sheets(
             "extended-properties sheet removals must be unique, sorted, and in range",
         ));
     }
-    let (vector, titles, variants) = scan(content)?;
+    let (vector, titles, headings) = scan(content)?;
     let Some(vector) = vector else {
         return Ok(None);
     };
@@ -325,20 +337,39 @@ pub(crate) fn remove_sheets(
         .is_some_and(|value| value != "lpstr")
         || vector.size.is_some_and(|size| size != titles.len())
         || titles.len() < existing.len()
-        || !titles
-            .iter()
-            .take(existing.len())
-            .zip(existing)
-            .all(|(actual, expected)| actual.text == *expected)
     {
         return Ok(None);
     }
+    let mut replacements = Vec::new();
+    let slots;
+    let removed = if headings
+        .variants
+        .iter()
+        .any(|v| v.label.as_deref().map(str::trim) == Some("Charts"))
+        && (0..existing.len()).any(is_chart)
+    {
+        let Some(grouped) =
+            headings.drop_tabs(&titles, existing, removed, is_chart, &mut replacements)
+        else {
+            return Ok(None);
+        };
+        slots = grouped;
+        slots.as_slice()
+    } else {
+        if !titles
+            .iter()
+            .zip(existing)
+            .all(|(actual, expected)| actual.text == *expected)
+        {
+            return Ok(None);
+        }
+        removed
+    };
 
     let final_size = titles
         .len()
         .checked_sub(removed.len())
         .ok_or_else(|| invalid("extended-properties title count underflow"))?;
-    let mut replacements = Vec::new();
     replacements
         .try_reserve(removed.len().saturating_add(2))
         .map_err(|source| allocation("property removals", source))?;
@@ -357,7 +388,7 @@ pub(crate) fn remove_sheets(
             bytes: Vec::new(),
         });
     }
-    if let Some(count) = variants.windows(2).find_map(|pair| {
+    if let Some(count) = headings.variants.windows(2).find_map(|pair| {
         let label = pair[0].label.as_deref()?;
         matches!(label, "Worksheet" | "Worksheets")
             .then_some(pair[1].count)
@@ -404,13 +435,13 @@ pub(crate) fn remove_sheets(
     Ok(Some(output))
 }
 
-fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Vec<Variant>)> {
+fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Headings)> {
     let mut reader = NsReader::from_reader(content);
     let origin = ReaderOrigin::of(content);
     let mut stack = Vec::<Frame>::new();
     let mut title_vector = None;
     let mut titles = Vec::new();
-    let mut variants = Vec::new();
+    let mut headings = Headings::default();
     let mut pending_variant = None::<Variant>;
 
     loop {
@@ -438,6 +469,14 @@ fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Vec<Variant>)> {
                 if kind == Kind::Variant && pending_variant.replace(Variant::default()).is_some() {
                     return Err(invalid("nested extended-properties variants"));
                 }
+                if let Some(variant) = &mut pending_variant {
+                    variant.annotated |=
+                        kind == Kind::Other || !element.attributes_raw().is_empty();
+                }
+                if kind == Kind::HeadingVector {
+                    // Stale or nonstandard headings are optional metadata.
+                    headings.vector = tag(&element, decoder).ok().map(|tag| (start, end, tag));
+                }
                 let element_tag = matches!(kind, Kind::TitleVector | Kind::Title)
                     .then(|| tag(&element, decoder))
                     .transpose()?;
@@ -451,12 +490,15 @@ fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Vec<Variant>)> {
                 });
             },
             Event::Empty(element) => {
+                if let Some(variant) = &mut pending_variant {
+                    variant.annotated = true;
+                }
                 if let Some(parent) = stack.last_mut() {
                     parent.markup = true;
                 }
                 let parent = stack.last().map(|frame| frame.kind);
                 match kind(parent, &namespace, &element) {
-                    Kind::TitleVector => return Ok((None, titles, variants)),
+                    Kind::TitleVector => return Ok((None, titles, headings)),
                     Kind::Title => titles.push(Title {
                         start,
                         end,
@@ -544,11 +586,14 @@ fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Vec<Variant>)> {
                             variant.count = Some((frame.inner_start, start, value));
                         }
                     },
-                    Kind::Variant => variants.push(
-                        pending_variant
+                    Kind::Variant => {
+                        let mut variant = pending_variant
                             .take()
-                            .ok_or_else(|| invalid("extended-properties variant lost state"))?,
-                    ),
+                            .ok_or_else(|| invalid("extended-properties variant lost state"))?;
+                        variant.start = frame.start;
+                        variant.end = end;
+                        headings.variants.push(variant);
+                    },
                     Kind::Properties
                     | Kind::Titles
                     | Kind::Title
@@ -560,13 +605,18 @@ fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Vec<Variant>)> {
                 }
             },
             Event::Eof => break,
-            Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
+            Event::Comment(_) | Event::PI(_) => {
+                if let Some(variant) = &mut pending_variant {
+                    variant.annotated = true;
+                }
+            },
+            Event::Decl(_) | Event::DocType(_) => {},
         }
     }
     if !stack.is_empty() {
         return Err(invalid("extended-properties XML ended inside an element"));
     }
-    Ok((title_vector, titles, variants))
+    Ok((title_vector, titles, headings))
 }
 
 fn kind(parent: Option<Kind>, namespace: &ResolveResult<'_>, element: &BytesStart<'_>) -> Kind {
@@ -744,7 +794,7 @@ mod tests {
     #[test]
     fn removes_sheet_titles_and_updates_standard_heading_count() {
         let source = br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>3</vt:i4></vt:variant></vt:vector></HeadingPairs><TitlesOfParts><vt:vector size="4" baseType="lpstr"><vt:lpstr>One</vt:lpstr><vt:lpstr>Middle</vt:lpstr><vt:lpstr>Three</vt:lpstr><vt:lpstr>Named Range</vt:lpstr></vt:vector></TitlesOfParts><Company>keep</Company></Properties>"#;
-        let output = remove_sheets(source, &["One", "Middle", "Three"], &[1])
+        let output = remove_sheets(source, &["One", "Middle", "Three"], &[1], &|_| false)
             .expect("rewrite")
             .expect("changed");
         let text = std::str::from_utf8(&output).expect("UTF-8");
@@ -760,7 +810,7 @@ mod tests {
     fn preserves_stale_sheet_titles_during_removal() {
         let source = br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><TitlesOfParts><vt:vector size="1" baseType="lpstr"><vt:lpstr>Stale</vt:lpstr></vt:vector></TitlesOfParts></Properties>"#;
         assert!(
-            remove_sheets(source, &["Actual", "Two"], &[1])
+            remove_sheets(source, &["Actual", "Two"], &[1], &|_| false)
                 .expect("scan")
                 .is_none()
         );
