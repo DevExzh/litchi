@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 mod breaks;
 mod frames;
 mod history;
-pub(super) use history::metadata_near;
+pub(super) use history::{metadata_near, tail_near};
 mod lists;
 mod shading;
 pub(super) use breaks::Breaks;
@@ -712,6 +712,7 @@ fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, mut selection: Select
         warn(out, message);
     }
     out.docx_notes = losses.notes();
+    out.embedded.unseen = losses.charts;
     Ok(())
 }
 

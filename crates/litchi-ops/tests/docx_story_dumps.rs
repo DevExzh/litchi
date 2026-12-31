@@ -262,7 +262,18 @@ fn a_chart_does_not_cost_its_neighbouring_bookmark() {
     let copy = replay(&file);
     let xml = String::from_utf8(parts(&copy, "word/document.xml").pop().unwrap()).unwrap();
     assert!(xml.contains("<w:bookmarkStart"));
-    assert!(!xml.contains("<w:drawing"));
+    // The bookmark travels with the first paragraph in the story import.
+    // The separate chart in the following paragraph still has its own add.
+    assert!(copy.get("/body/p[1]/chart[1]").is_err());
+    assert_eq!(copy.query("chart").unwrap().count(), 1);
+    let chart = copy.get("/body/p[2]/chart[1]").unwrap();
+    assert!(
+        chart
+            .view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "name" && p.to_string() == "Chart 1")
+    );
 }
 
 #[test]
