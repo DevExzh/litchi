@@ -203,8 +203,8 @@ Inserting a blank row or column inside a merged range extends the merge.
 Deleting the row or column containing the top-left cell removes that cell
 and unmerges the remaining cells. Removing another line or moving it out
 of the range shortens the merge. For example, deleting row 3 from B2:D4
-leaves B2:D3 merged. Deleting row 2 from B2:D4 leaves B2:D3 unmerged
-in ODS, as in Calc. Excel and litchi's XLSX editor keep B2:D3 merged.
+leaves B2:D3 merged. Deleting row 2 from B2:D4 leaves B2:D3 unmerged.
+In XLSX workbooks the remaining cells stay merged, as in Excel.
 Unmerge first to move the top-left cell away or move another line into
 the merge. Sheets padded to the grid limit use the trailing blank rows
 or columns to make room.

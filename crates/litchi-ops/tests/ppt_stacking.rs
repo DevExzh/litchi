@@ -246,7 +246,10 @@ fn warning_keeps_the_supported_member_change() {
     .unwrap();
     let mut item = BatchItem::new("set");
     item.path = Some("/slide[5]/group[1]/shape[1]".into());
-    item.props = Some(Props::from_wire([("X", "72pt"), ("zorder", "2")]));
+    item.props = Some(Props::from_wire([
+        ("LiNk", "https://example.org"),
+        ("zorder", "2"),
+    ]));
     let warn = Options::new().unsupported(Unsupported::Warn);
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let commit = file.batch_with([&item], &warn.mode(mode)).unwrap();
@@ -254,7 +257,7 @@ fn warning_keeps_the_supported_member_change() {
             panic!("the order should change")
         };
         assert_eq!(applied.warnings.len(), 1);
-        assert_eq!(applied.warnings[0].property_wire(), Some("X"));
+        assert_eq!(applied.warnings[0].property_wire(), Some("LiNk"));
         assert_eq!(
             property(commit.file(), "/slide[5]/group[1]/shape[2]", "id"),
             "6147"
