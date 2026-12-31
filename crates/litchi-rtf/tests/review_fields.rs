@@ -53,3 +53,11 @@ fn link_text_uses_the_font_of_each_visible_and_removed_run() {
         "ю"
     );
 }
+
+#[test]
+fn a_late_deleted_instruction_cannot_publish_a_nested_link() {
+    let s=br#"{\rtf1 A{\field{\fldrslt {\field{\*\fldinst HYPERLINK "https://example.org/Old"}{\fldrslt Gone}}}{\*\fldinst {\deleted QUOTE value}}}B}"#;
+    let p = Package::from_bytes(s).unwrap();
+    assert!(p.fields().is_empty());
+    assert_eq!(p.to_bytes().unwrap(), s);
+}

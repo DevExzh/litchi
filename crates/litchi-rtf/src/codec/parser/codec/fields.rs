@@ -91,8 +91,26 @@ impl Parser<'_> {
         let mut in_instruction;
         let mut in_result;
 
-        // Parse field groups
-        while let Some(token) = self.tokens.get(self.pos) {
+        // A result can precede the instruction. Wait for its owner before
+        // publishing nested fields, pictures or live link destinations.
+        let mut deferred = Vec::new();
+        let mut resume = None;
+        let mut ready = false;
+        loop {
+            if let Some(end) = resume.take() {
+                self.pos = end;
+            }
+            if !ready && matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
+                ready = true;
+                deferred.reverse();
+            }
+            if ready && let Some(result_at) = deferred.pop() {
+                resume = Some(self.pos);
+                self.pos = result_at;
+            }
+            let Some(token) = self.tokens.get(self.pos) else {
+                break;
+            };
             match token {
                 Token::CloseBrace => {
                     // End of outer field group
@@ -181,6 +199,10 @@ impl Parser<'_> {
                             self.tokens.get(self.pos)
                         {
                             self.pos += 1;
+                            if !ready {
+                                ready = true;
+                                deferred.reverse();
+                            }
                             in_instruction = true;
                             in_result = false;
                             if let Some(state) = self.states.last_mut() {
@@ -189,6 +211,11 @@ impl Parser<'_> {
                         } else if let Some(Token::Control(ControlWord::FieldResult)) =
                             self.tokens.get(self.pos)
                         {
+                            if !ready {
+                                deferred.push(self.pos - 1 - usize::from(is_ignorable));
+                                self.skip_until_close_brace()?;
+                                continue;
+                            }
                             self.pos += 1;
                             in_instruction = false;
                             in_result = true;
