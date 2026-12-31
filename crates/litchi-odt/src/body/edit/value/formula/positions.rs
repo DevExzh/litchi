@@ -63,19 +63,9 @@ impl<'a> Positions<'a> {
             if let Some((id, parent, action)) = edits.grid
                 && id == source.id()
             {
-                // A repeated source has several destinations for one NodeId.
-                // Do not silently choose one copy for an existing link.
-                map.unresolved[table] =
-                    source
-                        .children()
-                        .filter(|n| n.kind() == Kind::Row)
-                        .any(|r| {
-                            r.start_tag().contains("number-rows-repeated")
-                                || r.children().any(|c| {
-                                    c.kind() == Kind::Cell
-                                        && c.start_tag().contains("number-columns-repeated")
-                                })
-                        });
+                map.unresolved[table] = source.children().any(|n| {
+                    n.kind() == Kind::Row && n.start_tag().contains("number-rows-repeated")
+                });
                 if parent != id {
                     let index = source
                         .children()
@@ -88,9 +78,15 @@ impl<'a> Positions<'a> {
                 }
                 map.blank = matches!(action, GridEdit::Insert(_));
                 for (row, line) in rows.iter().enumerate() {
-                    for (col, cell) in line.addresses() {
-                        if let Some(i) = grid.place(cell) {
-                            map.destinations[i] = Some(Address { table, row, col });
+                    for (col, (cell, occurrence)) in line.addresses() {
+                        if let Some(base) = grid.place(cell) {
+                            let i = base + occurrence;
+                            if grid.cells.get(i).is_some_and(|&(_, id)| id == cell) {
+                                map.destinations[i] = Some(Address { table, row, col });
+                            } else {
+                                // The bounded source index stopped expanding repeats.
+                                map.unresolved[table] = true;
+                            }
                         }
                     }
                 }
@@ -102,8 +98,11 @@ impl<'a> Positions<'a> {
         // every destination, from the outermost tables inwards.
         for (table, parent) in nested {
             if map.destination(parent).is_none() {
-                for &id in grid.tables[table].rows.iter().flatten() {
-                    map.destinations[grid.place(id).expect("indexed cell")] = None;
+                for row in &grid.tables[table].rows {
+                    if let Some(&first) = row.first() {
+                        let i = grid.place(first).expect("indexed cell");
+                        map.destinations[i..i + row.len()].fill(None);
+                    }
                 }
             }
         }
@@ -163,11 +162,10 @@ impl<'a> Positions<'a> {
         else {
             return;
         };
-        for (col, &id) in self.grid.tables[at.first.table].rows[at.first.row]
-            .iter()
-            .enumerate()
-        {
-            let i = self.grid.place(id).expect("indexed cell");
+        let cells = &self.grid.tables[at.first.table].rows[at.first.row];
+        let start = self.grid.place(cells[0]).expect("indexed cell");
+        for col in 0..cells.len() {
+            let i = start + col;
             let area = self.grid.cells[i].0;
             if !removed || area.last.row > area.first.row {
                 self.destinations[i] = Some(Address { table, row, col });
@@ -177,6 +175,13 @@ impl<'a> Positions<'a> {
 
     fn destination(&self, id: NodeId) -> Option<Address> {
         self.destinations[self.grid.place(id)?]
+    }
+
+    // A repeated cell shares one source node, but the address index keeps
+    // a contiguous entry for each copy in Writer column order.
+    fn endpoint(&self, at: Address) -> Option<Address> {
+        let first = self.grid.tables[at.table].rows[at.row][0];
+        self.destinations[self.grid.place(first)? + at.col]
     }
 
     // Return whether a result still reads the same inputs. Write only tokens
@@ -238,7 +243,7 @@ impl<'a> Positions<'a> {
             };
             readers.push((area, owner));
             // Writer keeps the old qualifier on rename and invalidates the result.
-            let (mut left, mut right) = (self.destination(first), self.destination(last));
+            let (mut left, mut right) = (self.endpoint(a), self.endpoint(b));
             if self.renamed[a.table] && reference.contains('.') {
                 (left, right) = (None, None);
             } else if let Some((table, from, to)) = self.copy

@@ -60,11 +60,13 @@ impl BodyEdits {
 }
 
 // BODY is never a cell. It marks a new blank or a slot outside a merge.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 struct Slot {
     source: NodeId,
     owner: NodeId,
-    width: usize,
+    // Both counts fit the table column limit.
+    width: u16,
+    occurrence: u16,
     height: usize,
 }
 
@@ -72,6 +74,7 @@ const BLANK: Slot = Slot {
     source: NodeId::BODY,
     owner: NodeId::BODY,
     width: 1,
+    occurrence: 0,
     height: 1,
 };
 
@@ -146,6 +149,11 @@ fn read(table: Node<'_>) -> Result<Vec<Row<'_>>> {
                 }
                 slots.push(Slot {
                     source: cell.id(),
+                    occurrence: if owner == NodeId::BODY {
+                        (x - col) as u16
+                    } else {
+                        0
+                    },
                     owner,
                     ..BLANK
                 });
@@ -225,7 +233,7 @@ fn spans(rows: &mut [Row<'_>], removed: &mut [bool]) -> Result<()> {
                 return Err(grid_error());
             }
             let top = &mut rows[y].slots[x];
-            top.width = right - x;
+            top.width = (right - x) as u16;
             top.height = if height == rows[y].repeat { 1 } else { height };
             x = right;
         }
@@ -426,10 +434,14 @@ fn write_row(
     let mut offset = 0;
     let mut changes = Vec::new();
     let mut tail = Fragment::deletion();
-    for run in row
-        .slots
-        .chunk_by(|a, b| a == b && a.source != NodeId::BODY)
-    {
+    for run in row.slots.chunk_by(|a, b| {
+        // Adjacent copies of the same stored cell can share a tag.
+        a.source != NodeId::BODY
+            && a.source == b.source
+            && a.owner == b.owner
+            && a.width == b.width
+            && a.height == b.height
+    }) {
         let slot = run[0];
         let place = original.next();
         let range = place.map_or_else(
@@ -447,7 +459,7 @@ fn write_row(
                 p.tag(&mut tag, "<", Ns::Table, "covered-table-cell", "/>");
             } else {
                 p.tag(&mut tag, "<", Ns::Table, "table-cell", ">");
-                resize(&mut tag, p, WIDTH, slot.width);
+                resize(&mut tag, p, WIDTH, usize::from(slot.width));
                 resize(&mut tag, p, HEIGHT, slot.height);
                 p.tag(&mut tag, "<", Ns::Text, "p", "/>");
                 p.tag(&mut tag, "</", Ns::Table, "table-cell", ">");
@@ -485,7 +497,7 @@ fn write_row(
             let start = xml::tag_end(xml.as_bytes(), 0).ok_or_else(grid_error)?;
             let mut tag = xml[..start].to_owned();
             for (key, n) in [
-                (WIDTH, slot.width.max(1)),
+                (WIDTH, usize::from(slot.width.max(1))),
                 (HEIGHT, slot.height),
                 (COLS, run.len()),
             ] {
@@ -679,14 +691,16 @@ fn check_copy_row(row: Node<'_>) -> Result<()> {
 impl Row<'_> {
     // A copy leaves the original as the target of existing references.
     // Only the first slot of each horizontal span has a Writer address.
-    pub(in crate::body::edit) fn addresses(&self) -> impl Iterator<Item = (usize, NodeId)> + '_ {
+    pub(in crate::body::edit) fn addresses(
+        &self,
+    ) -> impl Iterator<Item = (usize, (NodeId, usize))> + '_ {
         self.slots
             .iter()
             .enumerate()
             .filter(|&(x, s)| {
                 !self.copy && (s.width > 0 || x == 0 || self.slots[x - 1].owner != s.owner)
             })
-            .map(|(_, s)| s.source)
+            .map(|(_, s)| (s.source, usize::from(s.occurrence)))
             .enumerate()
     }
 }

@@ -331,7 +331,7 @@ fn formulas_count_each_copy_of_a_repeated_cell() {
         number(7, ""),
         number(7, r#" table:formula="ooow:&lt;C1&gt;""#),
         number(5, r#" table:formula="ooow:&lt;A1&gt;""#),
-        number(1, "")
+        number(5, r#" table:formula="ooow:&lt;B1&gt;""#)
     );
     let file = flat_table("", COLUMNS, &rows);
     let file = reopen(
@@ -342,11 +342,11 @@ fn formulas_count_each_copy_of_a_repeated_cell() {
             )
             .unwrap(),
     );
-    assert_eq!(prop(&file, &format!("{SECOND}/tc[1]"), "value"), None);
-    assert_eq!(
-        prop(&file, &format!("{SECOND}/tc[3]"), "value").as_deref(),
-        Some("5")
-    );
+    for (col, name, value) in [(1, "<B1>", "7"), (2, "<C1>", "5"), (3, "<A1>", "5")] {
+        let path = format!("{SECOND}/tc[{col}]");
+        assert_eq!(prop(&file, &path, "formula").as_deref(), Some(name));
+        assert_eq!(prop(&file, &path, "value").as_deref(), Some(value));
+    }
 }
 
 #[test]
