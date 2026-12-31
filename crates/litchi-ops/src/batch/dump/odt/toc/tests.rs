@@ -768,3 +768,27 @@ fn an_inline_box_with_its_own_heading_keeps_its_label() {
         assert_eq!(label.view().text().unwrap().as_deref(), Some("Bar"));
     }
 }
+
+#[test]
+fn heading_notes_never_displace_an_existing_section_or_its_comment() {
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+        <office:body><office:text>
+        <text:table-of-content text:name="Table of Contents1"><text:table-of-content-source text:outline-level="3"/><text:index-body/></text:table-of-content>
+        <text:h text:outline-level="1">A<text:note text:note-class="footnote"><text:note-body><text:p>Note</text:p></text:note-body></text:note>B</text:h>
+        {}<text:section text:name="Tail"><text:p>Keep<office:annotation><text:p>Check</text:p></office:annotation></text:p></text:section>
+        </office:text></office:body></office:document>"#,
+        "<text:p>x</text:p>".repeat(9993)
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(count(&dump, "section"), 1);
+    assert_eq!(count(&dump, "comment"), 1);
+    assert_eq!(count(&dump, "footnote"), 0);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("inline content of the heading"))
+    );
+}

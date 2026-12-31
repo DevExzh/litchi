@@ -129,8 +129,16 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     let cells: Vec<_> = pending
         .extract_if(.., |e| matches!(e, Extra::Block { .. }))
         .collect();
+    // Heading inlines are optional even when their plain titles fit.
+    // Reserve every existing block and its marks before expanding them.
+    let rich = pending.split_off(pending.partition_point(|e| !matches!(e, Extra::Heading(..))));
     let count = pending.len() + cells.len() + body.len();
-    for (index, extra) in pending.into_iter().chain(cells).chain(body).enumerate() {
+    let blocks = pending.into_iter().chain(cells).chain(body);
+    for (index, extra) in blocks.chain(rich).enumerate() {
+        if index == count {
+            // A flattened section with body headings changes their ordinals.
+            room &= finish_marks(out, &mut budget) && (previous != "/body" || at.headings == 0);
+        }
         if let Extra::Heading(_, _, command) = &extra
             && !outline.contains(command)
         {
@@ -297,17 +305,24 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     if !wraps.is_empty() {
         wrap_indexes(out, outline, wraps);
     }
+    finish_marks(out, &mut budget);
+    Ok(())
+}
+
+fn finish_marks(out: &mut Out, budget: &mut super::super::metadata::limits::Estimate) -> bool {
     if out.marks.waiting() != 0 {
         let start = out.items.len();
         super::super::marks::finish(out);
         let tail = &out.items[start..];
-        if out.items.len() > limit || !budget.take(tail) {
-            let comments = tail.partition_point(|item| item.kind.is_some());
+        let comments = tail.partition_point(|item| item.kind.is_some());
+        if out.items.len() > SemanticLimits::default().max_operations() || !budget.take(tail) {
             super::super::marks::lost(out, tail.len(), comments, 0);
             out.items.truncate(start);
+            return false;
         }
+        out.marks.published += comments;
     }
-    Ok(())
+    true
 }
 
 struct Boundary {
