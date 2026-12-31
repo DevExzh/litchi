@@ -267,11 +267,15 @@ When a picture, field, numbered note or bookmark lies between runs, setting
 paragraph text fills each visible run up to its original character count.
 The last visible run takes the rest. Replacing `EastWest` with `BlueGreen`
 keeps a picture after the fourth character, between `Blue` and `Green`.
-For a custom note mark, edit the runs on each side separately. When the
-run boundaries at a bookmark are unclear, the bookmark markers remain
-but the text they enclose can change.
+When a custom note mark appears in paragraph text, keep it in its
+original run. For example, replace `$Title` with `$Summary` to keep a
+leading `$` reference. To change the length of the text before the mark,
+edit that run separately. When the run boundaries at a bookmark are
+unclear, the bookmark markers remain but the text they enclose can change.
 
-Body edits preserve the transport of compressed RTF documents.
+You can remove an inline picture beside tracked text without accepting or
+rejecting the changes. Body edits preserve the transport of compressed
+RTF documents.
 A final paragraph can end with a formatted group instead of a paragraph
 mark. When you remove a paragraph with unknown commands, the editor
 keeps the commands in scope so the next paragraph retains its formatting.
@@ -281,8 +285,9 @@ takes the first visible group's formatting.
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
 You can read, edit, add and remove paragraphs and runs by path.
-To limit find and replace to one outer cell, pass the exact path of the cell,
-one of its paragraphs or one of its runs. Removing the last paragraph clears its text and keeps the cell mark.
+You can limit find and replace to a table, row or cell, including one
+inside another cell. In an outer cell you can also target a paragraph
+or run. Removing the last paragraph clears its text and keeps the cell mark.
 
 ```sh
 litchi query report.rtf 'tc > p > r[bold=true]'
@@ -309,9 +314,11 @@ outside the merge to add visible text.
 
 Query `tc > tbl > tr > tc` for inner cells. Set their text and formatting
 by continuing the outer cell path, for example
-`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. Use Word to change the
-structure of a row containing an inner table. A dump keeps paragraph
-breaks in outer cell text and warns about omitted formatting and inner tables.
+`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. A search in that cell can
+span runs, but the inner paragraphs and runs have no separate paths.
+Use Word to change the structure of a row containing an inner table.
+A dump keeps paragraph breaks in outer cell text and warns about omitted
+formatting and inner tables.
 
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys

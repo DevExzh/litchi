@@ -13,6 +13,7 @@
 use std::ops::Range;
 
 pub(crate) mod grid;
+pub(crate) mod search;
 pub(crate) mod section;
 pub(crate) mod visibility;
 
@@ -122,6 +123,7 @@ pub(crate) enum RowMark {
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    pub(crate) search: Option<Box<search::Capture>>,
     pub(crate) deleted_equations: usize,
     pub(crate) equations: Vec<crate::math::Equation>,
     /// Local targets of fields embedded in another field's instruction.
