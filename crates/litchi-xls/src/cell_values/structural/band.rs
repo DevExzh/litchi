@@ -9,6 +9,7 @@ mod dependencies;
 mod features;
 mod lines;
 mod lists;
+mod objects;
 mod results;
 mod rule;
 mod shared;

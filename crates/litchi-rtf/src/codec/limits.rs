@@ -276,6 +276,7 @@ pub struct OpenOptions {
     // Internal candidate parses inherit this after the first cell edit.
     pub(crate) cell_edits: bool,
     pub(crate) story_pictures: bool,
+    pub(crate) search: bool,
     source_limits: SourceLimits,
     leniency: Leniency,
 }
@@ -288,6 +289,7 @@ impl OpenOptions {
             leniency: Leniency::Strict,
             cell_edits: false,
             story_pictures: false,
+            search: false,
         }
     }
 

@@ -168,6 +168,8 @@ fn warning_distinguishes_a_translucent_paint_from_a_bad_stroke() {
     assert_eq!(add("#22334480:-2").unwrap_err().code(), Code::InvalidValue);
 }
 
+#[path = "xlsx_extended_charts/axes.rs"]
+mod axes;
 #[path = "xlsx_extended_charts/dump.rs"]
 mod dump;
 #[path = "xlsx_extended_charts/source.rs"]

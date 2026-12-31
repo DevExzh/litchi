@@ -279,6 +279,14 @@ impl Band {
                     changed |= binary::read_u16_le_at(p, 0)? >= self.area.first_row;
                 },
                 HLINK => check_hyperlink(p, limits)?,
+                OBJ => {
+                    for range in objects::links(p)? {
+                        let tokens = &mut p[range];
+                        let old = (!changed).then(|| tokens.to_vec());
+                        self.tokens(tokens, &xti, tab, local, k, None, &mut results)?;
+                        changed |= old.is_some_and(|before| before != tokens);
+                    }
+                },
                 FORMULA | LBL | BRAI | DV | CF | rules::CF12 | ARRAY | SHARED_FORMULA => {
                     if records.get(i + 1).is_some_and(|r| r.kind == CONTINUE) {
                         return Err(refused("shift cannot preserve a continued XLS formula"));
