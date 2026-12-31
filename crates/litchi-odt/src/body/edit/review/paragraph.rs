@@ -13,7 +13,7 @@ pub(super) fn accept_break(
     deletion: &str,
 ) -> Result<Option<String>> {
     if !matches!(parent.kind(), Kind::Paragraph | Kind::Heading)
-        || span.start != parent.content_range().start
+        || (span.start != parent.content_range().start && !deletion.contains("list"))
     {
         return Ok(None);
     }
@@ -23,7 +23,18 @@ pub(super) fn accept_break(
     let blocks = direct_children(inner)?;
     // The first child holds review metadata. One saved paragraph alone
     // has no paragraph boundary to join.
-    if blocks.len() < 3 {
+    if blocks.len() >= 3
+        && p.is(blocks[1].0.as_bytes(), Ns::Text, "list")
+        && parent.children().any(|n| {
+            n.kind() == Kind::Frame
+                && n.raw_attribute(Ns::Text, "anchor-type").as_deref() == Some("paragraph")
+        })
+    {
+        return Err(litchi_core::Error::Unsupported(
+            "review the list deletion in Writer to determine which paragraph owns the picture anchor".into()
+        ));
+    }
+    if blocks.len() < 3 || span.start != parent.content_range().start {
         return Ok(None);
     }
     let (name, last) = blocks.last().ok_or_else(unsupported)?;

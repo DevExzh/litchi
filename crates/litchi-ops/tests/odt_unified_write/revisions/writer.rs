@@ -372,3 +372,29 @@ fn accepting_a_deleted_heading_break_restores_the_empty_paragraph_kind() {
         Some("Body")
     );
 }
+
+#[test]
+fn a_mixed_list_deletion_cannot_abandon_an_ambiguous_picture_anchor() {
+    let original = document(
+        "",
+        r#"<text:tracked-changes><text:changed-region text:id="anchor"><text:deletion><office:change-info/><text:list><text:list-item><text:p>deleted</text:p></text:list-item></text:list><text:p>end</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" text:anchor-type="paragraph"><draw:image/></draw:frame>lead<text:change text:change-id="anchor"/></text:p>"#,
+    );
+    let bytes = String::from_utf8(original.to_bytes().unwrap())
+        .unwrap()
+        .replace(
+            "xmlns:office=",
+            r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:office="#,
+        );
+    let doc = super::super::open_bytes(bytes.as_bytes().to_vec()).unwrap();
+    for action in ["accept", "reject"] {
+        let err = doc
+            .set(
+                "/revision",
+                litchi_ops::Props::from_wire([("action", action)]),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+        assert!(err.message().contains("anchor"));
+        assert_eq!(bytes.as_bytes(), doc.to_bytes().unwrap());
+    }
+}
