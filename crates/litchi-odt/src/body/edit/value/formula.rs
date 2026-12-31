@@ -38,6 +38,13 @@ pub(super) struct Area {
 }
 
 impl Area {
+    fn overlaps(self, other: Area) -> bool {
+        self.first.table == other.first.table
+            && self.first.row <= other.last.row
+            && other.first.row <= self.last.row
+            && self.first.col <= other.last.col
+            && other.first.col <= self.last.col
+    }
     pub(super) fn contains(self, at: Area) -> bool {
         self.first.table == at.first.table
             && self.first.row <= at.first.row
@@ -218,19 +225,28 @@ impl Grid {
         Some([first, last])
     }
 
-    fn endpoints(&self, table: usize, text: &str) -> Option<[NodeId; 2]> {
-        let [first, last] = self.points(table, text)?;
-        Some([self.cell(first)?, self.cell(last)?])
+    fn table_cells(&self, table: usize) -> &[(Area, NodeId)] {
+        let from = self.cells.partition_point(|(at, _)| at.first.table < table);
+        let to = self
+            .cells
+            .partition_point(|(at, _)| at.first.table <= table);
+        &self.cells[from..to]
+    }
+
+    /// The place in `cells` of an address. Repeated cells have one per copy.
+    fn slot(&self, at: Address) -> Option<usize> {
+        let row = self.tables.get(at.table)?.rows.get(at.row)?;
+        (at.col < row.len()).then_some(self.place(row[0])? + at.col)
     }
 
     // Resolve the two Writer names before ordering the physical corners.
     // B1 can occupy the same column as C2 in a row with a horizontal merge.
-    fn bounds(&self, [a, b]: [NodeId; 2]) -> Option<Area> {
+    fn bounds(&self, [a, b]: [Address; 2]) -> Option<Area> {
+        let one = self.cells[self.slot(a)?].0;
         if a == b {
-            return self.address(a);
+            return Some(one);
         }
-        let a = self.address(a)?;
-        let b = self.address(b)?;
+        let (a, b) = (one, self.cells[self.slot(b)?].0);
         let table = a.first.table;
         let mut first = Address {
             table,
@@ -243,17 +259,15 @@ impl Grid {
             col: a.last.col.max(b.last.col),
         };
         // Writer starts at a complete cell in the top row.
-        let row = &self.tables[table].rows[first.row];
-        let pos = row.partition_point(|&id| {
-            self.address(id)
-                .is_some_and(|cell| cell.first.col < first.col)
-        });
-        first.col = self.address(*row.get(pos)?)?.first.col;
+        let start = self.slot(Address { col: 0, ..first })?;
+        let row = &self.cells[start..start + self.tables[table].rows[first.row].len()];
+        let pos = row.partition_point(|(cell, _)| cell.first.col < first.col);
+        first.col = row.get(pos)?.0.first.col;
         Some(Area { first, last })
     }
 
     pub(super) fn area(&self, table: usize, text: &str) -> Option<Area> {
-        self.bounds(self.endpoints(table, text)?)
+        self.bounds(self.points(table, text)?)
     }
 }
 
@@ -346,12 +360,12 @@ impl Node<'_> {
             }
             let grid = Grid::of(self.body());
             let at = grid.address(self.id())?;
-            let points = grid.endpoints(at.first.table, raw)?;
+            let points = grid.points(at.first.table, raw)?;
             if grid.bounds(points)?.contains(at) {
                 return None;
             }
             for p in points {
-                let target = self.body().node(p)?;
+                let target = self.body().node(grid.cell(p)?)?;
                 if target.kind() != Kind::Cell {
                     return None;
                 }

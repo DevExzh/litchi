@@ -88,6 +88,53 @@ fn writer_charts_are_independently_addressable() {
     assert_eq!(doc.text().unwrap(), after.text().unwrap());
 }
 
+/// The chart document with other content in its two charts.
+fn charts(edit: impl Fn(&str, Vec<u8>) -> Vec<u8>) -> File {
+    let source = OwnedPackage::from_bytes(CHARTS.to_vec()).unwrap();
+    let mut archive = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    for path in source.package().unwrap().files().unwrap() {
+        let bytes = edit(&path, source.get_file(&path).unwrap());
+        archive.write_stored(&path, &bytes).unwrap();
+    }
+    open_bytes(archive.finish_to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn a_damaged_chart_does_not_stop_the_listing() {
+    let doc = charts(|path, bytes| match path {
+        "Object 1/content.xml" => b"<broken".to_vec(),
+        _ => bytes,
+    });
+    assert!(doc.query("*").unwrap().all(|node| node.is_ok()));
+    assert_eq!(property(&doc, "/body/chart[1]", "name"), "Object1");
+    assert_eq!(property(&doc, "/body/chart[2]", "seriesCount"), "3");
+}
+
+/// `LibreOffice` refuses a package whose manifest names another version than
+/// its content.
+#[test]
+fn a_saved_chart_states_the_version_of_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    for version in ["1.2", "1.3", "1.4"] {
+        let stated = format!("office:version=\"{version}\"");
+        let doc = charts(|path, bytes| match path {
+            "Object 1/content.xml" => String::from_utf8(bytes)
+                .unwrap()
+                .replace("office:version=\"1.3\"", &stated)
+                .into_bytes(),
+            _ => bytes,
+        });
+        let out = dir.path().join(version);
+        doc.extract("/body/chart[1]", &out, Overwrite::Refuse)
+            .unwrap();
+        let saved = OwnedPackage::from_bytes(std::fs::read(out).unwrap()).unwrap();
+        let text = |part| String::from_utf8(saved.get_file(part).unwrap()).unwrap();
+        assert!(text("content.xml").contains(&stated));
+        let manifest = text("META-INF/manifest.xml");
+        assert!(manifest.contains(&format!("manifest:version=\"{version}\"")));
+    }
+}
+
 fn ole(extra: &str) -> File {
     example(extra, "ObjectReplacements/Obj100", "")
 }

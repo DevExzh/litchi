@@ -35,7 +35,7 @@ pub(super) fn alter(file: &File, name: &str, edit: impl FnOnce(&str) -> String) 
     open_bytes(bytes).unwrap()
 }
 
-fn xml(file: &File) -> String {
+pub(super) fn xml(file: &File) -> String {
     let package = OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
     String::from_utf8(
         package

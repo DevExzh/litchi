@@ -9,7 +9,7 @@ use litchi_drawingml::chart::edit::formatting::{
 use litchi_drawingml::color::{Rgb, Scheme};
 use litchi_drawingml::text::TextSize;
 
-pub(crate) const NOTE: &str = "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.";
+pub(crate) const NOTE: &str = "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Waterfall, boxWhisker, histogram and pareto support axis titles, font, visibility, value bounds, units, gridlines and number format. Funnel has only a category axis.";
 
 macro_rules! fields {
     ($($field:ident => $spec:expr),+ $(,)?) => {

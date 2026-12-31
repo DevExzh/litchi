@@ -363,13 +363,6 @@ fn subdocument_bytes(source: &OwnedPackage, root: &str, media_type: &str) -> Res
     let mut total = 0usize;
     let mut ordered = vec![content_path.clone()];
     ordered.extend(paths.into_iter().filter(|path| path != &content_path));
-    // The embedded parts are byte copies, including producer whitespace.
-    // PackageWriter generates the standalone manifest from their media types.
-    let mut archive = soapberry_zip::office::StreamingArchiveWriter::new(Default::default());
-    let zip = |e: soapberry_zip::Error| Error::InvalidFormat(e.to_string());
-    archive
-        .write_stored("mimetype", media_type.as_bytes())
-        .map_err(zip)?;
     for path in package.manifest().paths() {
         if let Some(dir) = path.strip_prefix(root).filter(|p| p.ends_with('/')) {
             writer.add_manifest_entry(
@@ -399,15 +392,9 @@ fn subdocument_bytes(source: &OwnedPackage, root: &str, media_type: &str) -> Res
                 "application/octet-stream"
             }
         });
-        writer.add_manifest_entry(relative, entry_media)?;
-        archive.write_deflated(relative, &bytes).map_err(zip)?;
+        writer.add_embedded_part(relative, &bytes, entry_media)?;
     }
-    let manifest =
-        OwnedPackage::from_bytes(writer.finish_to_bytes()?)?.get_file(constants::ODF_MANIFEST)?;
-    archive
-        .write_deflated(constants::ODF_MANIFEST, &manifest)
-        .map_err(zip)?;
-    archive.finish_to_bytes().map_err(zip)
+    writer.finish_to_bytes()
 }
 
 fn open_inline(xml: &str) -> Result<Document> {

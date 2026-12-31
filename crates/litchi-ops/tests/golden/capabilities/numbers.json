@@ -462,7 +462,7 @@
       "parent": "table",
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -472,7 +472,15 @@
           "/sheet[N]/table[N]/row[N]"
         ]
       },
-      "properties": {},
+      "properties": {
+        "height": {
+          "type": "length",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
       "predicates": {
         "keys": [
           "style",
@@ -491,7 +499,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -501,7 +509,15 @@
           "/sheet[N]/table[N]/col[N]"
         ]
       },
-      "properties": {},
+      "properties": {
+        "width": {
+          "type": "length",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
       "predicates": {
         "keys": [
           "style",
@@ -627,10 +643,10 @@
       "subject": "operation",
       "verb": "add",
       "element": "table",
-      "context": "a workbook without a table",
+      "context": "a workbook without a table or a usable table style preset",
       "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "a new table copies the structure (styles, sizes, storage layout) of the workbook's first table; a workbook with no table has no template yet"
+      "followUp": "use a workbook with a table or a compatible theme",
+      "reason": "The first table needs a table style preset from the workbook theme. Other tables can copy an existing table."
     },
     {
       "subject": "operation",
@@ -645,10 +661,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "row",
-      "context": "height and visibility",
+      "context": "row and column visibility",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "rows and columns are structural only here: their sizes and hidden states are not wired to the leaf's dimension transaction"
+      "reason": "user-hidden rows and columns require updating the visibility state of each axis by its stable identifier"
     },
     {
       "subject": "operation",

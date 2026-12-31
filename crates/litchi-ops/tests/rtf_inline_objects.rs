@@ -9,6 +9,8 @@ use litchi_ops::{
 
 #[path = "rtf_inline_objects/bookmarks.rs"]
 mod bookmarks;
+#[path = "rtf_inline_objects/deleted_fields.rs"]
+mod deleted_fields;
 #[path = "rtf_inline_objects/fields.rs"]
 mod fields;
 #[path = "rtf_inline_objects/links.rs"]
@@ -314,4 +316,54 @@ fn add_and_equal_set_keep_the_add_and_repeated_changes_use_staged_values() {
             .unwrap(),
         SOURCE
     );
+}
+
+#[test]
+fn a_refused_story_rewrite_names_the_text_key_and_keeps_the_author_edit() {
+    let source = br"{\rtf1\ansi{\header H{\deleted Earlier}I}Body{\*\atnid A}{\*\atnauthor Ada}\chatn{\*\annotation A\qc B}}";
+    let file = open_bytes(source).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for props in [
+        wire_props! {"TeXt"=>"Changed","author"=>"Mia"},
+        wire_props! {"author"=>"Mia","TeXt"=>"Changed"},
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/comments/comment[1]".into());
+        item.props = Some(props.into_iter().collect());
+        let once = file.apply_with(&item, &warn).unwrap();
+        assert_eq!(once.value().warnings[0].property_wire(), Some("TeXt"));
+        let expected = std::str::from_utf8(source).unwrap().replace("Ada", "Mia");
+        assert_eq!(once.file().to_bytes().unwrap(), expected.as_bytes());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch_with([&item], &warn.mode(mode)).unwrap();
+            let ItemResult::Applied(ok) = &batch.value()[0] else {
+                panic!("author edit failed")
+            };
+            assert_eq!(ok.warnings[0].property_wire(), Some("TeXt"));
+            assert_eq!(batch.file().to_bytes().unwrap(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn a_queued_note_edit_leaves_header_history_in_place() {
+    let source = br"{\rtf1\ansi{\header H{\deleted Earlier}I}Body{\footnote A\qc B}}";
+    let file = open_bytes(source).unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some("/footnote[1]".into());
+    item.props = Some(wire_props! {"tExT"=>"Changed"}.into_iter().collect());
+    let after = file.apply(&item).unwrap();
+    let bytes = after.file().to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r"{\header H{\deleted Earlier}I}"));
+    assert_eq!(
+        after
+            .patch()
+            .inverse()
+            .apply(after.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+    assert_eq!(file.to_bytes().unwrap(), source);
 }

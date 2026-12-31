@@ -136,10 +136,6 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     let file = open_bytes(body.as_slice()).unwrap();
     let run = "/body/p[1]/r[1]";
     match (verb, element, context) {
-        ("set", "cell", "nested-table-find-replace") => rejected_batch(
-            &fixture("microsoft-office/word/word-tables-layout.rtf"),
-            r#"[{"command":"set","path":"/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]","props":{"find":"N2","replace":"New"}}]"#,
-        ),
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
         ("set", "hyperlink", "native-field-editor") => {
             let f = add(
@@ -169,13 +165,6 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
             "/body/p[1]",
             &["text=New"],
         ),
-        ("remove", "picture", "native-source-closure") => {
-            let revised = br"{\rtf1\ansi\pard First{\revised Lead}{\i {\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}} End\par}";
-            open_bytes(revised.as_slice())
-                .unwrap()
-                .remove("/body/p[1]/picture[1]")
-                .map(drop)
-        },
         _ => panic!("RTF {element} {verb} {context}"),
     }
 }
@@ -425,8 +414,8 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
-        ("remove", "sheet", "non-worksheet-tabs") => {
-            fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx")
+        ("remove", "sheet", "macro-and-dialog-tabs") => {
+            fixture("microsoft-office/excel/excel-legacy-sheets.xlsm")
                 .remove(tab)
                 .map(drop)
         },
