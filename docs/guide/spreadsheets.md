@@ -512,6 +512,11 @@ in a workbook with VBA, use Excel so it can update the sheet modules.
 Connections, the data model, slicers and timelines can stay in place when
 you insert or reorder sheets.
 
+Chart sheets count in paths such as `/sheet[2]` and in positions for
+inserting, moving and swapping tabs. You can move or remove a chart sheet
+and rename the worksheet that supplies its data. Removing a worksheet with
+XML-mapped cells removes those bindings and keeps the workbook’s XML map.
+
 Removing a sheet also removes its own printer settings, notes, pictures
 and simple charts. Pictures and printer settings used by another sheet stay
 in the workbook. You can remove a sheet with an unreferenced table, including
