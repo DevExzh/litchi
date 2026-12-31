@@ -95,7 +95,10 @@ impl Pptx {
             },
             Item::Tree(tree) if tree.handle.parent().is_none() => {
                 for (key, _) in props.iter() {
-                    if !super::write::request::body_key(key.as_str()) {
+                    if key.as_str().eq_ignore_ascii_case("name")
+                        || key.as_str().eq_ignore_ascii_case("alt")
+                        || !super::write::request::body_key(key.as_str())
+                    {
                         return Err(error(
                             Code::UnsupportedProperty,
                             "set text or frame formatting on this master or layout shape",

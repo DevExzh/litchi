@@ -133,6 +133,15 @@ fn master_and_layout_frame_settings_do_not_override_the_slide() {
         for (key, _) in props {
             assert_reapply(&bytes, path, key);
         }
+        let mixed = set(
+            path,
+            Props::from_wire([("NaMe", "other"), ("wrap", "false")]),
+        );
+        let warned = file
+            .apply_with(&mixed, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(warned.value().warnings[0].property_wire(), Some("NaMe"));
+        assert_eq!(value(warned.file(), path, "wrap").as_deref(), Some("false"));
         let bad = set(
             path,
             Props::from_wire([("CoLuMnS", "17"), ("wrap", "false")]),
