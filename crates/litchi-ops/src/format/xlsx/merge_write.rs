@@ -154,7 +154,7 @@ pub(super) fn try_set_merge(
         let source = file.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         let dropped = apply_merge_targets(
-            &source,
+            file,
             &mut edit,
             &resolved,
             prepared_cells.as_ref(),
@@ -169,6 +169,13 @@ pub(super) fn try_set_merge(
         }
         let native = edit.commit().map_err(|error| {
             if command {
+                // An earlier dependency check can precede the native lock check.
+                if let xlsx::Error::MergeEditBlocked { sheet, .. }
+                | xlsx::Error::EditBlocked { sheet, .. } = &error
+                    && let Err(locked) = require_unlocked(file, sheet)
+                {
+                    return locked;
+                }
                 let blocked = match &error {
                     xlsx::Error::MergeEditBlocked { .. } => true,
                     xlsx::Error::EditBlocked {
@@ -519,6 +526,9 @@ impl ResolvedTargets<'_> {
                 return self.push_target(MergeTarget { sheet, range });
             }
             if rectangles_overlap(candidate, range) {
+                if self.command {
+                    require_unlocked(node.file(), super::node::sheet_name(node.file(), sheet))?;
+                }
                 return Err(Error::new(
                     Code::MergeNotExact,
                     format!("select the full merged range {candidate} to unmerge it"),
@@ -616,6 +626,29 @@ fn contains_range(outer: Rect, inner: Rect) -> bool {
         && inner_end_column <= outer_end_column
 }
 
+// A protected sheet stops the command even in warning mode. Only consult
+// the original protection metadata on a refusal, never on a successful edit.
+#[cold]
+fn require_unlocked(file: &Xlsx, name: &str) -> Result<()> {
+    let handle = SheetHandle::named(file, name)?
+        .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?;
+    let protection = match handle {
+        SheetHandle::Source { sheet } => sheet.protection()?,
+        SheetHandle::Eager { sheet, .. } => sheet.protection()?,
+    };
+    if protection
+        .sheet_protection()
+        .is_some_and(|p| p.sheet_locked())
+    {
+        return Err(Error::new(
+            Code::DocumentProtected,
+            format!("worksheet '{name}' is protected"),
+        )
+        .with_format(FileFormat::Xlsx));
+    }
+    Ok(())
+}
+
 fn merge_refusal(error: xlsx::Error, key: &Key<'_>) -> Error {
     let error = native_error(error);
     match error.code() {
@@ -657,7 +690,7 @@ fn loss_message(file: &Xlsx, dropped: &[(MergeTarget, xlsx::Address)]) -> String
 }
 
 fn apply_merge_targets(
-    source: &xlsx::Package,
+    file: &Xlsx,
     edit: &mut xlsx::workbook::Edit,
     resolved: &ResolvedTargets<'_>,
     cells: Option<&PreparedCells>,
@@ -718,27 +751,13 @@ fn apply_merge_targets(
                     if !filled && nonempty {
                         // Excel moves this first value and retargets incoming references.
                         // A cell transfer here would translate the formula instead.
-                        let tab = source
-                            .workbook_ref()
-                            .sheet(sheet)?
-                            .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?;
-                        if tab
-                            .protection()?
-                            .sheet_protection()
-                            .is_some_and(|p| p.sheet_locked())
-                        {
-                            return Err(Error::new(
-                                Code::DocumentProtected,
-                                "the worksheet is protected",
-                            )
-                            .with_format(FileFormat::Xlsx));
-                        }
+                        let name = super::node::sheet_name(file, sheet);
+                        require_unlocked(file, name)?;
                         return Err(property_error(
                             Error::new(
                                 Code::UnsupportedProperty,
                                 format!(
-                                    "Merging {}!{range} would leave {anchor} empty. Move {address} to {anchor} in Excel first.",
-                                    tab.name()
+                                    "Merging {name}!{range} would leave {anchor} empty. Move {address} to {anchor} in Excel first."
                                 ),
                             ),
                             merge,
@@ -766,8 +785,10 @@ fn apply_merge_targets(
     // The table editor checks for empty headings before the native
     // merge overlap check. Attribute only implicit clears to this key.
     for (target, address) in &dropped {
-        edit.check_table_heading(target.sheet, *address, None)
-            .map_err(|e| merge_refusal(e, merge))?;
+        if let Err(error) = edit.check_table_heading(target.sheet, *address, None) {
+            require_unlocked(file, super::node::sheet_name(file, target.sheet))?;
+            return Err(merge_refusal(error, merge));
+        }
     }
     Ok(dropped)
 }

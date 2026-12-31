@@ -243,6 +243,15 @@ fn a_blocked_merge_preserves_headings_and_allows_an_independent_tab_rename() {
             .with(Key::wire("name"), "Data"),
     );
     let file = book.apply(table).unwrap().into_file();
+    let protected = file
+        .set(SHEET, props! {Key::wire("protect") => true})
+        .unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    assert_eq!(
+        protected.apply_with(&command, &options).unwrap_err().code(),
+        Code::DocumentProtected
+    );
+
     let result = file
         .apply_with(&command, &Options::new().unsupported(Unsupported::Warn))
         .unwrap();
@@ -263,6 +272,7 @@ fn protected_merge_and_unmerge_fail_even_in_warning_mode() {
     for item in [
         merge(RANGE_A1_B2, true),
         merge(RANGE_D1_E2, false),
+        merge("/Sheet1/D1:D2", false),
         set(
             RANGE_F1_G2,
             Props::new()
