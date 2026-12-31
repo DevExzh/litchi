@@ -40,7 +40,7 @@ use crate::path::navigate::KindSet;
 use crate::placement::Placement;
 use crate::props::Props;
 use crate::registry::{Access, Constraint, Entry, Operation};
-use crate::value::{LengthSpec, Scalar, ValueType};
+use crate::value::{LengthSpec, ValueType};
 
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Docx)
@@ -52,27 +52,7 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-/// Chart assignments.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChartSetter {
-    ChartType,
-    Title,
-    Legend,
-    Categories,
-    CatTitle,
-    Name,
-    Alt,
-    Width,
-    Height,
-    Data,
-    AxisTitle,
-    /// A formatting key ([`shared::FORMAT_PROPS`]).
-    Format(shared::FormatKey),
-    /// `series{N}`, by its zero-based number.
-    Numbered(u8),
-    /// `series{N}.name`, `.values` or `.color`, by the zero-based number.
-    Dotted(u8, shared::SeriesField),
-}
+use shared::input::ChartSetter;
 
 const EXTENT: Constraint = Constraint::Length {
     min: crate::value::Length::from_emu(1),
@@ -150,13 +130,13 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
         ),
         entry(
             PropSpec::new("width", ValueType::Length(LengthSpec::EXTENT)),
-            Access::SetAndAdd(ChartSetter::Width),
+            Access::SetAndAdd(ChartSetter::Geometry(2)),
             EXTENT,
             false,
         ),
         entry(
             PropSpec::new("height", ValueType::Length(LengthSpec::EXTENT)),
-            Access::SetAndAdd(ChartSetter::Height),
+            Access::SetAndAdd(ChartSetter::Geometry(3)),
             EXTENT,
             false,
         ),
@@ -515,17 +495,86 @@ pub(super) fn chart_value(
     }
 }
 
-fn text(value: Option<Scalar<'_>>) -> Option<String> {
-    match value {
-        Some(Scalar::Text(value) | Scalar::Token(value)) => Some(value.to_owned()),
-        _ => None,
+impl Node<'_> {
+    pub(crate) fn dump_charts(
+        &self,
+        emit: &mut dyn FnMut(shared::dump::Embedded, Option<&str>, &str, usize),
+    ) {
+        let Value::Paragraph { paragraph, block } = &self.value else {
+            return;
+        };
+        let Ok(block) = block.indexed() else {
+            return;
+        };
+        let xml = block.xml_bytes();
+        if memchr::memmem::find(xml, b"chart").is_none() {
+            return;
+        }
+        // Only actual elements following a chart can change its place.
+        let mut reader = quick_xml::Reader::from_reader(xml);
+        let mut seen = false;
+        let mut followed = false;
+        loop {
+            use quick_xml::events::Event;
+            match reader.read_event() {
+                Ok(Event::Start(tag) | Event::Empty(tag)) => match tag.local_name().as_ref() {
+                    b"chart" => seen = true,
+                    b"t" | b"tab" | b"br" | b"cr" | b"ptab" | b"sym" if seen => {
+                        followed = true;
+                        break;
+                    },
+                    _ => {},
+                },
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {},
+            }
+        }
+        let Some(owner) = self.address.steps().get(1) else {
+            return;
+        };
+        if let Ok(charts) = paragraph.charts() {
+            for frame in charts {
+                if let Some(chart) = self.dump_chart(&frame) {
+                    emit(
+                        chart,
+                        if !frame.is_inline() {
+                            Some(
+                                "converted a floating chart to inline and omitted its position and text wrapping",
+                            )
+                        } else if std::mem::take(&mut followed) {
+                            Some("moved a chart to the end of the paragraph")
+                        } else {
+                            None
+                        },
+                        owner.name(Some(Kind::Body)),
+                        owner.ordinal as usize + 1,
+                    );
+                }
+            }
+        }
     }
-}
 
-fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
-    match value {
-        Some(Scalar::Length(length)) => Some(length.emu()),
-        _ => None,
+    fn dump_chart(&self, frame: &InlineChart) -> Option<shared::dump::Embedded> {
+        let id = frame.relationship_id();
+        let xml = match self.docx.owner() {
+            DocxOwner::Eager(p) => p.chart_xml(id).ok()??,
+            DocxOwner::Source(p) => p.chart_xml(id).ok()??,
+        };
+        let mut props = Props::new();
+        for (key, text) in [("name", frame.name()), ("alt", frame.description())] {
+            if !text.is_empty() {
+                props.push(crate::Key::wire(key), text.to_owned());
+            }
+        }
+        props.push(
+            crate::Key::wire("width"),
+            length(frame.width_emu()).to_string(),
+        );
+        props.push(
+            crate::Key::wire("height"),
+            length(frame.height_emu()).to_string(),
+        );
+        shared::dump::embedded(&xml, props, |p| Ok(Docx::chart_input(p)?.0))
     }
 }
 
@@ -535,6 +584,17 @@ impl Docx {
             DocxOwner::Eager(p) => shared::has_theme(p.opc_package()),
             DocxOwner::Source(p) => shared::has_theme(self.promoted(p)?.opc_package()),
         })
+    }
+
+    fn chart_input(input: &Props<'_>) -> Result<(AddProps, shared::input::Frame)> {
+        let (props, frame) =
+            shared::input::parse(input, |k| CHART_WRITE_TABLE.resolve(k), |_| Ok(()))?;
+        for value in [&frame.name, &frame.alt].into_iter().flatten() {
+            if value.contains('\0') {
+                return Err(error(Code::InvalidValue, "chart text cannot contain NUL"));
+            }
+        }
+        Ok((props, frame))
     }
 
     /// Add a chart to a paragraph: `/body/p[N]` (or a paragraph in a cell or
@@ -547,76 +607,20 @@ impl Docx {
         direct: Option<Position>,
     ) -> Result<(Commit, Path<'static>)> {
         let paragraph = element_path(parent)?;
-        let mut props = AddProps::default();
-        let mut name = None;
-        let mut alt = None;
-        let mut size = (None, None);
-        let mut assigned = shared::Assigned::default();
-        for (key, value) in shared::defaults::type_first(node.props()) {
-            let (index, entry) = CHART_WRITE_TABLE
-                .resolve(key.as_str())
-                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            assigned.assign(index, entry.spec.name, key.as_str())?;
-            let entry = shared::axis::input(&entry);
-            let result = entry.prepare(Operation::Add, value, |setter, scalar| {
-                match setter {
-                    ChartSetter::ChartType => {
-                        props.variant =
-                            Some(shared::parse_variant(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::Title => props.title = text(scalar),
-                    ChartSetter::Legend => {
-                        props.legend =
-                            Some(shared::parse_legend(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::Categories => {
-                        props.categories = Some(shared::parse_list(
-                            &text(scalar).unwrap_or_default(),
-                            "categories",
-                        )?);
-                    },
-                    ChartSetter::CatTitle => props.category_axis_title = text(scalar),
-                    ChartSetter::AxisTitle => props.value_axis_title = text(scalar),
-                    ChartSetter::Data => {
-                        props.data = Some(shared::parse_data(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::Name => name = text(scalar),
-                    ChartSetter::Alt => alt = text(scalar),
-                    ChartSetter::Width => size.0 = emu(scalar),
-                    ChartSetter::Height => size.1 = emu(scalar),
-                    ChartSetter::Format(key) => props.format(key, scalar)?,
-                    ChartSetter::Numbered(number) => props.numbered_series(
-                        usize::from(number) + 1,
-                        &text(scalar).unwrap_or_default(),
-                    )?,
-                    ChartSetter::Dotted(number, field) => props.dotted_series(
-                        usize::from(number) + 1,
-                        field,
-                        &text(scalar).unwrap_or_default(),
-                    )?,
-                }
-                Ok(())
-            });
-            result.map_err(|e| e.with_property_wire(key.as_str()))?;
-        }
-        for value in [&name, &alt].into_iter().flatten() {
-            if value.contains('\0') {
-                return Err(error(Code::InvalidValue, "chart text cannot contain NUL"));
-            }
-        }
+        let (mut props, frame) = Self::chart_input(node.props())?;
         props.resolve_theme(|| self.chart_has_theme())?;
         let (spec, axes, formatting) = props
             .into_chart()
             .map_err(|e| CHART_WRITE_TABLE.named(e, node.props()))?;
         // OfficeCLI names an unnamed chart after its title.
-        let name = name.or_else(|| spec.title().map(str::to_owned));
+        let name = frame.name.or_else(|| spec.title().map(str::to_owned));
         let mut chart = NewChart::new(spec)
             .with_axis_changes(axes)
-            .with_size(size.0, size.1);
+            .with_size(frame.geometry[2], frame.geometry[3]);
         if let Some(name) = name {
             chart = chart.with_name(name);
         }
-        if let Some(alt) = alt {
+        if let Some(alt) = frame.alt {
             chart = chart.with_description(alt);
         }
         self.owner().check_source()?;
@@ -693,13 +697,13 @@ impl Docx {
         };
         // The chart part is read only when a key needs it (a title or a
         // size does not).
-        let summary = || -> Result<Arc<Summary>> {
+        let mut summary = || -> Result<Arc<Summary>> {
             chart
                 .summary(self)?
                 .ok_or_else(|| error(Code::CorruptFile, "the chart names no chart part"))
         };
         let mut edit = ChartEdit::default();
-        let mut size = (None, None);
+        let mut size = [None; 4];
         let last = CHART_WRITE_TABLE.last_values(props);
         let props = last.as_ref().unwrap_or(props);
         for (key, value) in shared::defaults::type_first(props) {
@@ -709,58 +713,18 @@ impl Docx {
             let name = entry.spec.name;
             let entry = shared::axis::input(&entry);
             let result = entry.prepare(Operation::Set, value, |setter, scalar| {
-                match setter {
-                    ChartSetter::Title => edit.title = Some(text(scalar)),
-                    ChartSetter::Legend => {
-                        edit.legend =
-                            Some(shared::parse_legend(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::Categories => {
-                        edit.categories = Some(shared::parse_list(
-                            &text(scalar).unwrap_or_default(),
-                            "categories",
-                        )?);
-                    },
-                    ChartSetter::CatTitle | ChartSetter::AxisTitle => {
-                        let role = if matches!(setter, ChartSetter::CatTitle) {
-                            Role::Category
-                        } else {
-                            Role::Value
-                        };
-                        let summary = summary()?;
-                        let axis = summary.axis(role).ok_or_else(|| {
-                            error(Code::UnsupportedProperty, "the chart has no such axis")
-                                .with_property_wire(name)
-                        })?;
-                        edit.axis_titles.push((axis.id, text(scalar)));
-                    },
-                    ChartSetter::Numbered(n) => {
-                        edit.numbered_set(&*summary()?, n, text(scalar).unwrap_or_default())?
-                    },
-                    ChartSetter::Dotted(number, field) => edit.dotted_series(
-                        &*summary()?,
-                        usize::from(number) + 1,
-                        field,
-                        text(scalar),
-                    )?,
-                    ChartSetter::ChartType => {
-                        edit.chart_type(&*summary()?, &text(scalar).unwrap_or_default())?;
-                    },
-                    ChartSetter::Data => {
-                        edit.data(&*summary()?, &text(scalar).unwrap_or_default())?
-                    },
-                    ChartSetter::Format(key) => edit.format(&*summary()?, key, name, scalar)?,
-                    ChartSetter::Width => size.0 = emu(scalar),
-                    ChartSetter::Height => size.1 = emu(scalar),
-                    ChartSetter::Name | ChartSetter::Alt => {
-                        unreachable!("chart set admission")
-                    },
-                }
-                Ok(())
+                setter.stage(
+                    &mut edit,
+                    &mut size,
+                    name,
+                    scalar,
+                    FileFormat::Docx,
+                    &mut summary,
+                )
             });
             result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
-        self.commit_chart_edit(editor, chart, edit, size)
+        self.commit_chart_edit(editor, chart, edit, (size[2], size[3]))
             .map_err(|e| CHART_WRITE_TABLE.named(e, props))
             .map(Ok)
     }

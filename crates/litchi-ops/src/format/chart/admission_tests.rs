@@ -91,6 +91,7 @@ fn sample(name: &str, ty: ValueType) -> &'static str {
         "quartileMethod" => "inclusive",
         "parentLabelLayout" => "banner",
         "preset" => "dark",
+        "colorrule" => "1:112233:445566",
         "style" | "referenceline" => "5",
         "dispBlanksAs" => "span",
         "shape" => "cone",

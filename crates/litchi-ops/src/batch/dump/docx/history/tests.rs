@@ -576,8 +576,8 @@ fn run_at_a_window_boundary_only_retains_its_inserted_bytes() {
         .edit_options(crate::EditOptions::new().semantic_limits(limits));
     let blank = crate::create(FileFormat::Docx).unwrap();
     let mut steps = steps(&items);
-    steps[2] = Step::read(&items[2], false);
-    steps[3] = Step::read(&items[3], false);
+    steps[2] = Step::read(&items[2], false, false);
+    steps[3] = Step::read(&items[3], false, false);
     let charge = |n| {
         blank
             .batch_with(&items[..n], &options)
@@ -730,4 +730,119 @@ fn uneven_tables_need_no_trial_for_locale_or_title() {
         assert_eq!(out.items.len(), ordinary + if fits { 2 } else { 0 });
         assert_eq!(REPLAYS.get(), 0);
     }
+}
+
+#[test]
+fn one_chart_beside_plain_paragraphs_needs_no_trial() {
+    let mut commands = vec![
+        json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"word ".repeat(8)}});
+        700
+    ];
+    commands.push(json!({"command":"add","parent":"/body/p[420]","type":"chart","props":{"data":"Sales:1,2,3","refline":"2"}}));
+    let blank = crate::create(FileFormat::Docx).unwrap();
+    let file = blank
+        .batch(&parse(&commands), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    let chart = dump
+        .items()
+        .iter()
+        .find(|i| i.kind.as_deref() == Some("chart"))
+        .unwrap();
+    assert_eq!(chart.parent.as_deref(), Some("/body/p[420]"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        replay.file().get("/body/p[420]/chart[1]").unwrap();
+    }
+}
+
+#[test]
+fn a_chart_after_a_large_atomic_append_does_not_retry_the_failed_prefix() {
+    let paragraph = json!({"command":"add","parent":"/body","type":"paragraph"});
+    let text = "x".repeat(10_000);
+    let mut commands = Vec::new();
+    for i in 1..=500 {
+        commands.push(paragraph.clone());
+        commands.push(json!({"command":"add","parent":format!("/body/p[{i}]"),"type":"run","props":{"text":text}}));
+    }
+    commands.push(
+        json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"data":"A:3,6"}}),
+    );
+    let items = parse(&commands);
+    let (_, near) = tail_near(&items[..items.len() - 1], &[256 * 1024], 0, false);
+    assert!(!near.atomic && !near.best_effort);
+}
+
+#[test]
+fn chart_budget_measures_text_before_replaying_a_report() {
+    let mut commands = vec![json!({"command":"meta","dumpVersion":2})];
+    for i in 1..=900 {
+        commands.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
+        commands.push(json!({"command":"add","parent":format!("/body/p[{i}]"),"type":"run","props":{"text":"A & B ".repeat(72)}}));
+        if i % 12 == 0 {
+            commands.push(json!({"command":"add","parent":"/body","type":"table","props":{"rows":5,"cols":3}}));
+        }
+    }
+    commands.push(json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"data":"Sales:1,2,3"}}));
+    let mut items = parse(&commands);
+    let start = items.len() - 1;
+    let (_, near) = tail_near(&items[..start], &[256 * 1024], 0, false);
+    assert!(!near.atomic && !near.best_effort);
+    let mut ranks = vec![0; items.len()];
+    ranks[start] = 1;
+    REPLAYS.set(0);
+    trial::settle(
+        FileFormat::Docx,
+        &mut items,
+        &mut ranks,
+        near,
+        &|items, _| items.count(),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(REPLAYS.get(), 0);
+}
+
+#[test]
+fn chart_budget_does_not_retry_a_full_prefix() {
+    use crate::batch::dump::{Out, embedded};
+    let mut out = Out::new(FileFormat::Docx);
+    out.docx_prefix_full = Some(BatchMode::Atomic);
+    out.embedded.record(
+        "/body/p[1]",
+        crate::format::chart::dump::Embedded {
+            props: crate::Props::from_wire([("data", "A:1,2")]),
+            omitted: None,
+            bytes: 600_000,
+        },
+    );
+    REPLAYS.set(0);
+    embedded::finish(&mut out, 0);
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(out.items.is_empty());
+    assert!(out.warnings.iter().any(|w| w.message().contains("chart")));
+}
+
+#[test]
+fn chart_budget_keeps_story_and_series_payloads_out_of_append_groups() {
+    let mut commands = vec![json!({"command":"meta","dumpVersion":2})];
+    for i in 1..=900 {
+        commands.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
+        commands.push(json!({"command":"add","parent":format!("/body/p[{i}]"),"type":"run","props":{"text":"X".repeat(400)}}));
+    }
+    commands.push(json!({"command":"import","path":"/","type":"wordStories","props":{"block/1":"x".repeat(200_000)}}));
+    let required = commands.len();
+    for _ in 0..30 {
+        commands.push(json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"series1.values":"10,".repeat(1000)+"20"}}));
+    }
+    let items = parse(&commands);
+    let (keep, near) = tail_near(&items[..required], &[20 * 1024 * 1024; 30], 200_000, false);
+    assert_eq!(keep, 30);
+    assert!(!near.atomic && !near.best_effort);
+
+    let (keep, near) = tail_near(&items[..required], &[1024, usize::MAX], 200_000, false);
+    assert_eq!(keep, 1);
+    assert!(!near.atomic && !near.best_effort);
 }

@@ -176,7 +176,7 @@ pub(super) fn emit(out: &mut Out, file: &File, _bytes: usize) {
         _ => return,
     };
     #[cfg(feature = "docx")]
-    if near && out.docx_prefix_full {
+    if near && out.docx_prefix_full == Some(crate::BatchMode::Atomic) {
         skipped(out, &props);
         return;
     }
@@ -188,14 +188,23 @@ pub(super) fn emit(out: &mut Out, file: &File, _bytes: usize) {
         let mut ranks = vec![0; out.items.len()];
         ranks[position] = 1;
         let mut omitted = None;
-        trial::settle(
+        let weigh: trial::Weigh<'_> = &|_, _| limits.max_snapshot_bytes();
+        let mut omit = |_: &mut Vec<_>, _, item: super::BatchItem<'static>| omitted = item.props;
+        #[cfg(not(feature = "docx"))]
+        trial::settle(format, &mut out.items, &mut ranks, true, weigh, &mut omit);
+        #[cfg(feature = "docx")]
+        if let Err(mode) = trial::settle_checked(
             format,
             &mut out.items,
             &mut ranks,
             true,
-            &|_, _| limits.max_snapshot_bytes(),
-            &mut |_, _, item| omitted = item.props,
-        );
+            false,
+            weigh,
+            &mut omit,
+        ) && format == FileFormat::Docx
+        {
+            out.docx_prefix_full = Some(mode);
+        }
         if let Some(props) = omitted {
             skipped(out, &props);
         }
