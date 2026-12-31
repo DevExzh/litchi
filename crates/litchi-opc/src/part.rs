@@ -78,13 +78,16 @@ pub trait Part: PartClone + Send + Sync {
     ///
     /// Uses memchr for fast byte searching. For non-XML parts, returns 0.
     fn rel_ref_count(&self, r_id: &str) -> usize {
-        // Fast byte-level search for r:id attribute references
-        let blob = self.blob();
-        let pattern = format!(r#"r:id="{r_id}""#);
-
-        // Use memmem from memchr for fast substring searching
-        let finder = memmem::Finder::new(pattern.as_bytes());
-        finder.find_iter(blob).count()
+        // Share the search implementation across part vtables, including
+        // the small DrawingML parts embedded in binary presentations.
+        #[inline(never)]
+        fn count(blob: &[u8], r_id: &str) -> usize {
+            let pattern = format!(r#"r:id="{r_id}""#);
+            memmem::Finder::new(pattern.as_bytes())
+                .find_iter(blob)
+                .count()
+        }
+        count(self.blob(), r_id)
     }
 
     /// Add or get a relationship to another part.

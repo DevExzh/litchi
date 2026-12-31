@@ -21,6 +21,7 @@ impl Builder {
     pub(in crate::writer::core::package) fn build_note_story(
         entries: &[FormattedNote],
         references: &[(usize, u32)],
+        data_stream: &mut Vec<u8>,
         ccp_text: u32,
         text_fc_start: u32,
         text_stream: &mut TextStream,
@@ -76,38 +77,67 @@ impl Builder {
             // Each paragraph has its own PAPX and end mark. The piece and
             // note text PLCF span all paragraphs up to the next citation.
             let mut start = fc_para_start;
-            let paragraphs = if note.paragraphs.is_empty() {
+            let mut pictures = note
+                .layout
+                .iter()
+                .flat_map(|layout| &layout.pictures)
+                .peekable();
+            let paragraphs = note
+                .layout
+                .as_ref()
+                .map_or(&[][..], |layout| &layout.paragraphs);
+            let default_paragraph = paragraphs.is_empty();
+            let paragraphs = if default_paragraph {
                 plain[0].0 = entry.runs.len();
                 &plain[..]
             } else {
-                &note.paragraphs
+                paragraphs
             };
             let mut first = 0;
             for (end, format) in paragraphs {
                 let runs = entry.runs.get(first..*end).ok_or_else(invalid_paragraphs)?;
-                let mut append =
-                    |text: &str, formatting: &CharacterFormatting| -> Result<(), WriteError> {
-                        let run_chars = utf16_code_unit_len(text)?;
-                        let fc = checked_text_fc(text_fc_start, text_stream.text_len())?;
-                        text_stream.push_utf16le(text, run_chars);
-                        chpx_entries.push((
-                            fc,
-                            checked_text_fc(text_fc_start, text_stream.text_len())?,
-                            codec::build_chpx_grpprl(formatting, font_builder)?,
-                        ));
-                        Ok(())
-                    };
-                if entry.runs.is_empty() && note.paragraphs.is_empty() {
-                    append(&entry.text, &CharacterFormatting::default())?;
+                let mut last_picture = false;
+                let mut append = |index: usize,
+                                  text: &str,
+                                  formatting: &CharacterFormatting|
+                 -> Result<(), WriteError> {
+                    let run_chars = utf16_code_unit_len(text)?;
+                    let fc = checked_text_fc(text_fc_start, text_stream.text_len())?;
+                    text_stream.push_utf16le(text, run_chars);
+                    let mut grpprl = codec::build_chpx_grpprl(formatting, font_builder)?;
+                    let image = pictures.next_if(|(run, ..)| *run == index);
+                    last_picture = image.is_some();
+                    if let Some((_, shape, picture)) = image {
+                        let offset = checked_text_fc(0, data_stream.len())?;
+                        crate::writer::images::write_picture_block(
+                            picture,
+                            *shape,
+                            data_stream,
+                            Default::default(),
+                        )?;
+                        grpprl.extend_from_slice(
+                            &crate::sprm_operations::SPRM_C_PIC_LOCATION.to_le_bytes(),
+                        );
+                        grpprl.extend_from_slice(&offset.to_le_bytes());
+                    }
+                    chpx_entries.push((
+                        fc,
+                        checked_text_fc(text_fc_start, text_stream.text_len())?,
+                        grpprl,
+                    ));
+                    Ok(())
+                };
+                if entry.runs.is_empty() && default_paragraph {
+                    append(0, &entry.text, &CharacterFormatting::default())?;
                 } else {
-                    for (text, formatting) in runs {
-                        append(text, formatting)?;
+                    for (i, (text, formatting)) in runs.iter().enumerate() {
+                        append(first + i, text, formatting)?;
                     }
                 }
                 text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
                 let limit = checked_text_fc(text_fc_start, text_stream.text_len())?;
-                if runs.is_empty() && !note.paragraphs.is_empty() {
-                    // Never extend the automatic number into an empty paragraph.
+                if last_picture || (runs.is_empty() && !default_paragraph) {
+                    // Keep the picture or automatic number off the paragraph mark.
                     chpx_entries.push((limit - 2, limit, Vec::new()));
                 } else if let Some(last) = chpx_entries.last_mut() {
                     last.1 = limit;
