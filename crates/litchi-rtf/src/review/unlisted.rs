@@ -202,6 +202,11 @@ impl crate::Package {
                         _ => None,
                     };
                     if let Some(place) = format
+                        && !(place == ChangePlace::ParagraphFormat
+                            && matches!(
+                                tokens.get(i + 2 + usize::from(starred)),
+                                Some(Token::CloseBrace)
+                            ))
                         && !is_listed
                         && !scope.skipped
                     {

@@ -185,6 +185,13 @@ impl Parser<'_> {
                         self.pos += 1;
                         continue;
                     }
+                    if let Token::Text(text) = token
+                        && text.is_ascii()
+                    {
+                        self.pos += 1;
+                        self.story_text(at, self.pos, text);
+                        continue;
+                    }
                     let decoded = match token {
                         Token::Text(t) => {
                             self.pos += 1;
@@ -280,7 +287,7 @@ impl Parser<'_> {
             }
             if !equal {
                 if let Some(c) = t.changes.get_mut(part.owner as usize) {
-                    c.overlap = true;
+                    c.different_copy = true;
                 }
                 continue;
             }

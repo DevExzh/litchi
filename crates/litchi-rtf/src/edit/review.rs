@@ -71,6 +71,12 @@ impl Edit {
             if !*select {
                 continue;
             }
+            if change.different_copy {
+                return Err(Error::unsupported_source(
+                    "the text box and its fallback differ. Reconcile the copies in Word",
+                )
+                .at_update(index));
+            }
             if change.overlap {
                 return Err(
                     Error::unsupported_source("review overlapping RTF revisions in Word")
@@ -140,12 +146,7 @@ impl Edit {
             .zip(changes)
             .map(|(selected, change)| *selected && !keeps_text(change.kind, accept))
             .collect();
-        let mut rows: Vec<_> = tracking
-            .rows
-            .iter()
-            .filter(|(owner, _)| discarded.get(*owner as usize) == Some(&true))
-            .map(|(_, row)| *row)
-            .collect();
+        let mut rows = Vec::new();
         if discarded.contains(&true) {
             let input = match &view {
                 Some(view) => view,
@@ -214,7 +215,7 @@ fn check_discarded(
     input: &str,
     tracking: &Tracking,
     discarded: &[bool],
-    rows: &mut Vec<(usize, usize)>,
+    rows: &mut Vec<(usize, usize, usize)>,
     edits: &mut Splices,
 ) -> Result<(), Error> {
     let arena = bumpalo::Bump::new();
@@ -280,8 +281,18 @@ fn check_discarded(
             _ => {},
         }
     }
+    let mut ends = found.iter().peekable();
+    for &(key @ (at, owner), (table, row)) in &tracking.rows {
+        if discarded.get(owner) == Some(&true) {
+            while ends.next_if(|(i, _)| *i < at).is_some() {}
+            if ends.next() != Some(&key) {
+                return Err(rows::unclear().at_update(owner));
+            }
+            rows.push((table, row, owner));
+        }
+    }
     if found.len() != rows.len()
-        || rows.iter().any(|&(t, r)| {
+        || rows.iter().any(|&(t, r, _)| {
             package
                 .tables()
                 .get(t)
@@ -300,30 +311,40 @@ fn check_discarded(
 fn remove_rows(
     before: &Package,
     after: Package,
-    rows: &[(usize, usize)],
+    rows: &[(usize, usize, usize)],
 ) -> Result<Package, Error> {
+    let locate = |error: Error| {
+        if let [(.., index)] = rows
+            && matches!(error, Error::Refused(_))
+        {
+            error.at_update(*index)
+        } else {
+            error
+        }
+    };
     let counts = |p: &Package| p.tables().iter().map(|t| t.row_count()).collect::<Vec<_>>();
     let totals = counts(before);
     if totals != counts(&after) {
-        return Err(Error::unsupported_source(
+        return Err(locate(Error::unsupported_source(
             "the change removes table rows and joins two tables. Review it in Word",
-        ));
+        )));
     }
     let targets: Vec<_> = rows
         .chunk_by(|a, b| a.0 == b.0)
         .flat_map(|group| {
             let whole = group
                 .first()
-                .filter(|(t, _)| totals.get(*t) == Some(&group.len()));
+                .filter(|(t, ..)| totals.get(*t) == Some(&group.len()));
             let rows = if whole.is_some() { &[][..] } else { group };
             whole
-                .map(|&(t, _)| TableTarget::Table(t))
+                .map(|&(t, ..)| TableTarget::Table(t))
                 .into_iter()
-                .chain(rows.iter().map(|&(t, r)| TableTarget::Row(t, r)))
+                .chain(rows.iter().map(|&(t, r, _)| TableTarget::Row(t, r)))
         })
         .collect();
     Ok(after
         .edit()
-        .commit_table_change(TableChange::Remove(&targets))?
+        .commit_table_change(TableChange::Remove(&targets))
+        .map_err(locate)?
         .into_package())
 }

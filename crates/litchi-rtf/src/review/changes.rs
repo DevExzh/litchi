@@ -16,6 +16,7 @@ pub struct TrackedChange {
     pub(crate) text: smallvec::SmallVec<[u8; 16]>,
     pub(crate) detail: Option<Box<Detail>>,
     pub(crate) overlap: bool,
+    pub(crate) different_copy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,8 +67,8 @@ pub(crate) struct Tracking {
     /// End of the outer field, equation or drawing already visited.
     pub embedded_end: usize,
     pub open_move: Option<usize>,
-    /// Body rows ending inside a change: owner, then table and row.
-    pub rows: Vec<(u32, (usize, usize))>,
+    /// Body rows keyed by the terminating token and its revision owner.
+    pub rows: Vec<((usize, usize), (usize, usize))>,
     pub text_bytes: usize,
     pub error: Option<crate::Error>,
 }

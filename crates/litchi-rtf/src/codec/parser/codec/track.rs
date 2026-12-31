@@ -64,6 +64,7 @@ impl Parser<'_> {
             text: smallvec::SmallVec::new(),
             detail: None,
             overlap,
+            different_copy: false,
         });
         Some(tracking.changes.len() - 1)
     }
@@ -302,7 +303,9 @@ impl Parser<'_> {
                     && let Some(tracking) = &mut self.text_provenance.tracking
                     && tracking.error.is_none()
                 {
-                    tracking.rows.push((owner as u32, (self.tables.len(), row)));
+                    tracking
+                        .rows
+                        .push(((start, owner), (self.tables.len(), row)));
                 }
                 return;
             },

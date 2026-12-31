@@ -13,7 +13,7 @@ struct Row {
     removed: Option<usize>,
 }
 
-fn unclear() -> Error {
+pub(super) fn unclear() -> Error {
     Error::unsupported_source(
         "the tracked table row has no independent boundary. Review this row in Word",
     )
@@ -72,6 +72,7 @@ pub(super) fn discard(
                         std::mem::replace(&mut rows, vec![Row::default()]),
                         reset,
                         level,
+                        std::mem::take(&mut characters),
                     ));
                     reset = None;
                     level = 0;
@@ -80,9 +81,11 @@ pub(super) fn discard(
             },
             Token::CloseBrace => {
                 if stories.last().is_some_and(|(d, ..)| *d == depth)
-                    && let Some((_, outer, parent_reset, parent_level)) = stories.pop()
+                    && let Some((_, outer, parent_reset, parent_level, parent_characters)) =
+                        stories.pop()
                 {
-                    (rows, reset, level) = (outer, parent_reset, parent_level);
+                    (rows, reset, level, characters) =
+                        (outer, parent_reset, parent_level, parent_characters);
                 }
                 depth = depth.saturating_sub(1);
                 for row in &mut rows {
@@ -154,7 +157,7 @@ pub(super) fn discard(
                 } else {
                     level
                 };
-                let row = rows.get_mut(at).ok_or_else(unclear)?;
+                let row = rows.get_mut(at).ok_or(Error::PatchConflict)?;
                 let target = targets.next_if(|(end, _)| *end == i);
                 if target.is_some() || !row.promote.is_empty() {
                     let owner = target.map(|&(_, index)| index).or(row.removed);

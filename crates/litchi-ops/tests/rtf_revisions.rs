@@ -653,7 +653,10 @@ fn a_marked_field_instruction_and_its_cache_are_one_change() {
     assert_eq!(discard.file().to_bytes().unwrap(), br"{\rtf1\ansi AB}");
     let keep = file.apply(item("/revision[1]", "accept")).unwrap();
     assert_eq!(keep.file().query("revision").unwrap().count(), 0);
-    assert!(keep.file().text().unwrap().contains("onetwo"));
+    assert_eq!(
+        prop(keep.file(), "/body/p[1]/hyperlink[1]", "text"),
+        "onetwo"
+    );
 }
 
 #[test]
@@ -741,4 +744,61 @@ fn refusal_identifies_the_blocking_change_after_a_staged_edit() {
         assert_eq!(result.warnings[0].property_wire(), Some("AcTion"));
         assert_eq!(batch.file().query("revision").unwrap().count(), 1);
     }
+}
+
+#[test]
+fn paragraph_changes_need_saved_properties_but_no_author() {
+    let source = br"{\rtf1\ansi\pard\qr{\*\oldpprops \pard\ql}First\par\pard\prauth0{\*\oldpprops }Second\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 1);
+    let edit = file.apply(item("/revision", "reject")).unwrap();
+    assert_eq!(prop(edit.file(), "/body/p[1]", "align"), "left");
+    assert!(edit.value().warnings.is_empty());
+}
+
+#[test]
+fn reviewing_several_stories_keeps_character_formatting_local() {
+    let source = br"{\rtf1\ansi{\header \trowd\cellx2000\pard\intbl\b Head\cell{\deleted\revauthdel0\row}\pard\plain H\par}{\footer \trowd\cellx2000\pard\intbl\i Foot\cell{\deleted\revauthdel0\row}\pard F\par}\pard Before\par\trowd\cellx2000\pard\intbl Body\cell{\deleted\revauthdel0\row}\pard After\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let edit = file.apply(item("/revision", "accept")).unwrap();
+    let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+    assert!(
+        !raw.contains(r"\row")
+            && !raw.contains("Head")
+            && !raw.contains("Foot")
+            && !raw.contains("Body"),
+        "{raw}"
+    );
+    assert!(
+        raw.contains(r"\pard\plain H\par") && raw.contains(r"\i \pard F\par"),
+        "{raw}"
+    );
+    assert!(raw.ends_with(r"\pard After\par}"), "{raw}");
+}
+
+#[test]
+fn incomplete_row_does_not_discard_an_adjacent_story() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard Before{\revised good}\par{\header \trowd\cellx2000\pard\intbl H\cell{\deleted\revauthdel1\row keep}\pard End\par}\pard Body\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let error = file.apply(item("/revision", "accept")).unwrap_err();
+    assert!(
+        error.message().contains("/revision[2] (del, Ada)"),
+        "{error}"
+    );
+    assert_eq!(file.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn a_text_box_and_its_fallback_share_one_revision() {
+    let src = r"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \pard box{\revised\revauth1 new}\par}}{\shprslt{\*\do\dobxcolumn\dobypara\dodhgt8192\dptxbx\dptxlrtb{\dptxbxtext\pard box{\revised\revauth1 new}\par}\dpx0\dpy0\dpxsize1417\dpysize630}}}B\par}";
+    let file = open_bytes(src.as_bytes()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 1);
+    let edit = file.apply(item("/revision[1]", "reject")).unwrap();
+    let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(raw.matches("box{}").count(), 2);
+    let different = src.replacen("new", "alt", 1);
+    let file = open_bytes(different.as_bytes()).unwrap();
+    let error = file.apply(item("/revision", "reject")).unwrap_err();
+    assert!(error.message().contains("fallback"), "{error}");
+    assert_eq!(file.to_bytes().unwrap(), different.as_bytes());
 }

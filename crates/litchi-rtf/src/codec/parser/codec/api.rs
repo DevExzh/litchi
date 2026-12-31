@@ -579,7 +579,7 @@ impl<'a> Parser<'a> {
                 Token::Control(
                     ControlWord::Revised(true)
                     | ControlWord::Deleted(true)
-                    | ControlWord::Unknown("crauth", _),
+                    | ControlWord::Unknown("crauth" | "oldpprops", _),
                 ) => {
                     self.text_provenance
                         .tracking

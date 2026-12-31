@@ -4,6 +4,9 @@ use super::{C, Detail, Kind, Parser, Role, Token};
 
 impl Parser<'_> {
     pub(super) fn paragraph_change(&mut self, start: usize) {
+        if start + 3 >= self.pos.saturating_sub(1) {
+            return;
+        }
         let Some(i) = self.new_change(Kind::FormatChange, false) else {
             return;
         };
