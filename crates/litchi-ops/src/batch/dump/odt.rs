@@ -5,6 +5,7 @@ mod history;
 pub(super) mod marks;
 mod metadata;
 pub(super) mod toc;
+pub(super) mod values;
 pub(super) use metadata::document_properties;
 
 use super::{BatchItem, ElementKind, Node, Out, Props, Result};
@@ -21,6 +22,7 @@ pub(super) fn extra_columns(cell: &Node<'_>) -> usize {
 }
 
 fn group(out: &mut Out, first: usize) {
+    values::pack(out);
     if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
         marks::remove(out);
     }
@@ -113,6 +115,7 @@ pub(super) fn complete(
     out.frames = Default::default();
     out.list_counts = Default::default();
     out.marks = Default::default();
+    out.values = Default::default();
     out.marks.cache = cache;
     Some(lists)
 }

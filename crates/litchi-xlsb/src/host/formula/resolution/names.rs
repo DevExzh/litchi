@@ -11,6 +11,18 @@ use super::Context;
 use super::relationships::{SupportingLink, format_formula_prefix};
 
 impl Context {
+    // Excel uses PtgNameX with the workbook-level self link when a
+    // formula explicitly qualifies a local name on a different sheet.
+    pub(crate) fn workbook_name_xti(&self, index: u16) -> bool {
+        self.external_sheets
+            .get(usize::from(index))
+            .is_some_and(|xti| {
+                (xti.first_sheet, xti.last_sheet) == (-2, -2)
+                    && self.supporting_links.get(xti.external_link as usize)
+                        == Some(&SupportingLink::SelfWorkbook)
+            })
+    }
+
     pub(super) fn resolve_defined_name(&self, index: u32) -> Result<String> {
         let index = usize::try_from(index)
             .ok()
@@ -64,6 +76,22 @@ impl Context {
             SupportingLink::ExternalWorkbook(book_index) => book_index,
             SupportingLink::AddIn => {
                 return Err(Error::UnsupportedFeature("PtgNameX refers to an add-in"));
+            },
+            SupportingLink::SelfWorkbook if self.workbook_name_xti(xti_index) => {
+                let name = self.resolve_defined_name(name_index)?;
+                if self.name_projection.is_none()
+                    && let Some(binding) = self.name_bindings.indexed((name_index - 1) as usize)
+                    && let litchi_sheet::names::NameScope::Sheet(tab) = binding.scope
+                {
+                    let title =
+                        self.worksheet_names
+                            .get(tab)
+                            .ok_or(Error::UnresolvedDependency(
+                                "local name belongs to a missing sheet",
+                            ))?;
+                    return Ok(format!("{}!{name}", format_formula_prefix(title)));
+                }
+                return Ok(name);
             },
             SupportingLink::SelfWorkbook | SupportingLink::SameSheet => {
                 return Err(Error::InvalidFormula(

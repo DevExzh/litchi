@@ -63,6 +63,7 @@ pub use edit::regions::{FIELDS as REGION_FIELDS, RegionUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;
 pub use edit::toc::ContentsUpdate;
+pub use edit::value::CellValue;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
@@ -229,6 +230,8 @@ pub struct Tree {
     common_names: Vec<(Box<str>, u32)>,
     has_common_formatting: bool,
     display_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
+    data_formats: std::sync::OnceLock<Box<crate::elements::text::ValueStyles>>,
+    writer_grid: std::sync::OnceLock<Box<edit::value::formula::Grid>>,
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,

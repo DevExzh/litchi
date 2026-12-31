@@ -178,7 +178,7 @@ fn fits_with_metadata(out: &mut Out, required: usize) -> bool {
 #[cfg(test)]
 /// The wire item limit counts the declaration. Staging applies within an
 /// edit, so charging all the payloads together also covers grouped appends.
-fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
+pub(in crate::batch::dump::odt) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
     let limits = SemanticLimits::default();
     items.len() <= limits.max_operations()
         && retained(&mut items.iter()) <= limits.max_snapshot_bytes()
@@ -244,6 +244,7 @@ fn charge(estimate: &mut Estimate, items: &mut dyn Iterator<Item = &BatchItem<'s
     let mut file = estimate.file.max(EMPTY);
     let mut total = estimate.total;
     let mut blank = false;
+    let mut group = 0;
     for item in items {
         let kind = item.kind.as_deref();
         let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
@@ -288,6 +289,10 @@ fn charge(estimate: &mut Estimate, items: &mut dyn Iterator<Item = &BatchItem<'s
             // Only a trial can clear it, even in an otherwise tiny document.
             Some("comment") if payload > 64 * 1024 => return usize::MAX,
             Some("comment") => 160 + 48 * count,
+            // A typed value adds a cell style, a number style and escaped attributes.
+            None if props.iter().any(|(k, _)| k.as_str() == "value") => {
+                1024 + payload.saturating_mul(6)
+            },
             // A standalone break set creates a derived paragraph style.
             None if matches!(props, [(key, _)] if matches!(key.as_str(), "breakBefore" | "breakAfter")) => {
                 256
@@ -308,6 +313,20 @@ fn charge(estimate: &mut Estimate, items: &mut dyn Iterator<Item = &BatchItem<'s
             payload.saturating_add(payload / 4)
         };
         file = file.saturating_add(overhead).saturating_add(bytes);
+        // Replay batches consecutive typed cells in both modes. Charge
+        // each completed group and the final partial group once.
+        if kind.is_none() && props.iter().any(|(key, _)| key.as_str() == "value") {
+            group += 1;
+            if group < crate::format::odt::write::coalesce::VALUE_GROUP {
+                continue;
+            }
+        } else if group != 0 {
+            total = total.saturating_add(file.saturating_mul(2));
+        }
+        group = 0;
+        total = total.saturating_add(file.saturating_mul(2));
+    }
+    if group != 0 {
         total = total.saturating_add(file.saturating_mul(2));
     }
     *estimate = Estimate { file, total };
