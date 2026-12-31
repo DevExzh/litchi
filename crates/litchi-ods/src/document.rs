@@ -1909,8 +1909,8 @@ impl Edit {
     /// operation. Repeated physical row runs are split and compacted without
     /// logical expansion. Supported formulas, ranges, drawing anchors and
     /// cell notes follow the edit. Inserting blank rows inside a merge
-    /// extends it. Removing a covered row shortens it. Unmerge the cells
-    /// before removing the first row of a multi-row merge.
+    /// extends it. Removing a covered row shortens it. Removing the first
+    /// row of a multi-row merge unmerges the remaining cells.
     ///
     /// # Errors
     ///

@@ -832,7 +832,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
-            context: "mixed-paragraph-run-fanout",
+            context: "overlapping-paragraph-run-text",
         },
         Subject::OperationWire {
             verb: "set",
@@ -888,7 +888,7 @@ fn docx_write_context_gaps_are_explicit() {
         gap["subject"] == "operation"
             && gap["verb"] == "set"
             && gap["element"] == "paragraph/run"
-            && gap["context"] == "mixed-paragraph-run-fanout"
+            && gap["context"] == "overlapping-paragraph-run-text"
     }));
     for (verb, context) in [
         ("create", "strict-conformance"),

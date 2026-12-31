@@ -35,6 +35,7 @@ mod metadata;
 mod nav;
 mod node;
 mod objects;
+mod ole;
 pub(crate) use objects::crop_text;
 mod parts;
 pub(crate) mod refresh;
