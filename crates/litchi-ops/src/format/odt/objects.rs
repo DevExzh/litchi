@@ -108,17 +108,15 @@ impl Objects {
         if let Some((_, r)) = self.entry(Kind::Chart, i)
             && r.chart.get().is_none()
         {
-            let corrupt = || {
-                refusal(
-                    Code::CorruptFile,
-                    "the embedded chart has missing or invalid content.xml",
-                )
-            };
-            let bytes = odt
+            // A chart that cannot be read still is a frame that can be
+            // listed. As in ODP, it only lacks its own values.
+            let summary = odt
                 .member(&format!("{}/content.xml", r.path))?
-                .ok_or_else(corrupt)?;
-            let xml = std::str::from_utf8(&bytes).map_err(|_| corrupt())?;
-            let summary = chart::Summary::read(xml, odt.odf_options().xml_limits_value())?;
+                .and_then(|bytes| {
+                    let xml = std::str::from_utf8(&bytes).ok()?;
+                    chart::Summary::read(xml, odt.odf_options().xml_limits_value()).ok()
+                })
+                .unwrap_or_default();
             r.chart.get_or_init(|| summary);
         }
         Ok(())
@@ -179,6 +177,7 @@ impl Node<'_> {
                 "application/vnd.oasis.opendocument.spreadsheet" => "ods",
                 "application/vnd.oasis.opendocument.text" => "odt",
                 "application/vnd.oasis.opendocument.presentation" => "odp",
+                "application/vnd.oasis.opendocument.graphics" => "odg",
                 _ => "zip",
             };
             (bytes, format!("{path}.{ext}"))
