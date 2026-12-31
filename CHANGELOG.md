@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In XLSB workbooks with chart sheets, insert worksheets and rename, move, swap or remove tabs. Removing a worksheet with XML-mapped cells keeps the workbook’s XML map.
 - XLS sheet copies preserve formulas and drawings and give workbook names that refer only to the source sheet a local scope on the copy. You can rename and hide chart and macro tabs and query rows by heading. Table edits keep totals in sync. Dumps restore column widths or keep the saved row heights.
 - In XLS, add or change a classic array formula or a one- or two-input what-if table by selecting its entire result range.
+- ODT and FODT table formulas follow cells through grid edits and row copies, keep valid results and mark broken references with `?`.
 - ODT and FODT tables support inserting, removing and moving cells and columns, copying rows, and moving rows across merged cells. Grid edits clear affected formula results.
 - In DOC, resize, crop, replace, move, copy or remove inline pictures and change alt text or remove independently anchored floating pictures. DOCX and PPTX keep BMPs with unused alpha channels visible.
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
@@ -1056,6 +1057,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPT batches fit more embedded WAVs. Replacing a sound frees unused samples, and dump replay preserves unnamed clips.
 - XLSX sheet removal preserves unmarked UTF-16 custom XML. Removing the last chart or picture releases its empty drawing. Replacing a fill keeps extensions on surviving gradient stops.
 - Listing the equations of a DOC with very many equations takes seconds instead of minutes.
 - Converting DOCX, ODT and RTF to DOC keeps pictures in footnotes and endnotes, prevents duplicated table cells after pictures, and displays placeable WMF and supported Macintosh PICT images in Word.
