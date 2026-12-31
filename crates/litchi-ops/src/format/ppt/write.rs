@@ -1470,6 +1470,15 @@ fn build_plans(
             let mut targets = 0usize;
             for node in &nodes {
                 let grid = super::elements::table(node)?;
+                if grid.has_hidden_edges()
+                    && let Some((key, _)) = props.iter().find(|(key, _)| {
+                        key.as_str()
+                            .get(..7)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("border."))
+                    })
+                {
+                    return Err(table::hidden_appearance(key.as_str()));
+                }
                 targets = targets.saturating_add(grid.rows().saturating_mul(grid.columns()));
             }
             bound(

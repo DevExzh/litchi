@@ -22,6 +22,12 @@ pub(super) fn cell_text(text: String, current: Option<&str>) -> String {
     }
 }
 
+pub(super) fn hidden_appearance(key: &str) -> Error {
+    Error::new(Code::UnsupportedProperty,
+        "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint")
+        .with_format(FileFormat::Ppt).with_property_wire(key)
+}
+
 fn target(node: &Node<'_>) -> Result<super::NativeTarget> {
     node.native_shape_target()
         .ok_or_else(|| unsupported_target("select a top-level PPT table"))

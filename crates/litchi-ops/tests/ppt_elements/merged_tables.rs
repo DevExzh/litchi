@@ -386,6 +386,34 @@ fn fully_hidden_edges_survive_text_edits_and_replay() {
             props! {Key::wire("rowspan")=>2,Key::wire("colspan")=>2},
         )
         .unwrap();
+    let moved = joined
+        .set(
+            TABLE,
+            props! {Key::wire("name")=>"Totals",Key::wire("x")=>"34pt",Key::wire("width")=>"180pt"},
+        )
+        .unwrap();
+    let moved = reopen(&moved);
+    assert_eq!(prop(&moved, TABLE, "name").as_deref(), Some("Totals"));
+    assert_eq!(prop(&moved, TABLE, "width").as_deref(), Some("6.35cm"));
+    assert_eq!(prop(&moved, FIRST, "colspan").as_deref(), Some("2"));
+    let mut borders = BatchItem::new("set");
+    borders.path = Some(TABLE.into());
+    borders.props = Some(Props::from_wire([
+        ("Border.Top", "2pt solid 990000"),
+        ("rowHeight", "52pt"),
+    ]));
+    for mode in MODES {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let saved = joined.batch_with([&borders], &options).unwrap();
+        let [ItemResult::Applied(done)] = saved.value() else {
+            panic!("resize failed")
+        };
+        assert_eq!(done.warnings[0].property_wire(), Some("Border.Top"));
+        assert_eq!(
+            prop(saved.file(), "/slide[1]/table[1]/tr[2]", "height").as_deref(),
+            Some("52pt")
+        );
+    }
     for (key, value) in [("FiLL", "#990000"), ("BoLD", "true")] {
         let mut item = BatchItem::new("set");
         item.path = Some(FIRST.into());

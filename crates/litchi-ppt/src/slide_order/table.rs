@@ -856,6 +856,17 @@ pub(super) fn format_grid(
     if occupied[..rows * cols].contains(&false) {
         return Err(unsupported());
     }
+    if grid.mirror && borders.iter().any(Option::is_some) && out[start..] != *original {
+        // PowerPoint imports cached borders over edited divider strokes.
+        // Use the same invalidation as a native cell appearance edit.
+        if table.has_hidden_edges() {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "table border",
+                reason: "split the merged cells before formatting a hidden table edge",
+            }));
+        }
+        wire::drop_metro_blob(&mut out, start + wire::HEADER_LEN)?;
+    }
     finish_group(&mut out, [slide, drawing, dg, group, original])?;
     Ok(out)
 }

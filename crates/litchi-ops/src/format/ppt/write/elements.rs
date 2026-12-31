@@ -455,9 +455,7 @@ fn plan_cells(
             if !ordinary.is_empty() {
                 super::admit_shape_props_from_table(&ordinary, &CELL_WRITE_TABLE, limits)?;
             }
-            return Err(Error::new(Code::UnsupportedProperty,
-                "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint")
-                .with_format(FileFormat::Ppt).with_property_wire(key.as_str()));
+            return Err(super::table::hidden_appearance(key.as_str()));
         }
         let formats = body_formats(
             std::slice::from_ref(node),
