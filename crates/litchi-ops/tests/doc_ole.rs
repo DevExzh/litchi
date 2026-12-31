@@ -320,3 +320,31 @@ fn word_supplies_the_display_mode_even_without_object_info() {
         "content"
     );
 }
+
+#[test]
+fn tracked_object_removal_identifies_the_overlapping_revision() {
+    let file = open_bytes(BOXES.to_vec()).unwrap();
+    for (path, change) in [
+        ("/body/p[1]/ole[1]", "tracked insertion /revision[1]"),
+        ("/body/p[1]/ole[2]", "tracked deletion /revision[3]"),
+    ] {
+        let err = file.remove(path).unwrap_err();
+        assert!(err.message().contains(change), "{err}");
+        assert!(err.message().contains("Accept or reject"), "{err}");
+        let mut bad = BatchItem::new("remove");
+        bad.path = Some(path.into());
+        let mut good = BatchItem::new("set");
+        good.path = Some("/body/p[4]".into());
+        good.props = Some(litchi_ops::Props::from_wire([("text", "Edited")]));
+        let items = [good, bad];
+        let atomic = file.batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(atomic.item(), Some(1));
+        assert_eq!(atomic.message(), err.message());
+        let best = file.batch(&items, BatchMode::BestEffort).unwrap();
+        assert!(matches!(best.value()[0], ItemResult::Applied(_)));
+        assert!(matches!(&best.value()[1], ItemResult::Failed(e) if e.message() == err.message()));
+        assert_eq!(best.file().query("ole").unwrap().count(), 5);
+        let undone = best.patch().inverse().apply(best.file()).unwrap();
+        assert!(undone.to_bytes().unwrap() == BOXES);
+    }
+}

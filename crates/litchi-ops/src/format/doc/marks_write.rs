@@ -886,6 +886,7 @@ impl Doc {
                     use litchi_doc::body_text::{Error::Refused, Refusal};
                     use litchi_doc::package::edit::Error::Body;
                     match error {
+                        Body(Refused(Refusal::TrackedText)) => object.tracked_removal(self),
                         Body(Refused(Refusal::ResourceNotFound { .. })) => unsupported(
                             "the DOC object storage cannot be identified. Repair the object in Word",
                         ),

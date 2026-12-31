@@ -29,6 +29,7 @@ pub(super) static PROPS: &[PropSpec] = &[
 pub(crate) struct Object {
     pub(super) story: FieldStory,
     pub(super) start: u32,
+    end: u32,
     pub(super) id: Option<u32>,
     pub(super) program: Option<String>,
     extent: Option<(i32, i32)>,
@@ -36,6 +37,35 @@ pub(crate) struct Object {
 }
 
 impl Object {
+    #[cold]
+    pub(super) fn tracked_removal(&self, doc: &super::Doc) -> crate::Error {
+        use litchi_doc::tracked_revision::RevisionKind;
+        let revisions = match doc.parsed().tracked_revisions() {
+            Ok(revisions) => revisions,
+            Err(error) => return error.into(),
+        };
+        for (index, revision) in revisions.iter().enumerate() {
+            if revision.start_cp > self.end || revision.end_cp <= self.start {
+                continue;
+            }
+            let kind = match revision.kind {
+                RevisionKind::Insertion => "insertion",
+                RevisionKind::Deletion => "deletion",
+                RevisionKind::MoveFrom | RevisionKind::MoveTo => "move",
+                _ => continue,
+            };
+            return crate::Error::new(
+                crate::Code::UnsupportedCapability,
+                format!("the DOC object overlaps tracked {kind} /revision[{}]. Accept or reject the change in Word before removing the object", index + 1),
+            ).with_format(litchi_core::FileFormat::Doc);
+        }
+        crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            "accept or reject the tracked changes on this DOC object in Word before removing it",
+        )
+        .with_format(litchi_core::FileFormat::Doc)
+    }
+
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
         let info = &self.description;
         Some(match index {
@@ -179,6 +209,7 @@ fn append<'f>(parent: &Node<'f>, p: &Paragraph, nodes: &mut Vec<Node<'f>>) -> Re
         let object = Object {
             story: field.story,
             start: field.start_cp,
+            end: field.end_cp,
             id,
             program,
             extent,
