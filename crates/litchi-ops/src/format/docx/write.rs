@@ -502,6 +502,17 @@ impl Docx {
                 .map(O::from_commit);
         }
         let revision = tracked::request(&nodes, &props)?;
+        if let Some(request) = &revision
+            && let Some(meta) = &request.metadata
+            && nodes
+                .iter()
+                .any(super::structure::tracked::stories::secondary)
+        {
+            return self
+                .set_tracked_story(editor, &nodes, &request.props, snapshot_budget, meta)
+                .map_err(|e| meta.refusal(e))
+                .map(O::from_commit);
+        }
         if nodes.iter().all(|node| node.kind == Kind::Sdt) {
             return self
                 .set_controls(editor, &nodes, &props, snapshot_budget)

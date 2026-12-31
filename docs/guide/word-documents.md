@@ -394,12 +394,15 @@ and `tcPrChange` respectively with the same three suffixes. Their prefixed
 IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
-To track a DOCX text insertion, add a paragraph to `/body` or a run to a
-direct body paragraph without hyperlinks. A tracked addition cannot go
-inside a smart tag. Tracked text additions are unavailable in cells,
-headers, footers, notes and content controls. Supply `revision.author`
-alongside the usual text and formatting. For example, these commands add a paragraph and then
-append a run to the first paragraph.
+To track a DOCX insertion, add a paragraph to a story or a run to a
+direct paragraph. Supply `revision.author` alongside the text and
+formatting. You can track additions, changes and removals in the body,
+headers, footers, footnotes, endnotes, comments and text boxes. For a
+header or footer shared by sections, the change applies to all sections
+using that part. Choose a direct paragraph outside cells, smart tags and
+content controls when adding text.
+
+These commands add a paragraph and then append a run to the first paragraph.
 
 ```sh
 litchi add draft.docx /body --type paragraph --prop text="Proposed wording" --prop revision.author=Ada --prop revision.date=2026-05-25T10:15:00Z
@@ -443,7 +446,7 @@ can require more than two passes. Litchi rejects both together with
 `action=reject` on `/revision`.
 
 To track a text or formatting change, supply the same revision metadata
-on `set`. Target a paragraph or run in the main document. Use `find`
+on `set`. Target the paragraph or run by its path. Use `find`
 with `replace` for just the matching text, or with formatting alone to
 change the appearance of each match.
 
@@ -463,11 +466,28 @@ Formatting changes keep the previous properties for rejection.
 A tracked search can replace text beside fields and content controls.
 If a match inside a simple field or control blocks the edit, the error
 identifies its location. Narrow the search to an editable paragraph.
-A search at `/` also examines other stories. If a match lies in a header,
-footer or note, use `/body` to track just the main document. Review another
-author's insertion or pending formatting change before editing it. Tracking
-is unavailable in headers, footers, notes and directly addressed text boxes,
-even with `--unsupported warn`.
+A search at `/` includes headers, footers, footnotes and endnotes.
+Use `/body` to limit the search to the main document, or `/comments`
+to search comments. Review another author's insertion or pending
+formatting change before editing it.
+
+For example, the following commands edit individual stories. The first
+run of a note or comment may hold its reference mark. Check the path
+with `get` before editing a run.
+
+```sh
+litchi set draft.docx '/header[1]/p[1]' --prop text="Annual report" --prop revision.author=Ada
+litchi add draft.docx '/footer[1]/p[1]' --type run --prop text="Draft" --prop revision.author=Ada
+litchi set draft.docx '/footnote[1]/p[1]' --prop align=left --prop revision.author=Ada
+litchi set draft.docx '/comments/comment[1]/p[1]/r[2]' --prop bold=true --prop revision.author=Ada
+litchi set draft.docx '/body/textbox[1]/p[1]' --prop text="Updated" --prop revision.author=Ada
+```
+
+For a story containing a single paragraph you can also target the
+story directly, for example `/endnote[1]`. To accept or reject all
+these changes together, set `action` on `/revision`. Review comment
+edits before saving the file in Word. Word 2024 can keep the new comment
+text and discard its revision history on save.
 
 Use the same revision metadata for table edits in the main document.
 These commands append a row and mark the second row for deletion.
@@ -490,7 +510,7 @@ another row in the table. Omit the new cell's width or match the final
 column. If the edit would widen the grid, shift a merge or change skipped
 columns, edit the whole row or make the cell edit without tracking.
 
-To track a text removal, supply revision metadata on a direct body paragraph
+To track a text removal, supply revision metadata on a direct paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
 and list Ada's deletions.
 
@@ -545,7 +565,10 @@ shared by several sections is reviewed once. Indexed and filtered paths
 still address the main story.
 
 Word can store a text box twice, once as a DrawingML shape and once as a
-VML fallback. Review updates both copies, including boxes in a group.
+VML fallback. Tracked edits and review update both copies, including
+individual paragraphs in a group. Each copy gets its own revision IDs.
+If the copies already differ, reconcile them in Word before tracking a
+change.
 Accepting an inserted box or rejecting a deleted box keeps the box.
 Rejecting an insertion or accepting a deletion removes the box.
 
@@ -713,9 +736,11 @@ shape because its endpoints are stored separately. Other edits without
 a VML equivalent can also remove the shape. Older readers that rely on
 VML may then show nothing in its place.
 
-Standalone VML shapes, groups, nested alternatives, multiple choices,
-and drawings in tables, headers, hyperlinks or tracked insertions remain
-read-only.
+Ordinary shape edits require a direct DrawingML shape outside a group.
+To track text in a standalone VML box or a member of a group, address its
+paragraph or run. A grouped drawing numbers its paragraphs across all
+members. Nested alternatives or multiple choices can prevent a unique
+match between the copies.
 
 Markdown export puts each plain text box in its own block. It accepts
 paragraphs of text, tabs and line breaks. A box containing an equation
@@ -1297,7 +1322,7 @@ Replay the entire batch, starting with its version declaration, on a newly
 created DOCX. Keep the final `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
 hold fields, bookmarks, controls, smart tags, links, pictures, embedded
-objects, shapes and nested tables at their original positions. Tracked
+objects, shapes, nested tables and column spans at their original positions. Tracked
 changes retain their authors, dates and deleted text. The import also
 carries headers, footers, notes and comments with their formatting and
 references. Several references to the same media part share one payload.
