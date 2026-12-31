@@ -54,15 +54,15 @@ pub(in crate::cell_values) fn certify_cleared(
 
 impl Caches {
     pub(in crate::cell_values) fn cleared(&self, sheet: usize, at: Reference) -> bool {
-        self.entries.contains_key(&(sheet, at))
+        self.pending.binary_search(&(sheet, at)).is_ok() || self.entries.contains_key(&(sheet, at))
     }
 
     pub(in crate::cell_values) fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.tables.is_empty()
+        self.pending.is_empty() && self.entries.is_empty() && self.tables.is_empty()
     }
 
     pub(in crate::cell_values) fn fits_in_place(&self) -> bool {
-        self.fixed.len() == self.entries.len() + self.tables.len()
+        self.fixed.len() == self.pending.len() + self.entries.len() + self.tables.len()
     }
 
     pub(in crate::cell_values) fn offsets(&self) -> Vec<usize> {
@@ -76,7 +76,7 @@ impl Caches {
     // Fixed-width writes retain the exact source offsets from the dependency
     // scan. Restoring results and removing a String still need the row editor.
     pub(in crate::cell_values) fn clear_in_place(&self, bytes: &mut [u8]) -> bool {
-        if self.fixed.len() != self.entries.len() + self.tables.len() {
+        if !self.fits_in_place() {
             return false;
         }
         for &start in &self.fixed {

@@ -130,7 +130,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
         parent: &Self::Node,
         step: &Resolved<'_, Self::Kind>,
     ) -> Result<Lookup<Self::Node, Self::Gap>> {
-        let doc = self.doc;
+        let doc = parent.file();
         let package = &doc.0.package;
         let select = &step.select;
         match (parent.kind, step.kind) {
@@ -298,6 +298,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     };
                     let steps = &parent.steps;
                     Some(Node::under(doc, steps, kind, item, Position::new(ordinal)))
+                })))
+            },
+            (Kind::Footnote | Kind::Endnote, Kind::Paragraph)
+            | (Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote, Kind::Table) => {
+                let Some((story, count)) = parent.content_document(step.kind) else {
+                    return Ok(Lookup::Missing);
+                };
+                let Some(index) = pick(select, count) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|i| {
+                    parent.content_child(story, step.kind, Position::new(i))
                 })))
             },
             (Kind::Body, Kind::Table) => {

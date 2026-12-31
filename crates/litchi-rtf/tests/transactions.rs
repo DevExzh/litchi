@@ -2431,16 +2431,17 @@ fn note_and_annotation_text_are_durable_historical_mergeable_and_reopen() {
 }
 
 #[test]
-fn note_and_annotation_edits_refuse_positioned_and_splice_around_opaque_dependencies() {
+fn note_and_annotation_edits_preserve_positioned_and_opaque_dependencies() {
     let active_note = Package::parse(
         r"{\rtf1 A{\footnote\chftn before{\field{\*\fldinst INCLUDETEXT external}{\fldrslt cached}}after}B}",
     )
     .unwrap();
     let mut active_edit = active_note.edit();
-    assert!(matches!(
-        active_edit.set_note_text(0, "replacement"),
-        Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
-    ));
+    active_edit.set_note_text(0, "replacement").unwrap();
+    let edited = active_edit.commit().unwrap().into_package();
+    assert_eq!(edited.notes()[0].content, "replacement");
+    assert_eq!(edited.fields()[0].result, "cached");
+    assert_eq!(edited.fields()[0].position, 6);
 
     let opaque_annotation = Package::parse(
         r"{\rtf1{\*\vendor retained}A{\*\atnid AM}{\*\atnauthor Ada}\chatn{\*\annotation Old comment}B}",
