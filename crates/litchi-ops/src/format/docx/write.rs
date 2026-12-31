@@ -180,9 +180,14 @@ impl Commit {
                 ..
             } = &mut self.patch
         {
-            let mut changes = litchi_docx::document::Changes::main(after.clone(), after.clone());
-            changes.record_graph_change();
-            *parts = Some(Box::new(changes));
+            parts
+                .get_or_insert_with(|| {
+                    Box::new(litchi_docx::document::Changes::main(
+                        after.clone(),
+                        after.clone(),
+                    ))
+                })
+                .record_graph_change();
             *story_bytes += bytes;
         }
         self

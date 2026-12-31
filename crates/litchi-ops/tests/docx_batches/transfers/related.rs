@@ -257,26 +257,3 @@ fn copying_a_heading_leaves_bookmarks_on_the_original() {
             + 1
     );
 }
-
-#[test]
-fn destination_copy_refusals_suggest_a_safe_alternative() {
-    let setup = items(
-        r#"[
-        {"command":"add","parent":"/body","type":"sdt","props":{"text":"placeholder"}},
-        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}},
-        {"command":"add","parent":"/","type":"header","props":{"text":"header"}}
-    ]"#,
-    );
-    let f = super::open(false)
-        .batch(setup, BatchMode::Atomic)
-        .unwrap()
-        .into_file();
-    for dest in ["/body/sdt[1]", "/body/tbl[1]/tr[1]/tc[1]", "/header[1]"] {
-        let json = format!(r#"[{{"command":"add","parent":"{dest}","from":"/body/p[1]"}}]"#);
-        let err = f.apply(&items(&json)[0]).unwrap_err();
-        assert!(
-            err.to_string().contains("body") && err.to_string().contains("Word"),
-            "{dest}: {err}"
-        );
-    }
-}

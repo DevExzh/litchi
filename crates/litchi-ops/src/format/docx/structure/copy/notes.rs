@@ -49,7 +49,7 @@ impl Notes {
     }
 
     #[inline(never)]
-    pub(super) fn apply(self, doc: &Docx, plan: &mut Copy) -> Result<()> {
+    pub(super) fn apply(self, doc: &Docx, plan: &mut Copy<'_>) -> Result<()> {
         if self.0.is_empty() {
             return Ok(());
         }
