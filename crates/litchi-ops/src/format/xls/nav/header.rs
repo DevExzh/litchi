@@ -9,30 +9,14 @@ use crate::path::vocabulary::Case;
 use litchi_core::selector::column_number;
 
 pub(super) fn bind(scope: &Node<'_>, keys: &[HeaderKey<'_>]) -> Result<HeaderBinding> {
-    search(scope, keys, false)?.ok_or_else(|| {
+    search(scope, keys)?.ok_or_else(|| {
         Error::new(Code::NotFound, "no XLS table has all the requested columns")
             .with_format(FileFormat::Xls)
             .with_suggestion("query table to see the available columns")
     })
 }
 
-pub(super) fn names_column(scope: &Node<'_>, key: &str) -> Result<bool> {
-    Ok(search(
-        scope,
-        &[HeaderKey {
-            name: key,
-            forced: false,
-        }],
-        true,
-    )?
-    .is_some())
-}
-
-fn search(
-    scope: &Node<'_>,
-    keys: &[HeaderKey<'_>],
-    name_only: bool,
-) -> Result<Option<HeaderBinding>> {
+fn search(scope: &Node<'_>, keys: &[HeaderKey<'_>]) -> Result<Option<HeaderBinding>> {
     let file = scope.file();
     let positions = match scope.item() {
         Item::Workbook => 0..tab_count(file)?,
@@ -54,7 +38,7 @@ fn search(
                         .enumerate()
                         .filter(|(_, n)| Case::Caseless.matches(n, key.name));
                     if let Some((offset, _)) = hits.next() {
-                        if !name_only && hits.next().is_some() {
+                        if hits.next().is_some() {
                             return Err(Error::new(
                                 Code::InvalidSelector,
                                 "the heading matches multiple columns. Use a column letter",
@@ -62,16 +46,15 @@ fn search(
                             .with_format(FileFormat::Xls));
                         }
                         columns.push(left + offset as u32 + 1);
-                    } else if !name_only
-                        && let Some(column) = column_number(key.name)
-                            .filter(|&c| c > left && c <= left + names.len() as u32)
+                    } else if let Some(column) = column_number(key.name)
+                        .filter(|&c| c > left && c <= left + names.len() as u32)
                     {
                         columns.push(column);
                     } else {
                         return Ok(());
                     }
                 }
-                if !name_only && found.is_some() {
+                if found.is_some() {
                     return Err(Error::new(
                         Code::InvalidSelector,
                         "multiple tables match this row predicate",

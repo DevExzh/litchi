@@ -276,7 +276,8 @@ omitted table.
 Use `row[Price>20]` to select data rows by column heading. The query
 checks Excel tables first, then looks for a block of cells with a header
 row. Use `Sheet1!row[col.Price>20]` to specify the sheet and to distinguish
-a heading from a row property.
+a heading from a row property. A bare row property such as `height` keeps
+its usual meaning even if a column has the same name.
 
 Editing a heading cell renames the column, including during import and
 find and replace. An existing pivot report keeps its cached field names

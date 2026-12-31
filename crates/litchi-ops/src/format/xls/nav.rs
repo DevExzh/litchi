@@ -589,10 +589,6 @@ impl<'f> Inspect<'f> for Nav<'f> {
         finish(self.file, || header::bind(scope, keys))
     }
 
-    fn names_column(&self, scope: &Node<'f>, key: &str) -> Result<bool> {
-        finish(self.file, || header::names_column(scope, key))
-    }
-
     fn row_cell<'n>(
         &'n self,
         row: &'n Node<'f>,

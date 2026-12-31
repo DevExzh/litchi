@@ -568,3 +568,18 @@ fn row_predicates_prefer_the_table_and_exclude_its_header_and_totals() {
     .unwrap();
     assert_eq!(existing.query("Sheet1!row[Revenue>24]").unwrap().count(), 3);
 }
+
+#[test]
+fn detecting_a_height_column_keeps_row_height_queries_working() {
+    let book = open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/29942.xls").to_vec(),
+    )
+    .unwrap();
+    for (selector, count) in [
+        ("row[height>15]", 24),
+        ("row[@height>15]", 24),
+        ("row[col.Height>15]", 0),
+    ] {
+        assert_eq!(book.query(selector).unwrap().count(), count, "{selector}");
+    }
+}
