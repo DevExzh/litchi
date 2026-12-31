@@ -393,12 +393,15 @@ and `tcPrChange` respectively with the same three suffixes. Their prefixed
 IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
-To track a DOCX text insertion, add a paragraph to `/body` or a run to a
-direct body paragraph without hyperlinks. A tracked addition cannot go
-inside a smart tag. Tracked text additions are unavailable in cells,
-headers, footers, notes and content controls. Supply `revision.author`
-alongside the usual text and formatting. For example, these commands add a paragraph and then
-append a run to the first paragraph.
+To track a DOCX insertion, add a paragraph to a story or a run to a
+direct paragraph. Supply `revision.author` alongside the text and
+formatting. You can track additions, changes and removals in the body,
+headers, footers, footnotes, endnotes, comments and text boxes. For a
+header or footer shared by sections, the change applies to all sections
+using that part. Choose a direct paragraph outside cells, smart tags and
+content controls when adding text.
+
+These commands add a paragraph and then append a run to the first paragraph.
 
 ```sh
 litchi add draft.docx /body --type paragraph --prop text="Proposed wording" --prop revision.author=Ada --prop revision.date=2026-05-25T10:15:00Z
@@ -442,7 +445,7 @@ can require more than two passes. Litchi rejects both together with
 `action=reject` on `/revision`.
 
 To track a text or formatting change, supply the same revision metadata
-on `set`. Target a paragraph or run in the main document. Use `find`
+on `set`. Target the paragraph or run by its path. Use `find`
 with `replace` for just the matching text, or with formatting alone to
 change the appearance of each match.
 
@@ -462,11 +465,28 @@ Formatting changes keep the previous properties for rejection.
 A tracked search can replace text beside fields and content controls.
 If a match inside a simple field or control blocks the edit, the error
 identifies its location. Narrow the search to an editable paragraph.
-A search at `/` also examines other stories. If a match lies in a header,
-footer or note, use `/body` to track just the main document. Review another
-author's insertion or pending formatting change before editing it. Tracking
-is unavailable in headers, footers, notes and directly addressed text boxes,
-even with `--unsupported warn`.
+A search at `/` includes headers, footers, footnotes and endnotes.
+Use `/body` to limit the search to the main document, or `/comments`
+to search comments. Review another author's insertion or pending
+formatting change before editing it.
+
+For example, the following commands edit individual stories. The first
+run of a note or comment may hold its reference mark. Check the path
+with `get` before editing a run.
+
+```sh
+litchi set draft.docx '/header[1]/p[1]' --prop text="Annual report" --prop revision.author=Ada
+litchi add draft.docx '/footer[1]/p[1]' --type run --prop text="Draft" --prop revision.author=Ada
+litchi set draft.docx '/footnote[1]/p[1]' --prop align=left --prop revision.author=Ada
+litchi set draft.docx '/comments/comment[1]/p[1]/r[2]' --prop bold=true --prop revision.author=Ada
+litchi set draft.docx '/body/textbox[1]/p[1]' --prop text="Updated" --prop revision.author=Ada
+```
+
+For a story containing a single paragraph you can also target the
+story directly, for example `/endnote[1]`. To accept or reject all
+these changes together, set `action` on `/revision`. Review comment
+edits before saving the file in Word. Word 2024 can keep the new comment
+text and discard its revision history on save.
 
 Use the same revision metadata for table edits in the main document.
 These commands append a row and mark the second row for deletion.
@@ -489,7 +509,7 @@ another row in the table. Omit the new cell's width or match the final
 column. If the edit would widen the grid, shift a merge or change skipped
 columns, edit the whole row or make the cell edit without tracking.
 
-To track a text removal, supply revision metadata on a direct body paragraph
+To track a text removal, supply revision metadata on a direct paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
 and list Ada's deletions.
 
@@ -544,7 +564,10 @@ shared by several sections is reviewed once. Indexed and filtered paths
 still address the main story.
 
 Word can store a text box twice, once as a DrawingML shape and once as a
-VML fallback. Review updates both copies, including boxes in a group.
+VML fallback. Tracked edits and review update both copies, including
+individual paragraphs in a group. Each copy gets its own revision IDs.
+If the copies already differ, reconcile them in Word before tracking a
+change.
 Accepting an inserted box or rejecting a deleted box keeps the box.
 Rejecting an insertion or accepting a deletion removes the box.
 
@@ -712,9 +735,11 @@ shape because its endpoints are stored separately. Other edits without
 a VML equivalent can also remove the shape. Older readers that rely on
 VML may then show nothing in its place.
 
-Standalone VML shapes, groups, nested alternatives, multiple choices,
-and drawings in tables, headers, hyperlinks or tracked insertions remain
-read-only.
+Ordinary shape edits require a direct DrawingML shape outside a group.
+To track text in a standalone VML box or a member of a group, address its
+paragraph or run. A grouped drawing numbers its paragraphs across all
+members. Nested alternatives or multiple choices can prevent a unique
+match between the copies.
 
 Markdown export puts each plain text box in its own block. It accepts
 paragraphs of text, tabs and line breaks. A box containing an equation
@@ -1041,6 +1066,67 @@ or a fixed length such as `14pt`.
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
 breaking and `overflowPunct` for hanging punctuation.
 
+## ODT and FODT table values
+
+Set `value` on a cell such as `/body/tbl[1]/tr[1]/tc[1]`. Writer stores the
+value separately from its displayed text. Read `valueType` to see the type
+and `text` to see the display. Setting `text` always writes a label, even
+when it matches a number or formula result. Use `type=string` with
+`value=01234` to keep the leading zero.
+
+The CLI recognizes the following `--prop` spellings. JSON and Rust strings
+stay text unless you specify `type`. Use a JSON number for a numeric cell,
+or pass `type` with the value, for example
+`{"type":"date","value":"2024-02-29"}`. The accepted types are `string`,
+`number` (also `float`), `date`, `time`, `currency` and `percentage`.
+
+| Assignment | Display | `valueType` |
+|---|---|---|
+| `value=42.5` | 42.5 | `float` |
+| `value=2024-02-29` | 2024-02-29 | `date` |
+| `value=09:30:00` | 09:30:00 | `time` |
+| `value=12.5%` | 12.50% | `percentage` |
+| `value=EUR 8.5` | EUR 8.50 | `currency` |
+| `value=USD 101.01` | $101.01 | `currency` |
+
+Use dates from 1582-10-15 onwards, clock times below 24 hours and
+three-letter uppercase currency codes. Durations of 24 hours or more
+are unsupported. Move footnotes and endnotes outside a cell before writing
+a typed value because Writer drops those notes when it opens the file.
+
+Changing a value of the same type keeps its number format, including
+decimal places, grouping, currency placement and numeric date order.
+If Litchi cannot reproduce a custom format, simplify it in Writer first.
+
+Writer formula results must be numeric, including dates, times, percentages
+or currency amounts. To write a formula, supply
+its cached result in the same command. Litchi stores the Writer expression
+without calculating it. For example, if A1 and B1 total 15, use
+
+```sh
+litchi set report.odt '/body/tbl[1]/tr[1]/tc[3]' --prop 'formula=SUM <A1:B1>' --prop value=15
+```
+
+You can also write `=A1+B1` or `SUM(A1:B1)`. Litchi converts references
+to Writer syntax. Use existing, uncovered cells. Litchi reports circular
+references, missing cells and unsupported expressions such as OpenFormula
+under `formula`.
+
+Changing an input clears dependent stored results and their displayed text
+until Writer recalculates them. Inserting, deleting or moving rows can
+change which cells a formula reads. Litchi clears the affected results
+but leaves the addresses in the formula unchanged. Review those references
+in Writer after changing rows.
+
+A different value replaces the previous formula unless you also supply
+`formula`. Dump warns when it can keep only the displayed text of a cell
+with a custom number format or when flattening merges prevents replay
+of a formula. A plain number takes one command. When the batch limit
+leaves no room for more cells, the dump warns about the omitted values.
+
+Word 2024 keeps the displayed text when it resaves an ODT table but drops
+the typed values and formulas.
+
 ## ODT and FODT table rows
 
 Add a `row` to `/body/tbl[1]` or remove a row such as
@@ -1208,8 +1294,10 @@ URI. These properties go beyond its size, crop and placement:
 
 For SVG pictures, `contentType` and `fileSize` describe the raster fallback.
 An SVG picture without a `fallback` is transparent in readers that do not
-support SVG. Replacing its `src` later takes a raster image and removes the
-SVG image from the picture.
+support SVG. Setting `src` to a raster image removes the SVG. Setting it to
+a new SVG replaces both the vector and the fallback with the new SVG and
+a transparent PNG. Setting the same SVG again keeps its existing preview.
+The picture keeps its size, crop, alt text and link.
 
 ## DOCX breaks and list levels
 
@@ -1296,7 +1384,7 @@ Replay the entire batch, starting with its version declaration, on a newly
 created DOCX. Keep the final `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
 hold fields, bookmarks, controls, smart tags, links, pictures, embedded
-objects, shapes and nested tables at their original positions. Tracked
+objects, shapes, nested tables and column spans at their original positions. Tracked
 changes retain their authors, dates and deleted text. The import also
 carries headers, footers, notes and comments with their formatting and
 references. Several references to the same media part share one payload.
@@ -1710,8 +1798,18 @@ Use `litchi query report.rtf equation` to read native Word equations,
 including those in links, tables, notes, headers, text boxes and comments.
 The first equation is `/equation[1]`. RTF keeps unrecognized equations
 in the file and reports an `error` on the corresponding read-only node.
-Markdown includes supported body equations as LaTeX and warns about
-omissions. Text views, dumps and document conversions warn too.
+Markdown includes supported body equations as LaTeX. When you convert RTF
+to DOCX or ODT, Litchi carries supported equations in body paragraphs,
+ordinary table cells, notes, headers and footers into the target format.
+DOC keeps equations in body paragraphs as embedded objects and reports
+omissions elsewhere. Conversions from DOCX and ODT to RTF write
+native Word equations where possible. Check the conversion findings for
+approximations, text fallbacks and omissions. Font sizes and spacing can
+change.
+
+When replacing paragraph text, Litchi keeps an inline equation at its
+character position as far as the new text allows. To control the text on
+each side, edit the adjacent runs separately.
 
 When you add or set an equation, `formula` is another spelling of `latex`.
 Giving both with different values is refused. Reading an equation returns

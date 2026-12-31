@@ -132,6 +132,10 @@ template requires `.docm`, `.xlsm` or `.pptm` so any VBA project stays
 in the file. To replay a dump into a template, create a blank template of
 the same kind before running `batch`. Dump does not copy a VBA project.
 
+When using `save --out` or writing an edit to another file, keep the
+macro-enabled extension even if the document has no VBA project.
+For example, save a copy of `report.docm` as `copy.docm`.
+
 `convert` accepts a template as input and selects the output document
 kind from its extension. It refuses template destinations by name.
 To make a document in the same XML format, use `create --from`.
@@ -483,9 +487,11 @@ text. Tracked deletions stay in the file and are excluded from current math.
 Legacy EQ fields remain fields.
 
 Markdown includes supported equations in body paragraphs as LaTeX.
-Plain text, dumps and conversions to DOCX, DOC and ODT omit native RTF
-equations. When an export or view leaves equations out, its warning gives
-the number omitted and the first location.
+RTF conversions to DOCX, DOC and ODT carry supported equations. Converting
+DOCX or ODT to RTF writes native Word math when the formula can be encoded.
+Plain text and dumps omit native RTF equations. When an export or view
+leaves equations out, its warning gives the number omitted and the first
+location.
 
 Use `latex`, its write alias `formula`, or an Office Math XML fragment in
 `omml`. Choose one source per command. Read back `latex` when conversion is

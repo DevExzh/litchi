@@ -1940,7 +1940,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "A VBA project may depend on sheet positions, so insert sheets in Excel.",
+        reason: "Insert sheets in Excel so it can update the sheet modules in the VBA project.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1960,7 +1960,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Use Excel to remove a sheet if a table reference, query, connection parameter, VBA project or shared dependency blocks removal.",
+        reason: "Use Excel to remove a sheet if a table reference, connection parameter, VBA project, revision history or shared dependency blocks removal.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1970,7 +1970,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
-        reason: "A chart formula or other XML reference still points to this sheet, so update it first.",
+        reason: "Redirect complex chart formulas and other XML references in Excel before removing the sheet.",
     },
     GapSpec {
         subject: Subject::Operation {

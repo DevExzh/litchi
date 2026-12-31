@@ -366,3 +366,62 @@ fn unknown_suffix_cannot_make_a_deleted_run_current() {
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
 }
+
+#[test]
+fn word_run_modifiers_and_range_marks_keep_the_formula_readable() {
+    let input = concat!(
+        r"{\rtf1{\mmath{\*\moMath ",
+        r"{\super\caps\scaps\outl\shad\embo\accdot\webhidden\twoinone0",
+        r"{\mr\mlit a{\*\bkmkstart mark}b}{\*\bkmkend mark}}",
+        r"{\mr\mbrk0 +}{\mr\maln =9}{\b\i 0}{\b ,}",
+        r"{\meqArr{\meqArrPr{\mmaxDist on}}{\me{\mr x}}{\me{\mr (1)}}}}}}"
+    );
+    let doc = Package::parse(input).unwrap();
+    let xml = doc.equation_omml(0, 4096).unwrap();
+    for part in [
+        "<m:lit",
+        ">ab<",
+        "<m:brk/>",
+        "<m:aln",
+        ">+<",
+        ">=9<",
+        r#"<m:sty m:val="bi"/>"#,
+        r#"<m:sty m:val="b"/>"#,
+        r#"<m:maxDist m:val="on"/>"#,
+    ] {
+        assert!(xml.contains(part), "{part} in {xml}");
+    }
+    assert_eq!(doc.to_bytes().unwrap(), input.as_bytes());
+}
+
+#[test]
+fn word_wide_spaces_and_join_controls() {
+    for (control, expected) in [
+        (r"{\mr\mscr-1\msty-1 \u8194?}", '\u{2002}'),
+        (r"{\mr\mscr-1\msty-1 \u8195?}", '\u{2003}'),
+        (r"{\i\zwbo}", '\u{200c}'),
+        (r"{\mr\zwnbo}", '\u{200d}'),
+    ] {
+        let input = format!(r"{{\rtf1{{\mmath{{\*\moMath{control}}}}}}}");
+        let doc = Package::parse(&input).unwrap();
+        assert!(
+            doc.equation_omml(0, 1024).unwrap().contains(expected),
+            "{control}"
+        );
+    }
+}
+
+#[test]
+fn excess_loose_text_affects_only_its_own_equation() {
+    for content in [
+        format!(r"{{\i {}}}", "0".repeat(65537)),
+        r"{\i ,}".repeat(1025),
+    ] {
+        let input = format!(r"{{\rtf1 A{{\mmath{content}}}B{{\mmath{{\mr z}}}}C}}");
+        let doc = Package::parse(&input).unwrap();
+        assert_eq!(doc.text(), "ABC");
+        assert!(doc.equation(0).is_none());
+        assert!(doc.equation_omml(1, 1024).unwrap().contains(">z<"));
+        assert_eq!(doc.to_bytes().unwrap(), input.as_bytes());
+    }
+}

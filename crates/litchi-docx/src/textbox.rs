@@ -347,6 +347,83 @@ pub struct Story {
 }
 
 impl Story {
+    /// Locate the physical text-box story containing a visible paragraph.
+    /// A grouped drawing has a separate story for each member. Returns the
+    /// source element range and the number of direct paragraphs preceding it
+    /// in the group. A missing or ambiguous drawing has no writable range.
+    ///
+    /// # Errors
+    /// Returns an error for malformed drawing markup or an invalid block index.
+    pub fn source_member(
+        &self,
+        source: &[u8],
+        shape: &TextBox,
+        paragraph: Option<litchi_core::Position>,
+    ) -> Result<Option<(std::ops::Range<usize>, usize)>> {
+        let (member, preceding) = if self.spans.len() == 1 {
+            (0, 0)
+        } else {
+            let Some(p) = paragraph else { return Ok(None) };
+            let blocks = self.blocks()?;
+            let Some(block) = blocks.nth(crate::BlockKind::Paragraph, p) else {
+                return Ok(None);
+            };
+            let base = self.xml.as_ptr().addr();
+            let start = block.xml_bytes().as_ptr().addr();
+            let Some(index) = self.spans.iter().position(|s| {
+                let from = base + s.start as usize;
+                (from..from + s.length as usize).contains(&start)
+            }) else {
+                return Ok(None);
+            };
+            let first = base + self.spans[index].start as usize;
+            let count = blocks
+                .iter()
+                .take_while(|b| b.xml_bytes().as_ptr().addr() < first)
+                .filter(|b| b.direct_position().is_some() && b.paragraph().is_some())
+                .count();
+            (index, count)
+        };
+        let span = if self.xml.as_slice() == source {
+            &self.spans[member]
+        } else {
+            if source.len() > MAX_DOCUMENT_XML {
+                return Err(limit("document XML bytes"));
+            }
+            let mut boxes = parse_text_boxes(source)?
+                .into_iter()
+                .filter(|(candidate, _)| {
+                    candidate.id == shape.id
+                        && candidate.anchor == shape.anchor
+                        && candidate.name == shape.name
+                });
+            let Some((_, spans)) = boxes.next() else {
+                return Ok(None);
+            };
+            if boxes.next().is_some() || spans.len() != self.spans.len() {
+                return Ok(None);
+            }
+            let span = &spans[member];
+            let active = litchi_ooxml_common::mce::active_offsets(
+                source,
+                &[span.start],
+                &crate::parts::document_part::visible_document_capabilities(),
+                &Default::default(),
+            )?;
+            if active.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some((
+                span.start as usize..(span.start + span.length) as usize,
+                preceding,
+            )));
+        };
+        Ok(Some((
+            span.start as usize..(span.start + span.length) as usize,
+            preceding,
+        )))
+    }
+
     /// The paragraphs and tables of the story, for a grouped drawing those
     /// of each shape in document order.
     ///

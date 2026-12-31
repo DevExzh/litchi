@@ -87,7 +87,7 @@ impl NewPicture {
     /// root is an `svg` element.
     #[must_use]
     pub fn is_svg(data: &[u8]) -> bool {
-        svg::size(data).is_some()
+        litchi_ooxml_common::picture::svg_root(data).is_some()
     }
 
     /// The raster image that stands for an SVG one.
@@ -259,33 +259,8 @@ impl Edit<Package> {
             .max_drawing_id()?
             .map_or(Some(1), |maximum| maximum.checked_add(1))
             .ok_or_else(invalid)?;
-        let relationship = if self.is_strict()? {
-            STRICT_IMAGE_RELATIONSHIP
-        } else {
-            IMAGE_RELATIONSHIP
-        };
-        let (_, relationship_id) = self.add_related_part(
-            relationship,
-            "media/",
-            "image",
-            &format!(".{}", format.extension()),
-            format.mime_type(),
-            raster.to_vec(),
-        )?;
-        let svg = match svg {
-            Some(_) => Some(
-                self.add_related_part(
-                    relationship,
-                    "media/",
-                    "image",
-                    ".svg",
-                    "image/svg+xml",
-                    picture.data.clone(),
-                )?
-                .1,
-            ),
-            None => None,
-        };
+        let (relationship_id, svg) =
+            self.picture_parts(raster, format, svg.map(|_| picture.data.as_slice()))?;
         let link = match &picture.link {
             Some(target) => Some(self.stage_drawing_link(target)?),
             None => None,
@@ -375,9 +350,8 @@ impl PictureChange {
         self
     }
 
-    /// The new image (PNG, JPEG, GIF, BMP, TIFF, EMF or WMF), staged as a
-    /// new media part the picture then names. An SVG image of the picture is
-    /// no longer named.
+    /// Replace the displayed image with a raster, a metafile or an SVG.
+    /// An unchanged SVG keeps its existing raster preview.
     #[must_use]
     pub fn with_image(mut self, data: Vec<u8>) -> Self {
         self.image = Some(data);
@@ -476,10 +450,18 @@ impl Edit<Package> {
         {
             return Err(invalid());
         }
-        let format = match &change.image {
-            Some(data) => Some(ImageFormat::detect_from_bytes(data).ok_or_else(invalid)?),
-            None => None,
-        };
+        let format = change
+            .image
+            .as_deref()
+            .and_then(ImageFormat::detect_from_bytes);
+        if format.is_none()
+            && change
+                .image
+                .as_deref()
+                .is_some_and(|data| !NewPicture::is_svg(data))
+        {
+            return Err(invalid());
+        }
         // The drawing first, so a missing picture stages no part.
         let mut changed = false;
         if change.extent.is_some()
@@ -511,42 +493,83 @@ impl Edit<Package> {
                 }),
             )?;
         }
-        if let (Some(data), Some(format)) = (&change.image, format) {
-            let old = self.referenced_main_relationships()?;
-            // This finds the picture before the part is staged.
-            self.inner_mut()?.rewrite_picture_at(
-                paragraph,
-                picture,
-                Some(&PictureRewrite {
-                    remove_svg: true,
-                    ..PictureRewrite::default()
-                }),
-            )?;
-            let relationship = if self.is_strict()? {
-                STRICT_IMAGE_RELATIONSHIP
+        if let Some(data) = &change.image {
+            let (before, source) = self.inner_mut()?.picture_source(paragraph, picture)?;
+            let raster = if format.is_some() {
+                data.as_slice()
             } else {
-                IMAGE_RELATIONSHIP
+                svg::TRANSPARENT_PNG
             };
-            let (_, relationship_id) = self.add_related_part(
-                relationship,
-                "media/",
-                "image",
-                &format!(".{}", format.extension()),
-                format.mime_type(),
-                data.clone(),
+            let relationships = self.owner_relationships(&super::equation_object::Owner::Main)?;
+            let same = |id: Option<&str>, bytes: &[u8]| -> Result<bool> {
+                let target = relationships
+                    .iter()
+                    .find(|(key, _, _)| Some(key.as_str()) == id);
+                let Some((_, _, Some(name))) = target else {
+                    return Ok(false);
+                };
+                Ok(self
+                    .part_payload(name)?
+                    .is_some_and(|part| part.as_slice() == bytes))
+            };
+            // An unchanged vector keeps the preview made by the producer.
+            if match format {
+                Some(_) => source.svg().is_none() && same(source.raster(), data)?,
+                None => same(source.svg(), data)?,
+            } {
+                return Ok(changed);
+            }
+            let strict = self.is_strict()?;
+            let old = self.referenced_main_relationships()?;
+            let (id, svg) = self.picture_parts(
+                raster,
+                format.unwrap_or(ImageFormat::Png),
+                format.is_none().then_some(data.as_slice()),
             )?;
-            self.inner_mut()?.rewrite_picture_at(
-                paragraph,
-                picture,
-                Some(&PictureRewrite {
-                    embed: Some(&relationship_id),
-                    ..PictureRewrite::default()
-                }),
-            )?;
+            let after = source.replace(&before, &id, svg.as_deref(), strict);
+            self.inner_mut()?
+                .replace_element(paragraph, &before, &std::sync::Arc::new(after))?;
             self.drop_released_relationships(&old)?;
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// Stage the same preview and vector parts for insertion and replacement.
+    fn picture_parts(
+        &mut self,
+        raster: &[u8],
+        format: ImageFormat,
+        vector: Option<&[u8]>,
+    ) -> Result<(String, Option<String>)> {
+        let relationship = if self.is_strict()? {
+            STRICT_IMAGE_RELATIONSHIP
+        } else {
+            IMAGE_RELATIONSHIP
+        };
+        let (_, relationship_id) = self.add_related_part(
+            relationship,
+            "media/",
+            "image",
+            &format!(".{}", format.extension()),
+            format.mime_type(),
+            raster.to_vec(),
+        )?;
+        let svg = match vector {
+            Some(bytes) => Some(
+                self.add_related_part(
+                    relationship,
+                    "media/",
+                    "image",
+                    ".svg",
+                    "image/svg+xml",
+                    bytes.to_vec(),
+                )?
+                .1,
+            ),
+            None => None,
+        };
+        Ok((relationship_id, svg))
     }
 
     /// Remove the picture at `picture` among the paragraph's

@@ -411,11 +411,25 @@ pub(super) fn list(file: &Xlsb, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
 
 /// The merged ranges of a worksheet, in the order of the file.
 pub(super) fn merges(handle: &SheetHandle) -> Result<Vec<MergedCell>> {
-    Ok(match handle {
-        SheetHandle::Source { sheet, .. } => sheet.merged_cell_ranges()?,
+    let ranges = match handle {
+        SheetHandle::Source { sheet, .. } => sheet.merged_cell_ranges(),
         SheetHandle::Eager { .. } => handle
             .eager()?
-            .merged_cell_ranges(handle.worksheet_position().ok_or_else(lost_owner)?.get())?,
+            .merged_cell_ranges(handle.worksheet_position().ok_or_else(lost_owner)?.get()),
+    };
+    ranges.map_err(|error| match error {
+        xlsb::package::PackageError::Unrecognized {
+            typ: "BrtMergeCell collection",
+            ..
+        } => Error::new(
+            Code::UnsupportedCapability,
+            format!(
+                "the merged cells on /sheet[{}] must be listed once each in row and column order",
+                handle.position().get() + 1
+            ),
+        )
+        .with_format(FileFormat::Xlsb),
+        other => other.into(),
     })
 }
 
