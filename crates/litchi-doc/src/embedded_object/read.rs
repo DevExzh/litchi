@@ -2,10 +2,9 @@
 
 use super::codec::{OBJ_INFO_STREAM, corrupted};
 use super::storage::OBJECT_POOL;
-use super::{CompObj, Info, Limits, Ole};
+use super::{CompObj, Info, Ole};
 use crate::package::{Package, Result};
-use litchi_cfb::{OleFile, SharedOleFile};
-use litchi_ole_common::object::{Target, Targets, discover};
+use litchi_cfb::{DirectoryEntry, SharedOleFile};
 
 /// Descriptive streams of one embedded or linked object.
 #[derive(Debug, Default)]
@@ -23,11 +22,7 @@ pub struct Description {
 
 // The separator stores a number. Some producers pad its directory name
 // with zeros. Never substitute a different object when that number is absent.
-fn storage_name(file: &SharedOleFile, id: u32) -> Result<String> {
-    let canonical = format!("_{id}");
-    if file.exists(&[OBJECT_POOL, &canonical]) || !file.exists(&[OBJECT_POOL]) {
-        return Ok(canonical);
-    }
+fn storage_entry(file: &SharedOleFile, id: u32) -> Result<Option<DirectoryEntry>> {
     let mut name = None;
     file.visit_directory_entry_refs(&[OBJECT_POOL], file.directory_entry_count(), |entry| {
         if entry.entry_type == litchi_cfb::consts::STGTY_STORAGE
@@ -36,13 +31,13 @@ fn storage_name(file: &SharedOleFile, id: u32) -> Result<String> {
                 .strip_prefix('_')
                 .and_then(|n| n.parse::<u32>().ok())
                 == Some(id)
-            && name.replace(entry.name.clone()).is_some()
+            && name.replace(entry.clone()).is_some()
         {
             return Err(corrupted("ambiguous ObjectPool storage number"));
         }
         Ok(())
     })?;
-    Ok(name.unwrap_or(canonical))
+    Ok(name)
 }
 
 impl Package {
@@ -53,9 +48,15 @@ impl Package {
     /// Returns the source error if the directory or a stream cannot be read.
     pub fn object_description(&self, id: u32) -> Result<Description> {
         let file = self.shared_source();
-        let storage = storage_name(&file, id)?;
+        let mut storage = format!("_{id}");
         if !file.exists(&[OBJECT_POOL, &storage]) {
-            return Ok(Description::default());
+            if !file.exists(&[OBJECT_POOL]) {
+                return Ok(Description::default());
+            }
+            let Some(entry) = storage_entry(&file, id)? else {
+                return Ok(Description::default());
+            };
+            storage = entry.name;
         }
         let read = |name: &str, maximum: u64| -> Result<Option<Vec<u8>>> {
             let path = [OBJECT_POOL, &storage, name];
@@ -74,10 +75,15 @@ impl Package {
                     .to_owned()
             })
             .filter(|s| !s.is_empty());
-        let linked = info.is_some_and(|i| i.linked)
-            || read("\x01Ole", 65536)?
-                .and_then(|bytes| Ole::read(bytes.into()).ok())
-                .is_some_and(|o| o.kind().is_linked());
+        // A link's moniker can be large. The fixed header alone tells
+        // whether this is a link, even when its target is unreadable.
+        let path = [OBJECT_POOL, &storage, "\x01Ole"];
+        let mut linked = info.is_some_and(|i| i.linked);
+        if !linked && file.exists(&path) && file.stream_len(&path)? >= 8 {
+            let mut header = [0; 8];
+            file.read_stream_range(&path, 0, &mut header)?;
+            linked = Ole::header(&header).is_ok_and(|(_, _, kind)| kind.is_linked());
+        }
         let mut payload_size = None;
         for stream in [
             "Package",
@@ -96,8 +102,7 @@ impl Package {
         Ok(Description {
             name,
             icon: info.map(|i| i.display_as_icon).or_else(|| {
-                (!file.exists(&[OBJECT_POOL, &storage, OBJ_INFO_STREAM]))
-                .then_some(false)
+                (!file.exists(&[OBJECT_POOL, &storage, OBJ_INFO_STREAM])).then_some(false)
             }),
             linked,
             payload_size,
@@ -110,21 +115,9 @@ impl Package {
     /// # Errors
     /// Returns an error for a missing storage or an unreadable compound file.
     pub fn object_compound(&self, id: u32) -> Result<Vec<u8>> {
-        let shared = self.shared_source();
-        let owned;
-        let bytes = match shared.owned_bytes() {
-            Some(bytes) => bytes,
-            None => {
-                owned = self.to_bytes()?;
-                &owned
-            },
-        };
-        let mut file = OleFile::open_slice(bytes, Default::default())?;
-        let target = Target::from_path([OBJECT_POOL.to_owned(), storage_name(&shared, id)?])?;
-        let objects = discover(&mut file, &Targets::one(target), Limits::default())?;
-        let object = objects
-            .at(0)
-            .ok_or_else(|| corrupted("missing ObjectPool storage"))?;
-        Ok(object.compound().to_vec())
+        let file = self.shared_source();
+        let entry =
+            storage_entry(&file, id)?.ok_or_else(|| corrupted("missing ObjectPool storage"))?;
+        super::storage::export(&file, entry)
     }
 }

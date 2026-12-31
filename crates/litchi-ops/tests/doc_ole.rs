@@ -135,6 +135,11 @@ fn linked_objects_are_never_extracted() {
         }
         writer.create_stream(&names, &bytes).unwrap();
     }
+    // A stream inside the other object's private storage must be
+    // exported with its directory metadata intact.
+    let nested = ["ObjectPool", "_1853584157", "Other", "Unknown"];
+    writer.create_stream(&nested, b"payload").unwrap();
+    writer.set_stream_metadata(&nested, 5, 17, 31).unwrap();
     let mut out = std::io::Cursor::new(Vec::new());
     writer.write_to(&mut out).unwrap();
     let file = open_bytes(out.into_inner()).unwrap();
@@ -144,6 +149,14 @@ fn linked_objects_are_never_extracted() {
     let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
     assert_eq!(report.skipped[0].node, BOOK);
     assert_eq!(report.saved[0].node, CHART);
+    let exported = std::fs::read(&report.saved[0].path).unwrap();
+    assert_eq!(stream(&exported, &nested[2..]), b"payload");
+    let compound = litchi_cfb::OleFile::open_slice(&exported, Default::default()).unwrap();
+    let entry = compound.list_directory_entries(&["Other"]).unwrap()[0];
+    assert_eq!(
+        (entry.state_bits, entry.creation_time, entry.modified_time),
+        (5, 17, 31)
+    );
 }
 
 #[test]
