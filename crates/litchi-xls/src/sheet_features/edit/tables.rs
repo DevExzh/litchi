@@ -258,7 +258,8 @@ impl Edit {
                     let p = record.payload(&self.stream);
                     if u16_at(p, 0) == row
                         && let Some(Some(n)) = literals.get(usize::from(u16_at(p, 2)))
-                        && p.get(6..14) == Some(&[3, 0, 0, 0, 0, 0, 255, 255])
+                        && (crate::records::formula_is_pending(p)
+                            || p.get(6..14) == Some(&[3, 0, 0, 0, 0, 0, 255, 255]))
                     {
                         let start = record.start + 4 + 6;
                         self.stream[start..start + 8].copy_from_slice(&n.to_le_bytes());
