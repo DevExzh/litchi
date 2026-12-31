@@ -25,6 +25,7 @@ pub(crate) struct Span {
     pub(crate) text: Range<usize>,
     pub(crate) group: usize,
     pub(crate) location: TextLocation,
+    pub(crate) revised: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -33,6 +34,9 @@ pub(crate) struct Capture {
     pub(crate) spans: Vec<Span>,
     pub(crate) group: usize,
     pub(crate) next: usize,
+    pub(crate) deleted: bool,
+    pub(crate) revised: bool,
+    pub(crate) groups: Vec<(bool, bool)>,
     /// Source copies under the same shape's legacy result, by text offset.
     pub(crate) copies: Vec<(usize, Option<Range<usize>>)>,
 }

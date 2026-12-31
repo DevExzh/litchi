@@ -350,3 +350,25 @@ fn table_search_includes_a_text_box_in_that_cell_only() {
     let raw = edit.file().to_bytes().unwrap();
     assert!(raw.ends_with(br"\cell draft\cell\row\pard draft\par}"));
 }
+
+#[test]
+fn a_story_find_skips_deletions_and_never_rewrites_an_insertion() {
+    for body in [
+        r"{\header Clean {\deleted gone}{\revised new} text\par}Body",
+        r"Body{\chftn{\footnote\chftn Clean {\deleted gone}{\revised new} text}}",
+        r"\trowd\cellx1800\intbl Clean {\deleted gone}{\revised new} text\cell\row",
+        r"Body{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Clean {\deleted gone}{\revised new} text}}}",
+    ] {
+        let bytes = format!(r"{{\rtf1\ansi{{\*\revtbl {{Ada;}}}}{body}\par}}");
+        let file = open_bytes(bytes.as_bytes()).unwrap();
+        let skipped = file.apply(replace("/", "gone", "x")).unwrap();
+        assert_eq!(skipped.value().matched(), Some(0));
+        let error = file.apply(replace("/", "new", "x")).unwrap_err();
+        assert!(error.message().contains("tracked"), "{error}");
+        assert_eq!(file.to_bytes().unwrap(), bytes.as_bytes());
+        let updated = file.apply(replace("/", "Clean", "Edited")).unwrap();
+        assert_eq!(updated.value().matched(), Some(1));
+        let raw = updated.file().to_bytes().unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains(r"{\deleted gone}{\revised new}"));
+    }
+}

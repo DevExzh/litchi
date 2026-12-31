@@ -622,7 +622,9 @@ Use `/body` to search just the main text, tables and text boxes. You can
 also target one table, row, cell, paragraph or run. A cell search includes
 its inner tables. A match stays within one paragraph and takes the style
 of its first run. Supply replacement text, including an empty string to
-delete matches. RTF cannot apply formatting to a match.
+delete matches. RTF cannot apply formatting to a match. Search skips
+deleted text and live field results. Accept or reject a tracked insertion
+in Word before replacing text inside it.
 
 Pages searches the body, inline shapes and text boxes, tables, headers and
 footers. Keynote searches titles, bodies, speaker notes and slide tables.

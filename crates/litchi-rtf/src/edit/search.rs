@@ -101,6 +101,9 @@ impl Edit {
                 continue;
             }
             let span = spans.first().ok_or(Error::PatchConflict)?;
+            if span.revised {
+                return Err(run_fields::tracked());
+            }
             let mut encoded = vec![b'{'];
             encode_text(
                 expected.get(offset..).ok_or(Error::PatchConflict)?,
@@ -169,6 +172,7 @@ impl Edit {
             ));
         }
         run_fields::verify(&self.source, &next)?;
+        run_fields::verify_revisions(&self.source, &next)?;
         let before = self.source;
         self.source = next;
         if !body.is_empty() {

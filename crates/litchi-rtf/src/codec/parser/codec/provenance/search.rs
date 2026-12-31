@@ -124,31 +124,35 @@ impl Capture {
         text: &str,
         location: TextLocation,
     ) {
-        if tokens.get(self.next..span.start).is_some_and(|gap| {
-            gap.iter().any(|token| {
-                matches!(
-                    token,
-                    Token::Control(
-                        C::Par
-                            | C::Line
-                            | C::TableCell
-                            | C::TableRow
-                            | C::NestedTableCell(_)
-                            | C::TableNestingLevel(_)
-                            | C::Field
-                            | C::Picture
-                            | C::Object
-                            | C::Shape(_)
-                            | C::ShapeText(_)
-                            | C::LegacyTextBoxText
-                    )
-                )
-            })
-        }) {
-            self.group += 1;
+        // Drawing text and story cells need the same revision boundaries as
+        // ordinary text even when the model stores them as plain strings.
+        for token in tokens.get(self.next..span.start).unwrap_or_default() {
+            match token {
+                Token::OpenBrace => self.groups.push((self.deleted, self.revised)),
+                Token::CloseBrace => {
+                    (self.deleted, self.revised) = self.groups.pop().unwrap_or_default()
+                },
+                Token::Control(C::Deleted(value)) => self.deleted = *value,
+                Token::Control(C::Revised(value)) => self.revised = *value,
+                Token::Control(
+                    C::Par
+                    | C::Line
+                    | C::TableCell
+                    | C::TableRow
+                    | C::NestedTableCell(_)
+                    | C::TableNestingLevel(_)
+                    | C::Field
+                    | C::Picture
+                    | C::Object
+                    | C::Shape(_)
+                    | C::ShapeText(_)
+                    | C::LegacyTextBoxText,
+                ) => self.group += 1,
+                _ => {},
+            }
         }
         self.next = span.end;
-        if text == "\n" {
+        if text == "\n" || self.deleted {
             self.group += 1;
             return;
         }
@@ -158,6 +162,7 @@ impl Capture {
             source,
             text: start..self.text.len(),
             group: self.group,
+            revised: self.revised,
             location,
         });
     }
