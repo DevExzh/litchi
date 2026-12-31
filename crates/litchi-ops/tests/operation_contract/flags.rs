@@ -187,6 +187,8 @@ impl Checks {
             let red = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC";
             let green = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
             self.check("picture", &two, P, &[red], green);
+            let objects = fixture("microsoft-office/word/word-visual-objects.doc");
+            self.check("ole", &objects, "/body/p[7]/ole[1]", &[], "");
             self.check("revision", &edits, "/revision[1]", &[], "action=accept");
             return;
         }
