@@ -150,7 +150,7 @@ impl Snapshot {
             adjacent = [
                 before.iter().rev().find_map(|c| c.2.as_deref()) == Some(b"tbl"),
                 after.iter().find_map(|c| c.2.as_deref()) == Some(b"tbl")
-                    || (local == b"tc" && after.is_empty()),
+                    || super::cell_end::closes_cell(self, parent, child)?,
             ];
         }
         Ok((
