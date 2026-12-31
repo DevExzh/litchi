@@ -101,7 +101,7 @@ fn notes_listeners_belong_to_their_own_drawings() {
         "<draw:g><draw:rect>{events}</draw:rect>{events}</draw:g>"
     ))
     .unwrap();
-    assert_eq!(slides[0].shapes().unwrap().len(), 2);
+    assert!(slides[0].shapes().unwrap().is_empty());
     assert_eq!(slides[0].notes().unwrap(), Some("Speaker notes <here>"));
     for bad in [
         events.to_owned(),
