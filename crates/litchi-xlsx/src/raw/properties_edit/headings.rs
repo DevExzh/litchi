@@ -23,26 +23,31 @@ impl Headings {
         let mut slots = Vec::with_capacity(removed.len());
         let mut first = 0;
         let mut remaining = size;
-        let mut pairs = self.variants.chunks_exact(2);
-        for (chart, label) in [(false, "Worksheets"), (true, "Charts")] {
-            let mut group = (0..names.len())
-                .filter(|&i| is_chart(i) == chart)
-                .peekable();
-            if group.peek().is_none() {
+        let mut pairs = self.variants.chunks_exact(2).peekable();
+        for chart in [false, true] {
+            if !chart && pairs.peek()?[0].label.as_deref()?.trim() == "Charts" {
                 continue;
             }
             let pair = pairs.next()?;
             let (start, end, total) = pair[1].count?;
-            if pair[0].label.as_deref() != Some(label) {
+            if !matches!(
+                (chart, pair[0].label.as_deref()?.trim()),
+                (true, "Charts") | (false, "Worksheets" | "Worksheet" | "Sheet")
+            ) {
                 return None;
             }
             let previous = first;
             let before = slots.len();
-            for i in group {
-                if titles[first].text != names[i] {
+            let mut deleted = removed.iter().copied().peekable();
+            for (i, name) in names.iter().enumerate() {
+                let drop_title = deleted.next_if_eq(&i).is_some();
+                if is_chart(i) != chart {
+                    continue;
+                }
+                if titles[first].text != *name {
                     return None;
                 }
-                if removed.binary_search(&i).is_ok() {
+                if drop_title {
                     slots.push(first);
                 }
                 first += 1;
@@ -51,7 +56,8 @@ impl Headings {
                 return None;
             }
             let dropped = slots.len() - before;
-            if dropped == total {
+            // A zero count keeps producer annotations on the two variants.
+            if dropped != 0 && dropped == total && !pair.iter().any(|v| v.annotated) {
                 for v in pair {
                     edits.push(Replacement {
                         start: v.start,
@@ -67,6 +73,9 @@ impl Headings {
                     bytes: (total - dropped).to_string().into_bytes(),
                 });
             }
+        }
+        if first != names.len() {
+            return None;
         }
         if remaining != size {
             edits.push(Replacement {

@@ -81,6 +81,7 @@ struct Headings {
 
 #[derive(Debug, Default)]
 struct Variant {
+    annotated: bool,
     start: usize,
     end: usize,
     label: Option<String>,
@@ -341,11 +342,11 @@ pub(crate) fn remove_sheets(
     }
     let mut replacements = Vec::new();
     let slots;
-    let removed = if (0..existing.len()).any(is_chart)
-        && headings
-            .variants
-            .iter()
-            .any(|v| v.label.as_deref() == Some("Charts"))
+    let removed = if headings
+        .variants
+        .iter()
+        .any(|v| v.label.as_deref().map(str::trim) == Some("Charts"))
+        && (0..existing.len()).any(is_chart)
     {
         let Some(grouped) =
             headings.drop_tabs(&titles, existing, removed, is_chart, &mut replacements)
@@ -468,6 +469,10 @@ fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Headings)> {
                 if kind == Kind::Variant && pending_variant.replace(Variant::default()).is_some() {
                     return Err(invalid("nested extended-properties variants"));
                 }
+                if let Some(variant) = &mut pending_variant {
+                    variant.annotated |=
+                        kind == Kind::Other || !element.attributes_raw().is_empty();
+                }
                 if kind == Kind::HeadingVector {
                     // Stale or nonstandard headings are optional metadata.
                     headings.vector = tag(&element, decoder).ok().map(|tag| (start, end, tag));
@@ -485,6 +490,9 @@ fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Headings)> {
                 });
             },
             Event::Empty(element) => {
+                if let Some(variant) = &mut pending_variant {
+                    variant.annotated = true;
+                }
                 if let Some(parent) = stack.last_mut() {
                     parent.markup = true;
                 }
@@ -597,7 +605,12 @@ fn scan(content: &[u8]) -> Result<(Option<Vector>, Vec<Title>, Headings)> {
                 }
             },
             Event::Eof => break,
-            Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
+            Event::Comment(_) | Event::PI(_) => {
+                if let Some(variant) = &mut pending_variant {
+                    variant.annotated = true;
+                }
+            },
+            Event::Decl(_) | Event::DocType(_) => {},
         }
     }
     if !stack.is_empty() {

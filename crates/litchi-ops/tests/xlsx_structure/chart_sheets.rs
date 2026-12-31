@@ -54,6 +54,11 @@ fn remove_chart_and_undo_in_both_batch_modes() {
             }
             if path != SHEET2 {
                 let app = xml(&parts, "/docProps/app.xml");
+                let count = book.workbook_ref().len();
+                assert!(app.contains(&format!("<vt:i4>{count}</vt:i4>")));
+                let titles = app.split_once("<TitlesOfParts>").unwrap().1;
+                assert!(titles.contains(&format!(r#"size="{count}""#)));
+                assert!(titles.contains("<vt:lpstr>Sheet1</vt:lpstr><vt:lpstr>Sheet2</vt:lpstr>"));
                 assert!(
                     !app.contains("Charts")
                         && !app.contains("Chart1")
@@ -72,31 +77,15 @@ fn remove_chart_and_undo_in_both_batch_modes() {
             }
             let item = batch_remove(path);
             let single = file.apply(&item).unwrap();
-            assert_eq!(
-                single
-                    .patch()
-                    .inverse()
-                    .apply(single.file())
-                    .unwrap()
-                    .to_bytes()
-                    .unwrap(),
-                bytes
-            );
+            let undo = single.patch().inverse().apply(single.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), bytes);
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                 let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
                 let batch = file.batch_with([&item], &options).unwrap();
                 assert!(matches!(&batch.value()[0], ItemResult::Applied(r) if r.changed));
                 assert_eq!(batch.file().to_bytes().unwrap(), saved);
-                assert_eq!(
-                    batch
-                        .patch()
-                        .inverse()
-                        .apply(batch.file())
-                        .unwrap()
-                        .to_bytes()
-                        .unwrap(),
-                    bytes
-                );
+                let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+                assert_eq!(undo.to_bytes().unwrap(), bytes);
             }
         }
     }
@@ -166,4 +155,63 @@ fn mixed_removal_preserves_the_chart_source_and_remaps_both_title_groups() {
         );
         assert_eq!(replay.file().text().unwrap(), result.text().unwrap());
     }
+}
+
+#[test]
+fn unrelated_drawings_and_pivots_keep_their_bytes() {
+    let scatter = include_bytes!("../../../../test-data/ooxml/xlsx/SimpleScatterChart.xlsx");
+    let pivot =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsx");
+    for (bytes, path, removed, retained) in [
+        (
+            scatter.as_slice(),
+            SHEET2,
+            "/xl/charts/chart2.xml",
+            ["/xl/drawings/drawing1.xml", "/xl/charts/chart1.xml"],
+        ),
+        (
+            pivot.as_slice(),
+            SHEET1,
+            "/xl/charts/chart1.xml",
+            [
+                "/xl/drawings/drawing2.xml",
+                "/xl/pivotTables/pivotTable1.xml",
+            ],
+        ),
+    ] {
+        let saved = open_owner(bytes, false)
+            .remove(path)
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let parts = OpcPackage::from_bytes(&saved, Default::default()).unwrap();
+        let original = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+        assert!(parts.part_metadata(&uri(removed)).is_none());
+        for name in retained {
+            assert_eq!(xml(&parts, name), xml(&original, name));
+        }
+    }
+}
+
+#[test]
+fn retain_annotations_on_an_empty_chart_group() {
+    let mut source = OpcPackage::from_bytes(ACTIVE, Default::default()).unwrap();
+    let app = "/docProps/app.xml";
+    let annotated = xml(&source, app)
+        .replace("Worksheets", "Sheet")
+        .replace(">Charts</", " data-keep=\"yes\">Charts</")
+        .replace("<vt:i4>1", "<!--keep--><vt:i4>1");
+    source
+        .get_part_mut(&uri(app))
+        .unwrap()
+        .set_blob(annotated.into_bytes());
+    let file = litchi_xlsx::Package::from_opc(source).unwrap();
+    let mut edit = file.edit().unwrap();
+    edit.remove("Chart1").unwrap().unwrap();
+    let saved = edit.commit().unwrap().package().to_bytes().unwrap();
+    let parts = OpcPackage::from_bytes(&saved, Default::default()).unwrap();
+    let props = xml(&parts, app);
+    assert!(props.contains(r#"data-keep="yes">Charts</"#));
+    assert!(props.contains("<!--keep--><vt:i4>0</vt:i4>"));
+    assert!(!props.contains(">Chart1<"));
 }
