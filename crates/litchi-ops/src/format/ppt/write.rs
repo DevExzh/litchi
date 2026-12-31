@@ -958,7 +958,7 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         // The projected fill can be dormant under a master. The title
         // projection does not prove exclusive text ownership. The native
         // editors check both cases before deciding whether a set is a no-op.
-        if kind == Kind::Slide && spec.name == "title"
+        if kind == Kind::Slide && matches!(spec.name, "title" | "layout" | "layoutType")
             || matches!(kind, Kind::Slide | Kind::SlideMaster)
                 && spec.name.starts_with("background")
         {
