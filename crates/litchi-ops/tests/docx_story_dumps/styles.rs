@@ -246,3 +246,20 @@ fn absent_template_parts_remain_absent_and_can_be_undone() {
         }
     }
 }
+
+#[test]
+fn a_document_without_a_styles_part_keeps_words_own_defaults() {
+    let props = json!({
+        "block/1":super::paragraph("Report"),
+        "section":format!(r#"<w:sectPr {NS}><w:pgSz w:w="10000" w:h="18000"/></w:sectPr>"#),
+        "styles":"absent","theme":"absent","settings":"absent"
+    });
+    let file = blank()
+        .batch(super::import(props), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let copy = replay(&file);
+    for part in [STYLES, "word/settings.xml", "word/theme/theme1.xml"] {
+        assert!(parts(&copy, part).is_empty(), "{part}");
+    }
+}

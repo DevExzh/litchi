@@ -134,9 +134,10 @@ pub(super) fn install(opc: Option<&mut OpcPackage>, key: &str, xml: Option<&str>
     let data = xml.map(|s| Arc::new(s.as_bytes().to_vec()));
     let (name, relation) = match key {
         "styles" => {
-            let data = data.as_ref().ok_or_else(super::invalid)?;
-            Catalog::from_xml(Arc::clone(data))
-                .map_err(|_| error(key, "invalid DOCX style definitions"))?;
+            if let Some(data) = &data {
+                Catalog::from_xml(Arc::clone(data))
+                    .map_err(|_| error(key, "invalid DOCX style definitions"))?;
+            }
             ("styles.xml", rt::STYLES)
         },
         "theme" => {

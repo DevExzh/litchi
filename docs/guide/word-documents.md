@@ -1429,9 +1429,9 @@ The item targets `/`. Its `props` keys can appear in any order.
 - `block/N` holds a Word block at its one-based position in the rebuilt
   body. `section` holds the final section properties.
 - `styles` and `theme` hold the shared Word style and DrawingML theme
-  definitions. A value of `absent` for `theme` or `settings` leaves the
-  corresponding choice of defaults to Word. Replay can replace or remove
-  only unmodified template parts.
+  definitions. An `absent` value for `styles`, `theme` or `settings`
+  leaves the corresponding defaults to Word. Replay can replace or
+  remove only unmodified template parts.
 - `header/ID`, `footer/ID`, `footnotes/ID`, `endnotes/ID` and `comments/ID`
   hold the related XML parts. For a simple text watermark, edit `text` to
   change the shared label.

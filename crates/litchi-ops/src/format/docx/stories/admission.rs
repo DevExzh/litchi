@@ -75,7 +75,9 @@ pub(super) fn check<'a>(
         let value = value.as_text().unwrap_or_default();
         match kind {
             "text" if key == "text" => continue,
-            "theme" | "settings" if key == kind && value == "absent" && seen.contains("styles") => {
+            "styles" | "theme" | "settings"
+                if key == kind && value == "absent" && seen.contains("styles") =>
+            {
                 super::styles::install(opc.as_deref_mut(), key, None)?;
             },
             "styles" | "theme" if key == kind && seen.contains("styles") => {

@@ -74,9 +74,12 @@ impl Stories {
         let mut stories = Self::collect(doc, number, losses, selection)?;
         if selection.styled()
             && let Some(stories) = &mut stories
-            && let Some(styles) = super::super::parts::styles(doc)?
         {
-            stories.xml("styles".into(), styles.xml(), number)?;
+            if let Some(styles) = super::super::parts::styles(doc)? {
+                stories.xml("styles".into(), styles.xml(), number)?;
+            } else {
+                stories.push("styles".into(), "absent".into())?;
+            }
             if let Some(theme) = doc.theme_xml()? {
                 stories.xml("theme".into(), &theme, number)?;
             } else {
