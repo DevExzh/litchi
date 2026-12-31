@@ -66,7 +66,7 @@ impl Owner {
         if matches!(self, Self::Part(StoryKey::Note(..), _))
             && matches!(path.steps(), [ElementStep::Paragraph(_)])
         {
-            return Ok(snapshot.note_label(path)?);
+            return snapshot.note_label(path).map_err(note_error);
         }
         Ok(None)
     }
@@ -242,5 +242,19 @@ pub(super) fn separate(fragment: &mut Vec<u8>, [left, right]: [bool; 2], namespa
         if right {
             fragment.extend_from_slice(separator.as_bytes());
         }
+    }
+}
+
+#[cold]
+pub(super) fn note_error(error: litchi_docx::document::Error) -> crate::Error {
+    use litchi_docx::document::{Error, Refusal};
+    match error {
+        Error::Refused {
+            reason: Refusal::ComplexContent,
+            ..
+        } => refusal(
+            "the note number needs its own run at the start of a paragraph. Use a paragraph with text or choose a later note paragraph",
+        ),
+        other => other.into(),
     }
 }

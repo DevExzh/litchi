@@ -256,7 +256,8 @@ impl<'a> Transfer<'a> {
                         let run = scope
                             .make_self_contained(&block[label], &Default::default())
                             .map_err(litchi_docx::Error::from)?;
-                        let at = Snapshot::note_label_offset(incoming)?;
+                        let at = Snapshot::note_label_offset(incoming)
+                            .map_err(super::stories::note_error)?;
                         let paragraph = [&incoming[..at], &*run, &incoming[at..]].concat();
                         return splice(source.xml_bytes(), vec![(span, paragraph)], budget);
                     }

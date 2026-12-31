@@ -488,3 +488,19 @@ fn transfers_explain_restricted_drawings_and_note_references() {
         }
     }
 }
+
+#[test]
+fn swapping_an_empty_cell_paragraph_explains_where_to_put_the_note_number() {
+    let file=setup().batch(items(r#"[{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}}]"#),BatchMode::Atomic).unwrap().into_file();
+    let cell = "/body/tbl[2]/tr[1]/tc[1]/p[1]";
+    for note in ["/footnote[1]/p[1]", "/endnote[1]/p[1]"] {
+        for (a, b) in [(cell, note), (note, cell)] {
+            let error = file.swap(a, b).unwrap_err();
+            assert_eq!(error.code(), super::Code::UnsupportedCapability);
+            assert!(
+                error.message().contains("note number") && error.message().contains("text"),
+                "{error}"
+            );
+        }
+    }
+}
