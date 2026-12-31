@@ -215,6 +215,11 @@ impl<'a> Parser<'a> {
         loop {
             deletion.observe(self.tokens.get(self.pos), depth);
             let before = text.len();
+            if matches!(self.tokens.get(self.pos), Some(Token::OpenBrace))
+                && self.skip_removed_field(deletion.current.active)?
+            {
+                continue;
+            }
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) if depth == 0 => {
                     self.pos += 1;

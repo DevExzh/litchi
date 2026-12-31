@@ -52,6 +52,8 @@ impl Parser<'_> {
                 "RTF annotation destination requires a preceding chatn marker".to_string(),
             ));
         }
+        let removed = self.pending_annotation.deleted
+            || self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
         self.pending_annotation.mark = false;
         self.pos += 2; // ignorable marker and annotation destination
         let mut reference = None;
@@ -87,6 +89,11 @@ impl Parser<'_> {
             }
             origin = self.pos;
             observed_len = text.len();
+            if matches!(self.tokens.get(self.pos), Some(Token::OpenBrace))
+                && self.skip_removed_field(removed || deletion.active)?
+            {
+                continue;
+            }
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
                     if self.is_root_drawing_group() {
@@ -299,9 +306,7 @@ impl Parser<'_> {
             },
             None => (self.body_text_len, self.body_text_len),
         };
-        if self.pending_annotation.deleted
-            || self.current_state()?.revision_type == Some(crate::RevisionType::Deletion)
-        {
+        if removed {
             self.pending_annotation = Default::default();
             self.text_provenance.removed_comment = true;
             return Ok(());

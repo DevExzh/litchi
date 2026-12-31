@@ -55,3 +55,41 @@ impl Parser<'_> {
         Ok(())
     }
 }
+
+impl Parser<'_> {
+    /// Text boxes and comments have no live field owner. Before their plain
+    /// text reader sees a cache, check the leading instruction character.
+    pub(in super::super) fn skip_removed_field(&mut self, inherited: bool) -> crate::Result<bool> {
+        use super::{ControlWord as C, Token};
+        if !matches!(self.nested_control_word(), Some(C::Field)) {
+            return Ok(false);
+        }
+        if !inherited {
+            let mut depth = 1;
+            let mut instruction = false;
+            let mut scope = super::super::deletions::Scope::default();
+            for token in self.tokens.iter().skip(self.pos + 2) {
+                scope.observe(Some(token), depth);
+                match token {
+                    Token::OpenBrace => depth += 1,
+                    Token::CloseBrace if depth == 1 || (depth == 2 && instruction) => {
+                        return Ok(false);
+                    },
+                    Token::CloseBrace => depth -= 1,
+                    Token::Control(C::Deleted(true)) if depth == 1 => break,
+                    Token::Control(C::FieldInstruction) if depth == 2 => instruction = true,
+                    Token::Text(t) if instruction && !t.trim_ascii().is_empty() => break,
+                    Token::Control(C::Unicode(_)) if instruction => break,
+                    _ => {},
+                }
+            }
+            if !scope.current.active {
+                return Ok(false);
+            }
+        }
+        self.text_provenance.removed_field = true;
+        self.pos += 1;
+        self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
+        Ok(true)
+    }
+}

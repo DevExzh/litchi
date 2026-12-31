@@ -83,3 +83,24 @@ fn a_missing_author_on_a_deleted_field_does_not_block_the_document() {
     assert!(!p.tolerance_report().is_clean());
     assert_eq!(p.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn passive_stories_do_not_publish_the_cache_of_a_deleted_field() {
+    let field =
+        r#"{\field{\*\fldinst {\deleted HYPERLINK "https://example.org"}}{\fldrslt Hidden}}"#;
+    let source = concat!(
+        r"{\rtf1 A{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt One@Two}}}",
+        r"{\*\do\dptxbx{\dptxbxtext Three@Four}}",
+        r"{\*\atnid A}{\*\atnauthor Ada}\chatn{\*\annotation Five@Six}",
+        r"{\deleted{\*\atnid B}{\*\atnauthor Bob}\chatn{\*\annotation {\field{\*\fldinst PAGE}{\fldrslt 9}}}}B}",
+    )
+    .replace('@', field);
+    let p = Package::from_bytes(source.as_bytes()).unwrap();
+    assert_eq!(p.shapes()[0].text, "OneTwo");
+    assert_eq!(p.raw().legacy_text_boxes()[0].text, "ThreeFour");
+    assert_eq!(p.annotations().len(), 1);
+    assert_eq!(p.annotations()[0].text, "FiveSix");
+    assert!(p.fields().is_empty());
+    assert!(p.deletion_warning().is_some());
+    assert_eq!(p.to_bytes().unwrap(), source.as_bytes());
+}
