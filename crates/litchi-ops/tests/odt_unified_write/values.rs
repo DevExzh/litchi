@@ -790,5 +790,7 @@ fn a_large_typed_table_can_share_the_replay_budget_with_body_paragraphs() {
     }
 }
 
+#[path = "values/formats.rs"]
+mod formats;
 #[path = "values/references.rs"]
 mod references;

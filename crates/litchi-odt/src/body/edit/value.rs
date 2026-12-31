@@ -1,14 +1,14 @@
 //! Writer stores the cached value, its number style and the displayed paragraph separately.
 
-mod decimal;
 pub(in crate::body) mod formula;
-pub(in crate::body) mod localized;
+mod localized;
 mod results;
 
 use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, StyleAllocator, node, start_tag_range,
     table::unsupported, xml,
 };
+use crate::elements::text::fixed;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,17 +118,19 @@ impl CellValue {
             if percent(fraction, 2)? != n {
                 return None;
             }
-            let (minus, amount) = decimal::fixed(n, 2);
-            let sign = if minus { "-" } else { "" };
-            (Percentage, fraction.to_string(), format!("{sign}{amount}%"))
+            let display = format!("{}%", fixed(n, 2)?);
+            (Percentage, fraction.to_string(), display)
         } else if let Some((code, amount)) = value.split_once(' ') {
             if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
                 return None;
             }
             let n = number(amount)?;
             currency = Some(code.to_owned());
-            let (minus, amount) = decimal::fixed(n, 2);
-            let sign = if minus { "-" } else { "" };
+            let amount = fixed(n, 2)?;
+            let (sign, amount) = match amount.strip_prefix('-') {
+                Some(amount) => ("-", amount),
+                None => ("", amount.as_str()),
+            };
             let display = if code == "USD" {
                 format!("{sign}${amount}")
             } else {
@@ -159,12 +161,7 @@ impl CellValue {
             let n = number(value)?;
             let raw = n.to_string();
             let display = if let Some((_, fraction)) = raw.split_once('.') {
-                let (negative, digits) = decimal::fixed(n, fraction.len());
-                if negative {
-                    format!("-{digits}")
-                } else {
-                    digits
-                }
+                fixed(n, fraction.len())?
             } else {
                 raw.clone()
             };

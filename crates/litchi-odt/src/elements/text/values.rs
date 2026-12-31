@@ -13,11 +13,12 @@ use quick_xml::{
 };
 use std::{borrow::Cow, collections::HashMap, fmt::Write};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 enum Locale {
     #[default]
     English,
     German,
+    SwissGerman,
     French,
 }
 
@@ -41,6 +42,23 @@ impl Locale {
                 Some(Self::English)
             },
             _ => None,
+        }
+    }
+
+    // An edited cell is formatted again, so it may use other locales with
+    // the same separators as well.
+    fn resolve_edited(
+        tag: Option<String>,
+        language: Option<String>,
+        country: Option<String>,
+    ) -> Option<Self> {
+        match (tag.is_none(), language.as_deref(), country.as_deref()) {
+            (true, Some("es"), Some("ES"))
+            | (true, Some("it"), Some("IT"))
+            | (true, Some("nl"), Some("NL")) => Some(Self::German),
+            (true, Some("de"), Some("CH")) => Some(Self::SwissGerman),
+            (true, Some("en"), Some("GB")) => Some(Self::English),
+            _ => Self::resolve(tag, language, country),
         }
     }
 
@@ -91,6 +109,7 @@ impl Locale {
         let (thousands, decimal) = match self {
             Self::English => (',', '.'),
             Self::German => ('.', ','),
+            Self::SwissGerman => ('\'', '.'),
             Self::French => ('\u{a0}', ','),
         };
         let width = digits
@@ -113,6 +132,11 @@ impl Locale {
         }
         Some(out)
     }
+}
+
+/// An amount with a fixed number of decimal places, as Writer shows it.
+pub(crate) fn fixed(value: f64, places: usize) -> Option<String> {
+    Locale::English.decimal(&format!("{value:e}"), places, 1, false, false)
 }
 
 fn round_digits(digits: &mut Vec<u8>, keep: i64) {
@@ -139,10 +163,12 @@ fn is_separator(ch: char) -> bool {
     )
 }
 
+#[derive(Debug)]
 enum Part {
     Literal(String),
     Decimal {
         places: usize,
+        required: usize,
         digits: usize,
         grouping: bool,
         percentage_style: bool,
@@ -151,14 +177,18 @@ enum Part {
     Year(bool),
     Month(bool),
     Day(bool),
+    Clock(usize, bool),
 }
 
 /// Simple numeric and date styles for reconstructing missing displays.
 /// Decimal displays use up to 15 significant digits before rounding to
 /// the requested decimal places.
 /// Unsupported formats and locales yield no substitute for cached content.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ValueStyles {
+    /// Accept every literal and the formats of new values, not only what can
+    /// replace a missing display.
+    edited: bool,
     formats: HashMap<String, Vec<Part>>,
     cells: HashMap<String, String>,
 }
@@ -183,6 +213,23 @@ impl ValueStyles {
         }
         catalog.read(content);
         catalog
+    }
+
+    /// Read the styles that can display a new value of an existing cell.
+    pub(crate) fn for_edit(content: &str, styles: &str) -> Self {
+        let mut catalog = Self {
+            edited: true,
+            ..Self::default()
+        };
+        catalog.read(styles);
+        catalog.read(content);
+        catalog
+    }
+
+    /// Display a new amount, date or clock time. `None` if the style has
+    /// parts that cannot be reproduced.
+    pub(crate) fn edited(&self, data_style: &str, value: &str, date: bool) -> Option<String> {
+        self.render(data_style, value, date)
     }
 
     /// Read styles only when the document references a display format.
@@ -258,37 +305,57 @@ impl ValueStyles {
                         self.cells.insert(style, name);
                     }
                     if !is_bound(&ns, NUMBER_NAMESPACE) {
-                        current = None;
+                        if !(self.edited && local.as_ref() == b"text-properties") {
+                            current = None;
+                        }
                         continue;
                     }
                     let long = || num(b"style").as_deref() == Some("long");
                     let integer = |k: &[u8]| num(k).and_then(|v| v.parse::<usize>().ok());
                     match local.as_ref() {
-                        b"number-style" | b"percentage-style" | b"date-style" => {
+                        b"currency-style" | b"time-style" if !self.edited => {},
+                        b"number-style" | b"percentage-style" | b"date-style"
+                        | b"currency-style" | b"time-style" => {
                             parts.clear();
                             percentage_style = local.as_ref() == b"percentage-style";
                             current = st(b"name");
-                            if let Some(selected) = Locale::resolve(
-                                num(b"rfc-language-tag"),
-                                num(b"language"),
-                                num(b"country"),
-                            ) {
+                            let resolve = if self.edited {
+                                Locale::resolve_edited
+                            } else {
+                                Locale::resolve
+                            };
+                            if let Some(selected) =
+                                resolve(num(b"rfc-language-tag"), num(b"language"), num(b"country"))
+                            {
                                 locale = selected;
                             } else {
+                                current = None;
+                            }
+                            // Writer takes these formats from its locale data,
+                            // not from the parts written here.
+                            if self.edited && num(b"format-source").as_deref() == Some("language") {
                                 current = None;
                             }
                         },
                         _ if current.is_none() => {},
                         _ if parts.len() >= 32 => current = None,
                         b"text" => literal = true,
+                        b"currency-symbol" if self.edited => literal = true,
                         b"number" if num(b"display-factor").is_none() => {
-                            if let Some(places @ 0..=15) = integer(b"decimal-places")
+                            let declared = integer(b"decimal-places");
+                            let general = (self.edited && declared.is_none()).then_some(2);
+                            let min = integer(b"min-decimal-places");
+                            if let Some(places @ 0..=15) = declared.or(general)
                                 && let digits @ 0..=32 = integer(b"min-integer-digits").unwrap_or(1)
-                                && integer(b"min-decimal-places").is_none_or(|min| min == places)
+                                && let required =
+                                    min.unwrap_or(if general.is_some() { 0 } else { places })
+                                && (required == places || self.edited && required < places)
+                                && !(self.edited && num(b"decimal-replacement").is_some())
                             {
                                 parts.push(Part::Decimal {
                                     percentage_style,
                                     places,
+                                    required,
                                     digits,
                                     locale,
                                     grouping: matches!(
@@ -305,6 +372,17 @@ impl ValueStyles {
                         b"month" if !matches!(num(b"textual").as_deref(), Some("true" | "1")) => {
                             parts.push(Part::Month(long()))
                         },
+                        b"hours" | b"minutes" | b"seconds"
+                            if self.edited
+                                && integer(b"decimal-places").unwrap_or_default() == 0 =>
+                        {
+                            let at = match local.as_ref() {
+                                b"hours" => 0,
+                                b"minutes" => 1,
+                                _ => 2,
+                            };
+                            parts.push(Part::Clock(at, long()));
+                        },
                         _ => current = None,
                     }
                 },
@@ -312,7 +390,7 @@ impl ValueStyles {
                     if parts.len() < 32
                         && t.len() <= 32
                         && let Ok(value) = std::str::from_utf8(&t)
-                        && value.chars().all(is_separator)
+                        && (self.edited || value.chars().all(is_separator))
                     {
                         parts.push(Part::Literal(value.to_owned()));
                     } else {
@@ -321,8 +399,12 @@ impl ValueStyles {
                 },
                 Event::GeneralRef(reference) if literal && current.is_some() => {
                     if parts.len() < 32
-                        && let Ok(Some(ch)) = reference.resolve_char_ref()
-                        && is_separator(ch)
+                        && let Some(ch) = if self.edited {
+                            litchi_odf_common::core::xml::decode_reference(&reference).ok()
+                        } else {
+                            reference.resolve_char_ref().ok().flatten()
+                        }
+                        && (self.edited || is_separator(ch))
                     {
                         parts.push(Part::Literal(ch.to_string()));
                     } else {
@@ -334,7 +416,11 @@ impl ValueStyles {
                     literal = false;
                     if matches!(
                         e.local_name().as_ref(),
-                        b"number-style" | b"percentage-style" | b"date-style"
+                        b"number-style"
+                            | b"percentage-style"
+                            | b"date-style"
+                            | b"currency-style"
+                            | b"time-style"
                     ) && let Some(name) = current.take()
                     {
                         // Writer treats a literal French grouping separator
@@ -420,8 +506,17 @@ impl ValueStyles {
                 Part::Day(long) => {
                     write!(out, "{:0width$}", day?.day, width = 1 + usize::from(*long)).ok()?
                 },
+                Part::Clock(at, long) => {
+                    let field = raw.split(':').nth(*at)?;
+                    out.push_str(if *long {
+                        field
+                    } else {
+                        field.strip_prefix('0').unwrap_or(field)
+                    });
+                },
                 Part::Decimal {
                     places,
+                    required,
                     digits,
                     grouping,
                     percentage_style,
@@ -431,7 +526,25 @@ impl ValueStyles {
                         && parts
                             .iter()
                             .any(|p| matches!(p, Part::Literal(s) if s.contains('%')));
-                    out.push_str(&locale.decimal(raw, *places, *digits, *grouping, percent)?);
+                    let text = locale.decimal(raw, *places, *digits, *grouping, percent)?;
+                    let mut text = text.as_str();
+                    for _ in *required..*places {
+                        let Some(short) = text.strip_suffix('0') else {
+                            break;
+                        };
+                        text = short;
+                    }
+                    if *required == 0 && *places != 0 {
+                        text = text.strip_suffix(['.', ',']).unwrap_or(text);
+                    }
+                    if self.edited
+                        && let Some(amount) = text.strip_prefix('-')
+                    {
+                        // The sign of an amount precedes its currency.
+                        out.insert(0, '-');
+                        text = amount;
+                    }
+                    out.push_str(text);
                 },
                 _ => return None,
             }

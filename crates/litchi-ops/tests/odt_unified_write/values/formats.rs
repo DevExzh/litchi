@@ -1,0 +1,62 @@
+//! Number styles written by Writer and precision chosen for new cell values.
+use super::{
+    super::{File, flat_table, open_bytes},
+    CELL, check, cli, flat_xml, reopen,
+};
+
+fn formatted(version: &str, language: &str, country: &str, other: &str) -> File {
+    let style = format!(
+        r#"{other}<number:number-style style:name="N" number:language="{language}" number:country="{country}"><number:number number:decimal-places="2" number:min-integer-digits="1" number:grouping="true"/></number:number-style><style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"#
+    );
+    styled(
+        version,
+        &style,
+        r#"office:value-type="float" office:value="1""#,
+    )
+}
+
+fn styled(version: &str, style: &str, value: &str) -> File {
+    let file = flat_table(
+        "",
+        "<table:table-column/>",
+        &format!(
+            r#"<table:table-row><table:table-cell table:style-name="C" {value}><text:p>1</text:p></table:table-cell></table:table-row>"#
+        ),
+    );
+    let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap()
+        .replace(r#"office:version="1.3""#, &format!(r#"office:version="{version}""#))
+        .replace("<office:document ",r#"<office:document xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" "#)
+        .replace("<office:automatic-styles>", &format!("<office:automatic-styles>{style}"));
+    open_bytes(xml.into_bytes()).unwrap()
+}
+
+#[test]
+fn current_writer_files_keep_their_number_style() {
+    let file = formatted("1.4", "de", "DE", "");
+    let edit = file.set(CELL, cli([("value", "2")])).unwrap();
+    check(&reopen(&edit), CELL, &[("text", "2,00"), ("value", "2")]);
+    assert!(flat_xml(&edit).contains(r#"table:style-name="C""#));
+}
+
+#[test]
+fn an_unrelated_fraction_does_not_hide_the_edited_number_style() {
+    let fraction = r#"<number:number-style style:name="F"><number:fraction number:min-integer-digits="0" number:min-numerator-digits="1" loext:max-numerator-digits="1" number:min-denominator-digits="1" number:max-denominator-value="9"/></number:number-style>"#;
+    let file = formatted("1.3", "en", "US", fraction);
+    let edit = file.set(CELL, cli([("value", "7")])).unwrap();
+    check(&edit, CELL, &[("text", "7.00")]);
+    assert!(flat_xml(&edit).contains(fraction));
+}
+
+#[test]
+fn french_grouping_uses_writer_nonbreaking_spaces() {
+    let file = formatted("1.3", "fr", "FR", "");
+    let edit = file.set(CELL, cli([("value", "-1234567.005")])).unwrap();
+    check(&edit, CELL, &[("text", "-1\u{a0}234\u{a0}567,01")]);
+}
+
+#[test]
+fn swiss_german_never_uses_germanys_separators() {
+    let file = formatted("1.3", "de", "CH", "");
+    let edit = file.set(CELL, cli([("value", "-1234567.005")])).unwrap();
+    check(&edit, CELL, &[("text", "-1'234'567.01")]);
+}
