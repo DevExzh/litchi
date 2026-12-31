@@ -125,24 +125,29 @@ pub(crate) fn try_set_dimensions(
         let Some(resolved) = resolve_targets(file, target, limits)? else {
             return Ok(None);
         };
-        let fill = Fill::split(file, props);
-        let props = fill.as_ref().map_or(props, |f| &f.layout);
+        let mut fill = Fill::split(file, props);
+        let layout = fill.as_ref().map_or(props, |f| &f.layout);
         let (charge, assignments) = match resolved.kind {
             DimensionKind::Row => {
-                let assignments = admit_rows(props)?;
+                let assignments = admit_rows(layout)?;
                 (
                     row_charge(&assignments, limits)?,
                     DimensionAssignments::Row(assignments),
                 )
             },
             DimensionKind::Column => {
-                let assignments = admit_columns(file, props, Some(limits))?;
-                (
-                    column_charge(&assignments, limits)?,
-                    DimensionAssignments::Column(assignments),
-                )
+                let mut assignments = admit_columns(file, layout, Some(limits))?;
+                let charge = column_charge(&assignments, limits)?;
+                if assignments.autofit == Some(true)
+                    && let Some(fill) = &mut fill
+                {
+                    fill.autofit = true;
+                    assignments.autofit = None;
+                }
+                (charge, DimensionAssignments::Column(assignments))
             },
         };
+        let props = fill.as_ref().map_or(props, |f| &f.layout);
         let charge = if props.is_empty() { 0 } else { charge };
         check_target_count(resolved.targets.len(), charge, limits)?;
 

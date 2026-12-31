@@ -10,6 +10,7 @@ use xlsx::{Cell, Content};
 
 pub(in crate::format::xlsx) struct Fill<'a> {
     pub(in crate::format::xlsx) layout: Props<'a>,
+    pub(in crate::format::xlsx) autofit: bool,
     cells: Props<'a>,
     key: &'a str,
     file: &'a Xlsx,
@@ -29,6 +30,7 @@ impl<'a> Fill<'a> {
         }
         Some(Self {
             layout,
+            autofit: false,
             cells,
             key: key.as_str(),
             file,
@@ -65,11 +67,10 @@ impl<'a> Fill<'a> {
         if staged > limits.max_staged_bytes() {
             return Err(staged_bytes_limit(staged, limits.max_staged_bytes()));
         }
-        if let Some(number) = self.cells.cell_number() {
-            op.inferred = numeric::prepare(self.file, &cells, &op, number)?;
-        }
+        let number = self.cells.cell_number().map(numeric::parse).transpose()?;
+        let date_1904 = source.workbook_ref().date_system() == xlsx::DateSystem::Excel1904;
         let array = array::existing(source, &cells)?;
-        let mut index = 0;
+
         for group in cells.chunk_by(|a, b| a.sheet == b.sheet) {
             let origin = group[0].address;
             let position = group[0].sheet;
@@ -82,6 +83,7 @@ impl<'a> Fill<'a> {
                     return Ok(());
                 }
             }
+            let mut width = 0;
             for cell in group {
                 let at = cell.address;
                 let before = original.cell(at)?;
@@ -108,11 +110,35 @@ impl<'a> Fill<'a> {
                         }
                     },
                     Some(CellOperation::Set(content)) => {
-                        // Preserve equal rich strings, including the producer's run markup.
-                        if op.inferred.is_some()
-                            || !matches!((content, stored), (Content::Value(v), Some(Cell::Value(old))) if v == old)
+                        let local = if number.is_some() || self.autofit {
+                            original.input_format(at, format.is_some())?
+                        } else {
+                            None
+                        };
+                        let code = if local.is_none()
+                            && let Some(code) = format
                         {
-                            numeric::set(&mut sheet, at, op.inferred.as_deref(), index, content)?;
+                            code.as_deref().unwrap_or("General")
+                        } else {
+                            crate::view::sheet::display::xlsx(local.as_ref())
+                        };
+                        let content = number.as_ref().filter(|_| code != "@").unwrap_or(content);
+                        // Preserve equal rich strings, including the producer's run markup.
+                        if !matches!((content, stored), (Content::Value(v), Some(Cell::Value(old))) if v == old)
+                        {
+                            numeric::assign(&mut sheet, at, content)?;
+                        }
+                        if self.autofit
+                            && let Content::Value(v) = content
+                        {
+                            let value = super::super::sheet::cached_value(
+                                &Cell::Value(v.clone()),
+                                code,
+                                date_1904,
+                            );
+                            width = width.max(crate::format::workbook::autofit::line_width(
+                                &value, code, date_1904,
+                            ));
                         }
                     },
                     _ => unreachable!("only value and formula are admitted for a band"),
@@ -125,7 +151,14 @@ impl<'a> Fill<'a> {
                 {
                     sheet.number_format(at, code.as_deref())?;
                 }
-                index += 1;
+                // Column targets are consecutive, all ending on the same row.
+                if self.autofit && at.row() == group[group.len() - 1].address.row() && width != 0 {
+                    sheet
+                        .column(at.column())?
+                        .width((width + 2) as f64)?
+                        .best_fit();
+                    width = 0;
+                }
             }
         }
         Ok(())

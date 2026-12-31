@@ -197,3 +197,25 @@ fn an_extended_column_can_still_receive_values_when_width_is_skipped() {
     assert_eq!(text(result.file(), "/Sheet1/B1"), "filled");
     assert_eq!(super::columns(result.file()), super::columns(&file));
 }
+
+#[test]
+fn numeric_input_and_autofit_use_the_resulting_column_format() {
+    let source = open_owner(&fixture(), false)
+        .set(COL_D, wire_entries(["numberformat=text", "width=12"]))
+        .unwrap();
+    for args in [
+        ["value=305".into(), "autofit=true".into()],
+        ["autofit=true".into(), "value=305".into()],
+    ] {
+        let filled = source.set(COL_D, Props::from_cli(&args).unwrap()).unwrap();
+        assert_eq!(format_property(&filled, COL_D, "width").unwrap(), "5");
+        for path in ["/Sheet1/D1", "/Sheet1/D2", "/Sheet1/D3"] {
+            assert_eq!(
+                format_property(&filled, path, "type").unwrap(),
+                "SharedString"
+            );
+        }
+        let again = filled.set(COL_D, Props::from_cli(&args).unwrap()).unwrap();
+        assert_eq!(filled.to_bytes().unwrap(), again.to_bytes().unwrap());
+    }
+}

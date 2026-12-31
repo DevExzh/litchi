@@ -242,3 +242,41 @@ fn inherited_style(store: &crate::cell::Store, at: crate::Address) -> Option<u32
         .filter(|_| store.row(at.row()).custom_format());
     Some(row.unwrap_or(column))
 }
+
+impl crate::Worksheet {
+    /// Format used to enter a new scalar, including inherited column defaults.
+    /// With a column format change, only a distinct local format survives.
+    #[doc(hidden)]
+    pub fn input_format(
+        &self,
+        at: crate::Address,
+        changing_column: bool,
+    ) -> Result<Option<crate::style::Format>> {
+        use crate::style::cell_format::raw::number_format_id;
+        let store = self.store()?;
+        if self.owner.style_count()? == 0 {
+            return Ok(None);
+        }
+        let local = store.entry(at).and_then(|cell| cell.style);
+        if changing_column {
+            let Some(local) = local else { return Ok(None) };
+            let format = self.owner.format(local)?;
+            let number = format.number_format();
+            if number.is_general() {
+                return Ok(None);
+            }
+            let column = store
+                .column_entry(at.column())
+                .and_then(|c| c.properties.style)
+                .unwrap_or(0);
+            let previous = self.owner.format(column)?;
+            return Ok(
+                (number_format_id(&number) != number_format_id(&previous.number_format()))
+                    .then_some(format),
+            );
+        }
+        self.owner
+            .format(local.or_else(|| inherited_style(store, at)).unwrap_or(0))
+            .map(Some)
+    }
+}
