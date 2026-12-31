@@ -154,3 +154,49 @@ fn oversized_input_patch_retries_once_as_individual_commands() {
         ordinary.file().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn input_groups_retain_only_the_original_and_latest_workbook() {
+    let bytes = many_cells(256);
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        for count in [128, 192, 200, 256] {
+            let items = (1..=count).map(|i| input(&format!("/Data/A{i}"), f64::from(i) + 0.5));
+            let batch = file.batch(items, BatchMode::BestEffort).unwrap();
+            let saved = batch.file().to_bytes().unwrap();
+            assert_eq!(
+                batch.diagnostics().snapshot_bytes(),
+                bytes.len() + saved.len()
+            );
+            let reopened = litchi_ops::open_bytes(saved.clone()).unwrap();
+            let undo = batch.patch().inverse().apply(&reopened).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), bytes);
+            assert_eq!(
+                batch.patch().apply(&undo).unwrap().to_bytes().unwrap(),
+                saved
+            );
+        }
+    }
+}
+
+#[test]
+fn later_inputs_and_single_commands_can_cancel_a_whole_group() {
+    let bytes = many_cells(2);
+    let file = open_owner(&bytes, false);
+    let first = [input(A1, 6.), input(A2, 7.)];
+    let restore = [input(A1, 1.), input(A2, 2.)];
+    for separate in [false, true] {
+        let mut items = first.to_vec();
+        items.push(restore[0].clone());
+        if separate {
+            let mut read = BatchItem::new("get");
+            read.path = Some(A1.into());
+            items.push(read);
+        }
+        items.push(restore[1].clone());
+        let batch = file.batch(&items, BatchMode::BestEffort).unwrap();
+        assert!(!batch.diagnostics().changed());
+        assert!(batch.patch().is_noop());
+        assert_eq!(batch.file().to_bytes().unwrap(), bytes);
+    }
+}

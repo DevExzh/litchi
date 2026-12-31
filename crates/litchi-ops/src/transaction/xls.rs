@@ -45,24 +45,30 @@ impl Edit {
         Some(changed)
     }
 
-    // The next command needs the same history headroom it would have
-    // after individual sets. Keep the exact comparison, releasing the
-    // group's semantic operations only after the full patch passed admission.
-    pub(crate) fn finish_xls_inputs(&mut self) -> Result<()> {
-        use crate::format::xls::write::StepPatch;
-        self.flush_pending()?;
+    // Once the isolated group passes full admission, its semantic patch
+    // and intermediate images can go. Undo already shares the original
+    // and latest files. Nothing remains for ReadHistory to deduct later.
+    pub(crate) fn finish_xls_inputs(&mut self, history: &mut super::ReadHistory) {
+        use super::Leaf;
         let Some(step) = &mut self.steps.last else {
-            return Ok(());
+            return;
         };
-        let super::Leaf::Xls(patch) = &mut step.leaf else {
-            return Err(pending());
+        let (first, last) = match &step.leaf {
+            Leaf::Ends(pair) => (&pair.0, &pair.1),
+            leaf => (leaf, leaf),
         };
-        let bytes = patch.before().len() + patch.after().len();
-        let released = step.snapshot_bytes.checked_sub(bytes).ok_or_else(pending)?;
-        **patch = StepPatch::Inputs(patch.before().into(), patch.after().into());
-        step.snapshot_bytes = bytes;
-        self.snapshot_bytes -= released;
-        Ok(())
+        let original = match first {
+            Leaf::Xls(patch) => patch.before().len(),
+            Leaf::XlsInputs(bytes) => *bytes,
+            _ => return,
+        };
+        let Leaf::Xls(patch) = last else {
+            return;
+        };
+        step.snapshot_bytes = original.saturating_add(patch.after().len());
+        step.leaf = Leaf::XlsInputs(original);
+        self.snapshot_bytes = step.snapshot_bytes;
+        *history = super::ReadHistory::default();
     }
 
     pub(crate) fn shift_xls_cells(

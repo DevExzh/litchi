@@ -47,8 +47,6 @@ use cells::{admit_cell_property, set_cells_with_limits};
 pub(crate) enum StepPatch {
     /// A primary content edit.
     Primary(litchi_xls::Patch),
-    /// Exact comparison for a group of inputs followed by more commands.
-    Inputs(Box<[u8]>, Box<[u8]>),
     /// A tab visibility edit.
     Visibility(litchi_xls::sheet_visibility::Patch),
     /// A metadata edit.
@@ -66,7 +64,6 @@ impl StepPatch {
         match self {
             Self::Visibility(patch) => patch.before(),
             Self::Primary(patch) => patch.before(),
-            Self::Inputs(before, _) => before,
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) | Self::Filtered(patch, _) => patch.before(),
             Self::Sequence(pair) => pair.0.before(),
@@ -77,7 +74,6 @@ impl StepPatch {
         match self {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
-            Self::Inputs(_, after) => after,
             Self::Metadata(patch) => patch.after_bytes(),
             Self::Sequence(pair) => pair.1.after(),
             Self::Features(patch) | Self::Filtered(patch, _) => patch.after(),

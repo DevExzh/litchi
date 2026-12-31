@@ -194,12 +194,12 @@ pub(super) fn values<'i>(
             results.push(applied(changed));
             retry.push(items.next().expect("peeked input").1);
         }
-        if !retry.is_empty() && items.peek().is_some() {
-            edit.finish_xls_inputs()?;
-        }
         Ok(true)
     });
-    if let Ok((used, _)) = attempt {
+    if let Ok((used, changed)) = attempt {
+        if used && changed && (start != 0 || items.peek().is_some()) {
+            edit.finish_xls_inputs(history);
+        }
         return Ok(used);
     }
     results.truncate(start);
