@@ -779,8 +779,9 @@ Adjacent runs with identical formatting can merge. The returned path
 identifies the saved run containing the inserted text.
 
 On a DOC run, `font.ascii` and `font.hAnsi` select the two Latin faces
-separately. Use a name in the document’s font table. Set `font.hint` to
-`default`, `eastAsia` or `cs` for characters shared by multiple scripts.
+separately. With `set`, use a name in the document’s font table. Adding a run
+registers a missing name. Set `font.hint` to `default`, `eastAsia` or `cs`
+for characters shared by multiple scripts.
 The language keys `lang.latin`, `lang.ea` and `lang.cs` take Windows language
 tags such as `en-US`, `ja-JP` and `ar-SA`. Horizontal `scale` takes an integer
 percentage from 1 to 600. Set `em` to `dot`, `comma`, `circle`, `underDot`

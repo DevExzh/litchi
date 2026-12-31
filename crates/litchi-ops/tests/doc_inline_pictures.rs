@@ -648,3 +648,38 @@ fn invalid_bitmap_layout_explains_palette_and_row_requirements() {
         );
     }
 }
+
+#[test]
+fn text_after_a_leading_picture_keeps_its_font_on_replay() {
+    use litchi_doc::CharacterFormatting as Style;
+    let run = |text: &str, font: &str| {
+        let style = Style {
+            font_name: Some(font.into()),
+            ..Default::default()
+        };
+        (text.to_owned(), style)
+    };
+    let mut doc = litchi_doc::Builder::new();
+    doc.add_paragraph_runs(vec![run("first", "Georgia")], Default::default())
+        .unwrap();
+    let file = open_bytes(doc.build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut picture = add("/body/p[1]", Props::from_wire([("src", PNG)]));
+    picture.index = Some(0);
+    let file = apply(&file, &[picture], BatchMode::Atomic);
+    let dump = file.dump().unwrap();
+    let blank = create(FileFormat::Doc).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replayed = apply(&blank, dump.items(), mode);
+        let run = replayed.get("/body/p[1]/r[2]").unwrap();
+        assert_eq!(run.view().text().unwrap().as_deref(), Some("first"));
+        assert_eq!(
+            run.view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "font")
+                .unwrap()
+                .to_string(),
+            "Georgia"
+        );
+    }
+}
