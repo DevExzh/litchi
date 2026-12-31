@@ -28,7 +28,7 @@ fn set(path: &'static str, key: &'static str, value: &'static str) -> BatchItem<
 fn fill_uses_stored_bounds_including_holes_and_translates_from_the_first_cell() {
     let empty = create(FileFormat::Xlsx).unwrap();
     for (path, at) in [(ROW3, "/Sheet1/A3"), (COL_B, "/Sheet1/B1")] {
-        let result = empty.apply(&set(path, "value", "first")).unwrap();
+        let result = empty.apply(set(path, "value", "first")).unwrap();
         assert_eq!(text(result.file(), at), "first");
     }
     let source = empty
