@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
 - PPT users can group drawings, ungroup them with supported adjustments intact and add more pictures in a batch. `get` reports the correct position and size of rotated members. `dump` restores simple groups in order with clips and attachments and gives tables priority near the replay limit.
 - In DOCX, use `revision.author` to track text and formatting edits in headers, footers, footnotes, endnotes, comments and text boxes.
 - Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
@@ -1032,6 +1033,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODT dumps run faster on long documents with comments, preserve notes and text boxes in indexed headings where possible, and identify skipped sections, fields and marks.
 - Setting `src` in XLSX, XLSB, DOCX and PPTX updates the picture Office displays and keeps the preview when the SVG is unchanged. XLSX and PPTX dumps warn and use the PNG preview when the SVG would displace another picture.
 - You can edit Excel XLSB files with shared running totals, shared formulas anchored inside their ranges, and rules or local names used across sheets. Removing a sheet identifies blocking formulas. Conversion reports unreadable sheets. XLSX exports report and keep saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
 - Editing an XLSX or XLSB table total now updates its column definition, and saving a macro-enabled Office document with an incompatible extension reports which extension to use.
