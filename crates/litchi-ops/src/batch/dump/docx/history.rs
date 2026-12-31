@@ -161,7 +161,7 @@ pub(in crate::batch::dump) fn tail_near(
     if spent.saturating_add(overhead) <= limit {
         return false.into();
     }
-    let steps = steps(items);
+    let steps = measure_steps(items, required);
     trial::Uncertain {
         atomic: atomic(&steps).saturating_add(overhead) > limit,
         best_effort: separate(&steps).1.saturating_add(overhead) > limit
@@ -260,11 +260,16 @@ fn table_markup(item: &BatchItem<'_>) -> Option<usize> {
 }
 
 fn steps(items: &[BatchItem<'_>]) -> Vec<Step> {
+    measure_steps(items, 0)
+}
+
+fn measure_steps(items: &[BatchItem<'_>], required: usize) -> Vec<Step> {
     let mut formatted = None;
     items
         .iter()
-        .map(|item| {
-            let mut step = Step::read(item);
+        .enumerate()
+        .map(|(index, item)| {
+            let mut step = Step::read(item, index < required);
             // The first run can turn <w:p/> into a pair of tags unless a
             // preceding paragraph edit has already paid for the end tag.
             if is(item, &["run"])
@@ -286,7 +291,7 @@ impl Step {
     /// The conditions and the markup of the append code itself: [`Item`] and
     /// [`Cell`] decide what joins a run, and the size is that of the native
     /// content they return.
-    fn read(item: &BatchItem<'_>) -> Self {
+    fn read(item: &BatchItem<'_>, required: bool) -> Self {
         let mut step = Self {
             kind: Kind::Whole,
             paragraphs: Some(0),
@@ -323,7 +328,18 @@ impl Step {
                     if let Some(last) = last {
                         step.kind = Kind::Run(last);
                     }
-                    AppendSize::of_run(&run)
+                    // A chart follows the required text. Its bounds only
+                    // need the run's append eligibility and text length.
+                    // Use the markup bound below without writing and
+                    // parsing every run of the document a second time.
+                    if required
+                        && node.props().len() == 1
+                        && node.props().get(crate::Key::wire("text")).is_some()
+                    {
+                        None
+                    } else {
+                        AppendSize::of_run(&run)
+                    }
                 },
                 None => Cell::parse(&parent, &node).and_then(|run| AppendSize::of_run(&run)),
             };
