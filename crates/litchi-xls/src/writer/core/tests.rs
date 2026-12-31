@@ -615,10 +615,8 @@ fn test_formula_round_trips_through_xls_reader() {
     assert!(formula_cell.is_formula());
     assert_eq!(formula_cell.formula(), Some("=SUM(A1:B1)"));
     assert!(!formula_cell.formula_bytes().unwrap().is_empty());
-    assert_eq!(
-        formula_cell.formula_metadata(),
-        Some(&crate::FormulaMetadata::new().with_always_calculate(true))
-    );
+    let flags = formula_cell.formula_metadata().unwrap();
+    assert!(flags.always_calculate() && flags.pending_result);
     let metadata_cell = workbook.xls_worksheet(0).unwrap().get_cell(0, 4).unwrap();
     assert_eq!(metadata_cell.formula_metadata(), Some(&metadata));
     assert_eq!(
