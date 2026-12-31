@@ -232,14 +232,14 @@ pub(super) fn edit_content(
     w: &str,
     edit: super::StoryEdit<'_>,
     edits: &mut Edits,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, usize)> {
     let story = only_child(tree, owner, b"txbxContent", w)?;
     let e = &tree.elements[story];
     if e.empty {
         return Err(unsupported());
     }
     for child in tree.children(story) {
-        if !tree.elements[child].is(b"p") {
+        if !tree.elements[child].is(b"p") && !tree.elements[child].is(b"tbl") {
             return Err(unsupported());
         }
         check(tree, child, w)?;
@@ -260,7 +260,7 @@ pub(super) fn edit_content(
                 .text()?)
         })
         .collect::<Result<Vec<_>>>()?;
-    if text.is_empty() {
+    if text.is_empty() && output.table_count() == 0 {
         return Err(unsupported());
     }
     let after = output.xml_bytes();
@@ -270,5 +270,5 @@ pub(super) fn edit_content(
     if xml[range.clone()] != *bytes {
         edits.push((range, bytes.to_vec()));
     }
-    Ok(text)
+    Ok((text, output.table_count()))
 }
