@@ -279,3 +279,10 @@ fn merge_and_link_refusals_identify_the_obstacle() {
     let e = file.remove("/slide[5]/table[1]/tr[1]").unwrap_err();
     assert!(e.message().contains("link"), "{e}");
 }
+
+#[test]
+fn timing_refusal_explains_the_blocked_structural_edit() {
+    let file = open("poi/test-data/slideshow/42520.ppt");
+    let err = file.remove("/slide[14]/table[1]/tr[1]").unwrap_err();
+    assert!(err.message().contains("timing"), "{err}");
+}

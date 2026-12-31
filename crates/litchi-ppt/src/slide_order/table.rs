@@ -494,8 +494,15 @@ impl Transaction {
                 let mut records = data.data.as_slice();
                 while !records.is_empty() {
                     // Slide flags, creation time and comments have no cell targets.
+                    let kind = RecordType::from(wire::record_type(records)?);
+                    if matches!(kind, RecordType::ExtTimeNode | RecordType::BuildList) {
+                        return Err(Error::Refused(Refusal::UnsupportedElement {
+                            element: "table",
+                            reason: "slide timing may reference table cells. Edit the table in PowerPoint or remove the timing first",
+                        }));
+                    }
                     if !matches!(
-                        RecordType::from(wire::record_type(records)?),
+                        kind,
                         RecordType::GridSpacing10Atom
                             | RecordType::SlideTime10Atom
                             | RecordType::Comment2000
