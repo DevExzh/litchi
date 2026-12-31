@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
+- Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
 - DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
 - You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
@@ -1029,6 +1030,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- You can edit Excel XLSB files with shared running totals, shared formulas anchored inside their ranges, and rules or local names used across sheets. Removing a sheet identifies blocking formulas. Conversion reports unreadable sheets. XLSX exports report and keep saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
+- Editing an XLSX or XLSB table total now updates its column definition, and saving a macro-enabled Office document with an incompatible extension reports which extension to use.
 - Best-effort replay uses less history for DOCX paragraphs and XLS cells. DOCX reports with lists or complex table cells, PPTX decks with repeated tables and some Excel pivot reports dump faster. PPTX dumps name the range of omitted slides.
 - RTF edits follow reading order, so `--index` counts both paragraphs and tables. Edits preserve inherited fonts and tracked paragraph deletions after tables. Text views show leading cell text and tables in field results.
 - XLSX and XLSB edits clear outdated formula results, including those from changed sheet ranges, and ask Excel to recalculate on open. XLSX batches warn when a sort uses a cell’s last saved result.

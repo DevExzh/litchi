@@ -430,3 +430,105 @@ fn a_cube_topic_uses_a_connection_by_name_but_an_rtd_server_does_not() {
         assert_eq!(sources.connections.len(), count);
     }
 }
+
+#[test]
+fn a_surviving_extended_validation_tracks_a_deleted_sheet_without_changing_its_record() {
+    use super::{kind, rewrite_records};
+    let source = worksheets(&["Keep", "Data"]);
+    let uri = sheet_part(&source, "Keep");
+    let mut opc = source.into_opc();
+    let bytes = rewrite_records(opc.get_part(&uri).unwrap().blob(), |k, data, out| {
+        if k == kind::END_SHEET {
+            // B1:B3 must be less than Data!$A$1.
+            let mut rule: Vec<_> = [6u32, 1, 2, 1, 0, 2, 1, 1, 1, 2, 9, 0]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            rule.extend([0x5a, 3, 0, 0, 0, 0, 0, 0, 0]);
+            rule.extend(0x0150_0101u32.to_le_bytes());
+            rule.extend([0xff; 16]);
+            out.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0]).unwrap();
+            out.write_record(
+                kind::BEGIN_D_VALS14,
+                &[vec![0; 18], 1u32.to_le_bytes().to_vec()].concat(),
+            )
+            .unwrap();
+            out.write_record(kind::D_VAL14, &rule).unwrap();
+            out.write_record(kind::END_D_VALS14, &[]).unwrap();
+            out.write_record(kind::FRT_END, &[]).unwrap();
+        }
+        out.write_record(k, data).unwrap();
+    });
+    opc.replace_part_payloads(vec![(uri.clone(), bytes.clone())])
+        .unwrap();
+    let p = Package::from_opc(opc).unwrap();
+    let mut edit = p.edit().unwrap();
+    edit.remove_sheet("Data").unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(
+        super::extern_sheet_entries(commit.package())[3],
+        (0, -1, -1)
+    );
+    assert_eq!(
+        commit
+            .package()
+            .opc_package()
+            .get_part(&uri)
+            .unwrap()
+            .blob(),
+        bytes
+    );
+    assert_eq!(
+        commit
+            .package()
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        p.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn refusal_identifies_the_worksheet_and_formula_kind() {
+    for (source, remove, expected) in [
+        (
+            &include_bytes!("../../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb")[..],
+            1usize,
+            "table on /sheet[2]",
+        ),
+        (
+            &include_bytes!(
+                "../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb"
+            )[..],
+            1,
+            "array formula on /sheet[1]",
+        ),
+    ] {
+        let p = Package::from_bytes(source).unwrap();
+        let mut edit = p.edit().unwrap();
+        let err = edit.remove_sheet(remove).unwrap_err().to_string();
+        assert!(err.contains(expected), "{err}");
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn multiple_blocking_formulas_report_the_same_worksheet_on_reopen() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut builder = Builder::new();
+    for id in 1..=3 {
+        let mut sheet = Worksheet::new(format!("Source{id}"));
+        sheet.set_shared_formula(0, 0, 1, 0, "1").unwrap();
+        builder.add_worksheet(sheet);
+    }
+    builder.add_worksheet(Worksheet::new("Drop"));
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    for _ in 0..8 {
+        let book = Package::from_bytes(&bytes).unwrap();
+        let mut edit = book.edit().unwrap();
+        let message = edit.remove_sheet("Drop").unwrap_err().to_string();
+        assert!(message.contains("/sheet[1]"), "{message}");
+    }
+}

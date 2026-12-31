@@ -4,6 +4,7 @@ use super::{
     Error, HashSet, PackURI, Records, Result, Workbook, canonical_sheet_removal_target, kind,
 };
 use crate::package::connections::{self, ParameterType, ParameterValue};
+use litchi_core::sheet::traits::WorkbookTrait as _;
 use litchi_drawingml::chart::chartex;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, Relationship};
@@ -102,13 +103,47 @@ pub(super) fn layout(records: &mut Records<'_>) -> Result<bool> {
             .is_some_and(|end| end.kind() == kind::AC_END && end.payload().is_empty()))
 }
 
+/// Extended rules use the workbook's existing XTI and name tables, just
+/// like classic rules. Only consume known rule containers and their styles.
+pub(super) fn rule_extension(
+    records: &mut Records<'_>,
+    limits: crate::raw::Limits,
+    names: &mut crate::cell_values::names::Scoped<'_>,
+    dropped_tables: &HashSet<u32>,
+) -> Result<bool> {
+    let mut rule = false;
+    while let Some(item) = records.next() {
+        let record = item?;
+        match record.kind() {
+            kind::FRT_END => return Ok(rule && record.payload().is_empty()),
+            kind::AC_BEGIN if layout(records)? => {},
+            kind::BEGIN_D_VALS14
+            | kind::END_D_VALS14
+            | kind::BEGIN_COND_FORMATTINGS
+            | kind::END_COND_FORMATTINGS
+            | kind::BEGIN_COND_FORMATTING14
+            | kind::END_COND_FORMATTING14
+            | kind::END_CF_RULE14
+            | kind::BEGIN_DXFS
+            | kind::DXF
+            | kind::END_DXFS => {},
+            kind::D_VAL14 | kind::BEGIN_CF_RULE14 => {
+                names.retain_rule(record.kind(), record.payload(), limits, dropped_tables)?;
+                rule = true;
+            },
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 /// A parameter formula or a surviving calculated column can still use a
 /// deleted sheet or name.
 pub(super) fn check_sources(
     book: &Workbook,
     removed: &HashSet<PackURI>,
     tabs: &[bool],
-    names: &mut crate::cell_values::names::Scoped,
+    names: &mut crate::cell_values::names::Scoped<'_>,
 ) -> Result<HashSet<u32>> {
     let mut tables = HashSet::new();
     for table in book.tables() {
@@ -118,6 +153,7 @@ pub(super) fn check_sources(
             tables.insert(table.table_id());
         }
     }
+    let mut blocked = FormulaDependency::default();
     for part in book.package.iter_parts() {
         let ty = part.content_type();
         if ty.eq_ignore_ascii_case(crate::workbook::pivots::CACHE_TYPE) {
@@ -137,9 +173,8 @@ pub(super) fn check_sources(
         ) {
             let item = item?;
             if item.kind() == kind::FRT_BEGIN {
-                return Err(unsupported(
-                    "a table extension may use this sheet. Check the table in Excel before deleting the sheet",
-                ));
+                blocked.record(part.partname(), "table extension");
+                break;
             }
             if matches!(item.kind(), kind::LIST_CC_FMLA | kind::LIST_TR_FMLA) {
                 // The column template can outlive every formula cell in it.
@@ -181,7 +216,62 @@ pub(super) fn check_sources(
             }
         }
     }
+    blocked.check(book, true)?;
     Ok(tables)
+}
+
+/// Several surviving parts may block the edit. Select the first by URI
+/// so the diagnostic is stable across package map iteration orders.
+#[derive(Default)]
+pub(super) struct FormulaDependency<'a>(Option<(&'a PackURI, &'static str)>);
+
+impl<'a> FormulaDependency<'a> {
+    pub(super) fn record(&mut self, uri: &'a PackURI, what: &'static str) {
+        if self
+            .0
+            .is_none_or(|(prior, _)| uri.as_str() < prior.as_str())
+        {
+            self.0 = Some((uri, what));
+        }
+    }
+
+    pub(super) fn check(self, book: &Workbook, table: bool) -> Result<()> {
+        if let Some((part, what)) = self.0 {
+            return Err(dependency(book, part, what, table));
+        }
+        Ok(())
+    }
+}
+
+// Resolve the catalog position only on refusal. A chart tab counts in
+// the public path, and a worksheet part number need not match its tab.
+#[cold]
+fn dependency(book: &Workbook, part: &PackURI, what: &str, table: bool) -> Error {
+    for sheet in 0..book.worksheet_count() {
+        let Ok(uri) = book.worksheet_uri(sheet) else {
+            continue;
+        };
+        let owns = if table {
+            book.package.get_part(&uri).is_ok_and(|p| {
+                p.rels().iter().any(|rel| {
+                    !rel.is_external()
+                        && matches!(rel.reltype(), rt::TABLE | rt::STRICT_TABLE)
+                        && rel.target_partname().as_ref().ok() == Some(part)
+                })
+            })
+        } else {
+            &uri == part
+        };
+        if owns && let Ok(tab) = book.catalog_position_for_worksheet(sheet) {
+            return Error::GridDependency {
+                reason: format!("the {what} on /sheet[{}] may use the selected sheet. Check it in Excel before deleting the sheet",tab + 1).into_boxed_str(),
+                placement: false,
+            };
+        }
+    }
+    unsupported(
+        "a worksheet formula or extension may use the selected sheet. Check it in Excel before deleting the sheet",
+    )
 }
 
 fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
