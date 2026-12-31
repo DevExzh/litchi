@@ -11,11 +11,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
+- DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
+- You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
 - In XLSX, XLSB, DOCX and PPTX, `referenceline` draws a target across all categories on 2D column, line and area charts, and outlined negative columns keep their alternate fill.
 - In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
+- DOC paragraph, row and table edits keep comments, notes, fields and pictures with their text, preserve enclosing bookmarks on swaps and respect section boundaries. Copied floating pictures can be replaced independently, and deleting the last reference removes the embedded object.
 - ODS row and column edits use blank space at the grid edge, keep notes aligned across hidden and filtered lines, resize merged ranges, keep formulas with `#REF!` for deleted inputs and warn when drawings or groups lose their anchors.
 - XLS sheet edits update 3-D ranges and preserve saved reorders. Removing a sheet clears its cached chart data, keeps links and visible tabs, and marks deleted references with `#REF!`. Stop sharing in Excel first if change tracking is on.
+- You can query and edit RTF cell paragraphs and runs without changing neighbouring cells. You can also adjust list spacing, replace text across paragraph resets and format merged cells and outer tables.
 - Binary PPT slide copies can override the title, body and compatible layout. Slides saved by PowerPoint 2007 or later cannot be duplicated yet. Removing slides updates jumps and custom shows with warnings, and setting a background creates a missing rectangle.
+- Binary PPT slide copies now keep notes, animations, pictures and embedded objects in files saved by newer versions of PowerPoint. You can change the copy’s title, body and layout without losing displaced placeholders. Removing slides updates jumps and custom shows with warnings, and setting a background creates a missing rectangle.
 - XLS supports editing shared formulas with more than 255 cells, shifting cells through shared formulas and deleting complete array or what-if table outputs while closing the gap.
 - Removing a PPTX slide updates jumps on slides, layouts, masters and notes pages, and reports affected drawings, zooms, shows and sections. Moving or swapping slides preserves numbered ranges and presentation extensions.
 - ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
@@ -1021,6 +1026,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF edits follow reading order, so `--index` counts both paragraphs and tables. Edits preserve inherited fonts and tracked paragraph deletions after tables. Text views show leading cell text and tables in field results.
 - XLSX and XLSB edits clear outdated formula results, including those from changed sheet ranges, and ask Excel to recalculate on open. XLSX batches warn when a sort uses a cell’s last saved result.
 - DOCX uses less memory when removing pictures or accepting their tracked deletion. Atomic batches group consecutive picture paragraph removals. Replacing a picture removes the old image after its last use.
 - ODT dumps preserve styled runs around fields, keep sections, headings and indexes in document order, and check document defaults faster on large files. Warnings identify skipped content and hidden text that replay can expose.

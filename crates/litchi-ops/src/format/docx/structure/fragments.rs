@@ -73,6 +73,16 @@ pub(super) fn compatible_scopes(
 /// control when several paragraphs share the same physical ordinal.
 #[cold]
 fn at_target(node: &Node<'_>, error: litchi_docx::document::Error) -> Error {
+    if matches!(
+        error,
+        litchi_docx::document::Error::Refused {
+            reason: litchi_docx::document::Refusal::OpenRange,
+            ..
+        }
+    ) && node.kind == Kind::Paragraph
+    {
+        return error.into();
+    }
     let litchi_docx::document::Error::Refused { reason, .. } = error else {
         return error.into();
     };

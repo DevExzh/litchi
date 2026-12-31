@@ -158,6 +158,7 @@ pub(super) fn apply_item(
         });
     }
     #[cfg(any(
+        feature = "doc",
         feature = "ppt",
         feature = "xls",
         feature = "xlsb",
@@ -288,6 +289,7 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 
 /// What the latest native edit could not do although it succeeded.
 #[cfg(any(
+    feature = "doc",
     feature = "ppt",
     feature = "xls",
     feature = "xlsb",
@@ -296,6 +298,11 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
     feature = "rtf"
 ))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "doc")]
+    if edit.retained_doc_object() {
+        return Some(Error::new(Code::UnsupportedElement,
+            "The DOC ObjectPool may still contain embedded data because the removed object's owner could not be verified. Inspect the file in Word before sharing it.").with_format(litchi_core::FileFormat::Doc));
+    }
     #[cfg(feature = "odt")]
     if edit.kept_index_entries() {
         return Some(Error::new(
