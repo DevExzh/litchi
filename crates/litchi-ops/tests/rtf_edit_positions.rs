@@ -391,10 +391,21 @@ fn a_deleted_mark_before_a_late_row_definition_is_not_a_body_paragraph() {
     let mut change = BatchItem::new("set");
     change.path = Some("/body/p[3]/r[1]".into());
     change.props = Some(Props::new().with(Key::wire("text"), "Changed"));
+    let mut paragraph = change.clone();
+    paragraph.path = Some("/body/p[3]".into());
+    let mut find = BatchItem::new("set");
+    find.path = Some("/".into());
+    find.props = Some(
+        Props::new()
+            .with(Key::wire("find"), "Last")
+            .with(Key::wire("replace"), "Changed"),
+    );
     for (item, want) in [
         (insert, "First\nSecond\nFirst\nCell\nLast\n"),
         (take, "First\nCell\nLast\n"),
         (change, "First\nSecond\nCell\nChanged\n"),
+        (paragraph, "First\nSecond\nCell\nChanged\n"),
+        (find, "First\nSecond\nCell\nChanged\n"),
     ] {
         check(&file, item.clone(), want);
         let bytes = file.apply(item).unwrap().file().to_bytes().unwrap();

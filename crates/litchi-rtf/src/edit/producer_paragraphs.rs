@@ -191,13 +191,13 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
             // Splitting a group shifts the token indices of later hidden
             // and deleted marks as well as the byte offsets of cells.
             let provenance = source.model().text_provenance();
-            let anchors = if !source.tables().is_empty()
-                && (mode == Cut::Body
-                    || !provenance.deleted_table_marks.is_empty()
-                    || provenance
-                        .table_starts
-                        .iter()
-                        .any(|t| t.separator.is_some()))
+            let anchors = if !provenance.deleted_table_marks.is_empty()
+                || (!source.tables().is_empty()
+                    && (mode == Cut::Body
+                        || provenance
+                            .table_starts
+                            .iter()
+                            .any(|t| t.separator.is_some())))
             {
                 Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
             } else {
@@ -2496,9 +2496,10 @@ fn segment_tokens(
                 // Word writes the direction of the following row at the end
                 // of the group that holds the preceding paragraph or row.
                 Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
-                    if mode == Cut::Body
+                    if ends_row
+                        || mode == Cut::Body
                         || (mode == Cut::Paragraph
-                            && (ends_row || !provenance.deleted_table_marks.is_empty())) =>
+                            && !provenance.deleted_table_marks.is_empty()) =>
                 {
                     continue;
                 },
