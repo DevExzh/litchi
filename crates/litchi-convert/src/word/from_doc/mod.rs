@@ -29,7 +29,7 @@ use crate::word::model::{
 pub(super) fn read(
     package: &litchi_doc::Package,
     recorder: &mut Recorder<'_>,
-) -> Result<(Document, Option<String>)> {
+) -> Result<(super::model::Composition, Option<String>)> {
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
     // An unreadable property-set stream costs only the properties it
@@ -58,7 +58,7 @@ pub(super) fn read(
         reader.model.vba_project = Some(vba);
     }
     reader.report_unsupported(package)?;
-    Ok((reader.model, reader.main_source_text))
+    Ok(((reader.model, reader.resources), reader.main_source_text))
 }
 
 /// Extract the inert `Macros` CFB subtree as a standalone `vbaProject.bin`
@@ -237,6 +237,7 @@ struct Reader<'d, 'r, 'o> {
     document: &'d litchi_doc::Document,
     recorder: &'r mut Recorder<'o>,
     model: Document,
+    resources: super::model::CompositionResources,
     /// Complete source text when reading a table already decoded all main-story paragraphs.
     main_source_text: Option<String>,
     fonts: HashMap<u16, Option<String>>,
@@ -286,6 +287,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             document,
             recorder,
             model: Document::default(),
+            resources: Default::default(),
             main_source_text: None,
             fonts: HashMap::new(),
             styles: HashMap::new(),

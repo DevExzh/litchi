@@ -1,0 +1,114 @@
+//! Word pictures retain their source bytes and placement-specific rectangles.
+#![cfg(all(feature = "odt", feature = "rtf"))]
+
+use litchi_convert::{FileFormat, Options, convert};
+use litchi_docx::compose::{self, Block, ImageData, ImageKind, Inline, Paragraph, Picture};
+
+fn to(bytes: &[u8], target: FileFormat) -> Vec<u8> {
+    convert(bytes, target, &Options::new()).unwrap().output
+}
+
+fn xml(bytes: &[u8]) -> String {
+    let p = litchi_docx::Package::from_bytes(bytes).unwrap();
+    let data = p.part_xml("/word/document.xml").unwrap().unwrap();
+    std::str::from_utf8(&data).unwrap().to_owned()
+}
+
+#[test]
+fn officeart_crops_use_the_shape_and_preserve_the_visible_size() {
+    let picture = include_bytes!("../../../test-data/ole/doc/picture.doc");
+    let out = xml(&to(picture, FileFormat::Docx));
+    assert!(out.contains(r#"<a:srcRect l="2763" t="11067" r="5533" b="14758"/>"#));
+    // This older PICF also holds distances in twips, before scaling.
+    assert!(out.contains(r#"cx="2861310" cy="1576705""#), "{out}");
+
+    let diagram =
+        include_bytes!("../../../test-data/microsoft-office/word/word-vector-diagram.doc");
+    let out = xml(&to(diagram, FileFormat::Docx));
+    assert!(out.contains(r#"<a:srcRect l="0" t="-126761" r="0" b="-128169"/>"#));
+    assert!(out.contains(r#"cx="5498465" cy="3200400""#));
+}
+
+#[test]
+fn one_metafile_can_have_several_different_crops() {
+    let emf = include_bytes!("../../../test-data/metafiles/emf/govdocs1-905619-ppt-3be28e38ab.emf");
+    let mut doc = compose::Document::default();
+    doc.images.push(ImageData {
+        kind: ImageKind::Emf,
+        bytes: emf.to_vec(),
+    });
+    let mut extra = compose::CompositionResources::default();
+    let crops = [
+        [25_000, -12_500, 12_500, 25_000],
+        [0; 4],
+        [-25_000, 12_500, 0, 0],
+    ];
+    let inlines = crops
+        .into_iter()
+        .enumerate()
+        .map(|(i, crop)| {
+            let image = extra.picture_crops.place(&mut doc.images, 0, i, crop);
+            Inline::Picture(Picture {
+                image,
+                width: 914_400,
+                height: 914_400,
+                floating: None,
+                description: None,
+                props: Default::default(),
+            })
+        })
+        .collect();
+    doc.body.push(Block::Paragraph(Paragraph {
+        inlines,
+        ..Default::default()
+    }));
+    let source = compose::write_with_resources(&doc, compose::Options::new(), &extra)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let formats = [FileFormat::Doc, FileFormat::Odt, FileFormat::Rtf];
+    for first in formats {
+        let middle = to(&source, first);
+        for second in formats
+            .into_iter()
+            .filter(|&f| f != first)
+            .chain([FileFormat::Docx])
+        {
+            let output = to(&middle, second);
+            let bytes = if second == FileFormat::Docx {
+                output
+            } else {
+                to(&output, FileFormat::Docx)
+            };
+            let pkg = litchi_docx::Package::from_bytes(&bytes).unwrap();
+            let (model, resources, _) =
+                compose::read_with_resources(&pkg, &Default::default()).unwrap();
+            let mut seen = 0;
+            for block in &model.body {
+                let Block::Paragraph(p) = block else { continue };
+                for item in &p.inlines {
+                    let Inline::Picture(picture) = item else {
+                        continue;
+                    };
+                    let (image, crop) = resources.picture_crops.resolve(picture.image);
+                    assert_eq!(model.images[image].bytes, emf, "{first:?} via {second:?}");
+                    let tolerance = if first == FileFormat::Rtf || second == FileFormat::Rtf {
+                        80
+                    } else {
+                        1
+                    };
+                    for (actual, want) in crop.into_iter().zip(crops[seen]) {
+                        assert!(
+                            actual.abs_diff(want) <= tolerance,
+                            "{first:?} via {second:?}, picture {seen}: {crop:?}"
+                        );
+                    }
+                    assert_eq!((picture.width, picture.height), (914_400, 914_400));
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, 3, "{first:?} via {second:?}");
+        }
+    }
+}

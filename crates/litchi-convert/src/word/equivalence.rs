@@ -235,13 +235,13 @@ fn reopen(
                 super::doc_open_options(rec.options())?,
             )
             .map_err(|e| Error::read(target, e))?;
-            let mut doc = super::read_doc(&package, rec)?;
+            let (mut doc, resources) = super::read_doc(&package, rec)?;
             if !doc.body.iter().any(|b| matches!(b, Block::Table(_)))
                 && explicit_widows(output, &package.document(), &mut doc.body).is_none()
             {
                 mismatch(rec, Category::ParagraphFormatting)?;
             }
-            Ok((doc, Default::default()))
+            Ok((doc, resources))
         },
         _ => Err(Error::not_implemented(source, target)),
     }
@@ -323,7 +323,10 @@ fn compare(
     if a.numbering != b.numbering {
         return Err(Category::Numbering);
     }
-    if a.images != b.images || source_resources.picture_titles != target_resources.picture_titles {
+    if a.images != b.images
+        || source_resources.picture_crops != target_resources.picture_crops
+        || source_resources.picture_titles != target_resources.picture_titles
+    {
         return Err(Category::Images);
     }
     if source_resources.latent_styles.is_some() || target_resources.latent_styles.is_some() {

@@ -93,6 +93,7 @@ fn prepare(
 ) -> Result<(litchi_doc::Builder, Vec<PendingEquation>, Vec<SectionProps>)> {
     let mut writer = Writer {
         model: &model,
+        crops: &resources.picture_crops,
         recorder,
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
@@ -412,6 +413,7 @@ const fn section_flow(props: &SectionProps) -> Option<litchi_doc::section::TextF
 
 struct Writer<'m, 'r, 'o> {
     model: &'m Document,
+    crops: &'m super::model::PictureCrops,
     recorder: &'r mut Recorder<'o>,
     builder: litchi_doc::Builder,
     /// The DOC style index of each model style.
@@ -885,15 +887,17 @@ impl Writer<'_, '_, '_> {
                     if picture.description.is_some() {
                         self.lost.note(Category::Images, "picture description");
                     }
-                    let Some(doc) = self.picture(picture.image, location)? else {
+                    let (image, crop) = self.crops.resolve(picture.image);
+                    let Some(doc) = self.picture(image, location)? else {
                         continue;
                     };
                     let twips =
                         |emu: i64| u32::try_from((emu / 635).clamp(1, 31_680)).unwrap_or(1440);
+                    let crop = crop.map(|v| (f64::from(v) * (65_536.0 / 100_000.0)).round() as i32);
                     let doc = doc
-                        .clone()
                         .with_dimensions_twips(twips(picture.width), twips(picture.height))
-                        .unwrap_or(doc);
+                        .map_err(write_error)?
+                        .with_crop(crop);
                     let formatting =
                         self.character_formatting(paragraph.props.style, &picture.props, location)?;
                     if main {
