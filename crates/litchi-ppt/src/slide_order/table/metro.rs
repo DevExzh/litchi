@@ -361,9 +361,10 @@ impl Layout<'_> {
                     && anchor
                     && !matches!(self.change, Some(TableChange::Merge { .. }))
                 {
-                    // A deletion exposed a continuation. It has no text.
-                    body = "</a:tc>";
-                    out.push_str("<a:tcPr><a:noFill/></a:tcPr>");
+                    // A deletion exposes the former continuation's own fill.
+                    if let Some(tx) = parts(cell, "a:txBody")?.first() {
+                        body = &xml[offset(tx) + tx.len()..offset(cell) + cell.len()];
+                    }
                 }
                 out.push_str(body);
             }

@@ -189,7 +189,7 @@ pub(super) fn rewrite(
             };
 
             let at = pos.get();
-            let mut crossing = grid.mirror;
+            let mut crossing = grid.mirror && insert;
             if insert {
                 inserted = Some((row, at));
                 templates.resize(

@@ -209,3 +209,36 @@ fn split_pieces_take_the_anchor_fill_and_character_format() {
         }
     }
 }
+#[test]
+fn deleting_a_column_preserves_remaining_widths() {
+    let file = open(GRIDS);
+    let path = "/slide[1]/table[1]";
+    let next = file.remove(&format!("{path}/col[2]")).unwrap();
+    for (i, j) in [(1, 1), (3, 2), (4, 3)] {
+        assert_eq!(
+            super::props(&file, &format!("{path}/col[{i}]"))["width"],
+            super::props(&next, &format!("{path}/col[{j}]"))["width"]
+        );
+    }
+}
+
+#[test]
+fn deletion_reveals_the_continuation_fill() {
+    let file = open(GRIDS);
+    for kind in ["tr", "col"] {
+        let old = frame(&file, 2).unwrap();
+        let original = if kind == "tr" {
+            cell(&old, 3, 2)
+        } else {
+            cell(&old, 2, 3)
+        };
+        let next = file
+            .remove(&format!("/slide[2]/table[1]/{kind}[2]"))
+            .unwrap();
+        let xml = frame(&next, 2).unwrap();
+        assert_eq!(
+            cell(&xml, 2, 2).split_once("<a:tcPr>").unwrap().1,
+            original.split_once("<a:tcPr>").unwrap().1
+        );
+    }
+}
