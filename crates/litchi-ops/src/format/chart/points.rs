@@ -15,7 +15,7 @@ macro_rules! names {
 }
 static NAMES: [&str; 27] = names!(1, 2, 3, 4, 5, 6);
 pub(super) const COUNT: usize = NAMES.len();
-const SERIES: u8 = 24;
+pub(super) const SERIES: u8 = 24;
 
 pub(super) const fn row(i: usize) -> (FormatKey, PropSpec) {
     let ty = if i < SERIES as usize && i % 4 == 2 {

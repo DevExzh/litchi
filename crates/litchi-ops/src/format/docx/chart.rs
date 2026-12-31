@@ -52,7 +52,7 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-use shared::input::{ChartSetter, emu, text};
+use shared::input::ChartSetter;
 
 const EXTENT: Constraint = Constraint::Length {
     min: crate::value::Length::from_emu(1),
@@ -697,7 +697,7 @@ impl Docx {
         };
         // The chart part is read only when a key needs it (a title or a
         // size does not).
-        let summary = || -> Result<Arc<Summary>> {
+        let mut summary = || -> Result<Arc<Summary>> {
             chart
                 .summary(self)?
                 .ok_or_else(|| error(Code::CorruptFile, "the chart names no chart part"))
@@ -713,53 +713,14 @@ impl Docx {
             let name = entry.spec.name;
             let entry = shared::axis::input(&entry);
             let result = entry.prepare(Operation::Set, value, |setter, scalar| {
-                match setter {
-                    ChartSetter::Title => edit.title = Some(text(scalar)),
-                    ChartSetter::Legend => {
-                        edit.legend =
-                            Some(shared::parse_legend(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::Categories => {
-                        edit.categories = Some(shared::parse_list(
-                            &text(scalar).unwrap_or_default(),
-                            "categories",
-                        )?);
-                    },
-                    ChartSetter::CatTitle | ChartSetter::AxisTitle => {
-                        let role = if matches!(setter, ChartSetter::CatTitle) {
-                            Role::Category
-                        } else {
-                            Role::Value
-                        };
-                        let summary = summary()?;
-                        let axis = summary.axis(role).ok_or_else(|| {
-                            error(Code::UnsupportedProperty, "the chart has no such axis")
-                                .with_property_wire(name)
-                        })?;
-                        edit.axis_titles.push((axis.id, text(scalar)));
-                    },
-                    ChartSetter::Numbered(n) => {
-                        edit.numbered_set(&*summary()?, n, text(scalar).unwrap_or_default())?
-                    },
-                    ChartSetter::Dotted(number, field) => edit.dotted_series(
-                        &*summary()?,
-                        usize::from(number) + 1,
-                        field,
-                        text(scalar),
-                    )?,
-                    ChartSetter::ChartType => {
-                        edit.chart_type(&*summary()?, &text(scalar).unwrap_or_default())?;
-                    },
-                    ChartSetter::Data => {
-                        edit.data(&*summary()?, &text(scalar).unwrap_or_default())?
-                    },
-                    ChartSetter::Format(key) => edit.format(&*summary()?, key, name, scalar)?,
-                    ChartSetter::Geometry(i) => size[usize::from(i)] = emu(scalar),
-                    ChartSetter::Name | ChartSetter::Alt => {
-                        unreachable!("chart set admission")
-                    },
-                }
-                Ok(())
+                setter.stage(
+                    &mut edit,
+                    &mut size,
+                    name,
+                    scalar,
+                    FileFormat::Docx,
+                    &mut summary,
+                )
             });
             result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }

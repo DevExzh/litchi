@@ -24,18 +24,17 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
 use super::node::{ChartItem, Item, TreeItem};
-use super::spec::{ChartSetter, Kind, chart_assignment};
+use super::spec::{Kind, chart_assignment};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Nav, Pptx};
-use crate::format::chart::{self as shared, AddProps, ChartEdit, Role, Summary};
+use crate::format::chart::{self as shared, AddProps, ChartEdit, Summary};
 use crate::path::PathArg;
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 use crate::{Code, NewNode, Placement, Props, Result};
-use shared::input::{emu, text};
 
 /// The default chart frame: 1in from the top-left corner, 6in × 4in.
 const DEFAULT_BOUNDS: (i64, i64, i64, i64) = (914_400, 914_400, 5_486_400, 3_657_600);
@@ -439,65 +438,14 @@ fn admit_set(
                 let entry = shared::axis::input(&entry);
                 let result = entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
-                    match setter {
-                        ChartSetter::Title => edit.title = Some(text(scalar)),
-                        ChartSetter::Legend => {
-                            edit.legend =
-                                Some(shared::parse_legend(&text(scalar).unwrap_or_default())?);
-                        },
-                        ChartSetter::Categories => {
-                            edit.categories = Some(shared::parse_list(
-                                &text(scalar).unwrap_or_default(),
-                                "categories",
-                            )?);
-                        },
-                        ChartSetter::CatTitle | ChartSetter::AxisTitle => {
-                            let role = if matches!(setter, ChartSetter::CatTitle) {
-                                Role::Category
-                            } else {
-                                Role::Value
-                            };
-                            let summary = chart(&mut summary)?;
-                            let axis = summary.axis(role).ok_or_else(|| {
-                                error(Code::UnsupportedProperty, "the chart has no such axis")
-                                    .with_property_wire(name)
-                            })?;
-                            edit.axis_titles.push((axis.id, text(scalar)));
-                        },
-                        ChartSetter::Numbered(n) => edit.numbered_set(
-                            &*chart(&mut summary)?,
-                            n,
-                            text(scalar).unwrap_or_default(),
-                        )?,
-                        ChartSetter::Dotted(number, field) => {
-                            let summary = chart(&mut summary)?;
-                            edit.dotted_series(
-                                &summary,
-                                usize::from(number) + 1,
-                                field,
-                                text(scalar),
-                            )?;
-                        },
-                        ChartSetter::ChartType => {
-                            let summary = chart(&mut summary)?;
-                            edit.chart_type(&summary, &text(scalar).unwrap_or_default())?;
-                        },
-                        ChartSetter::Data => {
-                            let summary = chart(&mut summary)?;
-                            edit.data(&summary, &text(scalar).unwrap_or_default())?;
-                        },
-                        ChartSetter::Format(key) => {
-                            let summary = chart(&mut summary)?;
-                            edit.format(&summary, key, name, scalar)?;
-                        },
-                        ChartSetter::Geometry(i) => geometry[usize::from(i)] = emu(scalar),
-                        #[cfg(feature = "docx")]
-                        ChartSetter::Alt => unreachable!("chart set admission"),
-                        ChartSetter::Name => {
-                            unreachable!("chart set admission")
-                        },
-                    }
-                    Ok(())
+                    setter.stage(
+                        &mut edit,
+                        &mut geometry,
+                        name,
+                        scalar,
+                        litchi_core::FileFormat::Pptx,
+                        &mut || chart(&mut summary),
+                    )
                 });
                 result.map_err(|e| e.with_property_wire(key.as_str()))?;
             },

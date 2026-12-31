@@ -1,5 +1,5 @@
 //! Project only plot settings that differ from the selected family's defaults.
-use super::{FormatKey, SeriesField, Summary, dotted_key};
+use super::{FormatKey, SeriesField, Summary, dotted_key, formatting::Field};
 use crate::{Key, Props};
 
 impl Summary {
@@ -66,14 +66,23 @@ impl Summary {
         for &(key, spec) in &super::FORMAT_PROPS {
             if !spec.access.get
                 || (super::points::fill(key) && props.get(Key::wire("colorrule")).is_some())
-                || (spec.name == "lineWidth" && props.get(Key::wire("seriesOutline")).is_some())
-                || (numbered && spec.name == "markerSize" && self.automatic_size())
-                || (numbered && matches!(spec.name, "marker" | "showMarker" | "showMarkers"))
-                || (!numbered && spec.name.starts_with("series") && spec.name.ends_with(".marker"))
+                || (key == FormatKey::LineWidth && props.get(Key::wire("seriesOutline")).is_some())
+                || (numbered && key == FormatKey::MarkerSize && self.automatic_size())
+                || (numbered
+                    && matches!(
+                        key,
+                        FormatKey::Marker | FormatKey::ShowMarkers | FormatKey::Series(1)
+                    ))
+                || (!numbered && matches!(key, FormatKey::Detail(i) if i >= super::points::SERIES))
                 || (key == FormatKey::Colors && (separate_fill || self.individual_slices(xml)))
                 || matches!(
-                    spec.name,
-                    "plotLayout" | "titleLayout" | "legendLayout" | "plotArea.layoutTarget"
+                    key,
+                    FormatKey::Formatting(
+                        Field::PlotLayout
+                            | Field::TitleLayout
+                            | Field::LegendLayout
+                            | Field::PlotTarget
+                    )
                 )
                 || props.get(Key::wire(spec.name)).is_some()
             {

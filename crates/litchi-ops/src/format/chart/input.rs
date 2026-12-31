@@ -1,4 +1,4 @@
-//! Shared admission for the embedded charts that Word and PowerPoint add.
+//! Shared admission for embedded charts in Word and PowerPoint.
 use super::{AddProps, Result, Scalar};
 use crate::{
     Props,
@@ -36,14 +36,18 @@ pub(crate) struct Frame {
     pub(crate) geometry: [Option<i64>; 4],
 }
 
-pub(crate) fn text(value: Option<Scalar<'_>>) -> Option<String> {
+fn borrowed(value: Option<Scalar<'_>>) -> Option<&str> {
     match value {
-        Some(Scalar::Text(value) | Scalar::Token(value)) => Some(value.to_owned()),
+        Some(Scalar::Text(value) | Scalar::Token(value)) => Some(value),
         _ => None,
     }
 }
 
-pub(crate) fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
+fn text(value: Option<Scalar<'_>>) -> Option<String> {
+    borrowed(value).map(str::to_owned)
+}
+
+fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
     match value {
         Some(Scalar::Length(length)) => Some(length.emu()),
         _ => None,
@@ -68,22 +72,23 @@ pub(crate) fn parse(
         let result = entry.prepare(Operation::Add, value, |setter, scalar| {
             match setter {
                 ChartSetter::ChartType => {
-                    props.variant = Some(super::parse_variant(&text(scalar).unwrap_or_default())?);
+                    props.variant =
+                        Some(super::parse_variant(borrowed(scalar).unwrap_or_default())?);
                 },
                 ChartSetter::Title => props.title = text(scalar),
                 ChartSetter::Legend => {
-                    props.legend = Some(super::parse_legend(&text(scalar).unwrap_or_default())?);
+                    props.legend = Some(super::parse_legend(borrowed(scalar).unwrap_or_default())?);
                 },
                 ChartSetter::Categories => {
                     props.categories = Some(super::parse_list(
-                        &text(scalar).unwrap_or_default(),
+                        borrowed(scalar).unwrap_or_default(),
                         "categories",
                     )?);
                 },
                 ChartSetter::CatTitle => props.category_axis_title = text(scalar),
                 ChartSetter::AxisTitle => props.value_axis_title = text(scalar),
                 ChartSetter::Data => {
-                    props.data = Some(super::parse_data(&text(scalar).unwrap_or_default())?);
+                    props.data = Some(super::parse_data(borrowed(scalar).unwrap_or_default())?);
                 },
                 ChartSetter::Name => {
                     let name = text(scalar);
@@ -96,12 +101,14 @@ pub(crate) fn parse(
                 ChartSetter::Alt => frame.alt = text(scalar),
                 ChartSetter::Geometry(i) => frame.geometry[usize::from(i)] = emu(scalar),
                 ChartSetter::Format(key) => props.format(key, scalar)?,
-                ChartSetter::Numbered(number) => props
-                    .numbered_series(usize::from(number) + 1, &text(scalar).unwrap_or_default())?,
+                ChartSetter::Numbered(number) => props.numbered_series(
+                    usize::from(number) + 1,
+                    borrowed(scalar).unwrap_or_default(),
+                )?,
                 ChartSetter::Dotted(number, field) => props.dotted_series(
                     usize::from(number) + 1,
                     field,
-                    &text(scalar).unwrap_or_default(),
+                    borrowed(scalar).unwrap_or_default(),
                 )?,
             }
             Ok(())
@@ -109,4 +116,65 @@ pub(crate) fn parse(
         result.map_err(|e| e.with_property_wire(key.as_str()))?;
     }
     Ok((props, frame))
+}
+
+impl ChartSetter {
+    /// The hosts keep their own geometry and read the chart part lazily.
+    pub(crate) fn stage(
+        self,
+        edit: &mut super::ChartEdit,
+        size: &mut [Option<i64>; 4],
+        name: &'static str,
+        scalar: Option<Scalar<'_>>,
+        format: litchi_core::FileFormat,
+        summary: &mut dyn FnMut() -> Result<std::sync::Arc<super::Summary>>,
+    ) -> Result<()> {
+        match self {
+            ChartSetter::Title => edit.title = Some(text(scalar)),
+            ChartSetter::Legend => {
+                edit.legend = Some(super::parse_legend(borrowed(scalar).unwrap_or_default())?);
+            },
+            ChartSetter::Categories => {
+                edit.categories = Some(super::parse_list(
+                    borrowed(scalar).unwrap_or_default(),
+                    "categories",
+                )?);
+            },
+            ChartSetter::CatTitle | ChartSetter::AxisTitle => {
+                let role = if matches!(self, ChartSetter::CatTitle) {
+                    super::Role::Category
+                } else {
+                    super::Role::Value
+                };
+                let summary = summary()?;
+                let axis = summary.axis(role).ok_or_else(|| {
+                    crate::Error::new(
+                        crate::Code::UnsupportedProperty,
+                        "the chart has no such axis",
+                    )
+                    .with_format(format)
+                    .with_property_wire(name)
+                })?;
+                edit.axis_titles.push((axis.id, text(scalar)));
+            },
+            ChartSetter::Numbered(n) => {
+                edit.numbered_set(&*summary()?, n, text(scalar).unwrap_or_default())?
+            },
+            ChartSetter::Dotted(number, field) => {
+                edit.dotted_series(&*summary()?, usize::from(number) + 1, field, text(scalar))?
+            },
+            ChartSetter::ChartType => {
+                edit.chart_type(&*summary()?, borrowed(scalar).unwrap_or_default())?;
+            },
+            ChartSetter::Data => edit.data(&*summary()?, borrowed(scalar).unwrap_or_default())?,
+            ChartSetter::Format(key) => edit.format(&*summary()?, key, name, scalar)?,
+            ChartSetter::Geometry(i) => size[usize::from(i)] = emu(scalar),
+            #[cfg(feature = "docx")]
+            ChartSetter::Alt => unreachable!("chart set admission"),
+            ChartSetter::Name => {
+                unreachable!("chart set admission")
+            },
+        }
+        Ok(())
+    }
 }
