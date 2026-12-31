@@ -2151,11 +2151,13 @@ impl RevisionEditor {
     }
 
     /// Whether any modeled CP-indexed table has a position strictly inside
-    /// `start..end`: a field, bookmark, note, comment, drawing or proofing
-    /// anchor that a deletion would collapse.
+    /// `start..end`: a field, bookmark, note, comment, drawing or other
+    /// anchor that a deletion would collapse. The spelling and grammar
+    /// caches are already adjusted by the text splice.
     pub(crate) fn has_cp_dependency_inside(&self, start: u32, end: u32) -> bool {
         self.cp_tables
             .iter()
+            .filter(|table| !matches!(table.index, 55 | 90))
             .any(|table| table.cps.iter().any(|cp| *cp > start && *cp < end))
     }
 
