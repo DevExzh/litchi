@@ -207,6 +207,7 @@ enum Plan {
     Media(Box<media::Input>),
     Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
+    Member(Box<stacking::Member>),
     Paragraphs {
         replacement: ShapeTextReplacement,
         count: usize,
@@ -525,9 +526,11 @@ fn admit_plans(
                 actions = actions.saturating_add(size_of::<BackgroundEdit>());
                 change.paint.as_slice()
             },
-            Plan::Element(
-                Action::CellDrawing(_, _, _, drawing) | Action::Member(_, _, drawing, _),
-            ) => drawing.as_slice(),
+            Plan::Element(Action::CellDrawing(_, _, _, drawing)) => drawing.as_slice(),
+            Plan::Member(m) => {
+                actions = actions.saturating_add(size_of::<stacking::Member>());
+                m.values.drawing.as_slice()
+            },
             _ => &[],
         };
         actions = actions.saturating_add(size_of_val(drawing));
@@ -558,6 +561,7 @@ fn admit_plans(
             },
             Plan::MasterName(_, name) => Some(name),
             Plan::Shape(shape) => shape.text.as_ref(),
+            Plan::Member(m) => m.values.text.as_ref(),
             Plan::SlideName(plan) | Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
             Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
@@ -2438,6 +2442,7 @@ fn stage_plans(
             | Plan::Preferences(_)
             | Plan::Tabs(..)
             | Plan::Ruler { .. }
+            | Plan::Member(_)
             | Plan::Element(_) => 1,
         })
         .sum::<usize>()
@@ -2505,6 +2510,7 @@ fn stage_plans(
             Plan::Media(input) => input.stage(&mut edit)?,
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
+            Plan::Member(m) => m.stage(&mut edit)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
                     edit.set_shape_text(plan.target, text)

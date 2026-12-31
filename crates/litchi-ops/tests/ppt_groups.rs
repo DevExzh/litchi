@@ -334,15 +334,13 @@ fn older_groups_can_have_compact_client_anchors_on_their_members() {
 }
 
 #[test]
-fn grouping_errors_identify_the_member_or_missing_drawing() {
+fn member_renames_and_missing_drawing_numbers() {
     let file = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
-    let e = file
-        .set(
-            "/slide[5]/group[1]/shape[1]",
-            Props::from_wire([("name", "New")]),
-        )
-        .unwrap_err();
-    assert!(e.message().contains("ungroup=true"), "{e}");
+    let member = "/slide[5]/group[1]/shape[1]";
+    let renamed = file
+        .set(member, Props::from_wire([("name", "New")]))
+        .unwrap();
+    assert_eq!(property(&renamed, member, "name"), "New");
     let e = file
         .add(
             "/slide[5]",

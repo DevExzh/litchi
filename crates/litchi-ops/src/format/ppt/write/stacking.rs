@@ -12,6 +12,16 @@ pub(super) fn plan(
     masks: &[u128],
     limits: &SemanticLimits,
 ) -> Result<Prepared> {
+    if let [node] = nodes
+        && matches!(
+            node.element(),
+            super::Kind::Shape | super::Kind::Picture | super::Kind::Connector | super::Kind::Group
+        )
+        && let Some(item) = node.shape_item().filter(|i| i.path.len() > 1)
+    {
+        let assignments = super::Assignments { props, masks };
+        return member(file, node, item, &assignments.at(0), limits);
+    }
     let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("zorder")) else {
         return ordinary(file, nodes, props, masks, limits);
     };
@@ -33,38 +43,6 @@ pub(super) fn plan(
         spans: Vec::new(),
     };
     let selected = super::Assignments { props, masks };
-    if let Some(item) = node.shape_item().filter(|item| item.path.len() > 1) {
-        let active = selected.at(0);
-        let values = admit_shape_props(&active, kind, limits)?;
-        if values.has_geometry()
-            || values.text.is_some()
-            || values.source.is_some()
-            || values.flips != [None; 2]
-        {
-            for (key, value) in active.iter() {
-                let mut one = Props::new();
-                one.push(key.reborrow(), value.reborrow());
-                let v = admit_shape_props(&one, kind, limits)?;
-                if v.order.is_none()
-                    && v.drawing.is_empty()
-                    && super::remaining(node, &one, limits)? != 0
-                {
-                    return Err(unsupported(
-                        key.as_str(),
-                        "set ungroup=true on the enclosing group before changing this member",
-                    ));
-                }
-            }
-        }
-        let group = NativeTarget::new(Position::new(item.slide), Position::new(item.path[0]));
-        prepared.plans.push(Plan::Element(Action::Member(
-            group,
-            item.path.clone(),
-            values.drawing,
-            values.order,
-        )));
-        return Ok(prepared);
-    }
     let target = node.native_shape_target().ok_or_else(|| {
         unsupported(
             key.as_str(),
@@ -98,4 +76,146 @@ fn unsupported(key: &str, reason: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, reason)
         .with_format(FileFormat::Ppt)
         .with_property_wire(key)
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Member {
+    group: NativeTarget,
+    path: std::sync::Arc<[usize]>,
+    pub(super) values: super::ShapeValues,
+    style: litchi_ppt::text_edit::TextStyle,
+    language: Option<litchi_ppt::text_edit::TextLanguage>,
+    text_key: Option<String>,
+    frame_key: Option<String>,
+}
+
+fn member(
+    file: &Ppt,
+    node: &Node<'_>,
+    item: &super::super::node::ShapeItem,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Prepared> {
+    use super::super::spec::{self, Kind};
+    let mut fonts = Default::default();
+    let kind = node.property_kind();
+    let mut text_key = None;
+    let mut frame_key = None;
+    for (k, _) in props.iter() {
+        let key = k.as_str();
+        if spec::is_link_key(key) {
+            return Err(unsupported(
+                key,
+                "ungroup the drawing before editing its links",
+            ));
+        }
+        if spec::is_character_key(key) && kind == Kind::Shape {
+            text_key.get_or_insert_with(|| key.to_owned());
+        }
+        if ["x", "y", "width", "height", "rotation"]
+            .iter()
+            .any(|v| key.eq_ignore_ascii_case(v))
+        {
+            frame_key.get_or_insert_with(|| key.to_owned());
+        }
+    }
+    let body = if text_key.is_some() {
+        Some(
+            super::elements::body_values(
+                file,
+                &[],
+                super::Operation::Set,
+                props,
+                limits,
+                &mut fonts,
+            )
+            .map_err(|e| super::text::authored_key(e, props))?,
+        )
+    } else {
+        None
+    };
+    let rest = body.as_ref().map_or(props, |v| &v.0);
+    let values = if rest.is_empty() {
+        Default::default()
+    } else if kind == Kind::Connector {
+        let (v, _) = super::connector::parse(rest, super::Operation::Set, limits)?;
+        for (k, _) in rest.iter() {
+            if spec::CONNECTOR_FRAME
+                .lookup(k.as_str())
+                .is_some_and(|(_, entry)| {
+                    entry.spec.name.starts_with("from") || entry.spec.name.starts_with("to")
+                })
+            {
+                return Err(unsupported(
+                    k.as_str(),
+                    "ungroup the connector before changing its endpoints",
+                ));
+            }
+        }
+        if v.has_geometry() {
+            super::connector::check_free(file, node, props)?;
+        }
+        v
+    } else {
+        admit_shape_props(rest, kind, limits)?
+    };
+    if values.source.is_some() {
+        super::picture::check_frame(node, props)?;
+    }
+    if values.text.is_some() {
+        text_key = Some("text".into());
+    }
+    if let Some(key) = &text_key {
+        let id = node
+            .shape()
+            .ok_or_else(|| super::unsupported_target("missing group member"))?
+            .id();
+        super::check_shape_text(file, item.slide, id)
+            .map_err(|e| super::presentation::named_error(e, key))?;
+    }
+    let (_, style, language) = body.unwrap_or_default();
+    let action = Member {
+        group: NativeTarget::new(Position::new(item.slide), Position::new(item.path[0])),
+        path: item.path.clone(),
+        values,
+        style,
+        language,
+        text_key,
+        frame_key,
+    };
+    Ok(Prepared {
+        fonts,
+        plans: vec![Plan::Member(Box::new(action))],
+        spans: Vec::new(),
+    })
+}
+
+impl Member {
+    pub(super) fn stage(&self, edit: &mut litchi_ppt::package::edit::Edit) -> Result<()> {
+        let path = &self.path[1..];
+        let v = &self.values;
+        if let Some(key) = &self.text_key {
+            edit.set_group_member_text(
+                self.group,
+                path,
+                v.text.as_deref(),
+                &self.style,
+                self.language,
+            )
+            .map_err(|err| super::presentation::named_error(super::native_edit_error(err), key))?;
+        }
+        if v.has_geometry() || v.flips != [None; 2] || !v.drawing.is_empty() || v.order.is_some() {
+            edit.change_group_member(self.group, path, v.geometry, v.flips, &v.drawing, v.order)
+                .map_err(|err| {
+                    let e = super::native_edit_error(err);
+                    if e.code() == Code::UnsupportedCapability
+                        && let Some(key) = &self.frame_key
+                    {
+                        return super::presentation::named_error(e, key);
+                    }
+                    e
+                })?;
+        }
+        Ok(())
+    }
 }
