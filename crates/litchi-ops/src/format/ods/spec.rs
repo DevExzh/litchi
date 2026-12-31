@@ -932,13 +932,13 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "add",
         "row",
         "logical-row-shift",
-        "Row shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift.",
+        "Row shifts can stop if they would split a merge, push data off the sheet or leave a note, drawing or reference in the wrong place.",
     ),
     operation_gap(
         "add",
         "col",
         "logical-column-shift",
-        "Column shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift.",
+        "Column shifts can stop if they would split a merge, push data off the sheet or leave a note, drawing or reference in the wrong place.",
     ),
     operation_gap(
         "set",

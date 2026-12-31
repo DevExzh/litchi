@@ -46,10 +46,11 @@ pub(crate) fn scan_list_extra_kinds(
 
 /// Visit PtgName and PtgNameX only at verified token boundaries. The latter
 /// supplies an XTI so the caller can distinguish internal and external names.
+/// The last argument is the byte offset of the ordinal within the token array.
 pub(crate) fn visit_formula_names(
     tokens: &[u8],
     record_type: u16,
-    visit: &mut dyn FnMut(Option<u16>, u32),
+    visit: &mut dyn FnMut(Option<u16>, u32, usize),
 ) -> Result<()> {
     scan_extra_kinds(tokens, record_type, true, true, true, Some(visit))?;
     Ok(())
@@ -61,7 +62,7 @@ fn scan_extra_kinds(
     reject_high_bit: bool,
     check_memory_cce: bool,
     reject_elf: bool,
-    mut names: Option<&mut dyn FnMut(Option<u16>, u32)>,
+    mut names: Option<&mut dyn FnMut(Option<u16>, u32, usize)>,
 ) -> Result<Vec<FormulaExtraKind>> {
     let mut extras = Vec::new();
     let mut boundaries: Option<Vec<usize>> = None;
@@ -232,7 +233,7 @@ fn scan_extra_kinds(
             let xti = (base == 0x39)
                 .then(|| u16::from_le_bytes([tokens[position - 6], tokens[position - 5]]));
             let ordinal = litchi_core::binary::read_u32_le_at(tokens, position - 4)?;
-            visit(xti, ordinal);
+            visit(xti, ordinal, position - 4);
         }
         if let Some(boundaries) = boundaries.as_mut() {
             boundaries

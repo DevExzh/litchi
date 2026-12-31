@@ -3845,6 +3845,33 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "revision.author": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.date": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.id": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.type": {
+          "type": "enum",
+          "values": [
+            "ins"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -4255,6 +4282,33 @@
           "clearable": true,
           "add": true,
           "set": true,
+          "get": false
+        },
+        "revision.author": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.date": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.id": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.type": {
+          "type": "enum",
+          "values": [
+            "ins"
+          ],
+          "add": true,
+          "set": false,
           "get": false
         }
       },

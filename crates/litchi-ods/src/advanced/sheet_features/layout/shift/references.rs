@@ -11,6 +11,11 @@ pub(super) struct Origin {
     pub fixed_offsets: bool,
     /// The result tracker follows ranges across unedited sheet endpoints.
     pub planes: bool,
+    /// Replacement for a lost input in a tracked cell formula. Address
+    /// attributes and rule origins must still name valid cells.
+    pub deleted: Option<&'static str>,
+    /// The definition in content.xml, for a refusal about its last input.
+    pub owner: Option<usize>,
 }
 
 /// One end of a reference as it is spelled: `$'It''s'`, `.` or `!`, `$A$1`.
@@ -315,6 +320,21 @@ impl Grid<'_> {
                 if base {
                     return Ok(None);
                 }
+                if let Some(error) = origin.deleted {
+                    return Ok(Some(error.to_owned()));
+                }
+                if let Some(i) = origin.owner {
+                    let s = &self.spans[i];
+                    let owner = sf::attribute(self.xml, s, b"table:name")?
+                        .or(sf::attribute(self.xml, s, b"calcext:base-cell-address")?)
+                        .or(sf::attribute(self.xml, s, b"style:base-cell-address")?)
+                        .unwrap_or_default();
+                    return invalid(format!(
+                        "ODS {} '{owner}' still references '{}'. Retarget it before deleting the line",
+                        s.local,
+                        text()
+                    ));
+                }
                 return invalid(format!(
                     "ODS edit would delete the referenced range '{}'",
                     text()
@@ -456,7 +476,11 @@ impl Grid<'_> {
             let text = &value[at..];
             let mut length = c.len_utf8();
             let mut new = None;
-            let chained = |sheet: &str| Origin {
+            let chained = |sheet: &str, n: usize| Origin {
+                // A colon outside the token may still join it to a surviving endpoint.
+                deleted: origin
+                    .deleted
+                    .filter(|_| !colon && !text[n..].trim_start().starts_with(':')),
                 local: left
                     .filter(|_| colon && sheet.is_empty())
                     .unwrap_or(origin.local),
@@ -471,8 +495,13 @@ impl Grid<'_> {
                     if c == '[' {
                         let inner = &text[1..=n];
                         let sheet = inner.rfind('.').map_or("", |dot| &inner[..dot]);
-                        let origin = chained(sheet);
-                        new = if origin.planes
+                        let mut origin = chained(sheet, length);
+                        // Excel writes [.#REF!] and drops formulas with [#REF!].
+                        // Keep errors already present through subsequent edits.
+                        origin.deleted = origin.deleted.map(|_| ".#REF!");
+                        new = if matches!(inner, ".#REF!" | "#REF!") {
+                            None
+                        } else if origin.planes
                             && let Some((ends, n)) = local_ends(inner)
                         {
                             self.reference(&ends[..n], change, origin, false)?
@@ -530,7 +559,7 @@ impl Grid<'_> {
                         ));
                     }
                     if known {
-                        let origin = chained(ends[0].sheet);
+                        let origin = chained(ends[0].sheet, length);
                         new = self.reference(&ends, change, origin, false)?;
                         left =
                             Some(owner(ends[0].sheet).map_or(origin.local, |n| self.is_sheet(&n)));
