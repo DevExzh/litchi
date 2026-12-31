@@ -1121,10 +1121,11 @@ impl Writer<'_, '_, '_> {
     }
 
     fn picture(&mut self, p: &Picture) -> Result<()> {
-        let Some(img) = self.doc.images.get(p.image) else {
+        let (index, crop) = self.extra.picture_crops.resolve(p.image);
+        let Some(img) = self.doc.images.get(index) else {
             return self.loss(Category::Images);
         };
-        let loc = Location::Image { index: p.image };
+        let loc = Location::Image { index };
         let Some(image) = crate::shared::image::prepare(
             &img.bytes,
             crate::word::bridge::report_kind(img.kind),
@@ -1156,7 +1157,7 @@ impl Writer<'_, '_, '_> {
         };
         if p.floating.is_some()
             || p.description.is_some()
-            || self.extra.picture_titles.contains_key(&p.image)
+            || self.extra.picture_titles.contains_key(&index)
         {
             self.loss(Category::Images)?;
         }
@@ -1168,12 +1169,35 @@ impl Writer<'_, '_, '_> {
                 .degraded(Category::Images, loc, Reason::NotYetSupported)?;
             self.raw("{\\*\\shppict ")?;
         }
-        put!(
-            self,
-            "{{\\pict\\{ty}\\picwgoal{}\\pichgoal{} ",
-            p.width / 635,
-            p.height / 635
-        );
+        let axis = |size, a, b| {
+            litchi_rtf::raw::PictureCrop::scaled_axis(
+                i32::try_from(crate::shared::units::emu_to_twips(size).value).ok()?,
+                a,
+                b,
+            )
+        };
+        let [l, t, r, b] = crop;
+        if crop != [0; 4]
+            && let (Some([w, x, left, right]), Some([h, y, top, bottom])) =
+                (axis(p.width, l, r), axis(p.height, t, b))
+        {
+            put!(
+                self,
+                "{{\\pict\\{ty}\\picwgoal{w}\\pichgoal{h}\\picscalex{x}\\picscaley{y}\\piccropl{left}\\piccropt{top}\\piccropr{right}\\piccropb{bottom} "
+            );
+        } else {
+            if crop != [0; 4] {
+                self.rec.degraded(Category::Images, loc, Reason::StoryPicture {
+                message: "The crop does not fit RTF picture dimensions. The picture was left uncropped."
+            })?;
+            }
+            put!(
+                self,
+                "{{\\pict\\{ty}\\picwgoal{}\\pichgoal{} ",
+                p.width / 635,
+                p.height / 635
+            );
+        }
         put!(self, "\\bin{} ", data.len());
         self.out.write_all(data).map_err(io_error)?;
         if compatibility {

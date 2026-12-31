@@ -1,9 +1,8 @@
 //! Image preparation and displayed extents for RTF pictures.
-mod crop;
 
 use super::super::{
     bridge,
-    model::{ImageData, ImageKind, Inline, Picture, RunProps},
+    model::{ImageData, ImageKind, Inline, Picture, PictureCrops, RunProps},
     retained::Budget,
 };
 use crate::report::{Category, Location, Reason, Recorder};
@@ -113,9 +112,11 @@ impl Image {
     }
 }
 
+pub(super) type Pictures<'a> = (&'a mut Vec<ImageData>, &'a mut PictureCrops);
+
 pub(super) fn collect(
     pic: &r::Picture<'_>,
-    images: &mut Vec<ImageData>,
+    (images, crops): Pictures<'_>,
     target: FileFormat,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
@@ -157,21 +158,22 @@ pub(super) fn collect(
         .flatten()
         .any(|edge| edge != 0)
     {
-        let message = if let Some(size) =
-            crop::render(pic, &mut image, &rec.options().image_limits, budget)
+        if let (Some(crop), [Some(w), Some(h)]) = (pic.crop_percentages(), pic.display_twips())
+            && w > 0
+            && h > 0
         {
-            (width, height) = size;
-            "An RTF picture was cropped to its visible area. The new file does not contain the hidden parts."
+            width = i64::from(w) * 635;
+            height = i64::from(h) * 635;
+            budget.charge(64)?;
+            let index = images.len();
+            let _ = crops.place(images, index, index, crop);
         } else {
-            "An RTF picture crop could not be applied. The picture was left uncropped."
-        };
-        rec.degraded(
-            Category::Images,
-            Location::Image {
-                index: images.len(),
-            },
-            Reason::StoryPicture { message },
-        )?;
+            rec.degraded(
+                Category::Images,
+                Location::Image { index: images.len() },
+                Reason::StoryPicture { message: "An RTF picture crop could not be applied. The picture was left uncropped." },
+            )?;
+        }
     }
     budget.reserve(images, 1)?;
     budget.charge(image.bytes.capacity())?;

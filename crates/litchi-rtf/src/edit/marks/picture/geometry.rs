@@ -176,6 +176,28 @@ impl Axis {
     }
 }
 
+impl crate::PictureCrop {
+    /// Compute an RTF goal (twips), scale (percent), and near and far crop
+    /// distances (twips) for a displayed span and signed source fractions
+    /// in thousandths of one percent. Returns `None` if they do not fit.
+    #[must_use]
+    pub fn scaled_axis(span: i32, near: i32, far: i32) -> Option<[i32; 4]> {
+        if span <= 0 {
+            return None;
+        }
+        let original = Axis {
+            goal: Some(span),
+            scale: 100,
+            edges: [0, 0],
+        };
+        let axis = original
+            .resolve(Some(span), [Some(near), Some(far)])
+            .ok()?
+            .unwrap_or(original);
+        Some([axis.goal?, axis.scale, axis.edges[0], axis.edges[1]])
+    }
+}
+
 impl Picture<'_> {
     fn axes(&self) -> [Axis; 2] {
         // Some producers spell a missing goal as zero on one or both axes.
