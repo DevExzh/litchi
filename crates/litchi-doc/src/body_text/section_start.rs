@@ -116,14 +116,14 @@ impl Edit {
             })
         };
         let (a_range, b_range) = (own_text(a)?, own_text(b)?);
-        let enclosing = self
-            .editor
-            .enclosing_bookmark(a_range, b_range)
-            .map_err(|_| {
-                Error::Refused(Refusal::TransferDependency {
-                    dependency: "bookmark",
-                })
-            })?;
+        let enclosing =
+            self.editor
+                .enclosing_bookmark(a_range, b_range)
+                .map_err(|_invalid_bookmark| {
+                    Error::Refused(Refusal::TransferDependency {
+                        dependency: "bookmark",
+                    })
+                })?;
         let anchored_a = self.anchored_paragraph(a)?.is_some();
         let anchored_b = self.anchored_paragraph(b)?.is_some();
         if anchored_a || anchored_b || enclosing.is_some() {

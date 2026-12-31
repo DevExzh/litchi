@@ -187,10 +187,9 @@ impl RevisionEditor {
             };
             let old = &table.cps[..table.cps.len() - 1];
             let names_stay = copy && index == PLCFBKF;
-            if names_stay
-                || (!(index == PLCFBKF && swap.is_some())
-                    && !old.iter().any(|&cp| owner(cp).is_some()))
-            {
+            let affected =
+                (index == PLCFBKF && swap.is_some()) || old.iter().any(|&cp| owner(cp).is_some());
+            if names_stay || !affected {
                 // A range end exactly at a paste point sticks to the left,
                 // unlike a point bookmark or a start at the same CP.
                 let ends = match index {
