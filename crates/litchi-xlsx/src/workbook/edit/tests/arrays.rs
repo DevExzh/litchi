@@ -164,3 +164,51 @@ fn two_input_table_tracks_corner_and_trial_values_across_catalog_changes() {
         }
     }
 }
+
+#[test]
+fn encoded_parts_clear_only_readers_and_restore_original_bytes() {
+    for encoding in ["UTF-16LE", "UTF-16BE", "ISO-8859-1"] {
+        let source = with_cell("><f>Sheet1!A3</f><v>5</v>");
+        let mut opc = source.inner.package.clone();
+        let uri = &source.inner.sheets[1].part_uri;
+        let part = opc.get_part_mut(uri).unwrap();
+        let text = format!(
+            r#"<?xml version="1.0" encoding="{encoding}"?>{}"#,
+            std::str::from_utf8(part.blob()).unwrap()
+        );
+        let bytes = if encoding.starts_with("UTF-16") {
+            let encode = if encoding.ends_with("LE") {
+                u16::to_le_bytes
+            } else {
+                u16::to_be_bytes
+            };
+            std::iter::once(0xfeff)
+                .chain(text.encode_utf16())
+                .flat_map(encode)
+                .collect()
+        } else {
+            text.into_bytes()
+        };
+        part.set_blob(bytes.clone());
+        let original = Package::from_opc(opc).unwrap();
+        let mut edit = original.edit().unwrap();
+        edit.sheet(0usize).unwrap().unwrap().set("A3", 6).unwrap();
+        let changed = edit.commit().unwrap();
+        let after = changed.package();
+        if encoding.starts_with("UTF-16") {
+            let sheet = after.sheet(1usize).unwrap().unwrap();
+            assert!(
+                matches!(sheet.cell("A1").unwrap().stored(), Some(Cell::Formula(f)) if f.cached().is_none())
+            );
+        } else {
+            assert_eq!(after.opc().get_part(uri).unwrap().blob(), bytes);
+            assert!(after.tolerance_report().iter().any(|d| d.sheet == Some(1)
+                && matches!(
+                    d.defect,
+                    crate::Defect::Worksheet(crate::WorksheetDefect::UnsupportedEncoding)
+                )));
+        }
+        let undone = after.apply(&changed.patch().inverse()).unwrap();
+        assert_eq!(undone.package().opc().get_part(uri).unwrap().blob(), bytes);
+    }
+}

@@ -58,7 +58,10 @@ pub(super) fn workbook_xml(content: &[u8]) -> Result<()> {
 }
 
 pub(super) fn worksheet_xml(content: &[u8]) -> Result<()> {
-    validate_xml(content, XmlOwner::Worksheet)
+    validate_xml(
+        &crate::raw::worksheet::encoding::utf8(content)?,
+        XmlOwner::Worksheet,
+    )
 }
 
 #[derive(Clone, Copy)]

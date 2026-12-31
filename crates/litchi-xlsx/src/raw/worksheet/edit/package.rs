@@ -72,6 +72,8 @@ pub(crate) fn rewrite_range(
     if plan.is_empty() {
         return Ok(content.to_vec());
     }
+    let xml = super::super::encoding::utf8(content)?;
+    let content = xml.as_ref();
     let layout = scan(content)?;
     validate_actions(&layout, sheet, &plan.cells, array_edit)?;
     validate_row_actions(&layout, sheet, &plan.rows)?;
@@ -203,6 +205,14 @@ pub(crate) fn rewrite_value_only_with_provenance<'a>(
         });
     }
 
+    if let std::borrow::Cow::Owned(xml) = super::super::encoding::utf8(content)? {
+        return Ok(ValueOnlyRewrite {
+            source: content,
+            bytes: rewrite_range(&xml, sheet, plan, None)?,
+            omitted: Box::new([]),
+            spans: Box::new([]),
+        });
+    }
     let plan = match facts {
         Some(facts) => match rewrite_from_facts(content, facts, plan)? {
             FactRewrite::Written(rewrite) => return Ok(rewrite),

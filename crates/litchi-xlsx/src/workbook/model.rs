@@ -940,6 +940,17 @@ impl Workbook {
             if let Some(store) = sheet.cells.get() {
                 report.append_sheet(store.tolerance_report(), sheet.position);
             }
+            if sheet.has_formulas.get().is_some()
+                && let Ok(part) = self.inner.package.get_part(&sheet.part_uri)
+                && raw::worksheet::encoding::unsupported(part.blob())
+            {
+                let mut warning = ToleranceReport::default();
+                warning.record(
+                    crate::WorksheetDefect::UnsupportedEncoding,
+                    crate::leniency::Location::Worksheet,
+                );
+                report.append_sheet(&warning, sheet.position);
+            }
         }
         report
     }

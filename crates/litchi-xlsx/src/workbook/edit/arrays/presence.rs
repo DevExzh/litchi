@@ -20,7 +20,12 @@ fn candidate(mut xml: &[u8]) -> bool {
 }
 
 pub(crate) fn has_formula(xml: &[u8]) -> bool {
-    if !candidate(xml) {
+    use crate::raw::worksheet::encoding;
+    let Ok(decoded) = encoding::utf8(xml) else {
+        return false;
+    };
+    let xml = decoded.as_ref();
+    if !candidate(xml) || encoding::unsupported(xml) {
         return false;
     }
     let Ok(processed) = process_ooxml(xml) else {

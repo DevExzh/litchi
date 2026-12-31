@@ -135,16 +135,23 @@ fn stale(
             resolve: &resolve,
             hidden,
         };
+        let Ok(part) = book.inner.package.get_part(sheet.part_uri()) else {
+            continue;
+        };
+        let Ok(decoded) = crate::raw::worksheet::encoding::utf8(part.blob()) else {
+            continue;
+        };
+        let xml = decoded.as_ref();
+        if crate::raw::worksheet::encoding::unsupported(xml) {
+            sheet.data.has_formulas.get_or_init(|| false);
+            continue;
+        }
         if let Some(store) = sheet.data.cells.get() {
             if !has_formulas(&sheet, book) {
                 continue;
             }
-            scan.store(store, Some(&sheet));
+            scan.store(store, xml);
         } else {
-            let Ok(part) = book.inner.package.get_part(sheet.part_uri()) else {
-                continue;
-            };
-            let xml = part.blob();
             let local_change = match event {
                 Event::Sort(tab, ..) | Event::Region(tab, ..) | Event::Shift { sheet: tab, .. } => {
                     tab == position
@@ -163,7 +170,7 @@ fn stale(
             }
             if !scan.stream(xml) {
                 let Ok(store) = sheet.store() else { continue };
-                scan.store(store, Some(&sheet));
+                scan.store(store, xml);
             }
         }
         found = true;
@@ -204,12 +211,10 @@ struct Scan<'a> {
     hidden: &'a [(usize, u32)],
 }
 
-fn two_input_tables(sheet: Option<&Worksheet>) -> std::collections::BTreeSet<Address> {
+fn two_input_tables(xml: &[u8]) -> std::collections::BTreeSet<Address> {
     let mut tables = std::collections::BTreeSet::new();
-    if let Some(sheet) = sheet
-        && let Ok(part) = sheet.owner.package.get_part(sheet.part_uri())
-    {
-        let read = crate::workbook::cell_search::inputs(part.blob(), &mut |at, _, attrs| {
+    if let Ok(processed) = litchi_ooxml_common::mce::process_ooxml(xml) {
+        let read = crate::workbook::cell_search::inputs(&processed, &mut |at, _, attrs| {
             if attrs.two_inputs {
                 tables.insert(at);
             }
@@ -223,7 +228,7 @@ fn two_input_tables(sheet: Option<&Worksheet>) -> std::collections::BTreeSet<Add
 }
 
 impl Scan<'_> {
-    fn store(&mut self, store: &Store, sheet: Option<&Worksheet>) {
+    fn store(&mut self, store: &Store, xml: &[u8]) {
         // The public formula kind retains only the result rectangle. Recover
         // the input count once if a loaded sheet has what-if tables.
         let tables = std::cell::OnceCell::new();
@@ -232,7 +237,7 @@ impl Scan<'_> {
                 let two_inputs = matches!(formula.kind(), Kind::DataTable { .. })
                     && matches!(self.event, Event::Sheets { .. } | Event::DateSystem)
                     && tables
-                        .get_or_init(|| two_input_tables(sheet))
+                        .get_or_init(|| two_input_tables(xml))
                         .contains(&entry.address);
                 self.record(entry.address, formula.text(), formula.kind(), two_inputs);
             }
@@ -454,7 +459,7 @@ pub(crate) fn source_edits(
                 resolve: &resolve,
                 hidden: &[],
             }
-            .store(&sheet.cells, None);
+            .store(&sheet.cells, sheet.source_xml());
         }
     }
     for (&sheet, actions) in plans.iter() {
