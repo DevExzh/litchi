@@ -387,3 +387,130 @@ fn created_workbook_can_add_edit_save_and_reopen_the_new_sheet() {
         Some("created-add")
     );
 }
+
+fn copy(source: i64) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/".into());
+    item.kind = Some("sheet".into());
+    item.index = Some(0);
+    item.props = Some(
+        Props::new()
+            .with(litchi_ops::Key::wire("name"), "Budget")
+            .with(litchi_ops::Key::wire("DuplicateFrom"), source),
+    );
+    item
+}
+
+#[test]
+fn copy_uses_the_catalog_before_insertion_and_leaves_the_original_independent() {
+    let blank = create(FileFormat::Xlsb)
+        .unwrap()
+        .set(
+            "/Sheet1/A1",
+            props! {litchi_ops::Key::wire("value")=>"Item"},
+        )
+        .unwrap();
+    let excel = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    for (source, index, original) in [
+        (blank, 1, "/Sheet1/A1"),
+        (open_owner(excel, false), 2, "/Sheet1/A1"),
+    ] {
+        let before = source.to_bytes().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch([copy(index)], mode).unwrap();
+            let result = open_owner(&commit.file().to_bytes().unwrap(), true);
+            assert_eq!(sheet_name(&result, "/sheet[1]"), "Budget");
+            let text = |book: &File, path: &str| {
+                book.get(path)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .unwrap()
+                    .to_string()
+            };
+            assert_eq!(text(&result, "/Budget/A1"), "Item");
+            let changed = result
+                .set(
+                    "/Budget/A1",
+                    props! {litchi_ops::Key::wire("value")=>"Service"},
+                )
+                .unwrap();
+            assert_eq!(text(&changed, original), "Item");
+            assert_eq!(text(&changed, "/Budget/A1"), "Service");
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+            let dump = result.dump().unwrap();
+            create(FileFormat::Xlsb)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_copy_refuses_the_wrong_source_and_names_the_callers_key() {
+    let book = open_owner(&fixture(), false);
+    for (index, code) in [
+        (1, Code::UnsupportedProperty),
+        (0, Code::InvalidValue),
+        (4, Code::InvalidValue),
+    ] {
+        let err = book.batch([copy(index)], BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.code(), code);
+        assert_eq!(err.property_wire(), Some("DuplicateFrom"));
+    }
+}
+
+#[test]
+fn warning_skips_only_the_copy_when_a_pivot_report_owns_the_data() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{ItemResult, Key};
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let source = open_owner(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xlsb"),
+        false,
+    );
+    let key = "DuPlicateFrom";
+    for props in [
+        Props::new()
+            .with(Key::wire(key), 1)
+            .with(Key::wire("name"), "Budget"),
+        Props::new()
+            .with(Key::wire("name"), "Budget")
+            .with(Key::wire(key), 1),
+    ] {
+        let mut item = copy(1);
+        item.props = Some(props);
+        let one = source.apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(one.value().warnings[0].property_wire(), Some(key));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = source.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some(key))
+            );
+            assert_eq!(sheet_name(batch.file(), "/sheet[1]"), "Budget");
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source.to_bytes().unwrap()
+            );
+        }
+    }
+}

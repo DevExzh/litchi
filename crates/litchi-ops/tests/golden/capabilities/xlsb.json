@@ -804,6 +804,12 @@
           "get": false,
           "set": true,
           "type": "scalar"
+        },
+        "duplicateFrom": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

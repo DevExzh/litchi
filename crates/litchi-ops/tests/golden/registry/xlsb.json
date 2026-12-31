@@ -776,6 +776,16 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "duplicateFrom": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 4294967295
+          },
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

@@ -538,6 +538,18 @@ clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 
 ## Editing sheets and formulas in XLSB
 
+To copy a worksheet within an XLSB workbook, use
+`litchi add book.xlsb / --type sheet --prop duplicateFrom=2 --prop name=Budget`.
+The number counts tabs from one, including chart sheets, before the new
+sheet is inserted. The source must be a worksheet. The copy goes at the
+end unless you give an insertion position.
+
+The copy keeps cells, formatting, formulas, local names, merges, validation
+rules, notes, drawings and charts. Ordinary tables receive new names and
+IDs. Use Excel to copy a worksheet with a VBA code name, linked tables,
+pivot reports or embedded objects. Turn off shared-workbook revision
+tracking before changing the tab order.
+
 For an array in C4:C7, select `/Sheet1/C4:C7` or a larger range containing
 all four cells. Use `clear=true` to keep cell formats or `remove` to delete
 the selected cells. An ordinary `formula` or `value` replaces the group
