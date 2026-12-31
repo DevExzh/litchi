@@ -543,3 +543,46 @@ fn truncate_each_native_view_and_feature_layout() {
         }
     }
 }
+
+#[test]
+fn cross_sheet_conditional_rule_uses_the_framed_token_length() {
+    let mut records = inline_style_rule();
+    let idx = index(&records, kind::BEGIN_CF_RULE14);
+    let rule = &mut records[idx].1;
+    // A1 > the second sheet's $B$2. Excel counts two more bytes
+    // in the outer rule than it puts in the FRT formula.
+    let tokens = [
+        0x4c, 0, 0, 0, 0, 0, 0xc0, 0x5a, 0, 0, 1, 0, 0, 0, 1, 0, 0x0d,
+    ];
+    rule[12..16].copy_from_slice(&17u32.to_le_bytes());
+    rule.splice(20..20 + TOKENS.len(), tokens);
+    rule[67..71].copy_from_slice(&19u32.to_le_bytes());
+    check_entries(TABLE, &records).unwrap();
+    records[idx].1[12..16].copy_from_slice(&999u32.to_le_bytes());
+    assert!(check_entries(TABLE, &records).is_err());
+}
+
+#[test]
+fn cross_sheet_validation_accepts_its_identifier_before_the_rule() {
+    let mut rule: Vec<_> = [6u32, 1, 2, 1, 0, 2, 1, 1, 1, 2, 9, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    rule.extend([0x5a, 0, 0, 0, 0, 0, 0, 0, 0]);
+    rule.extend(0x0150_0101u32.to_le_bytes());
+    rule.extend([0xff; 16]);
+    let mut records = after(&encoded(&[
+        (
+            kind::BEGIN_D_VALS14,
+            [vec![0; 18], 1u32.to_le_bytes().to_vec()].concat(),
+        ),
+        (kind::AC_BEGIN, vec![1, 0, 0, 16, 0, 128]),
+        (kind::REVISION_PTR, vec![0; 16]),
+        (kind::AC_END, vec![]),
+        (kind::D_VAL14, rule),
+        (kind::END_D_VALS14, vec![]),
+    ]));
+    check_entries(TABLE, &records).unwrap();
+    records.remove(index(&records, kind::D_VAL14));
+    assert!(check_entries(TABLE, &records).is_err());
+}

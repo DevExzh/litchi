@@ -824,10 +824,15 @@ impl Rule {
                 )
             })?;
             if formula.rgce.len() != declared_size as usize {
-                return Err(invalid(
-                    "BrtBeginCFRule14",
-                    "formula declared token bytes, found",
-                ));
+                // Excel can count two extra bytes for a cross-sheet rule.
+                // The FRT header has already framed each expression.
+                tolerance.tolerate(
+                    crate::leniency::LayoutDefect::ConditionalFormulaLength,
+                    crate::raw::kind::BEGIN_CF_RULE14,
+                    u32::try_from(signed_priority).unwrap_or(0),
+                    declared_size,
+                    || invalid("BrtBeginCFRule14", "formula declared token bytes, found"),
+                )?;
             }
             formula_slots[index] = Some(formula);
         }

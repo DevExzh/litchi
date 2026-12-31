@@ -238,12 +238,27 @@ where
 
     pub(super) fn consume_extension_data_validations(&mut self, expected_count: u32) -> Result<()> {
         let start = self.data_validations.len();
+        let mut prelude = Prelude::default();
         loop {
             self.buf.clear();
             let typ = self.iter.read_type()?;
             let _ = self.iter.fill_buffer(&mut self.buf)?;
+            // An extended rule can have the same ACUID prefix as a classic
+            // rule. Its formula list belongs to the FRT header itself.
+            match prelude.feed(typ, &self.buf, self.raw_limits)? {
+                Step::Other => {},
+                Step::Begin | Step::End { list: false } => continue,
+                Step::Content if typ == kind::REVISION_PTR && self.buf.len() == 16 => continue,
+                _ => {
+                    return Err(Error::Unrecognized {
+                        typ: "BrtDVal14 identifier",
+                        val: "expected a worksheet validation identifier",
+                    });
+                },
+            }
             match typ {
                 kind::D_VAL14 => {
+                    prelude.take_list()?;
                     let location = u32::try_from(self.data_validations.len()).unwrap_or(u32::MAX);
                     self.data_validations
                         .push(Validation::parse_extension14_with(
@@ -255,6 +270,7 @@ where
                         )?);
                 },
                 kind::END_D_VALS14 => {
+                    prelude.finish()?;
                     if !self.buf.is_empty() {
                         return Err(Error::InvalidLength {
                             expected: 0,
