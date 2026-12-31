@@ -277,6 +277,7 @@ NodeKindName: TypeAlias = Literal[
     "footnotes",
     "formfield",
     "frame",
+    "glb",
     "group",
     "h",
     "header",
@@ -301,6 +302,7 @@ NodeKindName: TypeAlias = Literal[
     "mergeCell",
     "mergedrange",
     "metadata",
+    "model",
     "model3d",
     "modern-comment",
     "modernComment",
@@ -420,6 +422,7 @@ PropertyKey: TypeAlias = Literal[
     "allowBlank",
     "alpha",
     "alt",
+    "altText",
     "alttext",
     "anchor",
     "anchor.x",
@@ -1912,6 +1915,9 @@ PropertyKey: TypeAlias = Literal[
     "rightToLeft",
     "role",
     "rotation",
+    "rotx",
+    "roty",
+    "rotz",
     "roundedCorners",
     "row",
     "rowAlign",
@@ -2295,6 +2301,7 @@ PropertyKey: TypeAlias = Literal[
     "view3d.perspective",
     "view3d.rotateX",
     "view3d.rotateY",
+    "viewportSz",
     "visibility",
     "visible",
     "vmerge",
@@ -3946,7 +3953,30 @@ MergeCellProps = TypedDict(
 MetadataProps = TypedDict("MetadataProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Metadata``."""
 
-Model3dProps = TypedDict("Model3dProps", {}, total=False)
+Model3dProps = TypedDict(
+    "Model3dProps",
+    {
+        "alt": str,
+        "altText": str,
+        "description": str,
+        "height": Union[int, float, str, Length],
+        "left": Union[int, float, str, Length],
+        "name": str,
+        "path": str,
+        "preview": str,
+        "rotation": str,
+        "rotx": str,
+        "roty": str,
+        "rotz": str,
+        "src": str,
+        "top": Union[int, float, str, Length],
+        "viewportSz": Union[int, float, str, Length],
+        "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Model3d``."""
 
 ModernCommentProps = TypedDict(

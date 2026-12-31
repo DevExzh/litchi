@@ -57,7 +57,7 @@ pub const ALLOW_BLANK: PropKey<bool> = PropKey::new("allowBlank");
 /// `alpha` (int, read only): series in docx, pptx, xlsb, xlsx.
 pub const ALPHA: PropKey<i64> = PropKey::new("alpha");
 
-/// `alt` (string): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `alt` (string): audio, chart, connector, group, media, model3d, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ALT: PropKey<Text> = PropKey::new("alt");
 
 /// `anchorMode` (string): picture in ods, xls, xlsb, xlsx.
@@ -1359,7 +1359,7 @@ pub const MTEF: PropKey<Text> = PropKey::new("mtef");
 /// `mute` (bool, read only): audio, video in odp.
 pub const MUTE: PropKey<bool> = PropKey::new("mute");
 
-/// `name` (string): abstractNum, audio, axis, bookmark, bookmarkEnd, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video, zoom in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `name` (string): abstractNum, audio, axis, bookmark, bookmarkEnd, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, model3d, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video, zoom in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const NAME: PropKey<Text> = PropKey::new("name");
 
 /// `nameRef` (string, read only): series in docx, odp, pptx, xls, xlsb, xlsx.
@@ -1590,7 +1590,7 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 /// `presetId` (int): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
-/// `preview` (string): ole in docx, ppt, pptx, xlsx.
+/// `preview` (string): model3d, ole in docx, ppt, pptx, xlsx.
 pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
 /// `previewPart` (string, read only): ole in xlsx.
@@ -1737,7 +1737,7 @@ pub const RIGHT_TO_LEFT: PropKey<bool> = PropKey::new("rightToLeft");
 /// `role` (string, read only): axis in docx, odp, ods, pptx, xls, xlsb, xlsx.
 pub const ROLE: PropKey<Text> = PropKey::new("role");
 
-/// `rotation` (number): audio, chart, connector, group, media, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `rotation` (number | string): audio, chart, connector, group, media, model3d, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
 /// `roundedCorners` (bool): chart in docx, pptx, xlsb, xlsx.
@@ -2049,7 +2049,7 @@ pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 /// `specVanish` (bool): run in docx.
 pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
-/// `src` (string): audio, media, ole, picture, video in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `src` (string): audio, media, model3d, ole, picture, video in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
 
 /// `srcRect` (string): placeholder, shape in pptx.
@@ -2306,6 +2306,9 @@ pub const VERSION: PropKey<Text> = PropKey::new("version");
 
 /// `view3d` (string): chart in docx, pptx, xlsb, xlsx.
 pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
+
+/// `viewportSz` (length): model3d in pptx.
+pub const VIEWPORT_SZ: PropKey<Length> = PropKey::new("viewportSz");
 
 /// `visible` (bool): axis, comment in docx, ods, pptx, xls, xlsb, xlsx.
 pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
@@ -7634,6 +7637,51 @@ pub mod metadata {
     /// `version` (string), scoped to the `metadata` element.
     /// Declared by doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const VERSION: PropKey<Text> = PropKey::new("version");
+}
+
+/// The `model3d.*` properties.
+pub mod model3d {
+    use super::*;
+
+    /// `alt` (string), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `height` (length), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `name` (string), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `preview` (string), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
+
+    /// `rotation` (string), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const ROTATION: PropKey<Text> = PropKey::new("rotation");
+
+    /// `src` (string), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `viewportSz` (length), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const VIEWPORT_SZ: PropKey<Length> = PropKey::new("viewportSz");
+
+    /// `width` (length), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
 }
 
 /// The `modernComment.*` properties.

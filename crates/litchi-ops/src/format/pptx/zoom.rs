@@ -1,5 +1,6 @@
-//! Slide zooms share an addressable fallback with the picture and group
+//! Slide zooms and 3D models share an addressable fallback with the picture and group
 //! axes. Query them explicitly, as for equations, preserving picture ordinals.
+use super::model3d;
 use super::{
     Nav, Node, Pptx,
     node::{Item, TreeItem},
@@ -20,8 +21,59 @@ use litchi_core::{
     Position,
     selector::{Path, Predicate, Step},
 };
+use litchi_pptx::shape::owned::Handle;
 use litchi_pptx::shape::zoom::{Change, Frame};
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeSet};
+
+fn frame(h: &Handle, kind: Kind) -> Option<&Frame> {
+    if kind == Kind::Model3d {
+        Some(h.model3d()?.0)
+    } else {
+        h.zoom()
+    }
+}
+
+#[derive(Default)]
+struct Frames {
+    zooms: Vec<Change>,
+    models: Vec<litchi_pptx::model3d::Change>,
+}
+
+impl Frames {
+    fn add(
+        &mut self,
+        kind: Kind,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+        size: (i64, i64),
+        left: &mut usize,
+    ) -> Result<()> {
+        if kind == Kind::Model3d {
+            self.models.push(model3d::addition(props, left, size)?);
+        } else {
+            let c = addition(props, limits, size)?;
+            let bytes = size_of::<Change>() + c.name.as_ref().map_or(0, String::len);
+            *left = left.saturating_sub(bytes);
+            self.zooms.push(c);
+        }
+        Ok(())
+    }
+    fn stage(
+        &self,
+        kind: Kind,
+        edit: &mut litchi_pptx::opened::Edit,
+        slide: usize,
+        ids: &BTreeSet<u32>,
+    ) -> litchi_pptx::Result<()> {
+        if kind == Kind::Model3d {
+            edit.edit_model_frames(slide, ids, &self.models)
+        } else if ids.is_empty() {
+            edit.append_slide_zooms(slide, &self.zooms)
+        } else {
+            edit.edit_slide_zooms(slide, ids, self.zooms.first())
+        }
+    }
+}
 
 const fn key(name: &'static str, ty: ValueType, index: usize) -> Entry<usize> {
     Entry {
@@ -57,15 +109,15 @@ pub(crate) static TABLE: Table<usize, 9, 1> = Table::new(
 );
 pub(crate) static KEYS: &[PropSpec] = &TABLE.readable();
 
-pub(super) fn items(file: &Pptx, slide: u32) -> Result<Vec<Item>> {
+pub(super) fn items(file: &Pptx, slide: u32, kind: Kind) -> Result<Vec<Item>> {
     let Some(scene) = file.slide_scene(slide as usize)? else {
         return Ok(vec![]);
     };
     Ok(scene
         .roots()
-        .filter(|h| h.zoom().is_some())
+        .filter(|h| frame(h, kind).is_some())
         .enumerate()
-        .map(|(i, h)| Item::Tree(TreeItem::new(slide, Kind::Zoom, h, i as u32)))
+        .map(|(i, h)| Item::Tree(TreeItem::new(slide, kind, h, i as u32)))
         .collect())
 }
 
@@ -145,7 +197,7 @@ fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
 }
 
 impl Pptx {
-    pub(super) fn add_zoom(
+    pub(super) fn add_frame(
         &self,
         parent: PathArg<'_>,
         node: NewNode<'_>,
@@ -154,23 +206,34 @@ impl Pptx {
         if !matches!(node.placement(), None | Some(Placement::End)) {
             return Err(error(
                 Code::UnsupportedCapability,
-                "zoom frames can only be appended",
+                "graphic frames can only be appended",
             ));
         }
         let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
         let Item::Slide(slide) = parent.item() else {
-            return Err(error(Code::UnsupportedType, "add a zoom to a slide"));
+            return Err(error(
+                Code::UnsupportedType,
+                "add a graphic frame to a slide",
+            ));
         };
+        let kind = frame_kind(node.kind_name());
         let source = slide.position as usize;
         let index = slide
             .scene(self)?
             .roots()
-            .filter(|h| h.zoom().is_some())
+            .filter(|h| frame(h, kind).is_some())
             .count();
         let props = node.props();
-        let c = addition(props, limits, self.slide_size()?)?;
-        let commit = self.write_zoom(&[(source, None)], Some(&c), Some(props), limits)?;
-        Ok((commit, path(source, index)))
+        let mut frames = Frames::default();
+        frames.add(
+            kind,
+            props,
+            limits,
+            self.slide_size()?,
+            &mut limits.max_staged_bytes(),
+        )?;
+        let commit = self.write_frames(kind, &[(source, None)], &frames, Some(props), limits)?;
+        Ok((commit, path(kind, source, index)))
     }
 
     /// Group a run of positional zoom additions. Decline a failed group
@@ -185,7 +248,8 @@ impl Pptx {
         let source = self.editable_owner_for_write().ok()?;
         let mut edit = self.native_edit(&source, limits).ok()?;
         let mut paths = Vec::new();
-        let mut pending = Vec::new();
+        let mut pending = Frames::default();
+        let kind = frame_kind(items.first()?.kind.as_deref()?);
         let mut owner = None;
         let mut ordinal = 0;
         let mut left = limits.max_staged_bytes();
@@ -193,7 +257,9 @@ impl Pptx {
             let BatchOp::Add { parent, node } = BatchOp::try_from(item).ok()? else {
                 break;
             };
-            if !kind(node.kind_name()) || !matches!(node.placement(), None | Some(Placement::End)) {
+            if !matches_kind(kind, node.kind_name())
+                || !matches!(node.placement(), None | Some(Placement::End))
+            {
                 break;
             }
             let [step] = parent.path().steps() else { break };
@@ -209,52 +275,64 @@ impl Pptx {
                     if slide <= old {
                         break;
                     }
-                    edit.append_slide_zooms(old, &pending).ok()?;
-                    pending.clear();
+                    pending.stage(kind, &mut edit, old, &BTreeSet::new()).ok()?;
+                    pending = Frames::default();
                 }
                 ordinal = self
                     .slide_scene(slide)
                     .ok()??
                     .roots()
-                    .filter(|h| h.zoom().is_some())
+                    .filter(|h| frame(h, kind).is_some())
                     .count();
                 owner = Some(slide);
             }
-            let c = addition(node.props(), limits, size).ok()?;
-            left =
-                left.checked_sub(size_of::<Change>() + c.name.as_ref().map_or(0, String::len))?;
-            paths.push(Some(Box::new(path(slide, ordinal))));
+            pending
+                .add(kind, node.props(), limits, size, &mut left)
+                .ok()?;
+            if left == 0 {
+                return None;
+            }
+            paths.push(Some(Box::new(path(kind, slide, ordinal))));
             ordinal += 1;
-            pending.push(c);
         }
         if paths.len() < 2 || paths.len() > limits.max_expanded_targets() {
             return None;
         }
-        edit.append_slide_zooms(owner?, &pending).ok()?;
+        pending
+            .stage(kind, &mut edit, owner?, &BTreeSet::new())
+            .ok()?;
         let mut commit = self.commit_native(source, edit).ok()?;
         commit.operations = paths.len();
         Some((commit, paths))
     }
 
-    pub(super) fn edit_zoom(
+    pub(super) fn edit_frame(
         &self,
         target: &TargetArg<'_>,
+        kind: Kind,
         props: Option<&Props<'_>>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let c = props
-            .map(|p| input(p, Operation::Set, limits))
-            .transpose()?;
+        let mut frames = Frames::default();
+        if let Some(props) = props {
+            if kind == Kind::Model3d {
+                frames.models.push(model3d::input(
+                    props,
+                    Operation::Set,
+                    &mut limits.max_staged_bytes(),
+                )?);
+            } else {
+                frames.zooms.push(input(props, Operation::Set, limits)?);
+            }
+        }
         let nav = Nav::new(self);
         let mut targets = vec![];
         let mut collect = |node: Node<'_>| -> Result<()> {
             let Item::Tree(tree) = node.item() else {
-                return Err(error(Code::UnsupportedType, "expected a zoom"));
+                return Err(error(Code::UnsupportedType, "expected a graphic frame"));
             };
-            let f = tree
-                .handle
-                .zoom()
-                .ok_or_else(|| error(Code::UnsupportedType, "expected a zoom"))?;
+            let f = frame(&tree.handle, kind)
+                .ok_or_else(|| error(Code::UnsupportedType, "expected a graphic frame"))?;
             bound(
                 LimitKind::ExpandedTargets,
                 targets.len() + 1,
@@ -272,22 +350,23 @@ impl Pptx {
         } else if let Some(query) = target.query() {
             let walk = crate::query::run(nav, query)?;
             if !walk.plan().diagnostics().is_empty() {
-                return Err(error(Code::InvalidSelector, "unsupported zoom predicate"));
+                return Err(error(Code::InvalidSelector, "unsupported frame predicate"));
             }
             for n in walk {
                 collect(n?)?;
             }
         }
         if targets.is_empty() {
-            return Err(error(Code::ZeroMatches, "no matching zoom"));
+            return Err(error(Code::ZeroMatches, "no matching frame"));
         }
-        self.write_zoom(&targets, c.as_ref(), props, limits)
+        self.write_frames(kind, &targets, &frames, props, limits)
     }
 
-    fn write_zoom(
+    fn write_frames(
         &self,
+        kind: Kind,
         targets: &[(usize, Option<u32>)],
-        change: Option<&Change>,
+        frames: &Frames,
         props: Option<&Props<'_>>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
@@ -303,16 +382,19 @@ impl Pptx {
                 .and_then(|p| {
                     p.iter()
                         .find(|(k, _)| {
-                            TABLE
-                                .lookup(k.as_str())
-                                .is_some_and(|(_, e)| e.spec.name == key)
+                            (if kind == Kind::Model3d {
+                                model3d::TABLE.lookup(k.as_str())
+                            } else {
+                                TABLE.lookup(k.as_str())
+                            })
+                            .is_some_and(|(_, e)| e.spec.name == key)
                         })
                         .or_else(|| p.iter().next())
                 })
                 .map(|(k, _)| k.as_str().to_owned())
                 .unwrap_or_else(|| key.to_owned())
         };
-        if let Some(i) = change.and_then(|c| c.target)
+        if let Some(i) = frames.zooms.first().and_then(|c| c.target)
             && i >= self.slide_count()?
         {
             return Err(error(
@@ -323,18 +405,27 @@ impl Pptx {
         }
         for group in targets.chunk_by(|a, b| a.0 == b.0) {
             let slide = group[0].0;
-            if group[0].1.is_some() {
-                let mut ids = std::collections::BTreeSet::new();
-                for &(_, id) in group {
-                    if let Some(id) = id {
-                        ids.insert(id);
-                    }
+            let mut ids = BTreeSet::new();
+            for &(_, id) in group {
+                if let Some(id) = id {
+                    ids.insert(id);
                 }
-                edit.edit_slide_zooms(slide, &ids, change)
-            } else {
-                edit.append_slide_zooms(slide, change.map_or(&[], std::slice::from_ref))
             }
-            .map_err(|e| {
+            frames.stage(kind, &mut edit, slide, &ids).map_err(|e| {
+                if let litchi_pptx::Error::ModelInput {
+                    property,
+                    reason,
+                    unsupported,
+                } = e
+                {
+                    // A replacement can be skipped. An addition has no model without its source.
+                    let code = if unsupported && !ids.is_empty() {
+                        Code::UnsupportedProperty
+                    } else {
+                        Code::InvalidValue
+                    };
+                    return crate::Error::new(code, reason).with_property_wire(spelled(property));
+                }
                 if let Some(r) = e.refusal()
                     && r.operation() != "add_shape"
                     && props.is_some()
@@ -376,17 +467,33 @@ impl Node<'_> {
 type Paths = Vec<Option<Box<Path<'static>>>>;
 
 pub(crate) fn kind(name: &str) -> bool {
-    Kind::Zoom
-        .spec()
+    matches_kind(Kind::Zoom, name) || matches_kind(Kind::Model3d, name)
+}
+
+fn frame_kind(name: &str) -> Kind {
+    if matches_kind(Kind::Model3d, name) {
+        Kind::Model3d
+    } else {
+        Kind::Zoom
+    }
+}
+
+fn matches_kind(kind: Kind, name: &str) -> bool {
+    kind.spec()
         .aliases
         .iter()
         .any(|k| name.eq_ignore_ascii_case(k))
 }
 
-fn path(slide: usize, index: usize) -> Path<'static> {
+fn path(kind: Kind, slide: usize, index: usize) -> Path<'static> {
     Path::from_steps([
         Step::new("slide").with(Predicate::Index(Position::new(slide))),
-        Step::new("zoom").with(Predicate::Index(Position::new(index))),
+        Step::new(if kind == Kind::Model3d {
+            "model3d"
+        } else {
+            "zoom"
+        })
+        .with(Predicate::Index(Position::new(index))),
     ])
 }
 
