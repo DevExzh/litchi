@@ -90,6 +90,12 @@ impl crate::Workbook {
         if effects.cells.is_empty() {
             return Ok(Vec::new());
         }
+        if authored.is_empty()
+            && self.worksheet_count() > 1
+            && self.only_remote_arithmetic(index)?
+        {
+            return Ok(Vec::new());
+        }
         let mut results = self.readers(effects, &Inputs::default(), &authored)?;
         if !replaced.is_empty() {
             // The BIFF12 writer consumes results in worksheet record order.
@@ -97,6 +103,27 @@ impl crate::Workbook {
             results.sort_unstable_by_key(|r| r.cell);
         }
         Ok(results)
+    }
+
+    // If the edited sheet contains no formulas and every other sheet
+    // reads only itself, there is no first reader to start a chain.
+    fn only_remote_arithmetic(&self, edited: usize) -> Result<bool> {
+        let limits = self.raw_limits_value();
+        for i in std::iter::once(edited).chain((0..self.worksheet_count()).filter(|&i| i != edited))
+        {
+            let part = self.package.get_part(&self.worksheet_uri(i)?)?;
+            for item in Records::new(part.blob(), limits) {
+                let record = item?;
+                let p = record.payload();
+                let Some(flags) = super::flags_at(record.kind(), p)? else {
+                    continue;
+                };
+                if i == edited || !p.get(flags..).is_some_and(local_arithmetic) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     // Ordinals belong to the final catalog. A name may itself be an
@@ -608,4 +635,47 @@ fn arithmetic(bytes: &[u8]) -> Option<(u32, u32)> {
         u32::from_le_bytes([*a, *b, *c, *d]),
         u32::from(u16::from_le_bytes([*lo, *hi]) & 0x3fff),
     ))
+}
+
+// Flags, token length, tokens and an empty ancillary stream. Group
+// pointers, names and cross-sheet operands need the ordinary parser.
+fn local_arithmetic(payload: &[u8]) -> bool {
+    use crate::formula::ptg_types as ptg;
+    let [_, _, n, 0, 0, 0, body @ .., 0, 0, 0, 0] = payload else {
+        return false;
+    };
+    if body.len() != usize::from(*n) {
+        return false;
+    }
+    if let [.., ptg::PTG_ADD..=ptg::PTG_NE] = body
+        && body.len() == 15
+    {
+        return [&body[..7], &body[7..14]]
+            .iter()
+            .all(|operand| arithmetic(operand).is_some_and(|(row, _)| row < 1_048_576));
+    }
+    arithmetic(body).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_arithmetic;
+    use crate::formula::ptg_types as ptg;
+
+    #[test]
+    fn both_operands_must_be_local_references() {
+        let mut formula = [0; 25];
+        formula[2] = 15;
+        formula[6] = ptg::PTG_REF;
+        formula[13] = ptg::PTG_REF;
+        formula[20] = ptg::PTG_MUL;
+        assert!(local_arithmetic(&formula));
+        for i in [6, 13] {
+            formula[i] = ptg::PTG_REF_3D;
+            assert!(!local_arithmetic(&formula));
+            formula[i] = ptg::PTG_REF;
+        }
+        formula[20] = ptg::PTG_FUNC;
+        assert!(!local_arithmetic(&formula));
+    }
 }
