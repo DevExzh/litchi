@@ -391,22 +391,9 @@ fn plan_rows(
             let Some((key, text)) = assignment else {
                 continue;
             };
-            if let Some((r, c, ..)) = table.merged_cells().find(|&(r, c, w, h)| {
-                (r, c) != (*row, col) && (r..r + h).contains(row) && (c..c + w).contains(&col)
-            }) {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "a merged cell covers this column. Edit tr[{}]/tc[{}]",
-                        r + 1,
-                        c + 1
-                    ),
-                )
-                .with_property_wire(key)
-                .with_format(FileFormat::Ppt));
-            }
             if table.cell_shape_id(*row, col).is_none() {
-                return Err(unsupported_target("the requested column is absent"));
+                return Err(covered_cell(table, *row, col, Code::UnsupportedProperty)
+                    .with_property_wire(key));
             }
             let text = super::table::cell_text(text, table.cell(*row, col));
             targets.push(super::Plan::Element(Action::CellText(
@@ -426,6 +413,29 @@ fn plan_rows(
     Ok(targets)
 }
 
+fn covered_cell(
+    table: &litchi_ppt::shapes::shape_enum::TableShape,
+    row: usize,
+    col: usize,
+    code: Code,
+) -> Error {
+    let Some((r, c, ..)) = table
+        .merged_cells()
+        .find(|&(r, c, w, h)| (r..r + h).contains(&row) && (c..c + w).contains(&col))
+    else {
+        return unsupported_target("the requested cell is absent");
+    };
+    Error::new(
+        code,
+        format!(
+            "a merged cell covers this position. Edit tr[{}]/tc[{}]",
+            r + 1,
+            c + 1
+        ),
+    )
+    .with_format(FileFormat::Ppt)
+}
+
 /// Set the text of every selected table cell in one native edit.
 fn plan_cells(
     nodes: &[Node<'_>],
@@ -433,6 +443,19 @@ fn plan_cells(
     limits: &SemanticLimits,
     fonts: &mut NewFonts,
 ) -> Result<Vec<super::Plan>> {
+    for node in nodes {
+        if let Some(Element::Cell { row, column, .. }) = node.element_item() {
+            let table = super::super::elements::table(node)?;
+            if table.cell_shape_id(*row, *column).is_none() {
+                return Err(covered_cell(
+                    table,
+                    *row,
+                    *column,
+                    Code::UnsupportedCapability,
+                ));
+            }
+        }
+    }
     if assignments
         .props
         .iter()

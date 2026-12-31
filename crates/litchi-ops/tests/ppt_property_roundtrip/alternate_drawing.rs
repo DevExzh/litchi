@@ -256,3 +256,13 @@ fn table_resize_keeps_margins_and_hidden_boundaries() {
         assert!(frame(&visible, 1).is_none(), "{key}");
     }
 }
+#[test]
+fn covered_cell_refusal_names_the_anchor() {
+    let file = open(GRIDS);
+    for key in ["text=New", "bold=true", "fill=FF0000", "colspan=2"] {
+        let error = file
+            .set("/slide[2]/table[1]/tr[3]/tc[3]", super::wire_entries([key]))
+            .unwrap_err();
+        assert!(error.message().contains("tr[2]/tc[2]"), "{error}");
+    }
+}
