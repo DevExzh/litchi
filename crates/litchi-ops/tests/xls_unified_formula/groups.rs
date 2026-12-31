@@ -183,3 +183,296 @@ fn separate_scalar_edits_to_formulas_share_a_single_snapshot() {
         );
     }
 }
+
+fn assign(path: &str, key: &str, text: &str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(format!("/Sheet1/{path}").into());
+    item.props = Some(Props::new().with(Key::wire(key.to_owned()), text.to_owned()));
+    item
+}
+
+#[test]
+fn entire_outputs_recalculate_and_undo_as_one_edit() {
+    use litchi_ops::{NewNode, open_bytes};
+    for eager in [false, true] {
+        let book = open_owner(GROUPS, eager);
+        for (area, key, original, next) in [
+            ("C4:C7", "ArrayFormula", "A4:A7*B4:B7", "A4:A7*3"),
+            ("J4:J7", "FoRmUlA", "TABLE(,H4)", "TABLE(,H5)"),
+            ("M4:P7", "formula", "TABLE(H5,H4)", "TABLE(H4,H5)"),
+        ] {
+            let path = format!("/Sheet1/{area}");
+            let same = assign(area, key, original);
+            let change = assign(area, key, next);
+            assert_eq!(
+                book.apply(same.clone()).unwrap().file().to_bytes().unwrap(),
+                GROUPS
+            );
+            let commit = book.apply(change.clone()).unwrap();
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                GROUPS
+            );
+            let bytes = commit.file().to_bytes().unwrap();
+            let saved = open_bytes(bytes.clone()).unwrap();
+            let last = format!("/Sheet1/{}", area.split_once(':').unwrap().1);
+            assert_eq!(text(&saved, &last), "");
+            assert!(
+                saved
+                    .remove(last.as_str())
+                    .unwrap_err()
+                    .message()
+                    .contains(area)
+            );
+            assert_eq!(
+                saved
+                    .apply(change.clone())
+                    .unwrap()
+                    .file()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+            assert!(saved.remove(path.as_str()).is_ok());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = book.batch([change.clone(), same.clone()], mode).unwrap();
+                assert_ne!(batch.file().to_bytes().unwrap(), bytes);
+                assert_eq!(
+                    batch
+                        .patch()
+                        .inverse()
+                        .apply(batch.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    GROUPS
+                );
+            }
+        }
+        let add = NewNode::wire("cell")
+            .prop(Key::wire("arrayformula"), "=A4:A7*2")
+            .prop(Key::wire("ref"), "R4:R7");
+        let added = book.add("/Sheet1", add.clone()).unwrap().file;
+        assert_eq!(
+            property(&added, "/Sheet1/R7", "arrayref").as_deref(),
+            Some("R4:R7")
+        );
+        assert!(added.add("/Sheet1", add).is_err());
+        assert_eq!(text(&added, "/Sheet1/C5"), "60");
+    }
+}
+
+#[test]
+fn new_groups_replay_on_an_empty_sheet() {
+    use litchi_ops::{NewNode, open_bytes};
+    let sheet = create(FileFormat::Xls)
+        .unwrap()
+        .set("/Sheet1/A1", props! {Key::wire("value")=>5})
+        .unwrap()
+        .set(
+            "/Sheet1/B1",
+            props! {Key::wire("arrayformula")=>"A1:A2*2",Key::wire("ref")=>"B1:B2"},
+        )
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "E3:F4")
+                .prop(Key::wire("formula"), "TABLE(A1,A2)"),
+        )
+        .unwrap()
+        .file
+        .set("/Sheet1/E6:F6", props! {Key::wire("formula")=>"TABLE(A1,)"})
+        .unwrap();
+    let file = open_bytes(sheet.to_bytes().unwrap()).unwrap();
+    let check = |book: &litchi_ops::File| {
+        assert_eq!(
+            property(book, "/Sheet1/B2", "arrayref").as_deref(),
+            Some("B1:B2")
+        );
+        for (member, range) in [("F4", "E3:F4"), ("E6", "E6:F6")] {
+            let e = book
+                .remove(format!("/Sheet1/{member}").as_str())
+                .unwrap_err();
+            assert!(e.message().contains(range), "{e}");
+        }
+    };
+    check(&file);
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        check(replay.file());
+    }
+}
+
+#[test]
+fn partial_group_writes_name_the_range_and_keep_independent_formatting() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let book = open_owner(GROUPS, false);
+    for (at, area, key, value) in [
+        ("C5", "C4:C7", "ArRayFormula", "B1*2"),
+        ("C4", "C4:C7", "ArRayFormula", "A4:A7*B4:B7"),
+        ("J5", "J4:J7", "FoRmuLa", "TABLE(,H5)"),
+        ("N5", "M4:P7", "ArrayFormula", "3"),
+    ] {
+        let mut item = assign(at, key, value);
+        let error = book.apply(item.clone()).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(error.message().contains(area), "{error}");
+        for fields in [
+            [(key, value), ("font.bold", "true")],
+            [("font.bold", "true"), (key, value)],
+        ] {
+            item.props = Some(Props::from_wire(fields));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let one = book.apply_with(item.clone(), &warn).unwrap();
+            assert_eq!(one.value().warnings[0].property_wire(), Some(key));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let edited = book.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+                let path = format!("/Sheet1/{at}");
+                assert_eq!(
+                    property(edited.file(), &path, "font.bold").as_deref(),
+                    Some("true")
+                );
+                assert_eq!(text(edited.file(), &path), text(&book, &path));
+            }
+        }
+    }
+}
+
+#[test]
+fn updates_do_not_consume_neighbouring_packed_cells_or_cached_dependents() {
+    use litchi_xls::cell_values::{FormulaCache, Reference, Value};
+    let mut w = litchi_xls::Builder::new();
+    let tab = w.add_worksheet("Sheet1").unwrap();
+    for col in 0..5 {
+        w.write_number(tab, 0, col, f64::from(col + 1)).unwrap();
+    }
+    w.write_formula(tab, 1, 0, "C1+4").unwrap();
+    w.write_formula(tab, 1, 1, "E1+4").unwrap();
+    let mut e = w.build().unwrap().edit().unwrap();
+    for (column, value) in [(0, 7.), (1, 9.)] {
+        e.set_value(
+            tab,
+            Reference::new(1, column).unwrap(),
+            Value::FormulaCache(FormulaCache::Number(value)),
+        )
+        .unwrap();
+    }
+    let source = e.commit().unwrap().into_package().to_bytes().unwrap();
+    let book = open_owner(&source, false);
+    let changed = book.apply(assign("B1:D1", "arrayformula", "A1+1")).unwrap();
+    for (address, result) in [("A1", "1"), ("E1", "5"), ("A2", ""), ("B2", "9")] {
+        assert_eq!(text(changed.file(), &format!("/Sheet1/{address}")), result);
+    }
+    assert_eq!(
+        changed
+            .patch()
+            .inverse()
+            .apply(changed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+}
+
+#[test]
+fn array_formula_names_and_styles_survive_batch_replay() {
+    use litchi_ops::NewNode;
+    let book = create(FileFormat::Xls)
+        .unwrap()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Tax")
+                .prop(Key::wire("ref"), "2"),
+        )
+        .unwrap()
+        .file;
+    let mut add = BatchItem::new("add");
+    add.kind = Some("cell".into());
+    add.parent = Some("/Sheet1".into());
+    add.props = Some(Props::from_wire([
+        ("arrayformula", "'Other'!B1:B2*Tax"),
+        ("ref", "A1:A2"),
+        ("font.bold", "true"),
+    ]));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let change = book
+            .batch(
+                [
+                    add.clone(),
+                    assign("A1:A2", "arrayformula", "'Other'!B1:B2*Tax"),
+                ],
+                mode,
+            )
+            .unwrap();
+        let dump = change.file().dump().unwrap();
+        let restored = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for file in [change.file(), restored.file()] {
+            for (key, value) in [
+                ("arrayref", "A1:A2"),
+                ("formula", "'Other'!B1:B2*Tax"),
+                ("font.bold", "true"),
+            ] {
+                assert_eq!(property(file, "/Sheet1/A2", key).as_deref(), Some(value));
+            }
+        }
+    }
+}
+
+#[test]
+fn conflicting_content_and_invalid_inputs_fail_in_either_order() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let book = open_owner(GROUPS, false);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [
+        ("ArRayFormula", "2+"),
+        ("FoRmuLa", "TABLE(,)"),
+        ("FoRmuLa", "TABLE(H4,H4)"),
+        ("FoRmuLa", "TABLE(,IW2)"),
+    ] {
+        let mut item = assign("J4:J7", key, value);
+        for fields in [
+            [(key, value), ("font.bold", "true")],
+            [("font.bold", "true"), (key, value)],
+        ] {
+            item.props = Some(Props::from_wire(fields));
+            let error = book.apply_with(item.clone(), &warn).expect_err(value);
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(key));
+            assert!(book.batch_with([item.clone()], &warn).is_err());
+            let batch = book
+                .batch_with([item.clone()], &warn.mode(BatchMode::BestEffort))
+                .unwrap();
+            assert!(
+                matches!(&batch.value()[0],litchi_ops::ItemResult::Failed(e) if e.code()==Code::InvalidValue)
+            );
+            assert_eq!(batch.file().to_bytes().unwrap(), GROUPS);
+        }
+    }
+    for other in ["arrayformula", "formula", "value", "clear", "merge"] {
+        for fields in [
+            [("arrayformula", "A1"), (other, "true")],
+            [(other, "true"), ("arrayformula", "A1")],
+        ] {
+            assert!(book.set("/Sheet1/C4:C7", Props::from_wire(fields)).is_err());
+        }
+    }
+}

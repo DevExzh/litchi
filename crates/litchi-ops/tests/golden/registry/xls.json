@@ -697,8 +697,9 @@
         },
         "arrayformula": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "writeType": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "arrayref": {
@@ -1183,7 +1184,7 @@
             "address"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "shift": {
@@ -1343,6 +1344,18 @@
         "value": {
           "type": "scalar",
           "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "formula": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "arrayformula": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": false

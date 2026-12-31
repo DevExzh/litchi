@@ -10416,7 +10416,7 @@ pub mod range {
     use super::*;
 
     /// `arrayformula` (string), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const ARRAYFORMULA: PropKey<Text> = PropKey::new("arrayformula");
 
     /// `border` (enum), scoped to the `range` element.
@@ -10440,7 +10440,7 @@ pub mod range {
     pub const FILL_PATTERN: PropKey<tokens::range::FillPattern> = PropKey::new("fillPattern");
 
     /// `formula` (string), scoped to the `range` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
     /// `merge` (bool), scoped to the `range` element.
