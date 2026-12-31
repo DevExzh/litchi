@@ -170,16 +170,61 @@ pub(super) fn moved_tab(inverse: &[usize]) -> Option<usize> {
     }
 }
 
+/// Chart sheets have tab positions but no cells for a 3-D reference.
+pub(super) fn unavailable_grids<'a>(
+    book: &Workbook,
+    removed: &'a [bool],
+) -> std::borrow::Cow<'a, [bool]> {
+    let mut mask = std::borrow::Cow::Borrowed(removed);
+    for (position, _) in book.chart_sheets() {
+        mask.to_mut()[*position] = true;
+    }
+    mask
+}
+
+/// Only one tab can move across an endpoint. Find its next grid once,
+/// even when many 3-D ranges start or end on the same tab.
+pub(super) fn move_neighbor(
+    book: &Workbook,
+    inverse: &[usize],
+    moved: Option<usize>,
+) -> Option<usize> {
+    let from = moved?;
+    if book.chart_sheets().is_empty() {
+        return None;
+    }
+    let grid = |&i: &usize| {
+        book.sheets()
+            .nth(i)
+            .is_some_and(|tab| tab.kind() != super::Kind::Chart)
+    };
+    if inverse[from] > from {
+        (from + 1..inverse.len()).find(grid)
+    } else {
+        (0..from).rev().find(grid)
+    }
+}
+
 /// Moving an endpoint past the other leaves its former neighbour at the
 /// edge. All other permutations use the two named tabs in their new order.
 pub(super) fn endpoints(
     inverse: &[usize],
     moved: Option<usize>,
+    neighbor: Option<usize>,
     first: usize,
     last: usize,
 ) -> (usize, usize) {
-    let (left, right) =
+    let (mut left, mut right) =
         litchi_ooxml_common::xml::sheet_name::ordered_endpoints(inverse, moved, first, last);
+    if let Some(grid) = neighbor
+        && inverse[first] > inverse[last]
+    {
+        if moved == Some(first) {
+            left = grid.min(last);
+        } else if moved == Some(last) {
+            right = grid.max(first);
+        }
+    }
     (inverse[left], inverse[right])
 }
 

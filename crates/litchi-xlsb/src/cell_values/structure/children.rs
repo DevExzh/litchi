@@ -36,6 +36,7 @@ pub(super) fn collect(
         },
         rt::DRAWING | rt::STRICT_DRAWING => ct::OFC_DRAWING,
         rt::TABLE | rt::STRICT_TABLE => TABLE,
+        crate::xml_maps::SINGLE_CELLS_REL => crate::xml_maps::SINGLE_CELLS_CONTENT_TYPE,
         QUERY | STRICT_QUERY => super::queries::QUERY_TYPE,
         _ => return Ok(false),
     };
@@ -377,7 +378,7 @@ pub(super) fn check_xml<'a>(
     content_type: &str,
     bytes: &'a [u8],
 ) -> Result<Cow<'a, [u8]>> {
-    let xml = xml_for_scan(bytes)?;
+    let xml = crate::package::utils::xml_for_scan(bytes)?;
     if !tables.is_empty()
         && ["chart", "drawing", "controlproperties"]
             .iter()
@@ -393,34 +394,4 @@ pub(super) fn check_xml<'a>(
         ));
     }
     Ok(xml)
-}
-
-/// Excel can store a Power Query DataMashup as UTF-16 custom XML. Only
-/// the dependency scan needs UTF-8. The package keeps the original bytes.
-fn xml_for_scan(data: &[u8]) -> Result<Cow<'_, [u8]>> {
-    let units = match data {
-        [0xff, 0xfe, rest @ ..] | [0xfe, 0xff, rest @ ..] => rest,
-        _ => return Ok(Cow::Borrowed(data)),
-    };
-    let (pairs, tail) = units.as_chunks::<2>();
-    if !tail.is_empty() {
-        return Err(Error::Encoding("truncated UTF-16 XML"));
-    }
-    let mut text = String::new();
-    text.try_reserve_exact(pairs.len().saturating_mul(3))
-        .map_err(|source| Error::Allocation {
-            resource: "XLSB sheet reference XML",
-            source,
-        })?;
-    let words = pairs.iter().map(|&bytes| {
-        if data[0] == 0xff {
-            u16::from_le_bytes(bytes)
-        } else {
-            u16::from_be_bytes(bytes)
-        }
-    });
-    for ch in char::decode_utf16(words) {
-        text.push(ch.map_err(|_error| Error::Encoding("invalid UTF-16 XML"))?);
-    }
-    Ok(Cow::Owned(text.into_bytes()))
 }
