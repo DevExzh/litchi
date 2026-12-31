@@ -263,3 +263,14 @@ fn a_document_without_a_styles_part_keeps_words_own_defaults() {
         assert!(parts(&copy, part).is_empty(), "{part}");
     }
 }
+
+#[test]
+fn an_ordinary_cell_chart_still_has_a_paragraph_after_import() {
+    let cell = "/body/tbl[2]/tr[1]/tc[1]/p[1]";
+    let chart =
+        litchi_ops::NewNode::wire("chart").prop(litchi_ops::Key::wire("data"), "Sales:1,2,3");
+    let file = styled().add(cell, chart).unwrap().file;
+    let copy = replay(&file);
+    assert!(copy.get(&format!("{cell}/chart[1]")).is_ok());
+    assert!(parts(&file, STYLES) == parts(&copy, STYLES));
+}

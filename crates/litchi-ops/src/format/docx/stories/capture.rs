@@ -125,7 +125,8 @@ impl Stories {
             let ordinal = block.ordinal().get() + 1;
             let before = losses.kinds[CHART.trailing_zeros() as usize].0;
             let mut flags = anchors(xml, losses, unit, ordinal);
-            if flags & CHART != 0 {
+            let chart = flags & CHART != 0;
+            if chart {
                 let n = losses.kinds[CHART.trailing_zeros() as usize].0 - before;
                 losses.charts.push((n, unit, ordinal));
             }
@@ -142,6 +143,14 @@ impl Stories {
             let independent = present & !LOCAL == 0 && present != 0 && !section;
             losses.independent |= independent;
             let selected_block = match selection {
+                // The chart writer needs the original paragraph address.
+                // Do not hide it by importing an otherwise ordinary block.
+                Selection::Tables | Selection::Report | Selection::Styled
+                    if chart && present == 0 =>
+                {
+                    losses.chart_table |= selection.styled() && unit == "tbl";
+                    false
+                },
                 Selection::All => present != 0,
                 Selection::Tables | Selection::Report | Selection::Styled => {
                     present != 0
@@ -768,6 +777,7 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 #[derive(Default)]
 pub(crate) struct Losses {
     pub(super) mode: bool,
+    chart_table: bool,
     pub(crate) charts: Vec<(usize, &'static str, usize)>,
     kinds: [(usize, &'static str, usize); 16],
     pub(crate) additional: bool,
@@ -806,6 +816,9 @@ impl Losses {
         kept: Option<&Stories>,
         warn: &mut dyn FnMut(String),
     ) {
+        if self.chart_table {
+            warn("dump used ordinary table commands to keep DOCX charts. Direct borders may override table style borders".into());
+        }
         if self.mode {
             warn("dump skipped an unsupported Word compatibility mode".into());
         }
