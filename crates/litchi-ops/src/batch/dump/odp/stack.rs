@@ -1,8 +1,11 @@
 //! Flatten each sibling list in visible order. Close groups from the right
 //! and inside out, so a completed subtree takes exactly one member slot.
-use super::{ElementKind, Object, ObjectKind, Out, Props, is_connector, put};
+use super::{
+    ElementKind, FrameContent, Object, ObjectKind, Out, Props, content::Content, is_connector, put,
+};
 use crate::format::odp::write::effective;
 use litchi_odp::scene::Scene;
+use std::fmt::Write as _;
 use std::ops::Range;
 
 struct Group<'a> {
@@ -14,11 +17,27 @@ struct Group<'a> {
 pub(super) struct Stack<'a> {
     pub(super) leaves: Vec<(&'a Object, bool)>,
     levels: Vec<Vec<Group<'a>>>,
+    pub(super) wrapper: bool,
+    pub(super) lost_labels: bool,
+    extend: bool,
+    fallback: bool,
 }
 
 impl<'a> Stack<'a> {
-    pub(super) fn new(scene: &Scene, xml: &str, objects: &'a [Object], fallback: bool) -> Self {
-        let mut stack = Self::default();
+    pub(super) fn new(
+        scene: &Scene,
+        xml: &str,
+        objects: &'a [Object],
+        fallback: bool,
+        extend: bool,
+        path: &str,
+        content: &mut Content,
+    ) -> Self {
+        let mut stack = Self {
+            extend,
+            fallback,
+            ..Self::default()
+        };
         if fallback {
             // The required list uses source positions, boxes before lines.
             // Group members may follow as a separate, optional block.
@@ -34,7 +53,7 @@ impl<'a> Stack<'a> {
                 }
             }
         }
-        stack.visit(scene, xml, objects, 0, fallback);
+        stack.visit(scene, xml, objects, 0, &mut path.to_owned(), content);
         stack
     }
 
@@ -44,22 +63,56 @@ impl<'a> Stack<'a> {
         xml: &str,
         siblings: &'a [Object],
         depth: usize,
-        fallback: bool,
+        parent: &mut String,
+        content: &mut Content,
     ) {
+        let fallback = self.fallback && depth == 0;
+        let mut counts = [0; 4];
         for i in effective(&mut siblings.iter(), &[]) {
             let object = &siblings[i];
             if fallback && object.kind() != ObjectKind::Group {
                 continue;
             }
-            if object.kind() == ObjectKind::Group
-                && object.children().len() >= 2
-                && scene.can_recreate_group(xml, object)
-            {
+            let mut group = object.kind() == ObjectKind::Group && object.children().len() >= 2;
+            if group && !scene.can_recreate_group(xml, object) {
+                // The new wrapper can carry its children at their original
+                // positions only when the wrapper itself has no transform.
+                self.wrapper = true;
+                group = self.extend && object.transform().is_none();
+                content.extended |= group;
+            }
+            if group || depth != 0 {
+                let kind = if group {
+                    0
+                } else if is_connector(object) {
+                    1
+                } else if object.content() == FrameContent::Image {
+                    2
+                } else {
+                    3
+                };
+                counts[kind] += 1;
+                // Each completed sibling occupies exactly one slot. Drop
+                // these labels if any group fails to close on this slide.
+                if object.title().is_some() || object.description().is_some() {
+                    let member = depth != 0;
+                    let name = ["group", "connector", "picture", "shape"][kind];
+                    self.lost_labels |= self.fallback
+                        || member && !self.extend
+                        || depth + 2 > litchi_core::selector::limits::MAX_STEPS
+                        || !content.labels(parent, name, counts[kind], object);
+                    content.extended |= member && self.extend;
+                }
+            }
+            if group {
                 if depth == self.levels.len() {
                     self.levels.push(Vec::new());
                 }
                 let start = self.leaves.len();
-                self.visit(scene, xml, object.children(), depth + 1, false);
+                let len = parent.len();
+                let _ = write!(parent, "/group[{}]", counts[0]);
+                self.visit(scene, xml, object.children(), depth + 1, parent, content);
+                parent.truncate(len);
                 self.levels[depth].push(Group {
                     object,
                     leaves: start..self.leaves.len(),
@@ -110,24 +163,6 @@ impl<'a> Stack<'a> {
         effective(&mut emitted, &[]).into_iter().eq(0..count)
     }
 
-    pub(super) fn group_labels(
-        &self,
-        content: &mut super::content::Content,
-        path: &str,
-        base: bool,
-    ) -> bool {
-        let mut lost = false;
-        for (depth, level) in self.levels.iter().enumerate() {
-            for (i, group) in level.iter().enumerate() {
-                if group.object.title().is_some() || group.object.description().is_some() {
-                    lost |=
-                        base || depth != 0 || !content.labels(path, "group", i + 1, group.object);
-                }
-            }
-        }
-        lost
-    }
-
     pub(super) fn close(self, path: &str, prefix: &[usize], out: &mut Out, limit: usize) -> bool {
         if self.levels.is_empty() {
             return false;
@@ -157,7 +192,6 @@ impl<'a> Stack<'a> {
                 removed += object.children().len() - 1;
                 let mut members = (start + 1).to_string();
                 for member in start + 2..=start + object.children().len() {
-                    use std::fmt::Write as _;
                     let _ = write!(members, ",{member}");
                 }
                 let mut props = Props::new();

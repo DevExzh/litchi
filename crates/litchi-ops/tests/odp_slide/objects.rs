@@ -92,3 +92,49 @@ fn unreadable_picture_and_link_do_not_hide_the_next_inline_image() {
         check(result.file(), "/slide[1]/picture[1]", "width", "3cm");
     }
 }
+
+#[test]
+fn nested_labels_follow_sibling_order_inside_extra_wrappers() {
+    let data = PNG.split_once(',').unwrap().1;
+    let group = format!(
+        r#"<d:g d:name="Outer" d:layer="layout"><svg:title>Outside</svg:title>
+      <d:frame d:z-index="2" svg:width="1cm" svg:height="1cm"><d:text-box/><svg:title>Last</svg:title></d:frame>
+      <d:g d:z-index="1"><svg:desc>Inside</svg:desc>
+        <d:line svg:x1="0cm" svg:y1="0cm" svg:x2="1cm" svg:y2="2cm"><svg:desc>Route</svg:desc></d:line>
+        <d:frame svg:width="2cm" svg:height="1cm"><d:image><office:binary-data>{data}</office:binary-data></d:image><svg:title>Logo</svg:title><svg:desc>Mark</svg:desc></d:frame>
+      </d:g>
+      <d:frame d:z-index="0" svg:width="1cm" svg:height="1cm"><d:text-box/><svg:title>First</svg:title></d:frame>
+    </d:g>"#
+    );
+    let source = FLAT.replace("<p:notes>", &format!("{group}<p:notes>"));
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for deck in presentations(&source) {
+        let dump = deck.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("group wrapper"))
+        );
+        assert!(
+            !dump
+                .warnings()
+                .iter()
+                .any(|w| w.message().contains("titles and descriptions"))
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = blank.batch(dump.items(), mode).unwrap();
+            let deck = result.file();
+            for (suffix, key, value) in [
+                ("", "title", "Outside"),
+                ("/shape[1]", "title", "First"),
+                ("/shape[2]", "title", "Last"),
+                ("/group[1]", "description", "Inside"),
+                ("/group[1]/picture[1]", "title", "Logo"),
+                ("/group[1]/picture[1]", "alt", "Mark"),
+                ("/group[1]/connector[1]", "description", "Route"),
+            ] {
+                check(deck, &format!("/slide[1]/group[1]{suffix}"), key, value);
+            }
+        }
+    }
+}

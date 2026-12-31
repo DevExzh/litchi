@@ -197,7 +197,7 @@ fn project(
             out.add("/", ElementKind::Slide, props)
         }
         let mut targets = Targets::default();
-        let mut stack = stack::Stack::new(scene, xml, page.objects(), base);
+        let mut stack = stack::Stack::new(scene, xml, page.objects(), base, extend, &path, content);
         if let Some(plan) = &fallback
             && stack.fit_groups(limit.saturating_sub(out.items.len() + plan.additions.len()))
         {
@@ -385,9 +385,8 @@ fn project(
                     out.add(&path, ElementKind::Picture, props);
                     content.extended = true;
                     picture_count += usize::from(!grouped);
-                    if object.title().is_some() || object.description().is_some() {
-                        lost_labels |=
-                            grouped || !content.labels(&path, "picture", picture_count, object);
+                    if !grouped && (object.title().is_some() || object.description().is_some()) {
+                        lost_labels |= !content.labels(&path, "picture", picture_count, object);
                     }
                     styled_shape |= shape_style;
                     continue;
@@ -396,6 +395,12 @@ fn project(
                 // Preserve the old text-box projection of inline frames.
                 if object.href().is_some() {
                     continue;
+                }
+                if grouped && extend {
+                    // This inline image will be a shape. Member paths based
+                    // on picture slots no longer describe this group.
+                    lost_labels |= content.labels.len() != label_start;
+                    content.labels.truncate(label_start);
                 }
             }
             let direct = if object.style_name().or(object.text_style_name()).is_some()
@@ -574,9 +579,8 @@ fn project(
                 if !grouped {
                     shapes += 1;
                 }
-                if object.title().is_some() || object.description().is_some() {
-                    lost_labels |=
-                        grouped || base || !content.labels(&path, "shape", shapes, object);
+                if !grouped && (object.title().is_some() || object.description().is_some()) {
+                    lost_labels |= base || !content.labels(&path, "shape", shapes, object);
                 }
                 if let Some(class) = object.class() {
                     placeholders |= grouped || !content.role(&path, shapes, class);
@@ -591,11 +595,9 @@ fn project(
             if is_connector(object) {
                 let emitted = prefix[i + 1] != 0;
                 lines += usize::from(emitted && !grouped);
-                if object.title().is_some() || object.description().is_some() {
-                    lost_labels |= base
-                        || grouped
-                        || !emitted
-                        || !content.labels(&path, "connector", lines, object);
+                if !grouped && (object.title().is_some() || object.description().is_some()) {
+                    lost_labels |=
+                        base || !emitted || !content.labels(&path, "connector", lines, object);
                 }
             }
             prefix[i + 1] += prefix[i];
@@ -643,7 +645,8 @@ fn project(
                 );
             }
         }
-        lost_labels |= stack.group_labels(content, &path, base);
+        lost_labels |= stack.lost_labels;
+        let wrapper = stack.wrapper;
         let incomplete = stack.close(&path, &prefix, out, limit);
         if let (Some(plan), Some(start)) = (&mut fallback, group_start) {
             plan.groups(out, start, index, incomplete);
@@ -680,6 +683,7 @@ fn project(
             (embedded, "embedded objects"),
             (media, "audio and video data and position"),
             (lost_pictures, "pictures"),
+            (wrapper, "extra group wrapper content"),
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
             (lost_fill, "fills"),
