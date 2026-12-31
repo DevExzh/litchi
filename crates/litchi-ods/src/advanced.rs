@@ -3342,7 +3342,7 @@ fn sheet_copy_attribute_supported(
         ),
         (
             Table,
-            b"table-cell",
+            b"table-cell covered-table-cell",
             Office,
             b"value-type value boolean-value date-value time-value string-value currency",
         ),

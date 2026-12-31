@@ -135,7 +135,7 @@ impl<'f> Node<'f> {
             item: Item::Cell(CellItem {
                 at: (row, column),
                 cell,
-                has_runs,
+                has_runs: has_runs && cell.is_some_and(|c| c.merge != Merge::Covered),
                 label: OnceLock::new(),
             }),
             sheet,
@@ -341,7 +341,11 @@ impl<'f> Node<'f> {
     /// stored.
     pub(super) fn cell_text(&self) -> Option<Cow<'f, str>> {
         match &self.item {
-            Item::Cell(cell) => Some(Cow::Borrowed(cell.cell.map_or("", |cell| &cell.text))),
+            Item::Cell(cell) => Some(Cow::Borrowed(
+                cell.cell
+                    .filter(|c| c.merge != Merge::Covered)
+                    .map_or("", |cell| &cell.text),
+            )),
             _ => None,
         }
     }
@@ -774,6 +778,13 @@ fn cell_value<'a>(
     let Some(cell) = cell else {
         return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
     };
+    if cell.merge == Merge::Covered && !matches!(key, CellKey::Merge) {
+        return match key {
+            CellKey::Display => Some(Value::Text(Cow::Borrowed(""))),
+            CellKey::Empty => Some(Value::Bool(true)),
+            _ => None,
+        };
+    }
     match key {
         CellKey::Value => match &cell.value {
             CellValue::Empty => None,

@@ -408,7 +408,8 @@ impl Grid<'_> {
             let mut origin = Origin {
                 local: selected,
                 fixed_offsets: named,
-                planes: results.is_some() && (s.local == "table-cell" || named),
+                planes: results.is_some()
+                    && (matches!(s.local.as_str(), "table-cell" | "covered-table-cell") || named),
                 deleted: None,
                 owner: parent.and((named || validation || conditional || map).then_some(index)),
             };

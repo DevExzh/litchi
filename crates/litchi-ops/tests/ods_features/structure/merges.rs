@@ -98,3 +98,52 @@ fn moving_a_covered_line_out_shortens_the_merge_and_frees_the_moved_cells() {
         }
     }
 }
+
+#[test]
+fn hidden_contents_return_after_unmerge() {
+    let rows = r#"<table:table-row xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><table:table-cell table:number-columns-spanned="4" office:value-type="string"><text:p>Heading</text:p></table:table-cell><table:covered-table-cell office:value-type="float" office:value="12"><text:p>12</text:p></table:covered-table-cell><table:covered-table-cell table:formula="of:=[.B1]+10" office:value-type="float" office:value="22"><text:p>22</text:p></table:covered-table-cell><table:covered-table-cell office:value-type="string"><text:p>Hidden</text:p></table:covered-table-cell></table:table-row>"#;
+    let file = input("", "", rows, "", "");
+    let original = file.to_bytes().must();
+    assert_eq!(prop(&file, "/S/C1", "value"), None);
+    assert_eq!(prop(&file, "/S/C1", "merge").as_deref(), Some("A1:D1"));
+    assert_eq!(file.query("cell").must().count(), 1);
+    assert!(!file.text().must().contains("Hidden"));
+    let same = file
+        .set("/S/A1:D1", props! {Key::wire("merge")=>true})
+        .must();
+    assert_eq!(same.to_bytes().must(), original);
+    let edited = file
+        .set("/S/A1:D1", props! {Key::wire("style")=>"Good"})
+        .must();
+    let edited = reopen(&edited, true);
+    assert!(xml(&edited).contains("Hidden"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut item = BatchItem::new("remove");
+        item.path = Some("/S/mergeCell[1]".into());
+        let commit = edited.batch([&item], mode).must();
+        let book = reopen(commit.file(), true);
+        assert_eq!(prop(&book, "/S/B1", "value").as_deref(), Some("12"));
+        assert_eq!(
+            prop(&book, "/S/C1", "formula").as_deref(),
+            Some("of:=[.B1]+10")
+        );
+        assert_eq!(prop(&book, "/S/D1", "value").as_deref(), Some("Hidden"));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .must()
+                .to_bytes()
+                .must(),
+            edited.to_bytes().must()
+        );
+    }
+    let deleted = file.remove("/S/col[A]").must();
+    assert_eq!(prop(&deleted, "/S/A1", "value").as_deref(), Some("12"));
+    assert_eq!(
+        prop(&deleted, "/S/B1", "formula").as_deref(),
+        Some("of:=[.A1]+10")
+    );
+    assert_eq!(prop(&deleted, "/S/C1", "value").as_deref(), Some("Hidden"));
+}
