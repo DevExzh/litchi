@@ -116,10 +116,10 @@ fn excel() -> File {
 fn edits_keep_excel_data_and_unrelated_markup() {
     let source = excel();
     let original = source.to_bytes().unwrap();
-    let xml = super::source::xml(&source);
+    let xml = source::xml(&source);
     let initial = set(Props::from_wire(INITIAL));
     let styled = source.apply(&initial).unwrap();
-    let edited = super::source::xml(styled.file());
+    let edited = source::xml(styled.file());
     assert_eq!(
         xml.split("<cx:axis ").next(),
         edited.split("<cx:axis ").next()
@@ -212,12 +212,12 @@ fn clearing_excel_bounds_titles_and_visibility_restores_the_source_markup() {
     let back = changed.set(path, props! {
         Key::wire("visible") => true, Key::wire("max") => Null, Key::wire("min") => Null, Key::wire("title") => Null
     }).unwrap();
-    assert_eq!(super::source::xml(&back), super::source::xml(&f));
+    assert_eq!(source::xml(&back), source::xml(&f));
 }
 
 #[test]
 fn source_linked_number_format_becomes_explicit_even_when_the_codes_match() {
-    let linked = super::source::alter(&excel(), super::source::PART, |s| {
+    let linked = source::alter(&excel(), source::PART, |s| {
         s.replace(
         "<cx:majorGridlines /><cx:tickLabels />",
         r#"<cx:majorGridlines /><cx:tickLabels /><cx:numFmt formatCode="0.00" sourceLinked="1"/>"#
@@ -225,6 +225,6 @@ fn source_linked_number_format_becomes_explicit_even_when_the_codes_match() {
     });
     let change = set(Props::from_wire([("axisNumFmt", "0.00")]));
     let updated = linked.apply(&change).unwrap();
-    assert!(super::source::xml(updated.file()).contains(r#"sourceLinked="0""#));
+    assert!(source::xml(updated.file()).contains(r#"sourceLinked="0""#));
     assert!(!updated.file().apply(&change).unwrap().value().changed);
 }
