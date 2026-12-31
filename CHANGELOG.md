@@ -1040,6 +1040,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF conversion keeps pictures in headers, footers and table cells, preserves note pictures in DOCX and ODT, and warns about flattened text boxes, omitted pictures and equations.
 - RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
 - PowerPoint ODP files stay editable with linked notes drawings, shape text keeps its first run’s style, and you can edit accessible labels on groups, connectors, charts and pictures. ODF metadata edits preserve Word’s unknown character count.
 - RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.
