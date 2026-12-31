@@ -31,6 +31,36 @@ fn flat_open_retains_explicit_break_offsets_alongside_ordinary_slide_text() {
 }
 
 #[test]
+fn embedded_documents_do_not_supply_pages_or_text_to_the_deck() {
+    let objects = ["<o:chart><text:p>Series</text:p></o:chart>",
+        "<o:spreadsheet><text:p>Cell</text:p></o:spreadsheet>",
+        "<o:presentation><draw:page draw:name=\"inner\"/></o:presentation>"]
+        .map(|body| format!(r#"<draw:frame><draw:object><o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><o:body>{body}</o:body></o:document></draw:object></draw:frame>"#))
+        .concat();
+    let xml = NOTES.replacen("</draw:page>", &format!("{objects}</draw:page>"), 1);
+    let original = FlatPresentation::from_bytes(xml.as_bytes()).unwrap();
+    assert_eq!(
+        original.slide_texts_with_line_breaks(),
+        ["First slide", "Second slide"]
+    );
+    let mut edit = original.edit();
+    edit.replace(1, "", "Updated").unwrap().unwrap();
+    let commit = edit.commit().unwrap();
+    assert!(commit.package().content_xml().contains(&objects));
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().as_bytes(), xml.as_bytes());
+
+    for invalid in [
+        xml.replace("draw:object", "draw:text-box"),
+        xml.replace("Series", "&custom;"),
+        xml.replace("</o:body>", "</o:text>"),
+        xml.replace("</office:body>", "</office:body><office:body/>"),
+    ] {
+        assert!(FlatPresentation::from_bytes(invalid.as_bytes()).is_err());
+    }
+}
+
+#[test]
 fn flat_read_slides_notes_and_byte_exact_noop() {
     let flat = FlatPresentation::from_bytes(FLAT.as_bytes()).unwrap();
     assert_eq!(flat.slide_count(), 1);

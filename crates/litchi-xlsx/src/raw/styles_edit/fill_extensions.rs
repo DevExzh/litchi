@@ -1,8 +1,8 @@
 //! Carry producer markup from a pattern or gradient onto its replacement.
 
 use super::{
-    ByteEdit, Document, Error, Fill, GradientProjection, Result, allocation, apply_edits,
-    expand_empty_pattern, invalid, raw_attributes, rewrite_fill_color_opening,
+    ByteEdit, Document, GradientProjection, Result, allocation, apply_edits, expand_empty_pattern,
+    invalid, new_gradient_stop_markup, qname_prefix, raw_attributes, rewrite_fill_color_opening,
 };
 
 /// Only the generated start tag is searched for delimiters. Its values are
@@ -97,58 +97,66 @@ pub(super) fn preserve(
     apply_edits(&generated, edits, limit)
 }
 
-pub(super) fn removed_color() -> Error {
-    Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedProperty,
-        "replace_fill",
-        "a fill color or gradient stop contains extension data. Keep the fill kind and stop positions",
-    )
-}
-
-/// When the stops have their own extensions, edit the source colors at
-/// their original positions. A replacement must leave each stop in place.
+/// Merge the requested stops into the original markup by position. Only a
+/// surviving stop can inherit the original color's attributes and children.
 pub(super) fn stops(
     input: &[u8],
     document: &Document,
-    child: Option<usize>,
+    child: usize,
     source: &GradientProjection,
-    replacement: &Fill,
+    gradient: &crate::style::cell_format::GradientFill,
     limit: usize,
 ) -> Result<Vec<u8>> {
-    let Fill::Gradient(gradient) = replacement else {
-        return Err(removed_color());
-    };
-    if source.stops.len() != gradient.stops().len()
-        || !source
-            .stops
-            .iter()
-            .zip(gradient.stops())
-            .all(|(old, new)| old.position == new.position())
-    {
-        return Err(removed_color());
-    }
-    let index = child.ok_or_else(|| invalid("missing gradient element"))?;
-    let old = &document.elements[index];
+    let old = &document.elements[child];
     let end = old
         .close_start
         .ok_or_else(|| invalid("missing gradient end tag"))?;
+    let prefix = qname_prefix(&old.qname);
     let mut edits = Vec::new();
     edits
-        .try_reserve_exact(source.stops.len())
-        .map_err(|e| allocation("gradient color edits", e))?;
-    for (from, to) in source.stops.iter().zip(gradient.stops()) {
-        if from.color != to.color() {
-            let item = &document.elements[from.color_element];
+        .try_reserve_exact(source.stops.len() + gradient.stops().len())
+        .map_err(|e| allocation("gradient stop edits", e))?;
+    let insert = |stop, at| -> Result<ByteEdit> {
+        Ok(ByteEdit {
+            start: at,
+            end: at,
+            replacement: new_gradient_stop_markup(prefix, stop, limit)?,
+        })
+    };
+    let mut requested = gradient.stops().iter().peekable();
+    let mut tail = 0;
+    for from in &source.stops {
+        let color = &document.elements[from.color_element];
+        let stop = &document.elements[color
+            .parent
+            .ok_or_else(|| invalid("missing gradient stop"))?];
+        let start = stop.start - old.open_end;
+        tail = stop.end - old.open_end;
+        while let Some(to) = requested.next_if(|to| to.position() < from.position) {
+            edits.push(insert(to, start)?);
+        }
+        let Some(to) = requested.next_if(|to| to.position() == from.position) else {
             edits.push(ByteEdit {
-                start: item.start - old.open_end,
-                end: item.open_end - old.open_end,
+                start,
+                end: tail,
+                replacement: Vec::new(),
+            });
+            continue;
+        };
+        if from.color != to.color() {
+            edits.push(ByteEdit {
+                start: color.start - old.open_end,
+                end: color.open_end - old.open_end,
                 replacement: rewrite_fill_color_opening(
-                    &input[item.start..item.open_end],
+                    &input[color.start..color.open_end],
                     to.color(),
                     limit,
                 )?,
             });
         }
+    }
+    for to in requested {
+        edits.push(insert(to, tail)?);
     }
     apply_edits(&input[old.open_end..end], edits, limit)
 }

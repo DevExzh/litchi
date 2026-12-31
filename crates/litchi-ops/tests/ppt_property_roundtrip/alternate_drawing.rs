@@ -305,6 +305,21 @@ fn ungrouping_a_scaled_table_uses_its_new_frame() {
 }
 
 #[test]
+fn resizing_a_grouped_table_updates_its_alternate_frame() {
+    let file = open("ole/ppt/scaled-tables.ppt");
+    let size = ["width=450pt", "height=220pt"];
+    let release = |slide: usize| {
+        let group = format!("/slide[{slide}]/group[1]");
+        let sized = set(&file, &format!("{group}/table[1]"), &size);
+        set(&sized, &group, &["ungroup=true"])
+    };
+    assert!(frame(&release(1), 1).is_none());
+    let grid = frame(&release(6), 6).unwrap();
+    assert!(grid.contains("cx=\"5715000\""), "{grid}");
+    assert_eq!(grid.matches("<a:gridCol ").count(), 4);
+}
+
+#[test]
 fn joining_populated_cells_lets_powerpoint_grow_the_row() {
     let path = "/slide[1]/table[1]/tr[2]/tc[1]";
     let next = set(&open(GRIDS), path, &["colspan=4"]);

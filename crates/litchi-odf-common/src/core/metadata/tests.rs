@@ -346,15 +346,21 @@ fn parses_namespaces_entities_and_complete_metadata_without_annotation_leakage()
 }
 
 #[test]
-fn word_unknown_character_count_survives_a_title_edit() {
+fn unknown_document_counts_survive_a_title_edit() {
     let xml = concat!(
         r#"<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
         r#"xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/">"#,
-        r#"<office:meta><dc:title>Old</dc:title><m:document-statistic m:character-count="-1" m:word-count="7"/></office:meta></office:document-meta>"#
+        r#"<office:meta><dc:title>Old</dc:title><m:document-statistic m:character-count="-1" "#,
+        r#"m:non-whitespace-character-count="-1" m:page-count="-1" m:row-count="-1" "#,
+        r#"m:cell-count="-1" m:word-count="7"/></office:meta></office:document-meta>"#
     );
     let limits = XmlStreamLimits::default();
     let source = Metadata::from_xml(xml, limits).unwrap();
     assert_eq!(source.statistics.character_count, None);
+    assert_eq!(source.statistics.non_whitespace_character_count, None);
+    assert_eq!(source.statistics.page_count, None);
+    assert_eq!(source.statistics.row_count, None);
+    assert_eq!(source.statistics.cell_count, None);
     assert_eq!(source.statistics.word_count, Some(7));
     let mut current: CoreMetadata = source.clone().into();
     current.title = Some("New".into());
@@ -369,7 +375,7 @@ fn word_unknown_character_count_survives_a_title_edit() {
 #[test]
 fn rejects_invalid_statistic_and_nested_simple_metadata() {
     for xml in [
-        r#"<o:document-meta xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><o:meta><m:document-statistic m:page-count="-1"/></o:meta></o:document-meta>"#,
+        r#"<o:document-meta xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><o:meta><m:document-statistic m:page-count="-2"/></o:meta></o:document-meta>"#,
         r#"<o:document-meta xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="http://purl.org/dc/elements/1.1/"><o:meta><d:title>bad<d:subject>nested</d:subject></d:title></o:meta></o:document-meta>"#,
         r#"<o:document-meta xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><o:meta><m:user-defined>missing name</m:user-defined></o:meta></o:document-meta>"#,
     ] {
