@@ -15,7 +15,7 @@ use crate::slide_order::objects::filter;
 use crate::{RecordType as T, binary_tag_edit, slide::Slide};
 
 pub(super) fn conflict() -> super::Error {
-    unsupported("the clip shares a custom animation sequence; separate the effects in PowerPoint")
+    unsupported("the clip shares an animation sequence. Separate the effects in PowerPoint")
 }
 
 pub(in crate::slide_order) fn legacy(

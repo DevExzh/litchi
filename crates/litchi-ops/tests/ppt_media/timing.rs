@@ -109,3 +109,26 @@ fn removing_an_empty_poster_preserves_the_other_shapes_timing() {
     assert_eq!(ext.animation_hash, before.2);
     assert_eq!(ext.time_node.as_ref().unwrap().children, before.0);
 }
+
+#[test]
+fn shared_sequence_removal_names_the_drawing_instead_of_a_source_assignment() {
+    let file = litchi_ops::open_bytes(MOVIES.to_vec()).unwrap();
+    let error = file.remove("/slide[5]/video[1]").unwrap_err();
+    assert_eq!(error.property_wire(), None);
+    assert!(error.to_string().contains("sequence"), "{error}");
+    let mut item = super::BatchItem::new("set");
+    item.path = Some("/slide[5]/video[1]".into());
+    item.props = Some(Props::from_wire([
+        ("AuToStart", "false"),
+        ("volume", "51"),
+        ("name", "Kept"),
+    ]));
+    let warning = super::Options::new().unsupported(super::Unsupported::Warn);
+    let result = file.batch_with([&item], &warning).unwrap();
+    let path = item.path.as_deref().unwrap();
+    assert_eq!(read(result.file(), path, "name"), "Kept");
+    assert_eq!(read(result.file(), path, "volume"), "51");
+    assert!(
+        matches!(result.value(),[super::ItemResult::Applied(c)] if c.warnings.len()==1 && c.warnings[0].property_wire()==Some("AuToStart"))
+    );
+}

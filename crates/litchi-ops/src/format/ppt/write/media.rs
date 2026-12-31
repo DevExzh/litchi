@@ -155,7 +155,9 @@ impl Input {
             if input.key.is_empty() {
                 input.key = key.to_owned()
             }
-            if input.playback.is_none() && !matches!(e.spec.name, "src" | "poster") {
+            if e.spec.name == "autoPlay"
+                || input.playback.is_none() && !matches!(e.spec.name, "src" | "poster")
+            {
                 input.playback = Some(key.to_owned());
             }
             let s = &mut input.settings;
