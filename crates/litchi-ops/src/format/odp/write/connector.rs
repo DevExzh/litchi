@@ -523,12 +523,16 @@ pub(super) fn set(
                 sites,
             }
         };
-        if values.graphic.is_empty() && values.name.is_none() && values.z_index.is_none() {
+        if values.graphic.is_empty()
+            && values.name.is_none()
+            && values.z_index.is_none()
+            && values.labels.iter().all(Option::is_none)
+        {
             plan.changes.push(change);
         } else {
             plan.cell_text.push(change);
         }
-    } else if values.graphic.is_empty() {
+    } else if values.graphic.is_empty() && values.labels.iter().all(Option::is_none) {
         // A joined item reports a mutation. Let a no-op report its actual
         // result after any earlier writes to the same connector are published.
         plan.separate = true;
