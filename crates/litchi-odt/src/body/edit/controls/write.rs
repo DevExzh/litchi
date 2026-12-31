@@ -1,0 +1,264 @@
+//! Change only current values. A form's reset value is independent in Writer.
+
+use super::super::{BodyEdits, Claim, apply_attribute, end_tag, open_form};
+use super::{Body, Control, NodeId, Ns, Range, Result, invalid, xml};
+use litchi_core::Error;
+
+#[derive(Debug, Default)]
+pub struct Update {
+    pub name: Option<String>,
+    pub value: Option<Value>,
+}
+
+#[derive(Debug)]
+pub enum Value {
+    Text(String),
+    Checked(bool),
+    Result(usize),
+}
+
+// XML parsers normalize literal attribute whitespace to spaces. Encode only
+// the new string, leaving all other attributes and their quoting intact.
+fn string_attribute(
+    tag: &mut String,
+    p: &xml::Prefixes,
+    ns: Ns,
+    key: &str,
+    value: &str,
+) -> Result<()> {
+    xml::check_text(value, "control attribute")?;
+    apply_attribute(tag, p, ns, key, Some(value));
+    if value.contains(['\n', '\t', '\r']) {
+        let (_, range) = xml::attribute_span(tag, &format!("{}:{key}", p.prefix(ns)))
+            .ok_or_else(|| invalid("missing control attribute"))?;
+        let escaped = tag[range.clone()]
+            .replace('\n', "&#10;")
+            .replace('\t', "&#9;")
+            .replace('\r', "&#13;");
+        tag.replace_range(range, &escaped);
+    }
+    Ok(())
+}
+
+impl Control {
+    fn replacement(&self, body: Body<'_>, update: &Update) -> Result<Option<String>> {
+        let source = self.source;
+        let inline = source.parent != NodeId::BODY;
+        let ns = if inline { Ns::Loext } else { Ns::Form };
+        let p = body.prefixes();
+        let xml = body.content();
+        let mut tag = source.tag(xml).to_owned();
+        let name = update
+            .name
+            .as_ref()
+            .filter(|n| Some(*n) != self.name.as_ref());
+        if let Some(name) = name {
+            string_attribute(&mut tag, p, ns, if inline { "alias" } else { "name" }, name)?;
+        }
+        let mut display = None;
+        let mut selection = None;
+        let list = p.is(xml::tag_name(&tag).as_bytes(), Ns::Form, "listbox");
+        let mut changed = false;
+        match &update.value {
+            Some(Value::Checked(checked)) if self.kind == "checkbox" => {
+                if inline {
+                    let state = if *checked {
+                        "checked-state"
+                    } else {
+                        "unchecked-state"
+                    };
+                    let symbol = xml::attribute(&tag, p, ns, state).filter(|s| !s.is_empty());
+                    if self.checked != Some(*checked)
+                        || symbol.as_ref().is_some_and(|s| self.text != *s)
+                    {
+                        let symbol = symbol
+                            .ok_or_else(|| {
+                                Error::Unsupported(
+                                    "set both checkbox symbols in Writer first".into(),
+                                )
+                            })?
+                            .into_owned();
+                        apply_attribute(
+                            &mut tag,
+                            p,
+                            ns,
+                            "checked",
+                            Some(if *checked { "true" } else { "false" }),
+                        );
+                        display = Some(symbol);
+                        changed = true;
+                    }
+                } else if self.checked != Some(*checked) {
+                    apply_attribute(
+                        &mut tag,
+                        p,
+                        ns,
+                        "current-state",
+                        Some(if *checked { "checked" } else { "unchecked" }),
+                    );
+                    changed = true;
+                }
+            },
+            Some(Value::Checked(_)) => {
+                return Err(Error::Unsupported("use checked on a check box".into()));
+            },
+            Some(_) if self.kind == "checkbox" => {
+                return Err(Error::Unsupported(
+                    "use checked to change a check box".into(),
+                ));
+            },
+            Some(Value::Result(_)) if self.kind != "dropdown" => {
+                return Err(Error::Unsupported(
+                    "use result on an unbound drop-down field".into(),
+                ));
+            },
+            Some(value) => {
+                let (text, at) = match value {
+                    Value::Result(i) => (
+                        self.items.get(*i).ok_or_else(|| {
+                            invalid("the selected item is outside the control list")
+                        })?,
+                        Some(*i),
+                    ),
+                    Value::Text(s) => (s, None),
+                    Value::Checked(_) => return Err(invalid("expected a text or selection value")),
+                };
+                xml::check_text(text, "control text")?;
+                if list && self.options.len() != self.items.len() {
+                    return Err(Error::Unsupported(
+                        "choose a single list of options in Writer first".into(),
+                    ));
+                }
+                changed = &self.text != text || at.is_some() && at != self.result;
+                if changed {
+                    if list || inline && self.kind == "dropdown" {
+                        let mut matches = self.items.iter().enumerate().filter(|(_, s)| *s == text);
+                        let selected = at
+                            .or_else(|| matches.next().map(|(i, _)| i))
+                            .ok_or_else(|| invalid("select a label from the control's items"))?;
+                        if at.is_none() && matches.next().is_some() {
+                            return Err(invalid("duplicate drop-down labels are ambiguous"));
+                        }
+                        if list {
+                            selection = Some(selected);
+                        }
+                    }
+                    if inline {
+                        display = Some(text.clone());
+                    } else if !list {
+                        string_attribute(&mut tag, p, ns, "current-value", text)?;
+                    }
+                }
+            },
+            None => {},
+        }
+        if !changed && name.is_none() {
+            return Ok(None);
+        }
+        if changed
+            && (!self.editable
+                || matches!(
+                    self.lock.as_deref(),
+                    Some("contentLocked" | "sdtContentLocked")
+                ))
+        {
+            return Err(Error::Unsupported(
+                "unlock the control or edit its binding or rich content in Writer".into(),
+            ));
+        }
+        if body.has_rebound_prefixes() {
+            return Err(Error::Unsupported(
+                "save the control with consistent namespace prefixes in Writer".into(),
+            ));
+        }
+        let mut cursor = source.open_end as usize;
+        if let Some(text) = display {
+            if self.placeholder {
+                apply_attribute(&mut tag, p, ns, "showing-place-holder", Some("false"));
+            }
+            let empty = tag.ends_with("/>");
+            if empty {
+                tag = open_form(&tag);
+            }
+            tag.push_str(&xml[cursor..self.display.start]);
+            for (i, part) in text.split('\r').enumerate() {
+                if i > 0 {
+                    tag.push_str("&#13;");
+                }
+                xml::encode_text(&mut tag, p, part);
+            }
+            cursor = self.display.end;
+            if empty {
+                tag.push_str(&end_tag(source.tag(xml)));
+            }
+        }
+        if let Some(at) = selection {
+            for (i, range) in self.options.iter().enumerate() {
+                if i != at && Some(i) != self.result {
+                    continue;
+                }
+                tag.push_str(&xml[cursor..range.start]);
+                let mut option = xml[range.clone()].to_owned();
+                apply_attribute(
+                    &mut option,
+                    p,
+                    ns,
+                    "current-selected",
+                    Some(if i == at { "true" } else { "false" }),
+                );
+                tag.push_str(&option);
+                cursor = range.end;
+            }
+        }
+        tag.push_str(&xml[cursor..source.end as usize]);
+        Ok(Some(tag))
+    }
+}
+
+impl BodyEdits {
+    pub(crate) fn edit_control(
+        &mut self,
+        body: Body<'_>,
+        index: usize,
+        update: Option<&Update>,
+    ) -> Result<()> {
+        let c = body
+            .controls()?
+            .get(index)
+            .ok_or_else(|| invalid("unknown Writer control"))?;
+        let range = c.source.range();
+        let replacement = if let Some(update) = update {
+            let Some(bytes) = c.replacement(body, update)? else {
+                return Ok(());
+            };
+            bytes
+        } else {
+            if c.source.parent != NodeId::BODY && !c.editable {
+                return Err(Error::Unsupported(
+                    "remove the nested content from the control in Writer first".into(),
+                ));
+            }
+            if c.referenced
+                || matches!(c.lock.as_deref(), Some("sdtLocked" | "sdtContentLocked"))
+                || body.has_rebound_prefixes()
+            {
+                return Err(Error::Unsupported(
+                    "unlock the control or remove its references in Writer first".into(),
+                ));
+            }
+            if let Some(anchor) = &c.anchor {
+                self.splice_control(body, anchor.clone(), String::new())?;
+            }
+            String::new()
+        };
+        self.splice_control(body, range, replacement)
+    }
+
+    fn splice_control(&mut self, body: Body<'_>, range: Range<usize>, bytes: String) -> Result<()> {
+        let id = NodeId(u32::MAX - self.fields.len() as u32);
+        self.claim(body, id, range.clone(), Claim::Whole)?;
+        self.changed_at(body, range.start);
+        self.fields.push((range, bytes));
+        Ok(())
+    }
+}

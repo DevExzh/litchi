@@ -12,6 +12,7 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+pub mod controls;
 pub(super) mod comment;
 mod defaults;
 pub(super) mod drawing;
