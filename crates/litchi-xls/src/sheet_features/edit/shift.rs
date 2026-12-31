@@ -24,7 +24,31 @@ impl Edit {
     ///
     /// Refuses a protected sheet, cells pushed off the grid, and dependencies
     /// that cannot move intact. The original package remains unchanged.
-    pub fn shift_cells(mut self, sheet: usize, area: Area, direction: CellShift) -> Result<Commit> {
+    pub fn shift_cells(self, sheet: usize, area: Area, direction: CellShift) -> Result<Commit> {
+        self.shift(sheet, Band::new(area, direction))
+    }
+
+    /// Insert or remove whole rows or columns, including their layout.
+    ///
+    /// The start is zero-based. Right and down insert, left and up remove.
+    /// The patch retains the original workbook for undo even when references
+    /// become `#REF!` or a shared formula has to be split.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid spans, protection and dependencies that cannot move intact.
+    pub fn shift_lines(
+        self,
+        sheet: usize,
+        start: u16,
+        count: u16,
+        direction: CellShift,
+    ) -> Result<Commit> {
+        self.shift(sheet, Band::lines(start, count, direction)?)
+    }
+
+    fn shift(mut self, sheet: usize, band: Band) -> Result<Commit> {
+        let area = band.area;
         if area.first_row > area.last_row
             || area.first_column > area.last_column
             || area.last_column > 255
@@ -37,10 +61,9 @@ impl Edit {
         self.ensure_ready()?;
         let (globals, mut layout) = self.sheet(sheet)?;
         merges::editable(&self.stream, &globals, &layout)?;
-        let band = Band::new(area, direction);
         // Remove note objects before another note can move into their cells.
         let mut deleted = Vec::new();
-        if matches!(direction, CellShift::Left | CellShift::Up) {
+        if !band.insert {
             for (_, r) in layout.tail().filter(|(_, r)| r.kind == stream::NOTE) {
                 let bytes = r.payload(&self.stream);
                 if bytes.len() < 8 {
@@ -106,6 +129,10 @@ impl Edit {
                 // even if its own corners are outside the shifted columns.
                 if let Some((0x19, id)) = object.obj {
                     if notes.remove(&id) {
+                        // Excel stops the box at the first row or column when
+                        // the cell moves closer to the edge than the box can.
+                        let dr = dr.max(-i32::from(u16_at(p, 6)));
+                        let dc = dc.max(-i32::from(u16_at(p, 2)));
                         for (offset, delta, max) in
                             [(2, dc, 255), (10, dc, 255), (6, dr, 65535), (14, dr, 65535)]
                         {

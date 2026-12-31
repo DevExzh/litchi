@@ -155,6 +155,21 @@ pub(crate) fn view_json(doc: &Doc, mode: Mode) -> Result<Json> {
     }
 }
 
+fn annotate_objects(out: &mut dyn fmt::Write, objects: Vec<super::Node<'_>>) -> Result<()> {
+    for node in objects {
+        if let super::node::Item::Ole(object) = node.item() {
+            writeln!(
+                out,
+                "[{}] {}",
+                node.path(),
+                object.program.as_deref().unwrap_or_default()
+            )
+            .map_err(sink)?;
+        }
+    }
+    Ok(())
+}
+
 /// Render the four document modes supported by the tier-2 DOC adapter.
 pub(crate) fn view_to<W: fmt::Write>(doc: &Doc, mode: Mode, out: &mut W) -> Result<()> {
     if mode == Mode::Forms {
@@ -173,18 +188,20 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Doc, mode: Mode, out: &mut W) -> Resu
                 if paragraph.contains('\x13') {
                     let parent = super::Node::paragraph(doc, litchi_core::Position::new(index));
                     if let Some(p) = parent.native_paragraph()? {
-                        for node in super::ole::nodes(&parent, p)? {
-                            if let super::node::Item::Ole(object) = node.item() {
-                                writeln!(
-                                    out,
-                                    "[{}] {}",
-                                    node.path(),
-                                    object.program.as_deref().unwrap_or_default()
-                                )
-                                .map_err(sink)?;
-                            }
-                        }
+                        annotate_objects(out, super::ole::nodes(&parent, p)?)?;
                     }
+                }
+            }
+            if doc
+                .parsed()
+                .fields_table()
+                .is_some_and(|t| !t.fields(litchi_doc::FieldStory::Textbox).is_empty())
+                && let Some(boxes) = super::nav::tail(&super::Node::body(doc), &|k| {
+                    k == super::spec::Kind::TextBox
+                })?
+            {
+                for parent in boxes {
+                    annotate_objects(out, super::ole::text_box_nodes(&parent)?)?;
                 }
             }
         },

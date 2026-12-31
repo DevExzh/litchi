@@ -23,6 +23,7 @@
 mod format;
 mod formula_links;
 mod groups;
+pub use groups::FormulaGroup;
 mod layout;
 mod patch_size;
 mod publication;
@@ -4266,7 +4267,7 @@ impl Edit {
     }
 
     pub(crate) fn move_sheet(&mut self, source: usize, destination: usize) -> Result<()> {
-        self.require_tab_edit(false)?;
+        self.require_tab_edit(None)?;
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         if source >= catalog.len() || destination >= catalog.len() {
             return Err(Error::WorksheetNotFound("sheet move position".into()));
@@ -4285,7 +4286,7 @@ impl Edit {
     }
 
     fn reorder(&mut self, order: &[Selector<'_>], movement: tabs::Movement) -> Result<()> {
-        self.require_tab_edit(false)?;
+        self.require_tab_edit(None)?;
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         if order.len() != catalog.len() {
             return Err(Error::refused(
@@ -4344,12 +4345,8 @@ impl Edit {
         name: &str,
         copy: Option<usize>,
     ) -> Result<()> {
-        // An Excel 4 macro tab alone has no VBA module to synchronize.
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
-        self.require_tab_edit(
-            self.source.inner.source_policy.has_vba_project
-                || catalog.iter().any(|tab| tab.kind == 6),
-        )?;
+        self.require_tab_edit(Some(&catalog))?;
         if copy.is_some() {
             tabs::require_untracked(&self.source, "copy sheet")?;
         }
@@ -4412,10 +4409,7 @@ impl Edit {
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         let position = resolve_tab(&catalog, selector)?;
         let tab = &catalog[position];
-        let xlm = tab.kind == 1
-            && !self.source.inner.source_policy.has_vba_project
-            && !catalog.iter().any(|tab| tab.kind == 6);
-        self.require_tab_edit(!xlm)?;
+        self.require_tab_edit(Some(&catalog))?;
         tabs::require_untracked(&self.source, "remove sheet")?;
         let drawings = tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
         let kind = tabs::TabChangeKind::Remove {
@@ -4449,7 +4443,7 @@ impl Edit {
         Ok(())
     }
 
-    fn require_tab_edit(&self, creates_or_destroys: bool) -> Result<()> {
+    fn require_tab_edit(&self, resizing: Option<&[tabs::Tab]>) -> Result<()> {
         self.require_no_tab_change()?;
         if !self.changes.is_empty()
             || !self.structural_changes.is_empty()
@@ -4463,7 +4457,12 @@ impl Edit {
             ));
         }
         self.require_unprotected_tab_structure()?;
-        if creates_or_destroys && !self.source.inner.source_policy.macro_free_workbook {
+        // Excel 4 macro tabs have no VBA module to synchronize. Only adding
+        // or dropping a tab can change the set of modules in a VBA project.
+        if let Some(catalog) = resizing
+            && (self.source.inner.source_policy.has_vba_project
+                || catalog.iter().any(|tab| tab.kind == 6))
+        {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
                 "edit cells",

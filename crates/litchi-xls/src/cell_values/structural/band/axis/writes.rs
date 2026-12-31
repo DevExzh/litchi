@@ -360,6 +360,7 @@ impl Scan {
         Self {
             results: results::Results::for_writes(bounds, renamed),
             band: Band {
+                line: None,
                 area: Area::cell(0, 256),
                 vertical: true,
                 insert: true,

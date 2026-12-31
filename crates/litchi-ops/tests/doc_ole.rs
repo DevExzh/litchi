@@ -142,9 +142,16 @@ fn linked_objects_are_never_extracted() {
     writer.set_stream_metadata(&nested, 5, 17, 31).unwrap();
     let mut out = std::io::Cursor::new(Vec::new());
     writer.write_to(&mut out).unwrap();
-    let file = open_bytes(out.into_inner()).unwrap();
+    let mut bytes = out.into_inner();
+    let file = open_bytes(bytes.clone()).unwrap();
     assert_eq!(property(&file, BOOK, "linked"), "true");
-    assert_eq!(property(&file, BOOK, "display"), "icon");
+    // Word takes the display mode from the field even if ObjInfo disagrees.
+    assert_eq!(property(&file, BOOK, "display"), "content");
+    set_book_display(&mut bytes, 0xff);
+    assert_eq!(
+        property(&open_bytes(bytes).unwrap(), BOOK, "display"),
+        "icon"
+    );
     let dir = tempfile::tempdir().unwrap();
     let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
     assert_eq!(report.skipped[0].node, BOOK);
@@ -226,5 +233,148 @@ fn a_read_only_property_warns_without_hiding_the_next_removal() {
         assert_eq!(item.warnings[0].property_wire(), Some("PrOgId"));
         assert_eq!(property(commit.file(), BOOK, "progId"), "Excel.Sheet.12");
         assert_eq!(commit.file().query("ole").unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn word_background_can_share_an_anchored_shape_id() {
+    // Word can reuse the ID of a picture or text box for the drawing background.
+    let mut bytes = WORD.to_vec();
+    let background = [0x12, 0, 0x0a, 0xf0, 8, 0, 0, 0, 1, 4, 0, 0, 0, 14, 0, 0];
+    let at = bytes
+        .windows(background.len())
+        .position(|s| s == background)
+        .unwrap();
+    let path = "/body/p[4]/picture[1]";
+    for id in [2, 3] {
+        bytes[at + 8] = id;
+        let file = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(file.query("picture").unwrap().count(), 4);
+        assert_eq!(file.query("ole").unwrap().count(), 2);
+        assert_eq!(file.query("textbox").unwrap().count(), 1);
+        assert!(property(&file, path, "alt").starts_with("FLOATING_ALT"));
+        let props = litchi_ops::Props::from_wire([("alt", "New caption")]);
+        let edited = file.set(path, &props).unwrap();
+        assert_eq!(property(&edited, path, "alt"), "New caption");
+        assert_eq!(property(&edited, BOOK, "fileSize"), "18372");
+        let same = edited.set(path, &props).unwrap();
+        assert!(same.to_bytes().unwrap() == edited.to_bytes().unwrap());
+        let mut set = BatchItem::new("set");
+        set.path = Some(path.into());
+        set.props = Some(props);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch(std::slice::from_ref(&set), mode).unwrap();
+            assert!(result.file().to_bytes().unwrap() == edited.to_bytes().unwrap());
+            let undone = result.patch().inverse().apply(result.file()).unwrap();
+            assert!(undone.to_bytes().unwrap() == bytes);
+        }
+    }
+}
+
+const BOXES: &[u8] = include_bytes!("../../../test-data/ole/doc/objects/boxes.doc");
+
+#[test]
+fn text_box_objects_are_numbered_within_their_own_box() {
+    let file = open_bytes(BOXES.to_vec()).unwrap();
+    let boxes = [
+        ("/body/textbox[1]/ole[1]", "30pt"),
+        ("/body/textbox[1]/ole[2]", "40pt"),
+        ("/body/textbox[2]/ole[1]", "50pt"),
+    ];
+    let paths: Vec<_> = file
+        .query("ole")
+        .unwrap()
+        .map(|n| n.unwrap().path().to_string())
+        .collect();
+    assert_eq!(paths.len(), 5);
+    let annotated = file.view(Mode::Annotated).unwrap();
+    for (path, width) in boxes {
+        assert!(paths.iter().any(|v| v == path));
+        assert_eq!(property(&file, path, "width"), width);
+        assert!(annotated.contains(&format!("[{path}] Excel.Sheet.12")));
+        let error = file.remove(path).unwrap_err();
+        assert!(error.message().contains("outside the DOC body"), "{error}");
+    }
+    let first = file.get("/body/textbox[1]").unwrap();
+    assert_eq!(first.view().child_count().unwrap(), Some(2));
+    assert_eq!(first.view().children().count(), 2);
+    assert!(file.get("/body/textbox[2]/ole[2]").is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(report.saved.len(), 5, "{report:?}");
+    let last = report.saved.iter().find(|f| f.node == boxes[2].0).unwrap();
+    assert!(
+        std::fs::read(&last.path).unwrap()
+            == stream(BOXES, &["ObjectPool", "_1860247804", "Package"])
+    );
+    let workbook = dir.path().join("second.xlsx");
+    file.extract(boxes[1].0, &workbook, Overwrite::Refuse)
+        .unwrap();
+    assert!(
+        std::fs::read(workbook).unwrap()
+            == stream(BOXES, &["ObjectPool", "_1860247803", "Package"])
+    );
+    assert!(file.to_bytes().unwrap() == BOXES);
+}
+
+#[test]
+fn word_supplies_the_display_mode_even_without_object_info() {
+    let file = open_bytes(BOXES.to_vec()).unwrap();
+    assert_eq!(
+        property(&file, "/body/textbox[1]/ole[1]", "display"),
+        "content"
+    );
+    assert_eq!(
+        property(&file, "/body/textbox[1]/ole[2]", "display"),
+        "icon"
+    );
+    assert_eq!(
+        property(&file, "/body/textbox[2]/ole[1]", "display"),
+        "content"
+    );
+}
+
+fn set_book_display(bytes: &mut [u8], mode: u8) {
+    let field = [0x13, 0x3a, 0x14, 0, 0x15, 0x8c];
+    let at = bytes.windows(field.len()).position(|s| s == field).unwrap();
+    bytes[at + 3] = mode;
+}
+
+#[test]
+fn only_an_unset_separator_uses_the_object_storage_default() {
+    for (mode, display) in [(0x81, "icon"), (0x80, "content"), (0xff, "content")] {
+        let mut bytes = WORD.to_vec();
+        set_book_display(&mut bytes, mode);
+        let file = open_bytes(bytes).unwrap();
+        assert_eq!(property(&file, BOOK, "display"), display);
+        assert_eq!(property(&file, CHART, "display"), "content");
+    }
+}
+
+#[test]
+fn tracked_object_removal_identifies_the_overlapping_revision() {
+    let file = open_bytes(BOXES.to_vec()).unwrap();
+    for (path, change) in [
+        ("/body/p[1]/ole[1]", "tracked insertion /revision[1]"),
+        ("/body/p[1]/ole[2]", "tracked deletion /revision[3]"),
+    ] {
+        let err = file.remove(path).unwrap_err();
+        assert!(err.message().contains(change), "{err}");
+        assert!(err.message().contains("Accept or reject"), "{err}");
+        let mut bad = BatchItem::new("remove");
+        bad.path = Some(path.into());
+        let mut good = BatchItem::new("set");
+        good.path = Some("/body/p[4]".into());
+        good.props = Some(litchi_ops::Props::from_wire([("text", "Edited")]));
+        let items = [good, bad];
+        let atomic = file.batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(atomic.item(), Some(1));
+        assert_eq!(atomic.message(), err.message());
+        let best = file.batch(&items, BatchMode::BestEffort).unwrap();
+        assert!(matches!(best.value()[0], ItemResult::Applied(_)));
+        assert!(matches!(&best.value()[1], ItemResult::Failed(e) if e.message() == err.message()));
+        assert_eq!(best.file().query("ole").unwrap().count(), 5);
+        let undone = best.patch().inverse().apply(best.file()).unwrap();
+        assert!(undone.to_bytes().unwrap() == BOXES);
     }
 }

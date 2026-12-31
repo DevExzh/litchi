@@ -328,7 +328,7 @@ fn step_warning(edit: &Edit) -> Option<Error> {
     }
 
     #[cfg(feature = "rtf")]
-    if let Some(warning) = edit.bookmark_warning() {
+    if let Some(warning) = edit.edit_warning() {
         return Some(warning.clone());
     }
 
@@ -757,10 +757,7 @@ fn formula_warning(
         use litchi_sheet::formula::Expr;
         // TABLE has its own input-cell grammar. A general expression
         // parser would also accept missing or out-of-grid inputs.
-        #[cfg(feature = "xlsb")]
-        if format == litchi_core::FileFormat::Xlsb
-            && crate::format::xlsb::write::table_arguments(text.trim_start()).is_some()
-        {
+        if crate::format::workbook::formula_input::table_arguments(text.trim_start()).is_some() {
             return false;
         }
         let text = crate::format::workbook::formula_input::expression(text);
