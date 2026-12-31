@@ -478,6 +478,8 @@ pub(crate) enum WidthEffect {
 /// Orthogonal effects on one effective column-property record.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ColumnAction {
+    /// A separate command owns this column even when its neighbors match.
+    pub(crate) separate: bool,
     pub(crate) hidden: Option<bool>,
     pub(crate) width: Option<WidthEffect>,
     pub(crate) style: Option<StyleEffect>,
@@ -491,6 +493,7 @@ impl ColumnAction {
     #[cfg(test)]
     pub(crate) const fn hide() -> Self {
         Self {
+            separate: false,
             hidden: Some(true),
             width: None,
             style: None,
@@ -504,6 +507,7 @@ impl ColumnAction {
     #[cfg(test)]
     pub(crate) const fn show() -> Self {
         Self {
+            separate: false,
             hidden: Some(false),
             width: None,
             style: None,

@@ -67,6 +67,9 @@ impl Band {
 pub(in crate::batch::dump) struct Formats {
     omitted: super::Omissions,
     replacements: HashMap<(usize, Column), Vec<Band>>,
+    // A standard width has no layout command to replace. Insert these
+    // formats only in the optional plan, immediately after sheet creation.
+    standalone: Vec<(usize, Column)>,
 }
 
 // Column commands keep their original first column after ordering.
@@ -82,7 +85,7 @@ fn first_column(path: &str) -> Option<(usize, Column)> {
 }
 
 impl Formats {
-    pub(super) fn record(&mut self, layout: &Band, bands: Vec<Band>) {
+    pub(super) fn record(&mut self, layout: &Band, mut bands: Vec<Band>) {
         let mut kept = false;
         for part in &bands {
             if part.format.is_some() {
@@ -96,6 +99,10 @@ impl Formats {
             }
         }
         if kept {
+            if layout.is_empty() {
+                bands.retain(|band| band.format.is_some());
+                self.standalone.push((layout.sheet, layout.first));
+            }
             self.replacements
                 .insert((layout.sheet, layout.first), bands);
         }
@@ -234,11 +241,14 @@ impl Formats {
             self.omitted.emit(out);
             return false;
         }
-        let extra: usize = self
-            .replacements
-            .values()
-            .map(|parts| parts.len() - 1)
-            .sum();
+        // Every split costs len - 1 extra slots. A standalone group also
+        // needs its first slot because there is no width command to replace.
+        let extra = self.standalone.len()
+            + self
+                .replacements
+                .values()
+                .map(|parts| parts.len() - 1)
+                .sum::<usize>();
         if out.items.len() + extra > SemanticLimits::default().max_operations() {
             self.omitted.emit(out);
             return false;
@@ -272,23 +282,48 @@ impl Formats {
             self.omitted.emit(out);
             return false;
         }
+        // Append only the extra bands and permute their indices. A second
+        // command buffer would duplicate every cell for even one column.
         let mut old = Vec::new();
-        let mut result = Vec::with_capacity(out.items.len() + extra);
-        for item in std::mem::take(&mut out.items) {
-            if let Some(parts) = item
+        let mut order = Vec::with_capacity(out.items.len() + extra);
+        out.items.reserve_exact(extra);
+        let mut standalone = self.standalone.into_iter().peekable();
+        // The blank replay workbook already has sheet 1. Each sheet add
+        // opens the next tab, even when the first tab needs no rename.
+        let mut sheet = 0;
+        for i in 0..out.items.len() {
+            let item = &out.items[i];
+            order.push(i);
+            if standalone.peek().is_some()
+                && (item.dump_version.is_some() || item.kind.as_deref() == Some("sheet"))
+            {
+                sheet += 1;
+                while let Some(key) = standalone.next_if(|key| key.0 == sheet) {
+                    if let Some(parts) = self.replacements.remove(&key) {
+                        old.push((order.len(), parts.len(), None));
+                        order.extend(out.items.len()..out.items.len() + parts.len());
+                        out.items.extend(parts.into_iter().map(Band::command));
+                    }
+                }
+            } else if let Some(parts) = item
                 .path
                 .as_deref()
                 .and_then(first_column)
                 .and_then(|key| self.replacements.remove(&key))
             {
-                old.push((result.len(), parts.len(), item));
-                result.extend(parts.into_iter().map(Band::command));
-            } else {
-                result.push(item);
+                let mut parts = parts.into_iter().map(Band::command);
+                if let Some(first) = parts.next() {
+                    let original = std::mem::replace(&mut out.items[i], first);
+                    old.push((order.len() - 1, 1 + parts.len(), Some(original)));
+                    order.extend(out.items.len()..out.items.len() + parts.len());
+                    out.items.extend(parts);
+                }
             }
         }
-        let explicit = protect_cells(&mut result, &selected);
-        out.items = result;
+        if extra != 0 {
+            super::order::permute(&mut out.items, &mut vec![0; order.len()], order);
+        }
+        let explicit = protect_cells(&mut out.items, &selected);
         let bound = history::with_reports(&out.items, growth);
         if bound.fits() || (verify && verify_formats(out, bound)) {
             return true;
@@ -302,6 +337,7 @@ impl Formats {
                 .retain(&mut |k, _| k != "numberformat");
         }
         // Restore whole bands without splicing the grid once per column.
+        // Count every visited command, including those already discarded.
         let mut index = 0;
         let mut until = 0;
         let mut old = old.into_iter().peekable();
@@ -310,9 +346,13 @@ impl Formats {
             index += 1;
             if old.peek().is_some_and(|(start, _, _)| *start == at) {
                 let (_, size, original) = old.next().unwrap();
-                *item = original;
                 until = at + size;
-                true
+                if let Some(original) = original {
+                    *item = original;
+                    true
+                } else {
+                    false
+                }
             } else {
                 at >= until
             }
@@ -348,6 +388,10 @@ fn verify_formats(out: &Out, bound: history::Bound) -> bool {
 }
 
 impl Band {
+    pub(super) fn is_empty(&self) -> bool {
+        self.width.is_none() && !self.hidden && !self.collapsed && self.level == 0
+    }
+
     pub(super) fn new(
         sheet: usize,
         col: litchi_xlsx::Column<'_>,
@@ -358,7 +402,12 @@ impl Band {
             sheet,
             first: col.index(),
             last,
-            width: col.own_width(),
+            // Styling an implicit column requires its width in the same edit.
+            width: if format.is_some() {
+                col.width()
+            } else {
+                col.own_width()
+            },
             format,
             level: col.outline().get(),
             hidden: col.hidden(),
@@ -624,4 +673,48 @@ fn independent_format_assignments_share_one_verification() {
     trial::REPLAYS.set(0);
     assert!(verify_formats(&out, history::estimate(&out.items)));
     assert_eq!(trial::REPLAYS.get(), 2);
+}
+
+#[cfg(test)]
+#[test]
+fn rollback_drops_standalone_formats_and_restores_a_later_split_band() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.items.push(super::super::meta());
+    let mut formats = Formats::default();
+    let band = |first, last, width: Option<f64>, code: Option<&str>| Band {
+        sheet: 1,
+        first: Column::new(first).unwrap(),
+        last: Column::new(last).unwrap(),
+        width: width.map(|w| litchi_xlsx::Width::new(w).unwrap()),
+        format: code.map(Into::into),
+        level: 0,
+        hidden: false,
+        collapsed: false,
+    };
+    let end = Column::LAST.get();
+    for (first, last, width) in [(0, 1, None), (2, end, Some(12.0))] {
+        let layout = band(first, last, width, None);
+        let stored = width.or(Some(9.140625));
+        formats.record(
+            &layout,
+            vec![
+                band(first, first, stored, Some("0%")),
+                band(first + 1, last, stored, Some("0.0%")),
+            ],
+        );
+        if !layout.is_empty() {
+            out.items.push(layout.command());
+        }
+    }
+    for row in 1..=125 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), row),
+        );
+    }
+    let before = out.items.clone();
+    COMMANDS.set(0);
+    assert!(!formats.apply(&mut out, 0, false));
+    assert_eq!(COMMANDS.get(), 4);
+    assert_eq!(out.items, before);
 }

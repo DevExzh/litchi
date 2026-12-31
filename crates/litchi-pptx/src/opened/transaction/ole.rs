@@ -166,18 +166,19 @@ impl Frame<'_> {
             cy = cy,
             uri = uri,
             object_id = object_id,
-            preview = picture_xml(self.bounds, self.name, image_id, self.preview_id, None),
+            preview = picture_xml(self.bounds, self.name, image_id, self.preview_id, None, ""),
             prog_id = self.prog_id,
             label = self.label,
         )
     }
 }
-fn picture_xml(
+pub(super) fn picture_xml(
     (x, y, cx, cy): (i64, i64, i64, i64),
     name: &str,
     image_id: &str,
     preview_id: u32,
     standalone: Option<Conformance>,
+    description: &str,
 ) -> String {
     let bindings = standalone.map_or_else(String::new, |kind| {
         let (pml, dml, rel) = conformance_namespaces(kind);
@@ -185,11 +186,12 @@ fn picture_xml(
     });
     format!(
         concat!(
-            r#"<p:pic{bindings}><p:nvPicPr><p:cNvPr id="{preview_id}" name="{name}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+            r#"<p:pic{bindings}><p:nvPicPr><p:cNvPr id="{preview_id}" name="{name}"{description}/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
             r#"<p:blipFill><a:blip r:embed="{image_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
             r#"<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
         ),
         preview_id = preview_id,
+        description = description,
         bindings = bindings,
         name = escape_attribute(name),
         image_id = image_id,
@@ -586,6 +588,7 @@ impl Edit {
                             &new_id,
                             next_drawing_id(xml, 1)?,
                             Some(conformance),
+                            "",
                         ),
                     );
                 }

@@ -526,3 +526,30 @@ fn inserted_rows_with_data_and_multiple_blank_rows_expire_affected_results() -> 
     }
     Ok(())
 }
+
+#[test]
+fn a_full_ordinary_grid_accepts_removal_before_reinsertion() -> Result<()> {
+    let xml = ordinary_content(
+        r#"<t:table-row t:number-rows-repeated="1048576"><t:table-cell/></t:table-row>"#,
+    )
+    .replace("xmlns:t=", "xmlns:table=")
+    .replace("t:table", "table:table")
+    .replace("t:name", "table:name")
+    .replace("t:number", "table:number");
+    let source = package_with_content(&xml);
+    let snapshot = Package::from_bytes(&source)?;
+    let mut edit = snapshot.edit()?;
+    edit.edit_logical_rows(
+        "Data",
+        &[
+            LogicalRowOperation::Remove { at: 0, count: 1 },
+            LogicalRowOperation::Insert {
+                at: 0,
+                rows: vec![text_row("first")],
+            },
+        ],
+    )?;
+    let changed = edit.commit()?;
+    assert!(changed.diagnostics().changed());
+    Ok(())
+}

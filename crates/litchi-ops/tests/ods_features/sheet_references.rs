@@ -614,3 +614,19 @@ fn calc_shortcut_placeholders_and_range_usage_survive_sheet_edits() {
         );
     }
 }
+
+#[test]
+fn calc_shortcut_placeholder_survives_removal_of_a_formula_input() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/odf/corpus/calc-formulas.ods"
+    ))
+    .must();
+    let after = file.remove("/Sheet1/row[2]").must();
+    assert_eq!(part(&after, "Configurations2/accelerator/current.xml"), "");
+    let text = xml(&after);
+    assert!(text.contains("SQRT([.A1]*[.A1]+[.#REF!]*[.#REF!])"));
+    assert!(text.contains("SUM([.A1:.A1])"));
+    assert_eq!(prop(&after, "/Sheet1/A2", "cachedValue"), None);
+    assert_eq!(prop(&after, "/Sheet1/A3", "cachedValue"), None);
+}

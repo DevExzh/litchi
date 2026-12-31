@@ -33,7 +33,7 @@ impl Node<'_> {
         let Item::Sheet(sheet) = self.item() else {
             return None;
         };
-        column.own_width()?;
+        column.width()?;
         #[cfg(test)]
         DECODES.set(DECODES.get() + 1);
         let code = sheet.grid.get()?.column_code(column)?;
