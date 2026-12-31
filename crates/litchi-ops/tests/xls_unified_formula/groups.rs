@@ -619,3 +619,24 @@ fn array_results_fit_the_regenerated_dimensions() {
         );
     }
 }
+
+#[test]
+fn a_constant_array_retains_its_formula_on_read_and_replay() {
+    let source = create(FileFormat::Xls).unwrap();
+    let step = source
+        .apply(assign("B2:C3", "arrayformula", "{1,2;3,4}*A1"))
+        .unwrap();
+    let book = open_owner(&step.file().to_bytes().unwrap(), false);
+    assert_eq!(
+        property(&book, "/Sheet1/C3", "formula").as_deref(),
+        Some("{1,2;3,4}*A1")
+    );
+    let dump = book.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = source.batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            property(replay.file(), "/Sheet1/B2", "formula"),
+            property(&book, "/Sheet1/C3", "formula")
+        );
+    }
+}
