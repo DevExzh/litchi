@@ -18,6 +18,9 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
         b"plotArea" => "dTable spPr extLst",
         b"layout" => "manualLayout extLst",
         b"manualLayout" => "layoutTarget xMode yMode wMode hMode x y w h extLst",
+        b"axis" => {
+            "catScaling valScaling title units majorGridlines minorGridlines majorTickMarks minorTickMarks tickLabels numFmt spPr txPr extLst"
+        },
         b"plotAreaRegion" => "plotSurface series extLst",
         b"plotSurface" => "spPr extLst",
         b"upDownBars" => "gapWidth upBars downBars extLst",

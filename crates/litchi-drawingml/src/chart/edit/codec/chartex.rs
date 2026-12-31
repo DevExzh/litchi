@@ -2,11 +2,13 @@
 use super::{
     Document,
     NamespaceKind::{Chart, Drawing},
-    element,
+    element, escape_xml,
     order::Patch,
+    replace_text,
 };
+use crate::chart::authoring::{Appearance, Kind, Line, Spec};
 use crate::chart::chartex::Settings;
-use crate::chart::edit::formatting::{Area, Font};
+use crate::chart::edit::formatting::{Area, Color, Fill, Font};
 use crate::{Error, Result};
 
 impl Settings {
@@ -21,18 +23,7 @@ impl Settings {
         plot: &Area,
         title: &Font,
     ) -> Result<Vec<u8>> {
-        let mut doc = Document::parse(xml)?;
-        if doc.namespace_uri(&doc.node(doc.root).qname)
-            != Some(crate::chart::chartex::NAMESPACE.as_bytes())
-        {
-            return Err(Error::Invalid("expected an extended chart".into()));
-        }
-        doc.extended = true;
-        let mut patch = Patch {
-            doc,
-            xml: xml.to_vec(),
-            worksheet: false,
-        };
+        let mut patch = Patch::extended(xml)?;
         patch.area(patch.doc.root, chart)?;
         if *plot != Area::default() {
             let region = patch
@@ -56,6 +47,21 @@ impl Settings {
 }
 
 impl Patch {
+    fn extended(xml: &[u8]) -> Result<Self> {
+        let mut doc = Document::parse(xml)?;
+        if doc.namespace_uri(&doc.node(doc.root).qname)
+            != Some(crate::chart::chartex::NAMESPACE.as_bytes())
+        {
+            return Err(Error::Invalid("expected an extended chart".into()));
+        }
+        doc.extended = true;
+        Ok(Self {
+            doc,
+            xml: xml.to_vec(),
+            worksheet: false,
+        })
+    }
+
     // Excel uses the text of txPr once it is present, even if txData
     // already supplies a literal value. A default-only paragraph hides it.
     fn literal_title(&mut self, title: usize) -> Result<()> {
@@ -88,6 +94,211 @@ impl Patch {
         let mut run = element(&a, "rPr", "", "");
         run.push_str(&element(&a, "t", "", text));
         self.child_with_body(*paragraphs.first().ok_or_else(missing)?, "r", &run)?;
+        Ok(())
+    }
+}
+
+impl Spec {
+    /// Patch the changed category and primary value axis fields of a ChartEx part.
+    /// Other chart properties, including the source data, stay in their original form.
+    ///
+    /// # Errors
+    /// Returns an error when the axis or literal title cannot be identified uniquely.
+    pub fn patch_extended_axes(&self, xml: &[u8], old: &Self) -> Result<Vec<u8>> {
+        let mut patch = Patch::extended(xml)?;
+        let plot = patch.doc.plot_area()?;
+        let default = Settings::default();
+        let before = old.extended_settings().unwrap_or(&default);
+        let after = self.extended_settings().unwrap_or(&default);
+        let font = &after.text.axis;
+        let style = *font != before.text.axis;
+        let mut axes = [None; 2];
+        for id in patch.doc.children(plot, b"axis", Chart) {
+            let numeric = patch.doc.child(id, b"valScaling", Chart)?.is_some();
+            if numeric
+                && self.variant().kind == Kind::Pareto
+                && patch.doc.child(id, b"units", Chart)?.is_some()
+            {
+                continue;
+            }
+            if numeric == patch.doc.child(id, b"catScaling", Chart)?.is_some()
+                || axes[usize::from(numeric)].replace(id).is_some()
+            {
+                return Err(Error::Invalid("ambiguous extended chart axes".into()));
+            }
+        }
+        // Editing a subtree can change every subsequent node index.
+        let mut ordered = [(axes[0], 0), (axes[1], 1)];
+        if ordered[0].0 < ordered[1].0 {
+            ordered.swap(0, 1);
+        }
+        for (id, i) in ordered {
+            if i == 1 && self.variant().kind == Kind::Funnel {
+                continue;
+            }
+            let id = id.ok_or_else(|| Error::Invalid("missing extended chart axis".into()))?;
+            if before.hidden[i] != after.hidden[i] {
+                if after.hidden[i] {
+                    patch.attr(id, "hidden", "1")?;
+                } else {
+                    let (range, _) = patch.removal(id, "hidden")?;
+                    patch.replace(super::replace_range(&patch.xml, range, b"")?)?;
+                }
+            }
+            if i == 1 {
+                patch.value_axis(id, old.appearance(), self.appearance(), before, after)?;
+            }
+            let (from, to) = if i == 0 {
+                (old.category_axis_title(), self.category_axis_title())
+            } else {
+                (old.value_axis_title(), self.value_axis_title())
+            };
+            if style {
+                patch.font(id, font)?;
+            }
+            if to.is_none() && from.is_some() {
+                let title = patch.child(id, "title")?;
+                if let Some(tx) = patch.doc.child(title, b"tx", Chart)?
+                    && let Some(data) = patch.doc.child(tx, b"txData", Chart)?
+                    && patch.doc.child(data, b"f", Chart)?.is_some()
+                {
+                    return Err(Error::Invalid(
+                        "clearing the linked axis title would remove its formula".into(),
+                    ));
+                }
+                patch.remove(id, "title")?;
+            } else if let Some(text) = to
+                && (style || from != to)
+            {
+                patch.axis_title(
+                    id,
+                    text,
+                    from != to,
+                    if style { font } else { &default.text.axis },
+                )?;
+            }
+        }
+        Ok(patch.xml)
+    }
+}
+
+impl Patch {
+    fn value_axis(
+        &mut self,
+        id: usize,
+        a: &Appearance,
+        b: &Appearance,
+        before: &Settings,
+        after: &Settings,
+    ) -> Result<()> {
+        let scaling = self.child(id, "valScaling")?;
+        let mut attributes = Vec::new();
+        for (name, from, to) in [
+            ("max", a.axis_max, b.axis_max),
+            ("min", a.axis_min, b.axis_min),
+            ("majorUnit", a.major_unit, b.major_unit),
+            ("minorUnit", before.minor_unit(), after.minor_unit()),
+        ] {
+            if from != to {
+                if let Some(value) = to {
+                    attributes.push(self.update().attribute(
+                        scaling,
+                        name,
+                        &value.to_string(),
+                        false,
+                    )?);
+                } else {
+                    attributes.push(self.removal(scaling, name)?);
+                }
+            }
+        }
+        if !attributes.is_empty() {
+            self.replace(super::apply_ranges(&self.xml, attributes)?)?;
+        }
+        if before.text.number_format != after.text.number_format
+            || before.linked_number_format != after.linked_number_format
+        {
+            if let Some(code) = &after.text.number_format {
+                let fmt = self.child(id, "numFmt")?;
+                self.attr(fmt, "formatCode", code)?;
+                self.attr(fmt, "sourceLinked", "0")?;
+            } else {
+                self.remove(id, "numFmt")?;
+            }
+        }
+        if a.hide_gridlines != b.hide_gridlines || a.gridlines != b.gridlines {
+            self.grid(
+                id,
+                "majorGridlines",
+                !b.hide_gridlines,
+                b.gridlines.as_ref().and_then(Option::as_ref),
+            )?;
+        }
+        if a.minor_gridlines != b.minor_gridlines {
+            self.grid(
+                id,
+                "minorGridlines",
+                b.minor_gridlines.is_some(),
+                b.minor_gridlines.as_ref().and_then(Option::as_ref),
+            )?;
+        }
+
+        Ok(())
+    }
+
+    fn removal(&self, id: usize, key: &str) -> Result<(std::ops::Range<usize>, String)> {
+        let attr = self
+            .doc
+            .find_attribute(&self.xml, id, key.as_bytes())?
+            .ok_or_else(|| Error::Invalid("missing extended chart axis attribute".into()))?;
+        // Preserve adjacent whitespace beyond the separator inserted by attr.
+        let start = attr.name_start - usize::from(self.xml[attr.name_start - 1] == b' ');
+        Ok((start..attr.value_range.end + 1, String::new()))
+    }
+
+    fn grid(&mut self, axis: usize, name: &str, visible: bool, style: Option<&Line>) -> Result<()> {
+        if !visible {
+            return self.remove(axis, name);
+        }
+        let grid = self.child(axis, name)?;
+        if let Some(line) = style {
+            let sp = self.child(grid, "spPr")?;
+            self.line(
+                sp,
+                Fill::Solid(Color::Rgb(line.color)),
+                line.width.map(|w| (w * 12700.0).round() as u32),
+                line.dash,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn axis_title(&mut self, axis: usize, text: &str, changed: bool, font: &Font) -> Result<()> {
+        let title = self.child(axis, "title")?;
+        if changed {
+            let tx = self.child(title, "tx")?;
+            let invalid =
+                || Error::Invalid("the axis title is linked or has multiple text runs".into());
+            let value = escape_xml(text);
+            if self.doc.child(tx, b"rich", Chart)?.is_none() {
+                let data = self.child(tx, "txData")?;
+                if self.doc.child(data, b"f", Chart)?.is_some() {
+                    return Err(invalid());
+                }
+                let v = self.child(data, "v")?;
+                self.replace(replace_text(&self.xml, &self.doc, v, &value)?)?;
+            }
+            let (_, body) = self.text_body(title)?;
+            match self.doc.descendants(body, b"t", Drawing).as_slice() {
+                [] => self.literal_title(title)?,
+                &[run] => self.replace(replace_text(&self.xml, &self.doc, run, &value)?)?,
+                _ => return Err(invalid()),
+            }
+        }
+        if *font != Font::default() {
+            self.literal_title(title)?;
+            self.font(title, font)?;
+        }
         Ok(())
     }
 }
