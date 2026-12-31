@@ -324,3 +324,73 @@ fn replay_does_not_apply_an_inherited_fill_as_an_override() {
         }
     }
 }
+
+#[test]
+fn a_slide_point_can_override_inversion_with_the_reported_color() {
+    let slide = create(FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap();
+    let chart = slide
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("chart")
+                .prop(Key::wire("data"), "Sales:4,-8,5")
+                .prop(Key::wire("series1.color"), "00AA00"),
+        )
+        .unwrap();
+    let path = chart.path.to_string();
+    let outline = set(&path, &[("point2.line", "FF0000")]);
+    let fill = set(&path, &[("point2.color", "00AA00")]);
+    let outlined = chart.file.apply(&outline).unwrap();
+    let bytes = outlined.file().to_bytes().unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+    check(&file, &path, &[("point2.color", "00AA00")]);
+    let edited = file.apply(&fill).unwrap();
+    assert!(edited.value().changed);
+    let expected = edited.file().to_bytes().unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(&expected)).unwrap();
+    let mut text = String::new();
+    zip.by_name("ppt/charts/chart1.xml")
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert!(
+        text.contains(r#"<c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/>"#),
+        "{text}"
+    );
+    assert!(
+        edited
+            .patch()
+            .inverse()
+            .apply(edited.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+    assert!(
+        edited
+            .file()
+            .apply(&fill)
+            .unwrap()
+            .file()
+            .to_bytes()
+            .unwrap()
+            == expected
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        assert!(
+            file.batch([&fill, &fill], mode)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap()
+                == expected
+        );
+    }
+}

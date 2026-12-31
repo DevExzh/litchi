@@ -1893,17 +1893,14 @@ impl Edit {
         self.stage_spliced_family("row.remove", &format!("{sheet}#{physical_position}"), bytes)
     }
 
-    /// Atomically insert, remove, or move logical rows in one ordinary,
-    /// dependency-free worksheet.
+    /// Atomically insert, remove, or move logical rows in a worksheet.
     ///
     /// Operations are interpreted in order against the result of the preceding
     /// operation. Repeated physical row runs are split and compacted without
-    /// logical expansion. The deliberately narrow closure refuses formulas,
-    /// merges, named/database/label/validation ranges, filters, print ranges,
-    /// drawings, annotations, tracked changes, rich cell XML, MCE/foreign
-    /// extensions, scripts, and other coordinate owners rather than leaving
-    /// stale references. Untouched package members and XML outside the checked
-    /// row splice remain source exact.
+    /// logical expansion. Supported formulas, ranges, drawing anchors and
+    /// cell notes follow the edit. Inserting blank rows inside a merge
+    /// extends it. Removing a covered row shortens it. Unmerge the cells
+    /// before removing the first row of a multi-row merge.
     ///
     /// # Errors
     ///

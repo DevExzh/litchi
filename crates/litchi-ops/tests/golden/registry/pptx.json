@@ -4780,6 +4780,16 @@
           "set": true,
           "get": false
         },
+        "referenceline": {
+          "type": "string",
+          "aliases": [
+            "refline",
+            "targetline"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "catAxisVisible": {
           "type": "bool",
           "add": true,
