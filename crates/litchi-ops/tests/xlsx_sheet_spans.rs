@@ -224,10 +224,10 @@ fn punctuation_in_a_spaced_sheet_name_is_not_a_selector_operator() {
 fn changed_utf16_worksheets_publish_as_utf8_and_undo_exactly() {
     use std::io::{Cursor, Read as _, Write as _};
     let bytes = include_bytes!("../../../test-data/ooxml/xlsx/sheet-tab-color.xlsx");
-    for (encoding, encode) in [
-        ("UTF-16LE", u16::to_le_bytes as fn(u16) -> [u8; 2]),
-        ("UTF-16BE", u16::to_be_bytes),
-    ] {
+    for (encoding, encode) in ["UTF-16LE", "UTF-16BE"]
+        .into_iter()
+        .zip([u16::to_le_bytes, u16::to_be_bytes])
+    {
         let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..input.len() {
