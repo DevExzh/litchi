@@ -233,7 +233,12 @@ pub(super) fn matches_subtotal(
                 || field
                     .strip_prefix('[')
                     .and_then(|field| field.strip_suffix(']'))
-                    .is_some_and(|field| field.eq_ignore_ascii_case(&escaped))
+                    .is_some_and(|field| {
+                        // An explicit #Data selects the same cells as the plain heading.
+                        data_column(field)
+                            .unwrap_or(field)
+                            .eq_ignore_ascii_case(&escaped)
+                    })
         },
         Expr::Reference(r) => {
             if !matches!(&r.scope, SheetScope::Local)
@@ -254,6 +259,18 @@ pub(super) fn matches_subtotal(
         },
         _ => false,
     }
+}
+
+fn data_column(field: &str) -> Option<&str> {
+    let (section, name) = field.split_once("],[")?;
+    section.eq_ignore_ascii_case("#Data").then_some(name)
+}
+
+/// Excel rejects an explicit #Data in the formula of a declared total.
+/// After matching the table and column, retain the name and its escapes.
+pub(super) fn implicit_data(text: &str) -> Option<String> {
+    let (start, rest) = text.split_once("[[")?;
+    Some(format!("{start}[[{}", data_column(rest)?))
 }
 
 impl crate::TableColumn {

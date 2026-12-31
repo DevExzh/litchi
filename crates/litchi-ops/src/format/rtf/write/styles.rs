@@ -131,7 +131,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name.trim() == name
         && name.len() <= 253
         && name.parse::<u16>().is_err()
-        && !name.contains([';', '/', '[', ']', ',', '>', '*', ':', '(', ')'])
+        && !name.contains(['/', '[', ']', ',', '>', '*', ':', '(', ')'])
         && !name.chars().any(char::is_control)
 }
 
@@ -143,7 +143,7 @@ fn check_name(file: &Rtf, props: &Props<'_>, name: &str, except: Option<usize>) 
     if !valid_name(name) {
         return Err(Error::new(
             Code::InvalidValue,
-            "choose a nonnumeric RTF style name without path separators or semicolons",
+            "choose a nonnumeric RTF style name without path separators",
         )
         .with_property_wire(key));
     }

@@ -15,7 +15,55 @@ fn rank(p: &Playback) -> u8 {
     }
 }
 
+fn effect_end(start: u64, effect: &Playback) -> u64 {
+    let e = &effect.timing;
+    let count = match e.repeat {
+        Some(Repeat::Finite(n)) => u64::from(n) / 1000,
+        _ => 1,
+    };
+    let duration = u64::from(e.duration.as_milliseconds().unwrap_or(0))
+        * count
+        * if e.auto_reverse { 2 } else { 1 };
+    start
+        .saturating_add(u64::from(e.delay))
+        .saturating_add(duration)
+}
+
 impl Index<'_> {
+    // A click group has its own clock. The first remaining effect of a
+    // step may be a with-effect after the original leader was removed.
+    fn retime_clicks(&self, edits: &mut Edits, drop: &[bool], old: &[Playback]) {
+        let (mut click, mut step, mut start, mut end, mut dirty) = (0, 0, 0, 0, false);
+        for (&i, effect) in self.effects.iter().zip(old) {
+            if self.attr(self.ancestor(i, 9), b"nodeType") != Some(b"interactiveSeq") {
+                continue;
+            }
+            let group = self.ancestor(i, 6);
+            if group != click {
+                (click, step, start, end, dirty) = (group, 0, 0, 0, false);
+            }
+            if drop[self.tag(i).parent] {
+                dirty = true;
+                continue;
+            }
+            let current = self.ancestor(i, 3);
+            if current != step {
+                step = current;
+                start = end;
+                if dirty
+                    && let Ok(cond) = self.condition(step)
+                    && self
+                        .attr(cond, b"delay")
+                        .and_then(|d| number(d).ok())
+                        .is_some()
+                {
+                    self.set(edits, cond, "delay", start.to_string());
+                }
+            }
+            end = end.max(effect_end(start, effect));
+        }
+    }
+
     /// Drop what has lost all its content, from the inner groups outwards. An
     /// empty child list is invalid. The main sequence and the root go as a
     /// whole, but stay for the effects that are about to be added.
@@ -293,19 +341,7 @@ impl Index<'_> {
                 || p.timing.delay != q.timing.delay
                 || p.timing.auto_reverse != q.timing.auto_reverse
                 || p.timing.repeat != q.timing.repeat;
-            let e = &q.timing;
-            let count = match e.repeat {
-                Some(Repeat::Finite(n)) => u64::from(n) / 1000,
-                _ => 1,
-            };
-            let duration = u64::from(e.duration.as_milliseconds().unwrap_or(0))
-                * count
-                * if e.auto_reverse { 2 } else { 1 };
-            end = end.max(
-                start
-                    .saturating_add(u64::from(e.delay))
-                    .saturating_add(duration),
-            );
+            end = end.max(effect_end(start, q));
             last = i;
         }
         if next.next().is_some() {
@@ -314,6 +350,7 @@ impl Index<'_> {
         self.remove_empty(&mut drop, !added.is_empty());
         if removed_interactive {
             self.first_click(&mut edits, &drop)?;
+            self.retime_clicks(&mut edits, &drop, old);
         }
         self.builds(&mut edits, &mut drop, old, kept, added)?;
         if self.drop_timing(&mut drop) {

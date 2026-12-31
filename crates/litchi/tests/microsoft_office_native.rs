@@ -203,18 +203,13 @@ fn native_rtf_math_opens_through_the_facade_and_unmodeled_grouping_is_typed() {
         file.to_bytes().unwrap().as_slice(),
         include_bytes!("../../../test-data/microsoft-office/word/word-math-navigation.rtf")
     );
-    let error = litchi::open_bytes(
-        br"{\rtf1{\mmath{\*\moMathPara{\*\moMath{\mr x}}{\*\moMath{\mr y}}}}}".to_vec(),
-    )
-    .unwrap_err();
-    assert_eq!(error.code(), litchi::Code::UnsupportedCapability);
-    assert_eq!(error.format(), Some(FileFormat::Rtf));
-    assert!(
-        std::error::Error::source(&error)
-            .unwrap()
-            .to_string()
-            .contains("multiple equations in one math paragraph")
-    );
+    let source = br"{\rtf1 A{\mmath{\*\moMathPara{\*\moMath{\mr x}}{\*\moMath{\mr y}}}}B}";
+    let grouped = litchi::open_bytes(source.as_slice()).unwrap();
+    assert_eq!(grouped.text().unwrap(), "AB");
+    assert!(!grouped.tolerance_report().unwrap().is_clean());
+    let node = grouped.get("/equation[1]").unwrap();
+    assert!(node.view().format().unwrap().any(|p| p.key() == "error"));
+    assert_eq!(grouped.to_bytes().unwrap(), source);
 }
 
 #[test]

@@ -1949,6 +1949,7 @@ dependencies = [
  "memchr",
  "quick-xml 0.41.0",
  "rand",
+ "serde_json",
  "sha2",
  "thiserror",
  "unicode-normalization",
