@@ -246,6 +246,14 @@ impl Index {
             }
             for record in records {
                 let (id, atom) = shape_identity(&record)?;
+                // Word can give the drawing background the same spid as an
+                // anchored shape. Like the OfficeArt shape reader, exclude
+                // it from the shapes a Spa can address.
+                let flags = litchi_core::binary::read_u32_le(atom.data(), 4)
+                    .map_err(|_| "invalid FSP flags")?;
+                if flags & litchi_odraw::shape::Flags::BACKGROUND.bits() != 0 {
+                    continue;
+                }
                 let range = if atom.instance() == litchi_odraw::shape::Native::PICTURE.raw() {
                     let begin = record
                         .data_offset(bytes)

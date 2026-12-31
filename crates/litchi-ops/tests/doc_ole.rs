@@ -228,3 +228,38 @@ fn a_read_only_property_warns_without_hiding_the_next_removal() {
         assert_eq!(commit.file().query("ole").unwrap().count(), 1);
     }
 }
+
+#[test]
+fn word_background_can_share_an_anchored_shape_id() {
+    // Word can reuse the ID of a picture or text box for the drawing background.
+    let mut bytes = WORD.to_vec();
+    let background = [0x12, 0, 0x0a, 0xf0, 8, 0, 0, 0, 1, 4, 0, 0, 0, 14, 0, 0];
+    let at = bytes
+        .windows(background.len())
+        .position(|s| s == background)
+        .unwrap();
+    let path = "/body/p[4]/picture[1]";
+    for id in [2, 3] {
+        bytes[at + 8] = id;
+        let file = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(file.query("picture").unwrap().count(), 4);
+        assert_eq!(file.query("ole").unwrap().count(), 2);
+        assert_eq!(file.query("textbox").unwrap().count(), 1);
+        assert!(property(&file, path, "alt").starts_with("FLOATING_ALT"));
+        let props = litchi_ops::Props::from_wire([("alt", "New caption")]);
+        let edited = file.set(path, &props).unwrap();
+        assert_eq!(property(&edited, path, "alt"), "New caption");
+        assert_eq!(property(&edited, BOOK, "fileSize"), "18372");
+        let same = edited.set(path, &props).unwrap();
+        assert!(same.to_bytes().unwrap() == edited.to_bytes().unwrap());
+        let mut set = BatchItem::new("set");
+        set.path = Some(path.into());
+        set.props = Some(props);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch(std::slice::from_ref(&set), mode).unwrap();
+            assert!(result.file().to_bytes().unwrap() == edited.to_bytes().unwrap());
+            let undone = result.patch().inverse().apply(result.file()).unwrap();
+            assert!(undone.to_bytes().unwrap() == bytes);
+        }
+    }
+}
