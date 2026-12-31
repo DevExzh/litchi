@@ -1104,7 +1104,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph],
             &[],
             &[],
-            &["/body/p[N]/ole[M]"],
+            &["/body/p[N]/ole[M]", "/body/tbl[N]/tr[M]/tc[K]/p[L]/ole[J]"],
             super::ole::PROPS,
         ),
         REVISION,

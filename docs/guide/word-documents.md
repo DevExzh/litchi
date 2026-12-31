@@ -1332,7 +1332,8 @@ litchi remove report.doc '/body/p[7]/ole[1]'
 ```
 
 Extraction never follows links. Removing an inline body object deletes
-its field and preview. Shared storage stays until the last reference is
+its field and preview, including in a table cell such as
+`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
 removed. A dump warns about omitted objects. Save attachments separately
 before replaying the document.
 
