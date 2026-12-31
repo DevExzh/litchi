@@ -263,3 +263,51 @@ fn changed_utf16_worksheets_publish_as_utf8_and_undo_exactly() {
         }
     }
 }
+
+#[test]
+fn tracked_sheet_rename_warns_by_key_and_keeps_the_visibility_edit() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{ItemResult, Props};
+    let original = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let file = open_bytes(original.to_vec()).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let expected = file
+        .set("/Sheet1", props! {Key::wire("hidden")=>true})
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for props in [
+        Props::new()
+            .with(Key::wire("NaMe"), "Other")
+            .with(Key::wire("hidden"), true),
+        Props::new()
+            .with(Key::wire("hidden"), true)
+            .with(Key::wire("NaMe"), "Other"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Sheet1".into());
+        item.props = Some(props);
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(error.message().contains("revision history"));
+        let single = file.apply_with(&item, &warn).unwrap();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("NaMe"));
+        assert_eq!(single.file().to_bytes().unwrap(), expected);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch_with([&item], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&edit.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("NaMe"))
+            );
+            assert_eq!(edit.file().to_bytes().unwrap(), expected);
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                original.as_slice()
+            );
+        }
+    }
+}
