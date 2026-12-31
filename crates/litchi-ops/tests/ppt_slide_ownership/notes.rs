@@ -142,3 +142,84 @@ fn detach_either_link_to_the_same_page() {
         }
     }
 }
+
+#[test]
+fn removing_the_owner_transfers_the_page_until_its_last_link_goes() {
+    let input = include_bytes!(
+        "../../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt"
+    );
+    let bytes = patched(input, &[(58001, 0, 256)]);
+    let file = open_bytes(bytes.clone()).unwrap();
+    let original = body(&file, PAGE);
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some(SLIDE.into());
+    let mut duplicate = BatchItem::new("add");
+    duplicate.parent = Some("/".into());
+    duplicate.kind = Some("slide".into());
+    duplicate.props = Some(Props::from_wire([("duplicateFrom", "1")]));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for items in [
+            vec![&remove],
+            vec![&duplicate, &remove],
+            vec![&remove, &remove],
+        ] {
+            let commit = file.batch(items.iter().copied(), mode).unwrap();
+            let result = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+            if items.len() == 2 && items[0].kind.is_none() {
+                assert_eq!(result.get(PAGE).unwrap_err().code(), Code::PathNotFound);
+            } else {
+                assert_eq!(body(&result, PAGE), original);
+                if items.len() == 2 {
+                    assert_eq!(body(&result, "/slide[3]/notes"), original);
+                    assert_eq!(
+                        body(&result.remove(PAGE).unwrap(), "/slide[3]/notes"),
+                        original
+                    );
+                }
+            }
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(&result)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn a_move_and_removal_use_the_final_order_and_keep_the_edited_page() {
+    use litchi_core::Position;
+    let input = include_bytes!(
+        "../../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt"
+    );
+    let bytes = patched(input, &[(58001, 0, 256)]);
+    let source = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_notes_text(Position::new(0), "Revised").unwrap();
+    edit.move_slide(Position::new(0), Position::new(2)).unwrap();
+    edit.remove_slide(Position::new(2)).unwrap();
+    let result = edit.commit().unwrap();
+    let read = |deck: &litchi_ppt::Package| {
+        let view = deck.presentation().unwrap();
+        let slide = view.slide_at(0).unwrap().unwrap();
+        let notes = slide.speaker_notes().unwrap().unwrap();
+        assert_eq!(notes.slide_id_ref(), slide.slide_id());
+        (notes.persist_id(), notes.text().unwrap().to_owned())
+    };
+    assert_eq!(read(result.package()), (read(&source).0, "Revised".into()));
+    assert!(
+        result
+            .package()
+            .apply(&result.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+}
