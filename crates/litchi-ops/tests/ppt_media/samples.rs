@@ -50,23 +50,23 @@ fn a_batch_of_distinct_sounds_replays_within_the_history_limit() {
         items.push(item);
     }
     let deck = litchi_ops::open_bytes(SOUND.to_vec()).unwrap();
-    let added = deck.batch(&items, MODES[0]).unwrap();
-    let expected: Vec<_> = (1..=12).collect();
-    assert_eq!(samples(added.file()), expected);
-    assert!(added.file().to_bytes().unwrap().len() < 5 * 1024 * 1024);
-    assert!(
-        added
-            .patch()
-            .inverse()
-            .apply(added.file())
-            .unwrap()
-            .to_bytes()
-            .unwrap()
-            == SOUND
-    );
-    let dump = added.file().dump().unwrap();
-    let empty = litchi_ops::create(FileFormat::Ppt).unwrap();
     for mode in MODES {
+        let added = deck.batch(&items, mode).unwrap();
+        let expected: Vec<_> = (1..=12).collect();
+        assert_eq!(samples(added.file()), expected);
+        assert!(added.file().to_bytes().unwrap().len() < 5 * 1024 * 1024);
+        assert!(
+            added
+                .patch()
+                .inverse()
+                .apply(added.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == SOUND
+        );
+        let dump = added.file().dump().unwrap();
+        let empty = litchi_ops::create(FileFormat::Ppt).unwrap();
         let replay = empty.batch(dump.items(), mode).unwrap();
         assert!(
             replay
@@ -95,23 +95,25 @@ fn replacing_a_wave_reclaims_the_sample_space() {
             replace
         })
         .collect();
-    let result = file.batch(&items, MODES[1]).unwrap();
-    assert!(
-        result
-            .value()
-            .iter()
-            .all(|v| matches!(v, ItemResult::Applied(a) if a.changed))
-    );
-    assert_eq!(samples(result.file()), [2]);
-    assert!(result.file().to_bytes().unwrap().len() < 1024 * 1024);
-    assert!(
-        result
-            .patch()
-            .inverse()
-            .apply(result.file())
-            .unwrap()
-            .to_bytes()
-            .unwrap()
-            == SOUND
-    );
+    for mode in MODES {
+        let result = file.batch(&items, mode).unwrap();
+        assert!(
+            result
+                .value()
+                .iter()
+                .all(|v| matches!(v, ItemResult::Applied(a) if a.changed))
+        );
+        assert_eq!(samples(result.file()), [2]);
+        assert!(result.file().to_bytes().unwrap().len() < 1024 * 1024);
+        assert!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == SOUND
+        );
+    }
 }
