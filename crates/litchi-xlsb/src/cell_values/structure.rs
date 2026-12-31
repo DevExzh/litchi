@@ -4178,6 +4178,13 @@ fn reject_surviving_binary_sheet_dependencies(
             let record = item?;
             match record.kind() {
                 kind::AC_BEGIN if children::layout(&mut stream)? => {},
+                kind::FRT_BEGIN
+                    if children::rule_extension(
+                        &mut stream,
+                        raw_limits,
+                        names,
+                        dropped_tables,
+                    )? => {},
                 kind::FRT_BEGIN | kind::AC_BEGIN | kind::ARR_FMLA | kind::SHR_FMLA => {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,

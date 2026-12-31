@@ -92,6 +92,40 @@ pub(super) fn layout(records: &mut Records<'_>) -> Result<bool> {
             .is_some_and(|end| end.kind() == kind::AC_END && end.payload().is_empty()))
 }
 
+/// Extended rules use the workbook's existing XTI and name tables, just
+/// like classic rules. Only consume known rule containers and their styles.
+pub(super) fn rule_extension(
+    records: &mut Records<'_>,
+    limits: crate::raw::Limits,
+    names: &mut crate::cell_values::names::Scoped<'_>,
+    dropped_tables: &HashSet<u32>,
+) -> Result<bool> {
+    let mut rule = false;
+    while let Some(item) = records.next() {
+        let record = item?;
+        match record.kind() {
+            kind::FRT_END => return Ok(rule && record.payload().is_empty()),
+            kind::AC_BEGIN if layout(records)? => {},
+            kind::BEGIN_D_VALS14
+            | kind::END_D_VALS14
+            | kind::BEGIN_COND_FORMATTINGS
+            | kind::END_COND_FORMATTINGS
+            | kind::BEGIN_COND_FORMATTING14
+            | kind::END_COND_FORMATTING14
+            | kind::END_CF_RULE14
+            | kind::BEGIN_DXFS
+            | kind::DXF
+            | kind::END_DXFS => {},
+            kind::D_VAL14 | kind::BEGIN_CF_RULE14 => {
+                names.retain_rule(record.kind(), record.payload(), limits, dropped_tables)?;
+                rule = true;
+            },
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 /// Excel keeps workbook connections after dropping a query-backed table.
 /// A parameter formula or a surviving calculated column can still use a
 /// deleted sheet or name.
