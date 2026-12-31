@@ -4,7 +4,7 @@ use super::{
     Kind, Node, Odp, SemanticLimits, WriteCommit, admit, check_snapshot, drawing_path, finish,
     leaf_error, stack,
 };
-use crate::format::odf_picture::payload;
+use crate::format::odf_picture::{dimensions, payload};
 use crate::{Code, Error, NewNode, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odp::scene::{Change, PictureSource};
@@ -25,12 +25,40 @@ pub(super) fn add(
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("src"))
         .map_or("src", |(key, _)| key.as_str());
-    let (bytes, format, pixels) = payload(
-        &src,
-        limits.max_staged_bytes(),
-        litchi_core::FileFormat::Odp,
-    )
-    .map_err(|e| e.with_property_wire(key))?;
+    let existing = src
+        .strip_prefix("odf:")
+        .filter(|s| s.starts_with("Pictures/"));
+    let (bytes, format, pixels) = if let Some(path) = existing {
+        let invalid = || {
+            Error::new(
+                Code::InvalidValue,
+                "expected an embedded PNG, JPEG or GIF under Pictures/",
+            )
+            .with_property_wire(key)
+        };
+        if litchi_odf_common::package::resolve_package_path(path)
+            .ok()
+            .as_deref()
+            != Some(path)
+        {
+            return Err(invalid());
+        }
+        let bytes = file
+            .picture_bytes(path, limits.max_staged_bytes())
+            .map_err(|e| e.with_property_wire(key))?
+            .ok_or_else(invalid)?;
+        let format =
+            litchi_odf_common::media::authoring::validate_payload(&bytes).map_err(|_| invalid())?;
+        let pixels = dimensions(&bytes).map_err(|e| e.with_property_wire(key))?;
+        (bytes, format, pixels)
+    } else {
+        payload(
+            &src,
+            limits.max_staged_bytes(),
+            litchi_core::FileFormat::Odp,
+        )
+        .map_err(|e| e.with_property_wire(key))?
+    };
     let extent = size::natural(&bytes, pixels);
     if let Some(key) = values.crop_key {
         if !file.scene()?.can_write_clip() {
@@ -48,7 +76,9 @@ pub(super) fn add(
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package.edit().map_err(leaf_error)?;
-    let source = if file.is_flat() {
+    let source = if let Some(path) = existing {
+        PictureSource::Package(path.to_owned())
+    } else if file.is_flat() {
         PictureSource::Inline(STANDARD.encode(bytes))
     } else {
         package
