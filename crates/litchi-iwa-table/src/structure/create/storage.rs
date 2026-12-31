@@ -151,8 +151,11 @@ impl Graph {
                 maximum: limits.max_archive_bytes() as u64,
             });
         }
-        let component = working.locate(source)?.ok_or(Fault::Invalid)?;
-        let origin = *self.origins.get(&source).ok_or(Fault::Invalid)?;
+        // Additional strips and buckets are private to this model. Like
+        // native storage objects they need no independent UUID. Keeping
+        // them in the model's component also avoids an external registry
+        // edge for every strip in a tall table.
+        let component = working.locate(self.model)?.ok_or(Fault::Invalid)?;
         let ids = working.allocate(count)?;
         let template = working.object(source)?;
         let mut copies = Vec::new();
@@ -174,7 +177,6 @@ impl Graph {
         for &id in &ids {
             working.inserted.insert(id, component.clone());
             self.inserted.push((id, component.clone()));
-            self.origins.insert(id, origin);
         }
         Ok(ids)
     }

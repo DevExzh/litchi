@@ -157,3 +157,10 @@ fn first_table_uses_the_theme_after_the_last_table_is_removed() {
         }
     }
 }
+
+#[test]
+fn private_strips_fit_the_registry_of_a_million_row_table() {
+    let file = open_bytes(BASIC.to_vec()).unwrap();
+    let added = file.apply(table(1_048_576)).unwrap();
+    check(added.file(), "/sheet[1]/table[2]", "rowCount", "1048576");
+}
