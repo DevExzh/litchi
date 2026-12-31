@@ -529,14 +529,29 @@ fn project(
                     shapes += 1;
                 }
                 if object.title().is_some() || object.description().is_some() {
-                    lost_labels |= grouped || base || !content.labels(&path, shapes, object);
+                    lost_labels |=
+                        grouped || base || !content.labels(&path, "shape", shapes, object);
                 }
                 if let Some(class) = object.class() {
                     placeholders |= grouped || !content.role(&path, shapes, class);
                 }
             }
         }
+        // A deferred connector regains its original position before
+        // grouping. Count only emitted lines that stay at slide level.
+        let mut lines = 0;
         for i in 0..len {
+            let (object, grouped) = stack.leaves[i];
+            if is_connector(object) {
+                let emitted = prefix[i + 1] != 0;
+                lines += usize::from(emitted && !grouped);
+                if object.title().is_some() || object.description().is_some() {
+                    lost_labels |= base
+                        || grouped
+                        || !emitted
+                        || !content.labels(&path, "connector", lines, object);
+                }
+            }
             prefix[i + 1] += prefix[i];
         }
         for (i, ordinal) in moves {
@@ -577,6 +592,7 @@ fn project(
                 );
             }
         }
+        lost_labels |= stack.group_labels(content, &path, base);
         let incomplete = stack.close(&path, &prefix, out, limit);
         if let (Some(plan), Some(start)) = (&mut fallback, group_start) {
             plan.groups(out, start, index, incomplete);
