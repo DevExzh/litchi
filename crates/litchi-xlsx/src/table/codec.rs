@@ -233,6 +233,11 @@ impl TableParser {
                         .as_mut()
                         .ok_or_else(|| invalid("table parser is not initialized"))?
                         .finish(context)?;
+                    if context == TableContext::TableColumn
+                        && let Some(tag) = tags.as_mut().and_then(|tags| tags.last_mut())
+                    {
+                        tag.end = reader.buffer_position() as usize;
+                    }
                     if context == TableContext::Root {
                         if !is_spreadsheetml_name(&namespace, element.name(), b"table") {
                             return Err(invalid("table XML has an invalid root closing element"));

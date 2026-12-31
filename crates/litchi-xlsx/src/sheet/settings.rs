@@ -12,6 +12,7 @@ pub(crate) mod print;
 mod table_name;
 mod tables;
 pub use print::{PrintAlternatives, PrintDetails};
+pub(crate) use tables::totals::sync_totals;
 pub use tables::{NewTable, complete_columns, holds_total};
 
 family!("worksheet settings");
@@ -526,7 +527,9 @@ fn set_child(
         return Ok(out);
     }
     // The page setup properties follow the tab colour and outline.
-    let at = if name == "pageSetUpPr" {
+    let at = if name == "totalsRowFormula" {
+        child(xml, "calculatedColumnFormula")?.map_or(opening, |e| e.whole.end)
+    } else if name == "pageSetUpPr" {
         child(xml, "extLst")?
             .map(|e| e.whole.start)
             .or_else(|| xml.iter().rposition(|&b| b == b'<'))

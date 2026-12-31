@@ -1,6 +1,6 @@
 //! Worksheet table ownership and its cell and package changes.
 
-mod totals;
+pub(super) mod totals;
 
 use super::{
     Commit, Edit, Event, Rect, Result, WorksheetLayout, attrs, invalid, malformed, splice,

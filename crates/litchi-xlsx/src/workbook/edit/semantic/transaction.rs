@@ -378,7 +378,7 @@ pub struct Edit {
     #[allow(dead_code, reason = "the facade consumes the native capture budget")]
     capture_budget: Option<CaptureBudget>,
     /// Table headings that [`Self::check_table_heading`] projected.
-    headings: table_heading::Headings,
+    pub(super) headings: table_heading::Headings,
 }
 
 #[derive(Debug, Clone)]
@@ -3474,7 +3474,22 @@ impl Edit {
                     && quote_prefix_matches
                     && number_format_matches);
                 let payload_matches = match original_action.and_then(Action::payload) {
-                    Some(payload) => payload_matches_source(&source, stored, address, payload)?,
+                    Some(payload) => {
+                        let exact = payload_matches_source(&source, stored, address, payload)?;
+                        let content = if let Payload::Set(content) = payload {
+                            Some(content)
+                        } else {
+                            None
+                        };
+                        self.headings.unchanged(
+                            &self.base,
+                            position,
+                            address,
+                            source_cell,
+                            content,
+                            exact,
+                        )
+                    },
                     None => true,
                 };
                 let style_matches = original_action

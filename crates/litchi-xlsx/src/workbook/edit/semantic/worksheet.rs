@@ -771,7 +771,14 @@ impl Sheet<'_> {
             None
         };
         let source_cell = source.as_ref().map(|(cell, _, _)| cell);
-        let source_same = source_cell.is_some_and(|source| content.same_as_cell(source));
+        let source_same = self.edit.headings.unchanged(
+            &self.edit.base,
+            self.position,
+            address,
+            source_cell,
+            Some(&content),
+            source_cell.is_some_and(|source| content.same_as_cell(source)),
+        );
         let source_has_rich_text = if source_same {
             match source.as_ref() {
                 Some((_, true, _)) => true,
