@@ -726,12 +726,7 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
         render::warnings(&[warning]);
     }
     if json {
-        let mut buffer = std::io::BufWriter::new(out);
-        file.view_json(mode)?
-            .write_pretty(&mut buffer)
-            .and_then(|()| writeln!(buffer))
-            .and_then(|()| buffer.flush())
-            .map_err(|error| render::io(&error))?;
+        render::document_json(out, &file.view_json(mode)?)?;
     } else {
         let text = file.view(mode)?;
         out.write_all(text.as_bytes())
