@@ -2,7 +2,7 @@
 //! each ancestor from the inside out, keeping its transform on the other
 //! members fixed, including when the centre moves under a turn or mirror.
 use super::{ROOT, ambiguous, blank, fixed, identity, records, wire};
-use crate::odraw::{self, prop::Id};
+use crate::odraw::{self, ShapeExt as _, prop::Id};
 use crate::shapes::{GroupTransform, ShapeEnum, shape_enum::GroupShape};
 use crate::slide_order::{DrawingChange, Result, Transaction, objects, stacking};
 use crate::{Anchor, client_anchor::Data, text_edit::Target};
@@ -281,7 +281,18 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
     };
     for g in ancestors.iter().rev() {
         let (record, mut children, i) = stack.pop().ok_or_else(ambiguous)?;
-        children[i] = &replacement;
+        // An unchanged inner frame does not make an outer group's
+        // deliberately loose child space tight.
+        if replacement.is_empty() {
+            children.remove(i);
+        } else {
+            let unchanged = anchor(children[i])? == anchor(&replacement)?;
+            children[i] = &replacement;
+            if unchanged {
+                replacement = wire::rebuild(record, &children.concat())?;
+                continue;
+            }
+        }
         replacement = refit(record, g, &children[1..])?;
     }
     let (_, mut children, i) = stack.pop().ok_or_else(ambiguous)?;
@@ -371,6 +382,13 @@ impl Transaction {
         let shapes = page.shapes()?;
         let selected = shapes.get(target.shape().get()).ok_or_else(ambiguous)?;
         let id = selected.id();
+        if selected.as_group().is_some()
+            || selected.as_table().is_some()
+            || selected.as_placeholder().is_some()
+            || selected.as_media_frame().is_some()
+        {
+            return Err(fixed("add a shape, connector or picture to the group"));
+        }
         let parents = enclosing(shapes, path)?;
         let map = GroupTransform::enclosing(shapes, path).ok_or_else(ambiguous)?;
         let art = page.officeart_drawing()?.ok_or_else(ambiguous)?;
@@ -385,6 +403,11 @@ impl Transaction {
         let local = stored(map.local(b, angle), angle)?;
         self.stage_records(Some(target.slide()), false, |view| {
             let slide = view.slide.ok_or_else(ambiguous)?.bytes;
+            if shape.animation()?.is_some()
+                || super::super::targets_timing(slide, &|target| target == id)?
+            {
+                return Err(fixed("leave animated drawings outside the group"));
+            }
             Ok(records::Replacement {
                 slide: Some(splice(slide, &parents, Change::Add(shape, local, at))?),
                 document: None,

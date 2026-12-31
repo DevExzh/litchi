@@ -364,6 +364,13 @@ impl Transaction {
             let old = without_playback.as_deref().unwrap_or(old);
             let mut removed = BTreeSet::new();
             let next = if !parents.is_empty() {
+                if records::check_drawing(drawing(old)?, view.snapshot.limits)?
+                    != refs.shape_ids.len()
+                {
+                    return Err(fixed(
+                        "repair the duplicate drawing IDs in PowerPoint before removing a member",
+                    ));
+                }
                 group::member::remove(&page, old, &parents, id, &mut removed, view.snapshot.limits)?
             } else if grouped {
                 without_group(old, id, view.snapshot.limits, &mut removed, parent)?
