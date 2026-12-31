@@ -39,14 +39,19 @@ pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
     } else {
         xml
     };
-    let mut text = crate::raw::reference_scan::decode_utf16(content, little)?;
-    if let Some(name) = declared(text.as_bytes())
+    let mut bytes = crate::raw::reference_scan::decode_utf16(content, little)?.into_bytes();
+    if let Some(name) = declared(&bytes)
         && [b"UTF-16".as_slice(), b"UTF-16LE", b"UTF-16BE"]
             .iter()
             .any(|s| name.eq_ignore_ascii_case(s))
-        && let Some(start) = memchr::memmem::find(text.as_bytes(), &name)
+        && let Some(start) = memchr::memmem::find(&bytes, &name)
     {
-        text.replace_range(start..start + name.len(), "UTF-8");
+        // Every recognized spelling is longer than UTF-8. Close the gap
+        // in the decoded buffer without allocating another copy.
+        let end = start + b"UTF-8".len();
+        bytes[start..end].copy_from_slice(b"UTF-8");
+        bytes.copy_within(start + name.len().., end);
+        bytes.truncate(bytes.len() - (name.len() - b"UTF-8".len()));
     }
-    Ok(Cow::Owned(text.into_bytes()))
+    Ok(Cow::Owned(bytes))
 }

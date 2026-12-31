@@ -233,13 +233,13 @@ impl Scan<'_> {
     fn store(&mut self, store: &Store, xml: &[u8]) {
         // The public formula kind retains only the result rectangle. Recover
         // the input count once if a loaded sheet has what-if tables.
-        let tables = std::cell::OnceCell::new();
+        let mut tables = None;
         for entry in store.entries() {
             if let Cell::Formula(formula) = &entry.cell {
                 let two_inputs = matches!(formula.kind(), Kind::DataTable { .. })
                     && matches!(self.event, Event::Sheets { .. } | Event::DateSystem)
                     && tables
-                        .get_or_init(|| two_input_tables(xml))
+                        .get_or_insert_with(|| two_input_tables(xml))
                         .contains(&entry.address);
                 self.record(entry.address, formula.text(), formula.kind(), two_inputs);
             }

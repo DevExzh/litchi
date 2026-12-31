@@ -42,7 +42,9 @@ impl<'a> Cleared<'a> {
         changes.reserve(self.0.len() + tail.len());
         let mut next = start;
         for (pos, stored) in self.0 {
-            changes.extend(tail.by_ref().take(pos - next));
+            for change in tail.by_ref().take(pos - next) {
+                changes.push(change);
+            }
             next = pos;
             changes.push(Change::Cell {
                 sheet: sheet.into(),
