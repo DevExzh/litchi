@@ -444,6 +444,21 @@ fn plan_cells(
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
         let props = assignments.at(i);
+        if let Some((key, _)) = props.iter().find(|(k, _)| !k.eq_ignore_ascii_case("text"))
+            && super::super::elements::table(node)?.has_hidden_edges()
+        {
+            // Validate each value before reporting a layout restriction.
+            // There is no character range to assign on this path, so a
+            // text replacement can still run when formatting is skipped.
+            let (ordinary, ..) =
+                body_values(node.file(), &[], Operation::Set, &props, limits, fonts)?;
+            if !ordinary.is_empty() {
+                super::admit_shape_props_from_table(&ordinary, &CELL_WRITE_TABLE, limits)?;
+            }
+            return Err(Error::new(Code::UnsupportedProperty,
+                "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint")
+                .with_format(FileFormat::Ppt).with_property_wire(key.as_str()));
+        }
         let formats = body_formats(
             std::slice::from_ref(node),
             &props,
@@ -470,13 +485,6 @@ fn plan_cells(
                 "nested PPT group table writes are not integrated",
             ));
         };
-        if let Some((key, _)) = props.iter().find(|(k, _)| !k.eq_ignore_ascii_case("text"))
-            && super::super::elements::table(node)?.has_hidden_edges()
-        {
-            return Err(Error::new(Code::UnsupportedProperty,
-                "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint")
-                .with_format(FileFormat::Ppt).with_property_wire(key.as_str()));
-        }
         let row = Position::new(*row);
         let column = Position::new(*column);
         if let Some((_, start, len, format)) = spans.first() {
