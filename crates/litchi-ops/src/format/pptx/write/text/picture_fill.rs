@@ -50,6 +50,12 @@ impl Assignments {
 
     pub(super) fn charge(&self) -> usize {
         match &self.0.image {
+            // The SVG also stages the preview, its relationship and the extension.
+            Some(Image::Set(bytes))
+                if litchi_pptx::ImageFormat::detect_from_bytes(bytes).is_none() =>
+            {
+                bytes.len().saturating_add(512)
+            },
             Some(Image::Set(bytes)) => bytes.len(),
             _ => 0,
         }
@@ -98,10 +104,12 @@ impl Assignments {
                 let maximum = limits.max_staged_bytes();
                 bound(LimitKind::StagedBytes, text.len(), maximum)?;
                 let bytes = crate::format::pptx::picture::read_source(text, maximum)?;
-                if litchi_pptx::ImageFormat::detect_from_bytes(&bytes).is_none() {
+                if litchi_pptx::ImageFormat::detect_from_bytes(&bytes).is_none()
+                    && litchi_ooxml_common::picture::svg_type(&bytes).is_none()
+                {
                     return Err(error(
                         Code::InvalidValue,
-                        "the picture is not in a known image format",
+                        "use a recognized image or well-formed SVG without a DTD",
                     ));
                 }
                 Image::Set(bytes.into())

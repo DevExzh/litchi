@@ -25,6 +25,7 @@ pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
+mod group;
 pub(crate) mod media;
 mod notes;
 mod ole;
@@ -329,6 +330,9 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     }
     let mut nodes = resolve_nodes(file, &target, limits, pending)?;
     let authored = authored_charge(&props, nodes.len(), limits)?;
+    if props.get(crate::Key::wire("ungroup")).is_some() {
+        return group::ungroup(file, &nodes, &props, limits, snapshot_budget);
+    }
     let mixed = combined::Storage::split(&nodes, &props);
     let props = mixed.as_ref().map_or(&props, |(_, _, primary)| primary);
     if nodes.iter().any(|node| node.element() == Kind::Chart) && chart::requested(props) {
@@ -670,6 +674,7 @@ pub(crate) fn add_with_limits(
         },
         Some(Kind::Ole) => return ole::add(file, &parent, &node, limits),
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
+        Some(Kind::Group) => return group::add(file, &parent, &node, limits),
         Some(Kind::Table) => return add_table::add(file, &parent, &node, limits),
         Some(Kind::Run | Kind::LineBreak) => {
             return elements::add_run(file, &parent, &node, limits);
@@ -1290,7 +1295,7 @@ fn append_node<'f>(
             },
             _ => {
                 return Err(unsupported_target(
-                    "nested PPT group hyperlink writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             },
         },
@@ -1305,7 +1310,7 @@ fn append_node<'f>(
             },
             _ => {
                 return Err(unsupported_target(
-                    "nested PPT group run writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             },
         },
@@ -1330,7 +1335,7 @@ fn append_node<'f>(
             },
             _ => {
                 return Err(unsupported_target(
-                    "nested PPT group table writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             },
         },
@@ -1356,7 +1361,7 @@ fn append_node<'f>(
         _ => {
             let Some(target) = node.native_shape_target() else {
                 return Err(unsupported_target(
-                    "nested PPT group shape writes are not integrated",
+                    "set ungroup=true on the enclosing group before changing this member",
                 ));
             };
             TargetIdentity::Shape {
@@ -1510,7 +1515,9 @@ fn build_plans(
                 picture::check_frame(&node, props)?;
             }
             let target = node.native_shape_target().ok_or_else(|| {
-                unsupported_target("nested PPT group shape writes are not integrated")
+                unsupported_target(
+                    "set ungroup=true on the enclosing group before changing this member",
+                )
             })?;
             if values.text.is_some()
                 && let Some(shape) = node.shape()
