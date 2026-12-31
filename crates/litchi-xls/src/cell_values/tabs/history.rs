@@ -8,7 +8,10 @@ use crate::revision_records::{
 };
 use litchi_biff::{Limits, Records};
 
-pub(in crate::cell_values) fn require_untracked(source: &Snapshot) -> Result<()> {
+pub(in crate::cell_values) fn require_untracked(
+    source: &Snapshot,
+    operation: &'static str,
+) -> Result<()> {
     let mut ole = litchi_cfb::OleFile::open_slice(source.bytes(), source.inner.cfb_limits)?;
     let log = &[crate::REVISION_LOG_STREAM_NAME];
     if !ole.exists(&[crate::USER_NAMES_STREAM_NAME]) {
@@ -32,8 +35,8 @@ pub(in crate::cell_values) fn require_untracked(source: &Snapshot) -> Result<()>
     }
     Err(Error::refused(
         RefusalKind::Protected,
-        "remove sheet",
-        "the workbook has tracked changes. To remove a sheet, stop sharing the workbook in Excel first",
+        operation,
+        "the workbook has tracked changes. To copy or remove a sheet, stop sharing the workbook in Excel first",
     ))
 }
 

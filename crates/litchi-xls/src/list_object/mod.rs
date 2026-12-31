@@ -6,6 +6,8 @@
 //! records remain bounded and opaque so they can be written back losslessly.
 
 mod codec;
+mod copy;
+pub(crate) use copy::copy_tables;
 mod model;
 mod package;
 mod table_metadata;
@@ -61,4 +63,22 @@ pub(crate) fn simple_range(payload: &[u8], kind: u16) -> bool {
                 .all(|c| c.total_aggregation() == ListTotalAggregation::None)
                 && fields.iter().all(|f| f[4] - f[3] <= 6)
         })
+}
+
+/// Token arrays of custom totals in ordinary, self-contained table records.
+/// The ordinary codec records the offset before each length-prefixed total.
+pub(crate) fn total_tokens(payload: &[u8], kind: u16) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    if kind == FEATURE12_RECORD_TYPE && payload.get(35..39) == Some(&[0; 4]) {
+        let mut fields = Vec::new();
+        if let Ok(table) = ListObject::parse_fields(payload, kind, Some(&mut fields)) {
+            for (column, field) in table.columns().iter().zip(fields) {
+                if let Some(tokens) = column.total_formula_tokens() {
+                    let start = field[4] + 2;
+                    ranges.push(start..start + tokens.len());
+                }
+            }
+        }
+    }
+    ranges
 }
