@@ -372,12 +372,22 @@ impl Xlsx {
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        self.set_reporting(target, props, limits, None)
+    }
+
+    pub(crate) fn set_reporting<'v>(
+        &self,
+        target: TargetArg<'_>,
+        props: impl IntoProps<'v>,
+        limits: &SemanticLimits,
+        warnings: Option<(&mut Vec<Error>, usize)>,
+    ) -> Result<Commit> {
         if self.signature() == super::Signature::Signed {
             self.check_source_for_replay()?;
         } else {
             self.check_source_for_replay()?;
         }
-        let result = self.set_inner(target, props, limits);
+        let result = self.set_inner(target, props, limits, warnings);
         if self.signature() == super::Signature::Signed {
             self.check_source_for_replay()?;
         } else {
@@ -405,6 +415,7 @@ impl Xlsx {
         mut target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<Commit> {
         if target.is_selector()
             && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(self), &target)?
@@ -443,7 +454,7 @@ impl Xlsx {
             .iter()
             .any(|(key, _)| super::sort::TABLE.lookup(key.as_str()).is_some())
         {
-            return super::sort::set(self, target, props, limits);
+            return super::sort::set(self, target, props, limits, warnings);
         }
         if let Some(commit) = self.try_set_merge(&target, &props, limits)? {
             return Ok(commit);
@@ -3854,6 +3865,7 @@ mod tests {
     use crate::props::Props;
     use crate::transaction::SemanticLimits;
     use crate::value::Scalar;
+
     use litchi_xlsx as xlsx;
 
     #[test]
