@@ -23,7 +23,7 @@ static ELLIPSE: [Point; 8] = [
 /// The nearest box around the same centre that keeps whole units when its
 /// width and height change places: both are even, or both are odd. No corner
 /// moves by more than one unit.
-fn transposable(bounds: [Point; 2]) -> [Point; 2] {
+pub(super) fn transposable(bounds: [Point; 2]) -> [Point; 2] {
     let mut best = (f64::INFINITY, bounds);
     for odd in [0., 1.] {
         let mut moved = 0.;

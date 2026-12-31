@@ -43,6 +43,8 @@ pub mod autoshape;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub mod geometry;
+mod group;
+pub use group::GroupTransform;
 pub mod picture;
 pub mod placeholder;
 pub mod shape;

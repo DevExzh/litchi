@@ -107,6 +107,13 @@ title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
 manual line break (a vertical tab).
 
+Add `notes` under `/slide[1]` with `text` set to one nonempty line without
+surrounding whitespace. Litchi creates the notes master if the presentation
+has none. Use `set` on `/slide[1]/notes` to edit an existing page.
+If two slides reference the same page, removing it from one slide
+leaves the page and its text attached to the other. A PPT dump restores
+single-line speaker notes as plain text.
+
 Use `duplicateFrom=1` to copy the first slide. You can also supply
 `layout`, `title` and `text` to change the copy’s layout, title
 and first body or subtitle. On a Blank or Title Only copy without a body
@@ -165,15 +172,28 @@ link or action, remove it in PowerPoint first. The command identifies
 a drawing if stretching the group would distort its adjustment handles
 or the outline of a newer preset. Ungroup it in PowerPoint in that case.
 
-You can change the stacking order of a member inside a group. Ungroup
-first to change a member's text or position. Dumps can recreate flat
-groups of shapes and connectors, including rotated members. They warn
-when they skip a nested, rotated or mirrored group or one containing a
-picture. Near the replay limit, dumps give tables and pictures priority
-and report how many groups they leave out.
+Address one member by its path, including through nested groups. You can
+change its text, formatting, size, position and stacking order. Positions
+are measured on the slide, including when the group is rotated or mirrored.
+The enclosing groups resize around their members. A connector in the
+group stays where it is, so move it as well when you move the drawing it
+is attached to. Use the group as the parent to add a shape, connector or
+picture. Removing one of the last two members dissolves the group and puts
+the remaining drawing in its place.
+Ungroup first to edit individual paragraphs, runs or links. For newer
+presets stored with a fallback outline, you can move, resize and restack
+the member. Use PowerPoint to rename it or change its appearance or text.
+These edits in the binary file would replace the preset with its outline.
+
+Dumps can recreate flat groups of shapes and connectors, including
+rotated members. They warn when they skip a nested, rotated or mirrored
+group or one containing a picture. Near the replay limit, dumps give
+tables and pictures priority and report how many groups they leave out.
 
 ```sh
 litchi add deck.ppt '/slide[1]' --type group --prop 'shapes=1,/slide[1]/picture[1]' --prop name=Logo
+litchi set deck.ppt '/slide[1]/group[1]/shape[1]' --prop text=Updated --prop x=1in
+litchi add deck.ppt '/slide[1]/group[1]' --type shape --prop width=2in --prop height=1in
 litchi set deck.ppt '/slide[1]/group[1]' --prop ungroup=true
 ```
 
@@ -193,7 +213,7 @@ you can remove separately at `/slide[1]/shape[1]/paragraph[1]/linebreak[1]`.
 In a binary PPT file, set `zorder` with other properties of one drawing.
 Position 1 is at the back (the bottom of PowerPoint’s Selection Pane).
 All drawing types count together. A group counts once on the slide, and
-its members have their own order. For example, to send a member to the
+its members have their own order. For example, to send a text box to the
 back of its group and rename it, use
 
 ```sh
