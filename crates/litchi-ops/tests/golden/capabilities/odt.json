@@ -5901,9 +5901,6 @@
         },
         "text": {
           "type": "string",
-          "aliases": [
-            "value"
-          ],
           "add": false,
           "set": true,
           "get": true

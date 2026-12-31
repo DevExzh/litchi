@@ -64,7 +64,7 @@ element_kinds! {
     Footnote => "footnote",
     /// The `footnotes` element (docx, pages).
     Footnotes => "footnotes",
-    /// The `formfield` element (doc, docx).
+    /// The `formfield` element (doc, docx, odm, odt, oth).
     FormField => "formfield",
     /// The `frame` element (odi, odm, odt, oth).
     Frame => "frame",
@@ -152,7 +152,7 @@ element_kinds! {
     Ruby => "ruby",
     /// The `run` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Run => "run",
-    /// The `sdt` element (docx).
+    /// The `sdt` element (docx, odm, odt, oth).
     Sdt => "sdt",
     /// The `section` element (doc, docx, odm, odt, oth, pages, pptx, rtf).
     Section => "section",
