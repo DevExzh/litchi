@@ -101,6 +101,12 @@ impl RevisionEditor {
         for (i, dimension) in extent.into_iter().enumerate() {
             if let Some(n) = dimension {
                 let at = 28 + i * 2;
+                // Word usually leaves the metafile extents at zero for a
+                // picture frame. Keep a writer's mirrored goal in sync.
+                let ext = 8 + i * 2;
+                if next[ext..ext + 2] != [0, 0] && next[ext..ext + 2] == next[at..at + 2] {
+                    next[ext..ext + 2].copy_from_slice(&n.to_le_bytes());
+                }
                 next[at..at + 2].copy_from_slice(&n.to_le_bytes());
                 next[at + 4..at + 6].copy_from_slice(&1000u16.to_le_bytes());
             }
@@ -161,6 +167,8 @@ impl RevisionEditor {
         let record = shape.container().record();
         let end = record.data_offset(wire).ok_or_else(invalid)? + record.len() as usize;
         let delta = i32::try_from(bytes.len() as i64 - end as i64).map_err(|_| invalid())?;
+        // The DggContainer precedes the story drawings as a sibling.
+        // Only this story drawing and its group contain the changed shape.
         for parent in [group, dg] {
             let at = parent.data_offset(wire).ok_or_else(invalid)? - 4;
             let size = u32_at(wire, at)?
