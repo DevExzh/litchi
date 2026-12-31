@@ -2,7 +2,7 @@
 
 use super::{Result, invalid};
 
-/// Standard placeholder role from the ODF `presentation-classes` vocabulary.
+/// A presentation placeholder role, including Impress vertical layouts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Role {
@@ -22,6 +22,10 @@ pub enum Role {
     Footer,
     DateTime,
     PageNumber,
+    /// Vertical title in an Impress page layout.
+    VerticalTitle,
+    /// Vertical outline in an Impress page layout.
+    VerticalOutline,
 }
 
 impl Role {
@@ -43,6 +47,8 @@ impl Role {
             "footer" => Self::Footer,
             "date-time" => Self::DateTime,
             "page-number" => Self::PageNumber,
+            "vertical_title" => Self::VerticalTitle,
+            "vertical_outline" => Self::VerticalOutline,
             _ => {
                 return invalid(format!(
                     "unsupported presentation placeholder class '{value}'"
@@ -70,6 +76,8 @@ impl Role {
             Self::Footer => "footer",
             Self::DateTime => "date-time",
             Self::PageNumber => "page-number",
+            Self::VerticalTitle => "vertical_title",
+            Self::VerticalOutline => "vertical_outline",
         }
     }
 }

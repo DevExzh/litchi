@@ -877,6 +877,8 @@ mod tests {
             Role::Footer,
             Role::DateTime,
             Role::PageNumber,
+            Role::VerticalTitle,
+            Role::VerticalOutline,
         ];
         let mut layout = Layout::new("_all.classes").unwrap();
         for role in classes {
@@ -893,8 +895,10 @@ mod tests {
             layout.to_xml_fragment().unwrap()
         ))
         .unwrap();
-        assert_eq!(parsed.layouts[0].placeholders.len(), 16);
-        assert_eq!(parsed.layouts[0].placeholders[15].role, Role::PageNumber);
+        let placeholders = &parsed.layouts[0].placeholders;
+        assert!(placeholders.iter().map(|p| p.role).eq(classes));
+        assert_eq!(placeholders[16].role.as_str(), "vertical_title");
+        assert_eq!(placeholders[17].role.as_str(), "vertical_outline");
         for value in [".5cm", "1.cm", "-.5%", "-0px", "01.00pt"] {
             assert!(value.parse::<Measure>().is_ok(), "rejected {value}");
         }
