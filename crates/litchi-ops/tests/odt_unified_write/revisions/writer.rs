@@ -455,3 +455,26 @@ fn rejecting_a_deletion_of_inserted_text_reveals_the_insertion_until_reviewed() 
         "AB"
     );
 }
+
+#[test]
+fn rejecting_touching_deletions_keeps_the_following_words_inherited_style() {
+    let file = document(
+        BOLD,
+        r#"<text:tracked-changes><text:changed-region text:id="a"><text:format-change><office:change-info/></text:format-change><text:deletion><office:change-info/><text:p><text:span text:style-name="B">styled</text:span></text:p></text:deletion></text:changed-region><text:changed-region text:id="b"><text:deletion><office:change-info/><text:p>after</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p><text:change text:change-id="a"/><text:change text:change-id="b"/></text:p>"#,
+    );
+    let after = review(&file, "/revision", "reject");
+    assert_eq!(text(&after, "/body/p[1]"), "styledafter");
+    let xml = String::from_utf8(after.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"styled<text:span text:style-name="B">after</text:span>"#));
+    let last = review(&file, "/revision[2]", "reject");
+    let live = String::from_utf8(last.to_bytes().unwrap()).unwrap();
+    assert!(live.contains(r#"<text:span text:style-name="B">after</text:span>"#));
+    let err = file
+        .set(
+            "/revision[1]",
+            litchi_ops::Props::from_wire([("action", "reject")]),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert!(err.message().contains("/revision[1]"));
+}

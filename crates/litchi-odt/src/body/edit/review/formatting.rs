@@ -65,3 +65,40 @@ pub(super) fn without_override<'a>(parent: Node<'_>, text: &'a str) -> Result<&'
     }
     Ok(inner)
 }
+
+/// In Writer a format change over deleted text can extend the saved style
+/// into plain text at the very next deletion point. Reuse only a complete,
+/// style-only span. Never duplicate identities or other attributes.
+pub(super) fn saved_span<'a>(body: super::Body<'_>, inner: &'a str) -> Result<Option<&'a str>> {
+    let p = body.prefixes();
+    let parts = direct_children(inner)?;
+    let [(first, _), (second, deletion)] = parts.as_slice() else {
+        return Ok(None);
+    };
+    if !p.is(first.as_bytes(), Ns::Text, "format-change")
+        || !p.is(second.as_bytes(), Ns::Text, "deletion")
+    {
+        return Ok(None);
+    }
+    let (_, content) = split(&inner[deletion.clone()]);
+    let blocks = direct_children(content)?;
+    let [(info, _), (name, paragraph)] = blocks.as_slice() else {
+        return Ok(None);
+    };
+    if !p.is(info.as_bytes(), Ns::Office, "change-info") || !p.is(name.as_bytes(), Ns::Text, "p") {
+        return Ok(None);
+    }
+    let (_, run) = split(&content[paragraph.clone()]);
+    let spans = direct_children(run)?;
+    let [(tag, range)] = spans.as_slice() else {
+        return Ok(None);
+    };
+    let (start, text) = split(run);
+    Ok((range.len() == run.len()
+        && p.is(tag.as_bytes(), Ns::Text, "span")
+        && !text.is_empty()
+        && !text.contains('<')
+        && xml::attribute(start, p, Ns::Text, "style-name").is_some()
+        && xml::attributes(start).count() == 1)
+        .then_some(start))
+}

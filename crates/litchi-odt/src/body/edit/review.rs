@@ -323,12 +323,20 @@ impl BodyEdits {
             positions.insert(id, i);
         }
         let mut selected = vec![None; ids.len()];
+        let mut saved_styles = HashMap::new();
         for region in &index.regions {
             let span = source(region);
             let (tag, inner) = split(&xml[span.clone()]);
             let id = xml::attribute(tag, prefixes, Ns::Text, "id")
                 .or_else(|| xml::attribute(tag, prefixes, Ns::Xml, "id"))
                 .ok_or_else(unsupported)?;
+            if reject
+                && inner.contains("format-change")
+                && inner.contains("deletion")
+                && let Some(style) = formatting::saved_span(body, inner)?
+            {
+                saved_styles.insert(id.clone(), style);
+            }
             if let Some(&i) = positions.get(id.as_ref()) {
                 *blocked = i;
                 let mut children = direct_children(inner)?.into_iter();
@@ -373,6 +381,7 @@ impl BodyEdits {
         let mut open: Option<(usize, Range<usize>, Node<'_>)> = None;
         let mut nested = Vec::new();
         let first_marker = self.reviews.len();
+        let mut last_style = None;
 
         for (marker, parent, direct) in &index.markers {
             let mut span = source(marker);
@@ -387,7 +396,18 @@ impl BodyEdits {
             }
             let id =
                 xml::attribute(tag, prefixes, Ns::Text, "change-id").ok_or_else(unsupported)?;
-            let Some(&i) = positions.get(id.as_ref()) else {
+            let position = positions.get(id.as_ref()).copied();
+            let inherited = last_style.take().filter(|(end, _, _)| {
+                *end == span.start && xml::tag_name_local(name.as_bytes()) == b"change"
+            });
+            if let Some(&style) = saved_styles.get(id.as_ref()) {
+                last_style = Some((span.end, style, position));
+            }
+            let Some(i) = position else {
+                if let Some((_, _, Some(previous))) = inherited {
+                    *blocked = previous;
+                    return Err(Error::Unsupported("reject the neighbouring deletions together in Writer to preserve their shared formatting".into()));
+                }
                 if open.is_some() {
                     return Err(unsupported());
                 }
@@ -499,7 +519,15 @@ impl BodyEdits {
             let paragraph = |node: Node<'_>| matches!(node.kind(), Kind::Paragraph | Kind::Heading);
             let replacement = match (kind, local) {
                 (ChangeType::Deletion, b"change") if *direct => {
-                    restore(change.declaration, parent)?
+                    let restored = restore(change.declaration, parent)?;
+                    if let Some((_, style, _)) = inherited
+                        && !restored.is_empty()
+                        && !restored.contains('<')
+                    {
+                        format!("{style}{restored}{}", end_tag(style))
+                    } else {
+                        restored
+                    }
                 },
                 (ChangeType::Insertion | ChangeType::FormatChange, b"change-start") if *direct => {
                     open = Some((i, span, parent));
