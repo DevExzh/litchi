@@ -515,3 +515,61 @@ fn deleted_text_of_stories_and_shapes_is_not_searched() {
     assert_eq!(bytes.matches(r"{\deleted draft}").count(), 4);
     assert_eq!(bytes.matches("final").count(), 4);
 }
+
+/// Reviewing one change must neither join text around another deletion for
+/// the search nor keep it apart once that deletion is accepted.
+#[test]
+fn text_around_a_deletion_matches_only_after_the_review() {
+    let word = r"al{\deleted\revauthdel1 XX}pha";
+    let moved = r"al{\mvf\revauthdel1 XX}pha";
+    let other = r" {\revised\revauth1 new}";
+    // The position of a deletion counts line breaks, but no table text.
+    let body = |text: &str| {
+        format!(
+            r"\pard \u233?ne\line two{{\b x}}\par\trowd\cellx3000\pard\intbl Cell\cell\row\pard {text}\par"
+        )
+    };
+    let cell = |text: &str| format!(r"\trowd\cellx3000\pard\intbl {text}\cell\row\pard End\par");
+    let header = |text: &str| format!(r"{{\header {text}\par}}\pard Body\par");
+    let note =
+        |text: &str| format!(r"\pard Body{{\super\chftn}}{{\footnote \chftn {text}\par}}\par");
+    let matches = |file: &File, from: &'static str| {
+        find(
+            file,
+            "/",
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), from)
+                .with(litchi_ops::Key::wire("replace"), "beta"),
+        )
+        .unwrap()
+    };
+    let review = |file: &File, path: &'static str, action: &'static str| {
+        file.set(path, Props::from_wire([("action", action)]))
+            .unwrap()
+    };
+    let places: [&dyn Fn(&str) -> String; 4] = [&body, &cell, &header, &note];
+    for (place, place_text) in places.into_iter().enumerate() {
+        for word in [word, moved] {
+            let source = format!(
+                r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{}}}",
+                place_text(&format!("{word}{other}"))
+            );
+            let file = open_bytes(source.as_bytes()).unwrap();
+            for action in ["accept", "reject"] {
+                let partly = review(&file, "/revision[2]", action);
+                assert_eq!(partly.query("revision").unwrap().count(), 1);
+                for from in ["alpha", "alXXpha", "XX"] {
+                    let (_, matched) = matches(&partly, from);
+                    assert_eq!(matched, Some(0), "{place} {action} {from}: {source}");
+                }
+            }
+            for (action, from) in [("accept", "alpha"), ("reject", "alXXpha")] {
+                let done = review(&file, "/revision", action);
+                let (edited, matched) = matches(&done, from);
+                assert_eq!(matched, Some(1), "{place} {action}: {source}");
+                let raw = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+                assert!(raw.contains("beta") && !raw.contains("pha"), "{raw}");
+            }
+        }
+    }
+}

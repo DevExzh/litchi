@@ -49,6 +49,8 @@ pub(crate) enum Props<'a> {
     Comment(&'a Annotation<'a>),
     Hyperlink(&'a Rtf, usize),
     Equation(&'a Rtf, usize),
+    Permission(Option<&'a str>),
+    Revision(&'a Rtf, &'a litchi_rtf::review::TrackedChange),
     Picture(&'a Picture<'a>),
     Style {
         doc: &'a Rtf,
@@ -80,6 +82,7 @@ impl<'a> Props<'a> {
         use crate::value::Length;
         let int = |value: usize| i64::try_from(value).ok().map(Value::Int);
         match *self {
+            Self::Permission(id) => id.filter(|_| index == 0).map(Value::from),
             Self::Document(info) => super::document::get(info, index),
             Self::Paragraph { doc, paragraph } => {
                 if index == 0 {
@@ -264,6 +267,7 @@ impl<'a> Props<'a> {
                 _ => None,
             },
             Self::Hyperlink(file, i) => super::links::get(file, i, index),
+            Self::Revision(file, change) => super::revision::get(file.package(), change, index),
             Self::Equation(file, i) => super::equation::get(file.package(), i, index),
             Self::Picture(picture) => match index {
                 0 | 1 => picture.display_twips()[index]
