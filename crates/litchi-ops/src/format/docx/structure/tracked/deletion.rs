@@ -43,6 +43,29 @@ impl Docx {
         let budget = limits.max_snapshot_bytes();
         let nodes = self.resolve_targets(&target)?;
         let editor = self.edit_with_snapshot_budget(budget)?;
+        if nodes.iter().any(super::stories::secondary)
+            && nodes
+                .iter()
+                .all(|n| matches!(n.kind, Kind::Paragraph | Kind::Run))
+        {
+            let result = meta.in_story(self, editor, &nodes, budget, &mut |tree, ctx| {
+                let doc = tree.source();
+                let revisions =
+                    Reader::new(ctx.limits.revisions_value()).main_xml(doc.xml_bytes())?;
+                remove(
+                    &meta,
+                    doc,
+                    &nodes,
+                    ctx.blocks,
+                    ctx.preceding,
+                    &revisions,
+                    ctx.limits,
+                    budget,
+                    ctx.allocate,
+                )
+            });
+            return self.owner().finish(result.map_err(|e| meta.refusal(e)));
+        }
         let result = self.publish_main(editor, budget, nodes.len(), true, |xml, limits, doc, _| {
             let reader = Reader::new(limits.revisions_value());
             let revisions = reader.main_xml(xml)?;
@@ -53,52 +76,79 @@ impl Docx {
             {
                 return super::table::remove(self, doc, &nodes, &meta, &revisions, &reader, budget);
             }
-            let origin = ReaderOrigin::of(xml);
-            let own = revisions
-                .iter()
-                .filter(|r| r.author() == Some(&meta.author))
-                .filter_map(|r| origin.offset(r.source_offset()? as u64))
-                .collect();
             let mut ids = identifiers(&revisions);
             let mut first = Some(ids(meta.id.as_ref())?);
-            let mut changes = Changes {
-                attributes: &meta.attributes(doc),
-                own,
-                edits: Vec::new(),
-                deleted: HashSet::new(),
-                allocate: &mut || first.take().map_or_else(|| ids(None), Ok),
-                field: None,
-                xml,
-                ns: doc.word_namespace().as_bytes(),
-                origin,
-            };
-            let paragraphs = changes.select(self, doc, &nodes)?;
-            let mut edits = Vec::new();
-            mark::delete(
+            remove(
+                &meta,
                 doc,
-                &paragraphs,
-                &changes.own,
-                changes.attributes,
-                changes.allocate,
-                &mut edits,
-                &mut changes.edits,
-            )?;
-            // Insert a new pPr before the deletion of the first run at the same offset.
-            edits.extend(changes.edits);
-            if edits.is_empty() {
-                return Err(refusal("there is no text or paragraph break to delete"));
-            }
-            for (range, replacement) in &edits {
-                if replacement.is_empty() && !range.is_empty() {
-                    check_cancellation(&revisions, origin, range, &meta.author)?;
-                }
-            }
-            let after = main_part::splice(xml, edits, budget)?;
-            check_content(&after, limits, &changes.deleted)?;
-            Ok(after)
+                &nodes,
+                &nav::load_body(self)?,
+                0,
+                &revisions,
+                limits,
+                budget,
+                &mut || first.take().map_or_else(|| ids(None), Ok),
+            )
         });
         self.owner().finish(result.map_err(|e| meta.refusal(e)))
     }
+}
+
+fn remove(
+    meta: &super::Metadata,
+    doc: &Snapshot,
+    nodes: &[Node<'_>],
+    blocks: &litchi_docx::Blocks,
+    preceding: usize,
+    revisions: &[litchi_docx::revision::Revision],
+    limits: &litchi_docx::SemanticLimits,
+    budget: usize,
+    allocate: &mut dyn FnMut() -> Result<i64>,
+) -> Result<std::sync::Arc<Vec<u8>>> {
+    let secondary = super::stories::secondary(&nodes[0]);
+    let xml = doc.xml_bytes();
+    let origin = ReaderOrigin::of(xml);
+    let own = revisions
+        .iter()
+        .filter(|r| r.author() == Some(&meta.author))
+        .filter_map(|r| origin.offset(r.source_offset()? as u64))
+        .collect();
+
+    let mut changes = Changes {
+        attributes: &meta.attributes(doc),
+        own,
+        edits: Vec::new(),
+        deleted: HashSet::new(),
+        allocate,
+        field: None,
+        xml,
+        ns: doc.word_namespace().as_bytes(),
+        origin,
+    };
+    let paragraphs = changes.select(doc, nodes, blocks, secondary, preceding)?;
+    let mut edits = Vec::new();
+    mark::delete(
+        doc,
+        &paragraphs,
+        &changes.own,
+        changes.attributes,
+        changes.allocate,
+        &mut edits,
+        &mut changes.edits,
+    )?;
+    // Insert a new pPr before the deletion of the first run at the same offset.
+    edits.extend(changes.edits);
+    if edits.is_empty() {
+        return Err(refusal("there is no text or paragraph break to delete"));
+    }
+    for (range, replacement) in &edits {
+        if replacement.is_empty() && !range.is_empty() {
+            check_cancellation(revisions, origin, range, &meta.author)?;
+        }
+    }
+    let after = main_part::splice(xml, edits, budget)?;
+    check_content(&after, limits, &changes.deleted)?;
+    Ok(after)
 }
 
 pub(super) fn check_cancellation(
@@ -207,16 +257,26 @@ impl<'a> Changes<'a> {
 
     fn select(
         &mut self,
-        docx: &Docx,
         doc: &Snapshot,
         nodes: &[Node<'_>],
+        blocks: &litchi_docx::Blocks,
+        secondary: bool,
+        preceding: usize,
     ) -> Result<Vec<(Position, bool)>> {
         let mut targets = Vec::new();
         for node in nodes {
-            let [body, p, rest @ ..] = node.address.steps() else {
+            let steps = node.address.steps();
+            let skip = usize::from(
+                secondary
+                    && matches!(
+                        steps[0].kind,
+                        Kind::Footnotes | Kind::Endnotes | Kind::Comments | Kind::Body
+                    ),
+            );
+            let [body, p, rest @ ..] = &steps[skip..] else {
                 return Err(unsupported_target());
             };
-            if body.kind != Kind::Body || p.kind != Kind::Paragraph {
+            if !secondary && body.kind != Kind::Body || p.kind != Kind::Paragraph {
                 return Err(unsupported_target());
             }
             let run = match rest {
@@ -227,14 +287,23 @@ impl<'a> Changes<'a> {
             targets.push((p.ordinal, run));
         }
         targets.sort_unstable();
-        let blocks = nav::load_body(docx)?;
+
         let mut reader = NsReader::from_reader(self.xml);
         let mut paragraphs = Vec::new();
         for group in targets.chunk_by(|a, b| a.0 == b.0) {
             let block = blocks
                 .nth(BlockKind::Paragraph, Position::new(group[0].0 as usize))
                 .ok_or_else(unsupported_target)?;
-            let position = block.transaction_position()?;
+            let position = if secondary {
+                Position::new(
+                    block
+                        .direct_position()
+                        .and_then(|p| p.get().checked_sub(preceding))
+                        .ok_or_else(unsupported_target)?,
+                )
+            } else {
+                block.transaction_position()?
+            };
             let range = doc.element_range(&paragraph_at(position))?;
             let whole = group[0].1.is_none();
             let mut runs = HashSet::new();

@@ -56,29 +56,6 @@ fn invalid(message: &'static str) -> crate::Error {
     error(Code::InvalidValue, message).with_property_wire("shapes")
 }
 
-/// The references of a `shapes` value.
-fn references<'v>(value: &'v PropValue<'_>) -> Vec<Cow<'v, str>> {
-    match value {
-        PropValue::List(items) => items.iter().map(|item| item.to_string().into()).collect(),
-        PropValue::Text(text) => {
-            // A name in a predicate can hold a comma.
-            let mut depth = 0_usize;
-            text.split(|c: char| {
-                match c {
-                    '[' => depth += 1,
-                    ']' => depth = depth.saturating_sub(1),
-                    _ => {},
-                }
-                c == ',' && depth == 0
-            })
-            .map(|item| item.trim().into())
-            .filter(|item: &Cow<'_, str>| !item.is_empty())
-            .collect()
-        },
-        other => vec![other.to_string().into()],
-    }
-}
-
 /// Whether a frame of a group has the key, in any letter case.
 fn is_frame_key(name: &str) -> bool {
     Kind::Group.spec().props.iter().any(|prop| {
@@ -127,7 +104,7 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let name = key.as_str();
             if name.eq_ignore_ascii_case("shapes") {
-                shapes = references(value);
+                shapes = crate::format::group_space::references(value);
             } else if name.eq_ignore_ascii_case("name") {
                 let text = match value {
                     PropValue::Text(text) => Cow::Borrowed(&**text),

@@ -367,3 +367,179 @@ fn keeping_a_tracked_box_does_not_claim_its_moves_controls_or_fields() {
     assert!(done.value().warnings.is_empty());
     assert_eq!(xml(done.file(), "document").matches(extra).count(), 2);
 }
+
+#[test]
+fn edits_follow_the_selected_group_member_and_review_both_copies() {
+    use litchi_ops::BatchMode;
+    let file = fixture("group")
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let mut item = BatchItem::new("set");
+    item.path = Some("/body/textbox[1]/p[2]/r[2]".into());
+    item.props = Some(Props::from_wire([
+        ("text", " New value "),
+        ("revision.author", "Lee"),
+        ("revision.id", "30"),
+        ("revision.date", "2026-01-01T00:00:00Z"),
+    ]));
+    let pending = file.apply(&item).unwrap();
+    let before = xml(&file, "document");
+    let tracked = xml(pending.file(), "document");
+    assert_eq!(tracked.matches("> New value <").count(), 2);
+    assert_eq!(tracked.matches(r#"w:author="Lee""#).count(), 4);
+    assert_eq!(tracked.matches(r#"w:id="30""#).count(), 1);
+    let ids = tracked
+        .split(r#"w:author="Lee""#)
+        .skip(1)
+        .map(|s| {
+            s.split_once("w:id=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+        })
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(
+        pending
+            .patch()
+            .inverse()
+            .apply(pending.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for verb in ["accept", "reject"] {
+            let review = action("/revision", verb);
+            let reviewed = file.batch([&item, &review], mode).unwrap();
+            let result = xml(reviewed.file(), "document");
+            assert!(!result.contains("Lee"));
+            if verb == "reject" {
+                let restored = result.replace(r#"<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,"<w:r>");
+                assert_eq!(restored, before);
+            } else {
+                assert_eq!(result.matches("> New value <").count(), 2);
+                assert_eq!(result.matches(">NEW<").count(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn different_copies_block_a_tracked_edit_even_with_warnings() {
+    use litchi_ops::{
+        BatchMode, Code,
+        batch::{Options, Unsupported},
+    };
+    let file = fixture("group")
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let before = xml(&file, "document");
+    let fallback = before.split_once("<mc:Fallback>").unwrap().1;
+    let file = replace(&file, fallback, &fallback.replace(">G2<", ">other<"));
+    let mut item = BatchItem::new("set");
+    item.path = Some("/body/textbox[1]/p[2]".into());
+    item.props = Some(Props::from_wire([
+        ("text", "overwrite"),
+        ("ReVision.Author", "Lee"),
+    ]));
+    let error = file.apply(&item).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.message().contains("/body/textbox[1]"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let single = file.apply_with(&item, &options).unwrap();
+        assert_eq!(
+            single.value().warnings[0].property_wire(),
+            Some("ReVision.Author")
+        );
+        assert_eq!(single.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+        assert_eq!(
+            file.batch_with([&item], &options)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn word_can_compact_one_copy_while_preserving_the_other() {
+    let file = fixture("spacing");
+    let before = xml(&file, "document");
+    let fallback = before.split_once("<mc:Fallback").unwrap().1;
+    let expanded = fallback
+        .replace(
+            "<w:ins ",
+            r#"<w:ins xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        )
+        .replace("<w:r>", "\n    <w:r>");
+    let changed = replace(&file, fallback, &expanded);
+    for verb in ["accept", "reject"] {
+        let result = changed.apply(action("/revision", verb)).unwrap();
+        assert!(result.value().warnings.is_empty());
+        assert_eq!(
+            xml(result.file(), "document")
+                .matches(if verb == "accept" { ">NEW<" } else { ">OLD<" })
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn an_unchanged_run_is_not_tracked_because_one_copy_preserves_space() {
+    let file = fixture("spacing");
+    let file = file
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let edit = |text: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/body/textbox[1]/p[1]".into());
+        item.props = Some(Props::from_wire([
+            ("text", text),
+            ("revision.author", "Ann"),
+        ]));
+        item
+    };
+    let tracked = file.apply(edit("NEW keep more")).unwrap().into_file();
+    let document = xml(&tracked, "document");
+    assert_eq!(document.matches("<w:ins ").count(), 2, "{document}");
+    assert_eq!(document.matches("<w:del ").count(), 2, "{document}");
+    assert_eq!(document.matches(">NEW</w:t>").count(), 2, "{document}");
+    for (verb, text) in [("accept", "NEW keep more"), ("reject", "NEW keep")] {
+        let done = tracked.apply(action("/revision", verb)).unwrap();
+        assert!(
+            done.value().warnings.is_empty(),
+            "{verb}: {:?}",
+            done.value()
+        );
+        let document = xml(done.file(), "document");
+        assert!(!document.contains("<w:ins "), "{verb}: {document}");
+        let found = done.file().get("/body/textbox[1]/p[1]").unwrap();
+        assert_eq!(
+            found.view().text().unwrap().as_deref().map(str::trim),
+            Some(text),
+            "{verb}"
+        );
+    }
+
+    // The same words inside the text are text.
+    let marked = file
+        .apply(edit(r#"a xml:space="preserve" b"#))
+        .unwrap()
+        .into_file()
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let changed = marked.apply(edit("a b")).unwrap().into_file();
+    assert!(xml(&changed, "document").contains("<w:del "));
+}
