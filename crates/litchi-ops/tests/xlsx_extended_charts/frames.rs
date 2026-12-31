@@ -1,0 +1,178 @@
+//! Office selects the chart, while older readers display its fallback picture.
+use super::*;
+use litchi_ops::Overwrite;
+
+fn value(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap_or_else(|| panic!("{path} {key}"))
+        .value()
+        .to_string()
+}
+
+fn word() -> File {
+    let file = create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Income"),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/body/p[1]",
+            NewNode::wire("chart")
+                .prop(Key::wire("chartType"), "funnel")
+                .prop(Key::wire("data"), "Sales:5,4,3")
+                .prop(Key::wire("title"), "Original"),
+        )
+        .unwrap()
+        .file;
+    source::alter(&file, "/word/document.xml", |s| {
+        let start = s.find("<w:drawing>").unwrap();
+        let end = s.find("</w:drawing>").unwrap() + "</w:drawing>".len();
+        format!(
+            r#"{}<w:t>Before</w:t><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice Requires="chart" xmlns:chart="http://schemas.microsoft.com/office/drawing/2015/10/21/chartex">{}</m:Choice><m:Fallback><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="Preview"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"/></a:graphicData></a:graphic></wp:inline></w:drawing></m:Fallback></m:AlternateContent><w:t>After</w:t>{}"#,
+            &s[..start],
+            &s[start..end],
+            &s[end..]
+        )
+    })
+}
+
+fn slides() -> File {
+    litchi_ops::open("../../test-data/microsoft-office/powerpoint/powerpoint-modern-media.pptx")
+        .unwrap()
+}
+
+#[test]
+fn office_frames_edit_extract_and_undo() {
+    for (file, path, kind) in [
+        (word(), "/body/p[1]/chart[1]", "funnel"),
+        (slides(), "/slide[7]/chart[1]", "waterfall"),
+        (slides(), "/slide[8]/chart[1]", "sunburst"),
+    ] {
+        let bytes = file.to_bytes().unwrap();
+        assert_eq!(value(&file, path, "chartType"), kind);
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("chart.xml");
+        file.extract(path, &out, Overwrite::Refuse).unwrap();
+        let part = std::fs::read_to_string(out).unwrap();
+        assert!(part.contains("<cx:chartSpace"));
+        let mut change = set(Props::from_wire([
+            ("title", "Cash & flow"),
+            ("chartFill", "112233"),
+        ]));
+        change.path = Some(path.into());
+        let result = file.apply(&change).unwrap();
+        assert_eq!(result.value().warnings[0].code(), Code::StalePreview);
+        assert_eq!(value(result.file(), path, "title"), "Cash & flow");
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let saved = result.file().to_bytes().unwrap();
+        let again = open_bytes(saved.clone()).unwrap();
+        let same = again.apply(&change).unwrap();
+        assert!(same.value().warnings.is_empty());
+        assert_eq!(same.file().to_bytes().unwrap(), saved);
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(path.into());
+        let removed = file.apply(&remove).unwrap();
+        assert!(removed.file().get(path).is_err());
+        assert_eq!(
+            removed
+                .patch()
+                .inverse()
+                .apply(removed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        if kind == "funnel" {
+            let xml = litchi_opc::OpcPackage::from_bytes(
+                &removed.file().to_bytes().unwrap(),
+                Default::default(),
+            )
+            .unwrap();
+            let text = std::str::from_utf8(xml.main_document_part().unwrap().blob()).unwrap();
+            assert!(
+                text.contains("Before")
+                    && text.contains("After")
+                    && !text.contains("AlternateContent")
+            );
+        }
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(file.format().unwrap())
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(value(replay.file(), path, "chartType"), kind);
+            let batch = file.batch([&change, &remove], mode).unwrap();
+            assert!(batch.file().get(path).is_err());
+        }
+    }
+}
+
+#[test]
+fn picture_after_a_chart_is_not_the_fallback() {
+    let original = word()
+        .add(
+            "/body/p[1]",
+            NewNode::wire("picture")
+                .prop(
+                    Key::wire("src"),
+                    "../../test-data/microsoft-office/assets/svg-blue-yellow-007.svg",
+                )
+                .prop(Key::wire("width"), "3cm")
+                .prop(Key::wire("height"), "2cm"),
+        )
+        .unwrap()
+        .file;
+    let file = source::alter(&original, "/word/document.xml", |xml| {
+        let start = xml.rfind("<w:drawing>").unwrap();
+        let end = xml.rfind("</w:drawing>").unwrap() + "</w:drawing>".len();
+        let before = xml.find("<m:Fallback>").unwrap() + "<m:Fallback>".len();
+        let after = xml.find("</m:Fallback>").unwrap();
+        format!("{}{}{}", &xml[..before], &xml[start..end], &xml[after..])
+    });
+    let picture = "/body/p[1]/picture[1]";
+    let changed = file
+        .set(picture, Props::from_wire([("width", "4cm")]))
+        .unwrap();
+    assert_eq!(value(&changed, picture, "width"), "4cm");
+    assert_eq!(
+        value(&changed, "/body/p[1]/chart[1]", "chartType"),
+        "funnel"
+    );
+    let removed = changed.remove(picture).unwrap();
+    assert!(removed.get(picture).is_err());
+    let package =
+        litchi_opc::OpcPackage::from_bytes(&removed.to_bytes().unwrap(), Default::default())
+            .unwrap();
+    assert!(
+        std::str::from_utf8(package.main_document_part().unwrap().blob())
+            .unwrap()
+            .contains("<m:Fallback><w:drawing>")
+    );
+}
+
+#[test]
+fn removing_a_shared_choice_leaves_sibling_content_alone() {
+    let shared = source::alter(&word(), "/word/document.xml", |s| {
+        s.replace("</m:Choice>", "<w:t>More</w:t></m:Choice>")
+    });
+    assert!(shared.remove("/body/p[1]/chart[1]").is_err());
+}

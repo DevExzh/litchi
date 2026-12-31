@@ -39,10 +39,48 @@ const DEFAULTS: [FormatKey; 7] = [
 
 thread_local! {
     // One bit per option, scoped to a single isolated command attempt.
-    static UNUSED: Cell<Option<u8>> = const { Cell::new(None) };
+    static UNUSED: Cell<Option<u16>> = const { Cell::new(None) };
 }
 
-pub(crate) struct Notices(Option<u8>);
+const PREVIEW: u16 = 1 << DEFAULTS.len();
+
+/// Only warn for the edited chart's compatibility picture, never for
+/// unrelated pictures on the same slide or in the same paragraph.
+#[cfg(any(feature = "pptx", feature = "docx"))]
+pub(crate) fn preview(xml: &[u8], id: &str) {
+    use quick_xml::events::Event;
+    let Some(mask) = UNUSED.get() else { return };
+    if memchr::memmem::find(xml, b"Fallback").is_none() {
+        return;
+    }
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut stack = Vec::new();
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(t) if t.local_name().as_ref() == b"AlternateContent" => stack.push(false),
+            Event::End(t) if t.local_name().as_ref() == b"AlternateContent" => {
+                stack.pop();
+            },
+            Event::Start(t)
+                if t.local_name().as_ref() == b"Fallback" && stack.last() == Some(&true) =>
+            {
+                UNUSED.set(Some(mask | PREVIEW));
+                return;
+            },
+            Event::Start(t) | Event::Empty(t) if t.local_name().as_ref() == b"chart" => {
+                if let Some(found) = stack.last_mut() {
+                    *found |= t.attributes().flatten().any(|a| {
+                        a.key.local_name().as_ref() == b"id" && a.value.as_ref() == id.as_bytes()
+                    });
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+}
+
+pub(crate) struct Notices(Option<u16>);
 
 impl Notices {
     pub(crate) fn begin() -> Self {
@@ -53,12 +91,12 @@ impl Notices {
     // unsupported key, where retrying any assignment would fail again.
     pub(crate) fn duplicate() {
         if UNUSED.get().is_some() {
-            UNUSED.set(Some(u8::MAX));
+            UNUSED.set(Some(u16::MAX));
         }
     }
 
     pub(crate) fn is_duplicate() -> bool {
-        UNUSED.get() == Some(u8::MAX)
+        UNUSED.get() == Some(u16::MAX)
     }
 
     // A target stretching the scale is a visible line, not an ignored setting.
@@ -88,6 +126,10 @@ impl Notices {
         let Some(mut mask) = UNUSED.get().filter(|m| *m != 0) else {
             return;
         };
+        if mask & PREVIEW != 0 {
+            warnings.push(crate::Error::new(crate::Code::StalePreview,
+                "the extended chart changed but its fallback picture is outdated. Open and save the file in Office to refresh it").with_item(index));
+        }
         let Some(props) = props else { return };
         // Report each setting once, using its final spelling.
         let start = warnings.len();
@@ -120,7 +162,7 @@ impl Drop for Notices {
     }
 }
 
-fn bit(key: FormatKey) -> u8 {
+fn bit(key: FormatKey) -> u16 {
     DEFAULTS
         .iter()
         .position(|k| *k == key)
