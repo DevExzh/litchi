@@ -205,7 +205,15 @@ pub(crate) fn decode_cell<'a>(
         return Ok((
             header,
             CellContent::Formula {
-                cached_value: value,
+                // A formula marked for recalculation stores an empty
+                // string in place of an absent BIFF12 result.
+                cached_value: if flags & DEFINED != 0
+                    && matches!(&value, Scalar::String(s) if s.is_empty())
+                {
+                    Scalar::Empty
+                } else {
+                    value
+                },
                 streams,
                 flags: flags & DEFINED,
             },

@@ -161,6 +161,50 @@ fn exclusive_picture(mut drawing: &[u8], pib: Id) -> bool {
 }
 
 impl RevisionEditor {
+    /// Reserve a shape id above the drawing group's and every inline
+    /// picture's, including pictures added after the last Word save.
+    pub(crate) fn append_picture(
+        &mut self,
+        picture: &crate::writer::Picture,
+        alt: &str,
+        crop: [i32; 4],
+    ) -> Result<u32> {
+        let offset =
+            u32::try_from(self.data().len()).map_err(|_| corrupted("Data stream exceeds u32"))?;
+        let mut next = crate::writer::images::FIRST_PICTURE_SHAPE_ID;
+        let (fc, len) = fib_pair(&self.word, crate::shape::FIB_INDEX_DGG_INFO)?;
+        if len != 0 {
+            let dgg = slice(&self.table, fc, len, "DggInfo")?;
+            let (record, _) = Record::parse(dgg, 8, litchi_odraw::Limits::default())
+                .map_err(|e| corrupted(e.to_string()))?;
+            if record.kind() == RecordKind::Dgg {
+                next = next.max(super::u32_at(record.data(), 0)?);
+            }
+        }
+        for run in &self.chpx {
+            for sprm in super::strict_sprms(&run.grpprl)? {
+                if sprm.opcode == SPRM_C_PIC_LOCATION
+                    && let Some(id) = self.picture_shape_id(super::u32_at(sprm.operand_bytes(), 0)?)
+                {
+                    next = next.max(
+                        id.checked_add(1)
+                            .ok_or_else(|| corrupted("DOC picture id overflow"))?,
+                    );
+                }
+            }
+        }
+        crate::writer::images::write_inline_block(
+            picture,
+            next,
+            alt,
+            crop,
+            self.data_mut(),
+            litchi_odraw::image::Limits::default(),
+        )
+        .map_err(|e| corrupted(e.to_string()))?;
+        Ok(offset)
+    }
+
     /// Whether the main-story picture character at `cp` is the cached preview
     /// of an embedded or linked object: its run is marked as an object, or it
     /// lies in the result of an enclosing `EMBED` or `LINK` field. Replacing

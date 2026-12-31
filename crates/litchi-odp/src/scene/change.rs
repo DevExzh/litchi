@@ -3,6 +3,7 @@
 mod attribute;
 mod click;
 mod connector;
+mod labels;
 pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;

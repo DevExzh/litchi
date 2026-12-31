@@ -857,7 +857,9 @@ fn publish(file: &File, changed: bool, output: &cli::Output) -> Result<Option<Pa
 // commands can still carry advisory warnings for ignored chart defaults.
 fn partial(policy: cli::UnsupportedArg, warnings: &[Error]) -> bool {
     warnings.iter().any(|warning| {
-        policy == cli::UnsupportedArg::Warn || warning.code() != Code::UnsupportedProperty
+        // A sort using a prior result did apply the requested ordering.
+        warning.code() != Code::RefreshFailed
+            && (policy == cli::UnsupportedArg::Warn || warning.code() != Code::UnsupportedProperty)
     })
 }
 
