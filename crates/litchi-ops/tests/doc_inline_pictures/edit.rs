@@ -5,7 +5,7 @@ use super::{
 };
 
 const VISUALS: &[u8] =
-    include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.doc");
+    include_bytes!("../../../../test-data/microsoft-office/word/word-visual-objects.doc");
 
 fn picture_change(path: &'static str, props: Props<'static>) -> BatchItem<'static> {
     let mut set = BatchItem::new("set");
@@ -158,5 +158,30 @@ fn floating_alt_is_independent_of_size_and_of_other_drawings() {
         let removed = apply(result.file(), &[remove], mode);
         assert_eq!(removed.query("picture").unwrap().count(), 3);
         assert_eq!(value(&removed, "/body/p[3]", "format"), "jpg");
+    }
+}
+
+#[test]
+fn a_copy_beside_its_source_can_move_and_change_independently() {
+    let file = create(FileFormat::Doc).unwrap();
+    let file = apply(
+        &file,
+        &[add(
+            PATHS[0],
+            Props::from_wire([("src", PNG), ("alt", "Original")]),
+        )],
+        BatchMode::Atomic,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commands=batch::from_bytes(br#"[
+            {"command":"add","parent":"/body/p[1]","from":"/body/p[1]/picture[1]","after":"/body/p[1]/picture[1]"},
+            {"command":"set","path":"/body/p[1]/picture[2]","props":{"alt":"Copy"}},
+            {"command":"move","path":"/body/p[1]/picture[2]","before":"/body/p[1]/picture[1]"}
+        ]"#,&batch::SourceLimits::default()).unwrap();
+        let doc = apply(&file, &commands, mode);
+        assert_eq!(doc.query("picture").unwrap().count(), 2);
+        assert_eq!(value(&doc, PATHS[0], "alt"), "Copy");
+        let left = doc.remove("/body/p[1]/picture[1]").unwrap();
+        assert_eq!(value(&left, PATHS[0], "alt"), "Original");
     }
 }

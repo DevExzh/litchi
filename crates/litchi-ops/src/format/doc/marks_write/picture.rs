@@ -118,7 +118,7 @@ fn parse<'a>(props: &'a Props<'_>, mut crop: [i32; 4], floating: bool) -> Result
     let mut extent = [None; 2];
     let mut size_key = None;
     let mut alt = None;
-    let mut crop_key = None;
+    let mut crop_keys = [None; 2];
     let mut src = None;
     let mut seen = 0u16;
     for (key, value) in props.iter() {
@@ -218,17 +218,23 @@ fn parse<'a>(props: &'a Props<'_>, mut crop: [i32; 4], floating: bool) -> Result
                 "a floating DOC picture supports alt and compatible bitmap replacement",
             ));
         }
-        if index >= 8 {
-            crop_key = Some(key)
+        if index == 8 {
+            crop_keys.fill(Some(key));
+        } else if index > 8 {
+            crop_keys[(index - 9) % 2] = Some(key);
         }
     }
-    if let Some(key) = crop_key
-        && (crop[0].saturating_add(crop[2]) >= 65536 || crop[1].saturating_add(crop[3]) >= 65536)
-    {
-        return Err(unsupported_property(
-            key,
-            "leave some of the picture visible on each axis",
-        ));
+    // Both edges can change together. Validate the final pair even when
+    // the first key by itself would leave no image visible.
+    for (axis, key) in crop_keys.into_iter().enumerate() {
+        if let Some(key) = key
+            && crop[axis].saturating_add(crop[axis + 2]) >= 65536
+        {
+            return Err(unsupported_property(
+                key,
+                "leave some of the picture visible on each axis",
+            ));
+        }
     }
     Ok(Changes {
         extent,
@@ -307,16 +313,35 @@ impl Doc {
             return Err(super::unsupported("add a DOC picture to a paragraph"));
         }
         limit(LimitKind::Operations, 1, limits.max_operations())?;
-        let at = story_text::run_place(self, parent, node.placement())?;
+        let at = match node.placement() {
+            Some(side @ (Placement::Before(path) | Placement::After(path)))
+                if path
+                    .path()
+                    .steps()
+                    .last()
+                    .is_some_and(|step| step.name().eq_ignore_ascii_case("picture")) =>
+            {
+                let anchor = crate::path::resolve::get(&Nav::new(self), path)?;
+                let Item::Picture(pic) = anchor.item() else {
+                    return Err(super::unsupported("choose a picture of this paragraph"));
+                };
+                if !parent
+                    .native_paragraph()?
+                    .and_then(litchi_doc::Paragraph::content_cp_range)
+                    .is_some_and(|range| range.start() <= pic.cp && pic.cp < range.end())
+                {
+                    return Err(super::unsupported("choose a picture of this paragraph"));
+                }
+                pic.cp + u32::from(matches!(side, Placement::After(_)))
+            },
+            _ => story_text::run_place(self, parent, node.placement())?,
+        };
         let mut edit = self.native_edit(limits)?;
         if let Some(pic) = copy {
-            if let Some((key, _)) = node.props().iter().next() {
-                return Err(unsupported_property(
-                    key.as_str(),
-                    "set properties on the copied DOC picture after insertion",
-                ));
-            }
             transfer(&mut edit, pic, at, true)?;
+            if !node.props().is_empty() {
+                stage(self, &mut edit, at, pic, node.props(), limits)?;
+            }
         } else {
             let (picture, alt, crop) =
                 insertion(parent, at, node.props(), limits.max_staged_bytes())?;
@@ -351,6 +376,19 @@ pub(super) fn set(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    let mut edit = doc.native_edit(limits)?;
+    stage(doc, &mut edit, pic.cp, pic, props, limits)?;
+    doc.publish(edit, props.len(), limits)
+}
+
+fn stage(
+    doc: &Doc,
+    edit: &mut litchi_doc::Edit<'_>,
+    cp: u32,
+    pic: &objects::Picture,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<()> {
     let shape = pic.image.drawing_shape_id();
     let Changes {
         extent,
@@ -360,7 +398,6 @@ pub(super) fn set(
         ..
     } = parse(props, pic.crop, shape.is_some())?;
     let key = props.iter().next().map_or("", |(k, _)| k.as_str());
-    let mut edit = doc.native_edit(limits)?;
     let mut replacement = None;
     if let Some((name, src)) = src {
         let max = limits.max_staged_bytes();
@@ -406,7 +443,7 @@ pub(super) fn set(
     let alt = alt.filter(|s| *s != pic.alt.as_deref().unwrap_or_default());
     let crop = (crop != pic.crop).then_some(crop);
     if extent != [None; 2] || alt.is_some() || crop.is_some() || replacement.is_some() {
-        edit.update_picture(pic.cp, shape, extent, alt, crop, replacement.as_ref())
+        edit.update_picture(cp, shape, extent, alt, crop, replacement.as_ref())
             .map_err(|err| match err {
                 litchi_doc::package::edit::Error::Body(litchi_doc::body_text::Error::Refused(
                     _,
@@ -417,7 +454,7 @@ pub(super) fn set(
                 _ => Error::from(err).with_property_wire(key.to_owned()),
             })?;
     }
-    doc.publish(edit, props.len(), limits)
+    Ok(())
 }
 
 fn transfer(
