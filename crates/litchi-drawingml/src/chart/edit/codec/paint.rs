@@ -10,10 +10,10 @@ use crate::chart::edit::formatting::{Area, Color, Fill, Font, Formatting};
 use crate::{Error, Result};
 
 const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
-const C14: &[u8] = b"http://schemas.microsoft.com/office/drawing/2007/8/2/chart";
+pub(super) const C14: &[u8] = b"http://schemas.microsoft.com/office/drawing/2007/8/2/chart";
 
 impl Document {
-    fn in_scope(&self, xml: &[u8], mut index: usize, uri: &[u8]) -> Result<bool> {
+    pub(super) fn in_scope(&self, xml: &[u8], mut index: usize, uri: &[u8]) -> Result<bool> {
         let prefix = self.prefix(index);
         loop {
             let n = self.node(index);

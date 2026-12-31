@@ -32,13 +32,17 @@ impl ExternalLink {
         };
         let mut definitions = Vec::with_capacity(names.len());
         for (name, scope, reference) in names {
-            let sheet = match &reference.scope {
-                SheetScope::Sheet(s) => link.sheet(s)?,
-                SheetScope::Local => scope?,
-                _ => return None,
-            };
-            let sheet = u16::try_from(sheet).ok()?;
-            let formula_bytes = external_reference(sheet, reference.target)?;
+            let formula_bytes =
+                if reference.scope == SheetScope::Local && reference.target == Target::Error {
+                    vec![0x1c, 0x17]
+                } else {
+                    let sheet = match &reference.scope {
+                        SheetScope::Sheet(s) => link.sheet(s)?,
+                        SheetScope::Local => scope?,
+                        _ => return None,
+                    };
+                    external_reference(u16::try_from(sheet).ok()?, reference.target)?
+                };
             let item = ExternalDefinedNameOptions {
                 name: name.clone(),
                 sheet_index: match scope {

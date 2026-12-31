@@ -32,8 +32,17 @@ with ordinary values or formulas, select its entire output range, such as
 Selecting only part of the group reports the range to use.
 
 Removing a formula without shifting cells leaves references to that address
-in place. Excel recalculates dependent formulas when it opens the workbook.
-Litchi keeps unrelated stored results.
+in place. When you change an XLS value, formula or defined name, Litchi
+clears stored results that may be out of date and keeps unrelated results.
+For example, changing A5 clears the result of `A5*2` in B5 and the total
+`SUM(B1:B10)`. Changing the date system also clears calendar results.
+Hiding a row affects `SUBTOTAL(109,A1:A3)` when the row is in the range,
+while `SUBTOTAL(9,A1:A3)` still includes it.
+
+For a formula with no saved result, `get` reports `evaluated=false` and
+omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
+cells. Excel recalculates them on open with automatic calculation enabled.
+In manual mode, recalculate the workbook in Excel.
 
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.

@@ -32,6 +32,8 @@ mod ppt_chart;
 mod ppt_navigation;
 #[path = "cli/ppt_titles.rs"]
 mod ppt_titles;
+#[path = "cli/pptx_model.rs"]
+mod pptx_model;
 #[path = "cli/property_reset.rs"]
 mod property_reset;
 #[path = "cli/templates.rs"]

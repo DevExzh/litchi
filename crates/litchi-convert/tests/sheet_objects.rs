@@ -832,12 +832,13 @@ fn indexed_workbook_and_builtin_names_keep_their_bindings_in_xlsx() {
     assert!(matches!(convert(&all_shadowed, FileFormat::Xlsx, &strict),
         Err(litchi_convert::Error::LossRefused { finding }) if finding.category == Category::DefinedNames));
 
-    let result = convert(
-        &std::fs::read(fixture("biff8/builtin-and-user-name.xls")).unwrap(),
-        FileFormat::Xlsx,
-        &strict,
-    )
-    .unwrap();
+    let source = std::fs::read(fixture("biff8/builtin-and-user-name.xls")).unwrap();
+    // Excel cannot open the two declarations under the same spelling.
+    // Strict export must disclose the rename before publishing anything.
+    assert!(matches!(convert(&source, FileFormat::Xlsx, &strict),
+        Err(litchi_convert::Error::LossRefused { finding })
+            if finding.category == Category::DefinedNames && finding.reason == Reason::Approximated));
+    let result = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
     let package = open(&result.output);
     let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
     assert!(sheet.contains("_xlnm.Criteria+1</f>"), "{sheet}");

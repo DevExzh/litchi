@@ -491,9 +491,9 @@ impl<'a> StyleSheet<'a> {
             }
             crate::error::Ceiling::new("RTF style name", MAX_STYLE_NAME_BYTES)
                 .check(style.name.len())?;
-            if style.name.is_empty() || style.name.contains(';') {
+            if style.name.is_empty() {
                 return Err(crate::Error::MalformedDocument(
-                    "RTF style name is empty or contains a semicolon".to_string(),
+                    "RTF style name is empty".to_string(),
                 ));
             }
             if style

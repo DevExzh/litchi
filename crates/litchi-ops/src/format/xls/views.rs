@@ -324,7 +324,7 @@ fn stats(file: &Xls) -> Result<Stats> {
         let grid = sheet.grid()?;
         for (_, cell) in grid.cells_in((0, 0, u32::MAX, u32::MAX)) {
             stats.total += 1;
-            if matches!(&cell.value, CellValue::Empty) {
+            if !cell.formula && matches!(&cell.value, CellValue::Empty) {
                 stats.empty += 1;
             }
             stats.formulas += usize::from(cell.formula);

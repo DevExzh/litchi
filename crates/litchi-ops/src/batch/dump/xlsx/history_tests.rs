@@ -5,8 +5,18 @@ use litchi_core::FileFormat;
 use std::io::{Cursor, Read as _, Write as _};
 
 fn workbook(count: usize, columns: usize, style: fn(usize, usize) -> bool, links: usize) -> File {
+    workbook_with_columns(count, columns, style, links, "")
+}
+
+fn workbook_with_columns(
+    count: usize,
+    columns: usize,
+    style: fn(usize, usize) -> bool,
+    links: usize,
+    cols: &str,
+) -> File {
     use std::fmt::Write as _;
-    let mut body = String::from("<sheetData>");
+    let mut body = format!("{cols}<sheetData>");
     for row in 1..=count / columns {
         write!(body, r#"<row r="{row}">"#).unwrap();
         for col in 0..columns {
@@ -532,4 +542,21 @@ fn a_column_number_format_beside_formatted_cells_needs_no_trial() {
                 .and_then(|p| p.get(Key::wire("numberformat")))
                 .is_some()
     }));
+}
+
+#[test]
+fn a_standard_width_format_is_optional_beside_a_formatted_grid() {
+    let cols = r#"<cols><col min="2" max="4" width="9.140625" style="1"/></cols>"#;
+    let file = workbook_with_columns(1600, 8, |_, _| true, 0, cols);
+    trial::REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(dump.items().iter().any(|item| {
+        item.path.as_deref() == Some("/sheet[1]/B:D")
+            && item
+                .props
+                .as_ref()
+                .is_some_and(|props| props.get(Key::wire("numberformat")).is_some())
+    }));
+    check_charge(dump.items(), false);
 }

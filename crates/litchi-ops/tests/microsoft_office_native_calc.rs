@@ -82,11 +82,7 @@ fn native_scalar_edits_recompute_invalidated_results_before_and_after_reopening(
                 .set("Sheet1!B2", props! {litchi_ops::Key::wire("value") => 4})
                 .unwrap();
             let before_eval = changed.to_bytes().unwrap();
-            let expected = if extension == "xls" {
-                (Value::Number(3.75), Origin::Cached)
-            } else {
-                (Value::Number(5.0), Origin::Computed)
-            };
+            let expected = (Value::Number(5.), Origin::Computed);
             let current = changed.evaluate("Sheet1!D2", &Options::new()).unwrap();
             assert_eq!(
                 (current.value(), current.origin()),
@@ -306,19 +302,12 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
             .unwrap_or_else(|e| panic!("{extension}: {e}; {:?}", e.leaf()));
         let source = derivative.to_bytes().unwrap();
         let result = derivative.evaluate(target, &Options::new().recalculate(true));
-        // Only XLS supplies a cached value for this volatile derivative.
-        if extension == "xls" {
-            let result = result.unwrap();
-            assert_eq!(result.origin(), Origin::Cached);
-            assert_eq!(result.value(), &Value::Text(String::new()));
-        } else {
-            let e = result.unwrap_err();
-            assert_eq!(e.code(), Code::UnsupportedCapability);
-            assert!(matches!(
-                e.leaf(),
-                litchi_ops::error::Source::Calc(Error::Volatile)
-            ));
-        }
+        let e = result.unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedCapability);
+        assert!(matches!(
+            e.leaf(),
+            litchi_ops::error::Source::Calc(Error::Volatile)
+        ));
         let report = derivative.recalculate(&Options::new()).unwrap();
         assert_eq!(report.volatile(), 1);
         assert!(derivative.to_bytes().unwrap() == source);
