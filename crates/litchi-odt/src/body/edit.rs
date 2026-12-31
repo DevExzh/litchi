@@ -318,6 +318,7 @@ enum Fragment {
 pub(crate) struct BodyEdits {
     pictures: Option<Box<drawing::Pictures>>,
     cell_formats: Vec<NodeId>,
+    grid: Option<(NodeId, NodeId, table::grid::GridEdit)>,
     sequence: usize,
     inputs: std::collections::HashMap<NodeId, usize>,
     nodes: BTreeMap<u32, NodeEdit>,
@@ -2103,7 +2104,8 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();
     let mut copied_results = Vec::new();
-    let mut copies = if edits.nodes.values().any(|edit| edit.update_merges) {
+    let mut copies = if edits.grid.is_some() || edits.nodes.values().any(|edit| edit.update_merges)
+    {
         table::copies::Copies::new(XmlSourcePart::load(
             document.transaction_package(),
             crate::constants::ODF_CONTENT,
@@ -2111,6 +2113,17 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     } else {
         table::copies::Copies::default()
     };
+    if let Some((table, parent, action)) = edits.grid {
+        table::grid::apply(
+            &mut edits,
+            node(body, table)?,
+            parent,
+            action,
+            &mut copies,
+            &mut splices,
+            &mut moves,
+        )?;
+    }
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -2237,7 +2250,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             && edits.regions.is_empty()
             && edits.metadata.is_empty()
             && edits.pictures.is_none()
-            && node_edits.values().any(layout::changes_layout)
+            && (edits.grid.is_some() || node_edits.values().any(layout::changes_layout))
         {
             layout::candidate(content, &splices)
         } else {

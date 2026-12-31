@@ -78,7 +78,13 @@ impl BodyEdits {
                     .nodes
                     .get(&row.id().0)
                     .and_then(|edit| edit.replacement.as_ref());
-                if removed || replacement.is_some() || offset != 0 {
+                if removed
+                    || replacement.is_some()
+                    || offset != 0
+                    || self.grid.is_some_and(|(id, parent, action)| {
+                        id == table.id() && action.shifts(parent, table.id(), row.id(), index)
+                    })
+                {
                     changed.push((place, index));
                 }
                 if matches!(replacement, Some(Replacement::Remove)) {
@@ -91,16 +97,18 @@ impl BodyEdits {
     }
 
     pub(in crate::body::edit) fn refresh_results(&mut self, body: Body<'_>) -> Result<()> {
-        let structure = self.nodes.iter().any(|(&id, e)| {
-            (e.replacement.is_some() || !e.attributes.is_empty())
-                && body
-                    .node(NodeId(id))
-                    .is_some_and(|n| matches!(n.kind(), Kind::Row | Kind::Table))
-        }) || self
-            .inserts
-            .values()
-            .flatten()
-            .any(|f| matches!(f, Fragment::Row(_)));
+        let structure = self.grid.is_some()
+            || self.nodes.iter().any(|(&id, e)| {
+                (e.replacement.is_some() || !e.attributes.is_empty())
+                    && body
+                        .node(NodeId(id))
+                        .is_some_and(|n| matches!(n.kind(), Kind::Row | Kind::Table))
+            })
+            || self
+                .inserts
+                .values()
+                .flatten()
+                .any(|f| matches!(f, Fragment::Row(_)));
         if self.inputs.is_empty() && !structure {
             return Ok(());
         }

@@ -328,6 +328,18 @@ impl<'a> Node<'a> {
         self.check_table_target(Kind::Cell)
     }
 
+    pub(super) fn protected_cell(self) -> bool {
+        self.table_base()
+            .and_then(|base| {
+                self.body()
+                    .table_attribute(&base, "table-cell", Ns::Style, "cell-protect")
+            })
+            .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == "protected"))
+            || self
+                .raw_attribute(Ns::Table, "protected")
+                .is_some_and(|p| p != "false" && p != "0")
+    }
+
     /// Whether the Writer formula prefix is available on this cell.
     #[must_use]
     pub fn accepts_writer_formula(self) -> bool {
@@ -375,14 +387,7 @@ impl BodyEdits {
                 _ => {},
             }
         }
-        if target
-            .table_base()
-            .and_then(|base| body.table_attribute(&base, "table-cell", Ns::Style, "cell-protect"))
-            .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == "protected"))
-            || target
-                .raw_attribute(Ns::Table, "protected")
-                .is_some_and(|p| p != "false" && p != "0")
-        {
+        if target.protected_cell() {
             return Err(unsupported(
                 "unprotect the Writer cell before changing its value",
             ));

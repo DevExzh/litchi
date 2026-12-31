@@ -61,7 +61,7 @@ pub use edit::link::NewLink;
 pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::regions::{FIELDS as REGION_FIELDS, RegionUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
-pub use edit::table::TableProperty;
+pub use edit::table::{TableProperty, grid::GridEdit};
 pub use edit::toc::ContentsUpdate;
 pub use edit::value::CellValue;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};

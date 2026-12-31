@@ -9,17 +9,17 @@ use super::super::{
 };
 use super::{copies::Copies, unsupported};
 
-const HEIGHT: &str = "number-rows-spanned";
-const WIDTH: &str = "number-columns-spanned";
-const ROWS: &str = "number-rows-repeated";
-const COLS: &str = "number-columns-repeated";
+pub(super) const HEIGHT: &str = "number-rows-spanned";
+pub(super) const WIDTH: &str = "number-columns-spanned";
+pub(super) const ROWS: &str = "number-rows-repeated";
+pub(super) const COLS: &str = "number-columns-repeated";
 
 pub(in crate::body::edit) fn merged(row: Node<'_>) -> bool {
     row.children()
         .any(|cell| cell.kind() == Kind::CoveredCell || count(cell, HEIGHT).is_ok_and(|n| n > 1))
 }
 
-fn count(node: Node<'_>, key: &str) -> Result<usize> {
+pub(super) fn count(node: Node<'_>, key: &str) -> Result<usize> {
     match node.raw_attribute(Ns::Table, key) {
         None => Ok(1),
         Some(v) => v
@@ -32,7 +32,7 @@ fn count(node: Node<'_>, key: &str) -> Result<usize> {
     }
 }
 
-fn grid_error() -> litchi_core::Error {
+pub(super) fn grid_error() -> litchi_core::Error {
     unsupported(
         "repair the ODT table's inconsistent spans, repeats or covered cells before editing its rows",
     )
