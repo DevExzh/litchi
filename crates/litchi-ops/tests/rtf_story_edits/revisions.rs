@@ -228,3 +228,20 @@ fn wholly_revised_text_is_written_before_the_revision_marker() {
         }
     }
 }
+
+#[test]
+fn flattened_table_text_keeps_the_first_cells_formatting() {
+    for kind in ["header", "footer", "footnote", "endnote"] {
+        let input = story(
+            kind,
+            r"\trowd\cellx1600\pard\intbl {\b Cell}\cell\row\pard After",
+        );
+        let package = litchi_rtf::Package::parse(&input).unwrap();
+        let format = if kind.ends_with("note") {
+            package.notes()[0].formatting
+        } else {
+            package.sections()[0].headers_footers[0].paragraphs[0].formatting
+        };
+        assert!(format.bold, "{kind}");
+    }
+}

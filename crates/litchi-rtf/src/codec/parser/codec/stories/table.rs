@@ -5,7 +5,10 @@ use crate::model::provenance::TextProvenance;
 use std::ops::Range;
 
 type Buffer = SmallVec<[u8; 256]>;
-pub(super) type HeaderBuffer<'a> = (&'a mut Cells, &'a mut Buffer, &'a mut bool);
+pub(super) enum Destination<'a> {
+    Header(&'a mut Cells, &'a mut Buffer, &'a mut bool),
+    Note(&'a mut Vec<(u32, u16)>),
+}
 
 /// Cell ranges in the paragraph being decoded, before the section is known.
 #[derive(Default)]

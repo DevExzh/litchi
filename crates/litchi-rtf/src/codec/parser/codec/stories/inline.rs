@@ -1,5 +1,6 @@
 //! Keep the text of a story separate from picture data and table cells.
 
+use super::table::Destination;
 use super::{ControlWord as C, Parser, Token, control_symbol_text};
 use crate::model::provenance::StoryRun;
 
@@ -102,7 +103,8 @@ impl Parser<'_> {
 
     pub(super) fn story_cell_text(
         &mut self,
-        header: Option<super::table::HeaderBuffer<'_>>,
+        first: &mut Option<super::Formatting>,
+        destination: Destination<'_>,
     ) -> crate::Result<bool> {
         if matches!(
             self.tokens.get(self.pos),
@@ -113,7 +115,7 @@ impl Parser<'_> {
             // Word still tracks text nested inside a revision even when the
             // inner group clears the flag. Keep a zero-width insertion point
             // outside the revision for a fully tracked paragraph.
-            let tokens = if header.is_some() {
+            let tokens = if matches!(destination, Destination::Header(..)) {
                 &mut self.current_hf_text_tokens
             } else {
                 &mut self.current_note_text_tokens
@@ -180,21 +182,36 @@ impl Parser<'_> {
             },
             _ => return Ok(false),
         };
-        if let Some((cells, buffer, pending)) = header {
-            self.current_hf_story_offset += usize::from(*pending) + text.len();
-            *pending = false;
-            cells.append(self.current_hf_paragraph_sources.len(), buffer, text);
-        } else {
-            let index = self.notes.len();
-            let notes = &mut self.text_provenance.note_paragraphs;
-            if notes.last().is_none_or(|(i, _)| *i != index) {
-                let prefix = std::str::from_utf8(&self.current_note_buffer)
-                    .map_err(|e| crate::Error::InvalidUnicode(e.to_string()))?;
-                notes.push((index, prefix.to_owned()));
-            }
-            super::ceiling::NOTE_TEXT_BYTES
-                .check(self.current_note_buffer.len().saturating_add(text.len()))?;
-            self.current_note_buffer.extend_from_slice(text.as_bytes());
+        let formatted = !text.is_empty() && text != "\n";
+        match destination {
+            Destination::Header(cells, buffer, pending) => {
+                if formatted {
+                    self.text_provenance.mixed_story_formatting |= super::observe_story_formatting(
+                        first,
+                        self.current_state()?.formatting,
+                        &self.mixed_story_baselines,
+                        self.token_offset(self.pos),
+                    );
+                }
+                self.current_hf_story_offset += usize::from(*pending) + text.len();
+                *pending = false;
+                cells.append(self.current_hf_paragraph_sources.len(), buffer, text);
+            },
+            Destination::Note(fonts) => {
+                if formatted {
+                    self.note_format(first, fonts)?;
+                }
+                let index = self.notes.len();
+                let notes = &mut self.text_provenance.note_paragraphs;
+                if notes.last().is_none_or(|(i, _)| *i != index) {
+                    let prefix = std::str::from_utf8(&self.current_note_buffer)
+                        .map_err(|e| crate::Error::InvalidUnicode(e.to_string()))?;
+                    notes.push((index, prefix.to_owned()));
+                }
+                super::ceiling::NOTE_TEXT_BYTES
+                    .check(self.current_note_buffer.len().saturating_add(text.len()))?;
+                self.current_note_buffer.extend_from_slice(text.as_bytes());
+            },
         }
         Ok(true)
     }

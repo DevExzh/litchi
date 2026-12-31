@@ -79,11 +79,14 @@ impl<'a> Parser<'a> {
         let mut inert_section_format = false;
 
         while self.pos < self.tokens.len() {
-            if self.story_cell_text(Some((
-                &mut cells,
-                &mut text_buffer,
-                &mut pending_paragraph_break,
-            )))? {
+            if self.story_cell_text(
+                &mut first_formatting,
+                table::Destination::Header(
+                    &mut cells,
+                    &mut text_buffer,
+                    &mut pending_paragraph_break,
+                ),
+            )? {
                 continue;
             }
             let Some(token) = self.tokens.get(self.pos) else {
@@ -372,7 +375,10 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
-            if self.story_cell_text(Some((cells, text_buffer, pending_paragraph_break)))? {
+            if self.story_cell_text(
+                first_formatting,
+                table::Destination::Header(cells, text_buffer, pending_paragraph_break),
+            )? {
                 continue;
             }
             let origin = self.pos;
@@ -639,7 +645,7 @@ impl<'a> Parser<'a> {
         let mut close_token = None;
 
         while self.pos < self.tokens.len() {
-            if self.story_cell_text(None)? {
+            if self.story_cell_text(&mut first_formatting, table::Destination::Note(&mut fonts))? {
                 continue;
             }
             let Some(token) = self.tokens.get(self.pos) else {
@@ -833,7 +839,7 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
-            if self.story_cell_text(None)? {
+            if self.story_cell_text(first_formatting, table::Destination::Note(fonts))? {
                 continue;
             }
             let origin = self.pos;
