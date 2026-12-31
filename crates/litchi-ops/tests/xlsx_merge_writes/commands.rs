@@ -1,0 +1,185 @@
+//! Loss notices belong to the successful command and its original input.
+use super::*;
+use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{BatchItem, BatchMode, EditOptions, ItemResult, Key};
+
+fn set(path: &'static str, props: Props<'static>) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(props);
+    item
+}
+
+fn merge(path: &'static str, value: bool) -> BatchItem<'static> {
+    set(path, Props::new().with(Key::wire("mErGe"), value))
+}
+
+fn text(file: &File, path: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .text()
+        .unwrap()
+        .unwrap_or_default()
+        .into_owned()
+}
+
+#[test]
+fn merge_clears_only_follower_payloads_and_reports_their_addresses() {
+    let real = include_bytes!("../../../../test-data/poi/test-data/spreadsheet/chart_sheet.xlsx");
+    for input in [&follower_fixture()[..], &real[..]] {
+        for eager in [false, true] {
+            let original = open_owner(input, eager);
+            let file = original
+                .set(CELL_B1, props! {Key::wire("font.italic") => true})
+                .unwrap()
+                .set("/sheet[1]/B2", props! {Key::wire("formula") => "1+2"})
+                .unwrap();
+            let item = merge(RANGE_A1_B2, true);
+            let change = file.apply(&item).unwrap();
+            let [notice] = &*change.value().warnings else {
+                panic!("missing merge notice")
+            };
+            assert_eq!(notice.property_wire(), Some("mErGe"));
+            for part in ["Sheet1", "A1:B2", "B1", "B2"] {
+                assert!(notice.message().contains(part), "{notice}");
+            }
+            assert!(!notice.message().contains("follower"));
+            let merged = change.file();
+            assert_eq!(text(merged, CELL_A1), text(&file, CELL_A1));
+            assert_eq!(text(merged, CELL_D1), text(&file, CELL_D1));
+            let again = merged.apply(&item).unwrap();
+            assert!(again.value().warnings.is_empty());
+            assert_eq!(again.file().to_bytes().unwrap(), merged.to_bytes().unwrap());
+            let restored = change.patch().inverse().apply(merged).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+
+            let reopened = open_owner(&merged.to_bytes().unwrap(), eager);
+            let unmerged = reopened.apply(merge(RANGE_A1_B2, false)).unwrap();
+            assert_eq!(text(unmerged.file(), CELL_B1), "");
+            assert_eq!(
+                cell_property(unmerged.file(), "/sheet[1]/B2", "formula"),
+                None
+            );
+            assert_eq!(
+                cell_property(unmerged.file(), CELL_B1, "font.italic").as_deref(),
+                Some("true")
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let dump = reopened.dump().unwrap();
+                let replay = litchi_ops::create(FileFormat::Xlsx)
+                    .unwrap()
+                    .batch(dump.items(), mode)
+                    .unwrap();
+                assert!(
+                    replay
+                        .value()
+                        .iter()
+                        .all(|v| matches!(v, ItemResult::Applied(_)))
+                );
+                assert_eq!(
+                    cell_property(replay.file(), CELL_A1, "merge").as_deref(),
+                    Some("A1:B2")
+                );
+                assert_eq!(text(replay.file(), CELL_A1), text(&file, CELL_A1));
+            }
+        }
+    }
+}
+
+#[test]
+fn staged_values_are_cleared_once_and_undo_restores_the_exact_package() {
+    let file = open_owner(&fixture(), false);
+    let add = set(CELL_B1, Props::new().with(Key::wire("value"), "staged"));
+    let join = merge(RANGE_A1_B2, true);
+    let split = merge(RANGE_A1_B2, false);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let done = file
+            .batch_with(
+                &[add.clone(), join.clone(), join.clone(), split.clone()],
+                &options,
+            )
+            .unwrap();
+        for (index, item) in done.value().iter().enumerate() {
+            let ItemResult::Applied(result) = item else {
+                panic!("failed at {index}")
+            };
+            assert_eq!(result.changed, index != 2);
+            assert_eq!(result.warnings.len(), usize::from(index == 1));
+            if index == 1 {
+                assert_eq!(result.warnings[0].item(), Some(index));
+                assert!(result.warnings[0].message().contains("B1"));
+            }
+        }
+        assert_eq!(text(done.file(), CELL_B1), "");
+        assert_eq!(cell_property(done.file(), CELL_A1, "merge"), None);
+        let undo = done.patch().inverse().apply(done.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn partial_unmerge_and_overlap_name_the_merge_and_keep_other_settings_in_warn_mode() {
+    let file = open_owner(&fixture(), false)
+        .apply(merge("/sheet[1]/B2:C3", true))
+        .unwrap()
+        .into_file();
+    for enabled in [true, false] {
+        for props in [
+            Props::new()
+                .with(Key::wire("mErGe"), enabled)
+                .with(Key::wire("font.bold"), true),
+            Props::new()
+                .with(Key::wire("font.bold"), true)
+                .with(Key::wire("mErGe"), enabled),
+        ] {
+            let item = set(RANGE_A1_B2, props);
+            let error = file.apply(&item).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert!(error.message().contains("B2:C3"), "{error}");
+            let opts = Options::new().unsupported(Unsupported::Warn);
+            let single = file.apply_with(&item, &opts).unwrap();
+            let check = |after: &File, applied: &litchi_ops::Applied| {
+                assert_eq!(applied.warnings.len(), 1);
+                assert_eq!(applied.warnings[0].property_wire(), Some("mErGe"));
+                assert_eq!(
+                    cell_property(after, "/sheet[1]/B2", "merge").as_deref(),
+                    Some("B2:C3")
+                );
+                assert_eq!(
+                    cell_property(after, CELL_A1, "font.bold").as_deref(),
+                    Some("true")
+                );
+            };
+            check(single.file(), single.value());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let done = file.batch_with([&item], &opts.mode(mode)).unwrap();
+                let ItemResult::Applied(result) = &done.value()[0] else {
+                    panic!("failed")
+                };
+                check(done.file(), result);
+            }
+        }
+    }
+}
+
+#[test]
+fn only_stored_payloads_consume_extra_merge_targets() {
+    let original = open_owner(&follower_fixture(), false);
+    let limits = SemanticLimits::builder()
+        .max_expanded_targets(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let opts = Options::new().edit_options(EditOptions::new().semantic_limits(limits));
+    let failure = original
+        .apply_with(merge(RANGE_A1_B2, true), &opts)
+        .unwrap_err();
+    assert_eq!(failure.code(), Code::LimitExceeded);
+    assert_eq!(text(&original, CELL_B1), "follower");
+    open_owner(&sparse_fixture(), false)
+        .apply_with(merge("/sheet[1]/A1:XFD1048576", true), &opts)
+        .unwrap();
+}

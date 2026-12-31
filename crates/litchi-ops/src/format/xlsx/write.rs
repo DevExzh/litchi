@@ -456,7 +456,9 @@ impl Xlsx {
         {
             return super::sort::set(self, target, props, limits, warnings);
         }
-        if let Some(commit) = self.try_set_merge(&target, &props, limits)? {
+        if let Some(commit) =
+            super::merge_write::try_set_merge(self, &target, &props, limits, warnings)?
+        {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_dimensions(&target, &props, limits)? {
@@ -584,6 +586,10 @@ impl PreparedCells {
             fill_changes,
             border_change,
         })
+    }
+
+    pub(super) fn clears_payload(&self) -> bool {
+        matches!(self.operation.payload, Some(CellOperation::Clear))
     }
 
     pub(super) fn target_count(&self) -> usize {
