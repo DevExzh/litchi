@@ -105,12 +105,22 @@ pub(super) fn prune(
         return Ok(());
     }
     let bindings = maps::Bindings::read(package, &mut deleted, &map)?;
+    let mut names = HashSet::new();
     let mut uses = Vec::new();
     let mut connections = None;
     for part in package.iter_parts() {
         let ty = part.content_type();
         if ty.eq_ignore_ascii_case(package::CONNECTIONS_CONTENT_TYPE) {
             connections = Some(part.partname().clone());
+        }
+        if part.partname() == workbook
+            || ty.eq_ignore_ascii_case(crate::volatile_dependencies::CONTENT_TYPE)
+        {
+            named_sources(
+                package.get_part(part.partname())?.blob(),
+                limits,
+                &mut names,
+            )?;
         }
         let table = ty.eq_ignore_ascii_case(children::TABLE);
         if ty.eq_ignore_ascii_case(maps::SINGLE_CELLS) {
@@ -135,6 +145,16 @@ pub(super) fn prune(
     }
     if deleted.is_empty() {
         return Ok(());
+    }
+    if !names.is_empty() {
+        for source in &sources.connections {
+            if names.contains(&source.name.to_lowercase()) {
+                deleted.remove(&source.connection_id);
+            }
+        }
+        if deleted.is_empty() {
+            return Ok(());
+        }
     }
     if sources.connections.iter().any(|c| {
         deleted.contains(&c.connection_id)
@@ -167,6 +187,35 @@ pub(super) fn prune(
         }
         if let Some(bytes) = output {
             package.get_part_mut(&uri)?.set_blob(bytes);
+        }
+    }
+    Ok(())
+}
+
+// Model tables and volatile cube topics use stable connection names.
+// An RTD topic's first string is a server identifier instead.
+fn named_sources(
+    bytes: &[u8],
+    limits: crate::raw::Limits,
+    names: &mut HashSet<String>,
+) -> Result<()> {
+    let mut cube = false;
+    for item in Records::new(bytes, limits) {
+        let record = item?;
+        let mut cursor = crate::raw::Cursor::new(record.payload(), "named connection", limits);
+        match record.kind() {
+            kind::BEGIN_VOL_TYPE => cube = cursor.read_u32()? & 1 != 0,
+            kind::BEGIN_VOL_MAIN if cube => {
+                names.insert(cursor.read_wide_string()?.to_lowercase());
+            },
+            kind::MODEL_TABLE => {
+                // BrtModelTable has a future record header, ID, table name and connection.
+                cursor.skip(4)?;
+                cursor.read_wide_string()?;
+                cursor.read_wide_string()?;
+                names.insert(cursor.read_wide_string()?.to_lowercase());
+            },
+            _ => {},
         }
     }
     Ok(())

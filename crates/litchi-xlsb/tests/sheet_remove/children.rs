@@ -408,3 +408,25 @@ fn deleting_texts_recounts_shared_uses_and_rebases_later_strings() {
         source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn a_cube_topic_uses_a_connection_by_name_but_an_rtd_server_does_not() {
+    use super::{Dependencies, DependencyKind, MainTopic, VolatileType};
+    for (kind, count) in [(DependencyKind::Cube, 2), (DependencyKind::Rtd, 1)] {
+        let mut edit = imports().edit_volatile_dependencies().unwrap();
+        edit.set_dependencies(Dependencies::new(vec![VolatileType {
+            kind,
+            mains: vec![MainTopic {
+                first: "native-query-010".into(),
+                topics: vec![],
+            }],
+        }]))
+        .unwrap();
+        let source = edit.commit().unwrap().into_package();
+        let mut edit = source.edit().unwrap();
+        edit.remove_sheet("Sheet1").unwrap();
+        let result = edit.commit().unwrap();
+        let sources = result.package().workbook().unwrap().connections().unwrap();
+        assert_eq!(sources.connections.len(), count);
+    }
+}
