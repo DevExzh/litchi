@@ -2,7 +2,7 @@
 use super::*;
 use std::io::{Cursor, Read};
 
-fn xml(file: &File) -> String {
+pub(super) fn xml(file: &File) -> String {
     let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut text = String::new();
     let name = zip
@@ -184,14 +184,18 @@ fn a_warning_skips_the_alias_and_still_changes_the_title() {
     }
 }
 
-fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File {
+pub(super) fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File {
+    replace_part(file, "/charts/chart1.xml", change)
+}
+
+pub(super) fn replace_part(file: &File, suffix: &str, change: impl Fn(&str) -> String) -> File {
     use std::io::Write;
     let mut input = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..input.len() {
         let mut part = input.by_index(i).unwrap();
         let name = part.name().unwrap().into_owned();
-        if name.ends_with("/charts/chart1.xml") {
+        if name.ends_with(suffix) {
             let mut xml = String::new();
             part.read_to_string(&mut xml).unwrap();
             output
@@ -205,7 +209,7 @@ fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File {
     open_bytes(output.finish().unwrap().into_inner()).unwrap()
 }
 
-fn column(format: FileFormat) -> (File, String) {
+pub(super) fn column(format: FileFormat) -> (File, String) {
     let mut blank = create(format).unwrap();
     let parent = match format {
         FileFormat::Pptx => {
@@ -752,5 +756,69 @@ fn resizing_preserves_the_remaining_target_point_attributes() {
             target.contains("0.00%") && target.contains("0.0%"),
             "{target}"
         );
+    }
+}
+
+#[test]
+fn embedded_chart_properties_survive_both_replay_modes() {
+    for (format, parent, path, child, key) in [
+        (FileFormat::Docx, "/body", "/body/p[1]", "paragraph", "text"),
+        (FileFormat::Pptx, "/", "/slide[1]", "slide", "layout"),
+    ] {
+        let blank = create(format).unwrap();
+        let page = blank
+            .add(parent, NewNode::wire(child).prop(Key::wire(key), "Blank"))
+            .unwrap()
+            .file;
+        for kind in ["column", "line", "area"] {
+            let chart = NewNode::wire("chart")
+                .prop(Key::wire("chartType"), kind)
+                .prop(Key::wire("title"), "Revenue")
+                .prop(Key::wire("categories"), "A,B,C")
+                .prop(Key::wire("axisTitle"), "USD")
+                .prop(Key::wire("catTitle"), "Period")
+                .prop(Key::wire("axisMax"), "40")
+                .prop(Key::wire("axisMin"), "-20")
+                .prop(Key::wire("legend"), "bottom")
+                .prop(Key::wire("colors"), "229977,775599")
+                .prop(Key::wire("data"), "Sales:-15,4,2;Plan:3,3,3")
+                .prop(Key::wire("refline"), "12:FF0000:Goal:dash");
+            let file = page.add(path, chart).unwrap().file;
+            let file = open_bytes(file.to_bytes().unwrap()).unwrap();
+            let dump = file.dump().unwrap();
+            assert!(
+                dump.items()
+                    .iter()
+                    .any(|i| i.kind.as_deref() == Some("chart")),
+                "{format:?} {kind} {dump:?}"
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let rebuilt = blank.batch(dump.items(), mode).unwrap();
+                assert_eq!(
+                    xml(rebuilt.file()),
+                    xml(&file),
+                    "{format:?} {kind} {dump:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn stretching_the_percentage_axis_does_not_omit_the_chart() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let blank = create(format).unwrap();
+        let chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), "columnPercentStacked")
+            .prop(Key::wire("data"), "Budget:1,2,3")
+            .prop(Key::wire("refline"), "50");
+        let file = blank.add("/Sheet1", chart).unwrap().file;
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            assert_eq!(
+                xml(blank.batch(dump.items(), mode).unwrap().file()),
+                xml(&file)
+            );
+        }
     }
 }
