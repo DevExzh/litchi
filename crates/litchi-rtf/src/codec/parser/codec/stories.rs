@@ -1,4 +1,5 @@
 mod inline;
+mod table;
 
 use super::ceiling;
 use super::{
@@ -73,11 +74,16 @@ impl<'a> Parser<'a> {
         let mut pending_paragraph_break = false;
         let earlier_pictures = self.text_provenance.story_pictures;
         let earlier_rows = self.text_provenance.story_rows;
+        let mut cells = table::Cells::default();
         let default_state = State::default();
         let mut inert_section_format = false;
 
         while self.pos < self.tokens.len() {
-            if self.story_cell_text()? {
+            if self.story_cell_text(Some((
+                &mut cells,
+                &mut text_buffer,
+                &mut pending_paragraph_break,
+            )))? {
                 continue;
             }
             let Some(token) = self.tokens.get(self.pos) else {
@@ -113,6 +119,7 @@ impl<'a> Parser<'a> {
                     inert_section_format = false;
                     self.parse_header_footer_group(
                         &mut hf,
+                        &mut cells,
                         &mut text_buffer,
                         &mut pending_paragraph_break,
                         &mut first_formatting,
@@ -290,6 +297,7 @@ impl<'a> Parser<'a> {
             .last()
             .map_or(0, |section| section.headers_footers.len());
         if self.text_provenance.story_rows > earlier_rows {
+            cells.record(&mut self.text_provenance, section_index, story_index, &hf)?;
             self.text_provenance
                 .story_tables
                 .push((section_index, story_index));
@@ -304,9 +312,10 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    pub(super) fn parse_header_footer_group(
+    fn parse_header_footer_group(
         &mut self,
         hf: &mut super::super::super::section::HeaderFooter<'a>,
+        cells: &mut table::Cells,
         text_buffer: &mut SmallVec<[u8; 256]>,
         pending_paragraph_break: &mut bool,
         first_formatting: &mut Option<Formatting>,
@@ -363,7 +372,7 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
-            if self.story_cell_text()? {
+            if self.story_cell_text(Some((cells, text_buffer, pending_paragraph_break)))? {
                 continue;
             }
             let origin = self.pos;
@@ -376,6 +385,7 @@ impl<'a> Parser<'a> {
                 Some(Token::OpenBrace) => {
                     self.parse_header_footer_group(
                         hf,
+                        cells,
                         text_buffer,
                         pending_paragraph_break,
                         first_formatting,
@@ -629,7 +639,7 @@ impl<'a> Parser<'a> {
         let mut close_token = None;
 
         while self.pos < self.tokens.len() {
-            if self.story_cell_text()? {
+            if self.story_cell_text(None)? {
                 continue;
             }
             let Some(token) = self.tokens.get(self.pos) else {
@@ -823,7 +833,7 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
-            if self.story_cell_text()? {
+            if self.story_cell_text(None)? {
                 continue;
             }
             let origin = self.pos;

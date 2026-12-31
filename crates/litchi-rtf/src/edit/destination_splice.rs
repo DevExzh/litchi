@@ -11,6 +11,7 @@
 //! every retained story before it is published.
 
 mod story;
+pub(super) use story::header_text;
 
 use super::{Error, HeaderFooterParagraph, Operation, Package};
 
@@ -709,8 +710,11 @@ fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Re
                     .stories
                     .get(&(section_index, story_index, paragraph_index))
                     .copied()
-                    .unwrap_or_else(|| left_paragraph.text.as_ref());
-                if right_paragraph.text != expected
+                    .or_else(|| {
+                        source.header_paragraph_text(section_index, story_index, paragraph_index)
+                    });
+                if candidate.header_paragraph_text(section_index, story_index, paragraph_index)
+                    != expected
                     || left_paragraph.paragraph != right_paragraph.paragraph
                 {
                     return Err(changed(

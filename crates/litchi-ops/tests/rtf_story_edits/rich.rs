@@ -102,11 +102,32 @@ fn table_cells_are_independent_of_paragraph_text() {
         let cell = format!("{path}/tbl[1]/tr[1]/tc[2]");
         assert_eq!(text(&file, &cell), "Two");
         assert!(!text(&file, "/body").contains("Two"));
-        assert_eq!(text(&file, &path), "Top\nAfter");
+        let whole = if kind.ends_with("note") {
+            "Top\nAfter"
+        } else {
+            "Top\nCellTwoAfter"
+        };
+        assert_eq!(text(&file, &path), whole);
+        assert_eq!(text(&file, &format!("{path}/p[2]")), "After");
+        assert_eq!(
+            source(
+                &file
+                    .set(path.as_str(), wire_props! {"text"=>whole})
+                    .unwrap()
+            ),
+            input
+        );
         let collapsed = file
             .set(path.as_str(), wire_props! {"text"=>"Only"})
             .unwrap();
-        assert_eq!(text(&collapsed, &path), "Only");
+        assert_eq!(
+            text(&collapsed, &path),
+            if kind.ends_with("note") {
+                "Only"
+            } else {
+                "Only\nCellTwo"
+            }
+        );
         assert!(source(&collapsed).contains(r"Only\par \trowd"));
         assert_eq!(text(&collapsed, &cell), "Two");
         let edited = run(
@@ -115,7 +136,14 @@ fn table_cells_are_independent_of_paragraph_text() {
                 r#"[{{"command":"set","path":"{path}","props":{{"text":"New\nLast"}}}},{{"command":"set","path":"{cell}","props":{{"text":"Other"}}}}]"#
             ),
         );
-        assert_eq!(text(&edited, &path), "New\nLast");
+        assert_eq!(
+            text(&edited, &path),
+            if kind.ends_with("note") {
+                "New\nLast"
+            } else {
+                "New\nCellOtherLast"
+            }
+        );
         assert_eq!(text(&edited, &cell), "Other");
         if kind.ends_with("note") {
             let raw = litchi_rtf::Package::from_bytes(&bytes(&edited)).unwrap();

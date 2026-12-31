@@ -100,7 +100,10 @@ impl Parser<'_> {
         Ok(true)
     }
 
-    pub(super) fn story_cell_text(&mut self) -> crate::Result<bool> {
+    pub(super) fn story_cell_text(
+        &mut self,
+        header: Option<super::table::HeaderBuffer<'_>>,
+    ) -> crate::Result<bool> {
         // Without this mark Word puts the preceding text in the first cell.
         if matches!(
             self.tokens.get(self.pos),
@@ -152,7 +155,11 @@ impl Parser<'_> {
             },
             _ => return Ok(false),
         };
-        if self.current_hf_type.is_none() {
+        if let Some((cells, buffer, pending)) = header {
+            self.current_hf_story_offset += usize::from(*pending) + text.len();
+            *pending = false;
+            cells.append(self.current_hf_paragraph_sources.len(), buffer, text);
+        } else {
             let index = self.notes.len();
             let notes = &mut self.text_provenance.note_paragraphs;
             if notes.last().is_none_or(|(i, _)| *i != index) {

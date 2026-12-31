@@ -6,6 +6,24 @@ use crate::edit::{StoryId, StoryPlaces, byte_offsets, run_transport, splice_body
 use crate::model::provenance::{StoryRun, TextProvenance};
 use std::ops::Range;
 
+pub(in crate::edit) fn header_text(
+    package: &crate::Package,
+    target: super::HeaderFooterParagraph,
+) -> Result<&str, Error> {
+    let section = target.section();
+    let story = package
+        .sections()
+        .get(section)
+        .ok_or(Error::DestinationOutOfRange("section"))?
+        .headers_footers
+        .iter()
+        .position(|h| h.header_type == target.kind())
+        .ok_or(Error::DestinationOutOfRange("header/footer"))?;
+    package
+        .header_paragraph_text(section, story, target.paragraph())
+        .ok_or(Error::DestinationOutOfRange("header/footer paragraph"))
+}
+
 fn between(provenance: &TextProvenance, range: Range<usize>) -> &[StoryRun] {
     let runs = &provenance.story_runs;
     let first = runs.partition_point(|r| r.range.start < range.start);
@@ -106,6 +124,55 @@ pub(super) fn replace(
 }
 
 impl crate::Package {
+    /// Text of a single header or footer paragraph, excluding separately addressed cells.
+    #[must_use]
+    pub fn header_paragraph_text(
+        &self,
+        section: usize,
+        story: usize,
+        paragraph: usize,
+    ) -> Option<&str> {
+        let texts = &self.model().text_provenance().header_text;
+        if let Ok(i) = texts.binary_search_by_key(&(section, story, paragraph), |(key, _)| *key) {
+            return texts.get(i).map(|(_, text)| text.as_str());
+        }
+        let header = self.sections().get(section)?.headers_footers.get(story)?;
+        header.paragraphs.get(paragraph).map(|p| p.text.as_ref())
+    }
+
+    pub(in crate::edit) fn editable_header(&self, section: usize, story: usize) -> Option<String> {
+        let header = self.sections().get(section)?.headers_footers.get(story)?;
+        if !StoryPlaces::has_table(self, section, story) {
+            return Some(header.text());
+        }
+        let mut text = String::new();
+        for i in 0..header.paragraphs.len() {
+            if i != 0 {
+                text.push('\n');
+            }
+            text.push_str(self.header_paragraph_text(section, story, i)?);
+        }
+        // A terminal row can supply an export paragraph of its own,
+        // without an editable paragraph mark after it.
+        if text.ends_with('\n')
+            && let Some(last) = header.paragraphs.len().checked_sub(1)
+            && let Some(at) = self
+                .model()
+                .text_provenance()
+                .header_footer_paragraph((section, story, last))
+                .and_then(|p| p.terminator)
+            && self
+                .model()
+                .text_provenance()
+                .story_runs
+                .binary_search_by_key(&at, |r| r.range.start)
+                .is_err()
+        {
+            text.pop();
+        }
+        Some(text)
+    }
+
     /// Editable note text excluding table cells, which have their own paths.
     /// The note's full content also includes its cells for text export.
     #[must_use]
@@ -137,7 +204,10 @@ impl StoryPlaces {
                     .get(section)
                     .and_then(|s| s.headers_footers.get(story))
                     .ok_or_else(missing)?;
-                if header.text() == text {
+                if header.text() == text
+                    || (Self::has_table(package, section, story)
+                        && package.editable_header(section, story).as_deref() == Some(text))
+                {
                     return Ok(None);
                 }
                 if header.paragraphs.is_empty() {

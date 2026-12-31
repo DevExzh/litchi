@@ -105,6 +105,8 @@ pub(crate) struct TextProvenance {
     pub(crate) story_pictures: usize,
     pub(crate) story_rows: usize,
     pub(crate) story_tables: Vec<(usize, usize)>,
+    /// Editable text of paragraphs whose export view also includes cells.
+    pub(crate) header_text: Vec<(StoryParagraphKey, String)>,
     /// Only notes with tables need a second text view for paragraph editing.
     pub(crate) note_paragraphs: Vec<(usize, String)>,
     cells: Vec<(CellKey, StorySource)>,

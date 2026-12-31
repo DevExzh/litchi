@@ -111,9 +111,12 @@ type Story = (usize, Option<HeaderFooterType>, String);
 fn stories(package: &Package) -> Vec<Option<Story>> {
     let mut stories = Vec::new();
     for (index, section) in package.sections().iter().enumerate() {
-        for story in section.headers_footers.iter() {
-            let text = story.text().to_string();
-            stories.push(Some((index, Some(story.header_type), text)));
+        for (i, story) in section.headers_footers.iter().enumerate() {
+            stories.push(
+                package
+                    .editable_header(index, i)
+                    .map(|text| (index, Some(story.header_type), text)),
+            );
         }
     }
     for index in 0..package.notes().len() {
@@ -348,8 +351,18 @@ impl StoryPlaces {
                 let model = self.package.sections().get(section);
                 let model = model.and_then(|s| s.headers_footers.get(index));
                 let model = model.ok_or_else(refused)?;
-                let look = model.paragraphs.iter().find(|p| !p.text.is_empty());
-                (model.text().into(), look.map(|p| &p.formatting))
+                let look = model.paragraphs.iter().enumerate().find(|(i, _)| {
+                    self.package
+                        .header_paragraph_text(section, index, *i)
+                        .is_some_and(|s| !s.is_empty())
+                });
+                (
+                    self.package
+                        .editable_header(section, index)
+                        .ok_or_else(refused)?
+                        .into(),
+                    look.map(|(_, p)| &p.formatting),
+                )
             },
             StoryId::Note(index) => {
                 let note = self.package.notes().get(index).ok_or_else(refused)?;

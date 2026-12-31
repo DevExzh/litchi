@@ -67,7 +67,7 @@ fn number_survives_word_line_wrapping() {
 
 #[test]
 fn word_delimited_note_mark_does_not_add_a_paragraph() {
-    let input = super::rich::story("footnote", r"{\b First\par }{\i Second}");
+    let input = story("footnote", r"{\b First\par }{\i Second}");
     let file = open(input.as_bytes());
     let edited = run(
         &file,
@@ -85,4 +85,37 @@ fn a_note_ending_in_a_literal_control_keeps_its_text() {
         r#"[{"command":"set","path":"/footnote[1]/p[1]","props":{"text":"New"}}]"#,
     );
     assert_eq!(text(&edited, "/footnote[1]"), "New\nLast\\par");
+}
+#[test]
+fn export_keeps_header_and_footer_table_text() {
+    for kind in ["header", "footer"] {
+        let input = story(
+            kind,
+            r"Top\par \trowd\cellx1600\cellx3200\pard\intbl A\cell B\cell\row\pard Last",
+        );
+        let p = litchi_rtf::Package::parse(&input).unwrap();
+        assert_eq!(p.sections()[0].headers_footers[0].text(), "Top\nABLast");
+    }
+}
+
+#[cfg(all(
+    feature = "conversion",
+    feature = "doc",
+    feature = "docx",
+    feature = "odt"
+))]
+#[test]
+fn conversions_include_each_header_and_footer_cell_in_order() {
+    use litchi_core::FileFormat;
+    let file=open(br"{\rtf1\ansi\sectd{\header Top\par\trowd\cellx1600\cellx3200\pard\intbl h1\cell h2\cell\row\pard End\par}{\footer\trowd\cellx1600\cellx3200\pard\intbl f1\cell f2\cell\row\pard Last\par}\pard Body\par}");
+    for format in [FileFormat::Docx, FileFormat::Odt, FileFormat::Doc] {
+        let converted = open(&file.convert_to(format).unwrap().output);
+        for (path, expected) in [("/header[1]", "Toph1h2End"), ("/footer[1]", "f1f2Last")] {
+            assert_eq!(
+                text(&converted, path).replace('\n', ""),
+                expected,
+                "{format:?} {path}"
+            );
+        }
+    }
 }

@@ -58,10 +58,17 @@ impl Rtf {
         let id = StoryId::HeaderFooter(section, story);
         let document = self.documents()?.places.view(id).ok()?;
         // The runs must belong to the paragraphs that the story shows.
-        let section = self.0.package.sections().get(section)?;
+        let package = self.package();
+        let header = package
+            .sections()
+            .get(section)?
+            .headers_footers
+            .get(story)?;
         let mut paragraphs = document.body().paragraphs();
-        for held in section.headers_footers.get(story)?.paragraphs.iter() {
-            if paragraphs.next()?.to_text() != held.text {
+        for i in 0..header.paragraphs.len() {
+            if paragraphs.next().map(|p| p.to_text()).unwrap_or_default()
+                != package.header_paragraph_text(section, story, i)?
+            {
                 return None;
             }
         }

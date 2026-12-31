@@ -193,7 +193,10 @@ pub(super) fn whole(file: &Rtf, target: &TargetArg<'_>, props: &Props<'_>) -> bo
         || step.index().is_none_or(|at| {
             super::super::stories::header_footers(file, kind == 0)
                 .nth(at.get())
-                .is_some_and(|s| s.value.paragraphs.len() != 1)
+                .is_some_and(|s| {
+                    s.value.paragraphs.len() != 1
+                        || StoryPlaces::has_table(file.package(), s.section, s.story)
+                })
         })
 }
 

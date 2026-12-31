@@ -148,9 +148,14 @@ fn story_text_stays_with_its_owner() {
             assert_eq!(text.matches(cell).count(), 1);
             continue;
         }
-        // Like the body, the story exposes cells separately from editable
-        // paragraph text. The child sequence gives their reading order.
-        assert_eq!(text.trim_end(), format!("{before}\n{after}"));
+        // Headers and footers retain their flat export text. The editable
+        // paragraphs and cells have separate addresses in reading order.
+        let flat = if path.starts_with("/footnote") {
+            ""
+        } else {
+            cell
+        };
+        assert_eq!(text.trim_end(), format!("{before}\n{flat}{after}"));
         let paths: Vec<_> = file
             .get(path)
             .unwrap()

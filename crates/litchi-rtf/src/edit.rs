@@ -30,6 +30,7 @@ use std::sync::{Arc, OnceLock};
 
 mod composition;
 mod destination_splice;
+use destination_splice::header_text;
 mod frame;
 mod header;
 mod info;
@@ -4088,13 +4089,7 @@ impl Edit {
                 "one header/footer paragraph cannot contain a paragraph break",
             ));
         }
-        let header_footer = header_footer(&self.source, target)?;
-        let before = header_footer
-            .paragraphs
-            .get(target.paragraph)
-            .ok_or(Error::DestinationOutOfRange("header/footer paragraph"))?
-            .text
-            .to_string();
+        let before = header_text(&self.source, target)?.to_owned();
         let effect = header_footer_effect(target);
         self.ensure_unique_destination(&effect)?;
         self.charge_replacement(after.len())?;
@@ -16176,12 +16171,7 @@ where
                     .ok_or_else(|| {
                         Error::DurablePatch("missing header/footer text precondition".to_string())
                     })?;
-                let actual = header_footer(source, target)?
-                    .paragraphs
-                    .get(target.paragraph)
-                    .ok_or(Error::DestinationOutOfRange("header/footer paragraph"))?
-                    .text
-                    .as_ref();
+                let actual = header_text(source, target)?;
                 if actual != expected {
                     return Err(Error::StalePrecondition("header/footer text differs"));
                 }

@@ -360,7 +360,16 @@ impl<'f> Node<'f> {
                     .as_str()
                     .map_or_else(|| Cow::Owned(paragraph.to_text()), Cow::Borrowed),
             ),
-            Item::StoryParagraph { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
+            Item::StoryParagraph {
+                section,
+                story,
+                index,
+                ..
+            } => self
+                .doc
+                .package()
+                .header_paragraph_text(section, story, index)
+                .map(Cow::Borrowed),
             Item::Cell { value, .. } => Some(Cow::Borrowed(value.text())),
             Item::Story { value, .. } => Some(match value.paragraphs.as_slice() {
                 [] => Cow::Borrowed(""),
