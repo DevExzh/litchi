@@ -4,7 +4,9 @@
 //! on the stack. Everything that does not lead to a deeper level therefore
 //! happens in functions of its own, which return before the parser descends.
 
-use super::{BinaryOp, Expr, Function, ParseError, Parser, SheetScope, UnaryOp};
+use super::{
+    BinaryOp, ErrorValue, Expr, Function, ParseError, Parser, Reference, SheetScope, UnaryOp,
+};
 
 /// What the parser finds where an operand starts.
 pub(super) enum Operand {
@@ -32,7 +34,22 @@ impl Parser {
             '"' => return self.string().map(Expr::Text).map(Operand::Whole),
             '{' => return self.array().map(Operand::Whole),
             '#' => {
-                return self.error_or_ref(SheetScope::Local).map(Operand::Whole);
+                let error = self.error_or_ref(SheetScope::Local)?;
+                // Excel keeps the cell or area after a deleted sheet prefix.
+                if matches!(error, Expr::Error(ErrorValue::Ref)) {
+                    if self.peek() == Some('#') {
+                        return self.after_prefix(SheetScope::Deleted);
+                    }
+                    let start = self.position;
+                    if let Some(target) = self.try_target() {
+                        return Ok(Operand::Whole(Expr::Reference(Reference {
+                            scope: SheetScope::Deleted,
+                            target,
+                        })));
+                    }
+                    self.position = start;
+                }
+                return Ok(Operand::Whole(error));
             },
             c if c.is_ascii_digit() || c == '.' => {
                 return self.number_or_rows().map(Operand::Whole);
@@ -87,6 +104,31 @@ impl Parser {
             operand = Expr::Percent(Box::new(operand));
         }
     }
+}
+
+#[test]
+fn a_deleted_sheet_keeps_its_reference_target() {
+    use super::{parse, print};
+
+    for text in [
+        "#REF!E2",
+        "#REF!$A$2:$C$4",
+        "#REF!A:B",
+        "#REF!1:3",
+        "#REF!#REF!",
+    ] {
+        let expr = parse(text).unwrap();
+        assert!(matches!(
+            expr,
+            Expr::Reference(Reference {
+                scope: SheetScope::Deleted,
+                ..
+            })
+        ));
+        assert_eq!(print(&expr), text);
+    }
+    assert!(matches!(parse("#REF!"), Ok(Expr::Error(ErrorValue::Ref))));
+    assert!(parse("#REF!missing").is_err());
 }
 
 pub(super) fn joined(operator: BinaryOp, left: Expr, right: Expr) -> Expr {

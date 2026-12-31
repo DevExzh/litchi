@@ -84,6 +84,7 @@ mod remove;
 mod rows;
 pub(crate) use rows::{TextLoss, least as has_least_height, paragraph_props, run_props};
 pub(crate) use spec::RUN_FIELDS;
+pub(crate) mod model3d;
 mod scenes;
 mod settings;
 mod shape_add;
@@ -136,6 +137,7 @@ pub(super) fn eager_package_from_source(
 pub(crate) const SETTABLE: &[&str] = &[
     "animation",
     "zoom",
+    "model3d",
     "slide",
     "shape",
     "placeholder",
@@ -181,6 +183,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "animation",
     "zoom",
+    "model3d",
     "shape",
     "group",
     "connector",
@@ -217,6 +220,7 @@ pub(crate) const SHAPE_ADDABLE: &[&str] = &[
 pub(crate) const REMOVABLE: &[&str] = &[
     "animation",
     "zoom",
+    "model3d",
     "shape",
     "placeholder",
     "picture",
