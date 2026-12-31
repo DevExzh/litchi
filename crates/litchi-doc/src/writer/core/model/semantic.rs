@@ -1166,6 +1166,13 @@ impl Builder {
                     *paragraph_index = paragraph_index.saturating_add(1);
                 },
                 HeaderFooterBlock::Table(table) => {
+                    if paragraphs.is_empty() {
+                        paragraphs.push(writable_paragraph_from_runs(
+                            Vec::new(),
+                            ParagraphFormatting::default(),
+                        ));
+                        *paragraph_index = paragraph_index.saturating_add(1);
+                    }
                     let mut nested = self.materialize_header_table(slot, table, paragraph_index)?;
                     nested.after_paragraphs = Some(paragraphs.len());
                     nested_tables.push(nested);

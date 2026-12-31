@@ -118,6 +118,9 @@ pub(in crate::word) fn append_table_text(
         let mut remaining = width;
         for cell in &row.cells {
             let blocks = &cell.blocks;
+            if matches!(blocks.first(), Some(Block::Table(t)) if !t.rows.is_empty()) {
+                text.push('\r');
+            }
             append_model_blocks(blocks, main, Form::DocCell, fields, text);
             if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
                 text.push('\r');
@@ -383,10 +386,24 @@ impl Writer<'_, '_, '_> {
             let mut column = 0;
             for cell in &row.cells {
                 if column >= columns {
+                    self.loss_once(
+                        Category::Tables,
+                        location,
+                        Reason::ExceedsTargetLimit {
+                            limit: crate::report::TargetLimit::TableColumns,
+                            value: columns as u64 + 1,
+                            maximum: MAX_TABLE_COLUMNS as u64,
+                        },
+                    )?;
                     self.skipped_notes(&cell.blocks)?;
                     continue;
                 }
-                let mut paragraphs = 0;
+                // Keep the builder's opening paragraph when the cell starts
+                // with a table. Its depth identifies the parent of the first row.
+                let mut paragraphs = usize::from(
+                    matches!(cell.blocks.first(), Some(Block::Table(t)) if !t.rows.is_empty()),
+                );
+                self.cp += paragraphs as u32;
                 for block in &cell.blocks {
                     let paragraph = match block {
                         Block::Paragraph(p) => p,

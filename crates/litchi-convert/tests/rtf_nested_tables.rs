@@ -11,11 +11,19 @@ fn paragraphs_surround_their_nested_tables_at_each_depth() {
         r"{\*\nesttableprops\itap3\trowd\cellx800\nestrow}{\nonesttables\par}",
         r"\intbl\itap2 Tail\nestcell",
         r"{\*\nesttableprops\itap2\trowd\cellx2000\nestrow}{\nonesttables\par}",
-        r"\intbl\itap1 After\cell\row\pard Last\par}"
+        r"\intbl\itap1 After\cell\row\pard {\*\bkmkstart TailMark}Last{\*\bkmkend TailMark}\par}"
     );
     let out = convert(source.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
     let pkg = litchi_doc::Package::from_bytes(&out.output).unwrap();
     let paragraphs = pkg.document().paragraphs().unwrap();
+    let mark = &pkg.document().bookmarks().unwrap()[0];
+    let last = paragraphs
+        .iter()
+        .find(|p| p.text().unwrap() == "Last")
+        .unwrap()
+        .content_cp_range()
+        .unwrap();
+    assert_eq!((mark.start, mark.end), (last.start(), last.end()));
     let text: Vec<_> = paragraphs
         .iter()
         .filter_map(|p| {
