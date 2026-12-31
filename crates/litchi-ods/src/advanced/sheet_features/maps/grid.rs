@@ -150,7 +150,7 @@ pub(super) fn project(
     rules: &Rules,
     styles: &mut Styles,
     edits: &mut Plan,
-    reconcile: bool,
+    update: &super::Update<'_>,
 ) -> Result<usize> {
     use crate::worksheet::validation::{MAX_LOGICAL_CELLS, MAX_PHYSICAL_RUNS};
     let xml = grid.xml;
@@ -169,8 +169,8 @@ pub(super) fn project(
         upper = upper.saturating_add(u64::from(c - a + 1) * u64::from(d - b + 1));
     }
     let mode = || {
-        if reconcile {
-            Mode::Reconcile
+        if let super::Update::Reconcile(_, target) = update {
+            Mode::Reconcile(*target)
         } else {
             Mode::Write
         }
@@ -201,7 +201,7 @@ pub(super) fn project(
 
 enum Mode<'a> {
     Write,
-    Reconcile,
+    Reconcile(Option<usize>),
     Check,
     Coverage(&'a mut [bool]),
 }
@@ -522,7 +522,13 @@ fn walk(
                 }
             } else {
                 covering(rules, &active, col, &mut maps);
-                styles.check(&current, default, &maps.keys);
+                // An equal assignment must not trigger a rewrite because
+                // an unrelated range elsewhere on the sheet is inconsistent.
+                if !matches!(mode, Mode::Reconcile(Some(target)) if !active.iter().any(|&(lo, hi, i, _)| {
+                    lo <= col && col <= hi && rules.owners[i] == target
+                })) {
+                    styles.check(&current, default, &maps.keys);
+                }
             }
             if inspect {
                 if matches!(mode, Mode::Check)

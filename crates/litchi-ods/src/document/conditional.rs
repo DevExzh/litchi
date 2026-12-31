@@ -61,6 +61,19 @@ impl Edit {
     /// # Errors
     /// Returns an error if the sheet or its automatic styles cannot be read.
     pub fn reconcile_sheet_maps(&mut self, sheet: &str) -> super::FamilyResult<()> {
+        self.reconcile_format_maps(sheet, None)
+    }
+
+    /// Reconcile a disagreement only when it affects the selected format.
+    /// An absent index checks every rule on the sheet.
+    ///
+    /// # Errors
+    /// Returns an error if the sheet or its automatic styles cannot be read.
+    pub fn reconcile_format_maps(
+        &mut self,
+        sheet: &str,
+        index: Option<usize>,
+    ) -> super::FamilyResult<()> {
         let xml = self.package.content_xml();
         if xml.contains(":map")
             && xml.contains(":conditional-format")
@@ -69,7 +82,7 @@ impl Edit {
                 &self.package,
                 &self.before.package,
                 self.before.limits.package_bytes,
-                maps::Update::Reconcile(sheet),
+                maps::Update::Reconcile(sheet, index),
                 &mut self.projection,
             )?
         {
