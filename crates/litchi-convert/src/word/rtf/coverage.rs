@@ -156,7 +156,7 @@ pub(super) fn open(
     rendering: &mut crate::word::verified::Rendering,
     rec: &mut Recorder<'_>,
 ) -> Result<litchi_rtf::Package> {
-    let options = open_options(rec.options())?;
+    let options = open_options(rec.options())?.with_story_pictures();
     let mut tracker = Tracker::default();
     rendering.start_rtf(bytes);
     let mut status = Ok(());

@@ -435,6 +435,9 @@ pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 /// `color` (color | string): cell, conditionalFormatting, connector, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, series, shape, sparkline, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLOR: PropKey<Color> = PropKey::new("color");
 
+/// `colorrule` (string): chart in docx, pptx, xlsb, xlsx.
+pub const COLORRULE: PropKey<Text> = PropKey::new("colorrule");
+
 /// `colors` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
@@ -594,7 +597,7 @@ pub const DELAY: PropKey<i64> = PropKey::new("delay");
 /// `depth` (string): placeholder, shape in pptx.
 pub const DEPTH: PropKey<Text> = PropKey::new("depth");
 
-/// `description` (string): document, drawing, frame, metadata, placeholder, presentation, shape, table, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `description` (string): chart, connector, document, drawing, frame, group, metadata, ole, placeholder, presentation, shape, table, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
 /// `dimension` (string): axis in odc, odp.
@@ -2178,7 +2181,7 @@ pub const TICK_LABEL_POS: PropKey<Text> = PropKey::new("tickLabelPos");
 /// `tickLabelSkip` (number): axis, chart in docx, pptx, xls, xlsb, xlsx.
 pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
-/// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, placeholder, presentation, shape, slide, toc, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `title` (string): axis, chart, connector, database, document, drawing, frame, group, metadata, modernComment, ole, picture, placeholder, presentation, shape, slide, toc, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TITLE: PropKey<Text> = PropKey::new("title");
 
 /// `titleLayout` (string): chart in docx, pptx, xlsb, xlsx.
@@ -3494,6 +3497,10 @@ pub mod chart {
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
 
+    /// `colorrule` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const COLORRULE: PropKey<Text> = PropKey::new("colorrule");
+
     /// `colors` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const COLORS: PropKey<Text> = PropKey::new("colors");
@@ -3537,6 +3544,10 @@ pub mod chart {
     /// `decreaseColor` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
+
+    /// `description` (string), scoped to the `chart` element.
+    /// Declared by odp.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
     /// `dispBlanksAs` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
@@ -3911,7 +3922,7 @@ pub mod chart {
     pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
     /// `title` (string), scoped to the `chart` element.
-    /// Declared by docx, odc, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `titleLayout` (string), scoped to the `chart` element.
@@ -4459,6 +4470,10 @@ pub mod connector {
     /// Declared by odp, ppt, pptx.
     pub const COLOR: PropKey<Text> = PropKey::new("color");
 
+    /// `description` (string), scoped to the `connector` element.
+    /// Declared by odp.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
     /// `endIdx` (int, read only), scoped to the `connector` element.
     /// Declared by odp, ppt, pptx.
     pub const END_IDX: PropKey<i64> = PropKey::new("endIdx");
@@ -4570,6 +4585,10 @@ pub mod connector {
     /// `text` (string), scoped to the `connector` element.
     /// Declared by odp.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `title` (string), scoped to the `connector` element.
+    /// Declared by odp.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `to` (string), scoped to the `connector` element.
     /// Declared by odp, ppt, pptx.
@@ -6285,6 +6304,10 @@ pub mod group {
     /// Declared by odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
+    /// `description` (string), scoped to the `group` element.
+    /// Declared by odp.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
     /// `flipH` (bool), scoped to the `group` element.
     /// Declared by ppt, pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -6320,6 +6343,10 @@ pub mod group {
     /// `shapes` (list), scoped to the `group` element.
     /// Declared by odp, ppt, pptx.
     pub const SHAPES: PropKey<List> = PropKey::new("shapes");
+
+    /// `title` (string), scoped to the `group` element.
+    /// Declared by odp.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `tooltip` (string), scoped to the `group` element.
     /// Declared by ppt, pptx.
@@ -7986,6 +8013,10 @@ pub mod ole {
     /// Declared by docx, pptx, xlsx.
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
+    /// `description` (string), scoped to the `ole` element.
+    /// Declared by odp.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
     /// `display` (string, read only), scoped to the `ole` element.
     /// Declared by docx.
     pub const DISPLAY: PropKey<Text> = PropKey::new("display");
@@ -8061,6 +8092,10 @@ pub mod ole {
     /// `src` (string), scoped to the `ole` element.
     /// Declared by docx, ppt, pptx, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `title` (string), scoped to the `ole` element.
+    /// Declared by odp.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `width` (int | length), scoped to the `ole` element.
     /// Declared by docx, odp, ppt, pptx, xlsx.
@@ -9140,7 +9175,7 @@ pub mod picture {
     pub const TAIL_END: PropKey<tokens::picture::HeadEnd> = PropKey::new("tailEnd");
 
     /// `title` (string), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// Declared by odp, ods, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `tooltip` (string), scoped to the `picture` element.

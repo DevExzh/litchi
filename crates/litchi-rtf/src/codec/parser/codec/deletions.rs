@@ -56,17 +56,20 @@ impl Deletion {
         runs: &mut Vec<DeletedRun>,
         position: usize,
         preceding_events: usize,
-        preceding_equations: usize,
+        source: &crate::model::provenance::TextProvenance,
         text: &str,
     ) {
         // Rejecting a deletion of an insertion also rejects the insertion.
         if self.inserted {
             return;
         }
+        let preceding_equations = source.equations.len();
+        let preceding_pictures = source.placements.as_ref().map_or(0, |p| p.stories.len());
         if let Some(last) = runs.last_mut()
             && last.position == position
             && last.preceding_events == preceding_events
             && last.preceding_equations == preceding_equations
+            && last.preceding_pictures == preceding_pictures
             && last.format == self.format
             && last.author == self.author
             && last.date == self.date
@@ -77,6 +80,7 @@ impl Deletion {
                 position,
                 preceding_events,
                 preceding_equations,
+                preceding_pictures,
                 format: self.format,
                 author: self.author,
                 date: self.date,
@@ -138,13 +142,7 @@ impl Parser<'_> {
             },
             _ => return Ok(false),
         };
-        deletion.record(
-            runs,
-            position,
-            events,
-            self.text_provenance.equations.len(),
-            text,
-        );
+        deletion.record(runs, position, events, &self.text_provenance, text);
         Ok(true)
     }
 }

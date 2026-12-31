@@ -627,7 +627,7 @@ impl Parser<'_> {
                                         &mut deletions,
                                         before,
                                         events,
-                                        self.text_provenance.equations.len(),
+                                        &self.text_provenance,
                                         text,
                                     );
                                 }

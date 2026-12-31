@@ -262,7 +262,9 @@ impl<W: Write + ?Sized> Writer<W> {
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
             if previous_picture_record.is_some_and(|previous: &PictureCompatibilityRecord| {
                 previous.position > record.position
-                    || (previous.position == record.position && previous.kind == record.kind)
+                    || (previous.position == record.position
+                        && previous.picture_index == record.picture_index
+                        && previous.kind == record.kind)
             }) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,

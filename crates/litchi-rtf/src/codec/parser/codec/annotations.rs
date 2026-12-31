@@ -79,7 +79,7 @@ impl Parser<'_> {
                     &mut deletions,
                     observed_len,
                     story_events.len(),
-                    self.text_provenance.equations.len(),
+                    &self.text_provenance,
                     text.get(observed_len..)
                         .ok_or_else(super::parser_classification_error)?,
                 );
@@ -99,6 +99,16 @@ impl Parser<'_> {
                 Some(Token::OpenBrace) => {
                     if self.is_story_math() {
                         self.scoped_math(text.len(), "comment", removed || deletion.active)?;
+                        continue;
+                    }
+                    if !removed
+                        && !deletion.active
+                        && self.story_picture(
+                            crate::picture::Owner::Comment(self.annotations.len()),
+                            text.len(),
+                            0,
+                        )?
+                    {
                         continue;
                     }
                     if self.is_root_drawing_group() {

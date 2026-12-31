@@ -58,6 +58,9 @@ pub struct DeletedRun {
     /// Number of equations read before this run, including in other stories.
     #[doc(hidden)]
     pub preceding_equations: usize,
+    /// Number of inline story pictures read before this run.
+    #[doc(hidden)]
+    pub preceding_pictures: usize,
     /// Index in the revision author table, if supplied.
     pub author: Option<i32>,
     /// Packed RTF date and time.

@@ -634,6 +634,10 @@ impl Scanner<'_> {
             }
         }
         if let Some(owner) = self.object_owner() {
+            // A group owns both member drawings and its own SVG labels.
+            if parent == Some(Frame::Object) && ns == Some(SVG_NS) {
+                return self.open_object_child(ns, local, element, start, end, empty);
+            }
             if ns == Some(DRAW_NS) && local == b"a" {
                 if parent == Some(Frame::Page)
                     && let Some(page) = &mut self.page

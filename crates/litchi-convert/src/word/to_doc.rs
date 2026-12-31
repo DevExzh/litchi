@@ -67,9 +67,10 @@ fn write_error(error: litchi_doc::writer::WriteError) -> Error {
 pub(crate) fn write(
     model: Document,
     resources: super::model::CompositionResources,
+    source: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::Package> {
-    let (mut builder, pending_equations, sections) = prepare(model, resources, recorder)?;
+    let (mut builder, pending_equations, sections) = prepare(model, resources, source, recorder)?;
     if equations::assemble_together(recorder) {
         // The object pool can exceed the editor's directory budget. Emit
         // the page settings in the same pass as the equation fields.
@@ -89,10 +90,12 @@ pub(crate) fn write(
 fn prepare(
     model: Document,
     resources: super::model::CompositionResources,
+    source: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<(litchi_doc::Builder, Vec<PendingEquation>, Vec<SectionProps>)> {
     let mut writer = Writer {
         model: &model,
+        source,
         recorder,
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
@@ -416,6 +419,7 @@ const fn section_flow(props: &SectionProps) -> Option<litchi_doc::section::TextF
 
 struct Writer<'m, 'r, 'o> {
     model: &'m Document,
+    source: FileFormat,
     recorder: &'r mut Recorder<'o>,
     builder: litchi_doc::Builder,
     /// The DOC style index of each model style.

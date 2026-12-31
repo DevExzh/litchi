@@ -17,6 +17,8 @@ mod moves;
 pub(crate) enum Selection {
     #[default]
     All,
+    /// Include the ordinary tables too when their cell commands cannot fit.
+    Tables,
     Anchors,
     Independent,
     None,
@@ -87,7 +89,12 @@ impl Stories {
             let xml = block.xml_bytes();
             let unit = unit(block.kind());
             let ordinal = block.ordinal().get() + 1;
+            let before = losses.kinds[CHART.trailing_zeros() as usize].0;
             let mut flags = anchors(xml, losses, unit, ordinal);
+            if flags & CHART != 0 {
+                let n = losses.kinds[CHART.trailing_zeros() as usize].0 - before;
+                losses.charts.push((n, unit, ordinal));
+            }
             let skip = flags & OTHER != 0;
             let extra = flags & EXTRA;
             flags &= !(OTHER | EXTRA);
@@ -102,6 +109,7 @@ impl Stories {
             losses.independent |= independent;
             let selected_block = match selection {
                 Selection::All => present != 0,
+                Selection::Tables => present != 0 || block.kind() == BlockKind::Table,
                 Selection::Anchors => flags != 0,
                 Selection::Independent => independent,
                 Selection::None => false,
@@ -129,7 +137,13 @@ impl Stories {
                     format!("block/{index}")
                 };
                 stories.headers |= layout;
-                let optional = if flags == 0 { extra } else { 0 };
+                // The compact alternative must carry every table and all
+                // the original blocks, or the caller keeps the old plan.
+                let optional = if flags == 0 && selection != Selection::Tables {
+                    extra
+                } else {
+                    0
+                };
                 selected.push((block, key, skip, optional));
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
@@ -140,7 +154,8 @@ impl Stories {
         // the anchors. A separate import never includes the parts.
         stories.selection = match selection {
             Selection::All if !losses.additional => Selection::Anchors,
-            Selection::All if !has_anchors => Selection::Independent,
+            Selection::All | Selection::Tables if !has_anchors => Selection::Independent,
+            Selection::Tables => Selection::All,
             _ => selection,
         };
         if !selected.is_empty()
@@ -592,7 +607,10 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             },
             // A span on or past the last grid column has no following
             // column to cover. Keep the ordinary cell commands there.
-            b"gridSpan" if unit == "tbl" && cells < columns => COMPLEX_TABLE,
+            b"gridSpan" if unit == "tbl" && cells < columns => {
+                losses.spans = true;
+                COMPLEX_TABLE
+            },
             b"ins"
             | b"del"
             | b"delText"
@@ -700,6 +718,8 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
+    pub(crate) charts: Vec<(usize, &'static str, usize)>,
+    pub(crate) spans: bool,
     kinds: [(usize, &'static str, usize); 16],
     pub(crate) additional: bool,
     pub(crate) independent: bool,
@@ -748,7 +768,6 @@ impl Losses {
             (BOOKMARK, "bookmarks"),
             (LINK, "hyperlinks"),
             (FIELD, "fields"),
-            (CHART, "charts"),
             (DIAGRAM, "SmartArt diagrams"),
             (SMART_TAG, "blocks with smart tags"),
             (REVISION, "blocks with tracked changes"),
