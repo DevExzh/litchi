@@ -1,4 +1,6 @@
 //! Remove only the selected tracking controls and discarded text tokens.
+mod rows;
+
 use super::{
     Commit, Edit, Error, Package, TableChange, TableTarget, byte_offsets,
     ensure_changed_publication_allowed, marks::inline::delimiters, run_transport,
@@ -9,6 +11,8 @@ use crate::review::{
     RevisionKind as Kind,
     changes::{Detail, Role, Tracking},
 };
+
+type Splices = Vec<(std::ops::Range<usize>, Vec<u8>)>;
 
 const fn keeps_text(kind: Kind, accept: bool) -> bool {
     matches!(kind, Kind::FormatChange) || accept == matches!(kind, Kind::Insertion | Kind::MovedTo)
@@ -92,7 +96,7 @@ impl Edit {
         }
         self.ensure_operation_room_for(count)?;
         let bytes = package.source_bytes().ok_or(Error::PatchConflict)?;
-        let mut edits: Vec<(std::ops::Range<usize>, Vec<u8>)> = Vec::new();
+        let mut edits = Splices::new();
         for part in &tracking.parts {
             if selected.get(part.owner as usize) != Some(&true) {
                 continue;
@@ -134,7 +138,7 @@ impl Edit {
             .zip(changes)
             .map(|(selected, change)| *selected && !keeps_text(change.kind, accept))
             .collect();
-        let rows: Vec<_> = tracking
+        let mut rows: Vec<_> = tracking
             .rows
             .iter()
             .filter(|(owner, _)| discarded.get(*owner as usize) == Some(&true))
@@ -145,7 +149,7 @@ impl Edit {
                 Some(view) => view,
                 None => std::str::from_utf8(bytes).map_err(|_| Error::PatchConflict)?,
             };
-            check_discarded(&package, input, tracking, &discarded, rows.len())?;
+            check_discarded(&package, input, tracking, &discarded, &mut rows, &mut edits)?;
         }
         if let Some(view) = &view {
             byte_offsets(
@@ -203,7 +207,8 @@ fn check_discarded(
     input: &str,
     tracking: &Tracking,
     discarded: &[bool],
-    rows: usize,
+    rows: &mut Vec<(usize, usize)>,
+    edits: &mut Splices,
 ) -> Result<(), Error> {
     let arena = bumpalo::Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, package.limits())
@@ -221,7 +226,7 @@ fn check_discarded(
         .map(|part| {
             (
                 part.bytes.start,
-                discarded.get(part.owner as usize) == Some(&true),
+                (discarded.get(part.owner as usize) == Some(&true)).then_some(part.owner as usize),
             )
         })
         .collect();
@@ -232,7 +237,7 @@ fn check_discarded(
         .iter()
         .filter(|p| p.role == Role::Drawing)
         .peekable();
-    let (mut stack, mut inside, mut found) = (Vec::new(), false, 0);
+    let (mut stack, mut inside, mut found) = (Vec::new(), None, Vec::new());
     for (i, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         while let Some((_, discard)) = marks.next_if(|(at, _)| *at <= span.start) {
             inside = discard;
@@ -241,7 +246,7 @@ fn check_discarded(
             Token::OpenBrace => {
                 stack.push(inside);
                 if drawings.next_if(|p| p.bytes.start == span.start).is_some() {
-                    inside = false;
+                    inside = None;
                 }
                 let next = i
                     + 1
@@ -249,7 +254,7 @@ fn check_discarded(
                         tokens.get(i + 1),
                         Some(Token::Control(C::IgnorableDestination))
                     ));
-                if inside
+                if inside.is_some()
                     && let Some(word) = spans.get(next).and_then(|s| input.get(s.clone()))
                     && let Some(word) = word.trim_ascii().strip_prefix('\\')
                     && OBJECTS.binary_search(&word).is_ok()
@@ -260,14 +265,25 @@ fn check_discarded(
                 }
             },
             Token::CloseBrace => inside = stack.pop().unwrap_or_default(),
-            Token::Control(C::TableRow | C::NestedTableRow(_)) if inside => found += 1,
+            Token::Control(C::TableRow | C::NestedTableRow(_)) => {
+                if let Some(owner) = inside {
+                    found.push((i, owner));
+                }
+            },
             _ => {},
         }
     }
-    if found != rows {
-        return Err(Error::unsupported_source(
-            "the change removes a table row in a header, footer, note or inner table. Review it in Word",
-        ));
+    if found.len() != rows.len()
+        || rows.iter().any(|&(t, r)| {
+            package
+                .tables()
+                .get(t)
+                .and_then(|table| table.rows().get(r))
+                .is_some_and(|row| row.cells().iter().any(|c| c.merge() != Default::default()))
+        })
+    {
+        rows::discard(input, &tokens, &spans, &found, edits)?;
+        rows.clear();
     }
     Ok(())
 }

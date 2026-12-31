@@ -381,11 +381,13 @@ fn a_discarded_row_leaves_the_table_as_in_word() {
 }
 
 #[test]
-fn a_discarded_row_of_an_inner_table_is_refused() {
+fn a_discarded_inner_row_leaves_the_outer_cell() {
     let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard\intbl\itap2 x\nestcell{\deleted\revauthdel1 {\*\nesttableprops\trowd\cellx1000\nestrow}}\pard\intbl\itap1 y\cell\trowd\cellx3000\row\pard End\par}";
     let file = open_bytes(source.as_slice()).unwrap();
-    let error = file.apply(item("/revision", "accept")).unwrap_err();
-    assert!(error.to_string().contains("inner table"), "{error}");
+    let edit = file.apply(item("/revision", "accept")).unwrap();
+    let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+    assert!(!raw.contains("nestrow"));
+    assert!(raw.ends_with(r"\pard\intbl\itap1 y\cell\trowd\cellx3000\row\pard End\par}"));
 }
 
 #[test]
@@ -415,13 +417,65 @@ fn a_zero_parameter_does_not_split_a_deletion() {
 }
 
 #[test]
-fn discarded_objects_and_rows_outside_the_body_are_refused_unchanged() {
-    let row =
-        r"\trowd\cellx2000\pard\intbl Text\cell{\deleted\revauthdel1\trowd\cellx2000\row}\pard";
+fn tracked_rows_in_headers_footers_and_notes() {
+    for (mark, discard) in [
+        (r"\deleted\revauthdel1", "accept"),
+        (r"\revised\revauth1", "reject"),
+    ] {
+        let row =
+            format!(r"\trowd\cellx2000\pard\intbl Text\cell{{{mark}\trowd\cellx2000\row}}\pard");
+        let source = format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{{\header {row}H\par}}{{\footer {row}F\par}}\pard Body{{\footnote {row}N}}\par}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        assert_eq!(file.query("revision").unwrap().count(), 3);
+        for action in ["accept", "reject"] {
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let edit = file.batch([item("/revision", action)], mode).unwrap();
+                let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+                assert_eq!(
+                    raw.matches("Text").count(),
+                    if action == discard { 0 } else { 3 }
+                );
+                assert_eq!(
+                    raw.matches(r"\row").count(),
+                    if action == discard { 0 } else { 3 }
+                );
+                assert!(
+                    raw.contains("Body")
+                        && raw.contains(r"H\par")
+                        && raw.contains(r"F\par")
+                        && raw.contains("N}")
+                );
+                assert_eq!(
+                    edit.patch()
+                        .inverse()
+                        .apply(edit.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    source.as_bytes()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_next_vertical_merge_cell_becomes_the_head() {
+    let source=br"{\rtf1\ansi\trowd\clvmgf\cellx1000\cellx2000\pard\intbl gone\cell A\cell{\deleted\revauthdel0\row}\trowd\clvmrg\cellx1000\cellx2000\pard\intbl\cell B\cell{\trowd\clvmrg\cellx1000\cellx2000\row}\trowd\clvmrg\cellx1000\cellx2000\pard\intbl\cell C\cell\row\pard End\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let edit = file.apply(item("/revision", "accept")).unwrap();
+    let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(raw.matches(r"\clvmgf").count(), 2);
+    assert_eq!(raw.matches(r"\clvmrg").count(), 1);
+    assert!(!raw.contains("gone") && raw.contains(r"B\cell") && raw.contains(r"C\cell"));
+}
+
+#[test]
+fn discarded_objects_are_refused_unchanged() {
     let field = r"{\deleted\revauthdel1 a{\field{\*\fldinst PAGE}{\fldrslt 7}}}";
     for (story, reason) in [
-        (format!(r"{{\header {row}\par}}\pard Body\par"), "table row"),
-        (format!(r"\pard A{{\footnote {row} Z}}\par"), "table row"),
         (format!(r"\pard A{field}B\par"), "field"),
         (format!(r"{{\header A{field}B\par}}\pard Body\par"), "field"),
     ] {
