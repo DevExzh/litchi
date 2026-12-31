@@ -1295,6 +1295,7 @@
       "element": "table",
       "parent": [
         "body",
+        "cell",
         "header",
         "footer",
         "footnote",
@@ -1323,6 +1324,10 @@
         {
           "element": "row",
           "pathSegment": "tr"
+        },
+        {
+          "element": "column",
+          "pathSegment": "col"
         }
       ],
       "properties": {
@@ -1530,17 +1535,22 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
-          "/body/tbl[N]/tr[M]/tc[K]"
+          "/body/tbl[N]/tr[M]/tc[K]",
+          "/body/tbl[N]/tr[M]/tc[K]/tbl[I]/tr[J]/tc[L]"
         ]
       },
       "children": [
         {
           "element": "paragraph",
           "pathSegment": "p"
+        },
+        {
+          "element": "table",
+          "pathSegment": "tbl"
         }
       ],
       "properties": {
@@ -4092,6 +4102,47 @@
     },
     {
       "format": "rtf",
+      "element": "column",
+      "parent": "table",
+      "elementAliases": [
+        "col"
+      ],
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/tbl[N]/col[N]"
+        ]
+      },
+      "properties": {
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4331,13 +4382,6 @@
     },
     {
       "subject": "element",
-      "element": "col",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "table columns are not nodes; cell widths are read on each cell"
-    },
-    {
-      "subject": "element",
       "element": "fieldChar",
       "code": "unsupported_capability",
       "followUp": "none: out of scope",
@@ -4379,19 +4423,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "cell",
-      "context": "table-cell-find-replace",
+      "context": "nested-table-find-replace",
       "code": "unsupported_type",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "nested-table-cells",
-      "code": "unsupported_path",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Nested table cells have no editable paths, so edit the inner table in Word."
+      "followUp": "Search within an inner table.",
+      "reason": "Find and replace needs an exact outer cell, paragraph or run path, so set inner cell text directly."
     },
     {
       "subject": "view",

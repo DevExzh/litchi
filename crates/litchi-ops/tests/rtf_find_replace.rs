@@ -116,24 +116,37 @@ fn empty_unicode_replacement_lets_equal_neighbors_join() {
 }
 
 #[test]
-fn cell_find_and_replace_is_declared_as_a_body_only_operation() {
-    use litchi_ops::capabilities::Subject;
-    let f = open_bytes(br"{\rtf1\trowd\cellx1000\pard\intbl A\cell\row}".as_slice()).unwrap();
-    assert!(f.capabilities().gaps().any(|gap| matches!(
-        gap.subject(),
-        Subject::OperationWire {
-            context: "table-cell-find-replace",
-            ..
-        }
-    )));
-    for suffix in ["", "/p[1]", "/p[1]/r[1]"] {
-        let path = format!("/body/tbl[1]/tr[1]/tc[1]{suffix}");
-        let e = find(
+fn cell_find_and_replace_stays_in_the_selected_story() {
+    let src =
+        br"{\rtf1\ansi Key\par\trowd\cellx1500\cellx3000\pard\intbl Key\par Key\cell Key\cell\row}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    let first = "/body/tbl[1]/tr[1]/tc[1]";
+    for (suffix, n) in [("", 2), ("/p[1]", 1), ("/p[1]/r[1]", 1)] {
+        let path = format!("{first}{suffix}");
+        let (next, count) = find(
             &f,
             &path,
-            Props::from_wire([("find", "A"), ("replace", "B")]),
+            Props::from_wire([("find", "Key"), ("replace", "Longer")]),
         )
-        .unwrap_err();
-        assert_eq!(e.code(), Code::UnsupportedType);
+        .unwrap();
+        assert_eq!(count, Some(n));
+        assert_eq!(
+            text(&next, first),
+            if n == 2 {
+                "Longer\nLonger"
+            } else {
+                "Longer\nKey"
+            }
+        );
+        assert_eq!(text(&next, "/body/tbl[1]/tr[1]/tc[2]"), "Key");
+        assert_eq!(text(&next, "/body/p[1]"), "Key");
+        let (unchanged, matches) = find(
+            &next,
+            &path,
+            Props::from_wire([("find", "missing"), ("replace", "X")]),
+        )
+        .unwrap();
+        assert_eq!(matches, Some(0));
+        assert_eq!(next.to_bytes().unwrap(), unchanged.to_bytes().unwrap());
     }
 }

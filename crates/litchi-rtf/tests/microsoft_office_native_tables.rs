@@ -182,9 +182,7 @@ fn native_outer_cell_edit_preserves_nested_merge_geometry_and_rejected_staging()
 }
 
 #[test]
-fn native_nested_cell_edit_refuses_unproven_source_publication_without_mutating_input() {
-    use litchi_core::edit::RefusalKind;
-    use litchi_rtf::edit::Error;
+fn native_nested_cell_edit_splices_only_the_selected_text() {
     let original = bytes();
     let source = Package::from_bytes(&original).unwrap();
     let mut edit = source.edit();
@@ -197,15 +195,13 @@ fn native_nested_cell_edit_refuses_unproven_source_publication_without_mutating_
         "Nested cell edited",
     )
     .unwrap();
-    let Err(error) = edit.commit() else {
-        panic!("nested edit unexpectedly published")
-    };
-    assert!(
-        matches!(&error, Error::Refused(refusal)
-        if refusal.kind() == RefusalKind::UnsupportedContent
-        && refusal.reason() == "canonical destination publication would relocate body tables"),
-        "{error:?}"
-    );
+    let commit = edit.commit().unwrap();
+    let text = std::str::from_utf8(&original).unwrap();
+    assert_eq!(text.matches(r"N2\nestcell").count(), 1);
+    let expected = text.replace(r"N2\nestcell", r"Nested cell edited\nestcell");
+    assert_eq!(commit.package().to_bytes().unwrap(), expected.as_bytes());
+    let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(restored.package().to_bytes().unwrap(), original);
     check(&source.tables()[0], "Apples");
     assert_eq!(source.to_bytes().unwrap(), original);
     assert_eq!(bytes(), original);

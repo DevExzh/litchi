@@ -18,6 +18,9 @@ count both kinds in reading order. For example, if a table follows
 `/body/p[1]`, placing a paragraph after that path puts it before the table.
 If Word tracks the deletion of a paragraph mark beside a table, the mark
 keeps its revision history and does not count as a paragraph.
+A picture, note, field or equation on its own before a deleted mark belongs
+to the following visible paragraph. Moving or removing that paragraph also
+moves or removes the object, even directly after a table.
 Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
 its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
@@ -177,7 +180,11 @@ Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
-position in the paragraph. When the parent is the paragraph, adding
+position in the paragraph. Adding a run immediately before or after a run
+in a tracked insertion keeps it in that insertion, with the same author.
+Rejecting the insertion removes the added run too.
+
+When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
 To make the new text clickable, use the hyperlink as the parent, for
 example `/body/p[1]/hyperlink[1]`. You can append or specify a run in
@@ -190,6 +197,18 @@ Setting `bold`, `italic`, `underline`, `strike`, `size`, `font`, `color` or
 when the mark has formatting of its own. An empty paragraph keeps the
 formatting on its mark. Reading the paragraph does not return these keys: read
 its runs instead.
+
+One DOCX `set` can format paragraphs and runs together. For example,
+`litchi set report.docx "/body/p[2], r[text='Total']" --prop bold=true`
+formats the second paragraph and each run containing exactly “Total”.
+A run selected with its paragraph receives the same character formatting
+once. A key such as `direction` sets the paragraph direction on selected
+paragraphs and the text direction on selected runs.
+
+Use keys that both kinds of target accept. For paragraph-only keys such
+as `align`, select paragraphs alone. When replacing text, select a paragraph
+or its runs separately because a replacement can remove the original runs.
+A `find` with formatting changes only the matching text.
 
 To see where DOCX text gets its formatting, use `get` or `find` on the
 paragraph or run at the default depth. Child listings and depth-zero views
@@ -262,8 +281,8 @@ takes the first visible group's formatting.
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
 You can read, edit, add and remove paragraphs and runs by path.
-Find and replace searches only the body, so use `text` to change cell
-contents. Removing the last paragraph clears its text and keeps the cell mark.
+To limit find and replace to one outer cell, pass the exact path of the cell,
+one of its paragraphs or one of its runs. Removing the last paragraph clears its text and keeps the cell mark.
 
 ```sh
 litchi query report.rtf 'tc > p > r[bold=true]'
@@ -271,10 +290,28 @@ litchi set report.rtf '/body/tbl[1]/tr[1]/tc[2]/p[1]/r[1]' --prop text=Total
 litchi add report.rtf '/body/tbl[1]/tr[1]/tc[2]' --type paragraph --prop text=Tax
 ```
 
-You can replace cell text across paragraph resets and format merged cells
-and the outer rows of a table that contains another table. Use Word to
-edit the contents of a cell that holds a nested table. A dump keeps
-paragraph breaks in cell text and warns when it omits formatting.
+Add or remove a `cell` under a row, or use `column` under a table to
+insert, remove or move the same cell position across its rows. A new
+column repeats its `text` in each row. Placement by `--index` starts at
+zero and paths start at one. You can also use `--before` or `--after`
+with a sibling path. A column reports a width when all rows agree.
+
+```sh
+litchi add report.rtf '/body/tbl[1]' --type column --index 1 --prop width=72pt
+litchi move report.rtf '/body/tbl[1]/col[2]' --index 0
+litchi remove report.rtf '/body/tbl[1]/tr[2]/tc[1]'
+```
+
+For rows with different cell counts, edit individual cells. Keep at least
+one cell in each row. Moving a column must leave merged cells together.
+Insert an empty cell inside a horizontal merge to extend it, or insert
+outside the merge to add visible text.
+
+Query `tc > tbl > tr > tc` for inner cells. Set their text and formatting
+by continuing the outer cell path, for example
+`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. Use Word to change the
+structure of a row containing an inner table. A dump keeps paragraph
+breaks in outer cell text and warns about omitted formatting and inner tables.
 
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
@@ -1314,6 +1351,27 @@ remove it when it has an independent body anchor. Replacing a floating
 bitmap requires an unshared image of the same format and encoded length.
 Edit an embedded object through its owner. Its preview cannot be edited as
 an independent picture.
+
+## DOC embedded objects
+
+Use `query ole` or `view annotated` to find an object in a paragraph.
+The `ole` node reports the program ID (`progId`), display name (`name`),
+link status (`linked`), and the stored preview's `width` and `height`
+when available. `display` distinguishes an icon from a content preview.
+`fileSize` is the byte length of the package or the main data stream
+of a recognized native object. A saved compound file also includes its
+directory and supporting streams.
+
+```sh
+litchi query report.doc ole
+litchi get report.doc '/body/p[7]/ole[1]' --save workbook.xlsx
+litchi remove report.doc '/body/p[7]/ole[1]'
+```
+
+Extraction never follows links. Removing an inline body object deletes
+its field and preview. Shared storage stays until the last reference is
+removed. A dump warns about omitted objects. Save attachments separately
+before replaying the document.
 
 ## DOCX pictures
 
