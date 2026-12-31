@@ -144,26 +144,89 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
     (main, spent)
 }
 
-/// The property edit retains a pair of main parts. A story import follows
-/// it, so charge its encoded payload only there, outside the append groups.
+/// A property edit and the import following it each retain a pair of
+/// main parts. The import payload is outside the append groups.
 pub(in crate::batch::dump) fn metadata_near(
     items: &[BatchItem<'static>],
     reserve: usize,
     imports: usize,
     stories: usize,
 ) -> bool {
-    let overhead = |main| reserve.saturating_add(import(main, imports + 1, stories));
-    let limit = SemanticLimits::default().max_snapshot_bytes();
+    let extra = |main| reserve.saturating_add(import(main, imports + 1, stories));
     let (main, spent) = charge((BLANK, 0), items);
-    if spent.saturating_add(overhead(main)) <= limit {
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    if spent.saturating_add(extra(main)) <= limit {
         return false;
     }
-    let steps = steps(items);
+    let (main, atomic, best) = costs(items, false);
+    atomic.max(best).saturating_add(extra(main)) > limit
+}
+
+/// Only a best-effort prefix that can still fit needs an upper bound.
+fn costs(items: &[BatchItem<'_>], cheap: bool) -> (usize, usize, usize) {
+    let steps = measure_steps(items, if cheap { items.len() } else { 0 });
     let (main, _) = ungrouped(&steps);
-    let extra = overhead(main);
-    grouped(&steps, BatchMode::Atomic).saturating_add(extra) > limit
-        || (grouped(&steps, BatchMode::BestEffort).saturating_add(extra) > limit
-            && least_best(&steps) <= limit)
+    let best = if least_best(&steps) > SemanticLimits::default().max_snapshot_bytes() {
+        0
+    } else {
+        grouped(&steps, BatchMode::BestEffort)
+    };
+    (main, grouped(&steps, BatchMode::Atomic), best)
+}
+
+/// An import and the charts follow the last append. Imported blocks can
+/// grow the main part, but series caches stay in separate chart parts.
+/// Each reserve includes the earlier frames and their repeated snapshots.
+pub(in crate::batch::dump) fn tail_near(
+    items: &[BatchItem<'static>],
+    reserves: &[usize],
+    stories: usize,
+    best_failed: bool,
+) -> (usize, trial::Uncertain) {
+    let imports = usize::from(
+        items
+            .last()
+            .is_some_and(|i| i.kind.as_deref() == Some("wordStories")),
+    );
+    let prefix = &items[..items.len() - imports];
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    let (main, spent) = charge((BLANK, 0), prefix);
+    let mut cost = (main, spent, spent);
+    for pass in 0..=2 {
+        let (main, atomic, best) = cost;
+        let extra = |n: usize| {
+            let imported = stories.saturating_add(imports * REFERENCES);
+            import(main, imports + n, imported.saturating_mul(n + 1))
+                .saturating_add(reserves[n - 1])
+        };
+        let n = reserves.len();
+        let near = trial::Uncertain {
+            atomic: atomic.saturating_add(extra(n)) > limit,
+            best_effort: !best_failed && best != 0 && best.saturating_add(extra(n)) > limit,
+        };
+        if !near.atomic && !near.best_effort {
+            return (n, near);
+        }
+        if pass == 2 {
+            // Keep the proven prefix when only the last charts are
+            // uncertain. Otherwise let a trial decide the first chart.
+            let spent = if best_failed {
+                atomic
+            } else {
+                atomic.max(best)
+            };
+            let keep = (1..n)
+                .take_while(|&i| spent.saturating_add(extra(i)) <= limit)
+                .count();
+            return if keep > 0 {
+                (keep, false.into())
+            } else {
+                (n, near)
+            };
+        }
+        cost = costs(prefix, pass == 0);
+    }
+    unreachable!()
 }
 
 /// Charge the ordinary commands once. Commit each optional table only if
@@ -307,13 +370,19 @@ fn table_markup(item: &BatchItem<'_>) -> Option<(usize, usize)> {
 }
 
 fn steps(items: &[BatchItem<'_>]) -> Vec<Step> {
+    measure_steps(items, 0)
+}
+
+fn measure_steps(items: &[BatchItem<'_>], required: usize) -> Vec<Step> {
     let mut formatted = None;
     let replay = items.first().is_some_and(|i| i.dump_version == Some(2));
     let mut room = 0;
     items
         .iter()
-        .map(|item| {
-            let mut step = Step::read(item, replay && continues_append(item, &mut room));
+        .enumerate()
+        .map(|(index, item)| {
+            let joins = replay && continues_append(item, &mut room);
+            let mut step = Step::read(item, joins, index < required);
             // The first run can turn <w:p/> into a pair of tags unless a
             // preceding paragraph edit has already paid for the end tag.
             if is(item, &["run"])
@@ -342,7 +411,7 @@ impl Step {
     /// The conditions and the markup of the append code itself: [`Item`] and
     /// [`Cell`] decide what joins a run, and the size is that of the native
     /// content they return.
-    fn read(item: &BatchItem<'_>, joins: bool) -> Self {
+    fn read(item: &BatchItem<'_>, joins: bool, required: bool) -> Self {
         let mut step = Self {
             kind: Kind::Whole,
             paragraphs: Some(0),
@@ -384,7 +453,18 @@ impl Step {
                     if let Some(last) = last {
                         step.kind = Kind::Run { at: last, joins };
                     }
-                    AppendSize::of_run(&run)
+                    // A chart follows the required text. Its bounds only
+                    // need the run's append eligibility and text length.
+                    // Use the markup bound below without writing and
+                    // parsing every run of the document a second time.
+                    if required
+                        && node.props().len() == 1
+                        && node.props().get(crate::Key::wire("text")).is_some()
+                    {
+                        None
+                    } else {
+                        AppendSize::of_run(&run)
+                    }
                 },
                 None => Cell::parse(&parent, &node).and_then(|run| AppendSize::of_run(&run)),
             };
@@ -614,7 +694,7 @@ fn replays(out: &mut super::Out, ordinary: usize, mode: BatchMode) -> bool {
             let prefix = error.item().is_some_and(|item| item < ordinary);
             // A later metadata set cannot change the failed prefix.
             if prefix && mode == BatchMode::Atomic && error.code() == crate::Code::LimitExceeded {
-                out.docx_prefix_full = true;
+                out.docx_prefix_full = Some(BatchMode::Atomic);
             }
             prefix
         },

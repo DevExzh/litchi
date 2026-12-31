@@ -32,7 +32,7 @@ impl Frames {
             return;
         }
         // Deferred frames can change the prefix tested by the story trial.
-        out.docx_prefix_full = false;
+        out.docx_prefix_full = None;
         let mut adds = out.items[..ordinary]
             .iter_mut()
             .filter(|item| item.command == "add" && item.kind.as_deref() == Some("paragraph"))

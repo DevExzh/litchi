@@ -22,12 +22,24 @@ mod zoom;
 
 #[cfg(feature = "pptx")]
 pub(super) fn metadata_near(items: &[super::BatchItem<'static>], reserve: usize) -> bool {
+    near(items, reserve, 0)
+}
+
+#[cfg(feature = "pptx")]
+pub(super) fn near(items: &[super::BatchItem<'static>], reserve: usize, charts: usize) -> bool {
     [crate::BatchMode::Atomic, crate::BatchMode::BestEffort]
         .into_iter()
         .any(|mode| {
             let mut bytes = reserve;
+            // The slide bounds include media, model and preview parts.
+            // Allow one relationship part per slide and up to six parts
+            // per chart including its workbook, style and colour resources.
+            let mut parts = 64 + 6 * charts;
             for slide in history::bounds_for(items, mode, true) {
-                if slide.crowded {
+                parts += 1 + slide.parts;
+                if slide.crowded
+                    || (charts != 0 && parts > litchi_pptx::opened::Limits::DEFAULT.max_parts())
+                {
                     return true;
                 }
                 bytes = bytes
@@ -137,6 +149,10 @@ fn project(
 ) -> Result<Outcome> {
     #[cfg(feature = "pptx")]
     let mut matched_type = false;
+    #[cfg(feature = "pptx")]
+    {
+        out.embedded = Default::default();
+    }
     // The replay target's layouts and the placeholders each instantiates.
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
@@ -454,7 +470,8 @@ fn project(
                 },
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
-                ElementKind::Connector
+                ElementKind::Chart
+                | ElementKind::Connector
                 | ElementKind::Group
                 | ElementKind::Picture
                 | ElementKind::Table
@@ -488,6 +505,10 @@ fn project(
         let mut picture_count = 0;
         #[cfg(feature = "pptx")]
         let mut table_count = 0;
+        #[cfg(feature = "pptx")]
+        let mut chart_count = 0;
+        #[cfg(feature = "pptx")]
+        let mut has_zoom = false;
         #[cfg(not(feature = "pptx"))]
         let added = added
             .into_iter()
@@ -503,12 +524,41 @@ fn project(
                     count - placeholders_kept + picture_count + table_count + layer.drawings(),
                 )
             {
+                has_zoom = true;
                 continue;
             }
             #[cfg(feature = "pptx")]
             let Some(shape) = omitted.visible(shape)? else {
                 continue;
             };
+            #[cfg(feature = "pptx")]
+            if shape.kind() == ElementKind::Chart {
+                if let Some(mut chart) = shape
+                    .as_pptx()
+                    .and_then(crate::format::pptx::Node::dump_chart)
+                {
+                    // Chart commands follow all other drawings. Count only
+                    // predecessors already admitted on this slide. Optional
+                    // tables and zooms may still be dropped independently.
+                    if table_count == 0 && !has_zoom {
+                        let before = count - placeholders_kept
+                            + _before
+                            + picture_count
+                            + layer.drawings()
+                            + chart_count;
+                        chart
+                            .props
+                            .push(crate::Key::wire("zorder"), (before + 1) as i64);
+                    } else {
+                        omitted.note(&shape, "drawing order");
+                    }
+                    out.embedded.record(&path, chart);
+                    chart_count += 1;
+                } else {
+                    skip(&mut skipped, &shape);
+                }
+                continue;
+            }
             #[cfg(feature = "pptx")]
             if shape.kind() != ElementKind::Table
                 && shape.as_pptx().is_some()

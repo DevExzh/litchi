@@ -57,6 +57,7 @@ fn rebuild(
         return None;
     }
     let mut props = Props::new().with(Key::wire("name"), name);
+    let rule = summary.dump_rule(&mut props);
     let mut separate_alpha = false;
     if !summary.extended {
         if spec.secondary_axis_ids().is_some() {
@@ -87,6 +88,7 @@ fn rebuild(
     let cells = Some(anchor_cells(&anchor));
     for (i, key) in CHART_WRITE_TABLE.props.iter().enumerate() {
         if key.access.get
+            && !(rule && key.name.starts_with("point") && key.name.ends_with(".color"))
             && key.access.add
             && !(key.name == "markerSize" && symbols && summary.automatic_size())
             && (summary.extended
@@ -138,7 +140,7 @@ fn rebuild(
     let built = new_chart(host, &CHART_WRITE_TABLE, &props, limits).ok()?;
     (chart::layout::replays(spec.variant().kind, xml, &built.xml)
         && built.anchor == anchor
-        && notices.collect(Some(&props), 0).is_empty())
+        && !notices.ignored())
     .then_some(props)
 }
 
