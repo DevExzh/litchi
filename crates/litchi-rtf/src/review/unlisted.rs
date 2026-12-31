@@ -116,7 +116,7 @@ impl Scan {
 
 impl crate::Package {
     /// Tracked changes missing from [`Self::tracked_changes`], for example in
-    /// fields, equations and paragraph properties. The source is read again
+    /// comments and table properties. The source is read again
     /// only if it still contains a control that marks a change.
     ///
     /// # Errors

@@ -2,7 +2,7 @@
 use super::RevisionKind;
 use std::ops::Range;
 
-/// A tracked text run, including changes in headers, footers and notes.
+/// A tracked change to text, a row end or formatting in an RTF story.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackedChange {
     /// The operation recorded by the author.
@@ -43,7 +43,7 @@ impl TrackedChange {
 }
 
 impl crate::Package {
-    /// Tracked text and character-format changes in source order.
+    /// Tracked text, row ends and formatting changes in source order.
     ///
     /// # Errors
     /// Returns the revision limit error if the combined stories exceed
