@@ -3,8 +3,9 @@
 use super::super::{Dump, File, FileFormat, Result, trial};
 use super::{Code, Error, Key, Out, Props, SemanticLimits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use litchi_doc::{Document, Run, image::PictureFields};
-use std::collections::HashSet;
+use litchi_doc::{Document, Image, Run, image::PictureFields};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 /// Source parents in encounter order. A later trial can cut pictures in
 /// several passes, so the first cut need not be the first missing picture.
@@ -35,7 +36,7 @@ impl Locations {
         if self.0.is_empty() {
             return;
         }
-        let mut kept = std::collections::HashMap::new();
+        let mut kept = HashMap::new();
         for item in &dump.items {
             if item.kind.as_deref() == Some("picture")
                 && let Some(parent) = item.parent.as_deref()
@@ -77,16 +78,28 @@ pub(super) struct Pictures {
     // Even an undecodable picture can make a table available once its
     // marker is stripped from the cell text.
     pub(super) pictured_cell: bool,
-    offsets: HashSet<u32>,
+    // Copies in the text share one payload. Remember what a repeat need not
+    // decode again: payloads that cannot replay and converted bitmaps.
+    failed: HashSet<u32>,
+    converted: HashMap<u32, Vec<u8>>,
     bytes: usize,
 }
 
 impl Pictures {
     pub(super) fn props(&mut self, doc: &Document, run: &Run) -> Option<Props<'static>> {
         let image = run.image()?;
-        if image.drawing_shape_id().is_some() || !self.offsets.insert(image.pic_offset()) {
+        let offset = image.pic_offset();
+        if image.drawing_shape_id().is_some() || self.failed.contains(&offset) {
             return None;
         }
+        let props = self.read(doc, image);
+        if props.is_none() {
+            self.failed.insert(offset);
+        }
+        props
+    }
+
+    fn read(&mut self, doc: &Document, image: &Image) -> Option<Props<'static>> {
         let stream = doc.data_stream()?;
         let p = PictureFields::try_parse(stream, image.pic_offset() as usize)?;
         let width = i32::from(p.dxa_goal) * i32::from(p.mx) / 1000;
@@ -125,8 +138,14 @@ impl Pictures {
         }
         // Replay the converted bytes, so the size charged here includes
         // exactly the payload that the inline writer will embed.
-        let bytes = litchi_imgconv::frame::office_bitmap(bytes, budget / 4 * 3)?;
-        let mime = if matches!(bytes, std::borrow::Cow::Owned(_)) {
+        let limit = budget / 4 * 3;
+        let known = self.converted.get(&image.pic_offset());
+        let bytes = match known {
+            Some(png) if png.len() > limit => return None,
+            Some(png) => Cow::Borrowed(png.as_slice()),
+            None => litchi_imgconv::frame::office_bitmap(bytes, limit)?,
+        };
+        let mime = if known.is_some() || matches!(bytes, Cow::Owned(_)) {
             "png"
         } else {
             mime
@@ -139,6 +158,9 @@ impl Pictures {
             .with(Key::wire("src"), src)
             .with(Key::wire("width"), i64::from(width) * 635)
             .with(Key::wire("height"), i64::from(height) * 635);
+        if let Cow::Owned(png) = bytes {
+            self.converted.insert(image.pic_offset(), png);
+        }
         if let Some(alt) = alt {
             props.push(Key::wire("alt"), alt);
         }

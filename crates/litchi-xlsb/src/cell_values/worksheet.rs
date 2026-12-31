@@ -854,6 +854,7 @@ struct SourceMetadata {
     source_cells: BTreeSet<Reference>,
     formula_groups: Vec<FormulaGroupRange>,
     formula_group_metadata_invalid: bool,
+    reserved_rows: BTreeSet<u32>,
 }
 
 /// Detached, byte-level structural edits of worksheet cell records.
@@ -930,7 +931,10 @@ impl Draft {
     /// Whether the source contains any cell record at `reference`, including
     /// a record family outside this owner's supported inventory.
     pub(crate) fn source_has_cell(&mut self, reference: Reference) -> Result<bool> {
-        Ok(self.source_metadata()?.source_cells.contains(&reference))
+        Ok(self
+            .metadata_at(reference)?
+            .source_cells
+            .contains(&reference))
     }
 
     /// Refuse a semantic scalar assignment that would split a formula group.
@@ -941,7 +945,7 @@ impl Draft {
     /// when its member cell record is absent or uses a value family this owner
     /// does not decode.
     pub(crate) fn scalar_assignment_guard(&mut self, reference: Reference) -> Result<()> {
-        let metadata = self.source_metadata()?;
+        let metadata = self.metadata_at(reference)?;
         if metadata.formula_group_metadata_invalid {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -1433,8 +1437,18 @@ impl Draft {
             Arc::clone(&self.source)
         };
         let snapshot = read_shared(Arc::clone(&after), self.limits, self.leniency)?;
-        let arrays = self.changed_arrays()?;
+        let mut arrays = self.changed_arrays()?;
         let changes = semantic_changes(&self, &snapshot, maximum, &arrays)?;
+        // What-if results are ordinary cells, so they have no formula to mark.
+        if let Some(metadata) = &self.metadata {
+            for group in metadata
+                .formula_groups
+                .iter()
+                .filter(|g| g.kind == FormulaGroupKind::Table)
+            {
+                arrays.remove(&group.anchor);
+            }
+        }
         Ok(Commit {
             arrays,
             expanded: self.metadata.map_or_else(BTreeSet::new, |m| m.expanded),
@@ -2101,6 +2115,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     let mut source_cells = BTreeSet::new();
     let mut formula_groups = Vec::new();
     let mut formula_group_metadata_invalid = false;
+    let mut reserved_rows = BTreeSet::new();
     let mut in_sheet_data = false;
     let mut current_row = None;
     let mut last_cell = None;
@@ -2142,14 +2157,10 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
                     && frt_depth == 0
                     && (0x000C..=0x0012).contains(&cell_kind.get()) =>
             {
-                // These reserved cell families have no modeled coordinate
-                // layout. Refuse semantic mutation rather than interpreting
-                // their payload as an ordinary full cell header.
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit_cell_values",
-                    "semantic cell edits require modeled worksheet cell-record families",
-                ));
+                // The row is known, the column is not. Preserve that row's
+                // cells and spans without interpreting any payload bytes.
+                let row = current_row.ok_or(Error::InvalidFormat("cell before a row header"))?;
+                reserved_rows.insert(row);
             },
             cell_kind if in_sheet_data && frt_depth == 0 && is_any_cell(cell_kind) => {
                 let row = current_row.ok_or(Error::InvalidFormat("appears before a BrtRowHdr"))?;
@@ -2239,6 +2250,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
         source_cells,
         formula_groups,
         formula_group_metadata_invalid,
+        reserved_rows,
     })
 }
 

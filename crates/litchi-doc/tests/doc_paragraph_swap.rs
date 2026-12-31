@@ -58,19 +58,23 @@ fn a_refused_swap_stages_nothing() {
     note.text = "Note";
     edit.insert_note(3, false, &note).unwrap();
     let package = edit.commit().unwrap().into_package();
-    for (first, second) in [(0, 2), (2, 0), (0, 9)] {
+    for (first, second) in [(0, 9), (9, 0)] {
         let mut edit = package.edit().unwrap();
         edit.swap_paragraphs(Position::new(first), Position::new(second))
             .unwrap_err();
         assert_eq!(edit.changes().unwrap().len(), 0, "{first} {second}");
         assert!(!edit.commit().unwrap().diagnostics().changed());
     }
-    // Neighbours exchange their places when only one of them can move.
-    for (first, second) in [(0, 1), (1, 0)] {
+    for (first, second) in [(0, 1), (1, 0), (0, 2), (2, 0)] {
         let swapped = swap(&package, first, second);
         let found = texts(&swapped);
-        assert_eq!(found[0], "Two");
-        assert!(found[1].starts_with("One"));
+        let index = first.max(second);
+        assert_eq!(found[0], if index == 1 { "Two" } else { "Three" });
+        assert!(found[index].starts_with("One"));
+        let notes = swapped.document().footnotes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].text().contains("Note"));
+        assert_eq!(notes[0].reference_position, if index == 1 { 7 } else { 13 });
         let back = texts(&swap(&swapped, first, second));
         assert_eq!(back, texts(&package));
     }

@@ -14,6 +14,8 @@ pub(crate) enum Fragment {
     EndTag(String),
     /// Authored group tags around relocated source elements.
     Group(Box<group::GroupMarkup>),
+    /// Relocated element with a replacement opening tag.
+    Retagged(Box<(Range<usize>, usize, String)>),
     /// Source markup relocated from another range of the same part.
     Relocated(Range<usize>),
     /// Removal.
@@ -27,6 +29,7 @@ impl Fragment {
                 text
             },
             Self::Group(group) => &group.xml,
+            Self::Retagged(data) => &data.2,
             Self::Relocated(range) => &xml[range.clone()],
             Self::Delete => "",
         }

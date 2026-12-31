@@ -11,6 +11,85 @@ use super::{
 use std::ops::Range;
 
 impl Snapshot {
+    /// The paragraph starting at a body insertion boundary, when present.
+    /// A closing marker just inside that paragraph precedes a paste there.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid anchor or body.
+    #[doc(hidden)]
+    pub fn paste_boundary(
+        &self,
+        anchor: super::BodyAnchor,
+    ) -> Result<Option<(Range<usize>, Position)>> {
+        let body = super::super::body_of_snapshot(self)?;
+        Ok(body.children.get(body.resolve(anchor)?).and_then(|child| {
+            if let super::super::ChildKind::Paragraph(index) = child.kind {
+                Some((child.start..child.end, Position::new(index)))
+            } else {
+                None
+            }
+        }))
+    }
+
+    /// The range family and opening flag used by structural edits.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn range_marker(local: &[u8]) -> Option<(&'static str, bool)> {
+        super::super::range_marker(local)
+    }
+
+    /// Direct run positions of pictures, charts or embedded objects, as
+    /// addressed by the paragraph reader. A nested run has no direct slot.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown object kind or a malformed paragraph.
+    #[doc(hidden)]
+    pub fn drawing_runs(
+        &self,
+        paragraph: &ElementPath,
+        kind: &str,
+    ) -> Result<Vec<Option<Position>>> {
+        let range = self.element_range(paragraph)?;
+        let bytes = &self.xml_bytes()[range.clone()];
+        let (children, _) = container_children(self, paragraph)?;
+        let mut runs = children
+            .children
+            .iter()
+            .filter(|c| c.2.as_deref() == Some(b"r"))
+            .enumerate()
+            .peekable();
+        let mut slots = Vec::new();
+        let mut record = |span: Option<Range<usize>>| {
+            slots.push(span.and_then(|s| {
+                let start = range.start + s.start;
+                while runs.next_if(|(_, c)| c.0 < start).is_some() {}
+                let (i, c) = runs.peek()?;
+                (c.0 == start && c.1 == range.start + s.end).then(|| Position::new(*i))
+            }));
+        };
+        match kind {
+            "picture" => {
+                for p in crate::picture_spans::picture_spans(bytes)? {
+                    record(p.sole_run);
+                }
+            },
+            "chart" => {
+                for c in crate::chart::inline::chart_spans(bytes)? {
+                    record(c.sole_run);
+                }
+            },
+            "ole" => {
+                for o in crate::object::object_spans(bytes, |o| {
+                    !o.prog_id.is_empty() || o.object_relationship_id.is_some()
+                })? {
+                    record(o.run.filter(|_| o.sole && !o.alternate));
+                }
+            },
+            _ => return Err(not_found()),
+        }
+        Ok(slots)
+    }
+
     /// Resolve both ends of a copy in the original main story. The returned
     /// position counts direct children of the copied kind before insertion.
     /// The flags indicate adjacent tables to the left and right of the slot.

@@ -1809,11 +1809,11 @@
         "row"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1843,11 +1843,11 @@
         "cell"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2095,7 +2095,7 @@
         "text": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -3967,11 +3967,11 @@
         "column"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -4137,30 +4137,12 @@
     },
     {
       "subject": "operation",
-      "verb": "move",
-      "element": "paragraph",
-      "context": "story-reorder",
-      "code": "unsupported_capability",
-      "followUp": "ODP paragraph ordering",
-      "reason": "paragraphs, runs, rows and cells are not moved or swapped; slides and top-level slide objects are"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "referenced-page",
-      "code": "unsupported_capability",
-      "followUp": "ODP reference rewriting",
-      "reason": "a slide (or a renamed slide) whose name links, custom shows or other markup reference is refused rather than leaving a dangling reference"
-    },
-    {
-      "subject": "operation",
       "verb": "remove",
       "element": "shape",
-      "context": "referenced-object",
+      "context": "notes-drawing",
       "code": "unsupported_capability",
-      "followUp": "ODP reference rewriting",
-      "reason": "Removing a drawing from notes or one referenced by ID is refused, but removing or renaming a drawing can leave links to its old name."
+      "followUp": "ODP speaker notes drawings",
+      "reason": "Removing a drawing from the notes page is unsupported."
     },
     {
       "subject": "operation",
