@@ -210,7 +210,7 @@ pub(super) fn value(summary: &Summary, i: u8) -> Option<Value<'static>> {
     }
 }
 
-fn color(xml: &[u8], line: bool) -> Option<Argb> {
+pub(super) fn color(xml: &[u8], line: bool) -> Option<Argb> {
     use crate::format::chart_attr::get;
     let (fill, alpha) = if line {
         ("ln solidFill srgbClr", "ln solidFill srgbClr alpha")

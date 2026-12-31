@@ -14,11 +14,13 @@ use std::ops::Range;
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
 
 pub(in crate::format::docx) struct Writer<'a> {
-    attributes: String,
+    pub(super) attributes: String,
     namespace: &'a str,
-    allocate: &'a mut dyn FnMut() -> Result<i64>,
+    pub(super) allocate: &'a mut dyn FnMut() -> Result<i64>,
     own: HashSet<usize>,
     insertions: Vec<Range<usize>>,
+    source: &'a [u8],
+    breaks: Vec<usize>,
     content: HashSet<String>,
 }
 
@@ -50,6 +52,8 @@ impl Metadata {
                 content: HashSet::new(),
                 own: HashSet::new(),
                 insertions: Vec::new(),
+                source: xml,
+                breaks: Vec::new(),
             };
             for revision in &revisions {
                 let Some(start) = revision
@@ -60,6 +64,12 @@ impl Metadata {
                 };
                 if revision.author() == Some(self.author.as_str()) {
                     writer.own.insert(start);
+                }
+                if matches!(
+                    revision.revision_type(),
+                    RevisionType::ParagraphMarkInsert | RevisionType::ParagraphMarkDelete
+                ) {
+                    writer.breaks.push(start);
                 }
                 if revision.revision_type() == RevisionType::Insert {
                     let mut input = XmlReader::from_reader(&xml[start..]);
@@ -74,6 +84,17 @@ impl Metadata {
             let edits = prepare(&mut writer, doc, work)?;
             if edits.is_empty() {
                 return Ok(xml.clone());
+            }
+            if revisions.iter().any(|r| {
+                matches!(
+                    r.revision_type(),
+                    RevisionType::RowDelete | RevisionType::CellDelete
+                )
+            }) {
+                let mut targets = edits.iter().map(|(r, _)| r.start).collect::<Vec<_>>();
+                targets.sort_unstable();
+                crate::format::docx::review::Grid::read(doc)?
+                    .check_deletions(&revisions, &targets)?;
             }
             let after = main_part::splice(xml, edits, budget)?;
             super::deletion::check_content(&after, limits, &writer.content)?;
@@ -138,7 +159,56 @@ fn children(
     }
 }
 
-fn head(xml: &[u8]) -> Result<usize> {
+pub(in crate::format::docx) fn word_attribute(
+    xml: &[u8],
+    start: usize,
+    namespace: &str,
+    key: &[u8],
+) -> Result<Range<usize>> {
+    let mut reader = NsReader::from_reader(&xml[start..]);
+    let tag = match reader.read_event().map_err(bad_xml)? {
+        Event::Empty(e) | Event::Start(e) => e,
+        _ => return Err(refusal("the tracked property has no marker")),
+    };
+    let invalid = || refusal("check the tracked property with a missing or invalid Word attribute");
+    for attr in tag.checked_attributes() {
+        let attr = attr.map_err(|_| invalid())?;
+        if attr.key.local_name().as_ref() != key {
+            continue;
+        }
+        // Extension attributes can have the same local name as a Word attribute.
+        let word = match reader.resolver().resolve_attribute(attr.key).0 {
+            ResolveResult::Bound(uri) => uri.as_ref() == namespace.as_bytes(),
+            ResolveResult::Unknown(prefix) => {
+                tag.name()
+                    .prefix()
+                    .is_some_and(|p| p.into_inner() == prefix)
+                    || litchi_ooxml_common::mce::InScopeNamespaces::at_offset(
+                        xml,
+                        start,
+                        &Default::default(),
+                    )
+                    .map_err(litchi_docx::Error::from)?
+                    .namespace(&prefix)
+                        == Some(namespace.as_bytes())
+            },
+            ResolveResult::Unbound => false,
+        };
+        if word {
+            let at = attr
+                .value
+                .as_ptr()
+                .addr()
+                .checked_sub(xml.as_ptr().addr())
+                .filter(|&at| at >= start && at.saturating_add(attr.value.len()) <= xml.len())
+                .ok_or_else(invalid)?;
+            return Ok(at..at + attr.value.len());
+        }
+    }
+    Err(invalid())
+}
+
+pub(super) fn head(xml: &[u8]) -> Result<usize> {
     let mut reader = XmlReader::from_reader(xml);
     reader.read_event().map_err(bad_xml)?;
     Ok(reader.buffer_position() as usize)
@@ -185,7 +255,7 @@ impl Writer<'_> {
         if index > 0 && self.insertions[index - 1].contains(&at) {
             if !self.own.contains(&self.insertions[index - 1].start) {
                 return Err(refusal(
-                    "review the other author's insertion before replacing its text",
+                    "review the other author's insertion before editing this run",
                 ));
             }
             out.extend_from_slice(new);
@@ -248,7 +318,12 @@ impl Writer<'_> {
 
 // Preserve the enclosing element, creating its property set only when
 // the native setter cleared the last property.
-fn insert(xml: &[u8], range: Range<usize>, replacement: &[u8], out: &mut Vec<u8>) -> Result<()> {
+pub(in crate::format::docx) fn insert(
+    xml: &[u8],
+    range: Range<usize>,
+    replacement: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<()> {
     if range.is_empty() {
         let head = head(xml)?;
         if head == 0 {
@@ -353,6 +428,18 @@ impl Writer<'_> {
             prior = format!("<w:{kind}/>").into_bytes();
         }
         let id = (self.allocate)()?;
+        if kind == "rPr" && !self.breaks.is_empty() {
+            // A pending paragraph break has a live marker and a historical
+            // copy. Word gives each its own ID, even for the same author.
+            let base = at + before.start;
+            let lo = self.breaks.partition_point(|p| *p < base);
+            let hi = self.breaks.partition_point(|p| *p < base + previous.len());
+            for &offset in self.breaks[lo..hi].iter().rev() {
+                let slot = word_attribute(self.source, offset, self.namespace, b"id")?;
+                let range = slot.start - base..slot.end - base;
+                prior.splice(range, (self.allocate)()?.to_string().bytes());
+            }
+        }
         let mut history = format!(r#"<w:{change} {} w:id="{id}">"#, self.attributes).into_bytes();
         history.extend_from_slice(&prior);
         history.extend_from_slice(format!("</w:{change}>").as_bytes());
@@ -407,7 +494,7 @@ impl Writer<'_> {
         let mut out = Vec::new();
         let blocked = || {
             refusal(
-                "the paragraph contains changed inline markup. Track its text with find or select an individual run",
+                "the edit would change an inline wrapper. Use find for its text or select an individual run",
             )
         };
         children(self.namespace, &formatted, &mut |name, r| {
