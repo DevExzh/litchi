@@ -560,7 +560,7 @@ fn a_batch_retains_only_the_first_and_last_table_snapshots() {
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let options = Options::new()
             .mode(mode)
-            .edit_options(EditOptions::new().semantic_limits(limits.clone()));
+            .edit_options(EditOptions::new().semantic_limits(limits));
         let result = file.batch_with(&edits, &options).unwrap();
         assert!(
             result
