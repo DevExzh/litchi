@@ -644,6 +644,16 @@ The surrounding paragraphs keep their own levels. ID references stay
 with the original when copying. If moved text changes slides, the
 command removes its effects from the old slide and reports the change.
 
+When you set a shape’s `text`, separate paragraphs with newlines. In a
+list, each line keeps the corresponding paragraph’s level and bullet or
+numbering style. Extra lines use the last paragraph’s level and continue
+its numbering. To keep a field, link or embedded object, set the text
+of the runs around it.
+
+Setting `bold`, `italic` or `color` on a shape, paragraph or run applies
+to nested spans too. Other formatting stays with each span. In an empty
+text box, setting character formatting creates an empty paragraph.
+
 In an existing table such as `/slide[1]/table[1]`, add a blank `tr` or
 `col`, then set the cells. Add a `tc` with optional `text` under a row
 such as `/slide[1]/table[1]/tr[1]`. Cell insertion shifts the following
