@@ -560,8 +560,17 @@ impl<'a> Parser<'a> {
         &mut self,
         first_code: i32,
     ) -> crate::Result<String> {
-        let state = self.current_state()?;
-        let (encoding, skip) = (state.encoding, state.unicode_skip);
+        let skip = self.current_state()?.unicode_skip;
+        self.parse_destination_unicode(first_code, skip)
+    }
+
+    /// The same for a destination that follows `\uc` changes itself.
+    pub(super) fn parse_destination_unicode(
+        &mut self,
+        first_code: i32,
+        skip: i32,
+    ) -> crate::Result<String> {
+        let encoding = self.current_state()?.encoding;
         let (decoded, remainder) = self.parse_unicode_with_remainder(first_code, skip)?;
         self.append_unicode_tail(decoded, remainder, encoding)
     }

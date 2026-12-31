@@ -210,6 +210,7 @@ impl<'a> Parser<'a> {
         self.pos += 2; // opening brace and dptxbxtext
         let mut depth = 0usize;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
+        let mut outer_skips = Vec::new();
         let mut text = String::new();
         let mut deletion = super::deletions::Scope::default();
         loop {
@@ -228,6 +229,7 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::CloseBrace) => {
                     depth -= 1;
+                    unicode_skip = outer_skips.pop().unwrap_or(unicode_skip);
                     self.pos += 1;
                 },
                 Some(Token::OpenBrace) => {
@@ -291,11 +293,13 @@ impl<'a> Parser<'a> {
                         Some(Token::Control(ControlWord::Field | ControlWord::Object)) => {
                             self.record_legacy_text_box_nested_destination();
                             depth += 1;
+                            outer_skips.push(unicode_skip);
                             self.pos += 2;
                             continue;
                         },
                         _ => {},
                     }
+                    outer_skips.push(unicode_skip);
                     depth += 1;
                     self.pos += 1;
                 },

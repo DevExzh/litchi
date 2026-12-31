@@ -125,7 +125,11 @@ impl Capture {
                 Token::CloseBrace => {
                     (self.deleted, self.revised) = self.groups.pop().unwrap_or_default()
                 },
-                Token::Control(C::Deleted(value)) => self.deleted = *value,
+                // Word finds no match across deleted text.
+                Token::Control(C::Deleted(value)) => {
+                    self.deleted = *value;
+                    self.group += 1;
+                },
                 Token::Control(C::Revised(value)) => self.revised = *value,
                 Token::Control(
                     C::Par
