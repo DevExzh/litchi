@@ -83,6 +83,11 @@ enum State<'f> {
         doc: &'f super::Rtf,
         body: Body<'f>,
     },
+    Story {
+        doc: &'f super::Rtf,
+        steps: Steps,
+        body: Body<'f>,
+    },
     CellText {
         parent: Node<'f>,
         count: usize,
@@ -161,6 +166,16 @@ impl<'f> Children<'f> {
                 },
                 None => State::None,
             },
+            Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote if filter.is_none() => {
+                match parent.content_document(Kind::Table) {
+                    Some((doc, n)) if n > 0 => State::Story {
+                        doc,
+                        steps: parent.steps,
+                        body: Body::new(doc),
+                    },
+                    _ => State::Other(*parent),
+                }
+            },
             _ => State::Other(*parent),
         };
         Self {
@@ -179,7 +194,9 @@ impl<'f> Children<'f> {
         match self.kind {
             // Views list a story's paragraphs; the query walker does not
             // descend into header/footer stories.
-            Kind::Header | Kind::Footer if self.view => &[Kind::Paragraph],
+            Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote if self.view => {
+                &[Kind::Paragraph, Kind::Table]
+            },
             // Views list the structural kinds only.
             Kind::Document if self.view => &[
                 Kind::Body,
@@ -205,6 +222,13 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
+            (State::Story { doc, steps, body }, _) => {
+                let (i, kind, item) = match body.next()? {
+                    Block::Paragraph(i, p) => (i, Kind::Paragraph, Item::Paragraph(p)),
+                    Block::Table(i, value) => (i, Kind::Table, Item::Table { table: i, value }),
+                };
+                return Some(Node::under(doc, steps, kind, item, Position::new(i)));
+            },
             (State::CellText { .. }, _) => return None,
             (State::Body { doc, body }, Kind::Paragraph) => {
                 if !self.filter.contains(Kind::Table) {
@@ -394,6 +418,11 @@ impl<'f> Children<'f> {
                         position,
                     )
                 })
+            },
+            (Kind::Footnote | Kind::Endnote, Kind::Paragraph)
+            | (Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote, Kind::Table) => {
+                let (story, _) = parent.content_document(kind)?;
+                parent.content_child(story, kind, position)
             },
             (Kind::Header | Kind::Footer, Kind::Paragraph) => {
                 let Item::Story {

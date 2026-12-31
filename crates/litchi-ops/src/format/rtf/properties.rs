@@ -26,7 +26,7 @@ pub(crate) enum Props<'a> {
     },
     StoryParagraph {
         doc: &'a Rtf,
-        text: &'a str,
+        text: Option<&'a str>,
         format: ParagraphFormat<'a>,
     },
     Table(&'a Table<'a>),
@@ -133,7 +133,7 @@ impl<'a> Props<'a> {
                 _ => super::scripts::read(doc, Some(format), None, index),
             },
             Self::StoryParagraph { doc, text, format } => match index {
-                0 => Some(Value::Text(Cow::Borrowed(text))),
+                0 => Some(Value::Text(Cow::Borrowed(text?))),
                 _ => paragraph_value(doc, format, index),
             },
             Self::Table(table) => match index {

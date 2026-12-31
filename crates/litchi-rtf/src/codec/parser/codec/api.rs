@@ -97,6 +97,7 @@ impl<'a> Parser<'a> {
             nested_table_builders: Vec::new(),
             logical_table_count: 0,
             pictures: Vec::new(),
+            shape_picture_end: None,
             picture_compatibility_records: Vec::new(),
             fields: Vec::new(),
             field_safety: Vec::new(),
