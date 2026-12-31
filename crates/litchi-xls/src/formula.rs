@@ -354,6 +354,7 @@ fn decode_sup_book_url(encoded: &str) -> Option<String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn render_cell(tokens: &[u8], context: Option<&FormulaContext>) -> Option<Rendered> {
     render_cell_result(tokens, context, false)
 }
@@ -361,12 +362,14 @@ pub(crate) fn render_cell(tokens: &[u8], context: Option<&FormulaContext>) -> Op
 pub(crate) fn render_array(
     owner: &crate::formula_metadata::array::Owner,
     context: Option<&FormulaContext>,
+    pending: bool,
 ) -> Option<Rendered> {
     if owner.extra().is_empty() {
-        return render_cell(owner.tokens(), context);
+        return render_cell_result(owner.tokens(), context, pending);
     }
     let mut decoder = FormulaDecoder::new(owner.tokens(), context, None).with_equals_sign();
     decoder.extra = owner.extra();
+    decoder.pending = pending;
     decoder.render_cell()
 }
 

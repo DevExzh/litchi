@@ -208,6 +208,9 @@ fn excel_arrays_and_packed_inputs_survive_axis_edits() {
             let step = file.batch_with([item.clone()], &warn).unwrap();
             let book = reopen(step.file());
             check(&book, owner, "arrayref", range);
+            if range == "B4:B7" {
+                check(&book, owner, "formula", "A4:A7*#REF!");
+            }
             check(&book, link, "link", "#Sheet1!D9");
             assert!(
                 step.patch()

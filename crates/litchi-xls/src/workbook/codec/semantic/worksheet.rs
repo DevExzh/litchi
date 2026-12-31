@@ -1242,8 +1242,10 @@ impl<R: Read + Seek> Reader<R> {
                     });
                 }
                 if let Some(cell) = cell {
-                    let rendered =
-                        rendered.get_or_insert_with(|| render_array(owner, formula_context));
+                    let rendered = rendered.get_or_insert_with(|| {
+                        let pending = cell.formula_metadata().is_some_and(|m| m.pending_result);
+                        render_array(owner, formula_context, pending)
+                    });
                     cell.set_rendered_formula_arc(rendered.clone());
                     let attached = cell.set_array_formula(Arc::clone(owner));
                     debug_assert!(attached, "a Formula slot holds a Formula cell");
