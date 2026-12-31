@@ -14,11 +14,11 @@ use litchi_rtf::table::{Cell, Row, Table};
 use litchi_rtf::text::ParagraphFormat;
 use litchi_rtf::{Annotation, HeaderFooter, HeaderFooterParagraph, Note, Picture};
 
-use super::Rtf;
 use super::children::Children;
 pub(crate) use super::properties::{Props, look, number_format};
 pub(super) use super::properties::{cell_width, paint};
 use super::spec::Kind;
+use super::{Rtf, inner::Inner};
 use crate::error::Result;
 use crate::node::{
     Children as ViewChildren, Format, NodePath, PathStep, Preview, Project, ViewOptions,
@@ -85,6 +85,8 @@ pub(crate) enum Item<'f> {
         table: usize,
         value: &'f Table<'f>,
     },
+    Column(usize, usize),
+    Nested(Inner<'f>, usize),
     /// A table row with its native table and row indices.
     Row {
         table: usize,
@@ -375,6 +377,8 @@ impl<'f> Node<'f> {
                 .header_paragraph_text(section, story, index)
                 .map(Cow::Borrowed),
             Item::Cell { value, .. } => Some(Cow::Borrowed(value.text())),
+            Item::Nested(Inner::Cell(row, c), _) => Some(Cow::Borrowed(row.cells()[c].text())),
+            Item::Nested(..) => None,
             Item::Story { value, .. } => Some(match value.paragraphs.as_slice() {
                 [] => Cow::Borrowed(""),
                 [paragraph] => Cow::Borrowed(paragraph.text.as_ref()),
@@ -395,6 +399,7 @@ impl<'f> Node<'f> {
             Item::LegacyTextBox { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
             Item::Bare
             | Item::Table { .. }
+            | Item::Column(..)
             | Item::Row { .. }
             | Item::Picture { .. }
             | Item::Equation(_)
@@ -421,6 +426,7 @@ impl<'f> Node<'f> {
     #[must_use]
     pub fn path(&self) -> NodePath<'_> {
         match self.item {
+            Item::Nested(_, i) => return NodePath::new(self.doc.inner().path(i)),
             Item::CellParagraph(_, p) => return self.cell_path(p, None),
             Item::CellRun(_, p, r) => return self.cell_path(p, Some(r)),
             _ => {},
@@ -448,6 +454,7 @@ impl<'f> Node<'f> {
     /// The node's own last path step; `None` for the root.
     pub(super) fn last_step(&self) -> Option<PathStep<'f>> {
         match self.item {
+            Item::Nested(_, i) => return self.doc.inner().path(i).last().copied(),
             Item::CellParagraph(_, p) => return Some(PathStep::at("p", Position::new(p))),
             Item::CellRun(_, _, r) => return Some(PathStep::at("r", Position::new(r))),
             _ => {},
@@ -521,8 +528,24 @@ impl<'f> Node<'f> {
                     },
                 )
             },
-            Item::Table { value, .. } => (spec::TABLE_PROPS, Props::Table(value)),
-            Item::Row { value, .. } => (spec::ROW_PROPS, Props::Row(value)),
+            Item::Nested(Inner::Cell(row, c), _) => (
+                spec::CELL_PROPS,
+                Props::Cell {
+                    doc: self.doc,
+                    value: &row.cells()[c],
+                    width: cell_width(row, c),
+                },
+            ),
+            Item::Table { value, .. } | Item::Nested(Inner::Table(value), _) => {
+                (spec::TABLE_PROPS, Props::Table(value))
+            },
+            Item::Row { value, .. } | Item::Nested(Inner::Row(value), _) => {
+                (spec::ROW_PROPS, Props::Row(value))
+            },
+            Item::Column(t, c) => (
+                spec::COLUMN_PROPS,
+                Props::Column(&self.doc.package().tables()[t], c),
+            ),
             Item::Cell {
                 value,
                 parent,
@@ -602,6 +625,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Table => "tbl",
         Kind::Row => "tr",
         Kind::Cell => "tc",
+        Kind::Column => "col",
         Kind::Header => "header",
         Kind::Footer => "footer",
         Kind::Footnote => "footnote",
@@ -675,6 +699,7 @@ impl<'f> Project<'f> for Node<'f> {
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
         let package = &self.doc.0.package;
         let count = match (self.kind, self.body_paragraph()) {
+            _ if matches!(self.item, Item::Nested(..)) => Children::of(self).count(),
             (Kind::Cell, _) | (Kind::Paragraph, None) => {
                 return Ok(self.cell_text_count().map(|n| n as u32));
             },
