@@ -464,10 +464,21 @@ pub struct MathStructure<'a> {
     pub children: Vec<MathStructureChild<'a>>,
 }
 
+/// The owner of math outside the main stream, in native, zero-based coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[doc(hidden)]
+pub enum Story {
+    Cell(usize, usize, usize),
+    Note(usize),
+    HeaderFooter(usize, usize),
+}
+
 /// An occurrence in source order. Body zones live in the body model.
 #[derive(Debug, Clone)]
 pub(crate) struct Equation {
     pub(crate) place: Place,
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) anchor: Option<(Story, usize, usize)>,
     pub(crate) source: ZoneSource,
     pub(crate) has_deletion: bool,
     pub(crate) base_size: u16,
@@ -502,6 +513,13 @@ impl crate::raw::Tree<'_> {
             self.text_provenance().equations.len(),
             self.equation_location(0)?,
         ))
+    }
+
+    /// The outer destination in decoded source coordinates, including braces.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn equation_source(&self, index: usize) -> Option<std::ops::Range<usize>> {
+        Some(self.text_provenance().equations.get(index)?.range.clone())
     }
 
     /// The indexed equation's path and enclosing story, in source order.
@@ -541,6 +559,13 @@ impl crate::Package {
             return None;
         };
         Some((self.raw().math_zones().get(zone)?.position, zone))
+    }
+
+    /// The owner, local UTF-8 offset and number of preceding story events.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn equation_story_anchor(&self, index: usize) -> Option<(Story, usize, usize)> {
+        self.raw().text_provenance().equations.get(index)?.anchor
     }
 
     /// Decoded native math destination at a zero-based source index.
