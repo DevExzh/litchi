@@ -347,6 +347,13 @@ fn step_warning(edit: &Edit) -> Option<Error> {
         );
     }
     #[cfg(feature = "ppt")]
+    if let Some(message) = edit.attachment_notice() {
+        return Some(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Ppt),
+        );
+    }
+    #[cfg(feature = "ppt")]
     if let Some(message) = edit.preview_warning() {
         return Some(
             Error::new(Code::StalePreview, message).with_format(litchi_core::FileFormat::Ppt),
@@ -748,6 +755,14 @@ fn formula_warning(
     };
     let valid = |text: &str| {
         use litchi_sheet::formula::Expr;
+        // TABLE has its own input-cell grammar. A general expression
+        // parser would also accept missing or out-of-grid inputs.
+        #[cfg(feature = "xlsb")]
+        if format == litchi_core::FileFormat::Xlsb
+            && crate::format::xlsb::write::table_arguments(text.trim_start()).is_some()
+        {
+            return false;
+        }
         let text = crate::format::workbook::formula_input::expression(text);
         !text.starts_with('=')
             && text.encode_utf16().count() <= 8192

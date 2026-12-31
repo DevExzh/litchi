@@ -16,9 +16,16 @@ use crate::records::Record;
 pub fn parse_time_node_atom(record: &Record) -> Result<TimeNodeAtom> {
     require_atom(record, RecordType::TimeNode, 0, 32, "TimeNodeAtom")?;
     let flags = AtomFlags::from_raw(read_u32(&record.data, 28));
+    // Impress leaves its hold and indefinite defaults in inactive
+    // fields of transition timelines. Only the flag makes them effective.
+    let raw_fill = read_u32(&record.data, 12);
     let fill = parse_optional_time_value(
         flags.fill_property,
-        read_u32(&record.data, 12),
+        if !flags.fill_property && raw_fill == 3 {
+            0
+        } else {
+            raw_fill
+        },
         TimeNodeFill::parse,
         "TimeNodeAtom fill",
     )?;
@@ -37,7 +44,7 @@ pub fn parse_time_node_atom(record: &Record) -> Result<TimeNodeAtom> {
     let duration = read_i32(&record.data, 24);
     let duration_ms = if flags.duration_property {
         Some(duration)
-    } else if duration == 0 {
+    } else if matches!(duration, 0 | -1) {
         None
     } else {
         return Err(Error::InvalidFormat(

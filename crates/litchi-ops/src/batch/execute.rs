@@ -1,7 +1,21 @@
 //! Strict command admission over the shared immutable coordinator.
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx",
+    feature = "rtf"
+))]
 mod best_effort;
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx",
+    feature = "rtf"
+))]
 mod buffer;
 #[cfg(feature = "odp")]
 mod odp;
@@ -13,7 +27,7 @@ mod doc;
 #[cfg(feature = "docx")]
 mod docx;
 #[cfg(feature = "docx")]
-pub(super) use docx::permits_stories;
+pub(super) use docx::{continues_append, permits_stories, shared_appends};
 #[cfg(feature = "ppt")]
 mod ppt;
 #[cfg(feature = "doc")]
@@ -289,7 +303,8 @@ impl File {
     /// retries the preceding items together and dispatches that item alone.
     /// A second failure or a group limit resumes ordinary execution.
     /// Best effort also groups DOC body paragraph commands and direct
-    /// PPTX shape edits. A refused publication retries shorter groups in
+    /// PPTX shape edits. During dump replay it groups DOCX paragraph and run
+    /// additions and XLS values and row heights. A refused group retries in
     /// order, so later paths see only successful edits.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.

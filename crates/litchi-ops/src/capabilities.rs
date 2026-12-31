@@ -2000,7 +2000,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB additional native cell-record families",
-        reason: "Unrecognized cell records make removal unsafe, so resave the workbook in Excel first.",
+        reason: "Resave the workbook in Excel before removing cells in a row with reserved records or renumbering shared strings in their presence.",
     },
     GapSpec {
         subject: Subject::Operation {

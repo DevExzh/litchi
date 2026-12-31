@@ -63,11 +63,21 @@ impl Draft {
             .is_some_and(|m| !m.definitions.is_empty())
     }
 
+    pub(super) fn metadata_at(&mut self, at: Reference) -> Result<&super::SourceMetadata> {
+        let metadata = self.source_metadata()?;
+        if metadata.reserved_rows.contains(&at.row()) {
+            return Err(unsupported(
+                "this row contains a reserved cell record, so resave it in Excel first",
+            ));
+        }
+        Ok(metadata)
+    }
+
     pub(in crate::cell_values) fn group_at(
         &mut self,
         at: Reference,
     ) -> Result<Option<FormulaGroupRange>> {
-        let metadata = self.source_metadata()?;
+        let metadata = self.metadata_at(at)?;
         if metadata.formula_group_metadata_invalid {
             return Err(inconsistent());
         }
@@ -189,6 +199,71 @@ impl Draft {
         Ok(None)
     }
 
+    pub(in crate::cell_values) fn set_table_inputs(
+        &mut self,
+        outputs: &mut dyn Iterator<Item = Reference>,
+        row: Option<Reference>,
+        column: Option<Reference>,
+    ) -> Result<bool> {
+        let missing = || unsupported("select the complete output of one existing what-if table");
+        let first = outputs.next().ok_or_else(missing)?;
+        let group = self
+            .group_at(first)?
+            .filter(|g| g.kind == Kind::Table)
+            .ok_or_else(missing)?;
+        let members = self.members(group)?;
+        if !members
+            .iter()
+            .map(|&i| self.entries[i].cell.reference)
+            .eq(std::iter::once(first).chain(outputs))
+        {
+            return Err(group.partial());
+        }
+        let metadata = self.metadata.as_ref().ok_or_else(inconsistent)?;
+        let data = match metadata.definitions.get(&group.offset) {
+            Some(d) => d.as_slice(),
+            None => group.payload(&self.source, self.limits.raw)?,
+        };
+        let flags = data[32];
+        // BrtTable stores the single input in the first slot for either orientation.
+        let inputs = match (flags & 3, row, column) {
+            (0, None, Some(input)) | (1, Some(input), None) => [Some(input), None],
+            (2 | 3, Some(r), Some(c)) if r != c => [Some(r), Some(c)],
+            _ => {
+                return Err(unsupported(
+                    "keep the row and column inputs of the existing what-if table",
+                ));
+            },
+        };
+        let range = group.range;
+        let mut changed = data.to_vec();
+        for (slot, input) in inputs.into_iter().flatten().enumerate() {
+            if (range.row_first.saturating_sub(1)..=range.row_last).contains(&input.row())
+                && (range.col_first.saturating_sub(1)..=range.col_last).contains(&input.column())
+            {
+                return Err(unsupported(
+                    "choose an input outside the what-if table and its headings",
+                ));
+            }
+            let pos = 16 + 8 * slot;
+            changed[pos..pos + 4].copy_from_slice(&input.row().to_le_bytes());
+            changed[pos + 4..pos + 8].copy_from_slice(&input.column().to_le_bytes());
+            changed[32] &= !(4 << slot);
+        }
+        if changed == data {
+            return Ok(false);
+        }
+        self.source_metadata()?
+            .definitions
+            .insert(group.offset, changed);
+        // BrtTable results are stored as ordinary cells. Their old numbers
+        // no longer describe the model with these inputs.
+        for index in members {
+            self.entries[index].cell.value = Value::Blank;
+        }
+        Ok(true)
+    }
+
     pub(in crate::cell_values) fn replace_array(
         &mut self,
         at: Reference,
@@ -276,6 +351,16 @@ impl Draft {
     fn members(&self, group: FormulaGroupRange) -> Result<Vec<usize>> {
         let metadata = self.metadata.as_ref().ok_or_else(inconsistent)?;
         let range = group.range;
+        if metadata
+            .reserved_rows
+            .range(range.row_first..=range.row_last)
+            .next()
+            .is_some()
+        {
+            return Err(unsupported(
+                "a result row contains a reserved cell record, so resave it in Excel first",
+            ));
+        }
         let first = Reference::new(range.row_first, range.col_first)?;
         let last = Reference::new(range.row_last, range.col_last)?;
         let mut members = Vec::new();

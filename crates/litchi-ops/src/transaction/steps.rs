@@ -165,6 +165,21 @@ impl super::Edit {
         &[]
     }
 
+    pub(crate) fn attachment_notice(&self) -> Option<&'static str> {
+        use crate::format::ppt::write::StepPatch;
+        let step = self.steps.last.as_ref()?;
+        let leaf = match &step.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        if let Leaf::Ppt(patch) = leaf
+            && let StepPatch::Primary(patch) = patch.as_ref()
+        {
+            return patch.attachment_notice();
+        }
+        None
+    }
+
     /// Warning about a stale slide picture after the latest native edit.
     /// A deferred operation only replaces this result once it runs.
     #[must_use]
