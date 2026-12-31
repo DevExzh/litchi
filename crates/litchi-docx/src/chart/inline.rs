@@ -283,9 +283,8 @@ fn active_offsets(
     .map_err(Error::from)
 }
 
-fn has_alternate_chart(xml: &[u8]) -> bool {
-    memchr::memmem::find(xml, b"AlternateContent").is_some()
-        && memchr::memmem::find(xml, b"chartex").is_some()
+pub(crate) fn has_alternate_chart(xml: &[u8]) -> bool {
+    std::str::from_utf8(xml).is_ok_and(|s| s.contains("AlternateContent") && s.contains("chartex"))
 }
 
 pub(crate) fn active_charts(

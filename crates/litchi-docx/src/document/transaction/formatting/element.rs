@@ -1951,9 +1951,7 @@ impl Edit {
             },
             None => {
                 let mut range = span.drawing.clone();
-                if span.chart.is_extended()
-                    && memchr::memmem::find(&before, b"AlternateContent").is_some()
-                {
+                if span.chart.is_extended() && crate::chart::inline::has_alternate_chart(&before) {
                     let raw = located.start + range.start..located.start + range.end;
                     let block = litchi_drawingml::chart::chartex::frame::removal(self.projected.xml_bytes(), raw)
                         .filter(|block| block.start >= located.start && block.end <= located.end)
