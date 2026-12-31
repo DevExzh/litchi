@@ -3,7 +3,10 @@ use super::{
     Commit, Edit, Error, Package, byte_offsets, ensure_changed_publication_allowed,
     marks::inline::delimiters, run_transport, splice_body_ranges,
 };
-use crate::review::{RevisionKind as Kind, changes::Role};
+use crate::review::{
+    RevisionKind as Kind,
+    changes::{Detail, Role},
+};
 
 /// How to resolve a tracked change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,14 +50,14 @@ impl Edit {
             *selected
                 .get_mut(index)
                 .ok_or(Error::DestinationOutOfRange("revision"))? = true;
-            if let Some(tag) = changes.get(index).and_then(|r| r.tag.as_deref()) {
+            if let Some(tag) = changes.get(index).and_then(|r| r.tag()) {
                 moves.insert(tag);
             }
         }
         let accept = action == ReviewAction::Accept;
         let mut count = 0;
         for (select, change) in selected.iter_mut().zip(changes) {
-            *select |= change.tag.as_deref().is_some_and(|t| moves.contains(t));
+            *select |= change.tag().is_some_and(|t| moves.contains(t));
             if !*select {
                 continue;
             }
@@ -63,7 +66,10 @@ impl Edit {
                     "review overlapping RTF revisions in Word",
                 ));
             }
-            if change.kind == Kind::FormatChange && !accept && change.previous.is_none() {
+            if change.kind == Kind::FormatChange
+                && !accept
+                && !matches!(change.detail.as_deref(), Some(Detail::Previous(_)))
+            {
                 return Err(Error::unsupported_source(
                     "the previous RTF character formatting is missing or incomplete. Review it in Word",
                 ));
@@ -82,10 +88,12 @@ impl Edit {
         let bytes = package.source_bytes().ok_or(Error::PatchConflict)?;
         let mut edits = Vec::new();
         for part in &tracking.parts {
-            if selected.get(part.owner) != Some(&true) {
+            if selected.get(part.owner as usize) != Some(&true) {
                 continue;
             }
-            let change = changes.get(part.owner).ok_or(Error::PatchConflict)?;
+            let change = changes
+                .get(part.owner as usize)
+                .ok_or(Error::PatchConflict)?;
             let mut replacement = Vec::new();
             match part.role {
                 Role::Text
@@ -95,7 +103,10 @@ impl Edit {
                     continue;
                 },
                 Role::Previous if !accept => {
-                    replacement = change.previous.clone().ok_or(Error::PatchConflict)?;
+                    let Some(Detail::Previous(old)) = change.detail.as_deref() else {
+                        return Err(Error::PatchConflict);
+                    };
+                    replacement.clone_from(old);
                     if !replacement.is_empty() && !replacement.ends_with(b" ") {
                         replacement.push(b' ');
                     }

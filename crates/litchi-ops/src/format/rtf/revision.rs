@@ -68,7 +68,7 @@ pub(super) fn get<'a>(file: &'a Package, change: &'a TrackedChange, i: usize) ->
             .unzoned()?;
             Some(Value::from(format!("{time:.0}")))
         },
-        3 => Some(Value::from(change.text.as_str())),
+        3 => Some(Value::from(change.text())),
         _ => None,
     }
 }

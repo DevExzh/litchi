@@ -153,9 +153,7 @@ fn filters_warnings_and_duplicates() {
         assert_eq!(result.value().warnings[0].property_wire(), Some("AUTHOR"));
         assert_eq!(result.file().query("revision").unwrap().count(), 3);
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-            let commit = file
-                .batch_with([cmd.clone()], &options.clone().mode(mode))
-                .unwrap();
+            let commit = file.batch_with([cmd.clone()], &options.mode(mode)).unwrap();
             assert_eq!(
                 commit.file().to_bytes().unwrap(),
                 result.file().to_bytes().unwrap()

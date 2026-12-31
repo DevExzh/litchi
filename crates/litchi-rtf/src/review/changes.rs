@@ -11,11 +11,33 @@ pub struct TrackedChange {
     pub author: Option<i32>,
     /// Packed RTF date and time.
     pub date: Option<i32>,
-    /// Decoded text, including deleted characters.
-    pub text: String,
-    pub(crate) tag: Option<Box<str>>,
-    pub(crate) previous: Option<Vec<u8>>,
+    // Keep short edits inline. Only moves and formatting changes have
+    // a second payload.
+    pub(crate) text: smallvec::SmallVec<[u8; 16]>,
+    pub(crate) detail: Option<Box<Detail>>,
     pub(crate) overlap: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Detail {
+    Move(String),
+    Previous(Vec<u8>),
+}
+
+impl TrackedChange {
+    /// Decoded text, including deleted characters.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        // Every append copies a complete str from the story decoder.
+        std::str::from_utf8(&self.text).unwrap_or_default()
+    }
+
+    pub(crate) fn tag(&self) -> Option<&str> {
+        match self.detail.as_deref() {
+            Some(Detail::Move(tag)) => Some(tag),
+            _ => None,
+        }
+    }
 }
 
 impl crate::Package {
@@ -53,7 +75,7 @@ pub(crate) enum Role {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Part {
-    pub owner: usize,
+    pub owner: u32,
     pub bytes: Range<usize>,
     pub role: Role,
 }

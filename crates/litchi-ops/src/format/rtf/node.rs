@@ -391,7 +391,7 @@ impl<'f> Node<'f> {
             Item::Hyperlink(index) => self.doc.package().hyperlink_label(index),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
             Item::Permission(_, text) => Some(Cow::Borrowed(text)),
-            Item::Revision(_, change) => Some(Cow::Borrowed(&change.text)),
+            Item::Revision(_, change) => Some(Cow::Borrowed(change.text())),
             Item::Bookmark { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::ShapeTextBox { value, .. } | Item::Shape { value, .. } => {
                 Some(Cow::Borrowed(value.text.as_ref()))

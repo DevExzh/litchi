@@ -3,7 +3,7 @@
 use super::{ControlWord as C, Parser, Token, ceiling, control_symbol_text};
 use crate::review::{
     RevisionKind as Kind, TrackedChange,
-    changes::{Part, Role},
+    changes::{Detail, Part, Role},
 };
 use std::ops::Range;
 
@@ -28,6 +28,8 @@ impl Parser<'_> {
         if tracking.error.is_some() {
             return;
         }
+        // The revision count is limited to 65,536.
+        let owner = owner as u32;
         if let Some(last) = tracking.parts.last_mut()
             && role != Role::Previous
             && last.owner == owner
@@ -96,9 +98,8 @@ impl Parser<'_> {
                 kind,
                 author: None,
                 date: None,
-                text: String::new(),
-                tag: None,
-                previous: None,
+                text: smallvec::SmallVec::new(),
+                detail: None,
                 overlap,
             });
             if let Some(state) = self.states.last_mut() {
@@ -165,7 +166,7 @@ impl Parser<'_> {
         if !old.is_empty()
             && let Some(change) = self.change()
         {
-            change.previous = Some(old);
+            change.detail = Some(Box::new(Detail::Previous(old)));
         }
     }
 
@@ -195,9 +196,7 @@ impl Parser<'_> {
             }
         } else if let Some(t) = &mut self.text_provenance.tracking
             && let Some(i) = t.open_move
-            && t.changes
-                .get(i)
-                .is_some_and(|c| c.tag.as_deref() == Some(tag))
+            && t.changes.get(i).is_some_and(|c| c.tag() == Some(tag))
         {
             t.open_move = None;
             self.change_part(Some(i), start..self.pos, Role::Mark);
@@ -206,11 +205,12 @@ impl Parser<'_> {
 
     pub(super) fn move_start(&mut self, start: usize, tag: &str) -> Option<usize> {
         let owner = self.owner();
-        self.change()?.tag = Some(tag.into());
+        self.change()?.detail = Some(Box::new(Detail::Move(tag.into())));
         self.change_part(owner, start..self.pos, Role::Mark);
         owner
     }
 
+    #[inline(never)]
     pub(super) fn change_text(&mut self, text: &str) {
         let (Some(i), Some(tracking)) = (self.owner(), &mut self.text_provenance.tracking) else {
             return;
@@ -229,7 +229,7 @@ impl Parser<'_> {
             })
             .err();
         if tracking.error.is_none() {
-            change.text.push_str(text);
+            change.text.extend_from_slice(text.as_bytes());
         }
     }
 
