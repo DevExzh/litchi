@@ -14,6 +14,9 @@ pub(in crate::cell_values) use writes::{certify_cleared, formula_observer};
 pub(in crate::cell_values) struct Caches {
     forward: Vec<u8>,
     inverse: Vec<u8>,
+    // Ordinary writes clear results in source address order. Only replay
+    // and structural edits need a map of replacement payloads.
+    pending: Vec<(usize, Reference)>,
     entries: BTreeMap<(usize, Reference), Vec<u8>>,
     tables: Vec<(usize, Reference, bool)>,
     fixed: Vec<usize>,
@@ -46,6 +49,13 @@ pub(in crate::cell_values) fn updates<'a>(
             None
         }
     })) {
+        for &(sheet, cell) in &caches.pending {
+            updates
+                .entry(sheet)
+                .or_default()
+                .cells
+                .insert(cell, &crate::records::PENDING_RESULT);
+        }
         for (&(sheet, cell), bytes) in &caches.entries {
             let bytes = if bytes.is_empty() {
                 &crate::records::PENDING_RESULT[..]
@@ -386,7 +396,16 @@ impl Caches {
                 }
                 restored
             };
-            plan.entries.insert((sheet, cell), value);
+            if tab.is_none() && order.is_empty() && plan.forward.is_empty() {
+                // The address sort above puts duplicates together even for
+                // producers that write cells out of order. Keep the old map's
+                // distinct count for the in-place eligibility check.
+                if plan.pending.last() != Some(&(sheet, cell)) {
+                    plan.pending.push((sheet, cell));
+                }
+            } else {
+                plan.entries.insert((sheet, cell), value);
+            }
         }
         if !input.is_empty() {
             return Err(stale());
@@ -524,6 +543,15 @@ fn clearing_a_text_result_carries_the_cell_index_and_relocates_later_fields() {
     let mut edit = source.edit();
     edit.set_number("Data".into(), Reference::new(0, 0).unwrap(), 2.)
         .unwrap();
+    let plan = Caches::for_writes(&edit, None).unwrap();
+    let result = Reference::new(0, 1).unwrap();
+    assert_eq!(plan.pending, [(0, result)]);
+    assert!(plan.entries.is_empty());
+    assert!(plan.cleared(0, result));
+    assert_eq!(
+        updates(&[], &plan)[&0].cells[&result],
+        crate::records::PENDING_RESULT
+    );
     ROW_PASSES.set(0);
     let changed = edit.commit().unwrap();
     let current = changed.package();
