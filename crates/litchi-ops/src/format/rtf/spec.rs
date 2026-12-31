@@ -1786,34 +1786,15 @@ const fn operation_gap(
 }
 
 const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
-const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 3] = [
-    operation_gap(
-        crate::Code::UnsupportedProperty,
-        "set",
-        "paragraph",
-        "native-source-closure",
-        RICH_PARAGRAPH,
-        "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "remove",
-        "picture",
-        "native-source-closure",
-        PICTURE_EDITOR,
-        "If tracked changes prevent picture removal, accept or reject them in Word first.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "set",
-        "cell",
-        "nested-table-find-replace",
-        "Search within an inner table.",
-        "Find and replace needs an exact outer cell, paragraph or run path, so set inner cell text directly.",
-    ),
-];
+pub(crate) static WRITE_GAPS: [GapSpec; 1] = [operation_gap(
+    crate::Code::UnsupportedProperty,
+    "set",
+    "paragraph",
+    "native-source-closure",
+    RICH_PARAGRAPH,
+    "Keep the custom note mark in its original run when replacing paragraph text, or edit the runs beside it separately.",
+)];

@@ -4075,7 +4075,7 @@ pub mod col {
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `width` (length), scoped to the `col` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by numbers, odp, ppt, pptx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 }
 
@@ -10767,7 +10767,7 @@ pub mod row {
     pub const HEADER: PropKey<bool> = PropKey::new("header");
 
     /// `height` (length | string), scoped to the `row` element.
-    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, numbers, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `hidden` (bool), scoped to the `row` element.
