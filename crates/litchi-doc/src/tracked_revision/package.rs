@@ -319,6 +319,11 @@ fn story_drawing(dgg_info: &[u8], header: bool) -> Result<Drawing<'_>> {
 }
 
 fn drawing_bytes(dgg_info: &[u8], header: bool) -> Result<&[u8]> {
+    optional_drawing(dgg_info, header)?
+        .ok_or_else(|| corrupted("floating shape has no drawing for its story"))
+}
+
+fn optional_drawing(dgg_info: &[u8], header: bool) -> Result<Option<&[u8]>> {
     let (first, first_size) =
         litchi_odraw::Record::parse(dgg_info, 0, litchi_odraw::Limits::default())
             .map_err(|error| corrupted(format!("drawing-group root is invalid: {error}")))?;
@@ -368,7 +373,7 @@ fn drawing_bytes(dgg_info: &[u8], header: bool) -> Result<&[u8]> {
         }
         offset = drawing_end;
     }
-    selected.ok_or_else(|| corrupted("floating shape has no drawing for its story"))
+    Ok(selected)
 }
 
 #[deny(

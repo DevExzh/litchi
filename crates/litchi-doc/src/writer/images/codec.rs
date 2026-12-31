@@ -446,6 +446,7 @@ fn write_dg_container(
     dgglbl: u8,
     dgid: u16,
     first_shape_id: u32,
+    group_id: u32,
     shapes: &[FloatingShapeInfo<'_>],
     bse_index_start: u32,
 ) {
@@ -469,7 +470,7 @@ fn write_dg_container(
     write_record_header(out, VERSION_SPGR, 0, RECORD_SPGR, SPGR_PAYLOAD_LEN);
     out.extend_from_slice(&[0; SPGR_PAYLOAD_LEN as usize]);
     write_record_header(out, VERSION_SP, 0, RECORD_SP, FSP_PAYLOAD_LEN);
-    out.extend_from_slice(&GROUP_SHAPE_ID.to_le_bytes());
+    out.extend_from_slice(&group_id.to_le_bytes());
     out.extend_from_slice(&(SP_FLAG_GROUP | SP_FLAG_PATRIARCH).to_le_bytes());
     patch_record_len(out, group_container_start);
 
@@ -671,6 +672,7 @@ fn build_dgg_info_impl(
             DGGLBL_MAIN_DOCUMENT,
             DGID_MAIN_DOCUMENT as u16,
             FIRST_PICTURE_SHAPE_ID,
+            GROUP_SHAPE_ID,
             main_shapes,
             OPT_PIB_FIRST_BSE,
         );
@@ -681,6 +683,7 @@ fn build_dgg_info_impl(
             DGGLBL_HEADER_DOCUMENT,
             DGID_HEADER_DOCUMENT as u16,
             HEADER_FIRST_SHAPE_ID,
+            GROUP_SHAPE_ID,
             header_shapes,
             OPT_PIB_FIRST_BSE + main_picture_count as u32,
         );

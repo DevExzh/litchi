@@ -32,34 +32,7 @@ impl Edit {
             return Err(Error::Refused(Refusal::AnchoredContent));
         }
         if let Some(update) = update {
-            let mut units = 0;
-            for (value, limit) in [
-                (&update.text, WatermarkUpdate::MAX_TEXT_UNITS),
-                (&update.font, WatermarkUpdate::MAX_FONT_UNITS),
-            ] {
-                let Some(v) = value else { continue };
-                let count = v.encode_utf16().count();
-                if count > limit || v.trim().is_empty() || v.chars().any(char::is_control) {
-                    return Err(Error::Refused(Refusal::InvalidProperty));
-                }
-                units += count;
-            }
-            if update
-                .rotation
-                .is_some_and(|n| !(0..360 << 16).contains(&n))
-                || update.opacity.is_some_and(|n| !(0..=65536).contains(&n))
-                || [update.size, update.width, update.height]
-                    .iter()
-                    .flatten()
-                    .any(|&n| n <= 0)
-                || (units != 0
-                    || update.color.is_some()
-                    || update.opacity.is_some()
-                    || update.size.is_some())
-                    && marks.iter().any(|m| m.text.is_none())
-            {
-                return Err(Error::Refused(Refusal::InvalidProperty));
-            }
+            let units = validate(update, marks.iter().any(|m| m.text.is_none()))?;
             let added = units.saturating_mul(marks.len());
             self.ensure_replacement_capacity(added)?;
             if !self
@@ -92,4 +65,36 @@ impl Edit {
             .map_err(anchored)?;
         self.adopt_stories(candidate, work, 0)
     }
+}
+
+fn validate(update: &WatermarkUpdate, picture: bool) -> Result<usize> {
+    let mut units = 0;
+    for (value, limit) in [
+        (&update.text, WatermarkUpdate::MAX_TEXT_UNITS),
+        (&update.font, WatermarkUpdate::MAX_FONT_UNITS),
+    ] {
+        let Some(v) = value else { continue };
+        let count = v.encode_utf16().count();
+        if count > limit || v.trim().is_empty() || v.chars().any(char::is_control) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        units += count;
+    }
+    if update
+        .rotation
+        .is_some_and(|n| !(0..360 << 16).contains(&n))
+        || update.opacity.is_some_and(|n| !(0..=65536).contains(&n))
+        || [update.size, update.width, update.height]
+            .iter()
+            .flatten()
+            .any(|&n| n <= 0)
+        || (units != 0
+            || update.color.is_some()
+            || update.opacity.is_some()
+            || update.size.is_some())
+            && picture
+    {
+        return Err(Error::Refused(Refusal::InvalidProperty));
+    }
+    Ok(units)
 }
