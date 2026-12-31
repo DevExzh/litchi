@@ -67,3 +67,13 @@ fn rejecting_changes_cannot_revive_an_insertion_removed_in_the_same_run() {
         assert_eq!(file.to_bytes().unwrap(), s.as_bytes());
     }
 }
+
+#[test]
+fn drawings_inside_overlapping_changes_are_kept_only_in_the_original() {
+    let s = br"{\rtf1 A{\revised\deleted {\pict\pngblip 00}}B{\deleted\revised {\object{\*\objclass None}{\result Hidden}}}C}";
+    let p = Package::from_bytes(s).unwrap();
+    assert_eq!(p.text(), "ABC");
+    assert!(p.objects().is_empty() && p.pictures().is_empty());
+    assert!(!p.tolerance_report().is_clean());
+    assert_eq!(p.to_bytes().unwrap(), s);
+}

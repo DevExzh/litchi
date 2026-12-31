@@ -232,6 +232,15 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
+                Some(Token::Control(ControlWord::Picture | ControlWord::Object))
+                    if self.current_state()?.revision_overlap =>
+                {
+                    // Neither review decision restores this insertion. Keep its
+                    // payload inert and byte-exact in the original document.
+                    self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
+                    self.states.pop();
+                    return Ok(());
+                },
                 Some(Token::Control(ControlWord::Footnote | ControlWord::Endnote)) => {
                     // The deleted reference has no position in the current story.
                     self.text_provenance.removed_note = true;
