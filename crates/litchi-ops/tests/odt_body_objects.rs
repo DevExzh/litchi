@@ -55,6 +55,7 @@ fn writer_charts_are_independently_addressable() {
     let path = "/body/chart[1]";
     assert_eq!(property(&doc, path, "name"), "Object1");
     assert_eq!(property(&doc, path, "seriesCount"), "3");
+    assert_eq!(property(&doc, path, "chartType"), "column");
     assert_eq!(property(&doc, path, "legend"), "right");
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("copy.odc");
@@ -153,6 +154,31 @@ fn a_paragraph_edit_preserves_the_embedded_documents() {
         let undone = batch.patch().inverse().apply(batch.file()).unwrap();
         assert_eq!(undone.to_bytes().unwrap(), before);
     }
+}
+
+#[test]
+fn bars_follow_the_plot_style_only() {
+    let doc = charts(|path, bytes| match path {
+        "Object 1/content.xml" | "Object 2/content.xml" => {
+            let swap = if path.starts_with("Object 1/") {
+                r#" xmlns:c="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" c:vertical="true""#
+            } else {
+                ""
+            };
+            let plot = r#"<style:style style:name="ch3" style:family="chart""#;
+            let extra: String = (0..260).map(|n| format!(r#" v:a{n}="0""#)).collect();
+            let parent = format!(
+                r#"<style:style xmlns:v="urn:vendor" style:name="parent" style:family="chart"{extra}><style:chart-properties chart:vertical="true"/></style:style>"#
+            );
+            String::from_utf8(bytes).unwrap()
+                .replace(&format!("{plot}><style:chart-properties "), &format!(r#"{parent}{plot} style:parent-style-name="parent"><style:chart-properties{swap} "#))
+                .into_bytes()
+        },
+        _ => bytes,
+    });
+    assert_eq!(property(&doc, "/body/chart[1]", "chartType"), "bar");
+    assert_eq!(property(&doc, "/body/chart[2]", "chartType"), "column");
+    assert_eq!(doc.query("chart[chartType=column]").unwrap().count(), 1);
 }
 
 #[test]
