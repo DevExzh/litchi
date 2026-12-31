@@ -1206,6 +1206,13 @@ byte count. For a video, `/slide[1]/picture[1]` describes the poster
 image and `/slide[1]/video[1]` describes the clip. The `audio` and `media`
 paths also describe the clip. Only embedded files have a type and size.
 
+On a slide, slide master or layout, setting text or formatting on a shape
+creates its text body if needed. For a line, put a text box beside it.
+Set `margin`, `wrap`, `autoFit`, `valign` or `columns` on a placeholder such
+as `/slideMaster[1]/shape[1]` or `/slideLayout[1]/placeholder[1]`.
+PowerPoint inherits each setting through the layout unless the slide
+overrides it. The writable properties show local settings.
+
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
 `autoFit=normal` can be combined with `fontScale=80%`.

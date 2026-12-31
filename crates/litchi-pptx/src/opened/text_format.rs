@@ -64,6 +64,7 @@ mod character_format;
 pub(super) mod grouping;
 pub(super) mod inheritance;
 mod merge;
+mod new_body;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
 mod table_edges;
@@ -3642,11 +3643,18 @@ fn rewrite_shape(
     if !properties.has_body_properties() {
         return splices.apply(shape);
     }
-    let body = child(shape, &kids, b"txBody").ok_or(Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedTarget,
-        "set_text_properties",
-        "the shape has no text body",
-    ))?;
+    let Some(body) = child(shape, &kids, b"txBody") else {
+        if !matches!(target, TextTarget::Shape { .. }) || node.local(shape) != b"sp" || node.empty {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "set_text_properties",
+                "the shape has no text body",
+            ));
+        }
+        let at = child(shape, &kids, b"extLst").map_or(node.close_start, |ext| ext.span.start);
+        splices.insert(at, new_body::create(shape, &kids, properties, &scope)?);
+        return splices.apply(shape);
+    };
     let (paragraph, run, span) = match target {
         TextTarget::Shape { .. } => (None, None, None),
         TextTarget::Paragraph { paragraph, .. } => (Some(paragraph.get()), None, None),
@@ -3671,6 +3679,14 @@ fn rewrite_shape(
         (TextTarget::Shape { .. }, Some(text)) => {
             rewrite_body_text(element, text, properties, Some(&scope))?
         },
+        (TextTarget::Shape { .. }, None) => rewrite_body(
+            element,
+            None,
+            None,
+            None,
+            &properties.with_empty_paragraph_mark(),
+            Some(&scope),
+        )?,
         _ => rewrite_body(element, paragraph, run, span, properties, Some(&scope))?,
     };
     splices.replace(body.span.clone(), replaced);

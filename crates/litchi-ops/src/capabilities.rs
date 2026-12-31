@@ -3441,7 +3441,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 4] = [
+static PPTX_WRITE_GAPS: [GapSpec; 3] = [
     pptx_create_gap(
         Code::UnsupportedCapability,
         "strict",
@@ -3452,16 +3452,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 4] = [
         "unrepresentable-metadata",
         "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Shape,
-            context: "native-shape-text-preservation",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX master and layout text-frame editing",
-        reason: "A shape without an editable text body cannot accept text formatting, so add a text box instead.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Set,

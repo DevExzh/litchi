@@ -10459,15 +10459,6 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "shape",
-      "context": "native-shape-text-preservation",
-      "code": "unsupported_type",
-      "followUp": "PPTX master and layout text-frame editing",
-      "reason": "A shape without an editable text body cannot accept text formatting, so add a text box instead."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "tc",
       "context": "merged-cell-formatting",
       "code": "unsupported_type",
