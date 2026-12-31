@@ -99,8 +99,7 @@ impl crate::edit::Edit {
     /// repeated rank selects the next paragraph at that position.
     ///
     /// # Errors
-    /// Refuses incomplete paragraph segments, mixed edits, unknown content
-    /// inside a removed paragraph and any change to the surviving content.
+    /// Refuses incomplete paragraph segments, mixed edits and changes to the surviving content.
     pub fn commit_numbered_removals(
         self,
         positions: &[usize],
@@ -141,31 +140,19 @@ impl crate::edit::Edit {
         let source = self.source;
         crate::edit::ensure_changed_publication_allowed(&source)?;
         let (bytes, cut) = super::paragraph_segments(&source)?;
-        if !cut.unknown.is_empty() {
-            // Validate in command order. As ranks never increase, only
-            // the next survivor at the requested rank needs updating.
-            let mut next: Vec<_> = (0..=cut.ranges.len()).collect();
-            for (item, &rank) in positions.iter().enumerate().rev() {
-                let i = *next.get(rank).ok_or(Error::PatchConflict)?;
-                let range = cut.ranges.get(i).ok_or(Error::PatchConflict)?;
-                let start = cut.unknown.partition_point(|&at| at < range.start);
-                if cut.unknown.get(start).is_some_and(|at| range.contains(at)) {
-                    return Err(Error::unsupported_source(
-                        "the removed paragraph contains unknown controls",
-                    )
-                    .at_update(item));
-                }
-                let survivor = *next.get(i + 1).ok_or(Error::PatchConflict)?;
-                *next.get_mut(rank).ok_or(Error::PatchConflict)? = survivor;
-            }
-        }
         let mut removed = positions.iter().peekable();
         let mut order = Vec::new();
         let mut edits = Vec::new();
         for (i, range) in cut.ranges.into_iter().enumerate() {
             // Resolve equal ranks to consecutive unselected source slots.
             if removed.next_if(|&&n| n <= i).is_some() {
-                edits.push((range, Vec::new()));
+                let start = cut.unknown.partition_point(|&at| at < range.start);
+                let kept = if cut.unknown.get(start).is_some_and(|at| range.contains(at)) {
+                    super::removal::retain_state(&source, &bytes, range.clone())?
+                } else {
+                    Vec::new()
+                };
+                edits.push((range, kept));
             } else {
                 order.push(Slot::Source(i));
             }

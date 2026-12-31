@@ -8,10 +8,9 @@ use std::ops::Range;
 pub(in crate::batch::dump::odt) struct Plan {
     pub(in crate::batch::dump::odt) writing: bool,
     pub(super) oversized: bool,
-    pub(in crate::batch::dump::odt) combined: bool,
+    pub(in crate::batch::dump::odt) heading_inlines: bool,
     pub(in crate::batch::dump::odt) styles: Vec<u32>,
     pub(in crate::batch::dump::odt) outline: Range<usize>,
-    pub(super) cells: Vec<(usize, litchi_odt::body::NodeId)>,
     pending: Vec<Extra>,
 }
 
@@ -26,18 +25,28 @@ enum Extra {
         preceding: (usize, usize),
         through: (usize, usize),
     },
+    Heading(BlockRef, String, usize),
     Note(BlockRef, String),
     Field(String, Vec<(usize, String)>),
 }
 
 impl Plan {
-    pub(super) fn is_empty(&self) -> bool {
+    pub(in crate::batch::dump::odt) fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }
     pub(in crate::batch::dump::odt) fn note(&mut self, node: &Node<'_>, path: String) {
         if let Some(source) = node.as_odt().and_then(|n| n.block_ref()) {
             self.pending.push(Extra::Note(source, path));
         }
+    }
+
+    pub(in crate::batch::dump::odt) fn heading(
+        &mut self,
+        source: BlockRef,
+        path: String,
+        command: usize,
+    ) {
+        self.pending.push(Extra::Heading(source, path, command));
     }
 
     pub(super) fn field(&mut self, path: &str, gaps: Vec<(usize, String)>) {
@@ -119,19 +128,41 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     let cells: Vec<_> = pending
         .extract_if(.., |e| matches!(e, Extra::Block { .. }))
         .collect();
-    let count = pending.len() + cells.len() + body.len();
-    for (index, extra) in pending.into_iter().chain(cells).chain(body).enumerate() {
+    // Heading inlines are optional even when their plain titles fit.
+    // Reserve every existing block and its marks before expanding them.
+    let rich = pending.split_off(pending.partition_point(|e| !matches!(e, Extra::Heading(..))));
+    // The original allocation still has room for the extracted commands.
+    pending.extend(cells);
+    pending.extend(body);
+    let count = pending.len();
+    pending.extend(rich);
+    for (index, extra) in pending.into_iter().enumerate() {
+        if index == count {
+            // A flattened section with body headings changes their ordinals.
+            room &= finish_marks(out, &mut budget) && (previous != "/body" || at.headings == 0);
+        }
+        if let Extra::Heading(_, _, command) = &extra
+            && !outline.contains(command)
+        {
+            continue;
+        }
         if !room || out.items.len() >= limit {
             skipped(out, &extra, source)?;
             continue;
         }
         let start = out.items.len();
-        out.marks.blocks.cells.clear();
         let mut section = None;
         let mut wrap = None;
         let marks = out.marks.checkpoint();
         let frames = out.frames.checkpoint();
+        let mut exact = true;
         match &extra {
+            Extra::Heading(saved, path, _) => {
+                let node = saved.resolve(source)?;
+                out.marks.blocks.heading_inlines = true;
+                exact = super::inlines(out, &node, path, doc)?;
+                out.marks.blocks.heading_inlines = false;
+            },
             Extra::Field(path, gaps) => {
                 for (i, (before, text)) in gaps.iter().enumerate() {
                     out.add(
@@ -167,13 +198,8 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                     at = Blocks::default();
                 }
                 let (paragraphs, tables) = (*paragraphs, *tables);
-                if node.kind() == K::Section
-                    && let Some(leaf) = node.as_odt().and_then(|n| n.leaf())
-                {
-                    section = Some((
-                        format!("{parent}/section[{}]", at.sections + 1),
-                        leaf.body(),
-                    ));
+                if node.kind() == K::Section {
+                    section = Some(format!("{parent}/section[{}]", at.sections + 1));
                 }
                 if parent != "/body" && paragraphs == 0 && before.is_none() && first {
                     out.remove(&format!("{parent}/p[1]"));
@@ -231,6 +257,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         let safe = !out.marks.blocks.oversized;
         let mut next = budget;
         if safe
+            && exact
             && out.items.len() <= limit
             && next.take(&out.items[start..])
             && (section.is_none()
@@ -240,18 +267,25 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             if let Extra::Field(path, _) = &extra {
                 super::field_warning(out, path);
             }
+            if let Extra::Heading(_, _, command) = &extra
+                && let Some(props) = &mut out.items[*command].props
+            {
+                props.retain(&mut |key, _| key != "text");
+            }
             budget = next;
         } else {
             out.marks.rollback(marks);
             out.frames.rollback(frames, &mut out.items);
             if !safe
-                || !section.is_some_and(|(path, body)| simplify(out, start, &path, body))
+                || !section.is_some_and(|path| simplify(out, start, &path))
                 || out.items.len() > limit
                 || !budget.take(&out.items[start..])
             {
                 out.items.truncate(start);
                 skipped(out, &extra, source)?;
-                room = false;
+                if !matches!(extra, Extra::Heading(..)) {
+                    room = false;
+                }
                 continue;
             }
         }
@@ -267,16 +301,24 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     if !wraps.is_empty() {
         wrap_indexes(out, outline, wraps);
     }
-    let start = out.items.len();
-    super::super::marks::finish(out);
-    if out.items.len() > limit || !budget.take(&out.items[start..]) {
-        out.items.truncate(start);
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            "dump skipped additional ODT comments and breaks at the replay limit",
-        ));
-    }
+    finish_marks(out, &mut budget);
     Ok(())
+}
+
+fn finish_marks(out: &mut Out, budget: &mut super::super::metadata::limits::Estimate) -> bool {
+    if out.marks.waiting() != 0 {
+        let start = out.items.len();
+        super::super::marks::finish(out);
+        let tail = &out.items[start..];
+        let comments = tail.partition_point(|item| item.kind.is_some());
+        if out.items.len() > SemanticLimits::default().max_operations() || !budget.take(tail) {
+            super::super::marks::lost(out, tail.len(), comments, 0);
+            out.items.truncate(start);
+            return false;
+        }
+        out.marks.published += comments;
+    }
+    true
 }
 
 struct Boundary {
@@ -339,6 +381,7 @@ fn skipped(out: &mut Out, extra: &Extra, root: &crate::format::odt::Node<'_>) ->
                 None => format!("{} at {}", node.kind(), node.positional_path()),
             }
         },
+        Extra::Heading(_, path, _) => format!("inline content of the heading at {path}"),
         Extra::Field(path, _) => format!("field results at {path}"),
         Extra::Note(_, path) => format!("section structure at {path}"),
     };
@@ -351,7 +394,7 @@ fn skipped(out: &mut Out, extra: &Extra, root: &crate::format::odt::Node<'_>) ->
 
 /// Keep the section, text and outline when the individual edits would
 /// consume too much history. Use the already emitted runs, never a replay.
-fn simplify(out: &mut Out, start: usize, path: &str, body: litchi_odt::body::Body<'_>) -> bool {
+fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
     use super::super::BatchItem;
     use crate::PropValue;
     let Some(header) = out
@@ -369,15 +412,6 @@ fn simplify(out: &mut Out, start: usize, path: &str, body: litchi_odt::body::Bod
         .unwrap_or_default();
     out.warnings.push(Error::new(Code::UnsupportedProperty,format!(
         "dump combined paragraphs of ODT section {name:?} without formatting, tables, list structure, drawings, notes or marks to stay within replay limits")));
-    for &(at, id) in &out.marks.blocks.cells {
-        let item = &mut out.items[at];
-        if item.command == "set" {
-            let Some(text) = body.node(id).and_then(|p| p.text().ok()) else {
-                return false;
-            };
-            item.props = Some(Props::new().with(Key::wire("text"), text.into_owned()));
-        }
-    }
     let mut original = out.items.split_off(start + 1);
     let flags = if original
         .last()

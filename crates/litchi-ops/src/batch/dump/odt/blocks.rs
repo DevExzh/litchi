@@ -129,17 +129,6 @@ impl Blocks {
                 let target = format!("{path}/p[{}]", self.paragraphs);
                 let at = out.items.len();
                 paragraph(out, node, path, &target, blank, doc)?;
-                // A typed value can replace a cell's sole plain run. Keep
-                // its source for the text-only fallback, including the
-                // original currency or percentage formatting.
-                if blank
-                    && out.marks.blocks.writing
-                    && leaf.parent().is_some_and(|p| p.kind() == Kind::Cell)
-                    && out.items.len() == at + 1
-                    && out.items[at].kind.as_deref() == Some("run")
-                {
-                    out.marks.blocks.cells.push((at, leaf.id()));
-                }
                 if !blank && out.marks.blocks.writing {
                     super::pack_text(out, at, false);
                 }
@@ -319,7 +308,6 @@ pub(in crate::batch::dump) fn compact(
         warnings: std::mem::take(&mut out.warnings),
         ..Out::new(out.format)
     };
-    out.marks.blocks.combined = true;
     out.warnings.push(Error::new(Code::UnsupportedElement,
         "dump combined ODT paragraphs without styles, some heading levels, live indexes, list numbering, table layout, drawings, notes or marks to stay within replay limits"));
     let mut until = 0;
@@ -472,4 +460,21 @@ fn defaults_on_combined_section_text_need_no_trial() {
             .count(),
         360
     );
+}
+
+#[cfg(test)]
+#[test]
+fn section_and_field_omissions_do_not_report_nonexistent_marks() {
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+        <office:body><office:text><text:p>a<text:page-number>7</text:page-number>b</text:p>
+        {}<text:section text:name="Tail"><text:p>End</text:p></text:section>
+        </office:text></office:body></office:document>"#,
+        "<text:p>z</text:p>".repeat(4998)
+    );
+    let dump = crate::open_bytes(xml.into_bytes()).unwrap().dump().unwrap();
+    let warned = |s: &str| dump.warnings().iter().any(|w| w.message().contains(s));
+    assert!(warned("field results") && warned("Tail"));
+    assert!(!warned("comments") && !warned("breaks"));
 }

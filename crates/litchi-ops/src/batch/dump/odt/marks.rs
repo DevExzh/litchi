@@ -26,7 +26,7 @@ pub(in crate::batch::dump) struct Marks {
     // Path, trailing edge, column rather than page.
     breaks: Vec<(String, bool, bool)>,
     names: std::collections::HashMap<u32, i64>,
-    published: usize,
+    pub(super) published: usize,
     added_names: Vec<u32>,
     threaded: Option<bool>,
     /// Original body paragraph count and cumulative list paragraphs.
@@ -110,6 +110,14 @@ pub(in crate::batch::dump) fn mark(
     }
     let mut props = out.props(node, kind, Command::Add, &["text", "font.latin"])?;
     if kind == ElementKind::Bookmark {
+        // The outline already emitted its link targets with the plain title.
+        if out.marks.blocks.heading_inlines
+            && leaf
+                .attribute(Attribute::Name)
+                .is_some_and(|name| super::toc::index_target(&name))
+        {
+            return Ok(());
+        }
         if leaf
             .attribute(Attribute::Name)
             .is_none_or(|name| name.is_empty() || name.len() > 1024)
@@ -348,21 +356,25 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
             .names
             .retain(|_, id| *id <= out.marks.published as i64);
     }
-    if requested > count && out.items.len() - before < requested {
+    lost(out, requested, count, out.items.len() - before);
+    super::toc::finish(out);
+}
+
+pub(super) fn lost(out: &mut Out, requested: usize, comments: usize, kept: usize) {
+    if requested > comments && kept < requested {
         warn(
             out,
             8192,
             "dump skipped ODT breaks to stay within the replay limits",
         );
     }
-    if out.items.len() - before < count {
+    if kept < comments {
         warn(
             out,
             64,
             "dump skipped ODT comments to stay within the replay limits",
         );
     }
-    super::toc::finish(out);
 }
 
 #[inline(never)]

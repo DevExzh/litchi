@@ -415,9 +415,16 @@ fn native_footer_frames_and_page_fields_survive_an_independent_header_edit() {
         "HEADER_REVIEWED_002",
     )
     .unwrap();
-    assert!(
-        matches!(edit.set_header_footer_text(edit::HeaderFooterParagraph::new(0,Story::FooterRight,1),"refused"),Err(Error::Refused(r)) if r.reason()=="header/footer text has dependent positioned content")
-    );
+    let mut footer = p.edit();
+    footer
+        .set_header_footer_text(
+            edit::HeaderFooterParagraph::new(0, Story::FooterRight, 1),
+            "Reviewed",
+        )
+        .unwrap();
+    let changed = footer.commit().unwrap().into_package();
+    assert_eq!(footer_frames(&changed), expected);
+    assert_eq!(changed.raw().fields().len(), 2);
     assert_eq!(edit.operation_count(), 1);
     let commit = edit.commit().unwrap();
     let output = save_reopen(&p, &commit);
