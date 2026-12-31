@@ -2447,8 +2447,7 @@ fn segment_tokens(
         if depth == 1 {
             match token {
                 Token::OpenBrace => {
-                    let after = bytes.get(span.end..).unwrap_or_default().trim_ascii_start();
-                    marker = (after.starts_with(br"\listtext") || after.starts_with(br"\pntext"))
+                    marker = labels::opens_marker(bytes.get(span.start..).unwrap_or_default())
                         .then_some((span.start, None));
                 },
                 Token::Control(ControlWord::Pard) => {},
@@ -2807,7 +2806,14 @@ fn split_paragraph_groups(source: &Package, input: &str) -> Result<Option<String
                     }
                 }
             },
-            Token::Control(ControlWord::Par) if depth == 2 && open.is_some() => {
+            // Word can put the next item's label in the group ending
+            // the previous paragraph or the last row of a table.
+            Token::Control(ControlWord::Par | ControlWord::TableRow)
+                if depth == 2
+                    && open.is_some()
+                    && (matches!(token, Token::Control(ControlWord::Par))
+                        || labels::opens_marker(bytes.get(span.end..).unwrap_or_default())) =>
+            {
                 if let Some(group) = &mut open {
                     group
                         .cuts
@@ -2901,7 +2907,7 @@ fn push_piece(
     if !first {
         let trimmed = piece.trim_start();
         let leading = piece.get(..piece.len() - trimmed.len()).unwrap_or_default();
-        if (trimmed.starts_with("{\\listtext") || trimmed.starts_with("{\\pntext"))
+        if labels::opens_marker(trimmed.as_bytes())
             && let Some(end) = group_end(trimmed.as_bytes())
             && let (Some(marker), Some(after)) = (trimmed.get(..end), trimmed.get(end..))
         {

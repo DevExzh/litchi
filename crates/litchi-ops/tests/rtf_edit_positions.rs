@@ -403,6 +403,31 @@ fn a_deleted_mark_before_a_late_row_definition_is_not_a_body_paragraph() {
 }
 
 #[test]
+fn grouped_word_list_labels_follow_their_items_across_the_row() {
+    let src = concat!(
+        r"{\rtf1\ansi\pard First{\par {\listtext\pard\plain 1.\tab}}Second{\par \ltrrow}",
+        r"\trowd\cellx2000\pard\plain\intbl Cell\cell{\row {\listtext\pard\plain 2.\tab}}",
+        r"\pard Third\par\pard Last\par}",
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let mut item = BatchItem::new("move");
+    item.path = Some("/body/p[2]".into());
+    item.after = Some("/body/tbl[1]".into());
+    check(&file, item.clone(), "First\nCell\nSecond\nThird\nLast\n");
+    let moved = file.apply(item).unwrap();
+    let bytes = moved.file().to_bytes().unwrap();
+    let input = std::str::from_utf8(&bytes).unwrap();
+    let (_, tail) = input.split_once(r"\row").unwrap();
+    assert!(tail.contains(r"{\listtext\pard\plain 1.\tab}Second"));
+    assert!(tail.contains(r"{\listtext\pard\plain 2.\tab}\pard Third"));
+    let removed = moved.file().remove("/body/p[4]").unwrap();
+    assert_eq!(
+        removed.view(Mode::Text).unwrap(),
+        "First\nCell\nSecond\nThird\n"
+    );
+}
+
+#[test]
 fn word_row_direction_after_a_paragraph_mark_keeps_the_tracked_break() {
     for direction in [r"\ltrrow", r"\rtlrow"] {
         let mark = format!(
