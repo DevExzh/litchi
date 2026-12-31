@@ -289,6 +289,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "table" => crate::format::ppt::TABLE_ALIASES,
             "chart" => crate::format::ppt::CHART_ALIASES,
             "ole" => crate::format::ppt::OLE_ALIASES,
+            "media" | "audio" | "video" => crate::format::ppt::MEDIA_ALIASES,
             _ => &[],
         };
     }

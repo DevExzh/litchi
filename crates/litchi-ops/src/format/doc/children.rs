@@ -161,7 +161,7 @@ impl<'f> Children<'f> {
                     .collect::<Vec<_>>()
                     .into_iter(),
             ),
-            (Item::Cell(cell, _), _) => {
+            (Item::Cell(cell, width), _) => {
                 // Layout queries can inspect the shared PAP without cloning
                 // the text and every character run of each cell paragraph.
                 let nodes = cell
@@ -170,7 +170,7 @@ impl<'f> Children<'f> {
                     .map(|(ordinal, index)| {
                         parent.child(
                             Kind::Paragraph,
-                            Item::CellParagraph(Arc::clone(cell), index),
+                            Item::CellParagraph(Arc::clone(cell), index, *width),
                             Position::new(ordinal),
                         )
                     })

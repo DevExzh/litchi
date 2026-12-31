@@ -346,7 +346,8 @@ fn summed(definition: &str, sum: f64) -> File {
     // The formula writer takes no names. Five bytes of a name and four
     // parentheses replace the nine bytes of the range.
     let end = b"\x01\x00\x00\x00\x00\x00\x0d\x00";
-    let old = [&[3, 0, 0, 0, 0, 0, 0xff, 0xff], &end[..]].concat();
+    // The placeholder of a result that is not calculated yet.
+    let old = [&b"\x03\0LCHI\xff\xff"[..], &end[..]].concat();
     let new = [&sum.to_le_bytes(), &end[..]].concat();
     let range = b"\x25\x13\x00\x1d\x00\x0a\x00\x0b\x00";
     let name = b"\x23\x01\x00\x00\x00\x15\x15\x15\x15";

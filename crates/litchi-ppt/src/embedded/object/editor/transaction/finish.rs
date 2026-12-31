@@ -1,4 +1,4 @@
-//! Emits one append-only PPT `UserEdit` transaction.
+//! Emits one incremental PPT `UserEdit` transaction.
 //!
 //! The appended edit is complete in itself: its persist directory names every
 //! live object, and it links to no earlier edit. `PowerPoint` refuses a file
@@ -6,7 +6,7 @@
 //! which a complete directory that still links to its predecessor always does.
 //! Starting a new chain also leaves the directories of a file with that fault
 //! behind, and drops an object that the edit removes, which a chain cannot
-//! express. The earlier edits stay in the stream as unreferenced bytes.
+//! express. Released audio and storage payloads are overwritten in place.
 
 use super::super::{EditState, Editor, Result, SourceDirectory, mapping, rewrite};
 use crate::package::Error;
@@ -36,6 +36,9 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
         ));
     }
 
+    // Known record boundaries also let us resume past padding or a
+    // damaged, unreferenced record in a producer's earlier save.
+    let mut previous: Vec<_> = editor.mappings.iter().map(|(&id, &at)| (at, id)).collect();
     for id in &editor.removed_persist_ids {
         editor.mappings.remove(id);
     }
@@ -117,8 +120,64 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
     )?;
     editor.current_user[16..20].copy_from_slice(&new_edit_offset.to_le_bytes());
 
+    clear_released(
+        &mut appended[..editor.document.len()],
+        &mut previous,
+        &editor.mappings,
+    );
     let bytes = write_package(&mut editor, appended)?;
     validate_rewrite(&editor, bytes)
+}
+
+/// Overwrite the sounds and attachments in records that no persist object
+/// names any more. Their headers and lengths stay, so no offset changes.
+fn clear_released(stream: &mut [u8], previous: &mut [(u32, u32)], live: &BTreeMap<u32, u32>) {
+    use crate::RecordType as T;
+    previous.sort_unstable();
+    let mut entries = previous.iter().copied().peekable();
+    let mut at = 0;
+    while at < stream.len() {
+        let mut referenced = false;
+        while let Some((offset, id)) = entries.next_if(|&(offset, _)| offset as usize == at) {
+            referenced |= live.get(&id) == Some(&offset);
+        }
+        let boundary = entries.peek().map_or(stream.len(), |&(offset, _)| {
+            (offset as usize).min(stream.len())
+        });
+        let Ok(record) = rewrite::slice(&stream[..boundary], at) else {
+            at = boundary;
+            continue;
+        };
+        let next = at + record.len();
+        if !referenced {
+            match T::from(u16::from_le_bytes([record[2], record[3]])) {
+                T::ExternalOleObjectStg => stream[at + 8..next].fill(0),
+                T::Document if record[0] & 15 == 15 => clear_sounds(
+                    &mut stream[at + 8..next],
+                    &[T::SoundCollection, T::Sound, T::SoundData],
+                ),
+                _ => {},
+            }
+        }
+        at = next;
+    }
+}
+
+// Stay inside each container. An unknown record can contain any bytes,
+// including what looks like a storage header.
+fn clear_sounds(mut data: &mut [u8], path: &[crate::RecordType]) {
+    while let Ok(record) = rewrite::slice(data, 0) {
+        let kind = u16::from_le_bytes([record[2], record[3]]);
+        let (field, rest) = data.split_at_mut(record.len());
+        if kind == path[0].as_u16() {
+            if path.len() == 1 {
+                field[8..].fill(0);
+            } else if field[0] & 15 == 15 {
+                clear_sounds(&mut field[8..], &path[1..]);
+            }
+        }
+        data = rest;
+    }
 }
 
 fn rewritten_object_list(editor: &Editor) -> Result<Vec<u8>> {
@@ -753,4 +812,22 @@ mod candidate_finish_tests {
                 .is_empty()
         );
     }
+}
+
+#[test]
+fn released_storage_cannot_cross_into_a_live_or_unknown_record() {
+    use crate::{RecordType as T, record_wire as wire};
+    let stored = wire::encode(T::ExternalOleObjectStg.as_u16(), 0, 0, b"old").unwrap();
+    let unknown = wire::encode(0xeeee, 15, 0, &stored).unwrap();
+    let mut bytes = [unknown.as_slice(), &[0xff; 7], &stored, &stored].concat();
+    let start = unknown.len() + 7;
+    let keep = start + stored.len();
+    clear_released(
+        &mut bytes,
+        &mut [(keep as u32, 1), (start as u32, 2), (keep as u32, 3)],
+        &BTreeMap::from([(3, keep as u32)]),
+    );
+    assert_eq!(&bytes[..unknown.len()], unknown);
+    assert_eq!(&bytes[start + 8..keep], &[0; 3]);
+    assert_eq!(&bytes[keep..], stored);
 }

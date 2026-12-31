@@ -147,6 +147,77 @@ impl Lists {
     }
 }
 
+pub(super) fn replay_append(item: &BatchItem<'_>) -> bool {
+    // A list reference must first pass through the dump's ID remapping.
+    Verb::of(item) == Verb::Add
+        && match (item.parent.as_deref(), item.kind.as_deref()) {
+            (Some("/body"), Some("paragraph")) => true,
+            (Some(path), Some("run")) => path.starts_with("/body/p["),
+            _ => false,
+        }
+        && item.before.is_none()
+        && item.props.as_ref().is_none_or(|p| {
+            !p.iter().any(|(k, _)| {
+                k.eq_ignore_ascii_case("numId") || k.eq_ignore_ascii_case("revision.author")
+            })
+        })
+}
+
+/// Whether this item shares the preceding best-effort staging window.
+/// An item too large even on its own leaves the next window empty.
+pub(in crate::batch) fn continues_append(item: &BatchItem<'_>, room: &mut usize) -> bool {
+    if !replay_append(item) {
+        *room = 0;
+        return false;
+    }
+    if super::buffer::fits(item, room) {
+        return true;
+    }
+    *room = crate::transaction::SemanticLimits::default().max_staged_bytes();
+    if !super::buffer::fits(item, room) {
+        *room = 0;
+    }
+    false
+}
+
+/// Whether both modes can use the same append groups. Tables and styles
+/// finish a group in either mode. Atomic replay can also combine several
+/// runs at one cell paragraph, so keep those on the separate estimate.
+pub(in crate::batch) fn shared_appends(items: &[BatchItem<'_>]) -> bool {
+    let Some((meta, rest)) = items.split_first() else {
+        return false;
+    };
+    if meta.dump_version != Some(2) {
+        return false;
+    }
+    let limit = crate::transaction::SemanticLimits::default().max_staged_bytes();
+    let mut budget = limit;
+    let mut previous = None;
+    for item in rest {
+        if replay_append(item) {
+            if !super::buffer::fits(item, &mut budget) {
+                return false;
+            }
+        } else {
+            match (
+                item.command.as_str(),
+                item.kind.as_deref(),
+                item.parent.as_deref(),
+            ) {
+                ("add", Some("table"), Some("/body"))
+                | ("add", Some("style"), Some("/styles"))
+                | ("import", Some("wordStories"), _) => {},
+                ("add", Some("run"), Some(p))
+                    if p.starts_with("/body/tbl[") && Some(p) != previous => {},
+                _ => return false,
+            }
+            budget = limit;
+        }
+        previous = item.parent.as_deref();
+    }
+    true
+}
+
 pub(super) fn independent(item: &BatchItem<'_>, verb: Verb) -> bool {
     let candidate = match verb {
         Verb::Set => item

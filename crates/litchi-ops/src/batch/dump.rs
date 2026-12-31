@@ -125,6 +125,10 @@ mod xls_pictures;
 /// ```
 #[derive(Clone)]
 pub struct Dump {
+    #[cfg(feature = "doc")]
+    doc_pictures: doc::pictures::Plan,
+    #[cfg(feature = "doc")]
+    doc_picture_locations: doc::pictures::Locations,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -226,6 +230,10 @@ impl File {
         #[cfg(feature = "doc")]
         if self.format() == Some(FileFormat::Doc) {
             dump = doc::limits::settle(dump, &|sections| self.dump_with(true, Some(sections)))?;
+            if dump.doc_pictures == doc::pictures::Plan::Retry {
+                dump = doc::pictures::retry(self, dump)?;
+            }
+            std::mem::take(&mut dump.doc_picture_locations).report(&mut dump);
         }
         if crate::create::template::has_vba(self)? {
             dump.warnings.push(Error::new(
@@ -243,8 +251,17 @@ impl File {
     // and other parts of a DOCX. For DOCX, zero keeps the original anchors
     // without the extra body blocks.
     fn dump_with(&self, doc_styles: bool, doc_sections: Option<usize>) -> Result<Dump> {
+        self.dump_content(doc_styles, doc_sections, true)
+    }
+
+    fn dump_content(
+        &self,
+        doc_styles: bool,
+        doc_sections: Option<usize>,
+        doc_pictures: bool,
+    ) -> Result<Dump> {
         #[cfg(not(feature = "doc"))]
-        let _ = (doc_styles, doc_sections);
+        let _ = (doc_styles, doc_sections, doc_pictures);
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -264,6 +281,9 @@ impl File {
         {
             out.doc_styles = doc_styles && format == FileFormat::Doc;
             out.doc_marks.skip = doc_sections.is_none();
+            if !doc_pictures {
+                out.doc_marks.tables.plan = doc::pictures::Plan::Without(0);
+            }
             out.doc_marks.sections = doc_sections.unwrap_or(0);
         }
         #[cfg(feature = "rtf")]
@@ -310,7 +330,7 @@ impl File {
                     && out.items.len()
                         > crate::transaction::SemanticLimits::default().max_operations()
                 {
-                    return self.dump_with(false, doc_sections);
+                    return self.dump_content(false, doc_sections, doc_pictures);
                 }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
@@ -341,13 +361,13 @@ impl File {
                 Err(error)
                     if doc_sections.is_some() && error.code() == Code::UnsupportedCapability =>
                 {
-                    return self.dump_with(doc_styles, None);
+                    return self.dump_content(doc_styles, None, doc_pictures);
                 },
                 result => result?,
             }
             doc::settings(&mut out, doc);
             if !doc::marks::finish(&mut out, doc) {
-                return self.dump_with(doc_styles, None);
+                return self.dump_content(doc_styles, None, doc_pictures);
             }
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
@@ -361,7 +381,7 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        {
+        let stories = {
             let stories = out.docx_stories.as_ref().map(|s| s.bytes());
             if let Some(keep_anchors) = docx::publish(&mut out) {
                 return self.dump_with(doc_styles, keep_anchors.then_some(0));
@@ -369,7 +389,8 @@ impl File {
             if let File::Docx(doc) = self {
                 docx::locale(&mut out, doc, stories)?;
             }
-        }
+            stories.unwrap_or(0)
+        };
         #[cfg(any(
             feature = "doc",
             feature = "docx",
@@ -382,11 +403,17 @@ impl File {
             feature = "odp"
         ))]
         if format != FileFormat::Ppt {
-            metadata::emit(&mut out, self, 0);
+            #[cfg(not(feature = "docx"))]
+            let stories = 0;
+            metadata::emit(&mut out, self, stories);
         }
         #[cfg(any(feature = "docx", feature = "pptx"))]
         embedded::finish(&mut out);
         Ok(Dump {
+            #[cfg(feature = "doc")]
+            doc_pictures: out.doc_marks.tables.plan,
+            #[cfg(feature = "doc")]
+            doc_picture_locations: out.doc_marks.tables.locations,
             items: out.items,
             warnings: out.warnings,
         })
@@ -507,6 +534,9 @@ struct Out {
     /// Whether footnotes and endnotes travel or are in a warning already.
     #[cfg(feature = "docx")]
     docx_notes: [bool; 2],
+    /// An atomic story trial exhausted history before its final settings.
+    #[cfg(feature = "docx")]
+    docx_prefix_full: bool,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -611,6 +641,8 @@ impl Out {
             docx_stories: None,
             #[cfg(feature = "docx")]
             docx_notes: [false; 2],
+            #[cfg(feature = "docx")]
+            docx_prefix_full: false,
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]

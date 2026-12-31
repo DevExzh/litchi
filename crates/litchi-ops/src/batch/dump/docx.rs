@@ -689,7 +689,7 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
     // number of items if the ordinary commands alone pass the limit.
     let fits = (selection == Selection::Anchors && ordinary > limits.max_operations())
         || (ordinary + 1 + even <= limits.max_operations()
-            && history::fits(&mut out.items, ordinary, bytes, selection));
+            && history::fits(out, ordinary, bytes, selection));
     if fits {
         Frames::finish(out, ordinary, bytes);
         None
@@ -805,8 +805,7 @@ pub(super) fn locale(
         let index = count - usize::from(stories.is_some());
         out.items.swap(index, count);
         let bytes = stories.unwrap_or(0).saturating_add(64 * 1024);
-        if history::fits_with_optional(&mut out.items, index, bytes, Selection::Independent, index)
-        {
+        if history::fits_with_optional(out, index, bytes, Selection::Independent, index) {
             return Ok(());
         }
         // A trial removes the optional command itself. A size estimate

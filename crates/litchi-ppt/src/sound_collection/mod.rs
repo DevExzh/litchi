@@ -6,6 +6,10 @@
 
 mod codec;
 mod model;
+mod wave;
+
+#[doc(hidden)]
+pub use wave::inspect_wave;
 
 #[cfg(test)]
 mod tests;

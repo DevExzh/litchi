@@ -1,11 +1,9 @@
 //! Framed table edits reuse the scene's checked tags and automatic style copies.
 use super::{
-    Attribute, Change, Fragment, ObjectRef, Planner, Range, Result, escape_attribute,
-    fresh_style_name, invalid, missing, unsupported,
+    Attribute, Change, ObjectRef, Planner, Range, Result, fresh_style_name, invalid, missing,
+    unsupported,
 };
-use crate::scene::{
-    AutomaticStyles, Cell, CommonStyles, Object, Row, TableAttribute as Attr, parts,
-};
+use crate::scene::{AutomaticStyles, Cell, CommonStyles, Row, TableAttribute as Attr, parts};
 
 impl<'a> Planner<'a> {
     pub(super) fn table_cell(
@@ -26,54 +24,6 @@ impl<'a> Planner<'a> {
             ));
         }
         Ok((row, cell))
-    }
-
-    // ODF places the title after replacement images and before the description.
-    pub(super) fn frame_title(&mut self, frame: &Object, value: &str, desc: bool) -> Result<()> {
-        let (local, old) = if desc {
-            ("desc", frame.description())
-        } else {
-            ("title", frame.title())
-        };
-        if old == Some(value) {
-            return Ok(());
-        }
-        let (svg, binding) = match &self.scene.prefixes.svg {
-            Some(prefix) => (prefix.as_str(), ""),
-            None => (
-                "svg",
-                r#" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#,
-            ),
-        };
-        let children = parts::direct_children(self.xml, frame);
-        let mut range = frame.start_tag.end..frame.start_tag.end;
-        for (name, child) in children {
-            if name == local && old.is_some() {
-                let tag = parts::start_tag(self.xml, child.clone())
-                    .ok_or_else(|| missing("frame description"))?;
-                return self.replace_element(
-                    child,
-                    tag,
-                    &super::Encoded {
-                        markup: escape_attribute(value),
-                        plain: true,
-                    },
-                );
-            }
-            if matches!(name.as_str(), "desc" | "contour-path" | "contour-polygon") {
-                break;
-            }
-            range = child.end..child.end;
-        }
-        self.push(
-            range,
-            Fragment::Markup(format!(
-                "<{svg}:{local}{binding}>{}</{svg}:{local}>",
-                escape_attribute(value)
-            )),
-        );
-
-        Ok(())
     }
 
     // Impress also writes direct cell overrides on these two children.
@@ -230,7 +180,7 @@ impl<'a> Planner<'a> {
             }
             for (key, value) in properties {
                 match key {
-                    Attr::Title => self.frame_title(frame, value, false)?,
+                    Attr::Title => self.labels(frame, [Some(value), None])?,
                     Attr::ColumnWidth | Attr::RowHeight => {
                         let column = *key == Attr::ColumnWidth;
                         let style = self.prefix(prefixes.style.as_ref(), "style")?;
