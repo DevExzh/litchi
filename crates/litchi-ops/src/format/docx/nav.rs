@@ -356,6 +356,7 @@ pub(super) fn container_of(node: &Node<'_>) -> Result<Option<Blocks>> {
         },
         // Header, footer and note stories.
         Value::Part(part) => super::parts::story_blocks(node.docx, *part)?,
+        Value::Comment(comment) => Some(comment.blocks()?),
         _ => None,
     })
 }
@@ -426,7 +427,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 | Value::Part(super::parts::PartValue::Story(_) | super::parts::PartValue::Note(..)),
                 _,
             )
-            | (Value::Mark(_), Kind::Paragraph)
+            | (Value::Mark(_) | Value::Comment(_), Kind::Paragraph)
                 if kind.block_kind().is_some() =>
             {
                 let Some(container) = container_of(parent)? else {

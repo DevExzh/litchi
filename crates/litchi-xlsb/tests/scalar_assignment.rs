@@ -711,3 +711,40 @@ fn patch_lists_the_anchor_of_a_replaced_array() {
         .unwrap();
     assert_eq!(undo.package().to_bytes().unwrap(), patch.before());
 }
+
+#[test]
+fn crossing_shared_area_spelling_is_replayable_and_an_exact_noop() {
+    let mut sheet = builder::Worksheet::new("Totals");
+    sheet
+        .set_shared_formula(2, 3, 7, 3, "SUM($A3:B$5)")
+        .unwrap();
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    let book = builder.build().unwrap();
+    let mut edit = book
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    let cell = Reference::new(5, 3).unwrap();
+    assert!(!edit.set_formula_text(cell, "SUM($A6:B$5)").unwrap());
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        book.to_bytes().unwrap()
+    );
+
+    // Replay on a sheet without the group writes an ordinary ordered area.
+    let mut plain = Builder::new();
+    plain.add_worksheet(builder::Worksheet::new("Replay"));
+    let plain = plain.build().unwrap();
+    let mut replay = plain
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(replay.set_formula_text(cell, "SUM($A6:B$5)").unwrap());
+    assert!(!replay.set_formula_text(cell, "SUM($A$5:B6)").unwrap());
+    assert!(replay.set_formula_text(cell, "SUM($A$5:B7)").unwrap());
+}
