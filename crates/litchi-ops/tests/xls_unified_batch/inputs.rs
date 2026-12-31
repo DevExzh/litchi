@@ -14,7 +14,7 @@ fn best_effort_groups_distinct_inputs_but_preserves_each_outcome() {
         let file = open_owner(&bytes, eager);
         let items = (1..=1000).map(|i| input(&format!("/Data/A{i}"), f64::from(i + i % 2)));
         let batch = file.batch(items, BatchMode::BestEffort).unwrap();
-        assert_eq!(batch.diagnostics().commits(), 1);
+        assert_eq!(batch.diagnostics().commits(), 1000_usize.div_ceil(64));
         assert_eq!(batch.diagnostics().operations(), 1000);
         assert_eq!(batch.value().len(), 1000);
         for (i, item) in batch.value().iter().enumerate() {
@@ -124,4 +124,33 @@ fn earlier_input_history_leaves_room_for_a_following_set() {
     assert_eq!(cell_text(batch.file(), A2).as_deref(), Some("517"));
     let undo = batch.patch().inverse().apply(batch.file()).unwrap();
     assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn oversized_input_patch_retries_once_as_individual_commands() {
+    let file = open_owner(&many_cells(120), true);
+    let items = (0..64)
+        .map(|i| input(&format!("/Data/A{}", i + 1), f64::from(500 + i)))
+        .collect::<Vec<_>>();
+    let ordinary = file.batch(&items, BatchMode::BestEffort).unwrap();
+    let budget = 80 * 1024;
+    assert!(ordinary.diagnostics().snapshot_bytes() > budget);
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(budget)
+        .unwrap()
+        .build()
+        .unwrap();
+    let retry = file
+        .batch_with_options(
+            &items,
+            BatchMode::BestEffort,
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+        )
+        .unwrap();
+    assert_eq!(retry.diagnostics().commits(), items.len());
+    assert_eq!(retry.diagnostics().operations(), items.len());
+    assert_eq!(
+        retry.file().to_bytes().unwrap(),
+        ordinary.file().to_bytes().unwrap()
+    );
 }

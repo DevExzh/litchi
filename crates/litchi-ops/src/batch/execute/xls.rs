@@ -149,6 +149,10 @@ fn input<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, &'a crate::Props<'a>, 
     ))
 }
 
+// Bound the number of live native patch operations as well as the wire
+// bytes. Each scalar has a forward and inverse even for a tiny command.
+const INPUT_WINDOW: usize = 64;
+
 // Stage only a compatible prefix. Retain each consumed item until the
 // native commit succeeds so a failed publication can run once as singles.
 pub(super) fn values<'i>(
@@ -187,7 +191,8 @@ pub(super) fn values<'i>(
             return Ok(false);
         };
         results.push(applied(changed));
-        while let Some((index, next)) = items.peek()
+        while retry.len() + 1 < INPUT_WINDOW
+            && let Some((index, next)) = items.peek()
             && *index < limits.max_operations()
             && let Some((path, props, cost)) = input(next)
             && let Some(left) = budget.checked_sub(cost)
