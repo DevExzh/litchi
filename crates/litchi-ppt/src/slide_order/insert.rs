@@ -121,11 +121,40 @@ impl Transaction {
         if payloads.is_empty() {
             return Ok(());
         }
-        let first_persist =
+        let mut first_persist =
             next_persist_id(&self.allocation_base, &self.working, &self.inserted_records)?;
         let last = u32::try_from(payloads.len() - 1).unwrap_or(u32::MAX);
         let mut next = next_slide_id(&self.document)?;
-        let reserved = self.reserved_slide_ids(next)?;
+        let mut reserved = self.reserved_slide_ids(next)?;
+        if let [payload] = payloads.as_slice()
+            && !self
+                .source
+                .artifact
+                .same_allocation(&self.allocation_base.artifact)
+            && let Some(atom) = payload.group.first()
+        {
+            let persist = read_payload_u32(&atom.data, 0)?;
+            if persist != 0 {
+                let assigned = read_payload_u32(&atom.data, 12)?;
+                if assigned < next
+                    || self.inserted_records.contains_key(&persist)
+                    || persist
+                        < next_persist_id(
+                            &self.allocation_base,
+                            &self.allocation_base,
+                            &self.inserted_records,
+                        )?
+                {
+                    return Err(super::invalid_durable_patch(
+                        "the copied slide IDs are already in use",
+                    ));
+                }
+                first_persist = persist;
+                next = assigned;
+                // The copy's own notes page already points back to it.
+                reserved.remove(&next);
+            }
+        }
         if first_persist.saturating_add(last) > 0x000f_ffff {
             return Err(PackageError::ResourceLimit("PPT slide IDs are exhausted".into()).into());
         }

@@ -323,7 +323,8 @@ impl File {
                         }
                     }
                     && items.peek().is_some_and(|(n, next)| {
-                        *n < limits.max_operations() && best_effort::candidate(self, next)
+                        *n < limits.max_operations()
+                            && best_effort::continues(self, edit, &item, next)
                     })
                 {
                     best_effort::direct(
@@ -601,7 +602,11 @@ impl File {
             Ok(())
         };
         let commit = self.edit_group(edit_options, coalesce, |edit| {
+            #[cfg(feature = "xlsx")]
+            edit.xlsx_sort_batch(true);
             let outcome = execute(edit);
+            #[cfg(feature = "xlsx")]
+            edit.xlsx_sort_batch(false);
             // A later command may itself fail because a link has just
             // lost its target. Report the earlier unresolved removal.
             #[cfg(feature = "ppt")]

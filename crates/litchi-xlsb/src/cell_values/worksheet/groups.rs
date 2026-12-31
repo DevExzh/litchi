@@ -38,8 +38,10 @@ fn inconsistent() -> Error {
 impl Draft {
     // BrtArrFmla follows its anchor. Replacing it can leave every stored
     // cell (including its PtgExp pointer and cached result) byte-identical.
-    pub(super) fn changed_array_anchors(&self) -> Result<super::BTreeSet<Reference>> {
-        let mut anchors = super::BTreeSet::new();
+    pub(super) fn changed_arrays(
+        &self,
+    ) -> Result<super::BTreeMap<Reference, crate::formula::Range>> {
+        let mut anchors = super::BTreeMap::new();
         if let Some(metadata) = &self.metadata
             && !metadata.definitions.is_empty()
         {
@@ -48,7 +50,7 @@ impl Draft {
                     && !payload.is_empty()
                     && payload != group.payload(&self.source, self.limits.raw)?
                 {
-                    anchors.insert(group.anchor);
+                    anchors.insert(group.anchor, group.range);
                 }
             }
         }
@@ -255,8 +257,15 @@ impl Draft {
             formula.flags = cell.formula().ok_or_else(inconsistent)?.flags();
             formulas.push(formula);
         }
+        // A follower's expanded expression still reads the same inputs.
+        // Keep tracing it, but don't treat the change of encoding as a write.
+        let metadata = self.metadata.as_mut().ok_or_else(inconsistent)?;
         for (index, formula) in members.into_iter().zip(formulas) {
-            self.entries[index].cell.formula = Some(formula);
+            let cell = &mut self.entries[index].cell;
+            if cell.reference != group.anchor {
+                metadata.expanded.insert(cell.reference);
+            }
+            cell.formula = Some(formula);
         }
         let metadata = self.source_metadata()?;
         metadata.expanded_bytes = bytes;

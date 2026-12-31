@@ -246,13 +246,17 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             .map(drop),
         ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("add", "slide-duplication") => insert(
-            &fixture("microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"),
+            &fixture("poi/test-data/slideshow/WithComments.ppt"),
             "/",
             element,
             &["duplicateFrom=1", "title=Copy"],
         ),
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
-        ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
+        ("set", "layout-inheritance") => change(
+            &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
+            s,
+            &["masterId=2147483678"],
+        ),
         ("set", "shared-text-ruler") => {
             let a = add(
                 &deck,
