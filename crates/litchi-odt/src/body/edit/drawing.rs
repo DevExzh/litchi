@@ -333,3 +333,53 @@ pub(super) fn publish(media: Option<Box<Pictures>>, bytes: Vec<u8>) -> Result<Ve
         Ok(bytes)
     }
 }
+
+impl Node<'_> {
+    #[doc(hidden)]
+    pub fn has_embedded_object(self) -> bool {
+        let content = &self.body.content()[self.content_range()];
+        content.contains(":object")
+            && direct_children(content).is_ok_and(|children| {
+                children.iter().any(|(name, _)| {
+                    matches!(
+                        self.body.prefixes().resolve(name.as_bytes()),
+                        Some((Ns::Draw, b"object" | b"object-ole"))
+                    )
+                })
+            })
+    }
+
+    pub(crate) fn object_paths(self) -> Result<Vec<(String, bool)>> {
+        let content = &self.body.content()[self.content_range()];
+        let p = self.body.prefixes();
+        let mut paths = Vec::new();
+        let mut object = false;
+        let ambiguous = || {
+            litchi_core::Error::Unsupported(
+            "this ODT frame contains other content. Separate the objects in Writer before removing one".into(),
+        )
+        };
+        for (name, range) in direct_children(content)? {
+            let preview = match p.resolve(name.as_bytes()) {
+                Some((Ns::Svg, b"title" | b"desc")) => continue,
+                Some((Ns::Draw, b"image")) => true,
+                Some((Ns::Draw, b"object" | b"object-ole")) if !object => {
+                    object = true;
+                    false
+                },
+                _ => return Err(ambiguous()),
+            };
+            let child = &content[range];
+            let end = xml::tag_end(child.as_bytes(), 0).ok_or_else(ambiguous)?;
+            if let Some(href) = xml::attribute(&child[..end], p, Ns::Xlink, "href") {
+                paths.push((href.into_owned(), preview));
+            } else if !preview {
+                return Err(ambiguous());
+            }
+        }
+        if !object {
+            return Err(ambiguous());
+        }
+        Ok(paths)
+    }
+}
