@@ -1,5 +1,7 @@
 //! One function per verb, each a direct call into `litchi-ops`.
 
+mod equations;
+
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write};
 use std::path::{Path, PathBuf};
@@ -220,6 +222,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 Reason::FormattingProperty { name, count },
             )
         });
+    let failed = equations::summary(exported.target, exported.report.findings());
     let warnings = exported.report.xlsb_warnings().chain(
         exported
             .report
@@ -236,7 +239,9 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                             | Reason::OmittedEquations { .. }
                             | Reason::StoryPicture { .. }
                     )
-                    || (f.category == Category::Equations && f.severity == Severity::Dropped)
+                    || (f.category == Category::Equations
+                        && f.severity == Severity::Dropped
+                        && !(failed.is_some() && equations::failed(f)))
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
@@ -251,7 +256,9 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 _ => (finding, 1),
             }),
     );
-    let warnings = warnings.chain(accepted.iter().map(|f| (f, 1)));
+    let warnings = warnings
+        .chain(failed)
+        .chain(accepted.iter().map(|f| (f, 1)));
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
     if json {
@@ -292,7 +299,9 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         }
         .map_err(|error| render::io(&error))?;
         for (warning, count) in warnings {
-            if matches!(
+            if failed.is_some() && equations::failed(warning) {
+                equations::write(out, warning, count)
+            } else if matches!(
                 warning.reason,
                 Reason::OmittedEquations { .. } | Reason::StoryPicture { .. }
             ) {
