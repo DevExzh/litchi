@@ -320,7 +320,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
-        reason: "Edit the first cell of a merged range. If a merge hides an entire grid edge, split it before formatting cells.",
+        reason: "Edit text in the first cell of a merge and split it before formatting if it hides a whole row or column boundary.",
     },
     GapSpec {
         subject: Subject::OperationWire {
