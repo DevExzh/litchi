@@ -565,24 +565,31 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
         .expect("initial run formatting");
     assert!(bold.add() && !bold.set() && !bold.get());
 
-    let add_gap = capabilities.gaps().find(|gap| {
-        gap.subject()
-            == crate::node::spec::Subject::OperationWire {
-                verb: "add",
-                element: "paragraph",
-                context: "native-source-closure",
-            }
-    });
-    assert!(add_gap.is_some(), "missing RTF paragraph add closure gap");
-    let swap_gap = capabilities.gaps().find(|gap| {
-        gap.subject()
-            == crate::node::spec::Subject::OperationWire {
-                verb: "swap",
-                element: "body",
-                context: "native-source-closure",
-            }
-    });
-    assert!(swap_gap.is_some(), "missing RTF paragraph swap closure gap");
+    let gap = |verb, element| {
+        capabilities.gaps().any(|gap| {
+            gap.subject()
+                == crate::node::spec::Subject::OperationWire {
+                    verb,
+                    element,
+                    context: "native-source-closure",
+                }
+        })
+    };
+    assert!(
+        gap("set", "paragraph"),
+        "custom note references need a run edit"
+    );
+    for (verb, element) in [
+        ("add", "paragraph"),
+        ("remove", "paragraph"),
+        ("swap", "body"),
+        ("set", "header"),
+        ("set", "footnote"),
+        ("set", "run"),
+        ("remove", "run"),
+    ] {
+        assert!(!gap(verb, element), "obsolete RTF gap for {verb} {element}");
+    }
     assert!(!capabilities.gaps().any(|gap| {
         gap.subject()
             == crate::node::spec::Subject::OperationWire {

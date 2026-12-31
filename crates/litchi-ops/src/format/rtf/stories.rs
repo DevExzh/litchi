@@ -7,7 +7,11 @@
 
 use litchi_rtf::{HeaderFooter, HeaderFooterType, Note, Package};
 
-use super::Rtf;
+use super::{
+    Kind, Rtf,
+    node::{Item, Node},
+};
+use litchi_core::Position;
 use litchi_rtf::edit::{StoryId, StoryPlaces};
 use std::sync::OnceLock;
 
@@ -18,6 +22,7 @@ pub(super) struct Documents {
     places: StoryPlaces,
     /// The headers and footers in source order.
     files: Vec<OnceLock<Option<Rtf>>>,
+    notes: OnceLock<Vec<OnceLock<Option<Rtf>>>>,
 }
 
 impl Rtf {
@@ -29,7 +34,11 @@ impl Rtf {
             let mut files = Vec::new();
             files.resize_with(count, OnceLock::new);
             let places = StoryPlaces::new(package).ok()?;
-            _ = self.0.stories.set(Documents { places, files });
+            _ = self.0.stories.set(Documents {
+                places,
+                files,
+                notes: OnceLock::new(),
+            });
         }
         self.0.stories.get()
     }
@@ -49,14 +58,41 @@ impl Rtf {
         let id = StoryId::HeaderFooter(section, story);
         let document = self.documents()?.places.view(id).ok()?;
         // The runs must belong to the paragraphs that the story shows.
-        let section = self.0.package.sections().get(section)?;
+        let package = self.package();
+        let header = package
+            .sections()
+            .get(section)?
+            .headers_footers
+            .get(story)?;
         let mut paragraphs = document.body().paragraphs();
-        for held in section.headers_footers.get(story)?.paragraphs.iter() {
-            if paragraphs.next()?.to_text() != held.text {
+        for i in 0..header.paragraphs.len() {
+            if paragraphs.next().map(|p| p.to_text()).unwrap_or_default()
+                != package.header_paragraph_text(section, story, i)?
+            {
                 return None;
             }
         }
         Some(self.with_view(document))
+    }
+
+    /// The editable paragraph and table paths inside one note.
+    pub(super) fn note_story(&self, index: usize) -> Option<&Rtf> {
+        let docs = self.documents()?;
+        let notes = docs.notes.get_or_init(|| {
+            self.0
+                .package
+                .notes()
+                .iter()
+                .map(|_| OnceLock::new())
+                .collect()
+        });
+        notes
+            .get(index)?
+            .get_or_init(|| {
+                let doc = docs.places.view(StoryId::Note(index)).ok()?;
+                Some(self.with_view(doc))
+            })
+            .as_ref()
     }
 
     /// The document of a note without the fonts, colors and styles of the
@@ -209,9 +245,53 @@ pub(crate) fn style_name(doc: &Rtf, kind: litchi_rtf::style::Kind, id: u16) -> O
         .map(|style| style.name.as_ref())
 }
 
-impl super::node::Node<'_> {
+impl<'f> Node<'f> {
+    /// Resolve both paths and child views against the same story as the edit.
+    pub(super) fn content_document(&self, kind: Kind) -> Option<(&'f Rtf, usize)> {
+        if kind == Kind::Table && self.doc.0.package.tables().is_empty() {
+            return None;
+        }
+        let story = match self.item {
+            Item::Story { section, story, .. }
+                if StoryPlaces::has_table(self.doc.package(), section, story) =>
+            {
+                self.doc.story(section, story)?
+            },
+            Item::Note { index, .. } => self.doc.note_story(index)?,
+            _ => return None,
+        };
+        let package = story.package();
+        let count = if kind == Kind::Paragraph {
+            package.paragraph_count()
+        } else {
+            package.tables().len()
+        };
+        Some((story, count))
+    }
+
+    pub(super) fn content_child(
+        &self,
+        story: &'f Rtf,
+        kind: Kind,
+        position: Position,
+    ) -> Option<Self> {
+        let package = story.package();
+        let i = position.get();
+        let item = if kind == Kind::Paragraph {
+            Item::Paragraph(package.paragraph_at(i)?)
+        } else {
+            Item::Table {
+                table: i,
+                value: package.tables().get(i)?,
+            }
+        };
+        Some(Node::under(story, &self.steps, kind, item, position))
+    }
+}
+
+impl Node<'_> {
     pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
-        let super::node::Item::Picture { value, .. } = self.item else {
+        let Item::Picture { value, .. } = self.item else {
             return Ok(None);
         };
         let kind = match value.image_type {
