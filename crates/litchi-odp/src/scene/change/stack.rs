@@ -1,7 +1,5 @@
 //! Splices of page objects and group members.
-use super::{
-    Fragment, Object, ObjectRef, Planner, Result, Scope, invalid, missing, referenced, unsupported,
-};
+use super::{Fragment, Object, ObjectRef, Planner, Result, Scope, invalid, missing, unsupported};
 impl super::Scene {
     /// Whether stacking edits may safely relocate and renumber a sibling list.
     /// An opaque link must not prevent an unrelated native splice.
@@ -106,15 +104,12 @@ impl<'a> Planner<'a> {
             return Err(unsupported("ODP notes-page objects cannot be removed"));
         }
         let object = self.object(reference)?;
-        if let Some(id) = &object.id
-            && (referenced(self.xml, id, &object.start_tag)
-                || self.connected(&self.page(reference.page)?.objects, id))
-        {
-            return Err(unsupported(
-                "the ODP object is referenced by an animation or another object",
-            ));
-        }
-        self.push(object.range.clone(), Fragment::Delete);
+        let range = object
+            .page_link
+            .as_ref()
+            .filter(|link| link.members.len() == 1)
+            .map_or_else(|| object.range(), |link| link.bytes.clone());
+        self.push(range, Fragment::Delete);
         Ok(())
     }
 

@@ -540,8 +540,8 @@ const CHART: u16 = 2048;
 const DIAGRAM: u16 = 4096;
 const SMART_TAG: u16 = 8192;
 const REVISION: u16 = 16384;
-const NESTED: u16 = 32768;
-const EXTRA: u16 = SMART_TAG | REVISION | NESTED;
+const COMPLEX_TABLE: u16 = 32768;
+const EXTRA: u16 = SMART_TAG | REVISION | COMPLEX_TABLE;
 const LOCAL: u16 = EXTRA | FIELD | BOOKMARK;
 const OTHER: u16 = CHART | DIAGRAM;
 
@@ -549,6 +549,7 @@ const OTHER: u16 = CHART | DIAGRAM;
 /// neither a second XML parse nor a lookup in the relationship graph.
 fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) -> u16 {
     let mut flags = 0;
+    let (mut columns, mut cells) = (0usize, 0usize);
     for at in memchr::memchr_iter(b'<', xml) {
         let tag = &xml[at + 1..];
         if matches!(tag.first(), Some(b'/' | b'!' | b'?')) {
@@ -576,7 +577,22 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             b"chart" => CHART,
             b"relIds" => DIAGRAM,
             b"smartTag" => SMART_TAG,
-            b"tbl" if unit == "tbl" && at != 0 => NESTED,
+            b"tbl" if unit == "tbl" && at != 0 => COMPLEX_TABLE,
+            b"gridCol" => {
+                columns += 1;
+                continue;
+            },
+            b"tr" => {
+                cells = 0;
+                continue;
+            },
+            b"tc" => {
+                cells += 1;
+                continue;
+            },
+            // A span on or past the last grid column has no following
+            // column to cover. Keep the ordinary cell commands there.
+            b"gridSpan" if unit == "tbl" && cells < columns => COMPLEX_TABLE,
             b"ins"
             | b"del"
             | b"delText"
@@ -736,7 +752,7 @@ impl Losses {
             (DIAGRAM, "SmartArt diagrams"),
             (SMART_TAG, "blocks with smart tags"),
             (REVISION, "blocks with tracked changes"),
-            (NESTED, "blocks with nested tables"),
+            (COMPLEX_TABLE, "tables with nested tables or column spans"),
         ] {
             let bit = flag.trailing_zeros() as usize;
             let (n, unit, index) = match kept {

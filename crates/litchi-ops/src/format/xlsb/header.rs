@@ -27,6 +27,7 @@ const NEAREST: usize = 5;
 struct Header {
     sheet: usize,
     names: Vec<String>,
+    fields: Vec<(usize, String)>,
     columns: (u32, u32),
     /// 1-based first and last data rows, empty when first exceeds last.
     rows: (u32, u32),
@@ -86,21 +87,26 @@ fn tables(sheets: &[(usize, SheetHandle)]) -> Result<Vec<Header>> {
             } else {
                 (last_data.saturating_add(2), last_data.saturating_add(1))
             };
-            let names = table
-                .columns
-                .iter()
-                .map(|column| {
-                    column
-                        .name
-                        .as_deref()
-                        .or(column.caption.as_deref())
-                        .unwrap_or("")
-                        .to_owned()
-                })
-                .collect();
+            let mut names = Vec::with_capacity(table.columns.len());
+            let mut fields = Vec::new();
+            for (index, column) in table.columns.into_iter().enumerate() {
+                // Query tables may have both a visible heading and a field
+                // identifier. Keep existing predicates by field working.
+                if let Some(caption) = column.caption {
+                    if let Some(field) = column.name
+                        && !Case::Caseless.matches(&caption, &field)
+                    {
+                        fields.push((index, field));
+                    }
+                    names.push(caption);
+                } else {
+                    names.push(column.name.unwrap_or_default());
+                }
+            }
             headers.push(Header {
                 sheet: *position,
                 names,
+                fields,
                 columns: (range.first_column, range.last_column),
                 rows,
                 rect,
@@ -124,6 +130,7 @@ fn detected(sheets: &[(usize, SheetHandle)], tables: &[Header]) -> Result<Vec<He
             headers.push(Header {
                 sheet: *position,
                 names: block.names,
+                fields: Vec::new(),
                 columns: (block.first_column, block.last_column),
                 rows: (
                     block.anchor_row.saturating_add(2),
@@ -266,6 +273,7 @@ fn resolve(header: &Header, keys: &[HeaderKey<'_>]) -> Result<Option<Vec<u32>>> 
             .names
             .iter()
             .enumerate()
+            .chain(header.fields.iter().map(|(i, field)| (*i, field)))
             .filter(|(_, name)| Case::Caseless.matches(name, key.name));
         if let Some((index, _)) = matching.next() {
             if let Some((other, _)) = matching.next() {
@@ -367,6 +375,7 @@ pub(super) fn names_column(nav: &Nav<'_>, scope: &Node<'_>, key: &str) -> Result
             header
                 .names
                 .iter()
+                .chain(header.fields.iter().map(|(_, field)| field))
                 .any(|name| Case::Caseless.matches(name.trim(), key))
         })
     };

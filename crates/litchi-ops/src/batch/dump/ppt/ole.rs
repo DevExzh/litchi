@@ -1,4 +1,4 @@
-//! Independent OLE additions come last so their size never displaces text.
+//! Add attachments before clips and restack them together once all previews resolve.
 use super::{
     ElementKind, FileFormat, History, Loss, Losses, Out, Presentation, Props, SemanticLimits,
     ShapeEnum, placeholder, push, shown,
@@ -11,16 +11,17 @@ use litchi_ppt::embedded::object::{ContainerKind, ExternalObject, ObjectSubtype}
 use std::collections::HashMap;
 
 pub(super) struct Frame {
+    pub(super) below: Option<usize>,
     id: u32,
-    media: Option<u32>,
+    pub(super) media: Option<u32>,
     slot: Option<u32>,
     props: Props<'static>,
 }
 
 #[derive(Default)]
 pub(super) struct Objects {
-    frames: Vec<(usize, usize, usize, Frame)>,
-    clips: Vec<(usize, usize, usize, Frame)>,
+    frames: Vec<(usize, usize, usize, usize, Frame)>,
+    clips: Vec<(usize, usize, usize, usize, Frame)>,
     pub(super) previews: Vec<Option<String>>,
 }
 
@@ -41,6 +42,7 @@ pub(super) fn frame(shape: &ShapeEnum<'static>, losses: &mut Losses) -> Option<F
     placeholder::label(&mut props, "name", shape.name(), losses);
     placeholder::label(&mut props, "alt", shape.description(), losses);
     Some(Frame {
+        below: None,
         id: picture.external_object_id()?,
         media: shape.as_media_frame().map(|_| shape.id()),
         slot: picture.blip_id().map(u32::from),
@@ -56,12 +58,15 @@ impl Objects {
         ordinal: usize,
         frame: Frame,
     ) {
+        // Record source order before splitting the two kinds. Skipped
+        // frames leave holes and do not consume a replay position.
+        let order = self.frames.len() + self.clips.len();
         let queue = if frame.media.is_some() {
             &mut self.clips
         } else {
             &mut self.frames
         };
-        queue.push((slide, source_slide, ordinal, frame));
+        queue.push((order, slide, source_slide, ordinal, frame));
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -98,16 +103,19 @@ impl Objects {
         }
         let pictures = std::cell::OnceCell::new();
         let mut previews = self.previews;
+        let mut positions = vec![None; self.frames.len() + self.clips.len()];
         let mut stored = HashMap::<u32, (String, usize)>::new();
         let (mut current, mut ordinal) = ((0, ElementKind::Ole), 0);
         let required = out.items.len();
         let metadata = required > before_metadata;
         let maximum = SemanticLimits::default().max_staged_bytes();
         for (
+            order,
             slide,
             source_slide,
             picture,
             Frame {
+                below,
                 id,
                 slot,
                 mut props,
@@ -115,6 +123,16 @@ impl Objects {
             },
         ) in self.frames.into_iter().chain(self.clips)
         {
+            let loss = if media.is_some() {
+                Loss::Media
+            } else {
+                Loss::Objects
+            };
+            if history.retained() >= SemanticLimits::default().max_snapshot_bytes() {
+                losses.limited = true;
+                losses.add(loss);
+                continue;
+            }
             let mut sound = None;
             let mut file = None;
             let data = if let Some(shape) = media {
@@ -138,10 +156,6 @@ impl Objects {
                     );
                     continue;
                 };
-                if history.retained() >= SemanticLimits::default().max_snapshot_bytes() {
-                    losses.add(Loss::Objects);
-                    continue;
-                }
                 let data = if let Some((path, len)) = stored.get(&persist) {
                     (path.clone(), *len)
                 } else {
@@ -192,13 +206,16 @@ impl Objects {
             } else {
                 losses.add(Loss::Previews);
             }
-            if media.is_some() && size.div_ceil(3) * 4 + 2 * text + 65536 <= maximum {
+            if size.div_ceil(3) * 4 + 2 * text + 65536 > maximum {
+                losses.add(loss);
+                continue;
+            }
+            if media.is_some() {
                 history.media(slide, data.1);
             }
-            if size.div_ceil(3) * 4 + 2 * text + 65536 > maximum
-                || !history.object(slide, size, text, metadata)
-            {
-                losses.add(Loss::Objects);
+            if !history.object(slide, size, text, metadata) {
+                losses.limited = true;
+                losses.add(loss);
                 continue;
             }
             let kind = if media.is_some() {
@@ -211,6 +228,7 @@ impl Objects {
                 ordinal = 0;
             }
             ordinal += 1;
+            positions[order] = Some((slide, kind, ordinal, below));
             let path = format!("ppt:/slide[{slide}]/{}[{ordinal}]", kind.as_str());
             if let Some(previous) = saved {
                 *previous = Some(path.clone());
@@ -224,6 +242,33 @@ impl Objects {
             push(&mut props, "src", data.0.into());
             out.add(&format!("/slide[{slide}]"), kind, props);
         }
+        // Keep all preview references valid until the last add. Moving
+        // an object earlier can change the picture ordinal it references.
+        // The path counts only the object's kind, while zorder counts
+        // every earlier object on that slide, including those left in place.
+        let (mut previous, mut placed) = (0, 0);
+        for (slide, kind, ordinal, below) in positions.into_iter().flatten() {
+            if previous != slide {
+                previous = slide;
+                placed = 0;
+            }
+            placed += 1;
+            let Some(n) = below else { continue };
+            let z = n + placed;
+            if (metadata
+                && history.total().saturating_add(33 << 20)
+                    > SemanticLimits::default().max_snapshot_bytes() / 2)
+                || !super::stack(out, history, slide, kind.as_str(), ordinal, z)
+            {
+                losses.limited = true;
+                losses.add(if kind == ElementKind::Media {
+                    Loss::Media
+                } else {
+                    Loss::Objects
+                });
+                break;
+            }
+        }
         if out.items.len() > required {
             let mut ranks = vec![0; required];
             ranks.extend(1..=(out.items.len() - required) as u32);
@@ -233,7 +278,14 @@ impl Objects {
                 &mut ranks,
                 false,
                 &|_, _| history.retained(),
-                &mut |_, _, _| losses.add(Loss::Objects),
+                &mut |_, _, item| {
+                    losses.limited = true;
+                    losses.add(if item.kind.as_deref() == Some("media") {
+                        Loss::Media
+                    } else {
+                        Loss::Objects
+                    });
+                },
             );
             if metadata {
                 // The property edit stays last so its bytes only count once.

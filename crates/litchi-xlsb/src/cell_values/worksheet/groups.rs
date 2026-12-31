@@ -430,35 +430,53 @@ fn expand(definition: &ParsedFormula, at: Reference, limits: Limits) -> Result<C
         if matches!(token, Token::Unknown(_)) {
             return Err(opaque());
         }
-        if let Token::CellRef { row, col, .. } = token
+        if let Token::CellRef {
+            row,
+            col,
+            row_relative,
+            col_relative,
+        } = token
             && field[0] & 0x1f == 0x0c
         {
             field[0] -= 8;
             field[1..5].copy_from_slice(&row.to_le_bytes());
-            put_column(&mut field[5..], col);
+            put_column(&mut field[5..], col, row_relative, col_relative);
         } else if let Token::AreaRef {
             row_first,
             row_last,
             col_first,
             col_last,
-            ..
+            row_first_relative,
+            row_last_relative,
+            col_first_relative,
+            col_last_relative,
         } = token
             && field[0] & 0x1f == 0x0d
         {
             field[0] -= 8;
             field[1..5].copy_from_slice(&row_first.to_le_bytes());
             field[5..9].copy_from_slice(&row_last.to_le_bytes());
-            put_column(&mut field[9..11], col_first);
-            put_column(&mut field[11..], col_last);
+            put_column(
+                &mut field[9..11],
+                col_first,
+                row_first_relative,
+                col_first_relative,
+            );
+            put_column(
+                &mut field[11..],
+                col_last,
+                row_last_relative,
+                col_last_relative,
+            );
         }
     }
     CellFormula::from_source(0, tokens, definition.rgcb.clone())
 }
 
-fn put_column(field: &mut [u8], column: u32) {
+fn put_column(field: &mut [u8], column: u32, row_relative: bool, col_relative: bool) {
     let [low, high, ..] = column.to_le_bytes();
     field[0] = low;
-    field[1] = (field[1] & 0xc0) | high;
+    field[1] = high | (u8::from(row_relative) << 7) | (u8::from(col_relative) << 6);
 }
 
 #[cfg(test)]
@@ -468,6 +486,36 @@ mod tests {
 
     fn at(row: u32, column: u32) -> Reference {
         Reference::new(row, column).expect("cell")
+    }
+
+    #[test]
+    fn shared_area_crosses_each_fixed_end_independently() {
+        // The moving corner is the current cell and the other is $C$5.
+        let formula = ParsedFormula {
+            rgce: vec![0x2d, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0xc0, 2, 0],
+            rgcb: Vec::new(),
+        };
+        use crate::package::cell::CheckedFormula;
+        let display = CheckedFormula::check(
+            &formula.rgce,
+            &[],
+            Some((5, 3)),
+            &crate::package::formula::Context::default(),
+            Limits::DEFAULT,
+        )
+        .unwrap();
+        assert!(matches!(display, CheckedFormula::Resolved(text) if text == "D6:$C$5"));
+        for (row, column, rows, columns) in [
+            (2, 1, [2, 4], [1, 0xc0, 2, 0]),
+            (5, 1, [4, 5], [1, 0x40, 2, 0x80]),
+            (2, 3, [2, 4], [2, 0x80, 3, 0x40]),
+            (5, 3, [4, 5], [2, 0, 3, 0xc0]),
+        ] {
+            let cell = expand(&formula, at(row, column), Limits::DEFAULT).expect("expand area");
+            let mut expected = vec![0x25, rows[0], 0, 0, 0, rows[1], 0, 0, 0];
+            expected.extend(columns);
+            assert_eq!(cell.tokens(), expected);
+        }
     }
 
     // B2 anchors a group that covers B2, A3, B3 and A4 inside A2:B4.

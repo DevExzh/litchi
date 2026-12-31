@@ -12,6 +12,7 @@ use super::spec::{Kind, PICTURE_WRITE_TABLE, PictureSetter};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, validate_text};
 use super::{Editable, Nav, Pptx, steps};
+use crate::format::picture_source::dump::{MAX_SOURCE, PREVIEW, Parts, SOURCE, encode};
 use crate::path::PathArg;
 use crate::registry::Operation;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -24,26 +25,25 @@ use std::sync::Arc;
 /// Default picture extent when the caller supplies none: 2in × 1.5in.
 const DEFAULT_EXTENT: (i64, i64) = (1_828_800, 1_371_600);
 
-/// The image content type and file extension of `data`, by signature.
-pub(super) fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("image/png", "png"))
-    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if data.starts_with(b"BM") {
-        Some(("image/bmp", "bmp"))
-    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
-        Some(("image/tiff", "tiff"))
-    } else {
-        None
-    }
-}
+pub(super) use crate::format::ooxml_picture::raster_type as classify;
 
 /// Read a picture source: a base64 `data:` URI or a local file path.
 pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
-    Ok(crate::format::picture_source::read(src, maximum, litchi_core::FileFormat::Pptx)?.0)
+    crate::format::picture_source::image(src, maximum, litchi_core::FileFormat::Pptx)
+}
+
+fn picture_resource(
+    key: &str,
+    src: &str,
+    maximum: usize,
+) -> Result<litchi_pptx::media_parts::Resource> {
+    let (data, content_type, extension) =
+        crate::format::ooxml_picture::source(src, maximum, litchi_core::FileFormat::Pptx, key)?;
+    Ok(litchi_pptx::media_parts::Resource::new(
+        format!("/ppt/media/image1.{extension}"),
+        content_type,
+        data,
+    ))
 }
 
 impl Pptx {
@@ -133,20 +133,11 @@ impl Pptx {
             .strip_prefix("cid:")
             .filter(|path| path.starts_with("/slide["));
         let resource = if shared.is_none() {
-            let data = read_source(&src, balance.max_staged_bytes())
-                .map_err(|e| e.with_property_wire(spelling.to_owned()))?;
-            let (content_type, extension) = classify(&data).ok_or_else(|| {
-                error(
-                    Code::UnsupportedCapability,
-                    "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-                )
-                .with_property_wire(spelling.to_owned())
-            })?;
-            Some(litchi_pptx::media_parts::Resource::new(
-                format!("/ppt/media/image1.{extension}"),
-                content_type,
-                data,
-            ))
+            Some(picture_resource(
+                spelling,
+                &src,
+                balance.max_staged_bytes(),
+            )?)
         } else {
             None
         };
@@ -273,7 +264,9 @@ impl Pptx {
                 match (setter, scalar) {
                     (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Effect(key), value) => effects.stage(key, value)?,
-                    (PictureSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
+                    (PictureSetter::Src, Some(Scalar::Text(value))) => {
+                        src = Some((key.as_str(), value.to_owned()))
+                    },
                     (PictureSetter::Alt, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
                         alt = Some(Some(value.to_owned()));
@@ -322,21 +315,7 @@ impl Pptx {
             None
         };
         let resource = match &src {
-            Some(src) => {
-                let data = read_source(src, payload_limit)?;
-                let (content_type, extension) = classify(&data).ok_or_else(|| {
-                    error(
-                        Code::UnsupportedCapability,
-                        "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-                    )
-                    .with_property_wire("src")
-                })?;
-                Some(litchi_pptx::media_parts::Resource::new(
-                    format!("/ppt/media/image1.{extension}"),
-                    content_type,
-                    data,
-                ))
-            },
+            Some((key, src)) => Some(picture_resource(key, src, payload_limit)?),
             None => None,
         };
         let slide = slide as usize;
@@ -357,8 +336,13 @@ impl Pptx {
         if let Some(alt) = &alt {
             operations += usize::from(edit.set_shape_description(slide, shape, alt.as_deref())?);
         }
-        if let Some(resource) = &resource {
-            operations += usize::from(edit.set_picture_image(slide, shape, resource)?);
+        if let (Some(resource), Some((key, _))) = (&resource, src) {
+            operations += usize::from(
+                edit.set_picture_image(slide, shape, resource)
+                    .map_err(|e| {
+                        super::write::property_error(super::write::native_error(e), key)
+                    })?,
+            );
         }
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
@@ -405,154 +389,192 @@ fn set_drawing(
 
 impl super::Node<'_> {
     fn picture_part(&self) -> Option<litchi_opc::PackURI> {
-        use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
         let Item::Tree(tree) = self.item() else {
             return None;
         };
         if tree.kind != Kind::Picture {
             return None;
         }
-        let payload = litchi_pptx::shape::raw::payload(tree.handle.view()).ok()??;
-        let id = payload.relationship_id().ok()?;
-        let rel = self
-            .file()
-            .picture_relationships(tree.container)?
-            .get(&id)?;
-        if rel.is_external() || !matches!(rel.reltype(), IMAGE | STRICT_IMAGE) {
-            return None;
-        }
-        rel.target_partname().ok()
+        litchi_pptx::media_parts::Reference::original_picture(tree.handle.view())?
+            .target(self.file().picture_relationships(tree.container)?)
     }
 
-    pub(crate) fn picture_source(&self, pictures: &mut Pictures, path: &str) -> Option<String> {
-        self.media_source(pictures, self.picture_part()?, Some(path), false)
+    pub(super) fn picture_parts(&self) -> Option<Parts<'_>> {
+        Some(match &self.file().0.owner {
+            super::PptxOwner::Eager(package) => Parts::Eager(package.opc().ok()?),
+            super::PptxOwner::Source(presentation) => {
+                Parts::Source(presentation.source_backed_package())
+            },
+        })
     }
 
-    pub(super) fn media_source(
+    pub(crate) fn picture_source(
         &self,
         pictures: &mut Pictures,
-        part: litchi_opc::PackURI,
-        path: Option<&str>,
-        model: bool,
-    ) -> Option<String> {
-        use std::collections::hash_map::Entry;
-        // As in ODT, an empty reference caches a failed read.
-        let slot = match pictures.parts.entry(part.as_str().to_owned()) {
-            Entry::Occupied(entry) => {
-                let reference = entry.get();
-                return (!reference.is_empty()
-                    && (path.is_some() || model == reference.ends_with(".glb")))
-                .then(|| reference.clone());
-            },
-            Entry::Vacant(entry) => entry.insert(String::new()),
-        };
-        let max_bytes = if path.is_some() {
-            MAX_IMAGE_BYTES
-        } else {
-            SemanticLimits::default().max_staged_bytes()
-        };
-        let data;
-        let bytes = match &self.file().0.owner {
-            super::PptxOwner::Eager(package) => {
-                let part = package.opc().ok()?.get_part(&part).ok()?;
-                if part.payload_len().ok()? > max_bytes {
-                    return None;
-                }
-                part.ensure_payload().ok()?;
-                part.blob()
-            },
-            super::PptxOwner::Source(presentation) => {
-                let part = presentation.source_backed_package().part(&part).ok()?;
-                if part.declared_uncompressed_size().ok()? > max_bytes as u64 {
-                    return None;
-                }
-                data = part.data().ok()?;
-                data.as_bytes()
-            },
-        };
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        use sha2::{Digest, Sha256};
-        let (mime, ext) = if model {
-            ("model/gltf.binary", "glb")
-        } else {
-            classify(bytes)?
-        };
-        let hash = if path.is_some() {
-            STANDARD.encode(Sha256::digest(bytes))
-        } else {
-            super::model3d::media_id(bytes, ext)
-        };
-        if path.is_none() {
-            // Keep the payload pending until both resources of the frame are
-            // known to be usable. No later frame can refer to a skipped one.
-            if !pictures.sources.contains_key(&hash) {
-                if bytes.len() + pictures.bytes > SemanticLimits::default().max_snapshot_bytes() / 4
-                {
-                    return None;
-                }
-                if model {
-                    let fit = litchi_pptx::model3d::Fit::read(bytes).ok()?;
-                    pictures
-                        .fit_index
-                        .insert(hash.clone(), pictures.model_fits.len());
-                    pictures.model_fits.push(fit);
-                }
-                pictures.bytes += bytes.len();
-                let mut src = format!("data:{mime};base64,");
-                STANDARD.encode_string(bytes, &mut src);
-                pictures.sources.insert(hash.clone(), src);
-            }
-            slot.clone_from(&hash);
-            return Some(hash);
-        }
-        let src = if let Some(shared) = pictures.sources.get(&hash) {
-            slot.clone_from(shared);
-            shared.clone()
-        } else {
-            if bytes.len() + pictures.bytes > MAX_IMAGE_BYTES {
+        item: usize,
+        path: &str,
+        svg: Option<String>,
+    ) -> Option<()> {
+        let parts = self.picture_parts()?;
+        let original = self.picture_part();
+        let mut vector = None;
+        let preview = if svg.is_some() {
+            let Item::Tree(tree) = self.item() else {
                 return None;
-            }
-            pictures.bytes += bytes.len();
-            let mut src = format!("data:{mime};base64,");
-            STANDARD.encode_string(bytes, &mut src);
-            let reference = format!("cid:{}", path.unwrap_or(&hash));
-            pictures.sources.insert(hash, reference.clone());
-            *slot = reference;
-            src
+            };
+            litchi_pptx::media_parts::Reference::picture(tree.handle.view())
+                .and_then(|image| image.target(self.file().picture_relationships(tree.container)?))
+                .filter(|name| Some(name) != original.as_ref())
+        } else {
+            None
         };
-        Some(src)
+        let image = if let Some(index) = preview
+            .as_ref()
+            .and_then(|name| pictures.source(&parts, name, None))
+        {
+            vector = Some(Vector {
+                part: original,
+                path: svg?,
+            });
+            index
+        } else {
+            pictures.source(&parts, original.as_ref()?, None)?
+        };
+        pictures.images[image].uses += 1;
+        pictures.pending.push(Picture {
+            item,
+            path: path.to_owned(),
+            image,
+            vector,
+        });
+        Some(())
     }
 }
 
-// Leave room for frame properties when base64 expands the bytes by a third.
-const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024 - 8192;
+// A preview shared by two shapes can be dropped for one but still needed
+// by the other. Bind cid references only once the source of each is known.
+struct Vector {
+    part: Option<litchi_opc::PackURI>,
+    path: String,
+}
 
-/// Resolve each part once, even when several slides share it. Different
-/// parts containing the same bytes also share one picture on replay.
+struct Picture {
+    item: usize,
+    path: String,
+    image: usize,
+    vector: Option<Vector>,
+}
+
+struct Image {
+    uri: String,
+    bytes: usize,
+    uses: usize,
+    preview: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Pictures {
-    pub(super) fit_index: std::collections::HashMap<String, usize>,
-    pub(super) model_fits: Vec<litchi_pptx::model3d::Fit>,
-    parts: std::collections::HashMap<String, String>,
-    sources: std::collections::HashMap<String, String>,
+    parts: std::collections::HashMap<String, usize>,
+    sources: std::collections::HashMap<String, usize>,
+    images: Vec<Image>,
+    pending: Vec<Picture>,
     bytes: usize,
+    // Images with no usable preview cost space that a raster-only dump never spent.
+    unpaired: usize,
+    pub(crate) previews_only: bool,
+    pub(crate) displaced: bool,
 }
 
 impl Pictures {
-    pub(super) fn fits(&self, asset: &str, preview: &str, name: usize) -> bool {
-        // The two payloads in one command share its staging allowance.
-        let cost = |id: &str| self.sources.get(id).map_or(0, |s| s.len() * 3 / 4);
-        cost(asset) + cost(preview) + name + 512 <= SemanticLimits::default().max_staged_bytes()
+    fn source(
+        &mut self,
+        parts: &Parts<'_>,
+        part: &litchi_opc::PackURI,
+        credit: Option<usize>,
+    ) -> Option<usize> {
+        use std::collections::hash_map::Entry;
+        let slot = match self.parts.entry(part.as_str().to_owned()) {
+            // Remember failed reads too, even for an image shared by many slides.
+            Entry::Occupied(entry) => return (*entry.get() != usize::MAX).then_some(*entry.get()),
+            Entry::Vacant(entry) => entry.insert(usize::MAX),
+        };
+        let image = parts.image(part, MAX_SOURCE)?;
+        let bytes = image.bytes();
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use sha2::{Digest, Sha256};
+        let raster = classify(bytes);
+        if self.previews_only && raster.is_none() && credit.is_none() {
+            return None;
+        }
+        let (mime, _) = raster.or_else(|| litchi_ooxml_common::picture::svg_type(bytes))?;
+        let hash = STANDARD.encode(Sha256::digest(bytes));
+        let index = if let Some(&shared) = self.sources.get(&hash) {
+            shared
+        } else {
+            let total = self.bytes + bytes.len() - credit.unwrap_or(0);
+            if total > MAX_SOURCE {
+                if credit.is_none() && raster.is_some() && total - self.unpaired <= MAX_SOURCE {
+                    self.displaced = true;
+                }
+                return None;
+            }
+            if credit.is_none() && raster.is_none() {
+                self.unpaired += bytes.len();
+            }
+            self.bytes += bytes.len();
+            let index = self.images.len();
+            self.sources.insert(hash, index);
+            self.images.push(Image {
+                uri: encode(bytes, mime),
+                bytes: bytes.len(),
+                uses: 0,
+                preview: bytes != litchi_ooxml_common::picture::TRANSPARENT_PNG,
+            });
+            index
+        };
+        *slot = index;
+        Some(index)
     }
 
-    pub(super) fn publish(&mut self, id: String) -> String {
-        let reference = format!("cid:{id}");
-        if let Some(src) = self.sources.get_mut(&id)
-            && !src.is_empty()
-        {
-            return std::mem::take(src);
+    pub(crate) fn finish(
+        &mut self,
+        root: &super::Node<'_>,
+        emit: &mut dyn FnMut(usize, String, &str, Option<&'static str>),
+    ) {
+        if self.pending.is_empty() {
+            return;
         }
-        reference
+        let parts = root.picture_parts();
+        for picture in std::mem::take(&mut self.pending) {
+            let mut image = picture.image;
+            let mut loss = None;
+            let mut path = &picture.path;
+            if let Some(vector) = &picture.vector {
+                path = &vector.path;
+                let old = &self.images[image];
+                let credit = if old.uses == 1 { old.bytes } else { 0 };
+                if let Some(new) = vector
+                    .part
+                    .as_ref()
+                    .and_then(|name| self.source(parts.as_ref()?, name, Some(credit)))
+                    .filter(|&new| new != image)
+                {
+                    loss = self.images[image].preview.then_some(PREVIEW);
+                    self.images[image].uses -= 1;
+                    self.bytes -= credit;
+                    image = new;
+                } else {
+                    loss = Some(SOURCE);
+                }
+            }
+            let src = &mut self.images[image].uri;
+            let value = if src.starts_with("cid:") {
+                src.clone()
+            } else {
+                std::mem::replace(src, format!("cid:{}", picture.path))
+            };
+            emit(picture.item, value, path, loss);
+        }
     }
 }
 

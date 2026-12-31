@@ -473,7 +473,7 @@ pub(super) fn picture(
     node: &Node<'_>,
     props: &mut Props<'static>,
     loss: &mut Omissions,
-) -> Option<()> {
+) -> Option<bool> {
     use quick_xml::events::Event;
     let shape = super::frame(node)?;
     let mut reader = quick_xml::Reader::from_reader(shape.xml().ok()?);
@@ -530,11 +530,8 @@ pub(super) fn picture(
             props.retain(&mut |k, _| !matches!(k, "link" | "tooltip"));
         }
     }
-    if svg {
-        loss.note(node, "SVG source");
-    }
     if effects {
         loss.note(node, "unsupported effects");
     }
-    Some(())
+    Some(svg)
 }

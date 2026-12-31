@@ -688,6 +688,29 @@ impl Edit {
             .part
             .clone();
         let old = PackURI::new(&old).map_err(|error| invalid(error.to_string()))?;
+        if content_type == litchi_ooxml_common::picture::SVG
+            || picture.original_image_part() != Some(old.as_str())
+        {
+            let drawing = self.checked_drawing(sheet)?;
+            let preview = (content_type == litchi_ooxml_common::picture::SVG)
+                .then(|| self.staged.free_name("/xl/media/image", ".png"))
+                .transpose()?;
+            let media = self
+                .staged
+                .free_name("/xl/media/image", &format!(".{extension}"))?;
+            let touched = objects::replace_source(
+                self.staged.opc_mut()?,
+                &drawing,
+                index,
+                &old,
+                BlobPart::new(media, content_type.to_owned(), image),
+                preview,
+            )?;
+            for name in &touched {
+                self.staged.touch(name);
+            }
+            return Ok(!touched.is_empty());
+        }
         {
             let part = self.staged.opc().get_part(&old)?;
             if part.blob() == image.as_slice() && part.content_type() == content_type {

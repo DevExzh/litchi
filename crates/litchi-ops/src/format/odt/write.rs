@@ -68,6 +68,7 @@ mod styles;
 mod table;
 pub(super) mod tabs;
 mod toc;
+mod values;
 
 pub(crate) use super::parts::toc_leader;
 pub(crate) use styles::replayable;
@@ -199,6 +200,7 @@ fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
 pub(crate) struct Staged {
     comment: Option<Box<litchi_odt::body::CommentUpdate>>,
     table: Option<Box<table::Update>>,
+    value: Option<Box<values::Assignment>>,
     frame: Option<Box<litchi_odt::body::FrameUpdate>>,
     cell_text: bool,
     comment_text: bool,
@@ -213,6 +215,7 @@ pub(crate) struct Staged {
 impl Staged {
     fn operations(&self) -> usize {
         usize::from(self.table.is_some())
+            + usize::from(self.value.is_some())
             + usize::from(self.frame.is_some())
             + usize::from(self.comment.is_some())
             + usize::from(self.text.is_some())
@@ -223,7 +226,10 @@ impl Staged {
 
     /// Whether a later edit inside this node must see the published content first.
     pub(crate) const fn replaces_content(&self) -> bool {
-        self.text.is_some() || self.cell_text || self.paragraph_properties.numbering.is_some()
+        self.text.is_some()
+            || self.value.is_some()
+            || self.cell_text
+            || self.paragraph_properties.numbering.is_some()
     }
 
     fn bytes(&self) -> usize {
@@ -237,6 +243,9 @@ impl Staged {
             + self.frame.as_deref().map_or(0, drawing::bytes)
             + self.comment.as_deref().map_or(0, comment::bytes)
             + self.table.as_ref().map_or(0, |t| t.bytes())
+            + self.value.as_ref().map_or(0, |v| {
+                v.result.staged_bytes() + v.formula.as_deref().map_or(0, str::len)
+            })
             + self
                 .paragraph_properties
                 .tab_stops
@@ -423,6 +432,16 @@ fn translate(
         }
         let supplied = key.as_str();
         let key = spec.name;
+        if kind == Kind::Cell && (29..=31).contains(&index) {
+            if value.is_null() {
+                return Err(refusal(
+                    Code::UnsupportedProperty,
+                    "set text to an empty string to remove a Writer cell's value and formula",
+                )
+                .with_property_wire(supplied));
+            }
+            continue;
+        }
         if let Some(assignments) = &mut paragraph
             && assignments.stage(&mut staged, node, index, (supplied, value), props, body)?
         {
@@ -545,6 +564,11 @@ fn translate(
         }
     }
     character.apply(props, &mut staged.text_properties)?;
+    if kind == Kind::Cell
+        && let Some(node) = node
+    {
+        values::collect(leaf(node)?, props, &mut staged)?;
+    }
     if story::is_note(kind)
         && let Some(node) = node
     {
@@ -559,10 +583,28 @@ fn translate(
 
 /// Stage `staged` on node `id`.
 fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
+    if let Some(value) = &staged.value {
+        edit.set_cell_value(id, &value.result).map_err(|err| {
+            let formula = err
+                .refusal()
+                .is_some_and(|r| r.operation() == "odt.cell.formula");
+            let error = text_error(err);
+            if error.code() == Code::UnsupportedCapability {
+                return error
+                    .caused_by_argument(Code::UnsupportedProperty)
+                    .with_property_wire(if formula {
+                        value.formula.as_deref().unwrap_or("formula")
+                    } else {
+                        staged.wire_name.as_deref().unwrap_or("value")
+                    });
+            }
+            error
+        })?;
+    }
     if let Some(text) = &staged.text {
         edit.set_text(id, text.clone()).map_err(|err| {
-            if staged.comment_text
-                && let Some(wire) = &staged.wire_name
+            if let Some(wire) = &staged.wire_name
+                && (staged.comment_text || wire.eq_ignore_ascii_case("value"))
                 && matches!(
                     &err,
                     litchi_odf_common::Error::Core(
@@ -572,7 +614,11 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
             {
                 return refusal(
                     Code::UnsupportedProperty,
-                    "cannot replace this ODT comment text",
+                    if staged.comment_text {
+                        "cannot replace this ODT comment text"
+                    } else {
+                        "this Writer cell contains fields or nested content that a label cannot replace"
+                    },
                 )
                 .with_property_wire(wire.as_ref());
             }

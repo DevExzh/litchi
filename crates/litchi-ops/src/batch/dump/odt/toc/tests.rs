@@ -658,3 +658,137 @@ fn comments_stay_when_only_shared_publications_leave_room_for_the_text() {
     let blank = create(FileFormat::Odt).unwrap();
     assert!(blank.batch(dump.items(), BatchMode::Atomic).is_ok());
 }
+
+#[test]
+fn comments_before_independent_long_text_fit_without_a_trial() {
+    let mut blocks = String::new();
+    let mut seed = 7_u32;
+    for i in 0..60 {
+        let mut text = String::from("長い章 ");
+        for _ in 0..320 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            text.push_str(&format!("{seed:08x}"));
+        }
+        blocks.push_str(&format!(r#"<text:h text:outline-level="1">Title {i}</text:h><text:p>{text}</text:p><text:p>label{i}<office:annotation><text:p>comment{i}</text:p></office:annotation></text:p>"#));
+    }
+    let source = with_index(&blocks);
+    room::HISTORY.set(2 << 20);
+    REPLAYS.set(0);
+    let dump = source.dump().unwrap();
+    room::HISTORY.set(usize::MAX);
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(count(&dump, "comment"), 60);
+    assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("run"));
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert!(
+            replay
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        for n in 1..=60 {
+            let p = format!("/body/p[{}]", 60 + n * 2 - 1);
+            assert_eq!(
+                replay.file().get(&p).unwrap().view().text().unwrap(),
+                source.get(&p).unwrap().view().text().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn indexed_headings_keep_notes_and_text_boxes_between_their_runs() {
+    let dump = dump_outline(
+        r#"
+        <text:h text:outline-level="1">Intro</text:h>
+        <text:p>Body</text:p>
+        <text:h text:outline-level="2">Start<text:note text:note-class="footnote"><text:note-body><text:p>Source</text:p></text:note-body></text:note>Middle<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:width="3cm" svg:height="2cm" style:rel-width="scale" style:rel-height="scale" text:anchor-type="paragraph"><draw:text-box><text:p text:style-name="P">Aside</text:p></draw:text-box></draw:frame>End</text:h>
+        <text:h text:outline-level="1">After<text:span text:style-name="C"><text:note text:note-class="endnote"><text:note-body><text:p>Later</text:p></text:note-body></text:note></text:span></text:h>
+        <text:h text:outline-level="1">Page <text:page-number>7</text:page-number><text:note text:note-class="footnote"><text:note-body><text:p>Note</text:p></text:note-body></text:note>!</text:h>
+    "#,
+    );
+    assert_eq!(REPLAYS.get(), 0);
+    for kind in ["toc", "footnote", "endnote", "textbox"] {
+        assert_eq!(count(&dump, kind), 1, "{kind}");
+    }
+    assert_eq!(count(&dump, "bookmark"), 4);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("/body/h[4]") && w.message().contains("notes"))
+    );
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = blank.batch(dump.items(), mode).unwrap();
+        assert!(
+            done.value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        let heading = done.file().get("/body/h[2]").unwrap();
+        let xml = heading.as_odt().unwrap().leaf().unwrap().xml();
+        let mut rest = xml;
+        for text in ["Start", "Source", "Middle", "Aside", "End"] {
+            rest = rest
+                .split_once(text)
+                .unwrap_or_else(|| panic!("{text}: {xml}"))
+                .1;
+        }
+        assert_eq!(
+            heading.view().text().unwrap().as_deref(),
+            Some("StartMiddleEnd")
+        );
+        assert!(done.file().get("/body/h[3]/endnote[1]").is_ok());
+        assert_eq!(
+            done.file()
+                .get("/body/h[4]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Page 7!")
+        );
+    }
+}
+
+#[test]
+fn an_inline_box_with_its_own_heading_keeps_its_label() {
+    let input = include_bytes!(
+        "../../../../../../../test-data/libreoffice-core/sw/qa/extras/layout/data/toc-inline-heading-order.fodt"
+    );
+    let dump = crate::open_bytes(input.to_vec()).unwrap().dump().unwrap();
+    assert_eq!(count(&dump, "textbox"), 1);
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = blank.batch(dump.items(), mode).unwrap();
+        let label = done.file().get("/body/h[2]/frame[1]/textbox[1]").unwrap();
+        assert_eq!(label.view().text().unwrap().as_deref(), Some("Bar"));
+    }
+}
+
+#[test]
+fn heading_notes_never_displace_an_existing_section_or_its_comment() {
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+        <office:body><office:text>
+        <text:table-of-content text:name="Table of Contents1"><text:table-of-content-source text:outline-level="3"/><text:index-body/></text:table-of-content>
+        <text:h text:outline-level="1">A<text:note text:note-class="footnote"><text:note-body><text:p>Note</text:p></text:note-body></text:note>B</text:h>
+        {}<text:section text:name="Tail"><text:p>Keep<office:annotation><text:p>Check</text:p></office:annotation></text:p></text:section>
+        </office:text></office:body></office:document>"#,
+        "<text:p>x</text:p>".repeat(9993)
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(count(&dump, "section"), 1);
+    assert_eq!(count(&dump, "comment"), 1);
+    assert_eq!(count(&dump, "footnote"), 0);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("inline content of the heading"))
+    );
+}

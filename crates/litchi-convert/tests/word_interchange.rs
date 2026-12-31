@@ -244,7 +244,7 @@ fn strict_conversion_refuses_each_new_pair_before_publication() {
     let docx = compose::write(&Document {
         body: vec![Block::Paragraph(compose::Paragraph {
             inlines: vec![Inline::Equation {
-                latex: "x".into(),
+                latex: "a+".repeat(802) + "x",
                 props: Default::default(),
             }],
             ..Default::default()

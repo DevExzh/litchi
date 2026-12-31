@@ -2,6 +2,67 @@
 use super::super::{Code, Error, Out};
 use super::{BatchItem, Key};
 
+impl super::Drawings {
+    // Wait for the last sheet and its attachments before spending any room
+    // on a vector. An upgrade gives back only its own preview's bytes.
+    pub(super) fn select_sources(
+        &mut self,
+        book: &crate::format::xlsx::Node<'_>,
+        warnings: &mut Vec<Error>,
+    ) {
+        if self.pictures.is_empty() {
+            return;
+        }
+        let eager = std::cell::OnceCell::new();
+        let parts = book.picture_parts(&eager);
+        for group in self.pictures.chunk_by(|a, b| a.0 == b.0) {
+            let sheet = group[0].0;
+            let mut skipped = false;
+            let mut omitted = [(0usize, 0); 2];
+            for (_, at, picture) in group {
+                let props = &mut self.items[*at].2;
+                let Some((src, loss)) = parts.as_ref().and_then(|parts| {
+                    parts.worksheet_source(picture, &mut self.media, &mut self.bytes)
+                }) else {
+                    *props = super::Props::new();
+                    skipped = true;
+                    continue;
+                };
+                props.retain(&mut |k, _| k != "src");
+                props.push(Key::wire("src"), src);
+                let Some(loss) = loss else {
+                    continue;
+                };
+                let (count, first) =
+                    &mut omitted[usize::from(loss == crate::format::picture_source::dump::SOURCE)];
+                if *count == 0 {
+                    *first = picture.ordinal;
+                }
+                *count += 1;
+            }
+            picture_warnings(sheet, omitted, warnings);
+            if skipped {
+                warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped pictures on /sheet[{sheet}]"),
+                ));
+            }
+        }
+    }
+}
+
+/// Report each kind of picture loss once, identifying the first affected anchor.
+fn picture_warnings(index: usize, omitted: [(usize, usize); 2], warnings: &mut Vec<Error>) {
+    use crate::format::picture_source::dump::{PREVIEW, SOURCE};
+    for ((count, first), reason) in omitted.into_iter().zip([PREVIEW, SOURCE]) {
+        if count != 0 {
+            let plural = if count == 1 { "" } else { "s" };
+            warnings.push(Error::new(Code::UnsupportedProperty,
+                    format!("dump omitted content from {count} picture{plural} ({reason}), first at /sheet[{index}]/picture[{first}]")).with_property_wire("picture"));
+        }
+    }
+}
+
 /// One kind of content left out of a sheet, or of the workbook as sheet 0.
 struct Omission {
     sheet: usize,

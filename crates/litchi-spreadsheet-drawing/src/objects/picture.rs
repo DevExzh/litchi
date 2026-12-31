@@ -2,6 +2,8 @@
 //! owns these properties. Other anchors can share its click relationship.
 
 mod effects;
+mod media;
+pub use media::{add_preview, replace_source, replace_source_by_id, visit_relationships};
 pub(super) mod source;
 pub use effects::{Effects, Gradient};
 
@@ -185,7 +187,7 @@ fn format_object(
     } = locate(
         xml,
         kind,
-        index,
+        Selection::Ordinal(index),
         change.hyperlink.as_ref().map(|_| rels),
         change.effects.as_deref(),
         limits,
@@ -446,12 +448,27 @@ struct Picture<'a> {
     link_type: &'static str,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Ordinal(usize),
+    DrawingId(u32),
+}
+
+// NsReader retains character references in namespace declarations.
+fn is_relationship(ns: ResolveResult<'_>) -> Result<bool> {
+    let ResolveResult::Bound(n) = ns else {
+        return Ok(false);
+    };
+    let uri = lexical::spanned_string(n.as_ref())?;
+    Ok(uri == STRICT_REL || uri == super::RELATIONSHIP_NS)
+}
+
 // Match expanded names within the selected anchor. Count references throughout
 // the part, including extensions and objects that have no public projection.
 fn locate<'a>(
     xml: &'a [u8],
     target: ElementKind,
-    index: usize,
+    selection: Selection,
     links: Option<&Relationships>,
     effects: Option<&Effects>,
     limits: Limits,
@@ -466,6 +483,8 @@ fn locate<'a>(
     let mut valid_anchor = false;
     let mut seen_object = false;
     let mut selected = false;
+    let mut candidate = false;
+    let mut found = false;
     let mut slots: [Option<Tag<'_>>; OTHER] = Default::default();
     let mut has_id = false;
     let mut reader = NsReader::from_reader(xml);
@@ -484,7 +503,7 @@ fn locate<'a>(
             Event::Start(tag) | Event::Empty(tag) => tag,
             Event::End(_) => {
                 let slot = stack.pop().ok_or_else(ambiguous)?;
-                if let Some(t) = slots.get_mut(slot).and_then(Option::as_mut) {
+                if selected && let Some(t) = slots.get_mut(slot).and_then(Option::as_mut) {
                     t.close = start;
                     t.end = origin
                         .offset(reader.buffer_position())
@@ -516,6 +535,7 @@ fn locate<'a>(
             anchors += 1;
             limits.elements(anchors)?;
             selected = false;
+            candidate = false;
             seen_object = false;
             valid_anchor = uri == xdr.as_bytes()
                 && matches!(
@@ -526,15 +546,40 @@ fn locate<'a>(
             && let Some(kind) = object_kind(tag.local_name().as_ref())
         {
             if !seen_object && kind == target {
-                selected = matched == index;
+                selected = selection == Selection::Ordinal(matched);
+                candidate = matches!(selection, Selection::DrawingId(_))
+                    && valid_anchor
+                    && uri == xdr.as_bytes();
                 matched += 1;
                 if selected && (!valid_anchor || uri != xdr.as_bytes()) {
                     return Err(ambiguous());
                 }
-            } else if selected && (inspect || target == ElementKind::Shape) {
+            } else if selected && (inspect || target == ElementKind::Shape || candidate) {
                 return Err(ambiguous());
+            } else {
+                candidate = false;
             }
             seen_object = true;
+        }
+        // A picture's non-visual ID precedes its fill. For an ID lookup,
+        // track only the direct identity path until that ID matches.
+        if candidate && !selected && uri == xdr.as_bytes() {
+            slot = match (stack.len(), stack.last(), tag.local_name().as_ref()) {
+                (2, _, b"pic") => PIC,
+                (3, Some(&PIC), b"nvPicPr") => NV,
+                (4, Some(&NV), b"cNvPr") => {
+                    let id = super::attribute(&tag, b"id").and_then(|s| s.parse::<u32>().ok());
+                    if id.is_some_and(|id| id != 0 && selection == Selection::DrawingId(id)) {
+                        if found {
+                            return Err(ambiguous());
+                        }
+                        found = true;
+                        selected = true;
+                    }
+                    IDENTITY
+                },
+                _ => OTHER,
+            };
         }
         if selected {
             let parent = stack.last().copied().unwrap_or(OTHER);
@@ -573,19 +618,7 @@ fn locate<'a>(
                 continue;
             }
             let (ns, key) = reader.resolver().resolve_attribute(attr.key);
-            let relationship = if let ResolveResult::Bound(n) = ns {
-                // NsReader retains references in namespace declarations. A
-                // second use of the same relationship can have an aliased prefix.
-                if n.as_ref().contains(&b'&') {
-                    let uri = lexical::spanned_string(n.as_ref())?;
-                    uri == STRICT_REL || uri == super::RELATIONSHIP_NS
-                } else {
-                    n.as_ref() == STRICT_REL.as_bytes()
-                        || n.as_ref() == super::RELATIONSHIP_NS.as_bytes()
-                }
-            } else {
-                false
-            };
+            let relationship = is_relationship(ns)?;
             if slot == CLICK && key.as_ref() == b"id" {
                 if !relationship || std::mem::replace(&mut has_id, true) {
                     return Err(ambiguous());
@@ -617,7 +650,7 @@ fn locate<'a>(
                 effects.map_or(effects::color, Effects::projector),
             );
         }
-        if let Some(entry) = slots.get_mut(slot) {
+        if selected && let Some(entry) = slots.get_mut(slot) {
             let open = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(ambiguous)?;
@@ -646,7 +679,7 @@ fn locate<'a>(
         }
     }
 
-    if !stack.is_empty() {
+    if !stack.is_empty() || (matches!(selection, Selection::DrawingId(_)) && !found) {
         return Err(ambiguous());
     }
     let shared = slots[CLICK]

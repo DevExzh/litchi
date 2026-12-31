@@ -116,6 +116,7 @@ impl<'a> Group<'a> {
         options: &Options,
         first: usize,
         results: &mut Vec<ItemResult>,
+        history: &mut crate::transaction::ReadHistory,
     ) -> Result<()> {
         edit.flush_pending()?;
         let format = Some(FileFormat::Ppt);
@@ -137,6 +138,7 @@ impl<'a> Group<'a> {
                 };
                 match added {
                     Ok(paths) => {
+                        edit.batch_revision(history)?;
                         results.extend(paths.into_iter().map(|path| {
                             ItemResult::Applied(Applied {
                                 path: Some(Box::new(path)),
@@ -166,7 +168,12 @@ impl<'a> Group<'a> {
                 options.unsupported,
                 index,
             ) {
-                Ok(applied) => results.push(ItemResult::Applied(applied)),
+                Ok(applied) => {
+                    // Custom limits and fallback runs publish each item.
+                    // Release a discarded revision before the next append.
+                    edit.batch_revision(history)?;
+                    results.push(ItemResult::Applied(applied));
+                },
                 Err(e) if options.mode == BatchMode::BestEffort && !super::fatal(&e) => {
                     grouped &= !refused;
                     results.push(ItemResult::Failed(e.with_item(index)));

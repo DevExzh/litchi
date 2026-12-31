@@ -900,6 +900,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "ppt",
+        element: "group",
+        fixture: "ole/ppt/text_shapes.ppt",
+        parent: "/slide[1]",
+        props: &[("shapes", "1,2")],
+        start: false,
+    },
+    Recipe {
+        format: "ppt",
         element: "connector",
         fixture: "ole/ppt/text_shapes.ppt",
         parent: "/slide[1]",

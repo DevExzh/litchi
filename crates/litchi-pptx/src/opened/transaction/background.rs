@@ -13,6 +13,8 @@ use crate::{Error, Result, media_parts::Conformance};
 pub struct BackgroundEdit {
     /// A new background. Leave absent to modify the current fill.
     pub paint: Option<SlideBackground>,
+    /// Native SVG source when the picture in `paint` supplies its raster fallback.
+    pub svg: Option<Vec<u8>>,
     /// Keep the linear gradient angle independent of the slide aspect ratio.
     pub unscaled: bool,
     /// Image placement, stretch or tile.
@@ -130,7 +132,27 @@ impl Edit {
             Some(super::picture_fill::embed_image(
                 &mut candidate,
                 data,
-                format,
+                Some(format),
+            )?)
+        } else {
+            None
+        };
+        let svg = if let Some(data) = &change.svg {
+            if image.is_none() {
+                return Err(invalid("an SVG background requires a picture fallback"));
+            }
+            let maximum = self.source_ref()?.limits.max_patch_bytes();
+            if data.len() > maximum {
+                return Err(Error::Limit {
+                    kind: crate::opened::LimitKind::PatchBytes,
+                    observed: data.len(),
+                    maximum,
+                });
+            }
+            Some(super::picture_fill::embed_image(
+                &mut candidate,
+                data,
+                None,
             )?)
         } else {
             None
@@ -145,26 +167,30 @@ impl Edit {
             } else {
                 Conformance::Transitional
             };
-            let rid = image.as_ref().map(|name| {
+            let mut relate = |name: &PackURI| {
                 owner.relate_to(
                     &name.relative_ref(part.base_uri()),
                     conformance_image_relationship(conformance),
                 )
-            });
+            };
+            let rid = image.as_ref().map(&mut relate);
+            let vector = svg.as_ref().map(relate);
             let (p, a, r) = conformance_namespaces(conformance);
             let fill = value.background_fill(
                 rid.as_deref(),
+                vector.as_deref(),
                 conformance == Conformance::Strict,
                 change.unscaled,
             )?;
             let next = super::super::text_format::background::replace(
                 owner.blob(),
                 &fill,
+                vector.as_deref(),
                 change,
                 (p, a, r),
                 limit,
             )?;
-            if next != owner.blob() {
+            if next != owner.blob() || vector.is_some() {
                 // Retire only image references removed by this splice. An
                 // image may also be in a shape, or on a different slide.
                 if change.paint.is_some()
@@ -175,11 +201,13 @@ impl Edit {
                         owner,
                         &before,
                         &next,
-                        &mut std::iter::empty(),
+                        &mut rid.into_iter(),
                     )?);
                 }
-                owner.set_blob(next);
-                changed = true;
+                if next != owner.blob() {
+                    owner.set_blob(next);
+                    changed = true;
+                }
             }
         }
         if changed {

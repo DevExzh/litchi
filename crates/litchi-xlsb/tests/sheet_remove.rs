@@ -882,13 +882,11 @@ fn removes_complete_catalog_tabs_and_updates_app_metadata() {
     let source = chart_first_package();
     let before = source.to_bytes().expect("source bytes");
     let mut edit = source.edit().expect("edit");
-    assert!(matches!(
-        edit.remove_sheet("Data"),
-        Err(PackageError::Refused(_))
-    ));
-    let commit = edit.commit().expect("guarded commit");
-    assert!(commit.patch().is_noop());
-    assert_eq!(commit.package().to_bytes().unwrap(), before);
+    edit.remove_sheet("Data").unwrap();
+    let commit = edit.commit().unwrap();
+    children::check_broken_chart(commit.package());
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), before);
 
     let source = plain_chart_package();
     let mut edit = source.edit().expect("edit");
@@ -1219,7 +1217,7 @@ fn active_tab_fallback_chooses_first_visible_after_then_last_before() {
 }
 
 #[test]
-fn durable_tag16_is_sorted_and_replays_inverse_exactly() {
+fn durable_sheet_removal_is_sorted_and_replays_inverse_exactly() {
     let source = worksheets(&["A", "B", "C", "D"]);
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
@@ -1228,7 +1226,7 @@ fn durable_tag16_is_sorted_and_replays_inverse_exactly() {
     let commit = edit.commit().unwrap();
     let wire = commit.patch().to_bytes(TransferLimits::DEFAULT).unwrap();
     let offset = operation_offset(&wire);
-    assert_eq!(wire[offset], 16, "sheet removal operation tag");
+    assert_eq!(wire[offset], 18, "sheet removal operation tag");
     let count = u64::from_le_bytes(wire[offset + 1..offset + 9].try_into().unwrap());
     assert_eq!(count, 2);
     assert_eq!(
@@ -1262,7 +1260,7 @@ fn durable_tag16_is_sorted_and_replays_inverse_exactly() {
 }
 
 #[test]
-fn durable_tag16_rejects_malformed_count_order_duplicates_and_positions() {
+fn durable_sheet_removal_rejects_malformed_count_order_duplicates_and_positions() {
     let source = worksheets(&["A", "B", "C", "D"]);
     let mut edit = source.edit().unwrap();
     edit.remove_sheet(1usize).unwrap();

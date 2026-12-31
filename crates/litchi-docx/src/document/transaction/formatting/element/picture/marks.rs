@@ -12,8 +12,6 @@ use crate::picture_spans::{PictureSpan, with_attribute};
 /// The extension that marks a drawing as decorative, as Word writes it.
 const DECORATIVE_URI: &str = "{C183D7F6-B498-43B3-948B-1728B52AA6E4}";
 const DECORATIVE: &str = "http://schemas.microsoft.com/office/drawing/2017/decorative";
-/// The extension of `a:blip` that names an SVG image.
-const SVG_URI: &str = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
 /// Deep enough for pictures inside groups.
 const DEPTH: usize = 64;
 
@@ -50,12 +48,7 @@ pub(in super::super) fn property_children(
 
 /// The extension list of a new picture's `a:blip` that names the SVG image
 /// `relationship`. The `a` and `r` prefixes are bound where it is used.
-pub(in super::super) fn svg_extension(relationship: &str) -> String {
-    let namespace = litchi_drawingml::svg_blip::NAMESPACE;
-    format!(
-        r#"<a:extLst><a:ext uri="{SVG_URI}"><asvg:svgBlip xmlns:asvg="{namespace}" r:embed="{relationship}"/></a:ext></a:extLst>"#
-    )
-}
+pub(in super::super) use litchi_ooxml_common::picture::extension_list as svg_extension;
 
 /// Mark the picture as decorative, or remove the mark.
 pub(in super::super) fn set_decorative(
@@ -113,18 +106,6 @@ pub(in super::super) fn set_decorative(
         let at = base + parent.close;
         edits.push((at..at, content.into_bytes()));
     }
-    Ok(())
-}
-
-/// Remove the SVG image of the picture, which newer readers would show
-/// instead of a new raster image.
-pub(in super::super) fn remove_svg(
-    before: &[u8],
-    span: &PictureSpan,
-    edits: &mut Edits,
-) -> Result<()> {
-    let (tree, blip) = owner(before, span, span.blip.as_ref())?;
-    remove_extension(before, span.drawing.start, &tree, blip, b"svgBlip", edits);
     Ok(())
 }
 

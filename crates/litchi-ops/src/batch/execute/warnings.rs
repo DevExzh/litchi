@@ -112,6 +112,22 @@ pub(super) fn apply_item(
     } else {
         result
     };
+    #[cfg(feature = "odp")]
+    if matches!(verb, Verb::Remove | Verb::Move | Verb::Swap)
+        && result.changed
+        && !edit.odp_repairs().is_empty()
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(edit.odp_repairs().iter().map(|&message| {
+            Error::new(Code::UnsupportedElement, message)
+                .with_format(litchi_core::FileFormat::Odp)
+                .with_item(index)
+        }));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "pptx")]
     if verb == Verb::Remove && result.changed && !edit.drawing_warnings().is_empty() {
         let mut warnings = result.warnings.into_vec();
