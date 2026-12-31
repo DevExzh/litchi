@@ -1,0 +1,243 @@
+//! A member's box is in the child space of its immediate group. Refit
+//! each ancestor from the inside out, keeping its transform on the other
+//! members fixed, including when the centre moves under a turn or mirror.
+use super::{ROOT, ambiguous, blank, fixed, identity, records, wire};
+use crate::odraw::{self, prop::Id};
+use crate::shapes::{GroupTransform, ShapeEnum, shape_enum::GroupShape};
+use crate::slide_order::{DrawingChange, Result, Transaction, objects, stacking};
+use crate::{Anchor, client_anchor::Data, text_edit::Target};
+
+fn header(record: &[u8]) -> Result<&[u8]> {
+    if wire::record_type(record)? == 0xf003 {
+        return wire::children(record)?
+            .next()
+            .transpose()?
+            .ok_or_else(ambiguous);
+    }
+    Ok(record)
+}
+
+fn anchor(record: &[u8]) -> Result<Anchor> {
+    let header = header(record)?;
+    let a = blank::find_nested(header, &[0xf00f])?;
+    let b = blank::find_nested(header, &[0xf010])?;
+    let field = a.xor(b).ok_or_else(ambiguous)?;
+    Ok(Anchor::new(Data::parse(
+        wire::payload(field)?,
+        &Default::default(),
+    )?))
+}
+
+fn rect(a: Anchor) -> [f64; 4] {
+    [
+        f64::from(a.left()),
+        f64::from(a.top()),
+        a.width() as f64,
+        a.height() as f64,
+    ]
+}
+
+fn stored([x, y, w, h]: [f64; 4], angle: i32) -> Result<Anchor> {
+    let offset = if Anchor::is_transposed(angle) {
+        (w - h) / 2.
+    } else {
+        0.
+    };
+    let edges = [x + offset, y - offset, x + w - offset, y + h + offset].map(f64::round);
+    if edges
+        .iter()
+        .any(|v| !(i32::MIN as f64..=i32::MAX as f64).contains(v))
+    {
+        return Err(fixed(
+            "the requested group frame exceeds the PPT coordinate range",
+        ));
+    }
+    let [l, t, r, b] = edges.map(|v| v as i32);
+    Ok(Anchor::full(l, t, r, b)?)
+}
+
+fn patch(record: &[u8], a: Anchor, space: Option<Anchor>) -> Result<Vec<u8>> {
+    let before = header(record)?;
+    let mut updated = objects::filter(before, &mut |r| {
+        let ty = wire::record_type(r)?;
+        let mut rect = match ty {
+            0xf009 if space.is_some() => space.ok_or_else(ambiguous)?,
+            0xf00f | 0xf010 => a,
+            _ => return Ok(None),
+        };
+        if ty == 0xf010
+            && r.len() == 16
+            && let [Ok(l), Ok(t), Ok(r), Ok(b)] =
+                [a.left(), a.top(), a.right(), a.bottom()].map(i16::try_from)
+        {
+            rect = Anchor::small(l, t, r, b)?;
+        }
+        Ok(Some(wire::rebuild(r, &rect.data().to_bytes())?))
+    })?
+    .ok_or_else(ambiguous)?;
+    wire::finish_drawing_edit(before, &mut updated, 0)?;
+    if before.len() != record.len() {
+        updated.extend_from_slice(&wire::payload(record)?[before.len()..]);
+        updated = wire::rebuild(record, &updated)?;
+    }
+    Ok(updated)
+}
+
+fn refit(record: &[u8], group: &GroupShape<'_>, children: &[&[u8]]) -> Result<Vec<u8>> {
+    let mut l = i32::MAX;
+    let mut t = i32::MAX;
+    let mut r = i32::MIN;
+    let mut b = i32::MIN;
+    for child in children {
+        let a = anchor(child)?;
+        l = l.min(a.left());
+        t = t.min(a.top());
+        r = r.max(a.right());
+        b = b.max(a.bottom());
+    }
+    if r == l {
+        r = r.checked_add(1).ok_or_else(ambiguous)?;
+    }
+    if b == t {
+        b = b.checked_add(1).ok_or_else(ambiguous)?;
+    }
+    let local = Anchor::full(l, t, r, b)?;
+    let map = GroupTransform::IDENTITY
+        .enter(group)
+        .ok_or_else(ambiguous)?;
+    let outer = stored(map.project(rect(local), 0), group.orientation.0)?;
+    let mut data = patch(header(record)?, outer, Some(local))?;
+    for child in children {
+        data.extend_from_slice(child);
+    }
+    Ok(wire::rebuild(record, &data)?)
+}
+
+fn index(children: &[&[u8]], id: u32) -> Result<usize> {
+    let mut found = None;
+    for (i, child) in children.iter().enumerate() {
+        if identity(child)?.0 == id && found.replace(i).is_some() {
+            return Err(ambiguous());
+        }
+    }
+    found.ok_or_else(ambiguous)
+}
+
+fn enclosing<'a>(
+    mut shapes: &'a [ShapeEnum<'static>],
+    path: &[usize],
+) -> Result<Vec<&'a GroupShape<'static>>> {
+    let mut parents = Vec::with_capacity(path.len());
+    for &at in path {
+        let g = shapes
+            .get(at)
+            .and_then(ShapeEnum::as_group)
+            .ok_or_else(ambiguous)?;
+        parents.push(g);
+        shapes = g.children();
+    }
+    Ok(parents)
+}
+
+fn replace(slide: &[u8], parents: &[&GroupShape<'_>], id: u32, a: Anchor) -> Result<Vec<u8>> {
+    let root = blank::find_nested(slide, ROOT)?.ok_or_else(ambiguous)?;
+    let mut record = root;
+    let mut stack = Vec::with_capacity(parents.len());
+    for g in parents {
+        let children = wire::child_list(record)?;
+        let i = index(&children, g.id())?;
+        let child = children[i];
+        if wire::record_type(child)? != 0xf003 {
+            return Err(ambiguous());
+        }
+        stack.push((record, children, i));
+        record = child;
+    }
+    let children = wire::child_list(record)?;
+    let i = index(&children, id)?;
+    let mut replacement = patch(children[i], a, None)?;
+    let mut level = (record, children, i);
+    for g in parents.iter().rev() {
+        let (record, mut children, i) = level;
+        children[i] = &replacement;
+        replacement = refit(record, g, &children[1..])?;
+        level = stack.pop().ok_or_else(ambiguous)?;
+    }
+    let (_, mut children, i) = level;
+    children[i] = &replacement;
+    blank::replace_nested(slide, ROOT, &children.concat())
+}
+
+impl Transaction {
+    pub(crate) fn member_frame(
+        &mut self,
+        group: Target,
+        members: &[usize],
+        geometry: [Option<i64>; 4],
+        changes: &[DrawingChange],
+    ) -> Result<()> {
+        let turn = changes.iter().find_map(|c| match c {
+            DrawingChange::Scalar(Id::Rotation, angle) => Some(*angle),
+            _ => None,
+        });
+        if turn.is_none() && geometry == [None; 4] {
+            return if changes.is_empty() {
+                Ok(())
+            } else {
+                self.set_drawing(group, members, None, changes)
+            };
+        }
+        let (reader, at) = self.located(group.slide())?;
+        let slide = reader.slide_at(at)?.ok_or_else(ambiguous)?;
+        let shape = stacking::selected(&slide, group, members)?;
+        let id = shape.id();
+        if slide.is_attached_connector(id)? {
+            return Err(fixed("a solver rule controls the connector endpoints"));
+        }
+        let (_, parents) = members.split_last().ok_or_else(ambiguous)?;
+        let mut path = vec![group.shape().get()];
+        path.extend_from_slice(parents);
+        let shapes = slide.shapes()?;
+        let map = GroupTransform::enclosing(shapes, &path).ok_or_else(ambiguous)?;
+        let groups = enclosing(shapes, &path)?;
+        let art = slide.officeart_drawing()?.ok_or_else(ambiguous)?;
+        let mut level = art.shapes();
+        for parent in &groups {
+            level = level
+                .iter()
+                .find(|s| s.id() == parent.id())
+                .ok_or_else(ambiguous)?
+                .children();
+        }
+        let child = level.iter().find(|s| s.id() == id).ok_or_else(ambiguous)?;
+        let rotation = child.props().get_int(Id::Rotation).unwrap_or_default();
+        let old = odraw::logical_anchor(child)?.ok_or_else(ambiguous)?;
+        let mut target = map.project(
+            [old.left(), old.top(), old.width(), old.height()].map(f64::from),
+            rotation,
+        );
+        for (axis, value) in target.iter_mut().zip(geometry) {
+            if let Some(emu) = value {
+                *axis = emu as f64 / 1587.5;
+            }
+        }
+        let angle = turn.unwrap_or(rotation);
+        let new = stored(map.local(target, angle), angle)?;
+        if !changes.is_empty() {
+            self.set_drawing(group, members, None, changes)?;
+        }
+        self.stage_records(Some(group.slide()), false, |view| {
+            let original = view.slide.ok_or_else(ambiguous)?.bytes;
+            let updated = replace(original, &groups, id, new)?;
+            Ok(records::Replacement {
+                slide: Some(super::super::follow(
+                    updated,
+                    groups[0].id(),
+                    view.snapshot.limits,
+                )),
+                document: None,
+            })
+        })
+        .map(drop)
+    }
+}

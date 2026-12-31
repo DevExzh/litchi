@@ -10,6 +10,8 @@ use crate::slide_order::{
 };
 use crate::{RecordType, record_wire as wire, writer::escher};
 
+mod member;
+
 const ROOT: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 
 fn ambiguous() -> Error {

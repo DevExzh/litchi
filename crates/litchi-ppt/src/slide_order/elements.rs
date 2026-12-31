@@ -8,6 +8,7 @@
 
 mod flip;
 mod language;
+mod member;
 mod paragraph;
 mod ruler;
 mod run;
@@ -432,6 +433,16 @@ impl Transaction {
     ) -> Result<()> {
         self.require_position(target.slide())?;
         let shape_id = self.table_cell_shape_id(target, row, column)?;
+        self.set_inline_text(target, shape_id, text, false)
+    }
+
+    fn set_inline_text(
+        &mut self,
+        target: crate::text_edit::Target,
+        shape_id: u32,
+        text: &str,
+        create: bool,
+    ) -> Result<()> {
         let mut repairs = crate::ToleranceReport::default();
         let mut warnings = Vec::new();
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
@@ -442,6 +453,7 @@ impl Transaction {
                     slide.bytes,
                     shape_id,
                     text,
+                    create,
                     &mut repairs,
                     (target.slide(), &mut warnings),
                 )?,
@@ -631,12 +643,13 @@ impl Transaction {
         range: std::ops::Range<usize>,
         style: &crate::text_edit::TextStyle,
     ) -> Result<()> {
-        self.style_range(target, cell, range, style, false)
+        self.style_range(target, &[], cell, range, style, false)
     }
 
     fn style_range(
         &mut self,
         target: crate::text_edit::Target,
+        members: &[usize],
         cell: Option<(Position, Position)>,
         range: std::ops::Range<usize>,
         style: &crate::text_edit::TextStyle,
@@ -695,10 +708,7 @@ impl Transaction {
         let id = if let Some((row, column)) = cell {
             self.table_cell_shape_id(target, row, column)?
         } else {
-            let shape = slide
-                .shapes()?
-                .get(target.shape().get())
-                .ok_or_else(missing_record)?;
+            let shape = super::stacking::selected(&slide, target, members)?;
             if pf.bullet.is_some()
                 && shape
                     .as_textbox()

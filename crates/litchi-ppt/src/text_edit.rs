@@ -3524,11 +3524,15 @@ pub(crate) fn rewrite_shape_text_by_id(
     slide: &[u8],
     shape_id: u32,
     replacement: &str,
+    create: bool,
     report: &mut crate::ToleranceReport,
     notices: timing::Notices<'_>,
 ) -> Result<Option<Vec<u8>>> {
-    let atom = match inspect_slide(slide, shape_id) {
-        Ok(atom) => atom,
+    let (atom, change) = match inspect_slide(slide, shape_id) {
+        Ok(atom) => (atom, BodyChange::Replace),
+        Err(Error::Refused(Refusal::NoTextbox)) if create => {
+            (TextAtom::empty(), BodyChange::CreateTextbox)
+        },
         Err(Error::Refused(Refusal::NoTextAtom)) => {
             return insert_text_atom(slide, shape_id, replacement);
         },
@@ -3557,7 +3561,7 @@ pub(crate) fn rewrite_shape_text_by_id(
             before: &atom.payload,
             after_kind,
             after: &encoded,
-            change: BodyChange::Replace,
+            change,
         }],
         notices,
     )

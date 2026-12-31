@@ -203,3 +203,16 @@ impl Transaction {
         Ok(())
     }
 }
+
+pub(super) fn selected<'a>(
+    slide: &'a crate::Slide<'_>,
+    target: Target,
+    members: &[usize],
+) -> Result<&'a ShapeEnum<'static>> {
+    let (siblings, index) = member(slide.shapes()?, target.shape().get(), members, None)?;
+    siblings
+        .get(index)
+        .ok_or(Error::Refused(Refusal::ElementNotFound {
+            element: "shape",
+        }))
+}

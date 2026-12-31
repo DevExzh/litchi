@@ -45,6 +45,25 @@ impl Edit {
         changes: &[crate::slide_order::DrawingChange],
         order: Option<Position>,
     ) -> Result<()> {
+        self.change_group_member(group, members, [None; 4], [None; 2], changes, order)
+    }
+
+    /// Set a member's slide coordinates in EMUs (left, top, width and height),
+    /// mirror flags, drawing properties and position among its siblings.
+    /// Each index in `members` counts from zero inside the previous group.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous member paths, degenerate group spaces and invalid frames.
+    pub fn change_group_member(
+        &mut self,
+        group: super::Target,
+        members: &[usize],
+        geometry: [Option<i64>; 4],
+        flips: [Option<bool>; 2],
+        changes: &[crate::slide_order::DrawingChange],
+        order: Option<Position>,
+    ) -> Result<()> {
         if members.is_empty() {
             return Err(crate::slide_order::Error::Refused(
                 crate::slide_order::Refusal::ElementNotFound {
@@ -54,10 +73,13 @@ impl Edit {
             .into());
         }
         self.stage(
-            usize::from(!changes.is_empty()) + usize::from(order.is_some()),
+            usize::from(!changes.is_empty() || geometry != [None; 4])
+                + usize::from(order.is_some())
+                + usize::from(flips != [None; 2]),
             |inner| {
-                if !changes.is_empty() {
-                    inner.set_drawing(group, members, None, changes)?;
+                inner.member_frame(group, members, geometry, changes)?;
+                if flips != [None; 2] {
+                    inner.set_shape_flip(group, members, flips[0], flips[1])?;
                 }
                 if let Some(to) = order {
                     inner.set_shape_order(group, members, to)?;
@@ -490,6 +512,27 @@ impl Edit {
                 settings,
             )
             .map(drop)
+        })
+    }
+}
+
+impl Edit {
+    /// Replace or format all text of a group member. Child positions in
+    /// `members` count from zero, as for [`Self::set_group_member`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous text owners and edits that would break text ranges.
+    pub fn set_group_member_text(
+        &mut self,
+        group: super::Target,
+        members: &[usize],
+        text: Option<&str>,
+        style: &crate::text_edit::TextStyle,
+        language: Option<crate::text_edit::TextLanguage>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.member_text(group, members, text, style, language)
         })
     }
 }

@@ -931,6 +931,7 @@ fn rewrite_fill(
         .get(&Id::Rotation.raw())
         .map_or(old_angle, |f| f.value);
     let mut rotated = None;
+    let mut child_anchor = false;
     if old_angle != new_angle {
         if attached {
             return Err(Error::Refused(Refusal::UnsupportedElement {
@@ -942,9 +943,9 @@ fn rewrite_fill(
             let child = child?;
             let ty = wire::record_type(child)?;
             if ty == RecordKind::ChildAnchor.raw() {
-                return Err(unsupported(
-                    "rotation in a parent group's coordinate space is ambiguous",
-                ));
+                // The group writer places the new child anchor and refits
+                // the parent after the property table has been rewritten.
+                child_anchor = true;
             }
             if ty == RecordKind::ClientAnchor.raw() {
                 if rotated.is_some() {
@@ -957,7 +958,7 @@ fn rewrite_fill(
                 rotated = Some(adjusted.to_bytes());
             }
         }
-        if rotated.is_none() {
+        if rotated.is_none() && !child_anchor {
             return Err(unsupported("rotation requires an explicit client anchor"));
         }
     }
@@ -988,7 +989,7 @@ fn rewrite_fill(
         }
     }
     let mut result = wire::rebuild(shape, &data)?;
-    if repaint || matches!(preset, 32..=40) {
+    if repaint || matches!(preset, 32..=40) || child_anchor {
         wire::finish_drawing_edit(shape, &mut result, 0)?;
     }
     Ok(result)

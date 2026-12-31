@@ -804,7 +804,7 @@ impl Edit {
         vertical: Option<bool>,
     ) -> Result<()> {
         self.stage(1, |inner| {
-            inner.set_shape_flip(target, horizontal, vertical)
+            inner.set_shape_flip(target, &[], horizontal, vertical)
         })
     }
 
