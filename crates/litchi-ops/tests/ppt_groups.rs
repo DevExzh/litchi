@@ -797,3 +797,42 @@ fn replay_interleaves_clips_and_attachments_around_a_group() {
         }
     }
 }
+
+#[test]
+fn duplicated_groups_and_playback_use_independent_drawing_ids() {
+    let file = blank()
+        .batch(
+            drawings().into_iter().chain([
+                group(),
+                add("video", &[("src", "first.avi"), ("autoStart", "true")]),
+            ]),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let copy = file
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), 1),
+        )
+        .unwrap()
+        .file;
+    for item in ["group[1]", "group[1]/shape[1]", "video[1]"] {
+        let id = |n| {
+            copy.get(format!("/slide[{n}]/{item}").as_str())
+                .unwrap()
+                .as_ppt()
+                .unwrap()
+                .shape()
+                .unwrap()
+                .id()
+        };
+        assert_ne!(id(1), id(2));
+    }
+    for n in [1, 2] {
+        assert_eq!(
+            property(&copy, &format!("/slide[{n}]/video[1]"), "autoPlay"),
+            "true"
+        );
+    }
+}
