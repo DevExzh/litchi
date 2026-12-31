@@ -1,6 +1,6 @@
 //! Exact-source formatting of top-level table definitions.
 
-mod inner;
+pub(super) mod inner;
 mod replay;
 mod structure;
 pub use replay::BodyTables;
@@ -762,7 +762,9 @@ fn unchanged(left: &Table<'_>, right: &Table<'_>, t: usize, rows: &Selection) ->
     }
     for (r, (a, b)) in left.rows().iter().zip(right.rows()).enumerate() {
         let key = if t == usize::MAX {
-            inner::row_mark(a).unwrap_or(usize::MAX)
+            left.inner_rows
+                .get(r)
+                .map_or(usize::MAX, |source| source.definition.end)
         } else {
             r
         };

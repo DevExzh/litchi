@@ -408,13 +408,10 @@ impl<'a> Parser<'a> {
             crate::Error::MalformedDocument("invalid UTF-8 in nested table cell".to_string())
         })?;
         let mut cell = crate::Cell::new(Cow::Borrowed(arena.alloc_str(text)));
-        cell.nested_source = Some(Box::new(crate::model::provenance::InnerCell {
-            story: crate::model::provenance::StorySource {
-                text: range,
-                terminator,
-            },
-            definition: 0..0,
-        }));
+        builder.sources.push(crate::model::provenance::StorySource {
+            text: range,
+            terminator,
+        });
         cell.set_paragraphs(paragraphs)?;
         cell.nested_tables_mut().append(&mut builder.cell_nested);
         let drawings = std::mem::take(&mut builder.cell_drawings);
@@ -480,9 +477,6 @@ impl<'a> Parser<'a> {
         attach_pictures(&mut builder.cell_drawings.pictures, Some(&mut builder.row));
         let start = builder.definition.take().unwrap_or(row_mark);
         for (index, cell) in builder.row.cells_mut().iter_mut().enumerate() {
-            if let Some(source) = cell.nested_source.as_deref_mut() {
-                source.definition = start..row_mark;
-            }
             if let Some((padding, spacing)) = state.cell_distances.get(index) {
                 cell.set_padding(padding.clone());
                 cell.set_spacing(spacing.clone());
@@ -536,6 +530,13 @@ impl<'a> Parser<'a> {
             .map_err(crate::Error::MalformedDocument)?;
         let bytes =
             crate::table::charge_table_bytes(previous_bytes, builder.row.storage_overhead())?;
+        builder
+            .table
+            .inner_rows
+            .push(crate::model::provenance::InnerRow {
+                cells: std::mem::take(&mut builder.sources),
+                definition: start..row_mark,
+            });
         builder.table.add_row(std::mem::take(&mut builder.row));
         self.table_bytes = bytes;
         Ok(())

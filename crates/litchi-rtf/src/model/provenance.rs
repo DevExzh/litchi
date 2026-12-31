@@ -27,8 +27,8 @@ pub(crate) struct StorySource {
 
 /// Text span and the tokens from the row reset up to its closing mark.
 #[derive(Debug, Clone)]
-pub(crate) struct InnerCell {
-    pub(crate) story: StorySource,
+pub(crate) struct InnerRow {
+    pub(crate) cells: Vec<StorySource>,
     pub(crate) definition: Range<usize>,
 }
 

@@ -1,12 +1,29 @@
 //! Word stores inner row definitions in a separate nesttableprops group.
 use super::{
-    C, Commit, Edit, Error, Lexer, Rewrite, Row, Selection, TableFormat, TableTarget, Token,
-    body_words,
+    C, Commit, Edit, Error, Lexer, Rewrite, Selection, TableFormat, TableTarget, Token, body_words,
 };
 use crate::TableCellPath;
 
-pub(super) fn row_mark(row: &Row<'_>) -> Option<usize> {
-    Some(row.cells().last()?.nested_source.as_deref()?.definition.end)
+pub(in crate::edit) fn story<'a>(
+    source: &'a super::Package,
+    path: &TableCellPath,
+) -> Option<&'a crate::model::provenance::StorySource> {
+    let (table, coordinate) = inner_table(source, path)?;
+    table
+        .inner_rows
+        .get(coordinate.row_index)?
+        .cells
+        .get(coordinate.cell_index)
+}
+
+fn inner_table<'a>(
+    source: &'a super::Package,
+    path: &TableCellPath,
+) -> Option<(&'a super::Table<'a>, crate::TableCellCoordinate)> {
+    let mut path = path.clone();
+    let cell = path.nested.pop()?;
+    let parent = crate::edit::table_cell(source, &path).ok()?;
+    Some((&parent.nested_tables().get(cell.table_index)?.table, cell))
 }
 
 fn missing() -> Error {
@@ -52,21 +69,21 @@ impl Rewrite<'_> {
     pub(super) fn inner(
         &mut self,
         input: &str,
-        mut path: TableCellPath,
+        path: TableCellPath,
         rows: &mut Selection,
     ) -> Result<(), Error> {
         let source = &self.edit.source;
-        let cell = path.nested.pop().ok_or_else(missing)?;
-        let table = &crate::edit::table_cell(source, &path)?
-            .nested_tables()
-            .get(cell.table_index)
-            .ok_or_else(missing)?
-            .table;
+        let (table, cell) = inner_table(source, &path).ok_or_else(missing)?;
         let row = table.rows().get(cell.row_index).ok_or_else(missing)?;
         if cell.cell_index >= row.cell_count() {
             return Err(missing());
         }
-        let mark = row_mark(row).ok_or_else(missing)?;
+        let range = &table
+            .inner_rows
+            .get(cell.row_index)
+            .ok_or_else(missing)?
+            .definition;
+        let (start, mark) = (range.start, range.end);
         let arena = bumpalo::Bump::new();
         let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
             .for_document(source.options().leniency_value());
@@ -74,13 +91,6 @@ impl Rewrite<'_> {
         if !matches!(tokens.get(mark), Some(Token::Control(C::NestedTableRow(_)))) {
             return Err(missing());
         }
-        let start = row
-            .cells()
-            .last()
-            .and_then(|c| c.nested_source.as_ref())
-            .ok_or_else(missing)?
-            .definition
-            .start;
         if !matches!(tokens.get(start), Some(Token::Control(C::TableRowDefaults))) {
             return Err(missing());
         }
