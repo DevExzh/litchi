@@ -137,23 +137,25 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
     validate_rewrite(&editor, bytes)
 }
 
-/// Adding a clip rewrites the object list and can also publish the slide's
-/// non-outline data flag separately. Leave unrelated edits at their offsets.
+/// A clip addition allocates an object ID and can publish the slide's
+/// non-outline data flag separately. Releasing the last use shrinks the
+/// sound collection. A path-only edit keeps the original record offsets.
 fn changes_objects(editor: &Editor) -> bool {
     use crate::RecordType as T;
     #[derive(Default)]
     struct Fields<'a> {
-        objects: Option<&'a [u8]>,
+        object_seed: Option<u32>,
         slides: Option<&'a [u8]>,
-        sounds: bool,
+        sound_bytes: Option<usize>,
     }
     fn fields(doc: &[u8]) -> Option<Fields<'_>> {
         let mut fields = Fields::default();
         for child in crate::record_wire::children(doc).ok()? {
             let child = child.ok()?;
             match T::from(rewrite::type_of(child).ok()?) {
-                T::SoundCollection => fields.sounds = true,
-                T::ExObjList => fields.objects = Some(child),
+                T::SoundCollection => fields.sound_bytes = Some(child.len()),
+                // The ExObjListAtom is the first child of ExObjList.
+                T::ExObjList => fields.object_seed = Some(rewrite::u32_at(child, 16).ok()?),
                 T::SlideListWithText if crate::record_wire::record_instance(child).ok()? == 0 => {
                     fields.slides = Some(child)
                 },
@@ -166,10 +168,12 @@ fn changes_objects(editor: &Editor) -> bool {
     if let Some(after) = editor.staged_storage.get(&id)
         && let Ok(before) = editor.source_record(id)
         && let Some(old) = fields(before)
-        && old.sounds
+        && old.sound_bytes.is_some()
         && let Some(new) = fields(after)
     {
-        return old.objects != new.objects || old.slides != new.slides;
+        return old.sound_bytes != new.sound_bytes
+            || old.object_seed != new.object_seed
+            || old.slides != new.slides;
     }
     false
 }
