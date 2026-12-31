@@ -36,6 +36,7 @@ pub(super) struct FormulaAttrs {
     pub kind: Option<String>,
     pub range: Option<String>,
     pub group: Option<String>,
+    pub two_inputs: bool,
 }
 
 pub(super) fn inputs(
@@ -183,6 +184,13 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                             if attrs.kind.is_some() {
                                 attrs.range = unqualified_attribute_value(&e, b"ref", decoder)?;
                                 attrs.group = unqualified_attribute_value(&e, b"si", decoder)?;
+                                if attrs.kind.as_deref() == Some("dataTable") {
+                                    attrs.two_inputs = matches!(
+                                        unqualified_attribute_value(&e, b"dt2D", decoder)?
+                                            .as_deref(),
+                                        Some("1" | "true")
+                                    );
+                                }
                             }
                             if empty && visit(at, "", std::mem::take(&mut attrs)) {
                                 return Ok(cell);

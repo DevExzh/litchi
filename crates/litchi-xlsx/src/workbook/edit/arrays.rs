@@ -139,7 +139,7 @@ fn stale(
             if !has_formulas(&sheet, book) {
                 continue;
             }
-            scan.store(store);
+            scan.store(store, Some(&sheet));
         } else {
             let Ok(part) = book.inner.package.get_part(sheet.part_uri()) else {
                 continue;
@@ -163,7 +163,7 @@ fn stale(
             }
             if !scan.stream(xml) {
                 let Ok(store) = sheet.store() else { continue };
-                scan.store(store);
+                scan.store(store, Some(&sheet));
             }
         }
         found = true;
@@ -204,11 +204,37 @@ struct Scan<'a> {
     hidden: &'a [(usize, u32)],
 }
 
+fn two_input_tables(sheet: Option<&Worksheet>) -> std::collections::BTreeSet<Address> {
+    let mut tables = std::collections::BTreeSet::new();
+    if let Some(sheet) = sheet
+        && let Ok(part) = sheet.owner.package.get_part(sheet.part_uri())
+    {
+        let read = crate::workbook::cell_search::inputs(part.blob(), &mut |at, _, attrs| {
+            if attrs.two_inputs {
+                tables.insert(at);
+            }
+            false
+        });
+        if !matches!(read, Ok(true)) {
+            tables.clear();
+        }
+    }
+    tables
+}
+
 impl Scan<'_> {
-    fn store(&mut self, store: &Store) {
+    fn store(&mut self, store: &Store, sheet: Option<&Worksheet>) {
+        // The public formula kind retains only the result rectangle. Recover
+        // the input count once if a loaded sheet has what-if tables.
+        let tables = std::cell::OnceCell::new();
         for entry in store.entries() {
             if let Cell::Formula(formula) = &entry.cell {
-                self.record(entry.address, formula.text(), formula.kind());
+                let two_inputs = matches!(formula.kind(), Kind::DataTable { .. })
+                    && matches!(self.event, Event::Sheets { .. } | Event::DateSystem)
+                    && tables
+                        .get_or_init(|| two_input_tables(sheet))
+                        .contains(&entry.address);
+                self.record(entry.address, formula.text(), formula.kind(), two_inputs);
             }
         }
     }
@@ -258,14 +284,14 @@ impl Scan<'_> {
             // Empty scalar or array markers on spill followers read as
             // values in the worksheet codec. Their anchor owns the result.
             if !body.is_empty() || matches!(kind, Kind::DataTable { .. }) {
-                self.record(at, body, &kind);
+                self.record(at, body, &kind, attrs.two_inputs);
             }
             false
         })
         .unwrap_or(false)
     }
 
-    fn record(&mut self, address: Address, text: &str, kind: &Kind) {
+    fn record(&mut self, address: Address, text: &str, kind: &Kind, two_inputs: bool) {
         let position = self.position;
         let graph = &mut *self.graph;
         let event = self.event;
@@ -274,7 +300,10 @@ impl Scan<'_> {
         if let Some(area) = kind.result_range() {
             graph.array(position, area);
         }
-        if matches!(kind, Kind::DataTable { .. }) && matches!(event, Event::Values) {
+        if matches!(kind, Kind::DataTable { .. })
+            && (matches!(event, Event::Values)
+                || two_inputs && matches!(event, Event::Sheets { .. } | Event::DateSystem))
+        {
             // The top and left edges contain the trial values and the
             // formulas under test, including the corner for two inputs.
             // Follow those formulas through the ordinary graph.
@@ -291,7 +320,11 @@ impl Scan<'_> {
                 )
                 .ok()
             });
-            graph.reads((position, address), position, inputs.unwrap_or(Rect::ALL));
+            if inputs.is_none() && !matches!(event, Event::Values) {
+                graph.change((position, address));
+            } else {
+                graph.reads((position, address), position, inputs.unwrap_or(Rect::ALL));
+            }
             return;
         }
         if matches!(kind, Kind::Unknown(_) | Kind::DataTable { .. }) {
@@ -421,7 +454,7 @@ pub(crate) fn source_edits(
                 resolve: &resolve,
                 hidden: &[],
             }
-            .store(&sheet.cells);
+            .store(&sheet.cells, None);
         }
     }
     for (&sheet, actions) in plans.iter() {

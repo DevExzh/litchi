@@ -106,3 +106,61 @@ fn presence_follows_unchanged_xml_and_expires_on_replacement() {
     };
     assert!(f.cached().is_none());
 }
+
+#[test]
+fn two_input_table_tracks_corner_and_trial_values_across_catalog_changes() {
+    use crate::workbook::settings::Update;
+    let input = include_bytes!(
+        "../../../../../../test-data/microsoft-office/excel/excel-formula-owners.xlsx"
+    );
+    let present = |package: &Package| {
+        let tab = package.sheet(0usize).unwrap().unwrap();
+        matches!(tab.cell("M4").unwrap().stored(), Some(Cell::Formula(f)) if f.cached().is_some())
+    };
+    for loaded in [false, true] {
+        let source = Package::from_bytes(input).unwrap();
+        if loaded {
+            assert!(present(&source));
+        }
+        let mut rename = source.edit().unwrap();
+        rename
+            .sheet(1usize)
+            .unwrap()
+            .unwrap()
+            .rename("Other")
+            .unwrap();
+        let renamed = rename.commit().unwrap();
+        assert!(present(renamed.package()));
+        assert!(
+            renamed
+                .package()
+                .apply(&renamed.patch().inverse())
+                .unwrap()
+                .package()
+                .same_content(&source)
+                .unwrap()
+        );
+        let mut add = source.edit().unwrap();
+        add.add("Extra").unwrap();
+        assert!(present(add.commit().unwrap().package()));
+        let update = Update {
+            date_1904: Some(true),
+            ..Update::default()
+        };
+        assert!(present(
+            source
+                .set_workbook_settings(update, Default::default())
+                .unwrap()
+                .package()
+        ));
+        for input in ["H4", "M3", "L5"] {
+            let mut edit = source.edit().unwrap();
+            edit.sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .set(input, 100)
+                .unwrap();
+            assert!(!present(edit.commit().unwrap().package()), "{input}");
+        }
+    }
+}
