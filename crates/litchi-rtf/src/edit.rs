@@ -4036,12 +4036,11 @@ impl Edit {
     /// drawings, fields, nested tables, and positional events remain retained;
     /// their positions must still validate against the replacement.
     ///
-    /// Outer cells publish by splicing the replacement into the retained
+    /// Cell edits splice the replacement into the retained
     /// source at the cell's recorded text range, so every other byte —
     /// including the table's position in the body and unknown destinations —
     /// is preserved.  A cell whose text range contains state-changing or
-    /// destination controls is refused at commit.  Nested cells use the
-    /// canonical writer only in documents without body tables.
+    /// destination controls is refused at commit.
     ///
     /// # Errors
     /// Returns an error for an invalid path, dependent story geometry,

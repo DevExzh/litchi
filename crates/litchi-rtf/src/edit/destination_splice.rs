@@ -30,10 +30,8 @@ pub(super) fn supports(operations: &[Operation]) -> bool {
         && operations.iter().all(|operation| {
             matches!(
                 operation,
-                Operation::TableCellText { path, .. } if path.nested.is_empty()
-            ) || matches!(
-                operation,
-                Operation::HeaderFooterText { .. }
+                Operation::TableCellText { .. }
+                    | Operation::HeaderFooterText { .. }
                     | Operation::NoteText { .. }
                     | Operation::AnnotationText { .. }
             )
@@ -73,12 +71,11 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         .map_err(|_error| allocation_error("destination splices", operations.len()))?;
     for operation in operations {
         let (story, after) = match operation {
+            Operation::TableCellText { path, after, .. } if !path.nested.is_empty() => (
+                super::table_cell(source, path)?.nested_source.as_deref(),
+                after.as_str(),
+            ),
             Operation::TableCellText { path, after, .. } => {
-                if !path.nested.is_empty() {
-                    return Err(Error::unsupported_source(
-                        "nested table cells have no exact source provenance",
-                    ));
-                }
                 let key = (
                     path.root.table_index,
                     path.root.row_index,
@@ -593,6 +590,7 @@ pub(super) fn encode_text(text: &str, paragraphs: bool, output: &mut Vec<u8>) ->
 #[derive(Default)]
 struct Overrides<'a> {
     cells: HashMap<(usize, usize, usize), &'a str>,
+    nested: HashMap<usize, &'a str>,
     moved_fields: Vec<usize>,
     stories: HashMap<(usize, usize, usize), &'a str>,
     notes: HashMap<usize, &'a str>,
@@ -613,6 +611,14 @@ impl<'a> Overrides<'a> {
                         ),
                         after.as_str(),
                     );
+                },
+                Operation::TableCellText { path, after, .. } => {
+                    if let Some(mark) = super::table_cell(source, path)
+                        .ok()
+                        .and_then(|c| c.nested_source.as_deref()?.terminator)
+                    {
+                        overrides.nested.insert(mark, after);
+                    }
                 },
                 Operation::HeaderFooterText { target, after, .. } => {
                     if let Some(story) =
@@ -705,6 +711,31 @@ pub(super) fn same_cell_format(
     })
 }
 
+fn nested_matches(a: &crate::Cell<'_>, b: &crate::Cell<'_>, overrides: &Overrides<'_>) -> bool {
+    let tables = a.nested_tables().iter().zip(b.nested_tables());
+    a.nested_tables().len() == b.nested_tables().len()
+        && tables.into_iter().all(|(a, b)| {
+            a.text_offset == b.text_offset
+                && a.table.row_count() == b.table.row_count()
+                && a.table.rows().iter().zip(b.table.rows()).all(|(a, b)| {
+                    a.cell_count() == b.cell_count()
+                        && a.cells().iter().zip(b.cells()).all(|(x, y)| {
+                            let expected = x
+                                .nested_source
+                                .as_deref()
+                                .and_then(|s| s.terminator)
+                                .and_then(|k| overrides.nested.get(&k))
+                                .copied()
+                                .unwrap_or_else(|| x.text());
+                            y.text() == expected
+                                && x.merge() == y.merge()
+                                && x.right_boundary() == y.right_boundary()
+                                && nested_matches(x, y, overrides)
+                        })
+                })
+        })
+}
+
 /// Compare the reparsed candidate with the source on every retained story.
 fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> Result<(), Error> {
     let changed = |reason: &'static str| Error::unsupported_source(reason);
@@ -741,6 +772,7 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
                                 left.paragraphs().len(),
                             )))
                     || left.nested_tables().len() != right.nested_tables().len()
+                    || (!overrides.nested.is_empty() && !nested_matches(left, right, overrides))
                     || left.right_boundary() != right.right_boundary()
                     || left.merge() != right.merge()
                 {

@@ -122,6 +122,13 @@ impl<'a> Parser<'a> {
         if level == 1 {
             self.observe_cell_text();
             self.record_cell_run(text);
+        } else {
+            let (origin, end) = (self.text_origin, self.pos);
+            super::provenance::extend(
+                &mut self.ensure_nested_builder(level)?.text_tokens,
+                origin,
+                end,
+            );
         }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
@@ -382,6 +389,18 @@ impl<'a> Parser<'a> {
         self.close_revision_at_cell_boundary(level)?;
         let previous_bytes = self.table_bytes;
         let paragraphs = self.finish_nested_cell_paragraphs(level)?;
+        // A nested table has a separate text cursor at each level. The
+        // parent's range must not absorb the text of any of its children.
+        let range = self
+            .ensure_nested_builder(level)?
+            .text_tokens
+            .take()
+            .and_then(|r| self.token_bytes(&r));
+        let terminator = self
+            .pos
+            .checked_sub(1)
+            .and_then(|i| self.token_spans?.get(i))
+            .map(|span| span.start);
         let arena = self.arena;
         let builder = self.ensure_nested_builder(level)?;
         ceiling::TABLE_ROW_CELL_COUNT.check(builder.row.cell_count().saturating_add(1))?;
@@ -389,6 +408,10 @@ impl<'a> Parser<'a> {
             crate::Error::MalformedDocument("invalid UTF-8 in nested table cell".to_string())
         })?;
         let mut cell = crate::Cell::new(Cow::Borrowed(arena.alloc_str(text)));
+        cell.nested_source = Some(Box::new(crate::model::provenance::StorySource {
+            text: range,
+            terminator,
+        }));
         cell.set_paragraphs(paragraphs)?;
         cell.nested_tables_mut().append(&mut builder.cell_nested);
         let drawings = std::mem::take(&mut builder.cell_drawings);

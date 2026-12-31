@@ -69,6 +69,9 @@ impl<'f> Nav<'f> {
                         && test.kinds & tables != 0
                         && (!test.has.is_empty()
                             || i > 0
+                                && test.kinds & named(Kind::Cell) != 0
+                                && chain.kinds & tables != 0
+                            || i > 0
                                 && chain.kinds & (named(Kind::Paragraph) | named(Kind::Run)) != 0)
                 })
             });
@@ -300,6 +303,19 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     let steps = &parent.steps;
                     Some(Node::under(doc, steps, kind, item, Position::new(ordinal)))
                 })))
+            },
+            (Kind::Cell, Kind::Table) | (Kind::Table, Kind::Row) | (Kind::Row, Kind::Cell)
+                if matches!(parent.item, Item::Nested(..) | Item::Cell { .. }) =>
+            {
+                let count = match parent.item {
+                    Item::Cell { value, .. } => value.nested_tables().len(),
+                    Item::Nested(v, _) => v.count(),
+                    _ => 0,
+                };
+                let Some(index) = pick(select, count) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|i| parent.inner_child(step.kind, i))))
             },
             (Kind::Body, Kind::Table) => {
                 let Some(index) = pick(select, package.tables().len()) else {

@@ -1239,6 +1239,7 @@ pub struct Cell<'a> {
     drawing_order: Vec<crate::StoryDrawing>,
     story_events: Vec<CellStoryEvent>,
     pub(crate) picture_refs: Box<[CellStoryReference]>,
+    pub(crate) nested_source: Option<Box<crate::model::provenance::StorySource>>,
 }
 
 /// A nested table inserted between UTF-8 text bytes in its containing cell.
@@ -1363,6 +1364,7 @@ impl<'a> Cell<'a> {
             drawing_order: Vec::new(),
             story_events: Vec::new(),
             picture_refs: Box::default(),
+            nested_source: None,
         }
     }
     #[must_use]
@@ -1389,6 +1391,7 @@ impl<'a> Cell<'a> {
             drawing_order: Vec::new(),
             story_events: Vec::new(),
             picture_refs: Box::default(),
+            nested_source: None,
         }
     }
 
@@ -2221,6 +2224,7 @@ impl Cell<'_> {
     /// story event ordering are all preserved.
     pub fn into_owned(self) -> Cell<'static> {
         Cell {
+            nested_source: self.nested_source,
             text: Cow::Owned(self.text.into_owned()),
             paragraphs: self.paragraphs,
             padding: self.padding,

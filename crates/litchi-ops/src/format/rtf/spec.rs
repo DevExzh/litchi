@@ -1250,7 +1250,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 K::Table,
                 "table",
                 &["table", "tbl"],
-                &[K::Body],
+                &[K::Body, K::Cell],
                 &[K::Row, K::Column],
                 &["/body/tbl[N]"],
                 TABLE_PROPS,
@@ -1269,8 +1269,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "cell",
                 &["cell", "tc"],
                 &[K::Row],
-                &[K::Paragraph],
-                &["/body/tbl[N]/tr[M]/tc[K]"],
+                &[K::Paragraph, K::Table],
+                &[
+                    "/body/tbl[N]/tr[M]/tc[K]",
+                    "/body/tbl[N]/tr[M]/tc[K]/tbl[I]/tr[J]/tc[L]",
+                ],
                 CELL_PROPS,
             ),
             identities(
@@ -1739,7 +1742,7 @@ const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
     operation_gap(
         crate::Code::UnsupportedCapability,
         "set",
@@ -1819,13 +1822,5 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "table-cell-find-replace",
         TABLE_EDITOR,
         "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedPath,
-        "set",
-        "cell",
-        "nested-table-cells",
-        TABLE_EDITOR,
-        "Nested table cells have no editable paths, so edit the inner table in Word.",
     ),
 ];

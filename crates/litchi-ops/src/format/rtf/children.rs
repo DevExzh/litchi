@@ -206,6 +206,9 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
+            (State::Other(parent), _) if matches!(parent.item, Item::Nested(..)) => {
+                return parent.inner_child(kind, self.ordinal);
+            },
             (State::CellText { .. }, _) => return None,
             (State::Body { doc, body }, Kind::Paragraph) => {
                 if !self.filter.contains(Kind::Table) {
@@ -520,6 +523,11 @@ impl<'f> Iterator for Children<'f> {
                 Kind::Run
             };
             if self.ordinal >= *count || !self.filter.contains(kind) {
+                if !self.view && self.kind == Kind::Cell && self.filter.contains(Kind::Table) {
+                    let item = parent.inner_child(Kind::Table, self.raw)?;
+                    self.raw += 1;
+                    return Some(Ok(item));
+                }
                 return None;
             }
             let i = self.ordinal;

@@ -1289,7 +1289,10 @@
     {
       "format": "rtf",
       "element": "table",
-      "parent": "body",
+      "parent": [
+        "body",
+        "cell"
+      ],
       "elementAliases": [
         "tbl"
       ],
@@ -1524,13 +1527,18 @@
       },
       "paths": {
         "positional": [
-          "/body/tbl[N]/tr[M]/tc[K]"
+          "/body/tbl[N]/tr[M]/tc[K]",
+          "/body/tbl[N]/tr[M]/tc[K]/tbl[I]/tr[J]/tc[L]"
         ]
       },
       "children": [
         {
           "element": "paragraph",
           "pathSegment": "p"
+        },
+        {
+          "element": "table",
+          "pathSegment": "tbl"
         }
       ],
       "properties": {
@@ -4470,15 +4478,6 @@
       "code": "unsupported_type",
       "followUp": "follow-up: native RTF table structure editor",
       "reason": "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "nested-table-cells",
-      "code": "unsupported_path",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Nested table cells have no editable paths, so edit the inner table in Word."
     },
     {
       "subject": "view",
