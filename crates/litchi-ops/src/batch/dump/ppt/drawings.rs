@@ -74,6 +74,10 @@ pub(super) fn supported(shape: &ShapeEnum<'_>) -> bool {
 }
 
 impl Drawings {
+    pub(super) fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+
     /// Without room for more fonts, drawings keep those of the new deck.
     pub(super) fn new(crowded: bool) -> Result<Self> {
         let deck = crate::create(FileFormat::Ppt)?;

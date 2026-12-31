@@ -129,7 +129,13 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         let mut has_drawings = false;
-        let grouped = page.shapes()?.iter().any(|s| s.as_group().is_some());
+        let groups = page
+            .shapes()?
+            .iter()
+            .filter(|s| s.as_group().is_some())
+            .count();
+        let grouped = groups != 0;
+        let mut restored = 0;
         let mut front = (pictures.on_slide(replayed) || grouped).then(Vec::new);
         for (at, shape) in page.shapes()?.iter().enumerate() {
             if let ShapeEnum::Table(table) = shape {
@@ -154,6 +160,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             };
             let placeholders = drawings::placeholders(layout, added, &bodies);
             let source = (source, reader);
+            let before = drawings.group_count();
             drawings.read(
                 out,
                 source,
@@ -163,9 +170,20 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 &mut losses,
                 front.as_mut(),
             )?;
+            restored = drawings.group_count() - before;
         } else if let Some(order) = &mut front {
             let placeholders = drawings::placeholders(layout, added, &bodies);
             order.extend(placeholders.iter().rev().map(|p| p.map(|p| p.source)));
+        }
+        if restored < groups {
+            losses::warning(
+                out,
+                Code::UnsupportedElement,
+                format!(
+                    "PPT dump cannot rebuild all groups on /slide[{}]. Some members may appear separately or be missing",
+                    index + 1
+                ),
+            );
         }
         if let Some(mut order) = front {
             if grouped && table_count > 0 {

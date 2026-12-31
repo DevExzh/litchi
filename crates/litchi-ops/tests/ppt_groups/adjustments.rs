@@ -167,3 +167,19 @@ fn stretched_newer_presets_keep_their_powerpoint_shape() {
             .any(|w| w.message().contains("Ring"))
     );
 }
+
+#[test]
+fn dump_locates_groups_it_cannot_rebuild() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/unified-ops/ppt-groups/preset-groups.ppt").to_vec(),
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    for slide in [1, 3, 4] {
+        let path = format!("groups on /slide[{slide}]");
+        assert!(
+            dump.warnings().iter().any(|w| w.message().contains(&path)),
+            "{path}"
+        );
+    }
+}
