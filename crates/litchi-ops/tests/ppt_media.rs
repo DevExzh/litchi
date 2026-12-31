@@ -447,3 +447,30 @@ fn wrong_media_kind_names_the_source_and_expected_type() {
         assert!(!error.to_string().contains("replace"));
     }
 }
+
+#[test]
+fn new_media_use_pptx_names_and_bounds() {
+    let mut file = blank();
+    for (kind, src, name, path) in [
+        ("audio", "v.mid", "Audio 1", CLIP),
+        ("video", "show.avi", "Video 1", MOVIE),
+        ("media", "show.mp4", "Video 3", "/slide[1]/video[2]"),
+    ] {
+        file = file
+            .add(
+                "/slide[1]",
+                NewNode::wire(kind).prop(litchi_ops::Key::wire("src"), src),
+            )
+            .unwrap()
+            .file;
+        for (key, value) in [
+            ("x", "2.54cm"),
+            ("y", "2.54cm"),
+            ("width", "10.16cm"),
+            ("height", "7.62cm"),
+            ("name", name),
+        ] {
+            assert_eq!(read(&file, path, key), value);
+        }
+    }
+}

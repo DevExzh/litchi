@@ -327,11 +327,32 @@ pub(super) fn add(
         .ok_or_else(|| error(Code::MissingProperty, "supply a file to play", "src"))?;
     let icon = PictureSource::File(litchi_ooxml_common::embedded::PLACEHOLDER.to_vec());
     let poster = input.poster.as_deref().unwrap_or(&icon);
-    let values = if frame.is_empty() {
+    let mut values = if frame.is_empty() {
         Default::default()
     } else {
         admit_shape_props(&frame, kind, limits)?
     };
+    // Match PPTX's one-inch inset and four-by-three-inch poster.
+    for (value, inches) in values.geometry.iter_mut().zip([1, 1, 4, 3]) {
+        value.get_or_insert(inches * 914_400);
+    }
+    if !frame.iter().any(|(k, _)| k.eq_ignore_ascii_case("name")) {
+        let page = file
+            .reader()?
+            .slide_at(slide.get())?
+            .ok_or_else(|| unsupported_target("missing slide"))?;
+        let number = super::super::elements::frames(file, page.shapes()?, kind)?.len() + 1;
+        let label = if matches!(source, Source::Movie(_)) {
+            "Video"
+        } else {
+            "Audio"
+        };
+        values
+            .drawing
+            .push(litchi_ppt::slide_order::DrawingChange::Name(format!(
+                "{label} {number}"
+            )));
+    }
     let anchor = ole::anchor(values.geometry, props)?;
     let mut at = 0;
     let native = stage_structural(
