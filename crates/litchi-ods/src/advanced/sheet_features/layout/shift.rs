@@ -528,6 +528,7 @@ impl Grid<'_> {
             results.finish(self, change, edits, added)?;
         }
         inserts.covered.sort()?;
+        inserts.uncover.sort()?;
         Ok(inserts)
     }
 }
@@ -590,11 +591,12 @@ pub(in crate::advanced) fn shift(
                 from: u32::try_from(*at).unwrap_or(u32::MAX),
                 to: u32::try_from(*to).unwrap_or(u32::MAX),
             };
-            let mut edits = grid.plan(Change::Line { rows: true, action })?;
+            let (mut edits, inserts) =
+                grid.plan_with_rows(Change::Line { rows: true, action }, &[])?;
             grid.lines(
                 &row_runs(xml, spans, table)?,
                 action,
-                columns::Runs::Rows,
+                columns::Runs::Rows(&inserts.uncover),
                 after_rows(spans, table),
                 edits.len(),
                 &mut edits,
@@ -626,8 +628,8 @@ pub(in crate::advanced) fn shift(
         Action::Remove(at)
     };
     let (mut edits, inserts) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
-    if !inserts.uncover.is_empty() {
-        for row in rows.iter().filter(|r| r.first > at) {
+    if let Some(end) = inserts.uncover.end() {
+        for row in rows.iter().filter(|r| r.first > at && r.first < end) {
             inserts.uncover.row(&grid, row, &mut edits)?;
         }
         sf::sort_edits(&mut edits);

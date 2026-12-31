@@ -98,28 +98,37 @@ impl Grid<'_> {
         if high >= limit || last >= limit {
             return invalid("ODS merge would exceed the grid. Unmerge the cells first");
         }
-        if matches!(change, Change::Line { action: Action::Remove(at), .. } if at == first) {
+        let new = high - low + 1;
+        let removed =
+            matches!(change, Change::Line { action: Action::Remove(at), .. } if at == first);
+        let moving = matches!(
+            change,
+            Change::Line {
+                action: Action::Move { .. },
+                ..
+            }
+        );
+        // A moved anchor could cover unrelated data at the destination.
+        if !removed && (change.range(first, first) != Some((low, low)) || moving && new > length) {
+            return Err(split());
+        }
+        if removed || moving && new < length {
+            let row = span.parent.ok_or_else(split)?;
+            let height = sf::repeat_of(self.xml, self.spans, row, "table:number-rows-repeated")?;
+            let cols = count("table:number-columns-repeated")?;
+            let (along, across) = if rows { (height, cols) } else { (cols, height) };
+            let width = count(other)?;
+            if along != 1 || across > 1 && width != 1 {
+                return Err(split());
+            }
             let end = start
-                .checked_add(count(other)?)
+                .checked_add(width.max(across))
                 .filter(|&n| n <= if rows { MAX_COLUMNS } else { MAX_ROWS })
                 .ok_or_else(split)?;
-            inserts.uncover.record(start, end, last + 1)?;
-            return Ok(None);
-        }
-        // The anchor must still be first. A move cannot detach a covered
-        // cell from the block or insert an unrelated cell inside it.
-        let new = high - low + 1;
-        if change.range(first, first) != Some((low, low))
-            || new != length
-                && matches!(
-                    change,
-                    Change::Line {
-                        action: Action::Move { .. },
-                        ..
-                    }
-                )
-        {
-            return Err(split());
+            inserts.uncover.record(start, end, last + 1);
+            if removed {
+                return Ok(None);
+            }
         }
         if new == length {
             return Ok(None);

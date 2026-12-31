@@ -1,25 +1,30 @@
 //! Calc removes the merge when its first line is deleted. Each surviving
 //! covered cell becomes a regular cell with its own style and contents.
+//! Moving a covered line out releases just the cells on the moved line.
 
 use super::{Grid, Result, Splice, invalid, put_lines, sf};
 use sf::{RowRun, invalid_error};
 
-/// Disjoint intervals on the deleted line, each with the exclusive end
+/// Disjoint intervals on the affected line, each with the exclusive end
 /// of its merge along the edit axis. All coordinates precede the edit.
 #[derive(Default)]
 pub(super) struct Uncover(Vec<(u32, u32, u32)>);
 
 impl Uncover {
-    pub(super) fn record(&mut self, start: u32, end: u32, until: u32) -> Result<()> {
-        if self.0.last().is_some_and(|&(_, prev, _)| prev > start) {
+    pub(super) fn record(&mut self, start: u32, end: u32, until: u32) {
+        self.0.push((start, end, until));
+    }
+
+    pub(super) fn sort(&mut self) -> Result<()> {
+        self.0.sort_unstable();
+        if self.0.windows(2).any(|pair| pair[0].1 > pair[1].0) {
             return invalid("overlapping ODS merges. Unmerge the cells first");
         }
-        self.0.push((start, end, until));
         Ok(())
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub(super) fn end(&self) -> Option<u32> {
+        self.0.iter().map(|b| b.2).max()
     }
 
     pub(super) fn row(&self, grid: &Grid<'_>, row: &RowRun, edits: &mut Vec<Splice>) -> Result<()> {
@@ -106,7 +111,12 @@ fn piece(grid: &Grid<'_>, cell: &RowRun, count: u32) -> Result<String> {
 /// Change only the element name, including its closing tag when present.
 pub(super) fn ordinary(mut xml: String) -> Result<String> {
     let missing = || invalid_error("missing covered ODS cell. Unmerge the cells first");
-    let start = xml.find("covered-table-cell").ok_or_else(missing)?;
+    let start = xml
+        .split([' ', '\t', '\r', '\n', '/', '>'])
+        .next()
+        .and_then(|name| name.strip_suffix("covered-table-cell"))
+        .ok_or_else(missing)?
+        .len();
     if !xml.ends_with("/>") {
         let close = xml
             .rfind("covered-table-cell")

@@ -49,3 +49,42 @@ fn one_covered_run_can_belong_to_two_different_merges() {
     assert_eq!(prop(&out, "/S/C2", "merge"), None);
     assert!(xml(&out).contains(r#"<table:covered-table-cell table:style-name="Good" table:number-columns-repeated="2"/><table:table-cell table:style-name="Good"/>"#));
 }
+
+#[test]
+fn moving_a_covered_line_out_shortens_the_merge_and_frees_the_moved_cells() {
+    for file in [workbook(), calc()] {
+        let file = file
+            .set("/sheet[1]/C5:E7", props! { Key::wire("merge") => true })
+            .must()
+            .set("/sheet[1]/D9", props! { Key::wire("value") => 42 })
+            .must()
+            .set("/sheet[1]/G6", props! { Key::wire("value") => 42 })
+            .must();
+        for (path, index, merge, free, moved) in [
+            ("row[6]", 0, "C6:E7", "C1", "G1"),
+            ("row[6]", 8, "C5:E6", "C9", "G9"),
+            ("col[D]", 0, "D5:E7", "A5", "A9"),
+            ("col[D]", 6, "C5:D7", "G5", "G9"),
+        ] {
+            let mut item = BatchItem::new("move");
+            item.path = Some(format!("/sheet[1]/{path}").into());
+            item.index = Some(index);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let edit = file.batch([&item], mode).must();
+                let out = reopen(edit.file(), true);
+                assert_eq!(prop(&out, "/sheet[1]/D6", "merge").as_deref(), Some(merge));
+                assert_eq!(
+                    prop(&out, &format!("/sheet[1]/{moved}"), "value").as_deref(),
+                    Some("42")
+                );
+                out.set(
+                    format!("/sheet[1]/{free}").as_str(),
+                    props! { Key::wire("value") => 1 },
+                )
+                .must();
+                let restored = edit.patch().inverse().apply(edit.file()).must();
+                assert_eq!(restored.to_bytes().must(), file.to_bytes().must());
+            }
+        }
+    }
+}
