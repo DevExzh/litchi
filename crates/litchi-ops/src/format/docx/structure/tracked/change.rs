@@ -258,6 +258,23 @@ fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
     Ok(range)
 }
 
+/// The run without the attributes that preserve space.
+fn without_space(run: &[u8]) -> Vec<u8> {
+    const SPACE: &[u8] = br#" xml:space="preserve""#;
+    let mut out = Vec::with_capacity(run.len());
+    let mut from = 0;
+    for at in memchr::memmem::find_iter(run, SPACE) {
+        // The same words between two tags are text.
+        if memchr::memrchr2(b'<', b'>', &run[..at]).is_none_or(|tag| run[tag] == b'>') {
+            continue;
+        }
+        out.extend_from_slice(&run[from..at]);
+        from = at + SPACE.len();
+    }
+    out.extend_from_slice(&run[from..]);
+    out
+}
+
 impl Writer<'_> {
     fn wrapper(&mut self, kind: &str, bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
         let id = (self.allocate)()?;
@@ -275,8 +292,10 @@ impl Writer<'_> {
         new: &[u8],
         out: &mut Vec<u8>,
     ) -> Result<()> {
-        if old == new {
-            out.extend_from_slice(new);
+        // The setter omits xml:space where the text does not need it. That is no
+        // change, and marking it would touch one copy of a text box only.
+        if old == new || without_space(old) == new {
+            out.extend_from_slice(old);
             return Ok(());
         }
         let index = self.insertions.partition_point(|r| r.start < at);

@@ -493,3 +493,52 @@ fn word_can_compact_one_copy_while_preserving_the_other() {
         );
     }
 }
+
+#[test]
+fn an_unchanged_run_is_not_tracked_because_one_copy_preserves_space() {
+    let file = fixture("spacing");
+    let file = file
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let edit = |text: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/body/textbox[1]/p[1]".into());
+        item.props = Some(Props::from_wire([
+            ("text", text),
+            ("revision.author", "Ann"),
+        ]));
+        item
+    };
+    let tracked = file.apply(edit("NEW keep more")).unwrap().into_file();
+    let document = xml(&tracked, "document");
+    assert_eq!(document.matches("<w:ins ").count(), 2, "{document}");
+    assert_eq!(document.matches("<w:del ").count(), 0, "{document}");
+    for (verb, text) in [("accept", "NEW keep more"), ("reject", "NEW keep")] {
+        let done = tracked.apply(action("/revision", verb)).unwrap();
+        assert!(
+            done.value().warnings.is_empty(),
+            "{verb}: {:?}",
+            done.value()
+        );
+        let document = xml(done.file(), "document");
+        assert!(!document.contains("<w:ins "), "{verb}: {document}");
+        let found = done.file().get("/body/textbox[1]/p[1]").unwrap();
+        assert_eq!(
+            found.view().text().unwrap().as_deref().map(str::trim),
+            Some(text),
+            "{verb}"
+        );
+    }
+
+    // The same words inside the text are text.
+    let marked = file
+        .apply(edit(r#"a xml:space="preserve" b"#))
+        .unwrap()
+        .into_file()
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let changed = marked.apply(edit("a b")).unwrap().into_file();
+    assert!(xml(&changed, "document").contains("<w:del "));
+}
