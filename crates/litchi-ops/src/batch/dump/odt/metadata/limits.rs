@@ -184,6 +184,14 @@ pub(in crate::batch::dump::odt) fn certainly_fits(items: &[BatchItem<'static>]) 
         && retained(&mut items.iter()) <= limits.max_snapshot_bytes()
 }
 
+/// Whether the estimates let a replay take the commands in both modes.
+pub(in crate::batch::dump::odt) fn fits<'a>(
+    items: impl Iterator<Item = &'a BatchItem<'static>> + Clone,
+) -> bool {
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    retained(&mut items.clone()) <= limit || room::charge(items) <= limit
+}
+
 /// Allow for the entire compressed package before and after each command.
 /// This also covers a separate formatting step on a paragraph or table.
 /// Best effort can keep a snapshot for every run, including the images

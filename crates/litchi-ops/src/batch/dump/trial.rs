@@ -265,6 +265,12 @@ pub(super) fn settle_prefix(
 #[cfg(feature = "odt")]
 pub(super) fn odt_prefix(items: &[BatchItem<'static>], required: usize) -> Option<usize> {
     let blank = create(FileFormat::Odt).ok()?;
+    // Without the suffix the same commands stop at the same place.
+    if let Err(Some(at)) = replay(&blank, &mut items.iter(), BatchMode::Atomic)
+        && at < required
+    {
+        return Some(required);
+    }
     let end = match replay(&blank, &mut items.iter(), BatchMode::BestEffort) {
         Ok(failed) => failed.first().copied().unwrap_or(items.len()),
         Err(at) => at?,
@@ -374,12 +380,14 @@ impl Trials<'_> {
                         }
                     },
                     Err(at) => {
-                        // The DOCX import follows a completed prefix. When
-                        // an item there stops replay, omitting the import
-                        // cannot change the result. Publication has no index.
-                        #[cfg(feature = "docx")]
-                        if matches!(self.blank, File::Docx(_))
-                            && at.is_some_and(|i| ranks[..=i].iter().all(|&r| r == 0))
+                        // The DOCX import and the optional ODT commands
+                        // follow a completed prefix. When an item there stops
+                        // replay, omitting them cannot change the result.
+                        // Publication has no index.
+                        if matches!(
+                            self.blank.format(),
+                            Some(FileFormat::Docx | FileFormat::Odt)
+                        ) && at.is_some_and(|i| ranks[..=i].iter().all(|&r| r == 0))
                         {
                             self.required[slot] = Some(false);
                         }

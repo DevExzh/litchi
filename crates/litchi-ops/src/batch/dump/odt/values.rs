@@ -1,15 +1,26 @@
 //! Append cell values after rebuilding the paragraphs at their final paths.
-use super::{Node, Out, Props, Result, metadata};
+use super::{BatchItem, Node, Out, Props, Result, metadata};
 use crate::Key;
 use litchi_odt::body::CellValue;
+use std::collections::HashMap;
 
+/// The values wait beside the commands until all other content is planned.
+/// The cells keep their plain text meanwhile, so a value never takes the
+/// room of a section, heading or note.
 #[derive(Default)]
 pub(in crate::batch::dump) struct Values {
-    sets: Vec<(String, Props<'static>)>,
+    sets: Vec<Typed>,
     omitted: bool,
-    direct: usize,
+    /// Whether a value can take the place of a run.
+    direct: bool,
     plain: Vec<usize>,
-    levels: std::collections::HashMap<String, usize>,
+}
+
+struct Typed {
+    cell: String,
+    props: Props<'static>,
+    /// Zero for an input, and more for a formula than for all that it reads.
+    level: usize,
 }
 
 // Record the run at the point where its paragraph path is known. After
@@ -33,7 +44,7 @@ pub(in crate::batch::dump) fn record_plain(out: &mut Out, first: usize, path: &s
 
 pub(super) fn pack(out: &mut Out) {
     let plain = std::mem::take(&mut out.values.plain);
-    if out.values.direct == 0 || plain.is_empty() {
+    if !out.values.direct || plain.is_empty() {
         return;
     }
     for &i in &plain {
@@ -77,37 +88,38 @@ pub(in crate::batch::dump) fn collect(
     if let Some(kind) = cell.attribute(litchi_odt::body::Attribute::ValueType) {
         props.push(Key::wire("type"), kind.into_owned());
     }
+    let mut level = 0;
     if cell.has_cell_formula() {
         if let Some(formula) = cell
             .cell_formula()
             .filter(|_| !flattened)
             .and_then(|s| cell.writer_formula(&s))
-            && let Some(level) = cell.formula_level()
+            && let Some(depth) = cell.formula_level()
         {
-            out.values.levels.insert(path.to_owned(), level);
+            level = depth;
             props.push(Key::wire("formula"), formula);
         } else {
             out.values.omitted = true;
         }
     }
-    // A plain run and its typed value can share the one command. The
-    // existing paragraph and the value carry exactly the same text.
-    if let [item] = &out.items[first..]
-        && item.kind.as_deref() == Some("run")
-        && item.props.as_ref().is_some_and(|p| {
-            p.len() == 1
-                && p.get(Key::wire("text")).and_then(crate::PropValue::as_text) == Some(&text)
-        })
-    {
-        out.items.pop();
-        out.set(path, props);
-        out.values.direct += 1;
-    } else {
-        out.values.sets.push((path.to_owned(), props));
-    }
+    out.values.direct |= matches!(&out.items[first..], [item] if plain_text(item) == Some(&text));
+    out.values.sets.push(Typed {
+        cell: path.to_owned(),
+        props,
+        level,
+    });
     Ok(())
 }
 
+/// The text of a run without any formatting.
+fn plain_text<'a>(item: &'a BatchItem<'_>) -> Option<&'a str> {
+    let props = item.props.as_ref().filter(|props| props.len() == 1)?;
+    (item.kind.as_deref() == Some("run"))
+        .then(|| props.get(crate::keys::TEXT)?.as_text())
+        .flatten()
+}
+
+/// Give the cells their values as far as these fit beside everything else.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.values.omitted {
         metadata::warn(
@@ -117,76 +129,84 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         );
     }
     let mut sets = std::mem::take(&mut out.values.sets);
-    if !sets.is_empty() {
-        // A section may have fallen back to plain text. Only keep values
-        // for cell paragraphs still present in the published commands.
-        let mut live = out
-            .items
-            .iter()
-            .filter_map(|item| {
-                let path = item.parent.as_deref().or(item.path.as_deref())?;
-                let (cell, _) = path.rsplit_once("/p[")?;
-                cell.contains("/tc[").then_some(cell)
-            })
-            .collect::<std::collections::HashSet<_>>();
-        sets.reverse();
-        sets.retain(|(path, _)| live.remove(path.as_str()));
-        sets.reverse();
-    }
-    if sets.is_empty() && out.values.direct == 0 {
+    if sets.is_empty() {
         return;
     }
-    // Publish adjacent values together after creating all the grids. Put
-    // input values before formulas even for a reference to a later row.
-    let mut direct = Vec::new();
-    if out.values.direct != 0 {
-        direct.extend(out.items.extract_if(.., |item| {
-            item.command == "set"
-                && item.path.as_deref().is_some_and(|p| p.contains("/tc["))
-                && item
-                    .props
-                    .as_ref()
-                    .is_some_and(|p| p.get(Key::wire("value")).is_some())
-        }));
+    // A section may have fallen back to plain text. Only keep values for
+    // cells still present in the commands, with the run that is all of a cell.
+    let mut live = HashMap::new();
+    for (at, item) in out.items.iter().enumerate() {
+        if let Some(path) = item.parent.as_deref().or(item.path.as_deref())
+            && let Some((cell, _)) = path.rsplit_once("/p[")
+            && cell.contains("/tc[")
+        {
+            live.entry(cell)
+                .and_modify(|run| *run = None)
+                .or_insert_with(|| plain_text(item).map(|text| (at, text)));
+        }
     }
-    let mut omitted = false;
+    let mut runs = Vec::new();
+    sets.reverse();
+    sets.retain(|set| {
+        let Some(run) = live.remove(set.cell.as_str()) else {
+            return false;
+        };
+        // The value replaces the run only if it shows the same text.
+        let shown = set.props.get(Key::wire("value")).and_then(|raw| {
+            let value = CellValue::parse(raw.as_text()?)?;
+            Some(value.display().to_owned())
+        });
+        runs.push(run.filter(|(_, text)| shown.as_deref() == Some(*text)));
+        true
+    });
+    let runs: Vec<_> = runs.into_iter().map(|run| run.map(|(at, _)| at)).collect();
+    let mut sets: Vec<_> = sets.into_iter().zip(runs).rev().collect();
+    // Write the inputs before the formulas, even for a reference to a later
+    // row. What does not fit is then never the input of a kept formula.
+    sets.sort_by_key(|(set, _)| set.level);
+
+    let total = sets.len();
     let limit = crate::transaction::SemanticLimits::default().max_operations();
-    let room = limit.saturating_sub(out.items.len());
-    if direct.len() > room {
-        direct.truncate(room);
-        omitted = true;
+    let mut room = limit.saturating_sub(out.items.len());
+    let mut most = 0;
+    // The place among the values of the one that replaces each command.
+    let mut replaced = vec![usize::MAX; out.items.len()];
+    for (place, (_, run)) in sets.iter().enumerate() {
+        match run {
+            Some(at) => replaced[*at] = place,
+            None if room == 0 => break,
+            None => room -= 1,
+        }
+        most += 1;
     }
     let start = out.items.len();
-    out.items.extend(direct);
-    let before = out.items.len();
-    let count = sets.len();
-    if count != 0 {
-        for (path, props) in sets {
-            out.set(&path, props);
+    for (set, _) in sets.into_iter().take(most) {
+        out.set(&set.cell, set.props);
+    }
+    let (items, values) = out.items.split_at(start);
+    let fits = |count: usize| {
+        let rest = items.iter().zip(&replaced);
+        let rest = rest.filter(|(_, place)| **place >= count);
+        metadata::limits::fits(rest.map(|(item, _)| item).chain(&values[..count]))
+    };
+    let mut kept = most;
+    if !fits(most) {
+        let mut high = most;
+        kept = 0;
+        while high > kept + 1 {
+            let middle = kept.midpoint(high);
+            if fits(middle) {
+                kept = middle;
+            } else {
+                high = middle;
+            }
         }
-        metadata::limits::settle_tail(out, before);
     }
-    if !out.values.levels.is_empty() {
-        let mut order: Vec<_> = out.items[start..]
-            .iter()
-            .enumerate()
-            .map(|(place, item)| {
-                let level = item
-                    .path
-                    .as_deref()
-                    .and_then(|path| out.values.levels.get(path));
-                (level.copied().unwrap_or(0), place)
-            })
-            .collect();
-        order.sort_unstable();
-        let mut items: Vec<_> = out.items.drain(start..).map(Some).collect();
-        out.items.extend(
-            order
-                .into_iter()
-                .filter_map(|(_, place)| items[place].take()),
-        );
-    }
-    if omitted || out.items.len() - before < count {
+    out.items.truncate(start + kept);
+    let mut places = replaced.into_iter();
+    out.items
+        .retain(|_| places.next().is_none_or(|place| place >= kept));
+    if kept < total {
         metadata::warn(
             out,
             "dump skipped Writer cell values to stay within the replay limits",
@@ -238,5 +258,58 @@ fn a_thousand_numbers_need_one_command_per_cell_and_no_trial() {
                 .all(|r| matches!(r, crate::ItemResult::Applied(_)))
         );
         assert_eq!(copy.file().dump().unwrap().items(), dump.items());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn values_give_way_to_sections_headings_and_notes() {
+    let mut inputs = 0;
+    let mut table = |i: usize| {
+        let mut rows = String::new();
+        for _ in 0..8 {
+            rows.push_str("<table:table-row>");
+            for _ in 0..4 {
+                inputs += 1;
+                rows.push_str(&format!(r#"<table:table-cell office:value-type="float" office:value="{inputs}"><text:p>{inputs}</text:p></table:table-cell>"#));
+            }
+            rows.push_str("</table:table-row>");
+        }
+        format!(
+            r#"<table:table table:name="T{i}"><table:table-column table:number-columns-repeated="4"/>{rows}</table:table>"#
+        )
+    };
+    let mut body = String::new();
+    for i in 0..60 {
+        body.push_str(&format!(
+            r#"<text:section text:name="S{i}"><text:h text:outline-level="1">Title {i}</text:h><text:p>Text {i}<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Note {i}</text:p></text:note-body></text:note></text:p>{}</text:section>"#,
+            table(i)
+        ));
+    }
+    let dump = |xml: &str| {
+        let file = crate::open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:text>{xml}</office:text></office:body></office:document>"#).into_bytes()).unwrap();
+        file.dump().unwrap()
+    };
+    let count = |dump: &crate::batch::Dump, kind: &str| {
+        let items = dump.items().iter();
+        items.filter(|i| i.kind.as_deref() == Some(kind)).count()
+    };
+    let typed = dump(&body);
+    let plain = dump(
+        &body
+            .replace("float", "string")
+            .replace("office:value=", "office:none="),
+    );
+    for kind in ["section", "heading", "footnote", "table"] {
+        assert!(count(&typed, kind) > 0, "{kind}");
+        assert_eq!(count(&typed, kind), count(&plain, kind), "{kind}");
+    }
+    for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+        let blank = crate::create(litchi_core::FileFormat::Odt).unwrap();
+        let copy = blank.batch(typed.items(), mode).unwrap();
+        let mut results = copy.value().iter();
+        assert!(results.all(|r| matches!(r, crate::ItemResult::Applied(_))));
     }
 }

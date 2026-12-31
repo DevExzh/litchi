@@ -324,8 +324,30 @@ fn one_trial_finds_the_last_independent_comment_that_replays() {
     }
     REPLAYS.set(0);
     assert_eq!(odt_prefix(&items, 2), Some(3));
-    assert_eq!(REPLAYS.get(), 1);
+    assert_eq!(REPLAYS.get(), 2, "once per mode");
     assert_eq!(odt_prefix(&items, 4), None);
+}
+
+/// The paragraphs alone exceed the history in one step, so no comment is
+/// tried with them again.
+#[test]
+fn a_body_that_does_not_replay_costs_one_trial() {
+    use crate::batch::dump::trial::{REPLAYS, odt_prefix};
+    use crate::{BatchItem, Props, transaction::SemanticLimits};
+    let count = SemanticLimits::default().max_operations() + 1;
+    let mut paragraph = BatchItem::new("add");
+    paragraph.kind = Some("paragraph".into());
+    paragraph.parent = Some("/body".into());
+    let mut items = vec![crate::batch::dump::meta()];
+    items.resize(count, paragraph);
+    let mut comment = BatchItem::new("add");
+    comment.kind = Some("comment".into());
+    comment.parent = Some("/body/p[1]".into());
+    comment.props = Some(Props::from_wire([("text", "check")]));
+    items.push(comment);
+    REPLAYS.set(0);
+    assert_eq!(odt_prefix(&items, count), Some(count));
+    assert_eq!(REPLAYS.get(), 1);
 }
 
 #[test]
