@@ -790,6 +790,10 @@ fn make_plan(
         Target::Destination(resolved) => {
             let text = super::destination::replacement_text(props)?;
             let current = super::destination::current_text(file, resolved);
+            let same = match resolved {
+                super::destination::Target::Note(i) => file.package().same_note_text(i, text),
+                _ => current == text,
+            };
             let per_target = size_of::<super::destination::Target>()
                 .checked_add(text.len())
                 .and_then(|bytes| bytes.checked_add(current.len()))
@@ -803,7 +807,7 @@ fn make_plan(
                 layout: None,
                 format: RunFormatPatch::new(),
                 staged_bytes: per_target,
-                changed: current != text,
+                changed: !same,
                 structural_text: false,
                 stable_run_text: false,
                 native_operations: 1,

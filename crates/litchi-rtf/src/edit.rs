@@ -4170,6 +4170,11 @@ impl Edit {
             .note_paragraph_text(index)
             .ok_or(Error::DestinationOutOfRange("note"))?
             .to_owned();
+        let after = if before.is_empty() && self.source.same_note_text(index, &after) {
+            String::new()
+        } else {
+            after
+        };
         let effect = note_effect(index);
         self.ensure_unique_destination(&effect)?;
         self.charge_replacement(after.len())?;

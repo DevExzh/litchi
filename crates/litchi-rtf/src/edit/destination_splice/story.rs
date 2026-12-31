@@ -24,7 +24,7 @@ pub(in crate::edit) fn header_text(
         .ok_or(Error::DestinationOutOfRange("header/footer paragraph"))
 }
 
-fn between(provenance: &TextProvenance, range: Range<usize>) -> &[StoryRun] {
+pub(super) fn between(provenance: &TextProvenance, range: Range<usize>) -> &[StoryRun] {
     let runs = &provenance.story_runs;
     let first = runs.partition_point(|r| r.range.start < range.start);
     let end = runs.partition_point(|r| r.range.end <= range.end);
@@ -173,6 +173,17 @@ impl crate::Package {
         Some(text)
     }
 
+    /// A note containing only a table was previously reported as its cell text.
+    /// Reapplying either that value or the editable text must preserve the cells.
+    #[must_use]
+    pub fn same_note_text(&self, index: usize, text: &str) -> bool {
+        self.note_paragraph_text(index).is_some_and(|current| {
+            current == text
+                || (current.is_empty()
+                    && self.notes().get(index).is_some_and(|n| n.content == text))
+        })
+    }
+
     /// Editable note text excluding table cells, which have their own paths.
     /// The note's full content also includes its cells for text export.
     #[must_use]
@@ -226,7 +237,7 @@ impl StoryPlaces {
                 (find(0)?, find(header.paragraphs.len().saturating_sub(1))?)
             },
             StoryId::Note(index) => {
-                if package.note_paragraph_text(index) == Some(text) {
+                if package.same_note_text(index, text) {
                     return Ok(None);
                 }
                 let note = p.note(index).ok_or_else(missing)?;

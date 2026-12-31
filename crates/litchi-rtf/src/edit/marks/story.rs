@@ -716,6 +716,7 @@ impl Edit {
                         &mut content,
                     )?;
                 }
+                let mut expected_text = *text;
                 // The end of a note ends its last paragraph.
                 if slot.1.is_none() && !slot.2.ends_with('\n') {
                     // Word closes the groups of the text after the mark.
@@ -730,6 +731,7 @@ impl Edit {
                     {
                         let start = kept.len();
                         content.drain(start..end);
+                        expected_text = text.strip_suffix('\n').unwrap_or(text);
                     }
                 }
                 let before = bytes.get(..place.start).and_then(<[u8]>::last);
@@ -739,7 +741,7 @@ impl Edit {
                     content.insert(0, b' ');
                 }
                 put(&mut edits, place, content);
-                slot.2 = (*text).to_owned();
+                slot.2 = expected_text.to_owned();
             }
         }
         if let Some(at) = facing {

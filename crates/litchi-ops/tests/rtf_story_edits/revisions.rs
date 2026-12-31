@@ -126,3 +126,37 @@ fn shallow_note_views_do_not_repeat_the_single_paragraph() {
     assert_eq!(note.view().children().count(), 0);
     assert_eq!(text(&file, "/footnote[1]/p[1]"), " note bold end");
 }
+
+#[test]
+fn equal_flat_note_table_text_is_a_noop() {
+    let input = story(
+        "footnote",
+        r"\trowd\cellx1600\cellx3200\pard\intbl NewCell\cell Two\cell\row\pard ",
+    );
+    let file = open(input.as_bytes());
+    let edited = run(
+        &file,
+        r#"[{"command":"set","path":"/footnote[1]","props":{"text":"NewCellTwo"}}]"#,
+    );
+    assert_eq!(source(&edited), input);
+}
+
+#[test]
+fn removing_the_last_note_run_keeps_the_preceding_table() {
+    for kind in ["footnote", "endnote"] {
+        for end in [r"{\b tail}", r"{\b tail}{\pict\pngblip 89504e47}"] {
+            let input = story(
+                kind,
+                &format!(r"Top\par \trowd\cellx1600\pard\intbl Cell\cell\row\pard {end}"),
+            );
+            let path = format!("/{kind}[1]");
+            let file = open(input.as_bytes());
+            let edited = run(
+                &file,
+                &format!(r#"[{{"command":"remove","path":"{path}/p[2]/r[1]"}}]"#),
+            );
+            assert_eq!(text(&edited, &format!("{path}/tbl[1]/tr[1]/tc[1]")), "Cell");
+            assert!(!source(&edited).contains("tail"));
+        }
+    }
+}

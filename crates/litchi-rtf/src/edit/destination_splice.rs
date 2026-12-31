@@ -130,15 +130,28 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             "destination text has no exact source provenance",
         ))?;
         if let Operation::NoteText { index, .. } = operation
-            && let Some(range) = &story.text
             && provenance
                 .note_paragraphs
                 .binary_search_by_key(index, |(i, _)| *i)
                 .is_ok()
         {
             // The last mark can be the only boundary before a terminal row.
-            let end = story.terminator.unwrap_or(range.end);
-            story::replace(provenance, range.start..end, after, &mut splices)?;
+            let end = story.terminator.ok_or(Error::PatchConflict)?;
+            if let Some(range) = &story.text
+                && !story::between(provenance, range.start..end).is_empty()
+            {
+                story::replace(provenance, range.start..end, after, &mut splices)?;
+            } else {
+                // A table-only note can end immediately after a row,
+                // with the table flag still in force.
+                let mut bytes = br"{\pard\plain ".to_vec();
+                encode_text(after, true, &mut bytes)?;
+                bytes.push(b'}');
+                splices.push(Splice {
+                    range: end..end,
+                    bytes,
+                });
+            }
             continue;
         }
         if matches!(
