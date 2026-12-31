@@ -125,16 +125,15 @@ fn is_object(field: &&litchi_doc::Field) -> bool {
     )
 }
 
-// Word stores the display mode on each occurrence, even if it omitted
-// ObjInfo. Other writers use 0xff for the separator's unused byte.
+// Word uses the separator's low bit for this occurrence. Only 0xff
+// leaves the choice to the storage's ObjInfo.
 fn icon(reader: &litchi_doc::Document, field: &litchi_doc::Field) -> Option<bool> {
     use litchi_doc::parts::fields::FieldMarkerValue;
     let cp = field.separator_cp?;
     let markers = reader.fields_table()?.story(field.story)?.markers();
     let index = markers.binary_search_by_key(&cp, |m| m.position).ok()?;
     match markers[index].descriptor.value {
-        FieldMarkerValue::Separator { ignored: 0 | 2 } => Some(false),
-        FieldMarkerValue::Separator { ignored: 1 | 3 } => Some(true),
+        FieldMarkerValue::Separator { ignored } if ignored != 0xff => Some(ignored & 1 != 0),
         _ => None,
     }
 }

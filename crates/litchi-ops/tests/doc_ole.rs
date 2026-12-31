@@ -142,10 +142,16 @@ fn linked_objects_are_never_extracted() {
     writer.set_stream_metadata(&nested, 5, 17, 31).unwrap();
     let mut out = std::io::Cursor::new(Vec::new());
     writer.write_to(&mut out).unwrap();
-    let file = open_bytes(out.into_inner()).unwrap();
+    let mut bytes = out.into_inner();
+    let file = open_bytes(bytes.clone()).unwrap();
     assert_eq!(property(&file, BOOK, "linked"), "true");
     // Word takes the display mode from the field even if ObjInfo disagrees.
     assert_eq!(property(&file, BOOK, "display"), "content");
+    set_book_display(&mut bytes, 0xff);
+    assert_eq!(
+        property(&open_bytes(bytes).unwrap(), BOOK, "display"),
+        "icon"
+    );
     let dir = tempfile::tempdir().unwrap();
     let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
     assert_eq!(report.skipped[0].node, BOOK);
@@ -319,6 +325,23 @@ fn word_supplies_the_display_mode_even_without_object_info() {
         property(&file, "/body/textbox[2]/ole[1]", "display"),
         "content"
     );
+}
+
+fn set_book_display(bytes: &mut [u8], mode: u8) {
+    let field = [0x13, 0x3a, 0x14, 0, 0x15, 0x8c];
+    let at = bytes.windows(field.len()).position(|s| s == field).unwrap();
+    bytes[at + 3] = mode;
+}
+
+#[test]
+fn only_an_unset_separator_uses_the_object_storage_default() {
+    for (mode, display) in [(0x81, "icon"), (0x80, "content"), (0xff, "content")] {
+        let mut bytes = WORD.to_vec();
+        set_book_display(&mut bytes, mode);
+        let file = open_bytes(bytes).unwrap();
+        assert_eq!(property(&file, BOOK, "display"), display);
+        assert_eq!(property(&file, CHART, "display"), "content");
+    }
 }
 
 #[test]
