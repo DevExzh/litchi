@@ -175,3 +175,35 @@ fn lines_name_the_text_key_and_allow_other_changes_in_warning_mode() {
         }
     }
 }
+
+#[test]
+fn formatting_only_replays_on_a_fresh_empty_placeholder() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    let slide = blank
+        .add("/", litchi_ops::NewNode::wire("slide"))
+        .unwrap()
+        .file;
+    let bytes = edit_part(&slide.to_bytes().unwrap(), SLIDE, |s| {
+        s.replacen("<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody>", "", 1)
+    });
+    let deck = open_bytes(bytes)
+        .unwrap()
+        .set(SHAPE, Props::from_wire([("bold", "true")]))
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let dump = deck.dump().unwrap();
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(value(copy.file(), SHAPE, "bold").as_deref(), Some("true"));
+    }
+    let edited = deck
+        .set(MASTER, Props::from_wire([("columns", "2")]))
+        .unwrap();
+    assert!(
+        edited
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("slide masters and layouts"))
+    );
+}

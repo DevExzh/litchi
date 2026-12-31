@@ -1120,7 +1120,17 @@ fn stage_admitted_text_edits(
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
                         let scope = scope_at(shape)?;
-                        rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
+                        // A new slide inherits an empty placeholder with no runs.
+                        // Its paragraph mark carries formatting until text is typed.
+                        let properties = if matches!(edit.target, TextTarget::Shape { .. })
+                            && shape.placeholder().is_some()
+                            && shape.text() == Some("")
+                        {
+                            &edit.properties.with_empty_paragraph_mark()
+                        } else {
+                            &edit.properties
+                        };
+                        rewrite_shape(&elements[slot].2, edit.target, properties, &scope)?
                     },
                 }
             },
