@@ -179,6 +179,35 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 
+    /// Copy a whole paragraph or table before another body block, or append it.
+    /// The blocks must come from the current main story. A copy keeps fields,
+    /// pictures, notes and comments. Named bookmarks stay on the original.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a split reference or a block with dependent content that
+    /// cannot be duplicated safely.
+    pub fn copy_body_block(
+        &mut self,
+        source: &crate::StoryBlock,
+        before: Option<&crate::StoryBlock>,
+    ) -> Result<()> {
+        self.copy_body_block_at_gap(source, before, false)
+    }
+
+    /// Place at a body gap, retaining whether the previous block was the anchor.
+    #[doc(hidden)]
+    pub fn copy_body_block_at_gap(
+        &mut self,
+        source: &crate::StoryBlock,
+        before: Option<&crate::StoryBlock>,
+        after_previous: bool,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .copy_body_block(source, before, after_previous)
+            .map_err(Error::from)
+    }
+
     /// Move a top-level table before a main-story block, or to the end
     /// when absent. An empty paragraph separates neighboring tables.
     ///
@@ -191,8 +220,19 @@ impl<S: DeferredOpenState> Edit<'_, S> {
         table: &crate::Table,
         before: Option<&crate::StoryBlock>,
     ) -> Result<()> {
+        self.move_table_at_gap(table, before, false)
+    }
+
+    /// Place at a body gap, retaining whether the previous block was the anchor.
+    #[doc(hidden)]
+    pub fn move_table_at_gap(
+        &mut self,
+        table: &crate::Table,
+        before: Option<&crate::StoryBlock>,
+        after_previous: bool,
+    ) -> Result<()> {
         self.inner_mut()?
-            .move_table(table, before)
+            .move_table(table, before, after_previous)
             .map_err(Error::from)
     }
 

@@ -333,6 +333,14 @@ impl Trials<'_> {
         self.clean = true;
         for mode in self.modes.into_iter().flatten() {
             if self.strict {
+                #[cfg(feature = "xlsx")]
+                if mode == BatchMode::BestEffort
+                    && self.modes[0] == Some(BatchMode::Atomic)
+                    && shared_import(self.blank.format(), items)
+                {
+                    // Every command already succeeded with the same commits.
+                    continue;
+                }
                 let at = match replay(&self.blank, &mut items.iter(), mode) {
                     Ok(failed) if failed.is_empty() => continue,
                     Ok(failed) => failed.first().copied(),
@@ -406,6 +414,33 @@ impl Trials<'_> {
     }
 }
 
+/// An XLSX import and ordinary sheet settings take the same route in
+/// both modes. Only scalar cells can change how rows are grouped here.
+/// Exclude conditional formats, whose data bars can join an atomic edit.
+#[cfg(feature = "xlsx")]
+fn shared_import(format: Option<FileFormat>, items: &[BatchItem<'_>]) -> bool {
+    let mut packed = false;
+    format == Some(FileFormat::Xlsx)
+        && items.iter().all(|item| match item.kind.as_deref() {
+            Some("cells") => {
+                packed = true;
+                true
+            },
+            Some("sheet" | "table" | "namedrange" | "dataValidation") => true,
+            None if item.dump_version.is_some() => true,
+            None => item.path.as_deref().is_some_and(|path| {
+                path == "/"
+                    || path.strip_prefix("/sheet[").is_some_and(|sheet| {
+                        sheet.split_once("]/").is_none_or(|(_, at)| {
+                            at.starts_with("row[") || at.starts_with("col[") || at.contains(':')
+                        })
+                    })
+            }),
+            _ => false,
+        })
+        && packed
+}
+
 /// The modes in which the original commands can be replayed. A more
 /// compact encoding may gain a mode, but no addition may lose one.
 #[cfg(feature = "xlsx")]
@@ -420,8 +455,18 @@ pub(super) enum Modes {
 impl Modes {
     pub(super) fn of(format: FileFormat, items: &[BatchItem<'static>]) -> Option<Self> {
         let blank = create(format).ok()?;
+        let atomic = replay(&blank, &mut items.iter(), BatchMode::Atomic);
+        if shared_import(Some(format), items) {
+            match &atomic {
+                Ok(failed) if failed.is_empty() => return Some(Self::Both),
+                // A limit at the same native edit is fatal in both modes.
+                // Publication failures have no item and need the other check.
+                Err(Some(_)) => return None,
+                _ => {},
+            }
+        }
         match (
-            passes(&blank, items, BatchMode::Atomic),
+            atomic.is_ok_and(|failed| failed.is_empty()),
             passes(&blank, items, BatchMode::BestEffort),
         ) {
             (true, true) => Some(Self::Both),

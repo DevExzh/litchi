@@ -72,7 +72,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         .try_reserve_exact(operations.len())
         .map_err(|_error| allocation_error("destination splices", operations.len()))?;
     for operation in operations {
-        let (story, after, paragraphs) = match operation {
+        let (story, after) = match operation {
             Operation::TableCellText { path, after, .. } => {
                 if !path.nested.is_empty() {
                     return Err(Error::unsupported_source(
@@ -104,18 +104,15 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
                         });
                     }
                 }
-                (provenance.cell(key), text, true)
+                (provenance.cell(key), text)
             },
             Operation::HeaderFooterText { target, after, .. } => (
                 header_footer_source(source, *target, provenance),
                 after.as_str(),
-                false,
             ),
-            Operation::NoteText { index, after, .. } => {
-                (provenance.note(*index), after.as_str(), true)
-            },
+            Operation::NoteText { index, after, .. } => (provenance.note(*index), after.as_str()),
             Operation::AnnotationText { index, after, .. } => {
-                (provenance.annotation(*index), after.as_str(), true)
+                (provenance.annotation(*index), after.as_str())
             },
             _ => {
                 return Err(Error::unsupported_operation(
@@ -132,8 +129,8 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             &spans,
             &hidden,
             story,
+            operation,
             after,
-            paragraphs,
         )?);
     }
     splices.sort_by_key(|splice| splice.range.start);
@@ -191,7 +188,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
     ))?);
 
     let snapshot = Package::from_bytes_with_options(&candidate, source.options())?;
-    verify(source, &snapshot, operations)?;
+    verify(source, &snapshot, &Overrides::of(source, operations))?;
     Ok(snapshot)
 }
 
@@ -236,9 +233,11 @@ fn locate(
     spans: &[Range<usize>],
     hidden: &[bool],
     story: &StorySource,
+    operation: &Operation,
     after: &str,
-    paragraphs: bool,
 ) -> Result<Splice, Error> {
+    let cell = matches!(operation, Operation::TableCellText { .. });
+    let paragraphs = !matches!(operation, Operation::HeaderFooterText { .. });
     let range = match (&story.text, story.terminator) {
         (Some(text), _) => text.clone(),
         (None, Some(terminator)) => terminator..terminator,
@@ -257,7 +256,7 @@ fn locate(
         mut bytes,
         retained,
         at,
-    } = formatting(source, tokens, spans, hidden, &range)?;
+    } = formatting(source, tokens, spans, hidden, &range, cell)?;
     let prefix = bytes.len();
     // If only hidden text remains, scope an explicit reset to the new
     // text so it never changes visibility outside the replacement.
@@ -325,6 +324,7 @@ fn formatting(
     spans: &[Range<usize>],
     hidden: &[bool],
     range: &Range<usize>,
+    cell: bool,
 ) -> Result<Placement, Error> {
     let first = first_token_at_or_after(spans, range.start);
     let mut at =
@@ -365,6 +365,7 @@ fn formatting(
                     "destination text contains binary data",
                 ));
             },
+            Token::Control(control) if cell && cell_format(control) => keep = true,
             Token::Control(_) => match control_name(word) {
                 None if word != br"\*" => {
                     observe();
@@ -377,6 +378,8 @@ fn formatting(
                 // The writer scopes Unicode fallbacks in their own groups.
                 // These belong to the text and disappear with it on undo.
                 Some(b"uc") if depth > 0 => {},
+                // Word repeats the row style on each cell paragraph.
+                Some(b"yts") if cell => keep = true,
                 Some(name) if is_character_format_control(name) => keep = true,
                 _ => {
                     return Err(Error::unsupported_source(
@@ -439,6 +442,44 @@ fn is_text_control(name: &[u8]) -> bool {
             | b"ltrmark"
             | b"rtlmark"
     )
+}
+
+// Replacing cell text consumes paragraph marks but leaves resets and
+// formatting in place. Those controls still govern the final cell mark.
+fn cell_format(control: &crate::lexer::ControlWord<'_>) -> bool {
+    use crate::lexer::ControlWord as C;
+    control.is_character_formatting()
+        || matches!(
+            control,
+            C::Pard
+                | C::InTable
+                | C::TableNestingLevel(Some(1))
+                | C::LeftAlign
+                | C::RightAlign
+                | C::Center
+                | C::Justify
+                | C::LeftToRightParagraph
+                | C::RightToLeftParagraph
+                | C::ParagraphStyle(_)
+                | C::ParagraphRsid(_)
+                | C::SpaceBefore(_)
+                | C::SpaceAfter(_)
+                | C::SpaceBetween(_)
+                | C::LineMultiple(_)
+                | C::LeftIndent(_)
+                | C::RightIndent(_)
+                | C::LogicalLeftIndent(_)
+                | C::LogicalRightIndent(_)
+                | C::FirstLineIndent(_)
+                | C::TabPosition(_)
+                | C::WidowControl
+                | C::NoWidowControl(_)
+                | C::AdjustRightIndent(_)
+                | C::AutoSpaceNumbers(_)
+                | C::AutoSpaceAlphabetic(_)
+                | C::WrapDefault(_)
+                | C::FontAlignAuto(_)
+        )
 }
 
 /// Character-formatting controls whose effect ends with their group.
@@ -552,6 +593,7 @@ pub(super) fn encode_text(text: &str, paragraphs: bool, output: &mut Vec<u8>) ->
 #[derive(Default)]
 struct Overrides<'a> {
     cells: HashMap<(usize, usize, usize), &'a str>,
+    moved_fields: Vec<usize>,
     stories: HashMap<(usize, usize, usize), &'a str>,
     notes: HashMap<usize, &'a str>,
     comments: HashMap<usize, &'a str>,
@@ -600,10 +642,71 @@ impl<'a> Overrides<'a> {
     }
 }
 
+pub(super) fn verify_cell(
+    source: &Package,
+    candidate: &Package,
+    key: crate::model::provenance::CellKey,
+    text: &str,
+) -> Result<(), Error> {
+    let mut targets = Overrides::default();
+    targets.cells.insert(key, text);
+    // The body run editor already checked the change of text in this
+    // cell. Its field offsets move with that text, but no other field can.
+    if !source.fields().is_empty() {
+        super::run_fields::verify(source, candidate)?;
+        let indices = |p: &Package| -> Result<Vec<usize>, Error> {
+            let (t, r, c) = key;
+            let cell = p
+                .tables()
+                .get(t)
+                .and_then(|t| t.rows().get(r))
+                .and_then(|r| r.cells().get(c))
+                .ok_or(Error::PatchConflict)?;
+            Ok(cell
+                .story_events()
+                .iter()
+                .filter_map(|event| match event {
+                    crate::CellStoryEvent::Field(field) => Some(field.field_index),
+                    _ => None,
+                })
+                .collect())
+        };
+        targets.moved_fields = indices(source)?;
+        if targets.moved_fields != indices(candidate)? {
+            return Err(Error::unsupported_source(
+                "the edit would move a field outside its RTF cell",
+            ));
+        }
+    }
+    verify(source, candidate, &targets)
+}
+
+fn same_cell_format(
+    source: &Package,
+    candidate: &Package,
+    (t, r, c): crate::model::provenance::CellKey,
+    count: usize,
+) -> bool {
+    (0..count).all(|i| {
+        let Some(a) = source.cell_paragraph(t, r, c, i) else {
+            return false;
+        };
+        let Some(b) = candidate.cell_paragraph(t, r, c, i) else {
+            return false;
+        };
+        a.format().raw() == b.format().raw()
+            && a.run_count() == b.run_count()
+            && (0..a.run_count()).all(|j| {
+                a.run(j)
+                    .zip(b.run(j))
+                    .is_some_and(|(x, y)| x.text() == y.text() && x.same_format(y))
+            })
+    })
+}
+
 /// Compare the reparsed candidate with the source on every retained story.
-fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Result<(), Error> {
+fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> Result<(), Error> {
     let changed = |reason: &'static str| Error::unsupported_source(reason);
-    let overrides = Overrides::of(source, operations);
     if source.text() != candidate.text() || source.paragraph_count() != candidate.paragraph_count()
     {
         return Err(changed("destination edit changed the body story"));
@@ -623,12 +726,18 @@ fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Re
                 return Err(changed("destination edit changed the table structure"));
             }
             for (cell_index, (left, right)) in left.cells().iter().zip(right.cells()).enumerate() {
-                let expected = overrides
-                    .cells
-                    .get(&(table_index, row_index, cell_index))
-                    .copied()
-                    .unwrap_or_else(|| left.text());
+                let replacement = overrides.cells.get(&(table_index, row_index, cell_index));
+                let expected = replacement.copied().unwrap_or_else(|| left.text());
                 if right.text() != expected
+                    || (!overrides.cells.is_empty()
+                        && replacement.is_none()
+                        && (left.paragraphs() != right.paragraphs()
+                            || !same_cell_format(
+                                source,
+                                candidate,
+                                (table_index, row_index, cell_index),
+                                left.paragraphs().len(),
+                            )))
                     || left.nested_tables().len() != right.nested_tables().len()
                     || left.right_boundary() != right.right_boundary()
                     || left.merge() != right.merge()
@@ -729,10 +838,12 @@ fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Re
             .fields()
             .iter()
             .zip(candidate.fields())
-            .all(|(left, right)| {
+            .enumerate()
+            .all(|(i, (left, right))| {
                 left.instruction == right.instruction
                     && left.result == right.result
-                    && left.position == right.position
+                    && (left.position == right.position
+                        || overrides.moved_fields.binary_search(&i).is_ok())
             });
     if !annotations_equal
         || !fields_equal

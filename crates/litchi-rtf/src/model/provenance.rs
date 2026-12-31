@@ -12,6 +12,7 @@
 
 use std::ops::Range;
 
+pub(crate) mod grid;
 pub(crate) mod section;
 pub(crate) mod visibility;
 
@@ -96,6 +97,7 @@ pub(crate) struct TextProvenance {
     pub(crate) section_geometry: Vec<u8>,
     pub(crate) section_inheritance: Vec<u16>,
     cells: Vec<(CellKey, StorySource)>,
+    pub(crate) grid: Option<Box<grid::Grid>>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,
     annotations: Vec<(usize, StorySource)>,
