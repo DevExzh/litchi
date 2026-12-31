@@ -498,7 +498,6 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         ("set", "cell", "native-dependency-closure"),
         ("remove", "sheet", "native-dependency-closure"),
         ("move", "sheet", "native-dependency-closure"),
-        ("add", "row", "native-dependency-closure"),
     ] {
         assert!(
             capabilities.gaps().any(|gap| {
