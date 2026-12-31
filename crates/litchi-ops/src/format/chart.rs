@@ -2909,6 +2909,11 @@ impl ChartEdit {
         let reason = self.rebuild_format.map(admission::property);
         let original = &parsed.spec;
         let foreign = !authored && original.variant().kind.is_extended();
+        let header = if foreign {
+            self.header(xml, original)?
+        } else {
+            None
+        };
         let refused_key = foreign.then(|| self.rebuild_key(original)).flatten();
         let mut spec = self.rebuild.unwrap_or_else(|| parsed.spec.clone());
         if let Some(title) = self.title {
@@ -2978,7 +2983,16 @@ impl ChartEdit {
             admission::check(&spec, &self.requested)?;
             admission::extended(&mut spec, &mut self.axis_changes, &mut None)?;
             admission::resolve_palette(&mut spec);
-            return extended::patch(xml, original, &spec, refused_key, reason, self.formatting);
+            let source = header.as_ref().map_or(xml, |edited| edited.xml.as_slice());
+            return Ok(extended::patch(
+                source,
+                original,
+                &spec,
+                refused_key,
+                reason,
+                self.formatting,
+            )?
+            .or(header));
         }
         if !self.requested.is_empty() {
             admission::validate(&spec, &self.requested)?;

@@ -53,10 +53,6 @@ impl super::ChartEdit {
             .is_some_and(|s| s.variant() != original.variant())
         {
             Some("chartType")
-        } else if self.title.is_some() {
-            Some("title")
-        } else if self.legend.is_some() {
-            Some("legend")
         } else if self.categories.is_some() {
             Some("categories")
         } else if self.data_replaced {
@@ -135,7 +131,10 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
             );
             if (paints && area)
                 || format.is_some_and(FormatKey::is_axis)
-                || matches!(entry.spec.name, "axisTitle" | "catTitle")
+                || matches!(
+                    entry.spec.name,
+                    "axisTitle" | "catTitle" | "title" | "legend"
+                )
             {
                 return Err(super::Assigned::duplicate(entry.spec.name, key.as_str()));
             }

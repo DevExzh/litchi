@@ -83,6 +83,42 @@ pub(super) fn merge(spec: &mut Spec, format: Formatting) {
     title.color = font.color.or(title.color);
 }
 
+impl super::ChartEdit {
+    // Keep header-only edits independent of the plot. Office, for example,
+    // writes sunbursts without either axis and with multiple category levels.
+    pub(super) fn header(&mut self, xml: &[u8], old: &Spec) -> Result<Option<Edited>> {
+        let mut next = None;
+        if let Some(title) = self.title.take()
+            && (title.as_deref() != old.title()
+                || old.extended_settings().is_some_and(|s| s.stale_title))
+        {
+            next = Some(
+                Settings::patch_title(xml, title.as_deref()).map_err(|e| match e {
+                    litchi_drawingml::Error::Invalid(_) => admission::unsupported(
+                        "title",
+                        "the title is linked or has multiple text runs. Edit it in Office first",
+                    ),
+                    _ => super::native(e, "title"),
+                })?,
+            );
+        }
+        if let Some(legend) = self.legend.take()
+            && legend != old.legend()
+        {
+            next = Some(
+                Settings::patch_legend(next.as_deref().unwrap_or(xml), legend)
+                    .map_err(|e| super::native(e, "legend"))?,
+            );
+        }
+        Ok(next.map(|xml| Edited {
+            xml,
+            data_changed: false,
+            names_changed: false,
+            spec: None,
+        }))
+    }
+}
+
 /// Excel parts can carry formula caches and extension records the authoring
 /// model does not own. Keep each equal field's original XML spelling too.
 pub(super) fn patch(
