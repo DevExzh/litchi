@@ -1,7 +1,7 @@
 use super::{File, TEXT, open, same, set};
 
 #[test]
-fn table_frames_keep_the_grid_and_cell_text_updates_both_copies() {
+fn table_frames_keep_the_grid_and_visible_cell_edits_use_native_formatting() {
     use litchi_ppt::odraw::{Kind, RecordKind};
     let source = open(TEXT);
     let table = "/slide[3]/table[1]";
@@ -62,33 +62,71 @@ fn table_frames_keep_the_grid_and_cell_text_updates_both_copies() {
             expected[0].clear();
         } else if path == cell {
             expected[2].clear();
-            if edit == "text=Fruit" {
-                // Edits of the frame leave the grid alone. A text edit
-                // replaces its XML cell while keeping native row sizes.
-                let data = &actual[1];
-                assert_eq!(&data[..14], &before[1][..14]);
-                assert_eq!(&data[18..18 + rows], &before[1][18..18 + rows]);
-                let blob = &data[18 + rows..];
-                assert_eq!(
-                    u32::from_le_bytes(data[14..18].try_into().unwrap()) as usize,
-                    blob.len()
-                );
-                let reader = litchi_opc::phys_pkg::PhysPkgReader::new(
-                    blob,
-                    litchi_opc::SourceLimits::default(),
-                )
-                .unwrap();
-                let frame =
-                    String::from_utf8(reader.read_member("drs/e2oDoc.xml").unwrap()).unwrap();
-                assert!(frame.contains("<a:t>Fruit</a:t>"));
-                assert!(!frame.contains("<a:t>Item</a:t>"));
-                assert!(frame.contains("<a:t>Quantity</a:t>"));
-                expected[1].clone_from(data);
-            } else {
-                expected[1].clone_from(&table_props);
-            }
+            // Visible cells keep their formatted native content. PowerPoint
+            // must not prefer a cached unformatted copy of the table.
+            expected[1].clone_from(&table_props);
         }
         assert!(actual == expected, "{path} {edit}");
         same(&file, path, &[edit]);
+    }
+}
+
+const GRIDS: &str = "ole/ppt/powerpoint-grids.ppt";
+
+fn properties(file: &File, slide_no: usize, child: Option<usize>) -> Vec<u8> {
+    use litchi_ppt::odraw::{Kind, RecordKind};
+    let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let reader = package.presentation().unwrap();
+    let slide = reader.slide_at(slide_no - 1).unwrap().unwrap();
+    let drawing = slide.officeart_drawing().unwrap().unwrap();
+    let group = drawing
+        .shapes()
+        .iter()
+        .find(|s| s.kind() == Kind::Table)
+        .unwrap();
+    let shape = child.map_or(group, |i| &group.children()[i]);
+    shape
+        .meta()
+        .find(RecordKind::TertiaryOpt)
+        .unwrap()
+        .map(|r| r.data().to_vec())
+        .unwrap_or_default()
+}
+
+fn frame(file: &File, slide_no: usize) -> Option<String> {
+    let data = properties(file, slide_no, None);
+    let at = data.windows(4).position(|w| w == b"PK\x03\x04")?;
+    let reader =
+        litchi_opc::phys_pkg::PhysPkgReader::new(&data[at..], litchi_opc::SourceLimits::default())
+            .unwrap();
+    Some(String::from_utf8(reader.read_member("drs/e2oDoc.xml").unwrap()).unwrap())
+}
+
+fn cell(xml: &str, row: usize, col: usize) -> &str {
+    let row = xml.split("<a:tr ").nth(row).unwrap();
+    row.split("</a:tc>").nth(col - 1).unwrap()
+}
+
+#[test]
+fn visible_text_uses_native_runs_for_cell_and_row_sets() {
+    for (slide, suffix, key) in [
+        (1, "tr[1]/tc[1]", "text"),
+        (1, "tr[3]", "c2"),
+        (5, "tr[1]/tc[1]", "text"),
+    ] {
+        let file = open(GRIDS);
+        let path = format!("/slide[{slide}]/table[1]/{suffix}");
+        let updated = set(&file, &path, &[&format!("{key}=NEW1")]);
+        assert!(frame(&updated, slide).is_none(), "{path}");
+        let target = if key == "c2" {
+            format!("{path}/tc[2]")
+        } else {
+            path
+        };
+        let before = super::props(&file, &target);
+        let after = super::props(&updated, &target);
+        for p in ["align", "color", "size", "bold", "italic"] {
+            assert_eq!(before.get(p), after.get(p), "{target} {p}");
+        }
     }
 }

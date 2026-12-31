@@ -103,7 +103,7 @@ pub(super) fn cell_ids(
             reason: "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint",
         }));
     }
-    Ok((id, table.embedded_grid.map(|_| table.id())))
+    Ok((id, table.has_hidden_edges().then(|| table.id())))
 }
 
 fn unsupported() -> Error {
