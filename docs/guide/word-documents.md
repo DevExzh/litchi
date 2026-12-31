@@ -265,8 +265,8 @@ takes the first visible group's formatting.
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
 You can read, edit, add and remove paragraphs and runs by path.
-Find and replace searches only the body, so use `text` to change cell
-contents. Removing the last paragraph clears its text and keeps the cell mark.
+To limit find and replace to one outer cell, pass the exact path of the cell,
+one of its paragraphs or one of its runs. Removing the last paragraph clears its text and keeps the cell mark.
 
 ```sh
 litchi query report.rtf 'tc > p > r[bold=true]'
@@ -274,10 +274,28 @@ litchi set report.rtf '/body/tbl[1]/tr[1]/tc[2]/p[1]/r[1]' --prop text=Total
 litchi add report.rtf '/body/tbl[1]/tr[1]/tc[2]' --type paragraph --prop text=Tax
 ```
 
-You can replace cell text across paragraph resets and format merged cells
-and the outer rows of a table that contains another table. Use Word to
-edit the contents of a cell that holds a nested table. A dump keeps
-paragraph breaks in cell text and warns when it omits formatting.
+Add or remove a `cell` under a row, or use `column` under a table to
+insert, remove or move the same cell position across its rows. A new
+column repeats its `text` in each row. Placement by `--index` starts at
+zero and paths start at one. You can also use `--before` or `--after`
+with a sibling path. A column reports a width when all rows agree.
+
+```sh
+litchi add report.rtf '/body/tbl[1]' --type column --index 1 --prop width=72pt
+litchi move report.rtf '/body/tbl[1]/col[2]' --index 0
+litchi remove report.rtf '/body/tbl[1]/tr[2]/tc[1]'
+```
+
+For rows with different cell counts, edit individual cells. Keep at least
+one cell in each row. Moving a column must leave merged cells together.
+Insert an empty cell inside a horizontal merge to extend it, or insert
+outside the merge to add visible text.
+
+Query `tc > tbl > tr > tc` for inner cells. Set their text and formatting
+by continuing the outer cell path, for example
+`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. Use Word to change the
+structure of a row containing an inner table. A dump keeps paragraph
+breaks in outer cell text and warns about omitted formatting and inner tables.
 
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys

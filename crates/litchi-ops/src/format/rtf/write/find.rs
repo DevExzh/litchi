@@ -46,6 +46,19 @@ impl Rtf {
         limits: &SemanticLimits,
     ) -> Result<(Commit, usize)> {
         self.admit_edit()?;
+        if let Some(path) = target
+            .path()
+            .filter(|p| super::cell::applies(p, false) || super::cell::applies(p, true))
+        {
+            let mut count = 0;
+            let (commit, _) = super::cell::edit(
+                self,
+                path,
+                super::cell::Change::Find(spec, &mut count),
+                limits,
+            )?;
+            return Ok((commit, count));
+        }
         let replacement = surface::text_only(
             spec,
             FileFormat::Rtf,
@@ -65,8 +78,12 @@ impl Rtf {
                     })?;
                     wanted.push((paragraph, node.run_position()));
                 },
-                // RTF also has tables, stories, links, pictures, styles and
-                // lists; RTF find still searches body paragraphs only.
+                Kind::Cell => {
+                    return Err(Error::new(
+                        Code::UnsupportedType,
+                        "choose an exact outer RTF cell path for find and replace, or set the text of an inner cell directly",
+                    ));
+                },
                 _ => {
                     return Err(Error::new(
                         Code::UnsupportedType,
