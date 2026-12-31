@@ -202,22 +202,52 @@ impl StoryPlaces {
         moved: Option<&mut Vec<u8>>,
     ) -> Result<super::Splice, Error> {
         let p = self.cell_place(key)?;
-        if p.edges.open != 0 {
-            return Err(boundary());
-        }
+        let source = source_bytes(&self.package)?;
         let before = properties(&self.package, p.edges.before)?;
         let after = properties(&self.package, p.edges.after)?;
         if let Some(out) = moved {
-            out.extend_from_slice(br"{\pard\plain\intbl ");
+            out.extend_from_slice(br"{\pard\plain ");
             out.extend(p.prefix(&self.package)?);
+            out.extend_from_slice(br"\intbl ");
             out.extend_from_slice(
                 source_bytes(&self.package)?
                     .get(p.range.clone())
                     .ok_or_else(boundary)?,
             );
-            out.push(b'}');
+            out.extend(std::iter::repeat_n(b'}', usize::from(p.edges.open) + 1));
         }
-        Ok((p.range.clone(), controls(&self.package, before, after)?))
+        // Word can leave the character group open across following cells.
+        // Keep its original controls in place and take only the text and mark.
+        if p.edges.open != 0 {
+            let text = self
+                .package
+                .model()
+                .text_provenance()
+                .cell(key)
+                .and_then(|s| s.text.clone())
+                .unwrap_or(p.mark.start..p.mark.start);
+            if text.start < p.range.start || text.end > p.mark.start {
+                return Err(boundary());
+            }
+            let mut keep = source
+                .get(p.range.start..text.start)
+                .ok_or_else(boundary)?
+                .to_vec();
+            keep.extend_from_slice(source.get(text.end..p.mark.start).ok_or_else(boundary)?);
+            return Ok((p.range.clone(), keep));
+        }
+        let mut keep = controls(&self.package, before, after)?;
+        if keep.is_empty()
+            && needs_space(source.get(p.range.end))
+            && p.range
+                .start
+                .checked_sub(1)
+                .and_then(|i| source.get(i))
+                .is_some_and(u8::is_ascii_alphanumeric)
+        {
+            keep.push(b' ');
+        }
+        Ok((p.range.clone(), keep))
     }
 
     /// Read a top-level cell as a document. A read-only view shares the

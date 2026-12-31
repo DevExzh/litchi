@@ -132,3 +132,13 @@ fn column_warnings_keep_one_add_and_refuse_invalid_widths() {
         }
     }
 }
+
+#[test]
+fn removing_a_column_keeps_a_merged_label_and_the_following_row() {
+    let src=br"{\rtf1\ansi\trowd\trleft0\clmgf\clbrdrb\brdrs\brdrw10\cellx1500\clmrg\cellx3000\cellx4500\pard\intbl Merged\cell\cell Last\cell\row\trowd\trleft0\cellx1500\cellx3000\cellx4500\pard\intbl Xray\cell Yankee\cell Zulu\cell\row\pard\par}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    assert_eq!(
+        cells(&f.remove(COL).unwrap()),
+        ["Merged", "Last", "Yankee", "Zulu"]
+    );
+}

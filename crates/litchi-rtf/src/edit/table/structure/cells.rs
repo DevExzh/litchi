@@ -73,8 +73,22 @@ impl Cells<'_> {
                 Ok(None)
             },
             Self::Delete(at) if count > 1 && at < count => {
-                if row.cells()[at].merge().horizontal == Some(First) && continuation(at + 1) {
-                    if !row.cells()[at + 1].text().is_empty() {
+                if row
+                    .cells()
+                    .get(at)
+                    .ok_or_else(unsafe_row)?
+                    .merge()
+                    .horizontal
+                    == Some(First)
+                    && continuation(at + 1)
+                {
+                    if !row
+                        .cells()
+                        .get(at + 1)
+                        .ok_or_else(unsafe_row)?
+                        .text()
+                        .is_empty()
+                    {
                         return Err(merged());
                     }
                     return Ok(Some(at + 1));
@@ -82,7 +96,13 @@ impl Cells<'_> {
                 Ok(Some(at))
             },
             Self::Move(from, to) if from < count && to < count => {
-                if row.cells()[from].merge().horizontal.is_some()
+                if row
+                    .cells()
+                    .get(from)
+                    .ok_or_else(unsafe_row)?
+                    .merge()
+                    .horizontal
+                    .is_some()
                     || continuation(to + usize::from(from < to))
                 {
                     return Err(merged());
@@ -163,13 +183,14 @@ impl Cells<'_> {
             .iter()
             .position(|w| w.name.starts_with("cl") || matches!(w.control, C::CellX(_)))
             .ok_or_else(unsafe_row)?;
-        let start = words[first].span.start;
+        let (row_words, cell_words) = words.split_at_checked(first).ok_or_else(unsafe_row)?;
+        let start = cell_words.first().ok_or_else(unsafe_row)?.span.start;
         let end = words.last().ok_or_else(unsafe_row)?.span.end;
         let left = number(words, "trleft").unwrap_or(0);
         let mut previous = left;
         let mut parts = Vec::new();
         let mut cursor = start;
-        for part in words[first..].split_inclusive(|w| matches!(w.control, C::CellX(_))) {
+        for part in cell_words.split_inclusive(|w| matches!(w.control, C::CellX(_))) {
             let (last, controls) = part.split_last().ok_or_else(unsafe_row)?;
             let C::CellX(edge) = *last.control else {
                 return Err(unsafe_row());
@@ -188,17 +209,18 @@ impl Cells<'_> {
         let mut out = Vec::new();
         let mut edge = left;
         let bytes = input.as_bytes();
+        let raw = |r| bytes.get(r).ok_or_else(unsafe_row);
         for (at, old) in order.iter().enumerate() {
             let Some(i) = *old else {
                 let Self::Insert(_, _, width) = self else {
                     return Err(unsafe_row());
                 };
                 let index = at.min(parts.len() - 1);
-                for word in parts[index].1 {
+                for word in parts.get(index).ok_or_else(unsafe_row)?.1 {
                     if !matches!(word.control, C::TableCellMerge(..) | C::Unknown(..))
                         && !matches!(word.name, "clftsWidth" | "clwWidth")
                     {
-                        out.extend_from_slice(&bytes[word.span.clone()]);
+                        out.extend_from_slice(raw(word.span.clone())?);
                     }
                 }
                 if row
@@ -212,27 +234,37 @@ impl Cells<'_> {
                 boundary(&mut out, edge, width)?;
                 continue;
             };
-            let (range, controls, width, last, original) = &parts[i];
-            let unmerge = row.cells()[i].merge().horizontal == Some(First)
+            let (range, controls, width, last, original) = parts.get(i).ok_or_else(unsafe_row)?;
+            let unmerge = row
+                .cells()
+                .get(i)
+                .ok_or_else(unsafe_row)?
+                .merge()
+                .horizontal
+                == Some(First)
                 && !order.get(at + 1).is_some_and(|next| {
-                    next.is_none_or(|j| row.cells()[j].merge().horizontal == Some(Continuation))
+                    next.is_none_or(|j| {
+                        row.cells()
+                            .get(j)
+                            .is_some_and(|x| x.merge().horizontal == Some(Continuation))
+                    })
                 });
             let mut start = range.start;
             if unmerge {
                 for w in *controls {
                     if w.name == "clmgf" {
-                        out.extend_from_slice(&bytes[start..w.span.start]);
+                        out.extend_from_slice(raw(start..w.span.start)?);
                         start = w.span.end;
                     }
                 }
             }
-            out.extend_from_slice(&bytes[start..range.end]);
+            out.extend_from_slice(raw(start..range.end)?);
             edge = edge.checked_add(*width).ok_or_else(unsafe_row)?;
             if edge == *original {
-                out.extend_from_slice(&bytes[last.span.clone()]);
+                out.extend_from_slice(raw(last.span.clone())?);
             } else {
                 out.extend_from_slice(format!(r"\cellx{edge}").as_bytes());
-                if bytes[last.span.end - 1] == b' ' {
+                if bytes.get(last.span.end - 1) == Some(&b' ') {
                     out.push(b' ');
                 }
             }
@@ -245,7 +277,7 @@ impl Cells<'_> {
             .filter(|n| *n <= 31680 && edge <= 31680)
             .ok_or_else(unsafe_row)?;
         if number(words, "trftsWidth") == Some(3) && edge != previous {
-            for w in &words[..first] {
+            for w in row_words {
                 if w.name == "trwWidth" {
                     edits.push((w.span.clone(), format!(r"\trwWidth{width} ").into_bytes()));
                 }
@@ -268,8 +300,7 @@ impl Cells<'_> {
         if order.len() != b.cell_count() || a.layout() != b.layout() || a.borders() != b.borders() {
             return false;
         }
-        for (j, old) in order.iter().enumerate() {
-            let y = &b.cells()[j];
+        for (j, (old, y)) in order.iter().zip(b.cells()).enumerate() {
             let Some(i) = *old else {
                 if !matches!(self,Self::Insert(_,s,w) if y.text()==s && y.preferred_width().and_then(|p|p.value())==Some(w))
                 {
@@ -277,7 +308,9 @@ impl Cells<'_> {
                 }
                 continue;
             };
-            let x = &a.cells()[i];
+            let Some(x) = a.cells().get(i) else {
+                return false;
+            };
             if x.text() != y.text()
                 || x.layout() != y.layout()
                 || x.shading() != y.shading()
