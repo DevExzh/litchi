@@ -756,12 +756,14 @@ fn removing_consecutive_rows_keeps_the_last_rows_font_on_the_empty_mark() {
             r"\pard\plain\f0\fs30\b\cf1\intbl B\cell{\trowd\cellx2000\row }",
         ),
     );
-    let file = open_bytes(src.as_bytes()).unwrap();
-    let mark = r"\pard\qc{\par}";
-    let font = inherited_at(&file, mark);
-    assert_eq!((&*font.0, font.1, font.2), ("Arial", 30, true));
-    let removed = file.remove("/body/tbl[1]").unwrap();
-    assert_eq!(inherited_at(&removed, mark), font);
+    for input in [&src, &src.replace(r"\row \pard", r"\row \pard\pard")] {
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let mark = r"\pard\qc{\par}";
+        let font = inherited_at(&file, mark);
+        assert_eq!((&*font.0, font.1, font.2), ("Arial", 30, true));
+        let removed = file.remove("/body/tbl[1]").unwrap();
+        assert_eq!(inherited_at(&removed, mark), font);
+    }
 }
 
 #[test]

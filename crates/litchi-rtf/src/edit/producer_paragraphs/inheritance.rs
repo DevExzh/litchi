@@ -93,14 +93,17 @@ impl RowCharacters {
         let start = self
             .skipped
             .take()
-            .filter(|s| s.end == row.start)
+            .filter(|s| s.contains(&row.start))
             .map_or(row.start, |s| s.start);
         let mut next = bytes.get(row.end..).unwrap_or_default().trim_ascii_start();
-        let following = bytes.len() - next.len();
         while let Some(rest) = next.strip_prefix(br"\pard") {
             next = rest.trim_ascii_start();
         }
-        if !next.starts_with(br"\plain") && !next.starts_with(b"}") {
+        if next.starts_with(br"\plain") {
+            // The row starts at the last \pard. All preceding paragraph
+            // resets leave the character state unchanged.
+            self.skipped = Some(start..bytes.len() - next.len());
+        } else if !next.starts_with(b"}") {
             let at = self
                 .controls
                 .partition_point(|(span, _)| span.start < start);
@@ -112,8 +115,6 @@ impl RowCharacters {
                 false,
                 &mut out,
             );
-        } else {
-            self.skipped = Some(start..following);
         }
         out
     }
