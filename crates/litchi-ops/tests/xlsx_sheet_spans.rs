@@ -24,7 +24,12 @@ fn source() -> Vec<u8> {
         <dataValidations count="1"><dataValidation type="custom" sqref="C2"><formula1>SUM(Red:Blue!C1)</formula1></dataValidation></dataValidations>"#;
     let names =
         r#"<definedNames><definedName name="Total">SUM(Red:Blue!D1)</definedName></definedNames>"#;
-    let sheet = xml(&package, CALC).replace("<sheetData/>", data);
+    let sheet = xml(&package, CALC)
+        .replace("<sheetData/>", data)
+        .replace("dimension ref=\"A1\"", "dimension ref=\"A1:C2\"")
+        .lines()
+        .map(str::trim)
+        .collect::<String>();
     let book = xml(&package, BOOK).replace("</sheets>", &format!("</sheets>{names}"));
     package
         .replace_part_payloads(vec![
@@ -98,7 +103,7 @@ fn crossing_depends_on_the_moved_tab_and_reaches_all_formula_owners() {
 }
 
 #[test]
-fn inserting_inside_a_span_recalculates_without_rewriting_the_sheet() {
+fn inserting_inside_a_span_clears_only_the_affected_formula_results() {
     let mut add = BatchItem::new("add");
     add.parent = Some("/".into());
     add.kind = Some("sheet".into());
@@ -106,7 +111,11 @@ fn inserting_inside_a_span_recalculates_without_rewriting_the_sheet() {
     add.after = Some("/Red".into());
     let package = check(add);
     let original = OpcPackage::from_bytes(&source(), Default::default()).unwrap();
-    assert_eq!(xml(&package, CALC), xml(&original, CALC));
+    let expected = xml(&original, CALC)
+        .replace("<v>11</v>", "")
+        .replace("<v>111</v>", "")
+        .replace("<v>22</v>", "");
+    assert_eq!(xml(&package, CALC), expected);
 }
 
 #[test]

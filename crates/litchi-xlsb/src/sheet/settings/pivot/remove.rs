@@ -184,7 +184,7 @@ impl Package {
         let ordinal = book
             .worksheet_for_catalog_position(sheet)
             .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
-        super::cells(
+        let readers = super::cells(
             &mut stage,
             &old.owner,
             &book,
@@ -201,7 +201,7 @@ impl Package {
         stage.touch(&old.owner);
         stage.remove_part(&old.uri)?;
         old.release_cache(&mut stage, &book)?;
-        recalculate(stage, &book, options)
+        recalculate(stage, &book, options, readers)
     }
 }
 
@@ -404,12 +404,13 @@ fn controls(
 
 // Formula results elsewhere in the workbook may refer to the old report.
 #[inline(never)]
-pub(super) fn recalculate(staged: Staged, book: &Workbook, options: EditOptions) -> Result<Commit> {
-    let calc = book
-        .calc()
-        .clone()
-        .with_opt(crate::calc::Opts::FULL_ON_LOAD, true)?;
+pub(super) fn recalculate(
+    staged: Staged,
+    book: &Workbook,
+    options: EditOptions,
+    readers: Vec<super::super::OutdatedResult>,
+) -> Result<Commit> {
     let mut edit = super::super::Edit::over(staged, options);
-    edit.set_workbook_settings(None, Some(&calc))?;
+    edit.discard(readers, book)?;
     edit.commit()
 }
