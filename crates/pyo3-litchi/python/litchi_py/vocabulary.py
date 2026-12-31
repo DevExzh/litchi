@@ -3390,7 +3390,7 @@ ColumnProps = TypedDict(
         "hidden": bool,
         "name": str,
         "text": str,
-        "width": Union[int, float, str],
+        "width": Union[int, float, str, Length],
     },
     total=False,
 )
