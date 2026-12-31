@@ -1,7 +1,7 @@
 //! Cell style edits beside extension data owned by the source workbook.
 
 use super::{File, FileFormat, create, member, open_bytes_owner, settings};
-use litchi_ops::{BatchItem, BatchMode, Code, ItemResult, PropValue, Props, batch};
+use litchi_ops::{BatchItem, BatchMode, ItemResult, PropValue, Props, batch};
 
 const AT: &str = "/Sheet1/A1";
 const STYLES: &str = "xl/styles.xml";
@@ -37,7 +37,7 @@ fn a_hidden_border_color_gets_a_line_and_clearing_keeps_the_unknown_bytes() {
 }
 
 #[test]
-fn gradient_recolor_keeps_stop_extensions_and_warns_before_removing_the_stop() {
+fn gradient_changes_preserve_extension_owners_and_keep_the_source_fill() {
     let source = create(FileFormat::Xlsx)
         .unwrap()
         .set(
@@ -52,6 +52,10 @@ fn gradient_recolor_keeps_stop_extensions_and_warns_before_removing_the_stop() {
             .replace(
                 r#"<stop position="0">"#,
                 r#"<stop position="0" custom='keep'>"#,
+            )
+            .replace(
+                r#"<stop position="1">"#,
+                r#"<stop position="1" end='keep'>"#,
             )
             .replace(
                 r#"<color rgb="FFFF0000"/>"#,
@@ -76,9 +80,28 @@ fn gradient_recolor_keeps_stop_extensions_and_warns_before_removing_the_stop() {
         ("bG", "#222222"),
         ("FiLl", "radial:#222222-#333333-#444444"),
     ] {
-        let err = file.set(AT, Props::from_wire([(name, color)])).unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedProperty);
-        assert_eq!(err.property_wire(), Some(name));
+        let changed = file.set(AT, Props::from_wire([(name, color)])).unwrap();
+        let after = changed.to_bytes().unwrap();
+        assert_eq!(
+            changed
+                .set(AT, Props::from_wire([(name, color)]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            after
+        );
+        let styles = String::from_utf8(member(&after, STYLES)).unwrap();
+        assert!(styles.contains(r#"<color rgb="FFFF0000"><extra/></color>"#));
+        if color.starts_with("radial") {
+            assert!(styles.contains(
+                r#"<stop position="0" custom='keep'><color rgb="FF222222"><extra/></color>"#
+            ));
+            assert!(styles.contains(r#"<stop position="0.5"><color rgb="FF333333"/></stop>"#));
+            assert!(styles.contains(r#"<stop position="1" end='keep'><color rgb="FF444444"/>"#));
+        } else {
+            assert!(styles.contains(r#"<fgColor rgb="FF222222"/>"#));
+            assert_eq!(styles.matches("custom='keep'").count(), 1);
+        }
         for pairs in [
             [(name, color), ("value", "saved")],
             [("value", "saved"), (name, color)],
@@ -87,7 +110,7 @@ fn gradient_recolor_keeps_stop_extensions_and_warns_before_removing_the_stop() {
             item.path = Some(AT.into());
             item.props = Some(Props::from_wire(pairs));
             let single = file.apply_with(&item, &opts).unwrap();
-            assert_eq!(single.value().warnings[0].property_wire(), Some(name));
+            assert!(single.value().warnings.is_empty());
             assert_eq!(
                 single
                     .file()
@@ -104,7 +127,9 @@ fn gradient_recolor_keeps_stop_extensions_and_warns_before_removing_the_stop() {
                 let ItemResult::Applied(result) = &batch.value()[0] else {
                     panic!("value edit failed")
                 };
-                assert_eq!(result.warnings[0].property_wire(), Some(name));
+                assert!(result.warnings.is_empty());
+                let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+                assert_eq!(undone.to_bytes().unwrap(), file.to_bytes().unwrap());
                 assert_eq!(
                     batch.file().to_bytes().unwrap(),
                     single.file().to_bytes().unwrap()
@@ -127,7 +152,17 @@ fn pattern_recolor_preserves_extensions_on_the_foreground() {
             r#"<fgColor rgb="FF123456" custom='keep'><extra/></fgColor>"#,
         );
     });
-    let colored = open_bytes_owner(bytes, false)
+    let file = open_bytes_owner(bytes, false);
+    let gradient = file
+        .set(
+            AT,
+            Props::from_wire([("fill", "gradient;FF0000;0000FF;45")]),
+        )
+        .unwrap();
+    let styles = String::from_utf8(member(&gradient.to_bytes().unwrap(), STYLES)).unwrap();
+    assert_eq!(styles.matches("custom='keep'><extra/>").count(), 1);
+    assert!(styles.contains("<gradientFill "));
+    let colored = file
         .set(AT, Props::from_wire([("fill", "#998877")]))
         .unwrap();
     let styles = String::from_utf8(member(&colored.to_bytes().unwrap(), STYLES)).unwrap();
