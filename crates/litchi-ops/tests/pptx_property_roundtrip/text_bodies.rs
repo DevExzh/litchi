@@ -354,3 +354,73 @@ fn empty_text_box_retains_character_format_in_the_paragraph_mark() {
         }
     }
 }
+
+#[test]
+fn dump_reports_only_the_omitted_placeholder_settings() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    let deck = blank
+        .add(
+            "/",
+            litchi_ops::NewNode::wire("slide").prop(litchi_ops::Key::wire("title"), "Keep"),
+        )
+        .unwrap()
+        .file;
+    let original = deck.dump().unwrap();
+    assert!(
+        !original
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("text frames and drawings")
+                || matches!(w.property_wire(), Some("margin" | "valign")))
+    );
+    let trivia = edit_part(
+        &deck.to_bytes().unwrap(),
+        "/ppt/slideLayouts/slideLayout2.xml",
+        |xml| xml.replacen("<p:spTree>", "<p:spTree><!--layout-->", 1),
+    );
+    assert!(
+        !open_bytes(trivia)
+            .unwrap()
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("text frames and drawings"))
+    );
+    for (key, val) in [("margin", "8pt"), ("valign", "bottom")] {
+        let changed = deck.set(SHAPE, Props::from_wire([(key, val)])).unwrap();
+        let dump = changed.dump().unwrap();
+        let frames = dump
+            .warnings()
+            .iter()
+            .filter_map(|w| w.property_wire())
+            .filter(|k| matches!(*k, "margin" | "valign"))
+            .collect::<Vec<_>>();
+        assert_eq!(frames, [key]);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let restored = blank.batch(dump.items(), mode).unwrap();
+            assert_eq!(
+                restored
+                    .file()
+                    .get(SHAPE)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("Keep")
+            );
+        }
+    }
+    let customized = deck
+        .set(LAYOUT, Props::from_wire([("margin", "9pt")]))
+        .unwrap();
+    assert!(
+        customized
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("text frames and drawings"))
+    );
+}

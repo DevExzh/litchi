@@ -97,9 +97,6 @@ impl super::Node<'_> {
             if tree(xml).is_some_and(|shapes| TREES.contains(&shapes)) {
                 return false;
             }
-            if find(xml, b"bodyPr").is_some() && find(xml, b"nvSpPr").is_some() {
-                return true;
-            }
             if [
                 b"nvPicPr".as_slice(),
                 b"nvCxnSpPr",
@@ -111,14 +108,36 @@ impl super::Node<'_> {
             {
                 return true;
             }
-            let mut tags = find_iter(xml, b"nvSpPr");
+            // The enclosing tree can have a different ID, whitespace or
+            // other metadata without changing a single placeholder frame.
+            // Compare the text bodies themselves on that slower path.
+            static BODIES: std::sync::LazyLock<Vec<&[u8]>> = std::sync::LazyLock::new(|| {
+                TREES
+                    .iter()
+                    .flat_map(|tree| {
+                        find_iter(tree, b"<p:txBody").filter_map(|at| body(&tree[at..]))
+                    })
+                    .collect()
+            });
+            fn body(xml: &[u8]) -> Option<&[u8]> {
+                let end = b"</p:txBody>";
+                xml.get(..find(xml, end)? + end.len())
+            }
+            let mut tags = find_iter(xml, b"nvSpPr").peekable();
             while let Some(start) = tags.next() {
                 let Some(end) = tags.next() else {
                     return true;
                 };
-                let body = &xml[start..end];
-                if find(body, b":ph").is_none() && find(body, b"<ph").is_none() {
+                let nv = &xml[start..end];
+                if find(nv, b":ph").is_none() && find(nv, b"<ph").is_none() {
                     return true;
+                }
+                let shape = &xml[end..tags.peek().copied().unwrap_or(xml.len())];
+                if find(shape, b"bodyPr").is_some() {
+                    let frame = find(shape, b"<p:txBody").and_then(|at| body(&shape[at..]));
+                    if !frame.is_some_and(|frame| BODIES.contains(&frame)) {
+                        return true;
+                    }
                 }
             }
             false

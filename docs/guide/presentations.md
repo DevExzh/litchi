@@ -555,7 +555,9 @@ by the path returned from the add. If a placeholder supplies a slide's
 title or other content, the error lists the slides that use it. Change
 their layout or remove the corresponding slide placeholders first.
 Dump replay uses the destination presentation’s masters and layouts. A
-warning identifies omitted master and layout drawings.
+warning identifies omitted text frames and drawings on masters and layouts.
+For slide placeholders, the dump reports any margins or vertical anchors
+that replay would leave out.
 
 ```sh
 litchi add deck.pptx '/slideMaster[1]' --type textbox --prop text=Draft --prop width=3cm --prop height=1cm --index 0
@@ -1219,6 +1221,11 @@ Set `margin`, `wrap`, `autoFit`, `valign` or `columns` on a placeholder such
 as `/slideMaster[1]/shape[1]` or `/slideLayout[1]/placeholder[1]`.
 PowerPoint inherits each setting through the layout unless the slide
 overrides it. The writable properties show local settings.
+
+Setting character or paragraph formatting on a title or body placeholder
+of a slide master also changes the defaults for slides that inherit that
+style. Set the formatting on a layout placeholder to limit it to that layout.
+Formatting an empty text box sets the paragraph mark for future text.
 
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
