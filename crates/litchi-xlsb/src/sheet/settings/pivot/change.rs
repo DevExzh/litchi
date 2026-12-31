@@ -137,7 +137,7 @@ impl Package {
                     }
                 }
             }
-            cells(
+            let readers = cells(
                 &mut stage, &old.owner, &book, ordinal, &new.areas, &areas, new.cells,
             )?;
             let (id, cache) = parts::cache(&mut stage, &source)?;
@@ -189,7 +189,7 @@ impl Package {
                 old.cache = cache;
             }
             old.settings(&mut stage, &book, &presentation)?;
-            return super::remove::recalculate(stage, &book, options);
+            return super::remove::recalculate(stage, &book, options, readers);
         }
         old.settings(&mut stage, &book, &request.settings)?;
         Ok(Commit::new(stage.commit_with_snapshot_limit(

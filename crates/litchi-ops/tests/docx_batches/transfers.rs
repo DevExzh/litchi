@@ -3,6 +3,53 @@ use super::{BatchMode, Code, SemanticLimits, applied, failed, items, layout_valu
 use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{EditOptions, File};
 
+use std::{
+    collections::BTreeMap,
+    io::{Cursor, Read as _},
+};
+
+#[path = "transfers/boxes.rs"]
+mod boxes;
+#[path = "transfers/ranges.rs"]
+mod ranges;
+#[path = "transfers/related.rs"]
+mod related;
+#[path = "transfers/whole.rs"]
+mod whole;
+
+fn parts(file: &File) -> BTreeMap<String, Vec<u8>> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    (0..zip.len())
+        .map(|i| {
+            let mut e = zip.by_index(i).unwrap();
+            let mut b = Vec::new();
+            e.read_to_end(&mut b).unwrap();
+            (e.name().unwrap().into_owned(), b)
+        })
+        .collect()
+}
+
+fn check(file: &File, json: &str) -> File {
+    let input = items(json);
+    let mut single = file.clone();
+    for item in &input {
+        single = single.apply(item).unwrap().into_file();
+    }
+    let bytes = single.to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(&input, mode).unwrap();
+        assert!(edit.value().iter().all(|item| applied(item).changed));
+        assert_eq!(parts(edit.file()), parts(&single));
+        let undo = edit.patch().inverse().apply(edit.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+        assert_eq!(
+            edit.patch().apply(&undo).unwrap().to_bytes().unwrap(),
+            edit.file().to_bytes().unwrap()
+        );
+    }
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
 fn content(file: &File, path: &str) -> String {
     file.get(litchi_ops::path::raw::path(path).unwrap())
         .unwrap()

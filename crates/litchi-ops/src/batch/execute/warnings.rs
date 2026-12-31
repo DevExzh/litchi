@@ -66,7 +66,7 @@ pub(super) fn apply_item(
         // changed. When the main story was empty, keep its successful
         // no-op and report any blocked secondary stories as warnings.
         #[cfg(feature = "docx")]
-        if !warnings.is_empty() {
+        if format == Some(litchi_core::FileFormat::Docx) && !warnings.is_empty() {
             // The action is supported. Pending markers are a limitation of
             // this document, distinct from an ignored chart default.
             // A text box disagreement is already a capability warning, even

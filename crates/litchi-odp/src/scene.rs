@@ -407,6 +407,13 @@ pub enum FrameContent {
     Other,
 }
 
+/// A direct SVG child, recorded under its resolved namespace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Label {
+    text: Box<str>,
+    range: Range<usize>,
+}
+
 /// One drawing object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
@@ -431,8 +438,9 @@ pub struct Object {
     pub(crate) height: Option<String>,
     pub(crate) transform: Option<String>,
     pub(crate) href: Option<String>,
-    pub(crate) title: Option<String>,
-    pub(crate) description: Option<String>,
+    protected_labels: [bool; 2],
+    pub(crate) title: Option<Label>,
+    pub(crate) description: Option<Label>,
     pub(crate) story: Option<Story>,
     pub(crate) table: Option<Table>,
     pub(crate) children: Vec<Object>,
@@ -597,13 +605,13 @@ impl Object {
     /// The `svg:title` alternative text.
     #[must_use]
     pub fn title(&self) -> Option<&str> {
-        self.title.as_deref()
+        self.title.as_ref().map(|l| l.text.as_ref())
     }
 
     /// The `svg:desc` description.
     #[must_use]
     pub fn description(&self) -> Option<&str> {
-        self.description.as_deref()
+        self.description.as_ref().map(|l| l.text.as_ref())
     }
 
     /// The object's text story: a frame's `draw:text-box`, or the

@@ -80,8 +80,22 @@ impl Package {
         header: Option<bool>,
         options: EditOptions,
     ) -> Result<(crate::opc::Commit, bool)> {
+        self.sort_rows_reporting_keys(position, range, keys, header, options, None)
+    }
+
+    /// Report the first discarded key used for ordering in a batch.
+    #[doc(hidden)]
+    pub fn sort_rows_reporting_keys(
+        &self,
+        position: usize,
+        range: Option<Rect>,
+        keys: &[Key],
+        header: Option<bool>,
+        options: EditOptions,
+        used: Option<&mut Option<Address>>,
+    ) -> Result<(crate::opc::Commit, bool)> {
         let mut staged = Staged::new_with_options(self, "sort", options)?;
-        let skipped = self.apply_sort(&mut staged, position, range, keys, header)?;
+        let skipped = self.apply_sort(&mut staged, position, range, keys, header, used)?;
         Ok((crate::opc::Commit::new(staged.commit()?), skipped))
     }
 
@@ -92,6 +106,7 @@ impl Package {
         range: Option<Rect>,
         keys: &[Key],
         header: Option<bool>,
+        used: Option<&mut Option<Address>>,
     ) -> Result<bool> {
         let uri = staged.worksheet(position)?;
         let book = self.workbook_ref();
@@ -176,7 +191,7 @@ impl Package {
                 return Err(refused("cannot sort a pivot table result"));
             }
         }
-        let order = Order::new(&sheet, area, keys, book.date_system())?;
+        let order = Order::new(&sheet, area, keys, book, used)?;
         if same.is_some() && !order.changed() {
             return Ok(false);
         }
@@ -210,7 +225,13 @@ impl Package {
         }
         staged.replace_blob(&uri, bytes)?;
         if order.changed() {
-            crate::workbook::edit::arrays::invalidate_region(book, staged, position, &[area])?;
+            crate::workbook::edit::arrays::invalidate_parts(
+                book,
+                staged,
+                crate::workbook::edit::arrays::Event::Sort(position, area, &|row| {
+                    order.destination(row)
+                }),
+            )?;
         }
         Ok(skipped)
     }

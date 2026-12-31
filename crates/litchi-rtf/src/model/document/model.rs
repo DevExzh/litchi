@@ -202,7 +202,7 @@ pub struct Tree<'a> {
     /// Extracted tables
     tables: Vec<super::super::table::Table<'a>>,
     /// Source provenance of destination text stories.
-    text_provenance: crate::model::provenance::TextProvenance,
+    pub(in crate::model) text_provenance: crate::model::provenance::TextProvenance,
     /// Extracted pictures
     pictures: Vec<super::super::picture::Picture<'a>>,
     /// Positional body picture wrappers referencing `pictures`.
@@ -638,7 +638,7 @@ impl<'a> Tree<'a> {
             &tokens,
             &token_spans,
             input,
-            limits,
+            options,
             &lexer_report,
             retain_ordinary_body_source_span,
             base,
@@ -698,19 +698,21 @@ impl<'a> Tree<'a> {
         tokens: &[crate::lexer::Token<'_>],
         token_spans: &[Range<usize>],
         input: &str,
-        limits: SourceLimits,
+        options: OpenOptions,
         lexer_report: &crate::leniency::ToleranceReport,
         retain_ordinary_body_source_span: bool,
         base: Option<&Tree<'static>>,
         observe: &mut dyn FnMut(usize),
     ) -> crate::Result<Tree<'static>> {
+        let limits = options.source_limits_value();
         let mut uninterpretable = Vec::new();
         loop {
             let attempt = Bump::new();
             let parser = Parser::new_with_source(tokens, token_spans, input, &attempt, limits)
                 .with_tolerance_report(lexer_report.clone())
                 .with_uninterpretable_groups(uninterpretable.clone())
-                .with_base(base);
+                .with_base(base)
+                .with_cell_edits(options.cell_edits);
             let mut retainable = None;
             let parsed = parser.parse_reporting_failure(&mut retainable);
             observe(attempt.allocated_bytes());
@@ -6719,7 +6721,7 @@ mod retry_tests {
             &tokens,
             &spans,
             source,
-            limits,
+            options,
             &report,
             false,
             None,

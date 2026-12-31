@@ -63,6 +63,30 @@ pub(crate) struct StatsJson {
     consecutive_spaces: usize,
 }
 
+// Field results occupy no bytes in the paragraph. Walk them once and
+// allocate only where a result actually interrupts the body text.
+fn with_fields(
+    p: litchi_rtf::text::Paragraph<'_>,
+    fields: &mut std::iter::Peekable<impl Iterator<Item = (usize, usize, String)>>,
+) -> Option<String> {
+    let range = p.text_range();
+    let belongs = |&(_, at, _): &(usize, usize, String)| range.start <= at && at <= range.end;
+    if !fields.peek().is_some_and(belongs) {
+        return None;
+    }
+    let text = p.to_text();
+    let mut out = String::new();
+    let mut start = 0;
+    while let Some((_, at, field)) = fields.next_if(belongs) {
+        let end = at - range.start;
+        out.push_str(text.get(start..end)?);
+        out.push_str(&field);
+        start = end;
+    }
+    out.push_str(text.get(start..)?);
+    Some(out)
+}
+
 /// Build the requested JSON projection directly from native paragraph views.
 pub(crate) fn view_json(doc: &Rtf, mode: Mode) -> Result<Json> {
     let paragraphs = doc.0.package.body().paragraphs();
@@ -70,18 +94,27 @@ pub(crate) fn view_json(doc: &Rtf, mode: Mode) -> Result<Json> {
     match mode {
         Mode::Text => {
             let mut elements = Vec::with_capacity(count + doc.package().tables().len());
+            let mut fields = doc.package().body_table_results().peekable();
             elements.extend(Body::visible(doc).map(|block| match block {
                 Block::Paragraph(i, paragraph) => TextElement {
                     path: format!("/body/p[{}]", i + 1),
                     kind: "paragraph",
-                    text: paragraph.to_text(),
+                    text:
+                        with_fields(paragraph, &mut fields).unwrap_or_else(|| paragraph.to_text()),
                 },
                 Block::Table(i, table) => TextElement {
                     path: format!("/body/tbl[{}]", i + 1),
                     kind: "table",
-                    text: TableText(table).to_string(),
+                    text: TableText(table, doc.package().leading_cell_field_text(i)).to_string(),
                 },
             }));
+            for (i, _, text) in fields {
+                elements.push(TextElement {
+                    path: format!("/field[{}]", i + 1),
+                    kind: "field",
+                    text,
+                });
+            }
             Ok(Json::Text(TextJson {
                 total_elements: elements.len(),
                 elements,
@@ -136,21 +169,37 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Rtf, mode: Mode, out: &mut W) -> Resu
     let paragraphs = doc.0.package.body().paragraphs();
     match mode {
         Mode::Text | Mode::Annotated => {
+            let mut fields = doc.package().body_table_results().peekable();
             for block in Body::visible(doc) {
                 match block {
                     Block::Paragraph(i, p) => {
                         if mode == Mode::Annotated {
                             write!(out, "[/body/p[{}]] ", i + 1).map_err(sink)?;
                         }
-                        writeln!(out, "{p}").map_err(sink)?;
+                        if let Some(text) = with_fields(p, &mut fields) {
+                            writeln!(out, "{text}").map_err(sink)?;
+                        } else {
+                            writeln!(out, "{p}").map_err(sink)?;
+                        }
                     },
                     Block::Table(i, t) => {
                         if mode == Mode::Annotated {
                             write!(out, "[/body/tbl[{}]] ", i + 1).map_err(sink)?;
                         }
-                        writeln!(out, "{}", TableText(t)).map_err(sink)?;
+                        writeln!(
+                            out,
+                            "{}",
+                            TableText(t, doc.package().leading_cell_field_text(i))
+                        )
+                        .map_err(sink)?;
                     },
                 }
+            }
+            for (i, _, text) in fields {
+                if mode == Mode::Annotated {
+                    write!(out, "[/field[{}]] ", i + 1).map_err(sink)?;
+                }
+                writeln!(out, "{text}").map_err(sink)?;
             }
         },
         Mode::Outline => {
@@ -170,10 +219,13 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Rtf, mode: Mode, out: &mut W) -> Resu
     Ok(())
 }
 
-struct TableText<'a>(&'a litchi_rtf::Table<'a>);
+struct TableText<'a>(&'a litchi_rtf::Table<'a>, Option<std::borrow::Cow<'a, str>>);
 
 impl fmt::Display for TableText<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(text) = &self.1 {
+            f.write_str(text)?;
+        }
         for (r, row) in self.0.rows().iter().enumerate() {
             if r != 0 {
                 f.write_str("\n")?;
@@ -190,7 +242,7 @@ impl fmt::Display for TableText<'_> {
                     {
                         f.write_str("\n")?;
                     }
-                    TableText(&nested.table).fmt(f)?;
+                    TableText(&nested.table, None).fmt(f)?;
                     start = nested.text_offset;
                     if start < cell.text().len() && !cell.text()[start..].starts_with('\n') {
                         f.write_str("\n")?;
