@@ -4734,8 +4734,15 @@ impl Edit {
                 }
             }
             let mut effective_cells = BTreeMap::new();
+            let mut cleared = super::super::arrays::Cleared::default();
+            let large = cells.len() > MAX_VALIDATED_STORE_HANDOFF_CELLS;
             for (address, action) in cells {
                 let before = store.entry(address);
+                if large && cleared.defer(changes.len(), before, &action) {
+                    needs_recalculation = true;
+                    effective_cells.insert(address, action);
+                    continue;
+                }
                 if before.is_some_and(|stored| matches!(stored.cell, Cell::Unknown(_)))
                     && action.payload().is_some()
                 {
@@ -5018,6 +5025,7 @@ impl Edit {
                 after.ok_or_else(|| invalid("effective worksheet edit produced no bytes"))?;
             let compacted =
                 raw::compact::changed_worksheet(&after, "compact changed worksheet output")?;
+            cleared.record(&mut changes, &data.name, &base);
             // Verification order: the reduced readback when it is admitted;
             // otherwise the sparse streaming verifier for a large plain
             // worksheet with a payload-only cell edit; otherwise the complete

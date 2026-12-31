@@ -30,6 +30,12 @@ pub(super) fn source(
 ) -> Result<(Vec<u8>, &'static str, &'static str)> {
     let data = super::picture_source::image(src, maximum, format)
         .map_err(|error| error.with_property_wire(key))?;
+    #[cfg(any(feature = "docx", feature = "pptx"))]
+    let data = if matches!(format, FileFormat::Docx | FileFormat::Pptx) {
+        super::picture_source::visible_bitmap(data, maximum)
+    } else {
+        data
+    };
     // Word also supports metafiles and requires a longer raster signature.
     #[cfg(feature = "docx")]
     let raster = if format == FileFormat::Docx {

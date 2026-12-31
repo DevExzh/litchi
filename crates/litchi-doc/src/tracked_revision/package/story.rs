@@ -298,7 +298,7 @@ impl RevisionEditor {
 
     /// Whether the 0x01 at `cp` holds field data and no picture
     /// ([MS-DOC] 2.6.1, `sprmCFData`).
-    fn is_field_data(&self, cp: u32) -> Result<bool> {
+    pub(super) fn is_field_data(&self, cp: u32) -> Result<bool> {
         Ok(self
             .uniform_character_sprms(cp, cp + 1, &[SPRM_C_F_DATA])?
             .is_some_and(|sprm| sprm.last() == Some(&1)))
@@ -321,7 +321,7 @@ impl RevisionEditor {
         self.splice_checked(work, slot, part, (start, end), text)
     }
 
-    fn splice_checked(
+    pub(crate) fn splice_checked(
         &mut self,
         work: &mut Splices,
         slot: StorySlot,
