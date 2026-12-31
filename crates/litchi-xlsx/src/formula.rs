@@ -2,6 +2,9 @@
 
 /// Shared-formula expansion and reference translation.
 pub mod shared;
+mod validation;
+
+pub use validation::{has_unqualified_reference, validate_references};
 
 use litchi_core::xml::is_xml_char;
 use std::fmt;
