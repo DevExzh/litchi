@@ -921,7 +921,7 @@ impl Edit {
     ///
     /// Returns an error for a missing sheet or chart, or a signed workbook.
     pub fn remove(&mut self, sheet: usize, index: usize) -> Result<()> {
-        let (_, drawing, inventory) = self.frames(sheet)?;
+        let (worksheet, drawing, inventory) = self.frames(sheet)?;
         let frame = inventory
             .frames
             .get(index)
@@ -932,6 +932,9 @@ impl Edit {
         let mut staged = self.staged.clone();
         let mut removed = Vec::new();
         frames::detach(&mut staged, &drawing, &frame, chart, &mut removed).map_err(shared)?;
+        if crate::drawing::empty::unlink(&mut staged, &worksheet, &drawing)? {
+            self.touch(&worksheet);
+        }
         for part in &removed {
             self.touch(part);
         }

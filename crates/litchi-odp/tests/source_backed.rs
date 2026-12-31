@@ -486,23 +486,28 @@ fn source_facade_validates_metadata_like_the_owned_family() {
     let content = format!(
         r#"<office:document-content xmlns:office="{OFFICE}"><office:body><office:presentation/></office:body></office:document-content>"#
     );
-    let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
-    writer.set_mimetype(MIME).unwrap();
-    writer.add_file("content.xml", content.as_bytes()).unwrap();
-    writer
-        .add_file(
-            "meta.xml",
-            br#"<o:document-meta xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><o:meta><m:document-statistic m:page-count="-1"/></o:meta></o:document-meta>"#,
-        )
-        .unwrap();
-    let bytes = writer.finish_to_bytes().unwrap();
+    for (count, invalid) in [(-1, false), (-2, true)] {
+        let mut writer =
+            PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
+        writer.set_mimetype(MIME).unwrap();
+        writer.add_file("content.xml", content.as_bytes()).unwrap();
+        let metadata = format!(
+            r#"<o:document-meta xmlns:o="{OFFICE}" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><o:meta><m:document-statistic m:page-count="{count}"/></o:meta></o:document-meta>"#
+        );
+        writer.add_file("meta.xml", metadata.as_bytes()).unwrap();
+        let bytes = writer.finish_to_bytes().unwrap();
 
-    assert!(
-        Package::from_bytes(&bytes)
-            .and_then(|package| package.presentation())
-            .is_err()
-    );
-    assert!(SourceBackedPresentation::from_read_at(Arc::new(CountingSource::new(bytes))).is_err());
+        assert_eq!(
+            Package::from_bytes(&bytes)
+                .and_then(|package| package.presentation())
+                .is_err(),
+            invalid
+        );
+        assert_eq!(
+            SourceBackedPresentation::from_read_at(Arc::new(CountingSource::new(bytes))).is_err(),
+            invalid
+        );
+    }
 }
 
 #[test]

@@ -7,6 +7,7 @@ impl Transaction {
     pub(crate) fn set_shape_flip(
         &mut self,
         target: crate::text_edit::Target,
+        members: &[usize],
         horizontal: Option<bool>,
         vertical: Option<bool>,
     ) -> Result<()> {
@@ -24,12 +25,10 @@ impl Transaction {
         let slide = presentation
             .slide_at(source_position)?
             .ok_or(Error::Refused(Refusal::SlideNotFound { position }))?;
-        let shape = slide
-            .shapes()?
-            .get(target.shape().get())
-            .ok_or(Error::Refused(Refusal::ElementNotFound {
-                element: "shape",
-            }))?;
+        let shape = super::super::stacking::selected(&slide, target, members)?;
+        if !members.is_empty() {
+            super::super::stacking::check_preset(shape)?;
+        }
         let placeholder = matches!(shape, crate::shapes::ShapeEnum::Placeholder(_));
         let supports_flip = match shape {
             crate::shapes::ShapeEnum::Picture(picture) => {

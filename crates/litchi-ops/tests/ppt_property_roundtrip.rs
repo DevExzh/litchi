@@ -1,6 +1,9 @@
 //! Native PPT property round trips on producer-authored files.
 #![cfg(feature = "ppt")]
 
+#[path = "ppt_property_roundtrip/layout.rs"]
+mod layout;
+
 #[path = "ppt_property_roundtrip/master_background.rs"]
 mod master_background;
 
@@ -532,7 +535,9 @@ fn every_displayed_writable_property_round_trips_without_an_edit() {
                     let why = match result {
                         Ok(file) => {
                             let bytes = file.to_bytes().unwrap();
-                            if bytes != original {
+                            if bytes != original
+                                && !layout::check_override(name, &path, k, &value, &original, &file)
+                            {
                                 Some("rewritten".into())
                             } else if k == "text" && !values.contains_key(k) {
                                 (text(&file, &path) != value).then(|| "text changed".to_owned())
