@@ -171,10 +171,12 @@ are measured on the slide, including when the group is rotated or mirrored.
 The enclosing groups resize around their members. Use the group as the
 parent to add a shape, connector or picture. Removing one of the last two
 members dissolves the group and puts the remaining drawing in its place.
-Ungroup first to edit individual paragraphs, runs or links.
+Ungroup first to edit individual paragraphs, runs or links. For newer
+presets stored with a fallback outline, you can move, resize and restack
+the member. Use PowerPoint to change its appearance or text without
+losing the preset.
 
-Dumps can recreate flat
-groups of shapes and connectors, including rotated members. They warn
+Dumps can recreate flat groups of shapes and connectors, including rotated members. They warn
 when they skip a nested, rotated or mirrored group or one containing a
 picture. Near the replay limit, dumps give tables and pictures priority
 and report how many groups they leave out.

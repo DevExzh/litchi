@@ -26,6 +26,9 @@ impl Transaction {
             .slide_at(source_position)?
             .ok_or(Error::Refused(Refusal::SlideNotFound { position }))?;
         let shape = super::super::stacking::selected(&slide, target, members)?;
+        if !members.is_empty() {
+            super::super::stacking::check_preset(shape)?;
+        }
         let placeholder = matches!(shape, crate::shapes::ShapeEnum::Placeholder(_));
         let supports_flip = match shape {
             crate::shapes::ShapeEnum::Picture(picture) => {

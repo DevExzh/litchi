@@ -216,3 +216,13 @@ pub(super) fn selected<'a>(
             element: "shape",
         }))
 }
+
+pub(super) fn check_preset(shape: &ShapeEnum<'_>) -> Result<()> {
+    if matches!(shape,ShapeEnum::AutoShape(s) if s.newer_preset) {
+        return Err(Error::Refused(Refusal::UnsupportedElement {
+            element: "group member preset",
+            reason: "this change would replace a newer PowerPoint preset with its outline. Change its appearance or text in PowerPoint",
+        }));
+    }
+    Ok(())
+}

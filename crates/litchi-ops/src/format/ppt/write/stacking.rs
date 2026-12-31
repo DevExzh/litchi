@@ -84,6 +84,7 @@ pub(super) struct Member {
     language: Option<litchi_ppt::text_edit::TextLanguage>,
     text_key: Option<String>,
     frame_key: Option<String>,
+    preset_key: Option<String>,
 }
 
 fn member(
@@ -98,8 +99,15 @@ fn member(
     let kind = node.property_kind();
     let mut text_key = None;
     let mut frame_key = None;
+    let mut preset_key = None;
     for (k, _) in props.iter() {
         let key = k.as_str();
+        if !["x", "y", "width", "height", "zorder"]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+        {
+            preset_key.get_or_insert_with(|| key.to_owned());
+        }
         if spec::is_link_key(key) {
             return Err(unsupported(
                 key,
@@ -176,6 +184,7 @@ fn member(
         language,
         text_key,
         frame_key,
+        preset_key,
     };
     Ok(Prepared {
         fonts,
@@ -210,6 +219,18 @@ impl Member {
         if v.has_geometry() || v.flips != [None; 2] || !v.drawing.is_empty() || v.order.is_some() {
             edit.change_group_member(self.group, path, v.geometry, v.flips, &v.drawing, v.order)
                 .map_err(|err| {
+                    if let litchi_ppt::package::edit::Error::Native(
+                        litchi_ppt::slide_order::Error::Refused(
+                            litchi_ppt::slide_order::Refusal::UnsupportedElement {
+                                element: "group member preset",
+                                reason,
+                            },
+                        ),
+                    ) = &err
+                        && let Some(key) = &self.preset_key
+                    {
+                        return unsupported(key, reason);
+                    }
                     let e = super::native_edit_error(err);
                     if e.code() == Code::UnsupportedCapability
                         && let Some(key) = &self.frame_key

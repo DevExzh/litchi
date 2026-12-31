@@ -197,3 +197,34 @@ fn pictures_and_connectors_enter_the_selected_group() {
     }
     assert!(file.get(SLIDE).is_ok());
 }
+
+#[test]
+fn moving_a_newer_preset_preserves_its_design() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/unified-ops/ppt-groups/preset-groups.ppt").to_vec(),
+    )
+    .unwrap();
+    let child = "/slide[1]/group[1]/shape[1]";
+    let move_only = file
+        .set(child, Props::from_wire([("x", "75pt"), ("width", "250pt")]))
+        .unwrap();
+    for source in [&file, &move_only] {
+        let error = source
+            .set(child, Props::from_wire([("FiLl", "#112233")]))
+            .unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("FiLl"));
+        assert!(error.message().contains("preset"));
+    }
+    for mode in MODES {
+        let options = litchi_ops::batch::Options::new()
+            .unsupported(litchi_ops::batch::Unsupported::Warn)
+            .mode(mode);
+        let item = set(
+            child,
+            &[("FiLl", "#112233"), ("x", "75pt"), ("width", "250pt")],
+        );
+        let result = file.batch_with([item], &options).unwrap();
+        assert!(result.file().to_bytes().unwrap() == move_only.to_bytes().unwrap());
+    }
+}

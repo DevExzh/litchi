@@ -20,6 +20,7 @@ impl Transaction {
                 reason: "select a text box or an AutoShape inside the group",
             }));
         }
+        super::super::stacking::check_preset(shape)?;
         let id = shape.id();
         let formatting = *style != TextStyle::default() || language.is_some();
         if let Some(value) = text {

@@ -67,6 +67,20 @@ fn stored([x, y, w, h]: [f64; 4], angle: i32) -> Result<Anchor> {
 fn patch(record: &[u8], a: Anchor, space: Option<Anchor>) -> Result<Vec<u8>> {
     let before = header(record)?;
     anchor(before)?;
+    // A child anchor has a fixed-width payload. Changing just those
+    // coordinates keeps PowerPoint's alternate preset and its handles.
+    if space.is_none()
+        && let Some(field) = blank::find_nested(before, &[0xf00f])?
+    {
+        let payload = wire::payload(field)?;
+        if payload.len() != 16 {
+            return Err(ambiguous());
+        }
+        let start = payload.as_ptr() as usize - record.as_ptr() as usize;
+        let mut out = record.to_vec();
+        out[start..start + 16].copy_from_slice(&a.data().to_bytes());
+        return Ok(out);
+    }
     let mut updated = objects::filter(before, &mut |r| {
         let ty = wire::record_type(r)?;
         let mut rect = match ty {
@@ -84,7 +98,6 @@ fn patch(record: &[u8], a: Anchor, space: Option<Anchor>) -> Result<Vec<u8>> {
         Ok(Some(wire::rebuild(r, &rect.data().to_bytes())?))
     })?
     .ok_or_else(ambiguous)?;
-    wire::finish_drawing_edit(before, &mut updated, 0)?;
     if before.len() != record.len() {
         updated.extend_from_slice(&wire::payload(record)?[before.len()..]);
         updated = wire::rebuild(record, &updated)?;

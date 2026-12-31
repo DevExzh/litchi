@@ -148,13 +148,10 @@ impl Transaction {
         let slide = presentation
             .slide_at(source_position)?
             .ok_or(Error::Refused(Refusal::SlideNotFound { position }))?;
-        let (siblings, index) =
-            super::stacking::member(slide.shapes()?, target.shape().get(), members, None)?;
-        let shape = siblings
-            .get(index)
-            .ok_or(Error::Refused(Refusal::ElementNotFound {
-                element: "shape",
-            }))?;
+        let shape = super::stacking::selected(&slide, target, members)?;
+        if !members.is_empty() {
+            super::stacking::check_preset(shape)?;
+        }
         let id = if let Some((row, col)) = cell {
             self.table_cell_shape_id(target, row, col)?
         } else {

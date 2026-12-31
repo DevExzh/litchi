@@ -608,6 +608,8 @@ impl Slide<'_> {
                     escher_shape.native_kind().raw(),
                     escher_shape.props(),
                 );
+                autoshape.newer_preset = matches!(escher_shape.native_kind().raw(), 0 | 100)
+                    && crate::record_wire::has_metro_blob(escher_shape)?;
                 autoshape.set_decoded_text(Self::shape_text(escher_shape, outline, report)?);
                 Ok(Some(ShapeEnum::AutoShape(autoshape)))
             },
