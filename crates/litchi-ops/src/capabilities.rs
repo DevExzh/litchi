@@ -1970,7 +1970,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
-        reason: "Redirect complex chart formulas and other XML references in Excel before removing the sheet. Direct chart ranges can be removed.",
+        reason: "Redirect complex chart formulas and other XML references in Excel before removing the sheet.",
     },
     GapSpec {
         subject: Subject::Operation {
