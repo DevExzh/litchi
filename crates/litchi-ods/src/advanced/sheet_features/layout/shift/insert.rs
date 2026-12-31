@@ -34,7 +34,7 @@ pub(super) fn batch(
         if !matches!(added.as_slice(),[r] if r==&crate::Row::new())
             || index < previous
             || index > total.saturating_add(count)
-            || total.saturating_add(count) >= MAX_ROWS
+            || index >= MAX_ROWS
         {
             return invalid("ODS bulk insert requires ordered blank rows inside the grid");
         }
@@ -45,8 +45,10 @@ pub(super) fn batch(
                 .max(at.last().copied().unwrap_or(0)),
         );
     }
-    let mut edits = grid.plan(Change::InsertRows(&at))?;
+    let (mut edits, covered) = grid.plan_with_rows(Change::InsertRows(&at), &[])?;
     let refs = edits.len();
+    let keep = MAX_ROWS.saturating_sub(u32::try_from(at.len()).unwrap_or(u32::MAX));
+    grid.reserve(&rows, keep, at.last().copied().unwrap_or(0), &mut edits)?;
     let mut rest = &at[..];
     for r in rows {
         let Some(&first) = rest.first() else {
@@ -66,7 +68,11 @@ pub(super) fn batch(
                 .last()
                 .filter(|p| p.parent == s.parent && sf::is_element(p, sf::TEXT, "soft-page-break"))
                 .map_or(s.start, |p| p.start);
-            put(&mut edits, pos..pos, blank(n, filtered)?);
+            put(
+                &mut edits,
+                pos..pos,
+                covered.row(r.first, blank(n, filtered)?)?,
+            );
             continue;
         }
         let inner = super::columns::nested(s, &mut edits[..refs]);
@@ -86,11 +92,13 @@ pub(super) fn batch(
                 bounded_append(&mut text, &piece(start, cut)?, max)?;
             }
             let count = cuts.partition_point(|&x| x == cut);
-            bounded_append(&mut text, &blank(count, filtered)?, max)?;
+            bounded_append(&mut text, &covered.row(cut, blank(count, filtered)?)?, max)?;
             cuts = &cuts[count..];
             start = cut;
         }
-        bounded_append(&mut text, &piece(start, end)?, max)?;
+        if start < end.min(keep) {
+            bounded_append(&mut text, &piece(start, end.min(keep))?, max)?;
+        }
         super::columns::consume(inner);
         put_lines(&mut edits, s.start..s.end, text)?;
     }

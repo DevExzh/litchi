@@ -1660,7 +1660,8 @@ fn inventory_carry_refuses_bytes_outside_changed_numeric_field() {
     let kind_offset = source.inner.sheets[sheet].entries[entry].kind_offset;
     workbook[kind_offset] ^= 1;
 
-    let error = carry_fixed_numeric_inventory(&source, &workbook, &[change]).unwrap_err();
+    let error =
+        carry_fixed_numeric_inventory(&source, &workbook, &[change], Vec::new()).unwrap_err();
     assert!(error.to_string().contains("outside its value fields"));
 }
 
@@ -3268,6 +3269,7 @@ fn source_backed_numeric_target_verification_agrees_with_an_independent_parse() 
             storage: Storage::Number,
             value: Value::Number(9.25),
         }],
+        Vec::new(),
     )
     .unwrap();
     assert_eq!(carried.len(), source.inner.sheets.len());
@@ -3305,7 +3307,7 @@ fn source_backed_numeric_target_verification_agrees_with_an_independent_parse() 
 /// Renders `workbook_stream` into `source` the way the generic commit did
 /// before it adopted the validated rendering: publish the stream through a
 /// fresh package editor, then finish (render) the editor a second time.
-fn rerendered_artifact(source: &Snapshot, workbook_stream: &[u8]) -> Vec<u8> {
+pub(super) fn rerendered_artifact(source: &Snapshot, workbook_stream: &[u8]) -> Vec<u8> {
     let mut package = ObjectPackage::open_with_options(
         source.bytes().to_vec(),
         OpenOptions::new()

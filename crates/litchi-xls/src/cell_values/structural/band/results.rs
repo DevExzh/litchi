@@ -5,12 +5,8 @@
 mod table;
 
 use super::*;
-use crate::cell_values::{FormulaCache, encode_formula_cache};
 use crate::formula::{ShiftFormula, resolve_shared_reference};
 use std::collections::{HashMap, HashSet};
-pub(super) fn empty() -> [u8; 8] {
-    encode_formula_cache(&FormulaCache::Empty)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
@@ -61,6 +57,8 @@ impl Source {
 enum Usage {
     Text(bool),
     Position,
+    Coordinates,
+    Visible,
     Aggregate,
     Cell,
     Area,
@@ -68,11 +66,18 @@ enum Usage {
     Returned,
 }
 
+// Shared formulas and relative names use offsets from each caller.
+// An unqualified reference uses the caller's sheet as well.
+struct Template(Option<usize>, [u16; 4], Usage);
+
 #[derive(Default)]
 pub(super) struct Results {
     pub(super) track_text: bool,
+    pub(super) date_changed: bool,
+    pub(super) visibility: Vec<(usize, u16)>,
     pub(super) renamed: Vec<usize>,
     pub(super) tab_order: Vec<usize>,
+    pub(super) changed_spans: Vec<bool>,
     pub(super) count_changed: bool,
     sheet: usize,
     whole_lines: bool,
@@ -88,11 +93,14 @@ pub(super) struct Results {
     dynamic: Vec<Source>,
     offsets: HashMap<usize, Vec<Source>>,
     name_changed: bool,
+    renamed_name: Option<u32>,
     pub(super) cells_moved: bool,
     links: Vec<(Source, Source)>,
     ranges: Vec<(usize, Area, Source)>,
-    templates: HashMap<Source, Vec<([u16; 4], Usage)>>,
+    templates: HashMap<Source, Vec<Template>>,
+    group_names: HashMap<Source, Vec<Source>>,
     participants: Vec<(Source, Source)>,
+    positional_groups: HashSet<Source>,
 }
 
 impl Results {
@@ -130,6 +138,19 @@ impl Results {
         }
         if presence {
             self.pending.push(Source::Presence(s, r, c));
+        }
+    }
+
+    pub(super) fn restore(&mut self, sheet: usize, row: u16, col: u8) {
+        self.pending.push(Source::Cell(sheet, row, col.into()));
+    }
+
+    pub(super) fn change_name(&mut self, definition: Option<u32>, renamed: Option<u32>) {
+        // INDIRECT can resolve a new spelling even without a PtgName.
+        self.name_changed = true;
+        self.renamed_name = renamed;
+        if let Some(index) = definition {
+            self.pending.push(Source::Name(index));
         }
     }
 
@@ -172,6 +193,13 @@ impl Results {
             LBL => {
                 self.name += 1;
                 self.owner = Some(Source::Name(self.name));
+                if !self.tab_order.is_empty()
+                    && let Some(tab) = binary::read_u16_le_at(p, 8)?.checked_sub(1)
+                    && self.tab_order.get(usize::from(tab)) == Some(&usize::MAX)
+                {
+                    self.pending.push(Source::Name(self.name));
+                    self.name_changed = true;
+                }
                 if (!self.tab_order.is_empty() || !self.renamed.is_empty())
                     && let Some(name) = crate::sheet_features::edit::defined_name(p)
                     && (name.eq_ignore_ascii_case("_xlfn.SHEET")
@@ -216,8 +244,9 @@ impl Results {
         band: Band,
     ) -> Option<ShiftFormula> {
         // Workbook certification admits relative offsets only in templates.
-        let ordinary =
-            self.whole_lines && matches!(self.owner, Some(Source::Cell(..) | Source::Name(_)));
+        let ordinary = self.whole_lines
+            && (matches!(self.owner, Some(Source::Cell(..)))
+                || self.target != usize::MAX && matches!(self.owner, Some(Source::Name(_))));
         let local_name = |index: Option<u16>| {
             index.is_none_or(|i| {
                 xti.entries
@@ -243,13 +272,13 @@ impl Results {
         let Some(owner) = self.owner else {
             return Some(formula);
         };
+        if self.date_changed && formula.date_sensitive {
+            self.pending.push(owner);
+        }
         if formula.computed_text {
             self.links.push((Source::AnyText, owner));
         }
         let moved = self.moved(owner, band);
-        if formula.dynamic && self.count_changed {
-            self.pending.push(owner);
-        }
         if formula.dynamic {
             self.dynamic.push(owner);
         }
@@ -290,6 +319,10 @@ impl Results {
                 self.pending.push(Source::Caller(n, true));
             } else if moved {
                 self.pending.push(owner);
+            } else if self.whole_lines && !self.array && matches!(owner, Source::Group(..)) {
+                // A line inserted inside a shared group can move only a
+                // suffix of the cells evaluating ROW() or COLUMN().
+                self.positional_groups.insert(owner);
             }
         }
         // A name can pass on a range without using its shape, or read the
@@ -308,7 +341,19 @@ impl Results {
             if !local_name(index) {
                 continue;
             }
-            self.links.push((Source::Name(n), owner));
+            if self.renamed_name == Some(n) {
+                self.changed_text(owner);
+            }
+            let name = Source::Name(n);
+            self.links.push((name, owner));
+            if self.templates.contains_key(&name) {
+                match owner {
+                    Source::Cell(..) => self.participants.push((name, owner)),
+                    Source::Group(..) if self.array => self.participants.push((name, owner)),
+                    Source::Group(..) => self.group_names.entry(owner).or_default().push(name),
+                    _ => {},
+                }
+            }
             if let Source::Name(m) = owner {
                 self.links.push((Source::Address(n), Source::Address(m)));
                 for caller in [false, true] {
@@ -337,12 +382,19 @@ impl Results {
             }
         }
         let array = self.array;
+        let writes = self.target == usize::MAX;
         let usage = |span, prefix: usize| {
             let at = match span {
                 crate::formula::FormulaReferenceSpan::Cell { row, .. } => row,
                 crate::formula::FormulaReferenceSpan::Area { first_row, .. } => first_row,
             };
-            if let Some(&(_, presence)) = formula
+            if writes && formula.visible.iter().any(|args| args.contains(&at)) {
+                Usage::Visible
+            } else if writes && formula.coordinates.contains(&(at - prefix)) {
+                // ROW, COLUMN, ROWS and COLUMNS use only the coordinates
+                // of a direct reference. No address changes in a value edit.
+                Usage::Coordinates
+            } else if let Some(&(_, presence)) = formula
                 .text
                 .iter()
                 .find(|&&(start, _)| start + prefix == at)
@@ -369,6 +421,14 @@ impl Results {
             }
         };
         for &span in &formula.same {
+            if named && writes {
+                self.templates.entry(owner).or_default().push(Template(
+                    None,
+                    dependencies::values(tokens, span),
+                    usage(span, 1),
+                ));
+                continue;
+            }
             self.input(
                 band,
                 owner,
@@ -393,12 +453,32 @@ impl Results {
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
                 let how = usage(span, 3);
+                if let Some(&changed) = self.changed_spans.get(usize::from(i)) {
+                    let order =
+                        &self.tab_order[first.min(last) as usize..=first.max(last) as usize];
+                    // A reversal preserves a direct aggregate's inputs, but
+                    // other consumers can observe their order.
+                    if changed || (!matches!(how, Usage::Aggregate) && !order.is_sorted()) {
+                        self.pending.push(owner);
+                    }
+                    if changed || order.first() > order.last() {
+                        self.changed_text(owner);
+                    }
+                }
                 if self.renamed.contains(&(first as usize))
                     || self.renamed.contains(&(last as usize))
                 {
                     self.changed_text(owner);
                 }
                 for sheet in first.min(last)..=first.max(last) {
+                    if named && writes && (values[2] | values[3]) & 0xc000 != 0 {
+                        self.templates.entry(owner).or_default().push(Template(
+                            Some(self.positions[sheet as usize]),
+                            values,
+                            how,
+                        ));
+                        continue;
+                    }
                     self.input(
                         band,
                         owner,
@@ -411,10 +491,11 @@ impl Results {
             }
         }
         for &span in &formula.offsets {
-            self.templates
-                .entry(owner)
-                .or_default()
-                .push((dependencies::values(tokens, span), usage(span, 1)));
+            self.templates.entry(owner).or_default().push(Template(
+                None,
+                dependencies::values(tokens, span),
+                usage(span, 1),
+            ));
         }
         Some(formula)
     }
@@ -433,8 +514,23 @@ impl Results {
         usage: Usage,
         shape: Source,
     ) {
+        if matches!(usage, Usage::Coordinates) {
+            return;
+        }
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
+        if matches!(usage, Usage::Visible) {
+            let first = self
+                .visibility
+                .partition_point(|&p| p < (sheet, area.first_row));
+            if self
+                .visibility
+                .get(first)
+                .is_some_and(|&p| p <= (sheet, area.last_row))
+            {
+                self.pending.push(owner);
+            }
+        }
         if let Usage::Text(presence) = usage {
             let key = if presence {
                 Source::Presence(sheet, area.first_row, area.first_column)
@@ -511,34 +607,62 @@ impl Results {
 
     fn follow_groups(&mut self, band: Band) {
         let templates = std::mem::take(&mut self.templates);
+        let group_names = std::mem::take(&mut self.group_names);
         for (anchor, member) in std::mem::take(&mut self.participants) {
-            self.links.push((anchor, member));
-            self.substitutions.member(anchor, member);
+            if matches!(anchor, Source::Group(..)) {
+                self.links.push((anchor, member));
+                if self.positional_groups.contains(&anchor) && self.moved(member, band) {
+                    self.pending.push(member);
+                }
+                self.substitutions.member(anchor, member);
+            }
             if self.track_text
                 && let (Source::Group(s, r, c), Source::Cell(_, row, col)) = (anchor, member)
             {
                 self.links
                     .push((Source::GroupText(s, r, c), Source::Text(s, row, col)));
             }
-            let Some(offsets) = templates.get(&anchor) else {
+            let (Source::Cell(sheet, row, col) | Source::Group(sheet, row, col)) = member else {
                 continue;
             };
-            let Source::Cell(sheet, row, col) = member else {
-                continue;
-            };
-            for &([a, b, x, y], usage) in offsets {
+            let names = group_names.get(&anchor).into_iter().flatten();
+            let offsets = std::iter::once(&anchor)
+                .chain(names)
+                .filter_map(|key| templates.get(key))
+                .flatten();
+            for &Template(tab, [a, b, x, y], usage) in offsets {
                 if let (Ok((r, c)), Ok((s, d))) = (
                     resolve_shared_reference(a, x, Some((row, col))),
                     resolve_shared_reference(b, y, Some((row, col))),
                 ) {
-                    self.input(band, member, sheet, [r, s, c, d], usage, member);
+                    self.input(
+                        band,
+                        member,
+                        tab.unwrap_or(sheet),
+                        [r, s, c, d],
+                        usage,
+                        member,
+                    );
                 }
             }
         }
     }
 
     pub(super) fn affected(mut self, band: Band) -> Vec<usize> {
-        if self.cells_moved || self.name_changed {
+        // A nested name can pass on a relative reference, including via
+        // a forward reference. Its caller cannot be resolved in the Lbl.
+        if self
+            .templates
+            .keys()
+            .any(|key| matches!(key, Source::Name(_)))
+        {
+            for &(input, reader) in &self.links {
+                if matches!(reader, Source::Name(_)) && self.templates.contains_key(&input) {
+                    self.dynamic.push(reader);
+                }
+            }
+        }
+        if self.cells_moved || self.name_changed || !self.tab_order.is_empty() {
             self.pending.append(&mut self.dynamic);
         }
         if self.cells_moved
@@ -548,12 +672,15 @@ impl Results {
         }
         // A name may have no readers of the affected kind. Avoid
         // indexing the whole workbook when there is no such reader.
-        if self.pending.iter().all(|key| {
-            matches!(
-                key,
-                Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
-            )
-        }) {
+        if self.visibility.is_empty()
+            && self.positional_groups.is_empty()
+            && self.pending.iter().all(|key| {
+                matches!(
+                    key,
+                    Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
+                )
+            })
+        {
             let seeds: HashSet<_> = self.pending.iter().map(|s| s.key()).collect();
             if !self
                 .templates
@@ -685,7 +812,7 @@ pub(super) fn clear_at(workbook: &mut [u8], start: usize) {
     if workbook[start..start + 2] == TABLE.to_le_bytes() {
         workbook[field] |= 1;
     } else {
-        workbook[field..field + 8].copy_from_slice(&empty());
+        workbook[field..field + 8].copy_from_slice(&crate::records::PENDING_RESULT[..8]);
         workbook[field + 8] |= 1;
     }
 }

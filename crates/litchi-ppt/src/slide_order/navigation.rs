@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod batch;
 mod clicks;
+pub(super) mod removal;
 pub use batch::SlideRemovals;
 use std::sync::Arc;
 
@@ -37,7 +38,7 @@ pub(super) fn publication(
     if removed.is_empty() {
         return Ok(bytes);
     }
-    let updated = show_lists(&bytes, &mut |atom| {
+    let updated = show_lists(&bytes, &mut |_, atom| {
         let (ids, tail) = wire::payload(atom)?.as_chunks::<4>();
         let keep = |id: &[u8; 4]| !removed.contains(&u32::from_le_bytes(*id));
         if ids.iter().all(keep) {
@@ -61,7 +62,7 @@ pub(super) fn publication(
 /// When the visitor returns no replacement, the walk allocates nothing.
 fn show_lists(
     document: &[u8],
-    visit: &mut dyn FnMut(&[u8]) -> Result<Option<Vec<u8>>>,
+    visit: &mut dyn FnMut(&[u8], &[u8]) -> Result<Option<Vec<u8>>>,
 ) -> Result<Option<Vec<u8>>> {
     // A malformed child sequence is opaque up to its enclosing record.
     // A well-framed sibling still participates in the edit.
@@ -82,7 +83,7 @@ fn show_lists(
                     && atom[..2] == [0, 0]
                     && atom.len().is_multiple_of(4)
                 {
-                    return visit(atom);
+                    return visit(show, atom);
                 }
                 Ok(None)
             })
@@ -174,7 +175,7 @@ impl Transaction {
                 stream = rest;
                 match T::from(wire::record_type(record)?) {
                     T::Document => {
-                        let _ = show_lists(record, &mut |atom| {
+                        let _ = show_lists(record, &mut |_, atom| {
                             for id in wire::payload(atom)?.as_chunks::<4>().0 {
                                 reserve(u32::from_le_bytes(*id));
                             }
@@ -374,6 +375,7 @@ enum Change {
 pub(super) struct Navigation {
     links: HashMap<u32, Change>,
     owners: HashMap<u32, u32>,
+    sites: Vec<(u32, u32, Option<Arc<str>>)>,
 }
 
 impl Navigation {
@@ -390,6 +392,9 @@ impl Navigation {
                 && atom.link_target == crate::InteractionLinkTarget::SlideNumber
         }) {
             self.owners.entry(id).or_insert(owner);
+            if matches!(self.links.get(&id), Some(Change::Removed(..))) {
+                self.sites.push((id, owner, None));
+            }
         } else {
             // A shared definition with conflicting actions is ambiguous.
             self.links.remove(&id);

@@ -142,11 +142,13 @@ impl File {
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)
                         || mode == BatchMode::BestEffort
+                        || verb == Verb::Set
+                            && item.props.as_ref().is_some_and(|p| !xlsx::scalar(p))
                         || item
                             .path
                             .as_deref()
                             .is_some_and(|p| p.ends_with(']') || p.contains(':')))
-                    && items.try_group(&mut item, edit, options, results)?
+                    && items.try_group(&mut item, edit, &mut history, options, results)?
                 {
                     continue;
                 }
@@ -519,14 +521,34 @@ impl File {
                         path: None,
                         changed,
                         #[cfg(feature = "ppt")]
-                        warnings: warnings::animations(edit, index, true).collect(),
+                        // PPT removals already published their patch. Text
+                        // edits still keep warnings in the pending run.
+                        warnings: warnings::animations(edit, index, verb != Verb::Remove || !changed)
+                            .collect(),
                         #[cfg(not(feature = "ppt"))]
                         warnings: Box::default(),
                         found: 0,
                     }));
                     continue;
                 }
-                edit.flush_pending()?;
+                // These isolated commands replace the preceding native comparison.
+                // DOCX dump replay prices standalone additions separately when
+                // deciding whether there is room for a final story import.
+                let replace = verb == Verb::Set
+                    && matches!(
+                        self.format(),
+                        Some(FileFormat::Xls | FileFormat::Xlsb | FileFormat::Ods)
+                    );
+                #[cfg(feature = "docx")]
+                let replace = replace
+                    || matches!(self, File::Docx(_))
+                        && (verb == Verb::Move
+                            || verb == Verb::Add && (lists.is_none() || item.from.is_some()));
+                if index > 1 && replace {
+                    edit.batch_revision(&mut history)?;
+                } else {
+                    edit.flush_pending()?;
+                }
                 #[cfg(all(feature = "xlsx", feature = "eval"))]
                 if matches!(self, File::Xlsx(_))
                     && let Some(formula) = item

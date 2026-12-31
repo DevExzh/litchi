@@ -4,7 +4,8 @@
 //! producer extensions whose semantics cannot be proven. Callers may delete a
 //! sheet only when neither class is present in the retained package graph.
 
-use litchi_ooxml_common::xml::decode_xml_reference;
+use litchi_core::xml::{ReaderOrigin, escape_xml};
+use litchi_ooxml_common::xml::{decode_xml_reference, sheet_name::SheetOrder};
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
@@ -21,6 +22,7 @@ const SML: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const STRICT_SML: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
 const CHART: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/chart";
 const STRICT_CHART: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/chart";
+const CHART_EX: &[u8] = b"http://schemas.microsoft.com/office/drawing/2014/chartex";
 const EXCEL_FORMULA: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const MAX_REFERENCE_DEPTH: usize = 256;
@@ -63,48 +65,131 @@ enum Mode {
 
 #[derive(Debug)]
 struct Frame {
+    start: u64,
+    rule: bool,
     mode: Mode,
     text: String,
     has_markup: bool,
     alternate: bool,
 }
 
-/// Scan one XML part without retaining its payload or allocating on the
-/// ordinary no-formula path.
-pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> {
-    // Excel writes its Power Query custom XML as UTF-16. Decode only for
-    // the scan, leaving the source bytes and declaration intact.
-    let decoded;
-    let mut reader = if matches!(content, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
-        let (pairs, tail) = content[2..].as_chunks::<2>();
-        let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
-        if !tail.is_empty() {
-            return Err(malformed());
+/// Splice only the changed operands as the dependency reader encounters
+/// them. An untouched part has neither an output allocation nor a second walk.
+pub(crate) struct Rewrites<'a> {
+    content: &'a [u8],
+    order: Option<&'a SheetOrder<'a>>,
+    copied: usize,
+    output: Vec<u8>,
+}
+
+impl<'a> Rewrites<'a> {
+    pub(crate) fn new(content: &'a [u8], order: Option<&'a SheetOrder<'a>>) -> Self {
+        Self {
+            content,
+            order,
+            copied: 0,
+            output: Vec::new(),
         }
-        let units = pairs.iter().map(|&pair| {
-            if content[0] == 0xff {
-                u16::from_le_bytes(pair)
-            } else {
-                u16::from_be_bytes(pair)
-            }
-        });
-        decoded = char::decode_utf16(units)
-            .collect::<std::result::Result<String, _>>()
-            .map_err(|_| malformed())?;
-        NsReader::from_str(&decoded)
-    } else {
-        NsReader::from_reader(content)
-    };
+    }
+
+    fn replace(&mut self, start: usize, end: usize, text: &str) -> Result<()> {
+        if self.copied == 0 {
+            self.output
+                .try_reserve(self.content.len())
+                .map_err(|e| crate::error::allocation("sheet range rewrite", e))?;
+        }
+        let unchanged = self
+            .content
+            .get(self.copied..start)
+            .ok_or_else(|| invalid("overlapping sheet reference changes"))?;
+        self.output.extend_from_slice(unchanged);
+        self.output.extend_from_slice(escape_xml(text).as_bytes());
+        self.copied = end;
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Option<Vec<u8>> {
+        if self.copied == 0 {
+            return None;
+        }
+        self.output.extend_from_slice(&self.content[self.copied..]);
+        Some(self.output)
+    }
+}
+
+/// Check remaining dependencies against the same operands the edit writes.
+pub(crate) fn scan(edits: &mut Rewrites<'_>, sheets: &[Sheet<'_>]) -> Result<Option<Hit>> {
+    scan_with(edits, sheets, None)
+}
+
+/// Visit formula text without rewriting it or inspecting unrelated attributes.
+pub(crate) fn visit_formulas(content: &[u8], visit: &mut dyn FnMut(&str)) -> Result<()> {
+    scan_with(&mut Rewrites::new(content, None), &[], Some(visit)).map(|_| ())
+}
+
+fn scan_with(
+    edits: &mut Rewrites<'_>,
+    sheets: &[Sheet<'_>],
+    visit: Option<&mut dyn FnMut(&str)>,
+) -> Result<Option<Hit>> {
+    let content = edits.content;
+    if !matches!(content, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+        return scan_xml(edits, sheets, NsReader::from_reader(content), visit);
+    }
+
+    // Excel uses UTF-16 for Power Query parts. Keep offsets in the decoded
+    // buffer throughout the walk and preserve the source byte order on edit.
+    let (pairs, tail) = content[2..].as_chunks::<2>();
+    let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
+    if !tail.is_empty() {
+        return Err(malformed());
+    }
+    let little = content[0] == 0xff;
+    let units = pairs.iter().map(|&pair| {
+        if little {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        }
+    });
+    let decoded = char::decode_utf16(units)
+        .collect::<std::result::Result<String, _>>()
+        .map_err(|_| malformed())?;
+    let mut utf8 = Rewrites::new(decoded.as_bytes(), edits.order);
+    let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded), visit)?;
+    if hit.is_none()
+        && let Some(after) = utf8.finish()
+    {
+        let text = std::str::from_utf8(&after).map_err(|_| malformed())?;
+        let encode = if little {
+            u16::to_le_bytes
+        } else {
+            u16::to_be_bytes
+        };
+        edits.output.extend_from_slice(&content[..2]);
+        edits.output.extend(text.encode_utf16().flat_map(encode));
+        edits.copied = content.len();
+    }
+    Ok(hit)
+}
+
+fn scan_xml(
+    edits: &mut Rewrites<'_>,
+    sheets: &[Sheet<'_>],
+    mut reader: NsReader<&[u8]>,
+    mut visit: Option<&mut dyn FnMut(&str)>,
+) -> Result<Option<Hit>> {
+    let origin = ReaderOrigin::of(edits.content);
     let mut stack = Vec::<Frame>::new();
     let mut captured_text_bytes = 0usize;
 
     loop {
+        let start = reader.buffer_position();
         let decoder = reader.decoder();
         let event = reader
             .read_event()
-            .map_err(|error| invalid(format!("sheet-dependency XML scan failed: {error}")))?
-            .into_owned();
-        let resolver = reader.resolver().clone();
+            .map_err(|error| invalid(format!("sheet-dependency XML scan failed: {error}")))?;
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
             Event::Start(element) => {
@@ -118,12 +203,21 @@ pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> 
                 }
                 let alternate = stack.last().is_some_and(|frame| frame.alternate)
                     || is_mce_name(&namespace, &element, b"AlternateContent");
-                if let Some(dependency) =
-                    scan_attributes(&element, decoder, &resolver, &namespace, alternate, sheets)?
+                if visit.is_none()
+                    && let Some(dependency) = scan_attributes(
+                        &element, decoder, resolver, &namespace, alternate, sheets, edits,
+                    )?
                 {
                     return Ok(Some(dependency));
                 }
+                let rule = stack.last().is_some_and(|parent| parent.rule)
+                    || (matches!(
+                        element.local_name().as_ref(),
+                        b"conditionalFormatting" | b"dataValidation"
+                    ) && is_namespace(&namespace, &[SML, STRICT_SML, X14]));
                 stack.push(Frame {
+                    start: reader.buffer_position(),
+                    rule,
                     mode: mode(&element, &namespace)?,
                     text: String::new(),
                     has_markup: false,
@@ -136,8 +230,10 @@ pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> 
                 }
                 let alternate = stack.last().is_some_and(|frame| frame.alternate)
                     || is_mce_name(&namespace, &element, b"AlternateContent");
-                if let Some(dependency) =
-                    scan_attributes(&element, decoder, &resolver, &namespace, alternate, sheets)?
+                if visit.is_none()
+                    && let Some(dependency) = scan_attributes(
+                        &element, decoder, resolver, &namespace, alternate, sheets, edits,
+                    )?
                 {
                     return Ok(Some(dependency));
                 }
@@ -172,19 +268,40 @@ pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> 
                 }
             },
             Event::End(_) => {
-                let frame = stack.pop().ok_or_else(|| {
+                let mut frame = stack.pop().ok_or_else(|| {
                     invalid("sheet-dependency XML scan found an unmatched closing tag")
                 })?;
                 captured_text_bytes = captured_text_bytes
                     .checked_sub(frame.text.len())
                     .ok_or_else(|| invalid("sheet-dependency text budget underflow"))?;
+                if let Some(visit) = &mut visit {
+                    if frame.mode == Mode::Formula && !frame.alternate {
+                        visit(&frame.text);
+                    }
+                    continue;
+                }
+                if frame.mode == Mode::Formula
+                    && !frame.has_markup
+                    && !frame.alternate
+                    && let Some(order) = edits.order
+                    && let Some(after) = order.rewrite_formula(&frame.text, frame.rule)
+                {
+                    let offset = |n| {
+                        origin
+                            .offset(n)
+                            .ok_or_else(|| invalid("formula offset outside XML part"))
+                    };
+                    edits.replace(offset(frame.start)?, offset(start)?, &after)?;
+                    frame.text = after;
+                }
                 if frame.mode != Mode::Other {
                     for (target, sheet) in sheets.iter().enumerate() {
-                        if formula::depends_on_sheet(
+                        let unmodeled =
+                            frame.mode == Mode::Suspicious || frame.has_markup || frame.alternate;
+                        if formula::references_sheet(
                             &frame.text,
                             sheet.name,
-                            sheet.position,
-                            sheet.catalog,
+                            unmodeled.then_some((sheet.position, sheet.catalog)),
                         ) {
                             return Ok(Some(Hit {
                                 target,
@@ -222,6 +339,7 @@ fn scan_attributes(
     namespace: &ResolveResult<'_>,
     alternate: bool,
     sheets: &[Sheet<'_>],
+    edits: &mut Rewrites<'_>,
 ) -> Result<Option<Hit>> {
     let name = element.name();
     let local_name = name.local_name();
@@ -277,12 +395,39 @@ fn scan_attributes(
                 }));
             }
         }
-        let known_formula = (hyperlink && local == "location" && !has_relationship)
-            || (object_extent && local == "ref");
+        let rule = spreadsheet && element_local == "cfvo" && local == "val";
+        let link = hyperlink && local == "location" && !has_relationship;
+        let range = direct_carrier && !has_relationship && matches!(local, "ref" | "name");
+        let mut value = value;
+        if (link || rule || range)
+            && let Some(order) = edits.order
+            && let Some(after) = order.rewrite_formula(&value, rule)
+        {
+            if alternate {
+                return Ok(Some(Hit {
+                    target: 0,
+                    dependency: Dependency::MarkupCompatibility,
+                }));
+            }
+            let start = (attribute.value.as_ptr() as usize)
+                .checked_sub(edits.content.as_ptr() as usize)
+                .ok_or_else(|| invalid("sheet reference attribute outside XML part"))?;
+            let end = start
+                .checked_add(attribute.value.len())
+                .filter(|&end| end <= edits.content.len())
+                .ok_or_else(|| invalid("sheet reference attribute outside XML part"))?;
+            edits.replace(start, end, &after)?;
+            value = std::borrow::Cow::Owned(after);
+        }
+        let known_formula = link || (object_extent && local == "ref");
         let suspicious_formula = formula_like(element_local) || formula_like(local);
         if known_formula || suspicious_formula {
             for (target, sheet) in sheets.iter().enumerate() {
-                if formula::depends_on_sheet(&value, sheet.name, sheet.position, sheet.catalog) {
+                if formula::references_sheet(
+                    &value,
+                    sheet.name,
+                    (!link || alternate).then_some((sheet.position, sheet.catalog)),
+                ) {
                     return Ok(Some(Hit {
                         target,
                         dependency: classify(alternate, !known_formula),
@@ -338,7 +483,14 @@ fn mode(element: &BytesStart<'_>, namespace: &ResolveResult<'_>) -> Result<Mode>
     if formula_element(local)
         && is_namespace(
             namespace,
-            &[SML, STRICT_SML, CHART, STRICT_CHART, EXCEL_FORMULA],
+            &[
+                SML,
+                STRICT_SML,
+                CHART,
+                STRICT_CHART,
+                CHART_EX,
+                EXCEL_FORMULA,
+            ],
         )
     {
         Ok(Mode::Formula)
@@ -435,7 +587,22 @@ mod tests {
     }
 
     fn dependency(content: &[u8], catalog: &[&str]) -> Result<Option<Dependency>> {
-        Ok(scan(content, &[sheet(catalog)])?.map(|hit| hit.dependency))
+        Ok(scan(&mut Rewrites::new(content, None), &[sheet(catalog)])?.map(|hit| hit.dependency))
+    }
+
+    #[test]
+    fn removal_consumes_rewritable_prefixes_during_the_dependency_scan() {
+        let catalog = ["One", "Middle", "Three"];
+        let xml = format!(
+            r#"<s:root xmlns:s="{S}"><s:f>SUM(Middle:Three!A1)</s:f><s:hyperlink location="One:Middle!C1"/></s:root>"#
+        );
+        let order = SheetOrder::new(&catalog, &[0, usize::MAX, 1], None).unwrap();
+        let mut edits = Rewrites::new(xml.as_bytes(), order.as_ref());
+        assert_eq!(scan(&mut edits, &[sheet(&catalog)]).unwrap(), None);
+        let expected = xml
+            .replace("Middle:Three!", "Three!")
+            .replace("One:Middle!", "One!");
+        assert_eq!(edits.finish().unwrap(), expected.as_bytes());
     }
 
     #[test]
@@ -444,8 +611,8 @@ mod tests {
         let formula =
             format!(r#"<s:worksheet xmlns:s="{S}"><s:f>One:Three!A1</s:f></s:worksheet>"#);
         assert_eq!(
-            dependency(formula.as_bytes(), &catalog).expect("formula scan"),
-            Some(Dependency::Modeled)
+            dependency(formula.as_bytes(), &catalog).expect("removed interior tab"),
+            None
         );
         for direct in [
             format!(
@@ -472,8 +639,11 @@ mod tests {
         ];
         assert_eq!(
             scan(
-                format!(r#"<s:worksheet xmlns:s="{S}"><s:f>Three!A1</s:f></s:worksheet>"#)
-                    .as_bytes(),
+                &mut Rewrites::new(
+                    format!(r#"<s:worksheet xmlns:s="{S}"><s:f>Three!A1</s:f></s:worksheet>"#)
+                        .as_bytes(),
+                    None
+                ),
                 &targets,
             )
             .expect("multiple targets"),
@@ -497,10 +667,41 @@ mod tests {
                 dependency(&bytes, &catalog).unwrap(),
                 Some(Dependency::Modeled)
             );
+            let mut formula = String::new();
+            visit_formulas(&bytes, &mut |text| formula.push_str(text)).unwrap();
+            assert_eq!(formula, "Middle!A1");
             bytes.extend(encode(0xd800));
             assert!(dependency(&bytes, &catalog).is_err());
+            assert!(visit_formulas(&bytes, &mut |_| {}).is_err());
             bytes.pop();
             assert!(dependency(&bytes, &catalog).is_err());
+        }
+    }
+
+    #[test]
+    fn utf16_ranges_keep_their_encoding_and_surrounding_bytes_on_removal() {
+        let catalog = ["One", "Middle", "Three"];
+        let order = SheetOrder::new(&catalog, &[0, usize::MAX, 1], None).unwrap();
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-16"?><root xmlns="{S}"><!-- 前📈 --><f>SUM(Middle:Three!A1)</f><hyperlink location="One:Middle!A2"/></root>"#
+        );
+        let expected = xml
+            .replace("Middle:Three!", "Three!")
+            .replace("One:Middle!", "One!");
+        for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+            let bytes = |s: &str| {
+                std::iter::once(0xfeff)
+                    .chain(s.encode_utf16())
+                    .flat_map(encode)
+                    .collect::<Vec<_>>()
+            };
+            let original = bytes(&xml);
+            let mut observed = String::new();
+            visit_formulas(&original, &mut |text| observed.push_str(text)).unwrap();
+            assert_eq!(observed, "SUM(Middle:Three!A1)");
+            let mut edits = Rewrites::new(&original, order.as_ref());
+            assert_eq!(scan(&mut edits, &[sheet(&catalog)]).unwrap(), None);
+            assert_eq!(edits.finish().unwrap(), bytes(&expected));
         }
     }
 

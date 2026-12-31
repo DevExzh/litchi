@@ -165,7 +165,7 @@ impl Edit {
             .iter()
             .filter(|r| r.kind == 0x06)
             .map(|r| r.payload(&self.stream))
-            .filter(|p| p.len() >= 16 && p[6] == 3 && p[12..14] == [0xff; 2] && p[14] & 1 != 0)
+            .filter(|p| crate::records::formula_is_pending(p))
             .map(|p| (u16_at(p, 0), u16_at(p, 2)))
             .filter(|(row, column)| {
                 (area.first_row + 1..=area.last_row).contains(row)

@@ -73,6 +73,8 @@ pub enum Kind {
     Shape,
     /// An explicit break in a body paragraph.
     Break,
+    /// A native math destination in source order across all stories.
+    Equation,
 }
 
 impl Kind {
@@ -114,6 +116,7 @@ impl Kind {
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Break => "break",
+            Self::Equation => "equation",
         }
     }
 }
@@ -153,6 +156,7 @@ impl ElementKind for Kind {
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
             "break" | "br" | "pagebreak" => Some(Self::Break),
+            "equation" | "math" | "omath" | "omathpara" => Some(Self::Equation),
             _ => None,
         }
     }
@@ -188,6 +192,7 @@ impl ElementKind for Kind {
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Break => "break",
+            Self::Equation => "equation",
         }
     }
 
@@ -214,6 +219,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Bookmark,
         Kind::Field,
         Kind::Toc,
+        Kind::Equation,
     ],
     identities: &[],
     paths: &["/"],
@@ -1481,6 +1487,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/p[N]/break[M]"],
                 BREAK_PROPS,
             ),
+            element(
+                K::Equation,
+                "equation",
+                &["equation", "math", "omath", "omathpara"],
+                &[K::Document],
+                &[],
+                &["/equation[N]"],
+                super::equation::PROPS,
+            ),
         ],
         gaps: &[
             GapSpec {
@@ -1491,10 +1506,13 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
             },
             read_gap("ole"),
             GapSpec {
-                subject: Subject::ElementWire("equation"),
+                subject: Subject::PropertyWire {
+                    element: "equation",
+                    key: "eqField",
+                },
                 code: crate::Code::UnsupportedCapability,
-                follow_up: "follow-up: RTF EQ fields and math zones as equation nodes",
-                reason: "RTF equation fields and math zones are read by the native model but not yet projected",
+                follow_up: "List legacy EQ fields as equations.",
+                reason: "Read legacy RTF equations stored in EQ fields with /field[N].",
             },
             GapSpec {
                 subject: Subject::ElementWire("revision"),
@@ -1699,7 +1717,7 @@ const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 15] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 13] = [
     operation_gap(
         crate::Code::UnsupportedCapability,
         "set",
@@ -1714,7 +1732,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 15] = [
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "Paragraph text cannot be replaced across an inline object, so edit the runs on each side separately.",
+        "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
@@ -1747,22 +1765,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 15] = [
         "native-source-closure",
         RICH_RUN,
         "A detached field result cannot be removed as a run, so delete the result in Word.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "move",
-        "run",
-        "native-run-edit",
-        "RTF atomic native run edits",
-        "Runs cannot be moved between paragraphs, so choose a position in the same paragraph.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "swap",
-        "run",
-        "native-run-edit",
-        "RTF atomic native run edits",
-        "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph.",
     ),
     operation_gap(
         crate::Code::UnsupportedPath,

@@ -117,6 +117,12 @@ struct ParsedReference<'a> {
     end: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Offset {
+    Checked(i64),
+    Shared(i64),
+}
+
 pub(crate) fn translate(
     formula: &str,
     origin_row: u32,
@@ -124,8 +130,30 @@ pub(crate) fn translate(
     target_row: u32,
     target_column: u32,
 ) -> String {
-    let row_delta = i64::from(target_row) - i64::from(origin_row);
-    let column_delta = i64::from(target_column) - i64::from(origin_column);
+    translate_by(
+        formula,
+        Offset::Checked(i64::from(target_row) - i64::from(origin_row)),
+        Offset::Checked(i64::from(target_column) - i64::from(origin_column)),
+    )
+}
+
+/// Excel resolves relative shared operands modulo the worksheet dimensions.
+/// Ordinary copies and sort translations still produce reference errors.
+pub(crate) fn expand_shared(
+    formula: &str,
+    origin_row: u32,
+    origin_column: u32,
+    target_row: u32,
+    target_column: u32,
+) -> String {
+    translate_by(
+        formula,
+        Offset::Shared(i64::from(target_row) - i64::from(origin_row)),
+        Offset::Shared(i64::from(target_column) - i64::from(origin_column)),
+    )
+}
+
+fn translate_by(formula: &str, row_delta: Offset, column_delta: Offset) -> String {
     let bytes = formula.as_bytes();
     let mut output = String::with_capacity(formula.len());
     let mut index = 0usize;
@@ -169,9 +197,17 @@ pub(crate) fn depends_on_sheet(
     target_position: usize,
     sheets: &[&str],
 ) -> bool {
-    if formula.is_empty() || target_position >= sheets.len() {
-        return false;
-    }
+    target_position < sheets.len()
+        && references_sheet(formula, target, Some((target_position, sheets)))
+}
+
+/// After a removal, interior tabs have already left the range. A surviving
+/// span still refers to its two endpoints but cannot refer to a removed tab.
+pub(crate) fn references_sheet(
+    formula: &str,
+    target: &str,
+    catalog: Option<(usize, &[&str])>,
+) -> bool {
     let bytes = formula.as_bytes();
     let mut index = 0usize;
     while index < bytes.len() {
@@ -187,13 +223,7 @@ pub(crate) fn depends_on_sheet(
             None
         };
         if let Some((end, quoted)) = candidate {
-            if prefix_depends_on_sheet(
-                &formula[index..end - 1],
-                quoted,
-                target,
-                target_position,
-                sheets,
-            ) {
+            if prefix_depends_on_sheet(&formula[index..end - 1], quoted, target, catalog) {
                 return true;
             }
             index = end;
@@ -266,8 +296,7 @@ fn prefix_depends_on_sheet(
     raw: &str,
     quoted: bool,
     target: &str,
-    target_position: usize,
-    sheets: &[&str],
+    catalog: Option<(usize, &[&str])>,
 ) -> bool {
     let decoded;
     let prefix = if quoted {
@@ -303,7 +332,7 @@ fn prefix_depends_on_sheet(
     {
         return true;
     }
-    let Some(last) = last else {
+    let (Some(last), Some((target_position, sheets))) = (last, catalog) else {
         return false;
     };
     let first_position = sheets
@@ -397,6 +426,35 @@ fn bracket_end(bytes: &[u8], start: usize) -> usize {
         index += 1;
     }
     bytes.len()
+}
+
+/// A deleted sheet is a complete error operand. A sheet that still exists
+/// may qualify an error, and a colon may join it to another range endpoint.
+pub(crate) fn has_invalid_deleted_reference(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => at = quoted_string_end(bytes, at),
+            b'\'' => at = quoted_sheet_prefix_end(bytes, at).unwrap_or(bytes.len()),
+            b'[' => at = bracket_end(bytes, at),
+            b'#' if bytes[at..]
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"#REF!")) =>
+            {
+                at += 5;
+                if bytes[at..]
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(b"#REF!"))
+                    || parse_reference_body(text, at).is_some()
+                {
+                    return true;
+                }
+            },
+            _ => at += 1,
+        }
+    }
+    false
 }
 
 fn parse_reference(formula: &str, start: usize) -> Option<ParsedReference<'_>> {
@@ -537,17 +595,27 @@ fn parse_row_reference(formula: &str, start: usize) -> Option<(Axis, usize)> {
     (value != 0 && value <= ROWS).then_some((Axis { value, absolute }, index))
 }
 
-fn shifted(axis: Axis, delta: i64, maximum: u32) -> Option<u32> {
+fn shifted(axis: Axis, delta: Offset, maximum: u32) -> Option<u32> {
     if axis.absolute {
         return Some(axis.value);
     }
-    let value = i64::from(axis.value).checked_add(delta)?;
-    u32::try_from(value)
-        .ok()
-        .filter(|value| (1..=maximum).contains(value))
+    let value = i64::from(axis.value);
+    match delta {
+        Offset::Checked(by) => u32::try_from(value + by)
+            .ok()
+            .filter(|value| (1..=maximum).contains(value)),
+        Offset::Shared(by) => {
+            u32::try_from((value - 1 + by).rem_euclid(i64::from(maximum)) + 1).ok()
+        },
+    }
 }
 
-fn render_reference(reference: Reference, row_delta: i64, column_delta: i64, output: &mut String) {
+fn render_reference(
+    reference: Reference,
+    row_delta: Offset,
+    column_delta: Offset,
+    output: &mut String,
+) {
     match reference {
         Reference::Cell(cell) => render_cell(cell, row_delta, column_delta, output),
         Reference::Area(first, last) => {
@@ -568,7 +636,7 @@ fn render_reference(reference: Reference, row_delta: i64, column_delta: i64, out
     }
 }
 
-fn render_cell(cell: CellReference, row_delta: i64, column_delta: i64, output: &mut String) {
+fn render_cell(cell: CellReference, row_delta: Offset, column_delta: Offset, output: &mut String) {
     let Some(column) = shifted(cell.column, column_delta, COLUMNS) else {
         output.push_str("#REF!");
         return;
@@ -587,7 +655,7 @@ fn render_cell(cell: CellReference, row_delta: i64, column_delta: i64, output: &
     output.push_str(&row.to_string());
 }
 
-fn render_column(column: Axis, delta: i64, output: &mut String) {
+fn render_column(column: Axis, delta: Offset, output: &mut String) {
     let Some(value) = shifted(column, delta, COLUMNS) else {
         output.push_str("#REF!");
         return;
@@ -598,7 +666,7 @@ fn render_column(column: Axis, delta: i64, output: &mut String) {
     encode_column(value, output);
 }
 
-fn render_row(row: Axis, delta: i64, output: &mut String) {
+fn render_row(row: Axis, delta: Offset, output: &mut String) {
     let Some(value) = shifted(row, delta, ROWS) else {
         output.push_str("#REF!");
         return;

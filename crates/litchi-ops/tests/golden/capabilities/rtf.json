@@ -204,6 +204,10 @@
         {
           "element": "toc",
           "pathSegment": "toc"
+        },
+        {
+          "element": "equation",
+          "pathSegment": "equation"
         }
       ],
       "properties": {
@@ -4012,6 +4016,59 @@
     },
     {
       "format": "rtf",
+      "element": "equation",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/equation[N]"
+        ]
+      },
+      "properties": {
+        "mode": {
+          "type": "enum",
+          "values": [
+            "display",
+            "inline"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "error": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "latex": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      },
+      "elementAliases": [
+        "math",
+        "omath",
+        "omathpara"
+      ]
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4179,11 +4236,12 @@
       "reason": "this native RTF concept is not yet integrated into generic paths and queries"
     },
     {
-      "subject": "element",
+      "subject": "property",
       "element": "equation",
+      "key": "eqField",
       "code": "unsupported_capability",
-      "followUp": "follow-up: RTF EQ fields and math zones as equation nodes",
-      "reason": "RTF equation fields and math zones are read by the native model but not yet projected"
+      "followUp": "List legacy EQ fields as equations.",
+      "reason": "Read legacy RTF equations stored in EQ fields with /field[N]."
     },
     {
       "subject": "element",
@@ -4292,7 +4350,7 @@
       "context": "native-source-closure",
       "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "Paragraph text cannot be replaced across an inline object, so edit the runs on each side separately."
+      "reason": "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately."
     },
     {
       "subject": "operation",
@@ -4329,24 +4387,6 @@
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
       "reason": "A detached field result cannot be removed as a run, so delete the result in Word."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "run",
-      "context": "native-run-edit",
-      "code": "unsupported_type",
-      "followUp": "RTF atomic native run edits",
-      "reason": "Runs cannot be moved between paragraphs, so choose a position in the same paragraph."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "run",
-      "context": "native-run-edit",
-      "code": "unsupported_type",
-      "followUp": "RTF atomic native run edits",
-      "reason": "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph."
     },
     {
       "subject": "operation",

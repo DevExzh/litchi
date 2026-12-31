@@ -69,11 +69,17 @@ pub(super) fn apply_item(
         if !warnings.is_empty() {
             // The action is supported. Pending markers are a limitation of
             // this document, distinct from an ignored chart default.
+            // A text box disagreement is already a capability warning, even
+            // when that box is the only pending work in the document.
+            let blocked = !changed
+                && warnings
+                    .iter()
+                    .any(|w| w.code() == Code::UnsupportedProperty);
             warnings = warnings
                 .into_iter()
                 .map(|issue| issue.caused_by_argument(Code::UnsupportedCapability))
                 .collect();
-            if !changed && edit.find("/revision[1]")?.is_some() {
+            if blocked && edit.find("/revision[1]")?.is_some() {
                 return Err(warnings
                     .remove(0)
                     .with_warnings(warnings.into_boxed_slice()));
@@ -90,6 +96,21 @@ pub(super) fn apply_item(
             found: 0,
         }
         .with_matched(edit.take_matched())
+    };
+    #[cfg(feature = "ods")]
+    let result = if verb == Verb::Remove && result.changed && !edit.lost_drawings().is_empty() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(edit.lost_drawings().iter().map(|text| {
+            Error::new(Code::UnsupportedElement, text.clone())
+                .with_format(litchi_core::FileFormat::Ods)
+                .with_item(index)
+        }));
+        Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        }
+    } else {
+        result
     };
     #[cfg(feature = "pptx")]
     if verb == Verb::Remove && result.changed && !edit.drawing_warnings().is_empty() {
@@ -417,6 +438,23 @@ fn apply_skipping(
         };
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
+            && matches!(verb, Verb::Add | Verb::Set | Verb::Remove | Verb::Move)
+            && crate::format::docx::warnings::blocked_tracking(
+                attempt,
+                &error,
+                index,
+                &mut warnings,
+            )
+        {
+            return Ok(Applied {
+                path: None,
+                changed: false,
+                warnings: warnings.into_boxed_slice(),
+                found: 0,
+            });
+        }
+        #[cfg(feature = "docx")]
+        if format == Some(litchi_core::FileFormat::Docx)
             && verb == Verb::Set
             && error.code() == Code::UnsupportedProperty
             && error
@@ -534,12 +572,6 @@ fn apply_skipping(
         warnings.try_reserve(1).map_err(|source| {
             Error::from(TransactionError::Allocation { source }).with_item(index)
         })?;
-        #[cfg(feature = "docx")]
-        let (error, rest) = if format == Some(litchi_core::FileFormat::Docx) && verb == Verb::Add {
-            crate::format::docx::warnings::added(error, rest, index, &mut warnings)
-        } else {
-            (error, rest)
-        };
         let mut rest = rest;
         #[cfg(feature = "xlsx")]
         let retry_array = format == Some(litchi_core::FileFormat::Xlsx)

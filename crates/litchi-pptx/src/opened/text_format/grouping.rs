@@ -87,7 +87,7 @@ impl Placement {
     }
 
     /// The transform element of a member, as it is without the group.
-    fn apply(&self, xfrm: &[u8]) -> Result<Vec<u8>> {
+    fn apply(&self, xfrm: &[u8], model: bool) -> Result<Vec<u8>> {
         let old = codec::read(xfrm, &codec::Limits::DEFAULT)?;
         let local = rect(&old, false).ok_or_else(unplaced)?;
         let angle = i64::from(old.rotation().value()).rem_euclid(TURN);
@@ -119,7 +119,13 @@ impl Placement {
         };
         let x = (self.to.0 + cos * dx - sin * dy - w / 2.).round() as i64;
         let y = (self.to.1 + sin * dx + cos * dy - h / 2.).round() as i64;
-        let (w, h) = (w as i64, h as i64);
+        // A 3D frame carries the group's effective extent already. Its
+        // origin, like the fallback picture's, is still local.
+        let (w, h) = if model {
+            (local[2] as i64, local[3] as i64)
+        } else {
+            (w as i64, h as i64)
+        };
         // One mirror turns a rotation the other way round.
         let own = if self.flip_h == self.flip_v {
             angle
@@ -232,6 +238,20 @@ pub(in crate::opened) fn reframed(element: &[u8], id: u32, to: [i64; 4]) -> Resu
     placed(element, &Place::At(id, to), &Fill::Inherited)
 }
 
+fn is_model(xml: &[u8], kids: &[Node]) -> Result<bool> {
+    let Some(graphic) = child(xml, kids, b"graphic") else {
+        return Ok(false);
+    };
+    let contents = children(xml, graphic)?;
+    let Some(data) = child(xml, &contents, b"graphicData") else {
+        return Ok(false);
+    };
+    Ok(
+        super::element_attribute(&xml[data.span.start..data.open_end], b"uri")?.as_deref()
+            == Some(crate::model3d::GRAPHIC_URI),
+    )
+}
+
 /// A drawing in its new place, with a fill of its own for that of the group.
 fn placed(element: &[u8], place: &Place, fill: &Fill) -> Result<Vec<u8>> {
     let node = root(element)?;
@@ -295,7 +315,10 @@ fn placed(element: &[u8], place: &Place, fill: &Fill) -> Result<Vec<u8>> {
             .clone();
         let xfrm = &element[span.clone()];
         let xfrm = match place {
-            Place::Out(group) => group.apply(xfrm)?,
+            Place::Out(group) => group.apply(
+                xfrm,
+                node.local(element) == b"graphicFrame" && is_model(element, &kids)?,
+            )?,
             Place::At(_, to) => boxed(xfrm, *to, &[])?,
             Place::Same => return Ok(element.to_vec()),
         };

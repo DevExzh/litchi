@@ -8,7 +8,8 @@ use std::collections::HashMap;
 #[derive(Debug, Default)]
 #[must_use]
 pub struct SlideRemovals {
-    links: HashMap<u32, (usize, Position)>,
+    pub(super) links: HashMap<u32, (usize, Position)>,
+    pub(in crate::slide_order) follow: bool,
     // Share the existing snapshot for each deletion that needs a check.
     // A later move or deletion can change the owner's position.
     sources: HashMap<usize, crate::Package>,
@@ -22,9 +23,9 @@ impl SlideRemovals {
         let before = self.links.len();
         let commit = edit.commit_with(Some((self, item)), crate::slide_order::Transaction::commit);
         if self.links.len() > before {
-            if commit.is_ok() {
+            if commit.is_ok() && !self.follow {
                 self.sources.insert(item, source);
-            } else {
+            } else if commit.is_err() {
                 self.links.retain(|_, (index, _)| *index != item);
             }
         }
@@ -78,6 +79,9 @@ impl SlideRemovals {
     /// Validate the final set of live actions, attributing a refusal to the
     /// first deletion whose destination is still needed.
     pub fn check(self, view: &crate::Presentation) -> std::result::Result<(), (usize, Error)> {
+        if self.follow {
+            return Ok(());
+        }
         let Some(first) = self.links.values().map(|v| v.0).min() else {
             return Ok(());
         };

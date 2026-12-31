@@ -63,6 +63,7 @@ pub use producer_paragraphs::appearance::{LineRule, ParagraphAppearance};
 pub use resources::{ListEntry, RunTables};
 pub use run_format::{RunFormatPatch, Script};
 use run_format::{byte_offsets, run_transport, slot};
+pub use run_order::RunDestination;
 pub use table::{BodyTables, TableChange, TableFormat, TableTarget};
 pub use transfer::TransferPlan;
 
@@ -862,7 +863,9 @@ impl fmt::Display for Error {
                 count,
             } => write!(
                 formatter,
-                "RTF body paragraph {paragraph} run insertion boundary {run} is outside 0..={count}"
+                "cannot insert RTF run /body/p[{}]/r[{}], choose a zero-based index from 0 to {count}",
+                paragraph.saturating_add(1),
+                run.saturating_add(1)
             ),
             Self::RunOutOfRange {
                 paragraph,
@@ -870,7 +873,9 @@ impl fmt::Display for Error {
                 count,
             } => write!(
                 formatter,
-                "RTF body paragraph {paragraph} run {run} is outside 0..{count}"
+                "RTF run /body/p[{}]/r[{}] is out of range for a paragraph with {count} runs",
+                paragraph.saturating_add(1),
+                run.saturating_add(1)
             ),
             Self::Conflict { existing, incoming } => write!(
                 formatter,
@@ -4048,7 +4053,11 @@ impl Edit {
 
         // Exercise the retained model's dependency validation before staging.
         let mut candidate = table_cell(&self.source, &path)?.clone();
-        candidate.set_text(Cow::Owned(after.clone()))?;
+        candidate
+            .set_text(Cow::Owned(after.clone()))
+            .map_err(|error| {
+                destination_splice::cell_error(&self.source, &path, &candidate, &after, error)
+            })?;
         self.charge_replacement(after.len())?;
         self.operations.push(Operation::TableCellText {
             path,
@@ -6328,6 +6337,11 @@ fn encoded_run_insertion(
         output.append(&encoded_run_format_controls(format, limits)?)?;
     }
     output.append(&encoded)?;
+    // Word can carry the East Asian font selection into the next
+    // run, even across a closing brace and a paragraph mark.
+    if exact.is_some_and(|f| f.character_type == Some(crate::CharacterType::DoubleByte)) {
+        output.append(br"\loch")?;
+    }
     output.append(b"}")?;
     Ok(output.into_inner())
 }
@@ -8303,6 +8317,8 @@ fn ordinary_run_group_is_destination(
                 | crate::lexer::ControlWord::Footnote
                 | crate::lexer::ControlWord::Endnote
                 | crate::lexer::ControlWord::Annotation
+                | crate::lexer::ControlWord::MathZoneInline
+                | crate::lexer::ControlWord::MathZoneDisplay
                 | crate::lexer::ControlWord::Field
                 | crate::lexer::ControlWord::FieldInstruction
                 | crate::lexer::ControlWord::FieldResult

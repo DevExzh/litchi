@@ -82,6 +82,16 @@ impl<W: Write + ?Sized> Writer<W> {
         Ok(())
     }
 
+    pub(crate) fn write_style_name(&mut self, name: &str) -> io::Result<()> {
+        for (i, part) in name.split(';').enumerate() {
+            if i != 0 {
+                self.write_str(r"\'3b")?;
+            }
+            self.write_table_name(part)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn write_unicode_units(&mut self, c: char) -> io::Result<()> {
         for unit in c.encode_utf16(&mut [0; 2]) {
             write!(self.writer, "\\u{} ", unit.cast_signed())?;

@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 mod batch_reads;
 #[path = "cli/cell_values.rs"]
 mod cell_values;
+#[path = "cli/docx_review.rs"]
+mod docx_review;
 #[path = "cli/docx_shapes.rs"]
 mod docx_shapes;
 #[path = "cli/merge_onto_template.rs"]
@@ -30,6 +32,8 @@ mod ppt_chart;
 mod ppt_navigation;
 #[path = "cli/ppt_titles.rs"]
 mod ppt_titles;
+#[path = "cli/pptx_model.rs"]
+mod pptx_model;
 #[path = "cli/property_reset.rs"]
 mod property_reset;
 #[path = "cli/templates.rs"]

@@ -4096,6 +4096,12 @@
           "set": true,
           "get": false
         },
+        "referenceline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "catAxisVisible": {
           "type": "bool",
           "add": true,
@@ -7357,25 +7363,91 @@
       "element": "model3d",
       "parent": "slide",
       "elementAliases": [
-        "3dmodel"
+        "3dmodel",
+        "glb",
+        "model"
       ],
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "positional": [
           "/slide[N]/model3d[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+      "properties": {
+        "x": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "alt": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "viewportSz": {
+          "type": "length",
+          "add": true,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -8892,13 +8964,6 @@
   "gaps": [
     {
       "subject": "element",
-      "element": "model3d",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
-    },
-    {
-      "subject": "element",
       "element": "noteSlide",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
@@ -8943,42 +9008,6 @@
       "code": "unsupported_property",
       "followUp": "PPTX creation options",
       "reason": "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "dependency-topology",
-      "code": "unsupported_capability",
-      "followUp": "PPTX dependency-aware slide removal",
-      "reason": "A slide targeted by a jump cannot be removed, so redirect or remove the jump first."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "canonical-target",
-      "code": "unsupported_capability",
-      "followUp": "PPTX equivalent relationship-target spellings",
-      "reason": "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first."
     },
     {
       "subject": "operation",
