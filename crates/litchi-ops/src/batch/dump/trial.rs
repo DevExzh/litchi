@@ -129,6 +129,20 @@ pub(super) fn settle_with(
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
 ) -> bool {
+    settle_checked(format, items, ranks, near, strict, weigh, omit).unwrap_or(false)
+}
+
+/// An error identifies the mode in which the required commands alone failed.
+/// A later optional edit cannot repair that prefix.
+pub(super) fn settle_checked(
+    format: FileFormat,
+    items: &mut Items,
+    ranks: &mut Vec<u32>,
+    near: impl Into<Uncertain>,
+    strict: bool,
+    weigh: Weigh<'_>,
+    omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
+) -> Result<bool, BatchMode> {
     let limits = SemanticLimits::default();
     let mut kept = ranks.iter().filter(|rank| **rank != 0).count();
     let room = limits.max_operations().saturating_sub(items.len() - kept);
@@ -138,7 +152,7 @@ pub(super) fn settle_with(
     }
     let near = near.into();
     if !(near.atomic || near.best_effort) || (kept == 0 && !strict) {
-        return false;
+        return Ok(false);
     }
     try_replays(format, items, ranks, near, strict, weigh, omit, kept)
 }
@@ -156,9 +170,9 @@ fn try_replays(
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
     mut kept: usize,
-) -> bool {
+) -> Result<bool, BatchMode> {
     let Ok(blank) = create(format) else {
-        return false;
+        return Ok(false);
     };
     let all = |mode| {
         let stopped = false;
@@ -185,10 +199,13 @@ fn try_replays(
     let mut first = true;
     for margin in MARGINS.into_iter().map(Some).chain([None]) {
         let Some(refusal) = trials.refused(items, ranks) else {
-            return trials.clean;
+            if trials.required[1] == Some(false) {
+                return Err(BatchMode::BestEffort);
+            }
+            return Ok(trials.clean);
         };
         if kept == 0 {
-            return false;
+            return Ok(false);
         }
         kept = match (margin, refusal) {
             (None, _) | (_, Refusal::Always) => 0,
@@ -227,11 +244,14 @@ fn try_replays(
         };
         cut(items, ranks, kept, omit);
         if kept == 0 {
-            return strict && trials.refused(items, ranks).is_none();
+            if trials.required[0] == Some(false) {
+                return Err(BatchMode::Atomic);
+            }
+            return Ok(strict && trials.refused(items, ranks).is_none());
         }
         first = false;
     }
-    false
+    Ok(false)
 }
 
 /// Keep a contiguous optional suffix up to its first refused item. Only

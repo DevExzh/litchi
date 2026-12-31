@@ -30,7 +30,7 @@ use litchi_doc::writer::{
 };
 
 use crate::error::{Error, Result};
-use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
+use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::shared::image;
 use crate::word::bridge;
 use crate::word::cascade::Cascade;
@@ -107,12 +107,8 @@ fn prepare(
         lost: Ledger::default(),
         comment_ranges: HashMap::new(),
     };
-    if !resources.picture_titles.is_empty() {
-        writer.loss_once(
-            Category::Images,
-            Location::Document,
-            Reason::NotRepresentable,
-        )?;
+    for _ in &resources.picture_titles {
+        writer.lost.note(Category::Images, "picture title");
     }
     for font in resources.font_faces.iter() {
         use litchi_doc::parts::fonts::{FontFamily as Out, FontPitch};
@@ -667,12 +663,13 @@ impl Writer<'_, '_, '_> {
             self.recorder,
         )?;
         let picture = match prepared {
-            Some(picture) if picture.kind != ImageKind::Pict => {
-                DocPicture::new(picture.bytes.into_owned())
-                    .or_else(|_| DocPicture::from_parts(data.bytes.clone(), 1440, 1440))
-                    .ok()
+            // The run supplies both dimensions, including for a WMF with
+            // no intrinsic size. Keep the prepared bytes for every placement.
+            Some(picture) => DocPicture::from_parts(picture.bytes.into_owned(), 1440, 1440).ok(),
+            None => {
+                self.pictures[index] = Some(None);
+                return Ok(None);
             },
-            _ => None,
         };
         if picture.is_none() {
             self.recorder
@@ -885,7 +882,7 @@ impl Writer<'_, '_, '_> {
                 },
                 Inline::Picture(picture) => {
                     if picture.description.is_some() {
-                        self.loss_once(Category::Images, location, Reason::NotRepresentable)?;
+                        self.lost.note(Category::Images, "picture description");
                     }
                     let Some(doc) = self.picture(picture.image, location)? else {
                         continue;

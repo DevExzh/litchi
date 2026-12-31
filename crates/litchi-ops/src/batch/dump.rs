@@ -19,6 +19,8 @@ mod doc;
 mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(any(feature = "docx", feature = "pptx"))]
+mod embedded;
 #[cfg(any(
     feature = "doc",
     feature = "docx",
@@ -411,6 +413,8 @@ impl File {
             #[cfg(not(feature = "docx"))]
             let stories = 0;
             metadata::emit(&mut out, self, stories);
+            #[cfg(any(feature = "docx", feature = "pptx"))]
+            embedded::finish(&mut out, stories);
         }
         Ok(Dump {
             #[cfg(feature = "doc")]
@@ -537,9 +541,9 @@ struct Out {
     /// Whether footnotes and endnotes travel or are in a warning already.
     #[cfg(feature = "docx")]
     docx_notes: [bool; 2],
-    /// An atomic story trial exhausted history before its final settings.
+    /// A story or metadata trial exhausted history in the required prefix.
     #[cfg(feature = "docx")]
-    docx_prefix_full: bool,
+    docx_prefix_full: Option<crate::BatchMode>,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -560,6 +564,8 @@ struct Out {
     xlsb_formulas: xlsb::Formulas,
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     charts: charts::Charts,
+    #[cfg(any(feature = "docx", feature = "pptx"))]
+    embedded: embedded::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     #[cfg(feature = "ods")]
@@ -647,7 +653,7 @@ impl Out {
             #[cfg(feature = "docx")]
             docx_notes: [false; 2],
             #[cfg(feature = "docx")]
-            docx_prefix_full: false,
+            docx_prefix_full: None,
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -668,6 +674,8 @@ impl Out {
             xlsb_formulas: xlsb::Formulas::default(),
             #[cfg(any(feature = "xlsx", feature = "xlsb"))]
             charts: charts::Charts::default(),
+            #[cfg(any(feature = "docx", feature = "pptx"))]
+            embedded: embedded::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             #[cfg(feature = "ods")]
@@ -2053,6 +2061,7 @@ fn paragraph(
     }
     #[cfg(feature = "docx")]
     if out.format == FileFormat::Docx {
+        embedded::paragraph(out, node, path);
         out.docx_frames.defer(path, existing);
     }
     if doc.runs {
@@ -2173,6 +2182,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             kind if out.format == FileFormat::Odt && odt::marks::is_mark(kind) => {
                 odt::marks::mark(out, &child, path, run_end, doc, &mut notes)?;
             },
+            #[cfg(feature = "docx")]
+            ElementKind::Chart if out.format == FileFormat::Docx => {},
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Break | ElementKind::Tab) => {

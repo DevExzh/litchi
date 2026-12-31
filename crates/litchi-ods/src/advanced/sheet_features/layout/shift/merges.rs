@@ -77,7 +77,7 @@ impl Grid<'_> {
         rows: bool,
         change: Change<'_>,
         positions: &mut Option<BTreeMap<usize, (u32, u32)>>,
-        covered: &mut Covered,
+        inserts: &mut super::Inserts,
     ) -> Result<Option<String>> {
         let span = &self.spans[index];
         let count = |key| sf::repeat_of(self.xml, self.spans, index, key);
@@ -98,19 +98,18 @@ impl Grid<'_> {
         if high >= limit || last >= limit {
             return invalid("ODS merge would exceed the grid. Unmerge the cells first");
         }
-        // The anchor must still be first. A move cannot detach a covered
-        // cell from the block or insert an unrelated cell inside it.
         let new = high - low + 1;
-        if change.range(first, first) != Some((low, low))
-            || new != length
-                && matches!(
-                    change,
-                    Change::Line {
-                        action: Action::Move { .. },
-                        ..
-                    }
-                )
-        {
+        let removed =
+            matches!(change, Change::Line { action: Action::Remove(at), .. } if at == first);
+        let moving = matches!(
+            change,
+            Change::Line {
+                action: Action::Move { .. },
+                ..
+            }
+        );
+        // A moved anchor could cover unrelated data at the destination.
+        if !removed && (change.range(first, first) != Some((low, low)) || moving && new > length) {
             return Err(split());
         }
         if new == length {
@@ -118,38 +117,47 @@ impl Grid<'_> {
         }
         let tag = &self.xml[span.start..span.tag_end];
         let width = count(other)?;
-        if new == 1 && width == 1 {
-            return Ok(Some(set_attr(&set_attr(tag, axis, None)?, other, None)?));
-        }
-        if new > length {
+        if removed || moving || new > length {
             let row = span.parent.ok_or_else(split)?;
-            let repeats = sf::repeat_of(self.xml, self.spans, row, "table:number-rows-repeated")?;
-            if count("table:number-columns-repeated")? != 1 || repeats != 1 {
+            let height = sf::repeat_of(self.xml, self.spans, row, "table:number-rows-repeated")?;
+            let cols = count("table:number-columns-repeated")?;
+            let (along, across) = if rows { (height, cols) } else { (cols, height) };
+            if along != 1 || across > 1 && (width != 1 || new > length) {
                 return invalid("an ODS merge anchor repeats. Unmerge the cells first");
             }
             let end = start
-                .checked_add(width)
+                .checked_add(width.max(across))
                 .filter(|&n| n <= if rows { MAX_COLUMNS } else { MAX_ROWS })
                 .ok_or_else(split)?;
-            let cuts = match change {
-                Change::Line {
-                    action: Action::Insert(ref at),
-                    ..
-                } => std::slice::from_ref(at),
-                Change::InsertRows(at) => {
-                    &at[at.partition_point(|&n| n <= first)..at.partition_point(|&n| n <= last)]
-                },
-                _ => return Err(split()),
-            };
-            for cut in cuts.chunk_by(|a, b| a == b) {
-                if covered.0.len()
-                    >= crate::worksheet::validation::MAX_CONTENT_XML_BYTES
-                        / "<table:covered-table-cell/>".len()
-                {
-                    return invalid("inserted ODS merge cells exceed the content limit");
+            if removed || moving {
+                inserts.uncover.record(start, end, last + 1);
+                if removed {
+                    return Ok(None);
                 }
-                covered.0.push((cut[0], start, end));
+            } else {
+                let cuts = match change {
+                    Change::Line {
+                        action: Action::Insert(ref at),
+                        ..
+                    } => std::slice::from_ref(at),
+                    Change::InsertRows(at) => {
+                        &at[at.partition_point(|&n| n <= first)..at.partition_point(|&n| n <= last)]
+                    },
+                    _ => return Err(split()),
+                };
+                for cut in cuts.chunk_by(|a, b| a == b) {
+                    if inserts.covered.0.len()
+                        >= crate::worksheet::validation::MAX_CONTENT_XML_BYTES
+                            / "<table:covered-table-cell/>".len()
+                    {
+                        return invalid("inserted ODS merge cells exceed the content limit");
+                    }
+                    inserts.covered.0.push((cut[0], start, end));
+                }
             }
+        }
+        if new == 1 && width == 1 {
+            return Ok(Some(set_attr(&set_attr(tag, axis, None)?, other, None)?));
         }
         Ok(Some(super::database::replace(tag, axis, &new.to_string())?))
     }

@@ -233,6 +233,60 @@ fn equations_are_added_to_a_new_document() {
 
 #[cfg(feature = "equation")]
 #[test]
+fn edits_address_one_of_several_equations_in_a_paragraph() {
+    let latex = |text| NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), text);
+    let mut file = litchi_ops::create(litchi_core::FileFormat::Doc).unwrap();
+    file = file
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "First" },
+        )
+        .unwrap();
+    file = file.add("/body/p[1]", latex("a")).unwrap().file;
+    file = file
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "Second"),
+        )
+        .unwrap()
+        .file;
+    for text in ["b", "c"] {
+        file = reopen(&file.add("/body/p[2]", latex(text)).unwrap().file);
+    }
+
+    let after_text = Placement::after("/body/p[2]/r[1]").unwrap();
+    // An insertion counts only the equations before it in its paragraph.
+    for (placement, text, path) in [
+        (after_text, "d", "/body/p[2]/equation[1]"),
+        (Placement::Start, "e", "/body/p[2]/equation[1]"),
+        (Placement::End, "f", "/body/p[2]/equation[5]"),
+    ] {
+        let added = file.add("/body/p[2]", latex(text).at(placement)).unwrap();
+        file = reopen(&added.file);
+        let written = added.path.to_string();
+        assert_eq!(prop(&file, &written, "latex").as_deref(), Some(text));
+        assert_eq!(written, path);
+    }
+
+    let mut expected = ["a", "e", "d", "b", "c", "f"]
+        .map(|x| Some(x.to_owned()))
+        .to_vec();
+    assert_eq!(latexes(&file), expected);
+    let middle = "/body/p[2]/equation[3]";
+    file = reopen(
+        &file
+            .set(middle, props! { litchi_ops::Key::wire("latex") => "g" })
+            .unwrap(),
+    );
+    expected[3] = Some("g".to_owned());
+    assert_eq!(latexes(&file), expected);
+    file = reopen(&file.remove(middle).unwrap());
+    expected.remove(3);
+    assert_eq!(latexes(&file), expected);
+}
+
+#[cfg(feature = "equation")]
+#[test]
 fn bad_equation_writes_are_typed_refusals() {
     let file = litchi_ops::open_bytes(TRIGONOMETRIC_RATIOS.to_vec()).unwrap();
     let first = equation_paths(&file)[0].clone();

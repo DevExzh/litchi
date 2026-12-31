@@ -2,7 +2,37 @@
 use super::{Code, Position, Result, TextTarget, error};
 use crate::format::pptx::node::TableItem;
 
-pub(super) fn target(cell: &TableItem, span: [Option<u16>; 2]) -> Result<(TextTarget, usize)> {
+impl TableItem {
+    pub(in crate::format::pptx::write) fn anchor(&self) -> Result<Option<TableItem>> {
+        let Some((row, column)) = self
+            .table
+            .table_index()?
+            .format_anchor(self.row as usize, self.column as usize)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            table: self.table.clone(),
+            row: row as u32,
+            column: column as u32,
+        }))
+    }
+}
+
+pub(super) fn target(cell: &TableItem, values: &super::TextValues) -> Result<(TextTarget, usize)> {
+    let span = values.span;
+    let anchor = if span == [None, None] {
+        cell.anchor()?
+    } else {
+        None
+    };
+    if anchor.is_some() && values.text.is_some() {
+        return Err(error(
+            Code::UnsupportedProperty,
+            "Edit the first cell of the merged range to replace visible text. Split the range to edit hidden text.",
+        ).with_property_wire("text"));
+    }
+    let cell = anchor.as_ref().unwrap_or(cell);
     let mut area = 1usize;
     let shape = cell.table.handle.position();
     let row = Position::new(cell.row as usize);

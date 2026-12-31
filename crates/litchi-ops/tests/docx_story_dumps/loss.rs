@@ -5,7 +5,7 @@ fn skipped_items_name_count_and_first_location() {
         (
             "poi/test-data/document/61745.docx",
             "charts",
-            2,
+            1,
             "/body/p[1]",
         ),
         (
