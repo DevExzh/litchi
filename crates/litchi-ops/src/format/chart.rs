@@ -557,6 +557,7 @@ pub(crate) const fn chart_table<S: Copy + 'static, const N: usize, const A: usiz
     }
     entries[format_start + TEXT_START + formatting::Field::PlotTarget as usize].access =
         crate::registry::Access::ReadOnly;
+    entries[format_start + COLOR_RULE_INDEX].clear = true;
     let props = crate::registry::Table::new(entries, aliases).readable();
     let mut setters = [None; N];
     let mut order = axis::order::<N>(&props);
@@ -816,10 +817,12 @@ const CORE_FORMATS: &[(FormatKey, PropSpec)] = &[
 
 const DETAIL_START: usize = TEXT_START + formatting::ROWS.len();
 
+const COLOR_RULE_INDEX: usize = DETAIL_START + points::COUNT;
+
 /// Keep the published formatting indices. New axis shortcuts follow the
 /// existing series and core options.
-pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); DETAIL_START + points::COUNT + 1] = {
-    let mut props = [SERIES_AND_AXIS[0]; DETAIL_START + points::COUNT + 1];
+pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); COLOR_RULE_INDEX + 1] = {
+    let mut props = [SERIES_AND_AXIS[0]; COLOR_RULE_INDEX + 1];
     let mut i = 0;
     while i < props.len() {
         props[i] = if i < SERIES_KEYS {
@@ -830,7 +833,7 @@ pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); DETAIL_START + points::C
             SERIES_AND_AXIS[i - CORE_FORMATS.len()]
         } else if i < DETAIL_START {
             formatting::ROWS[i - TEXT_START]
-        } else if i < DETAIL_START + points::COUNT {
+        } else if i < COLOR_RULE_INDEX {
             points::row(i - DETAIL_START)
         } else {
             (
@@ -1276,6 +1279,9 @@ impl AddProps {
         let unsigned = |property: &'static str| {
             u32::try_from(int()).map_err(|_| invalid("the value cannot be negative", property))
         };
+        if key == FormatKey::ColorRule && rules::clear(value) {
+            return Ok(());
+        }
         points::check_markers(&self.requested, key)?;
         rules::conflicts(&self.requested, key)?;
         if key == FormatKey::ShowMarkers
@@ -2394,6 +2400,18 @@ impl ChartEdit {
     /// Admit a `chartType` set: the same part family (ordinary or extended).
     pub(crate) fn chart_type(&mut self, summary: &Summary, text: &str) -> Result<()> {
         let variant = parse_variant(text)?;
+        if !matches!(variant.kind, Kind::Column | Kind::Bar | Kind::Combo)
+            && summary
+                .chart
+                .as_deref()
+                .and_then(SeriesFormat::color_rule)
+                .is_some()
+        {
+            return Err(admission::unsupported(
+                "chartType",
+                "this plot cannot display a color rule. Clear colorRule first with --clear colorRule",
+            ));
+        }
         if variant.kind.is_extended() != summary.extended {
             return Err(Error::new(
                 Code::UnsupportedCapability,
@@ -2442,8 +2460,9 @@ impl ChartEdit {
                 return Err(Assigned::duplicate(rules::KEY, property));
             }
             self.requested.push(key);
-            self.formats
-                .push((None, rules::KEY, rules::parse(value, variant)?));
+            if let Some(change) = rules::edit(summary, value, variant)? {
+                self.formats.push((None, rules::KEY, change));
+            }
             return Ok(());
         }
         if key == FormatKey::ReferenceLine {
@@ -2749,6 +2768,8 @@ impl ChartEdit {
             edit.set_legend(legend)
                 .map_err(|error| native(error, "legend"))?;
         }
+        // Remove rule fills against the original cache before values change.
+        self.apply_points(&mut edit, true)?;
         let data_changed = self.categories.is_some() || !self.series_values.is_empty();
         let names_changed = !self.series_names.is_empty();
         if let Some(categories) = &self.categories {
@@ -2801,7 +2822,7 @@ impl ChartEdit {
         {
             self.formats.push((None, "values", rule));
         }
-        self.apply_points(&mut edit)?;
+        self.apply_points(&mut edit, false)?;
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {
             return Ok(None);

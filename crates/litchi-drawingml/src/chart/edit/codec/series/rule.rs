@@ -39,16 +39,23 @@ impl SeriesFormat {
 }
 
 impl Update<'_> {
-    pub(super) fn remember(&self, chart: &[u8], value: &str) -> Result<Edit> {
+    pub(super) fn remember(&self, chart: &[u8], value: Option<&str>) -> Result<Edit> {
         let root = self.doc.root;
-        let body = element(
-            chart,
-            "ext",
-            &format!(r#" uri="{URI}""#),
-            &format!(r#"<lc:colorRule xmlns:lc="{URI}" val="{value}"/>"#),
-        );
+        let body = |value: &str| {
+            element(
+                chart,
+                "ext",
+                &format!(r#" uri="{URI}""#),
+                &format!(r#"<lc:colorRule xmlns:lc="{URI}" val="{value}"/>"#),
+            )
+        };
         let Some(list) = self.doc.child(root, b"extLst", Chart)? else {
-            return self.insert_ordered(root, "extLst", Chart, element(chart, "extLst", "", &body));
+            return self.insert_ordered(
+                root,
+                "extLst",
+                Chart,
+                element(chart, "extLst", "", &body(value.ok_or_else(invalid)?)),
+            );
         };
         let mut found = None;
         for ext in self.children(list) {
@@ -69,10 +76,21 @@ impl Update<'_> {
                 }
             }
         }
-        if let Some(id) = found {
-            self.attribute(id, "val", value, false)
-        } else {
-            self.insert_ordered(list, "ext", Chart, body)
+        match (found, value) {
+            (Some(id), Some(text)) => self.attribute(id, "val", text, false),
+            (None, Some(text)) => self.insert_ordered(list, "ext", Chart, body(text)),
+            (Some(id), None) => {
+                let ext = self.doc.node(self.doc.node(id).parent.ok_or_else(invalid)?);
+                let parent = self.doc.node(list);
+                let remove = if parent.open_end == ext.start && parent.close_start == Some(ext.end)
+                {
+                    parent
+                } else {
+                    ext
+                };
+                Ok((remove.start..remove.end, String::new()))
+            },
+            (None, None) => Err(invalid()),
         }
     }
 
@@ -81,9 +99,13 @@ impl Update<'_> {
         ser: usize,
         chart: &[u8],
         drawing: &[u8],
-        threshold: f64,
-        colors: [Argb; 2],
+        change: SeriesFormat,
     ) -> Result<Option<Edit>> {
+        let (threshold, colors, clear) = match change {
+            SeriesFormat::ColorRule(t, a, b) => (t, [a, b], false),
+            SeriesFormat::ClearColorRule(t, a, b) => (t, [a, b], true),
+            _ => return Err(invalid()),
+        };
         if !threshold.is_finite() {
             return Err(invalid());
         }
@@ -115,15 +137,22 @@ impl Update<'_> {
         }
         let fills = colors.map(|c| self.solid_fill(drawing, c));
         let flag = element(chart, "invertIfNegative", r#" val="0""#, "");
+        // Build at most two templates, even for a series with many overrides.
+        let mut shapes = [String::new(), String::new()];
+        for (shape, fill) in shapes.iter_mut().zip(&fills) {
+            if let Some(sp) = self.find(ser, "spPr", Chart) {
+                self.copy_style(sp, Some(self.rule_fill(sp, fill)?), false, None, shape)?;
+            } else {
+                *shape = element(chart, "spPr", "", fill);
+            }
+        }
         let (end, _) = self.insert_ordered(ser, "dPt", Chart, String::new())?;
-        let mut start = end.start;
+        let start = self
+            .find(ser, "dPt", Chart)
+            .map_or(end.start, |id| self.doc.node(id).start);
         let mut cursor = start;
         let mut body = String::new();
         let mut splice = |range: std::ops::Range<usize>, text: &str| -> Result<()> {
-            if body.is_empty() {
-                start = range.start;
-                cursor = start;
-            }
             let prefix = self.xml.get(cursor..range.start).ok_or_else(invalid)?;
             body.push_str(std::str::from_utf8(prefix).map_err(|_| invalid())?);
             body.push_str(text);
@@ -154,6 +183,33 @@ impl Update<'_> {
             let Some(which) = slot.take() else {
                 continue;
             };
+            if clear {
+                let Some(sp) = self.find(p, "spPr", Chart) else {
+                    continue;
+                };
+                let Some(fill) = self.find(sp, "solidFill", Drawing) else {
+                    continue;
+                };
+                let fill = self.doc.node(fill);
+                if self.xml[fill.start..fill.end] != *fills[which].as_bytes() {
+                    continue;
+                }
+                // Remove a point we authored as a unit. Office can attach
+                // identifiers or a user can add an outline or another fill.
+                let idx = element(chart, "idx", &format!(r#" val="{i}""#), "");
+                let point = element(chart, "dPt", "", &(idx + &flag + &shapes[which]));
+                let remove = if self.xml[n.start..n.end] == *point.as_bytes() {
+                    n
+                } else if self.xml[self.doc.node(sp).start..self.doc.node(sp).end]
+                    == *shapes[which].as_bytes()
+                {
+                    self.doc.node(sp)
+                } else {
+                    fill
+                };
+                splice(remove.start..remove.end, "")?;
+                continue;
+            }
             if let Some(inv) = self.find(p, "invertIfNegative", Chart) {
                 if self.switch(p, "invertIfNegative")? {
                     let (range, tag) = self.attribute(inv, "val", "0", false)?;
@@ -175,20 +231,14 @@ impl Update<'_> {
             }
         }
         splice(end.clone(), "")?;
-        let mut shapes = [String::new(), String::new()];
+        if clear {
+            return Ok(Some((start..end.end, body)));
+        }
         for (i, which) in assigned.into_iter().enumerate() {
             let Some(which) = which else {
                 continue;
             };
-            let shape = &mut shapes[which];
-            if shape.is_empty() {
-                let fill = &fills[which];
-                if let Some(sp) = self.find(ser, "spPr", Chart) {
-                    self.copy_style(sp, Some(self.rule_fill(sp, fill)?), false, None, shape)?;
-                } else {
-                    *shape = element(chart, "spPr", "", fill);
-                }
-            }
+            let shape = &shapes[which];
             let idx = element(chart, "idx", &format!(r#" val="{i}""#), "");
             if body.len() + shape.len() + idx.len() + flag.len() + 40 > validation::MAX_XML_BYTES {
                 return Err(invalid());

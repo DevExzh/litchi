@@ -410,9 +410,19 @@ litchi set sales.xlsx '/Sheet1/chart[1]' --prop conditionalcolor=10:CC1122:00875
 The rule applies to each bar or column series with cached values.
 Use fixed colors such as `red`, `#RRGGBBAA` or `AARRGGBB`. Set individual
 point fills in a separate command. Office displays ordinary point fills.
-Use `get` to read those fills. Litchi stores the rule in a chart extension
-so it can recolor points when you edit the chart values. Editing cells
-in Excel does not run the rule.
+The rule is write-only. Use `get` to read the point fills. Changing chart
+values in Litchi reapplies the rule, replacing manual point colors.
+For a chart linked to worksheet cells, Excel displays the cell values,
+which can differ from the cache used to color the points. Editing those
+cells in Excel does not run the rule.
+
+Remove the rule and its matching fills with `--clear colorRule` or
+`--prop colorRule=none` before switching to a chart type without bars
+or columns. Points with different manual colors keep them.
+
+```sh
+litchi set sales.xlsx '/Sheet1/chart[1]' --clear colorRule
+```
 
 ## Chart presets
 

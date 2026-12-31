@@ -5,6 +5,36 @@ use super::{
 
 pub(super) const KEY: &str = "colorrule";
 
+pub(super) fn clear(value: Option<Scalar<'_>>) -> bool {
+    value.is_none()
+        || matches!(value,Some(Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none"))
+}
+
+pub(super) fn edit(
+    summary: &Summary,
+    value: Option<Scalar<'_>>,
+    variant: Option<Variant>,
+) -> crate::Result<Option<SeriesFormat>> {
+    if !clear(value) {
+        return parse(value, variant).map(Some);
+    }
+    let Some(chart) = summary.chart.as_deref() else {
+        return Ok(None);
+    };
+    if let Some(SeriesFormat::ColorRule(t, a, b)) = SeriesFormat::color_rule(chart) {
+        return Ok(Some(SeriesFormat::ClearColorRule(t, a, b)));
+    }
+    if chart.extension_list.as_ref().is_some_and(|list| {
+        memchr::memmem::find(list.as_xml(), b"urn:litchi:chart:colorRule").is_some()
+    }) {
+        return Err(unsupported(
+            KEY,
+            "the stored color rule is ambiguous or damaged",
+        ));
+    }
+    Ok(None)
+}
+
 pub(super) fn parse(
     value: Option<Scalar<'_>>,
     variant: Option<Variant>,

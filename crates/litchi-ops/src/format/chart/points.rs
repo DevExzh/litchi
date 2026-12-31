@@ -115,9 +115,13 @@ impl super::AddProps {
 }
 
 impl super::ChartEdit {
-    pub(super) fn apply_points(&self, edit: &mut litchi_drawingml::chart::Edit) -> Result<()> {
+    pub(super) fn apply_points(
+        &self,
+        edit: &mut litchi_drawingml::chart::Edit,
+        clearing: bool,
+    ) -> Result<()> {
         for &(index, key, change) in &self.formats {
-            if change.is_point() {
+            if change.is_point() && matches!(change, F::ClearColorRule(..)) == clearing {
                 edit.format_series(index, change).map_err(|e| {
                     let error = super::native(e, key);
                     if error.code() == crate::Code::InvalidValue {

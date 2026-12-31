@@ -221,7 +221,9 @@ impl Update<'_> {
                 line || matches!(family, b"radarChart" | b"line3DChart")
             },
             F::Smooth(_) => line,
-            F::ColorRule(..) => matches!(family, b"barChart" | b"bar3DChart"),
+            F::ColorRule(..) | F::ClearColorRule(..) => {
+                matches!(family, b"barChart" | b"bar3DChart")
+            },
             F::Invert(_) => matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart"),
             F::Trend(_) | F::ErrorBars(_) => {
                 line || matches!(family, b"areaChart" | b"barChart" | b"bubbleChart")
@@ -242,8 +244,8 @@ impl Update<'_> {
         let mut parent = ser;
 
         let path = match change {
-            F::ColorRule(t, low, high) => {
-                return self.rule_points(ser, chart, drawing, t, [low, high]);
+            F::ColorRule(..) | F::ClearColorRule(..) => {
+                return self.rule_points(ser, chart, drawing, change);
             },
             F::Marker(v) | F::SeriesMarker(_, v) => {
                 value = v.xml_value().into();
@@ -860,13 +862,14 @@ pub(crate) fn apply_one(
             "a color rule needs at least one cached column or bar value".into(),
         ));
     }
-    if count == 0 || index.is_some() && count != 1 {
+    if count == 0 && !matches!(change, F::ClearColorRule(..)) || index.is_some() && count != 1 {
         return Err(Error::Invalid(
             "the selected chart series does not support this property".into(),
         ));
     }
-    if let F::ColorRule(t, low, high) = change {
-        let (range, body) = u.remember(&chart, &format!("{t}:{low}:{high}"))?;
+    if let F::ColorRule(t, low, high) | F::ClearColorRule(t, low, high) = change {
+        let value = matches!(change, F::ColorRule(..)).then(|| format!("{t}:{low}:{high}"));
+        let (range, body) = u.remember(&chart, value.as_deref())?;
         if range.end != 0 {
             output.extend_from_slice(xml.get(offset..range.start).ok_or_else(invalid)?);
             output.extend_from_slice(body.as_bytes());

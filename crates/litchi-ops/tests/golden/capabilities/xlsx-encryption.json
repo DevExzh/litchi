@@ -3653,6 +3653,7 @@
         },
         "colorrule": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false

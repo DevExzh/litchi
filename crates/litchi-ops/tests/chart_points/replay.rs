@@ -162,3 +162,65 @@ fn empty_series_does_not_block_its_populated_neighbour() {
         assert_eq!(xml(edit.file()).matches("<c:dPt>").count(), 3);
     }
 }
+
+#[test]
+fn clearing_a_rule_restores_the_plot_and_allows_type_changes() {
+    for format in [
+        FileFormat::Docx,
+        FileFormat::Pptx,
+        FileFormat::Xlsx,
+        FileFormat::Xlsb,
+    ] {
+        let (file, path) = column(format);
+        let rule = set(&path, &[("colorRule", "2:FF0000:00FF00")]);
+        let changed = file.apply(&rule).unwrap().into_file();
+        let line = set(&path, &[("chartType", "line")]);
+        let err = changed.apply(&line).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert!(err.message().contains("colorRule"));
+        let mut clear = set(&path, &[]);
+        clear.props =
+            Some(Props::new().with(Key::wire("conditionalcolor"), litchi_ops::PropValue::Null));
+        for reset in [clear, set(&path, &[("colorRule", "none")])] {
+            let removed = changed.apply(&reset).unwrap();
+            assert_eq!(xml(removed.file()), xml(&file));
+            assert!(!removed.file().apply(&reset).unwrap().value().changed);
+            let undo = removed.patch().inverse().apply(removed.file()).unwrap();
+            assert_eq!(xml(&undo), xml(&changed));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let final_file = changed.batch([&reset, &line], mode).unwrap();
+                assert!(xml(final_file.file()).contains("<c:lineChart>"));
+            }
+        }
+    }
+}
+
+#[test]
+fn clear_uses_original_values_and_leaves_other_point_styles_alone() {
+    let (file, path) = column(FileFormat::Xlsx);
+    let painted = file
+        .apply(set(&path, &[("colorRule", "2:FF0000:00FF00")]))
+        .unwrap();
+    let custom = painted
+        .file()
+        .apply(set(
+            &path,
+            &[("point2.color", "333333"), ("point1.line", "0000FF")],
+        ))
+        .unwrap();
+    for fields in [
+        [("colorRule", "none"), ("series1.values", "4,3,1")],
+        [("series1.values", "4,3,1"), ("colorRule", "none")],
+    ] {
+        let cleared = custom.file().apply(set(&path, &fields)).unwrap();
+        let data = xml(cleared.file());
+        assert!(
+            !data.contains("colorRule") && !data.contains("FF0000") && !data.contains("00FF00")
+        );
+        check(
+            cleared.file(),
+            &path,
+            &[("point2.color", "333333"), ("point1.line", "0000FF")],
+        );
+    }
+}

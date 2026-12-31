@@ -12671,6 +12671,7 @@
           "aliases": [
             "conditionalcolor"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
