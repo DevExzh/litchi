@@ -203,6 +203,28 @@ pub(super) fn room_for_tables(
     }
 }
 
+/// The final import needs one operation even if it has no linked parts.
+pub(super) fn tables_exceed(items: &[BatchItem<'_>]) -> bool {
+    let limits = SemanticLimits::default();
+    let limit = limits.max_snapshot_bytes();
+    items.len() >= limits.max_operations()
+        || (ceiling(items, items.len(), 0) > limit && table_history(items, &steps(items)).0 > limit)
+}
+
+/// The alternative includes all tables in the import. Reserve the
+/// ordinary commands, the optional header setting and the entire payload.
+pub(super) fn packed_fits(out: &super::Out) -> bool {
+    let Some(stories) = &out.docx_stories else {
+        return false;
+    };
+    let limits = SemanticLimits::default();
+    let imports = 1 + usize::from(stories.even);
+    let (main, spent) = charge((BLANK, 0), &out.items);
+    out.items.len() + imports <= limits.max_operations()
+        && spent.saturating_add(import(main, imports, stories.bytes()))
+            <= limits.max_snapshot_bytes()
+}
+
 /// How the replay commits an item. `joins` means the best-effort buffer
 /// has kept it with the preceding command. The native writer can still
 /// close the run, for example when the target paragraph changes.
