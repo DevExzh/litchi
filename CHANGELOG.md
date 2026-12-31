@@ -10,8 +10,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX `remove` can delete a chart sheet while keeping its source cells, shared drawings and names on other sheets.
-- XLSX merges keep the top-left value and warn about cleared cells. If the top left is empty, the command identifies the first filled cell to move. Unmerge from a single cell or select the full range named in a partial unmerge error.
 - In RTF tables, insert and remove cells, add, remove and move columns, edit text and formatting in inner cells, and find and replace text within an outer cell.
 - DOCX and PPTX dumps restore supported charts and warn when they skip a chart with missing points. In DOCX, PPTX, XLSX and XLSB, use `colorRule` to color columns and bars by value and `--clear colorRule` to remove the rule.
 - In XLSB workbooks with chart sheets, insert worksheets and rename, move, swap or remove tabs. Removing a worksheet with XML-mapped cells keeps the workbook’s XML map.
@@ -24,6 +22,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In DOCX, use `revision.author` to track text and formatting edits in headers, footers, footnotes, endnotes, comments and text boxes.
 - Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
 - RTF headers, footers and notes support paragraph and table edits while retaining inline pictures, fields and note numbers. You can also edit detached field results and remove or reorder paragraphs with unknown commands or a missing final mark.
+- XLSX merges keep the top-left value and warn about cleared cells. If the top left is empty, the command identifies the first filled cell to move. Unmerge from a single cell or select the full range named in a partial unmerge error.
+- XLSX `remove` can delete a chart sheet while keeping its source cells, shared drawings and names on other sheets.
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
 - DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
 - You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
