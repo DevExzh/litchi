@@ -98,6 +98,7 @@ impl<'a> Parser<'a> {
                                 .body_text_len
                                 .checked_add(1)
                                 .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
+                            self.paragraph_events = self.body_story_events.len();
                         }
                     }
                     if let Some(table_level) = table_level {

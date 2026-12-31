@@ -851,3 +851,34 @@ fn inherited_runs_keep_the_original_paragraph_splice() {
         br"{\rtf1\ansi\pard \plain \fs32 \pard Second\par \pard\plain End\par}"
     );
 }
+
+#[test]
+fn an_object_before_a_deleted_mark_never_leaves_its_visible_paragraph() {
+    let picture = r"{\pict\pngblip\picw1\pich1\picwgoal20\pichgoal20 89504e470d0a1a0a}";
+    let note = r"{\super\chftn{\footnote\pard\plain {\super\chftn} Kept note}}";
+    for (object, kept) in [(picture, "89504e47"), (note, "Kept note")] {
+        let source = format!(
+            r"{{\rtf1\ansi{{\*\revtbl{{Unknown;}}{{Author;}}}}\pard Aa\par\pard {object}{{\deleted\revauthdel1\par}}\pard Bb\par\pard Cc\par}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/body/p[2]".into());
+        let mut mov = BatchItem::new("move");
+        mov.path = Some("/body/p[2]".into());
+        mov.after = Some("/body/p[3]".into());
+        for (item, removes) in [(remove, true), (mov, false)] {
+            // Either the object goes with its paragraph or nothing changes.
+            let Ok(edited) = file.apply(&item) else {
+                continue;
+            };
+            let bytes = edited.file().to_bytes().unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            let object_at = text.find(kept);
+            if removes {
+                assert_eq!(object_at, None, "{text}");
+            } else {
+                assert!(object_at.unwrap() > text.find("Cc").unwrap(), "{text}");
+            }
+        }
+    }
+}

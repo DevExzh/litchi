@@ -16,8 +16,10 @@ impl<'a> Parser<'a> {
                 || (state.destination == Destination::DocumentBody
                     && !state.in_table
                     && state.table_nesting_level < 2
-                    && self.body_text_len <= self.body_after_last_paragraph_break))
+                    && self.body_text_len <= self.body_after_last_paragraph_break
+                    && !self.paragraph_has_object()))
         {
+            self.paragraph_events = self.body_story_events.len();
             let marks = &mut self.text_provenance.deleted_table_marks;
             crate::error::try_reserve_one(marks, "deleted body paragraph marks")?;
             marks.push(self.pos);
@@ -28,6 +30,35 @@ impl<'a> Parser<'a> {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// A picture, note, field or equation adds no body text, but the
+    /// reader counts it to the next visible paragraph. Its deleted mark
+    /// must not separate the two.
+    fn paragraph_has_object(&self) -> bool {
+        use super::ParsedBodyStoryEvent as Parsed;
+        use crate::BodyStoryEvent as Event;
+        self.body_story_events
+            .get(self.paragraph_events..)
+            .unwrap_or_default()
+            .iter()
+            .any(|event| {
+                matches!(
+                    event,
+                    Parsed::DirectPicture(_)
+                        | Parsed::Resolved(
+                            Event::Drawing(_)
+                                | Event::Field(_)
+                                | Event::Note(_)
+                                | Event::Object(_)
+                                | Event::PictureCompatibility(_)
+                                | Event::FormFieldStart(_)
+                                | Event::LegacyTextBox(_)
+                                | Event::LegacyDrawing(_)
+                                | Event::MathZone(_)
+                        )
+                )
+            })
     }
 
     /// A row definition may follow the first cell's text. Preserve the
