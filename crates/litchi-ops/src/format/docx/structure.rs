@@ -594,6 +594,9 @@ impl Docx {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let left = resolve_path(self, &a)?;
         let right = resolve_path(self, &b)?;
+        if let Some(commit) = self.swap_stories(&editor, &left, &right, snapshot_budget)? {
+            return Ok(commit);
+        }
         if prepare
             && let Some(cut) =
                 cut::Cut::prepare(self, &editor, &left, Some(&right), None, snapshot_budget)?

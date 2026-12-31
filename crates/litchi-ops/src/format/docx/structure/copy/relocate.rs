@@ -13,6 +13,33 @@ fn block(node: &Node<'_>) -> bool {
 }
 
 impl Docx {
+    pub(in crate::format::docx::structure) fn swap_stories<'f>(
+        &self,
+        editor: &DocxEditor,
+        a: &Node<'f>,
+        b: &Node<'f>,
+        budget: usize,
+    ) -> Result<Option<Commit>> {
+        if !block(a) || !block(b) || (!secondary(a) && !secondary(b)) {
+            return Ok(None);
+        }
+        // A text box writes through the main part. Replace the outer block last.
+        let (a, b) = if secondary(a) { (a, b) } else { (b, a) };
+        let left = Owner::of(a)?;
+        let right = Owner::of(b)?;
+        if left == right {
+            return Ok(None);
+        }
+        let first = left.path(a)?;
+        let second = right.path(b)?;
+        let mut plan = Transfer::new(self, editor, budget)?;
+        let into_right = plan.extract(a, &left, &first, &right)?;
+        let into_left = plan.extract(b, &right, &second, &left)?;
+        plan.remove(&left, &first, Some((b.kind, into_left)))?;
+        plan.remove(&right, &second, Some((a.kind, into_right)))?;
+        plan.publish(&left, &right).map(Some)
+    }
+
     pub(in crate::format::docx::structure) fn move_story(
         &self,
         editor: &DocxEditor,
@@ -190,7 +217,7 @@ impl<'a> Transfer<'a> {
         &mut self,
         owner: &Owner,
         path: &ElementPath,
-        replacement: Option<Vec<u8>>,
+        replacement: Option<(Kind, Vec<u8>)>,
     ) -> Result<()> {
         let budget = self.budget;
         let original = owner.source(self.doc, &self.main)?;
@@ -203,7 +230,8 @@ impl<'a> Transfer<'a> {
                 ));
             }
             let (source, _) = cut::story_block(snapshot, path, budget)?;
-            let (span, keep, index) = source.cut_slot(path)?;
+            let table = matches!(replacement, Some((Kind::Table, _)));
+            let (span, edges, index) = source.cut_slot(path, table)?;
             if position.replace(index).is_some_and(|old| old != index) {
                 return Err(refusal(
                     "match the block order in both versions of the text box first",
@@ -212,17 +240,39 @@ impl<'a> Transfer<'a> {
             let bytes = match &replacement {
                 _ if let Some(label) = owner.note_label(&source, path)? => {
                     let block = &source.xml_bytes()[span.clone()];
+                    if let Some((Kind::Paragraph, incoming)) = &replacement {
+                        let offset = span.start + label.start;
+                        let scope = InScopeNamespaces::at_offset(
+                            source.xml_bytes(),
+                            offset,
+                            &Default::default(),
+                        )
+                        .map_err(litchi_docx::Error::from)?;
+                        let run = scope
+                            .make_self_contained(&block[label], &Default::default())
+                            .map_err(litchi_docx::Error::from)?;
+                        let mut paragraph = incoming.clone();
+                        let at = Snapshot::note_label_offset(&paragraph)?;
+                        paragraph.splice(at..at, run.iter().copied());
+                        return splice(source.xml_bytes(), vec![(span, paragraph)], budget);
+                    }
                     let tail = memchr::memrchr(b'<', block)
                         .ok_or_else(|| refusal("repair the note in Word"))?;
                     let mut rest = block[..label.end].to_vec();
                     rest.extend_from_slice(&block[tail..]);
-                    if let Some(bytes) = &replacement {
+                    if let Some((_, bytes)) = &replacement {
                         rest.extend_from_slice(bytes);
                     }
                     rest
                 },
-                Some(bytes) => bytes.clone(),
-                None if keep => {
+                Some((_, bytes)) => {
+                    let mut bytes = bytes.clone();
+                    if table {
+                        super::stories::separate(&mut bytes, edges, source.word_namespace());
+                    }
+                    bytes
+                },
+                None if edges[0] => {
                     format!(r#"<w:p xmlns:w="{}"/>"#, source.word_namespace()).into_bytes()
                 },
                 None => Vec::new(),

@@ -194,15 +194,7 @@ impl Paste<'_> {
         } else {
             std::mem::take(&mut self.bytes)
         };
-        if left || right {
-            let separator = format!(r#"<w:p xmlns:w="{}"/>"#, snapshot.word_namespace());
-            if left {
-                fragment.splice(0..0, separator.bytes());
-            }
-            if right {
-                fragment.extend_from_slice(separator.as_bytes());
-            }
-        }
+        separate(&mut fragment, [left, right], snapshot.word_namespace());
         Ok((
             splice(snapshot.xml_bytes(), vec![(at..at, fragment)], self.budget)?,
             raw,
@@ -235,5 +227,17 @@ impl Paste<'_> {
             edit.projected()?.shared_xml()?,
             position.ok_or_else(|| refusal("the selected story has no content"))?,
         ))
+    }
+}
+
+pub(super) fn separate(fragment: &mut Vec<u8>, [left, right]: [bool; 2], namespace: &str) {
+    if left || right {
+        let separator = format!(r#"<w:p xmlns:w="{namespace}"/>"#);
+        if left {
+            fragment.splice(0..0, separator.bytes());
+        }
+        if right {
+            fragment.extend_from_slice(separator.as_bytes());
+        }
     }
 }

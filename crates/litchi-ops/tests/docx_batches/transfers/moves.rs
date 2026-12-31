@@ -170,3 +170,52 @@ fn a_block_control_travels_intact_but_tracking_refuses_the_move() {
     let e = tracked.apply(&items(cmd)[0]).unwrap_err();
     assert!(e.message().contains("Track Changes"), "{e}");
 }
+
+#[test]
+fn swap_exchanges_relationships_and_keeps_the_two_slots() {
+    let file = setup();
+    let swapped = check(
+        &file,
+        r#"[
+        {"command":"add","parent":"/body/p[1]","type":"hyperlink","props":{"text":"a","url":"https://example.org/first"}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"hyperlink","props":{"text":"b","url":"https://example.org/second"}},
+        {"command":"move","path":"/body/p[1]","to":"/footer[1]"},
+        {"command":"move","path":"/body/tbl[1]/tr[1]/tc[1]/p[1]","to":"/header[1]"},
+        {"command":"swap","path":"/footer[1]/p[2]","path2":"/header[1]/p[2]"},
+        {"command":"swap","path":"/body/textbox[1]/p[1]","path2":"/footer[1]/p[2]"}
+    ]"#,
+    );
+    assert_eq!(content(&swapped, "/footer[1]/p[2]"), "box");
+    for (path, site) in [
+        ("/header[1]/p[2]/hyperlink[1]", "first"),
+        ("/body/textbox[1]/p[1]/hyperlink[1]", "second"),
+    ] {
+        assert_eq!(
+            super::layout_value(&swapped, path, "url"),
+            Some(format!("https://example.org/{site}"))
+        );
+    }
+}
+
+#[test]
+fn exchanging_a_table_and_a_numbered_paragraph_keeps_each_story_valid() {
+    let file = setup();
+    let swapped = check(
+        &file,
+        r#"[
+        {"command":"swap","path":"/body/p[1]","path2":"/footnote[1]/p[1]"},
+        {"command":"swap","path":"/body/tbl[1]","path2":"/header[1]/p[1]"}
+    ]"#,
+    );
+    assert_eq!(content(&swapped, "/footnote[1]/p[1]"), "FIRST_PRIVATEtail");
+    assert_eq!(content(&swapped, "/body/p[1]"), "note");
+    assert_eq!(
+        content(&swapped, "/header[1]/tbl[1]/tr[1]/tc[1]/p[1]"),
+        "inside"
+    );
+    assert!(
+        std::str::from_utf8(&parts(&swapped)["word/footnotes.xml"])
+            .unwrap()
+            .contains("footnoteRef")
+    );
+}

@@ -126,7 +126,11 @@ impl Snapshot {
     /// # Errors
     /// Refuses partial ranges, section breaks or an invalid block.
     #[doc(hidden)]
-    pub fn cut_slot(&self, path: &ElementPath) -> Result<(Range<usize>, bool, usize)> {
+    pub fn cut_slot(
+        &self,
+        path: &ElementPath,
+        table: bool,
+    ) -> Result<(Range<usize>, [bool; 2], usize)> {
         let (parent, step) = path.split_last().ok_or_else(not_found)?;
         let range = self.copy_range(path)?;
         paragraph_dependencies(
@@ -150,7 +154,29 @@ impl Snapshot {
         let keep = before.is_none() && after.is_none()
             || local == b"tc" && after.is_none() && before != Some(b"p")
             || before == Some(b"tbl") && after == Some(b"tbl");
-        Ok((range, keep, child))
+        let edges = if table {
+            [
+                before == Some(b"tbl"),
+                after == Some(b"tbl") || local == b"tc" && after.is_none(),
+            ]
+        } else {
+            [keep, false]
+        };
+        Ok((range, edges, child))
+    }
+
+    /// Position of the number run in a standalone replacement paragraph.
+    ///
+    /// # Errors
+    /// Refuses a paragraph without a direct insertion point.
+    #[doc(hidden)]
+    pub fn note_label_offset(paragraph: &[u8]) -> Result<usize> {
+        let p = super::element_children(paragraph, b"p", &[])?;
+        Ok(match p.children.first() {
+            Some((_, end, Some(k))) if k == b"pPr" => *end,
+            Some((start, ..)) => *start,
+            None => p.close_start,
+        })
     }
 
     /// The number at the start of a note stays when its text is cut.
