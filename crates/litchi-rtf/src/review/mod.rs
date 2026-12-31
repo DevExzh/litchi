@@ -2,6 +2,7 @@
 
 pub(crate) mod annotation;
 pub(crate) mod bookmark;
+pub(crate) mod deletions;
 pub(crate) mod editable_region;
 pub(crate) mod move_bookmark;
 pub(crate) mod note_options;
@@ -16,4 +17,5 @@ pub use annotation::{
     Annotation, AnnotationType as AnnotationKind, MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES,
     MAX_REVISION_AUTHORS, Revision, RevisionAuthor, RevisionType as RevisionKind,
 };
+pub use deletions::{DeletedRun, DeletionStory};
 pub use move_bookmark::{MoveBookmark, MoveBookmarkKind};

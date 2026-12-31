@@ -143,16 +143,15 @@ impl crate::edit::Edit {
         let mut removed = positions.iter().peekable();
         let mut order = Vec::new();
         let mut edits = Vec::new();
-        for (i, range) in cut.ranges.into_iter().enumerate() {
+        for (i, range) in cut.ranges.iter().enumerate() {
             // Resolve equal ranks to consecutive unselected source slots.
             if removed.next_if(|&&n| n <= i).is_some() {
-                let start = cut.unknown.partition_point(|&at| at < range.start);
-                let kept = if cut.unknown.get(start).is_some_and(|at| range.contains(at)) {
-                    super::removal::retain_state(&source, &bytes, range.clone())?
+                let kept = if cut.needs_retention(range) {
+                    cut.retain_state(&source, &bytes, range.clone())?
                 } else {
                     Vec::new()
                 };
-                edits.push((range, kept));
+                edits.push((range.clone(), kept));
             } else {
                 order.push(Slot::Source(i));
             }
