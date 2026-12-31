@@ -16,13 +16,17 @@ impl<'a> Parser<'a> {
                 || (state.destination == Destination::DocumentBody
                     && !state.in_table
                     && state.table_nesting_level < 2
-                    && self.body_text_len <= self.body_after_last_paragraph_break
-                    && !self.paragraph_has_object()))
+                    && self.body_text_len <= self.body_after_last_paragraph_break))
         {
-            self.paragraph_events = self.body_story_events.len();
+            // Keep the first object in view across consecutive deleted marks.
+            let object = self.paragraph_object();
+            self.paragraph_events = object.unwrap_or(self.body_story_events.len());
             let marks = &mut self.text_provenance.deleted_table_marks;
             crate::error::try_reserve_one(marks, "deleted body paragraph marks")?;
-            marks.push(self.pos);
+            marks.push(crate::model::provenance::DeletedMark {
+                token: self.pos,
+                joins_object: object.is_some(),
+            });
         } else if closed && state.formatting.hidden {
             if let Some(table) = self.text_provenance.table_starts.last_mut() {
                 table.separator = Some(self.pos);
@@ -35,14 +39,14 @@ impl<'a> Parser<'a> {
     /// A picture, note, field or equation adds no body text, but the
     /// reader counts it to the next visible paragraph. Its deleted mark
     /// must not separate the two.
-    fn paragraph_has_object(&self) -> bool {
+    fn paragraph_object(&self) -> Option<usize> {
         use super::ParsedBodyStoryEvent as Parsed;
         use crate::BodyStoryEvent as Event;
         self.body_story_events
             .get(self.paragraph_events..)
             .unwrap_or_default()
             .iter()
-            .any(|event| {
+            .position(|event| {
                 matches!(
                     event,
                     Parsed::DirectPicture(_)
@@ -59,6 +63,77 @@ impl<'a> Parser<'a> {
                         )
                 )
             })
+            .map(|index| self.paragraph_events + index)
+    }
+
+    /// A deleted mark immediately after a completed row can lack the
+    /// paragraph reset that would normally end table membership. Do not
+    /// reclassify a deletion inside a cell or the start of another row.
+    pub(super) fn leave_row_for_deleted_mark(&mut self) -> crate::Result<()> {
+        use super::{ControlWord as C, Token};
+        use crate::model::provenance::RowMark;
+        let state = self.current_state()?;
+        if state.destination != Destination::DocumentBody || state.table_nesting_level >= 2 {
+            return Ok(());
+        }
+        let previous = self
+            .tokens
+            .get(..self.pos)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find(|t| {
+                !matches!(t, Token::OpenBrace | Token::CloseBrace)
+                    && !matches!(t, Token::Text(s) if s.is_empty())
+            });
+        if !matches!(previous, Some(Token::Control(C::TableRow))) {
+            return Ok(());
+        }
+        let mut rest = self.tokens.get(self.pos + 1..).unwrap_or_default().iter();
+        while let Some(token) = rest.next() {
+            match token {
+                Token::Control(
+                    C::RevisionAuthor(_)
+                    | C::DeletedRevisionAuthor(_)
+                    | C::RevisionDate(_)
+                    | C::DeletedRevisionDate(_)
+                    | C::InsertRsid(_),
+                ) => {},
+                Token::Text(s) if s.is_empty() => {},
+                Token::Control(C::Par) => {
+                    let mark = self.tokens.len() - rest.len() - 1;
+                    // Word treats a deletion between rows as a cell mark.
+                    // Inserting a reset there would split the grid in two.
+                    let next = rest.find(|t| {
+                        !matches!(
+                            t,
+                            Token::OpenBrace
+                                | Token::CloseBrace
+                                | Token::Control(C::Deleted(false))
+                        ) && !matches!(t, Token::Text(s) if s.is_empty())
+                    });
+                    let continues = match next {
+                        None => false,
+                        Some(Token::Control(C::Pard)) => rest
+                            .take_while(|t| matches!(t, Token::Control(c) if !matches!(c, C::Par | C::Tab | C::Line | C::Unicode(_))))
+                            .any(|t| matches!(t, Token::Control(C::InTable | C::TableRowDefaults))),
+                        _ => true,
+                    };
+                    let position = if continues {
+                        RowMark::Cell(mark)
+                    } else {
+                        self.apply_control_word(&C::Pard)?;
+                        RowMark::Body(self.token_offset(self.pos))
+                    };
+                    let marks = &mut self.text_provenance.row_marks;
+                    crate::error::try_reserve_one(marks, "deleted marks after rows")?;
+                    marks.push(position);
+                    break;
+                },
+                _ => break,
+            }
+        }
+        Ok(())
     }
 
     /// A row definition may follow the first cell's text. Preserve the
@@ -713,6 +788,14 @@ impl<'a> Parser<'a> {
             self.table_bytes =
                 crate::table::charge_table_bytes(self.table_bytes, row.storage_overhead())?;
             table.add_row(row);
+            // Notes and picture wrappers in cells also produce story events.
+            // Only objects after the row can own a following deleted mark.
+            if self
+                .current_state()
+                .is_ok_and(|s| s.destination == Destination::DocumentBody)
+            {
+                self.paragraph_events = self.body_story_events.len();
+            }
         }
 
         // Start a new row for next cells
