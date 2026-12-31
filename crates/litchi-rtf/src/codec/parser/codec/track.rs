@@ -78,11 +78,18 @@ impl Parser<'_> {
             },
             _ => None,
         };
-        if let Some(kind) = kind {
-            let overlap = self.owner().is_some();
-            if let Some(old) = self.change() {
+        if let Some(kind) = kind
+            && !self.continues_change(kind)
+        {
+            let overlap = self.change().is_some_and(|old| {
+                // A second author can take over the same run property.
+                // Simultaneous insertion and deletion are independent flags.
+                if old.kind == kind && matches!(kind, Kind::Insertion | Kind::Deletion) {
+                    return false;
+                }
                 old.overlap = true;
-            }
+                true
+            });
             let tracking = self
                 .text_provenance
                 .tracking
@@ -128,6 +135,31 @@ impl Parser<'_> {
             self.pos.saturating_sub(1)..self.pos,
             Role::Mark,
         );
+    }
+
+    // Word combines repeated revision switches in one scope when the
+    // author and time still match, even across a zero toggle.
+    fn continues_change(&mut self, kind: Kind) -> bool {
+        let Some(old) = self.change() else {
+            return false;
+        };
+        if old.kind != kind || !matches!(kind, Kind::Insertion | Kind::Deletion) {
+            return false;
+        }
+        let identity = (old.author, old.date);
+        let (mut author, mut date) = (None, None);
+        for token in self.tokens.iter().skip(self.pos) {
+            match token {
+                Token::Control(C::RevisionAuthor(n) | C::DeletedRevisionAuthor(n)) => {
+                    author = Some(*n)
+                },
+                Token::Control(C::RevisionDate(n) | C::DeletedRevisionDate(n)) => date = Some(*n),
+                Token::Control(c) if c.is_character_formatting() => {},
+                Token::Text(t) if t.is_empty() => {},
+                _ => break,
+            }
+        }
+        (author, date) == identity
     }
 
     pub(super) fn tracked_destination(&mut self, start: usize) {

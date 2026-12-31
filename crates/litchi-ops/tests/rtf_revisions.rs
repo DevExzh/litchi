@@ -315,3 +315,20 @@ fn paired_moves_in_cells_and_headers() {
         assert!(text.find("anchor").unwrap() < text.find("source").unwrap());
     }
 }
+
+#[test]
+fn repeated_switches_in_one_group_follow_word_author_boundaries() {
+    for (author, count) in [(1, 1), (2, 2)] {
+        let source = format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}{{Bea;}}}}\pard A{{\revised\revauth1 first\revised0 middle\revised\revauth{author} second}}B\par}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        assert_eq!(file.query("revision").unwrap().count(), count);
+        let result = file.apply(item("/revision[1]", "reject")).unwrap();
+        assert_eq!(
+            result.file().text().unwrap().trim(),
+            if author == 1 { "AB" } else { "AsecondB" }
+        );
+        assert_eq!(result.file().query("revision").unwrap().count(), count - 1);
+    }
+}
