@@ -507,3 +507,27 @@ fn a_what_if_table_never_covers_a_cell_in_the_formula_cache() {
         }
     }
 }
+
+#[test]
+fn a_cache_collision_cannot_move_to_another_table() {
+    let book = open_owner(GROUPS, true);
+    let low = assign("H6:H7", "formula", "TABLE(,A20)");
+    let high = assign("H32774:H32775", "formula", "TABLE(,A20)");
+    for items in [[low.clone(), high.clone()], [high, low]] {
+        let step = book.batch(items, BatchMode::Atomic).unwrap();
+        let changed = step.file().to_bytes().unwrap();
+        for upper in [0, 128] {
+            let entry = [2, 0, 5, upper, 1, 0, 9, 9, 7, 0, 0, 0];
+            assert!(!changed.windows(entry.len()).any(|w| w == entry));
+        }
+        assert_eq!(
+            step.patch()
+                .inverse()
+                .apply(step.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            GROUPS
+        );
+    }
+}

@@ -2820,7 +2820,6 @@ fn rebuild_sheet(
     }
     apply_row_layout(&mut rows, layout)?;
     patch_row_extents(&mut rows)?;
-    let tables = entry_cache::Tables::new(worksheet, &records, &rows)?;
 
     // Without INDEX, the records from DEFCOLWIDTH on stand where the
     // records after INDEX stand.
@@ -3006,9 +3005,7 @@ fn rebuild_sheet(
     }
     result.extend_from_slice(&between);
     result.extend_from_slice(&new_rows);
-    let tail = result.len();
     result.extend_from_slice(&worksheet[row_table_end..]);
-    tables.settle(&mut result[tail..])?;
     // Anchors that keep their place are checked against the sizes one
     // shift predicts, so a batch with several shifts or with row and column
     // layout changes keeps refusing them.
@@ -3112,6 +3109,10 @@ fn replace_rowless_cells(
         });
     }
     output.extend_from_slice(&worksheet[copied..]);
+    if top.iter().any(|(_, r)| r.kind == entry_cache::ENT_EX_U2) {
+        let records = raw_records(&output)?;
+        entry_cache::discard(&mut output, &records);
+    }
     Ok(output)
 }
 
@@ -3267,7 +3268,7 @@ fn axis_shift(operation: &StructuralChange) -> Option<AxisShift> {
 }
 
 fn patch_coordinate_dependencies(
-    worksheet: &mut [u8],
+    worksheet: &mut Vec<u8>,
     operations: &[&StructuralChange],
     source: Option<(&[u8], &[RawRecord])>,
 ) -> Result<()> {
@@ -3320,6 +3321,7 @@ fn patch_coordinate_dependencies(
         };
         patch_drawing_stream(worksheet, &records, shift, sizes.as_ref())?;
     }
+    entry_cache::discard(worksheet, &records);
     Ok(())
 }
 
