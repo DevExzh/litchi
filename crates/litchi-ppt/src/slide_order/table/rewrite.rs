@@ -109,6 +109,12 @@ pub(super) fn removable(cell: &[u8]) -> Result<()> {
             | RecordType::TextSpecInfoAtom
             | RecordType::TextRulerAtom
             | RecordType::StyleTextPropAtom => {},
+            RecordType::InteractiveInfo | RecordType::TextInteractiveInfoAtom => {
+                return Err(Error::Refused(Refusal::UnsupportedElement {
+                    element: "table cell",
+                    reason: "remove the cell's link in PowerPoint before deleting or merging it",
+                }));
+            },
             _ => return Err(unsupported()),
         }
     }
@@ -168,7 +174,7 @@ pub(super) fn rewrite(
                 joined = super::join::join(original, table, [c, r, c + columns, r + rows])?;
             } else {
                 if (columns != 1 && columns != w) || (rows != 1 && rows != h) {
-                    return Err(unsupported());
+                    return Err(super::split_merge());
                 }
                 for y in (r..r + h).step_by(rows) {
                     for x in (c..c + w).step_by(columns) {
@@ -303,7 +309,7 @@ pub(super) fn rewrite(
                 }
                 if x < c + columns && right > c && y < r + rows && bottom > r {
                     if released.is_empty() && (right != x + 1 || bottom != y + 1) {
-                        return Err(unsupported());
+                        return Err(super::split_merge());
                     }
                     if (x, y) != (c, r) {
                         removable(part.shape)?;

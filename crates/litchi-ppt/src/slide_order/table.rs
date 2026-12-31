@@ -116,7 +116,7 @@ fn unsupported() -> Error {
 fn split_merge() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "table",
-        reason: "the edit would split a merged cell or hide a grid edge",
+        reason: "the area cuts an existing merged cell. Split it before editing this range",
     })
 }
 

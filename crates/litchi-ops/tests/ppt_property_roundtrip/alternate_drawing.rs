@@ -266,3 +266,16 @@ fn covered_cell_refusal_names_the_anchor() {
         assert!(error.message().contains("tr[2]/tc[2]"), "{error}");
     }
 }
+#[test]
+fn merge_and_link_refusals_identify_the_obstacle() {
+    let file = open(GRIDS);
+    let e = file
+        .set(
+            "/slide[2]/table[1]/tr[2]/tc[1]",
+            super::wire_entries(["colspan=2"]),
+        )
+        .unwrap_err();
+    assert!(e.message().contains("merged cell"), "{e}");
+    let e = file.remove("/slide[5]/table[1]/tr[1]").unwrap_err();
+    assert!(e.message().contains("link"), "{e}");
+}
