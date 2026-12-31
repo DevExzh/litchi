@@ -56,6 +56,10 @@ For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
 
+In XLS, a formula such as `FutureTax+1` keeps the name even if it has
+no definition. Excel evaluates the missing name as `#NAME?`. Set
+`ref=5` on `/namedrange[FutureTax]` to define it for all formulas using it.
+
 In XLS, set `arrayformula=A4:A7*B4:B7` on `/Sheet1/C4:C7` to enter a
 classic array. You can also select C4 with `ref=C4:C7`, or add a `cell`
 with those properties to an empty range. Each member reports

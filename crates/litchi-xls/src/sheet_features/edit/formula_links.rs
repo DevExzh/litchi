@@ -86,7 +86,7 @@ impl Catalog {
 pub(crate) struct CellLinks {
     source: Arc<Catalog>,
     sheet: usize,
-    future: Vec<String>,
+    labels: Vec<String>,
     add_ins: Vec<String>,
     books: Vec<u16>,
     xti: Vec<[u16; 3]>,
@@ -101,7 +101,7 @@ impl CellLinks {
         Self {
             source: Arc::new(source),
             sheet: 0,
-            future: Vec::new(),
+            labels: Vec::new(),
             add_ins: Vec::new(),
             books: Vec::new(),
             xti: Vec::new(),
@@ -236,7 +236,7 @@ impl CellLinks {
     pub(crate) fn additions(&self) -> (bool, serde_json::Value) {
         (
             self.undo,
-            serde_json::json!([self.future, self.add_ins, self.books, self.xti]),
+            serde_json::json!([self.labels, self.add_ins, self.books, self.xti]),
         )
     }
 
@@ -245,7 +245,7 @@ impl CellLinks {
         undo: bool,
         value: &serde_json::Value,
     ) -> Result<Box<Self>> {
-        let [future, add_ins, books, xti] = value.as_array().ok_or_else(stale)?.as_slice() else {
+        let [labels, add_ins, books, xti] = value.as_array().ok_or_else(stale)?.as_slice() else {
             return Err(stale());
         };
         let names = |v: &serde_json::Value| {
@@ -255,7 +255,7 @@ impl CellLinks {
                 .map(|name| name.as_str().map(str::to_owned).ok_or_else(stale))
                 .collect::<Result<Vec<_>>>()
         };
-        let (future, add_ins) = (names(future)?, names(add_ins)?);
+        let (labels, add_ins) = (names(labels)?, names(add_ins)?);
         let words = |v: &serde_json::Value| {
             v.as_array()
                 .ok_or_else(stale)?
@@ -282,12 +282,12 @@ impl CellLinks {
             source.books.truncate(source.books.len() - books.len());
         }
         let valid = |n: &str| crate::formula_expr::extension::signature(n).is_some();
-        if future
+        if labels.iter().any(|n| match n.strip_prefix("_xlfn.") {
+            Some(function) => !valid(function),
+            None => !names::can_be_unresolved(n),
+        }) || add_ins
             .iter()
-            .any(|n| !n.strip_prefix("_xlfn.").is_some_and(valid))
-            || add_ins
-                .iter()
-                .any(|n| !crate::formula_expr::extension::toolpak(n))
+            .any(|n| !crate::formula_expr::extension::toolpak(n))
             || books.iter().any(|&kind| !matches!(kind, INTERNAL | ADD_IN))
             || books.len() > 2
             || xti.iter().any(|&[book, first, last]| {
@@ -304,7 +304,7 @@ impl CellLinks {
         Ok(Box::new(Self {
             source: Arc::new(source),
             sheet: 0,
-            future,
+            labels,
             add_ins,
             books,
             xti,
@@ -316,7 +316,7 @@ impl CellLinks {
     }
 
     pub(crate) fn publish(&self, bytes: &mut Vec<u8>) -> Result<()> {
-        if self.future.is_empty() && self.add_ins.is_empty() && self.xti.is_empty() {
+        if self.labels.is_empty() && self.add_ins.is_empty() && self.xti.is_empty() {
             return Ok(());
         }
         let g = Globals::parse(bytes)?;
@@ -330,14 +330,18 @@ impl CellLinks {
             stream::splice(bytes, at, end, to)
         };
         let mut labels = Vec::new();
-        for name in &self.future {
-            let mut p = vec![0; 15];
-            p[0] = 0x0b; // hidden function and procedure
-            p[3] = u8::try_from(name.len())
-                .map_err(|_| Error::InvalidFormula("XLS function name is too long".into()))?;
-            p[4] = 2;
-            p.extend(name.as_bytes());
-            p.extend([0x1c, 0x1d]); // #NAME?
+        for name in &self.labels {
+            let (count, text) = names::name_bytes(name).map_err(|_| stale())?;
+            let mut p = vec![0; 14];
+            p[3] = count;
+            p.extend(text);
+            // Excel binds undeclared operands to ordinary workbook labels
+            // with an empty definition. Only future functions are procedures.
+            if name.starts_with("_xlfn.") {
+                p[0] = 0x0b;
+                p[4] = 2;
+                p.extend([0x1c, 0x1d]); // #NAME?
+            }
             labels.extend(stream::record(stream::LBL, &p)?);
         }
         if !labels.is_empty() {
@@ -418,11 +422,22 @@ fn stale() -> Error {
     }
 }
 
+fn same_name(left: &str, right: &str) -> bool {
+    if left.is_ascii() && right.is_ascii() {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        crate::defined_names::unicode_name_eq(left, right)
+    }
+}
+
 fn intern(names: &mut Vec<String>, name: &str, base: usize) -> Option<u16> {
-    let index = names.iter().position(|n| n == name).unwrap_or_else(|| {
-        names.push(name.to_owned());
-        names.len() - 1
-    });
+    let index = names
+        .iter()
+        .position(|n| same_name(n, name))
+        .unwrap_or_else(|| {
+            names.push(name.to_owned());
+            names.len() - 1
+        });
     u16::try_from(base + index + 1).ok()
 }
 
@@ -475,6 +490,20 @@ impl EncodeContext for CellLinks {
                 .and_then(|i| table.lookup_biff(&name.name, NameScope::Sheet(i), true)),
             _ => None,
         };
+        // Failed lookup can also mean duplicate declarations. Never
+        // hide an ambiguous operand by creating another declaration.
+        if binding.is_none()
+            && name.scope == SheetScope::Local
+            && self.required.is_none()
+            && names::can_be_unresolved(&name.name)
+            && !table.entries().iter().any(|b| {
+                (b.scope == current || b.scope == NameScope::Workbook)
+                    && same_name(&b.spelling, &name.name)
+            })
+        {
+            let ordinal = intern(&mut self.labels, &name.name, table.entries().len())?;
+            return Some(NameToken::Name(ordinal));
+        }
         // A workbook name is read back unqualified. Do not change its
         // binding to an identically spelled name on the formula's sheet.
         let Some(binding) = binding
@@ -525,7 +554,7 @@ impl EncodeContext for CellLinks {
                 }
                 u16::try_from(b.ordinal + 1).ok()?
             } else {
-                intern(&mut self.future, &name, self.source.names.entries().len())?
+                intern(&mut self.labels, &name, self.source.names.entries().len())?
             };
             Some(NameToken::Name(ordinal))
         }
@@ -616,7 +645,7 @@ impl FormulaReplay {
         }
         let links = &mut self.links;
         let lengths = (
-            links.future.len(),
+            links.labels.len(),
             links.add_ins.len(),
             links.books.len(),
             links.xti.len(),
@@ -643,7 +672,7 @@ impl FormulaReplay {
         {
             return true;
         }
-        links.future.truncate(lengths.0);
+        links.labels.truncate(lengths.0);
         links.add_ins.truncate(lengths.1);
         links.books.truncate(lengths.2);
         links.xti.truncate(lengths.3);
