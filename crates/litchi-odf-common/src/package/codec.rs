@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 const MANIFEST_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+const OPENOFFICE_MANIFEST: &[u8] = b"http://openoffice.org/2001/manifest";
 const LOEXT_NAMESPACE: &[u8] =
     b"urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
 const MANIFEST_PATHS: [&str; 2] = ["META-INF/manifest.xml", "manifest.xml"];
@@ -314,14 +315,35 @@ pub(crate) fn parse_manifest_with_observer<O: ManifestScanObserver>(
     let mut entries = HashMap::new();
     let mut current_path: Option<String> = None;
     let mut observer_error = None;
+    let mut manifest_namespace = None;
 
     loop {
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| map_resolved_reader_error(error, "Invalid manifest XML"))?;
-        let scan_event = classify_manifest_event(&namespace, &event);
+        // Early OpenOffice packages use the older namespace throughout the
+        // manifest. Select it only at the root, so an extension in a modern
+        // manifest cannot supply entries or override their attributes.
+        if manifest_namespace.is_none()
+            && let Event::Start(root) | Event::Empty(root) = &event
+        {
+            manifest_namespace = Some(
+                if root.local_name().as_ref() == b"manifest"
+                    && matches!(
+                        namespace,
+                        ResolveResult::Bound(Namespace(OPENOFFICE_MANIFEST))
+                    )
+                {
+                    OPENOFFICE_MANIFEST
+                } else {
+                    MANIFEST_NAMESPACE
+                },
+            );
+        }
+        let ns = manifest_namespace.unwrap_or(MANIFEST_NAMESPACE);
+        let scan_event = classify_manifest_event(&namespace, &event, ns);
         let mut attributes = if observer_error.is_none() && observer.wants_attributes() {
-            scan_attributes(&reader, &event, scan_event)
+            scan_attributes(&reader, &event, scan_event, ns)
         } else {
             None
         };
@@ -338,7 +360,7 @@ pub(crate) fn parse_manifest_with_observer<O: ManifestScanObserver>(
                         "Nested manifest file entries are invalid".to_string(),
                     ));
                 }
-                let (path, entry) = parse_entry(&reader, element)?.ok_or_else(|| {
+                let (path, entry) = parse_entry(&reader, element, ns)?.ok_or_else(|| {
                     Error::InvalidFormat("Manifest file entry has no full path".to_string())
                 })?;
                 validate_manifest_path(&path)?;
@@ -376,7 +398,7 @@ pub(crate) fn parse_manifest_with_observer<O: ManifestScanObserver>(
                     ManifestScanEvent::Empty(ManifestScanElement::FileEntry)
                 ) =>
             {
-                let (path, entry) = parse_entry(&reader, element)?.ok_or_else(|| {
+                let (path, entry) = parse_entry(&reader, element, ns)?.ok_or_else(|| {
                     Error::InvalidFormat("Manifest file entry has no full path".to_string())
                 })?;
                 validate_manifest_path(&path)?;
@@ -430,9 +452,13 @@ pub(crate) fn parse_manifest_with_observer<O: ManifestScanObserver>(
     Ok((Manifest { mimetype, entries }, observer_error))
 }
 
-fn classify_manifest_event(namespace: &ResolveResult<'_>, event: &Event<'_>) -> ManifestScanEvent {
+fn classify_manifest_event(
+    namespace: &ResolveResult<'_>,
+    event: &Event<'_>,
+    ns: &[u8],
+) -> ManifestScanEvent {
     let classify = |local: &[u8]| {
-        if !namespace_is_manifest(namespace) {
+        if !matches!(namespace, ResolveResult::Bound(Namespace(uri)) if *uri == ns) {
             return ManifestScanElement::Other;
         }
         match local {
@@ -463,6 +489,7 @@ fn scan_attributes(
     reader: &ResolvedReader<'_>,
     event: &Event<'_>,
     scan_event: ManifestScanEvent,
+    ns: &[u8],
 ) -> Option<ManifestScanAttributes> {
     let element = match event {
         Event::Start(element) | Event::Empty(element) => element,
@@ -480,7 +507,7 @@ fn scan_attributes(
         ManifestScanEvent::Start(ManifestScanElement::KeyDerivation)
         | ManifestScanEvent::Empty(ManifestScanElement::KeyDerivation) => {
             Some(ManifestScanAttributes::ManifestAndLoext(
-                scan_manifest_and_loext_attributes(reader, element),
+                scan_manifest_and_loext_attributes(reader, element, ns),
             ))
         },
         ManifestScanEvent::Start(ManifestScanElement::EncryptionData)
@@ -489,7 +516,7 @@ fn scan_attributes(
         | ManifestScanEvent::Empty(ManifestScanElement::Algorithm)
         | ManifestScanEvent::Start(ManifestScanElement::StartKeyGeneration)
         | ManifestScanEvent::Empty(ManifestScanElement::StartKeyGeneration) => Some(
-            ManifestScanAttributes::Manifest(scan_manifest_attributes(reader, element)),
+            ManifestScanAttributes::Manifest(scan_manifest_attributes(reader, element, ns)),
         ),
         ManifestScanEvent::Start(ManifestScanElement::FileEntry)
         | ManifestScanEvent::Empty(ManifestScanElement::FileEntry)
@@ -504,6 +531,7 @@ fn scan_attributes(
 fn scan_manifest_attributes(
     reader: &ResolvedReader<'_>,
     element: &BytesStart<'_>,
+    ns: &[u8],
 ) -> Result<HashMap<Vec<u8>, String>> {
     let mut values = HashMap::new();
     for raw_attribute in element.attributes() {
@@ -511,7 +539,7 @@ fn scan_manifest_attributes(
             Error::InvalidFormat(format!("Invalid manifest attribute: {error}"))
         })?;
         let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
-        if !matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == MANIFEST_NAMESPACE) {
+        if !matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == ns) {
             continue;
         }
         let value = attribute
@@ -541,6 +569,7 @@ fn scan_manifest_attributes(
 fn scan_manifest_and_loext_attributes(
     reader: &ResolvedReader<'_>,
     element: &BytesStart<'_>,
+    ns: &[u8],
 ) -> Result<(HashMap<Vec<u8>, String>, HashMap<Vec<u8>, String>)> {
     let mut manifest = HashMap::new();
     let mut loext = HashMap::new();
@@ -550,7 +579,7 @@ fn scan_manifest_and_loext_attributes(
         })?;
         let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
         let target = match namespace {
-            ResolveResult::Bound(Namespace(uri)) if uri == MANIFEST_NAMESPACE => &mut manifest,
+            ResolveResult::Bound(Namespace(uri)) if uri == ns => &mut manifest,
             ResolveResult::Bound(Namespace(uri)) if uri == LOEXT_NAMESPACE => &mut loext,
             _ => continue,
         };
@@ -616,13 +645,10 @@ pub fn is_media_path(path: &str) -> bool {
         || has_ascii_extension(path, b".svg")
 }
 
-fn namespace_is_manifest(namespace: &ResolveResult<'_>) -> bool {
-    matches!(namespace, ResolveResult::Bound(Namespace(uri)) if *uri == MANIFEST_NAMESPACE)
-}
-
 fn parse_entry(
     reader: &ResolvedReader<'_>,
     element: &BytesStart<'_>,
+    ns: &[u8],
 ) -> Result<Option<(String, Entry)>> {
     let mut path = None;
     let mut media_type = None;
@@ -636,7 +662,7 @@ fn parse_entry(
             Error::InvalidFormat(format!("Invalid manifest attribute: {error}"))
         })?;
         let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
-        if !matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == MANIFEST_NAMESPACE) {
+        if !matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == ns) {
             continue;
         }
         let value = attribute
