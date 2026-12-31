@@ -16,14 +16,11 @@ fn declared(xml: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn unsupported(xml: &[u8]) -> bool {
-    if let Some(name) = declared(xml) {
-        return !name.eq_ignore_ascii_case(b"UTF-8");
-    }
-    !xml.starts_with(b"<?xml") && unreadable(xml)
+    declared(xml).is_some_and(|name| !name.eq_ignore_ascii_case(b"UTF-8"))
 }
 
-// An explicit UTF-8 declaration can be wrong. Check the whole part for
-// this defect on demand when reporting the scan.
+// An explicit UTF-8 declaration can be wrong. Validate the bytes before
+// tracing formulas whose results might need rewriting.
 pub(crate) fn unreadable(xml: &[u8]) -> bool {
     !wide(xml) && std::str::from_utf8(xml).is_err()
 }
