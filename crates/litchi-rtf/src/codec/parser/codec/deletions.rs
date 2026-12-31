@@ -29,7 +29,7 @@ impl Deletion {
 
     pub(super) fn control(&mut self, control: &C<'_>) {
         match *control {
-            C::Revised(on) => self.inserted = on,
+            C::Revised(on) => self.inserted = on || self.active,
             C::Deleted(active) if active != self.active => {
                 *self = Self {
                     active,
@@ -199,10 +199,14 @@ impl State {
                 }
                 self.revision_type = Some(kind);
             },
+            // Inside a deletion Word treats even a zero parameter as
+            // another revision mark until the enclosing group ends.
+            C::Revised(false) if self.revision_type == Some(Deletion) => {
+                self.revision_overlap = true;
+                return true;
+            },
             C::Revised(false) | C::Deleted(false) => {
-                if self.revision_overlap {
-                    self.revision_overlap = false;
-                } else if self.revision_type == Some(Insertion) {
+                if self.revision_type == Some(Insertion) {
                     self.revision_type = None;
                     self.revision_author_id = None;
                     self.revision_date = None;

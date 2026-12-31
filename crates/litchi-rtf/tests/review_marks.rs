@@ -77,3 +77,17 @@ fn drawings_inside_overlapping_changes_are_kept_only_in_the_original() {
     assert!(!p.tolerance_report().is_clean());
     assert_eq!(p.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn a_zero_revision_parameter_inside_a_deletion_does_not_restore_the_run() {
+    let s = br"{\rtf1 A{\deleted Old\revised0 Omit}B{\deleted\revised Skip\revised0 More}C{\field{\*\fldinst QUOTE x}{\fldrslt D{\deleted\revised Skip\revised0 More}E}}}";
+    let p = Package::from_bytes(s).unwrap();
+    assert_eq!(p.revisions().len(), 1);
+    assert_eq!(p.revisions()[0].content, "Old");
+    assert_eq!(p.fields()[0].result, "DE");
+    assert!(
+        p.story_deletions(litchi_rtf::review::DeletionStory::Field(0))
+            .is_empty()
+    );
+    assert_eq!(p.to_bytes().unwrap(), s);
+}
