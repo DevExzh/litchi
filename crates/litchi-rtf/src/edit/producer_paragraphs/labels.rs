@@ -4,6 +4,18 @@
 use super::{Error, Package, Slot, scope::History};
 use std::collections::{HashMap, HashSet};
 
+pub(super) fn opens_marker(bytes: &[u8]) -> bool {
+    bytes
+        .trim_ascii_start()
+        .strip_prefix(b"{")
+        .is_some_and(|after| {
+            matches!(
+                super::control_name(after.trim_ascii_start()),
+                b"listtext" | b"pntext"
+            )
+        })
+}
+
 #[derive(Default)]
 pub(super) struct Counter {
     before: usize,

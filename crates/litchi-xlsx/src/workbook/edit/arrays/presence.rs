@@ -4,7 +4,7 @@ use crate::raw::namespace::is_spreadsheetml_name;
 use litchi_ooxml_common::mce::process_ooxml;
 use quick_xml::{events::Event, reader::NsReader};
 
-fn candidate(mut xml: &[u8]) -> bool {
+pub(crate) fn candidate(mut xml: &[u8]) -> bool {
     while let Some(i) = memchr::memchr(b'f', xml) {
         let start = matches!(xml[..i].last(), Some(b'<' | b':'));
         xml = &xml[i + 1..];
@@ -20,7 +20,12 @@ fn candidate(mut xml: &[u8]) -> bool {
 }
 
 pub(crate) fn has_formula(xml: &[u8]) -> bool {
-    if !candidate(xml) {
+    use crate::raw::worksheet::encoding;
+    let Ok(decoded) = encoding::utf8(xml) else {
+        return false;
+    };
+    let xml = decoded.as_ref();
+    if !candidate(xml) || encoding::unsupported(xml) || encoding::unreadable(xml) {
         return false;
     }
     let Ok(processed) = process_ooxml(xml) else {
@@ -69,6 +74,12 @@ pub(crate) fn has_formula(xml: &[u8]) -> bool {
     }
 }
 
+pub(super) enum Binding {
+    Sheet,
+    Name,
+    Function,
+}
+
 // A copied formula often occurs down an entire column. Bind its inputs
 // once and check the remaining occurrences against the same XML, allowing
 // only row digits of ordinary local A1 operands to vary.
@@ -79,10 +90,14 @@ struct Pattern<'a> {
 }
 
 impl<'a> Pattern<'a> {
-    fn bind(&mut self, raw: &'a [u8], stable: &dyn Fn(&str, bool) -> bool) -> bool {
+    fn bind(&mut self, raw: &'a [u8], stable: &dyn Fn(&str, Binding) -> bool) -> bool {
         // Only simple expressions are candidates. Shared/array formulas,
         // external books and ambiguous tokens use the worksheet reader.
-        self.pieces.clear();
+        static ARGUMENT_FUNCTIONS: &[&str] = &[
+            "LEN", "LEFT", "RIGHT", "MID", "TEXT", "INT", "INDEX", "MATCH", "COUNTIF",
+        ];
+        let mut range = false;
+        let mut variable = 0..raw.len();
         let mut start = 0;
         let mut p = 0;
         while p < raw.len() {
@@ -99,9 +114,29 @@ impl<'a> Pattern<'a> {
                     }
                     p += close + 1;
                 },
+                b'\'' => {
+                    let Some(len) = memchr::memchr(b'\'', &raw[p..]) else {
+                        return false;
+                    };
+                    let Ok(name) = std::str::from_utf8(&raw[p..p + len]) else {
+                        return false;
+                    };
+                    p += len + 1;
+                    if raw.get(p) != Some(&b'!')
+                        || range
+                        || name.contains(':')
+                        || name.contains(['&', '[', ']', '\r'])
+                        || !stable(name, Binding::Sheet)
+                    {
+                        return false;
+                    }
+                    p += 1;
+                },
                 b'&' => {
                     if raw[p..].starts_with(b"gt;") || raw[p..].starts_with(b"lt;") {
                         p += 3;
+                    } else if raw[p..].starts_with(b"amp;") {
+                        p += 4;
                     } else {
                         return false;
                     }
@@ -116,11 +151,19 @@ impl<'a> Pattern<'a> {
                 | b'.'
                 | b'('
                 | b')'
-                | b':'
                 | b','
                 | b'='
                 | b' '
                 | b'>' => {},
+                // A range with a computed endpoint needs the full binder.
+                b':' if at > 0
+                    && raw[at - 1].is_ascii_digit()
+                    && raw
+                        .get(p)
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'$') =>
+                {
+                    range = true;
+                },
                 b'$' | b'A'..=b'Z' | b'a'..=b'z' => {
                     while p < raw.len()
                         && (raw[p].is_ascii_alphanumeric() || matches!(raw[p], b'$' | b'_' | b'.'))
@@ -132,7 +175,18 @@ impl<'a> Pattern<'a> {
                     };
                     if raw.get(p) == Some(&b'(') {
                         use litchi_core::sheet::shift::{self, Sensitivity};
-                        if shift::sensitivity(word, true) != Sensitivity::Aggregate
+                        if word == "SUMIF" && at == 0 && stable(word, Binding::Function) {
+                            // The sum range may extend beyond its written end. Bind
+                            // both local ranges exactly, varying only the criterion.
+                            let Some(criterion) = sumif_criterion(&raw[p..]) else {
+                                return false;
+                            };
+                            variable = p + criterion.start..p + criterion.end;
+                        } else if ARGUMENT_FUNCTIONS.contains(&word) {
+                            if !stable(word, Binding::Function) || raw[..at].ends_with(b":") {
+                                return false;
+                            }
+                        } else if shift::sensitivity(word, true) != Sensitivity::Aggregate
                             && !matches!(word, "ROUND" | "IF" | "IFERROR" | "VLOOKUP" | "HLOOKUP")
                         {
                             return false;
@@ -140,7 +194,7 @@ impl<'a> Pattern<'a> {
                     } else if raw.get(p) == Some(&b'!') {
                         // A colon before a sheet qualifier can introduce a
                         // span, whose intermediate sheets matter too.
-                        if raw[..at].contains(&b':') || !stable(word, false) {
+                        if range || !stable(word, Binding::Sheet) {
                             return false;
                         }
                         p += 1;
@@ -150,11 +204,15 @@ impl<'a> Pattern<'a> {
                             while first > at && raw[first - 1].is_ascii_digit() {
                                 first -= 1;
                             }
-                            if p - first <= 6 && first < p {
+                            if p - first <= 6
+                                && first < p
+                                && variable.contains(&first)
+                                && raw[first - 1] != b'$'
+                            {
                                 self.pieces.push(&raw[start..first]);
                                 start = p;
                             }
-                        } else if at > 0 && raw[at - 1] == b'!' || !stable(word, true) {
+                        } else if at > 0 && raw[at - 1] == b'!' || !stable(word, Binding::Name) {
                             return false;
                         }
                     }
@@ -182,13 +240,26 @@ impl<'a> Pattern<'a> {
     }
 }
 
+fn sumif_criterion(args: &[u8]) -> Option<std::ops::Range<usize>> {
+    let args = std::str::from_utf8(args)
+        .ok()?
+        .strip_suffix(')')?
+        .strip_prefix('(')?;
+    let (first, rest) = args.split_once(',')?;
+    let (criterion, last) = rest.split_once(',')?;
+    let a = crate::Rect::from_a1(first).ok()?;
+    let b = crate::Rect::from_a1(last).ok()?;
+    let start = first.len() + 2;
+    (a.rows() == b.rows() && a.columns() == b.columns() && !criterion.contains(['!', ',']))
+        .then_some(start..start + criterion.len())
+}
+
 pub(super) fn local_only(
     mut xml: &[u8],
     presence: &std::sync::OnceLock<bool>,
-    stable: &dyn Fn(&str, bool) -> bool,
+    stable: &dyn Fn(&str, Binding) -> bool,
 ) -> bool {
-    let mut pattern = Pattern::default();
-    let mut binds = 0;
+    let mut patterns = Vec::<Pattern<'_>>::new();
     while let Some(at) = memchr::memchr(b'f', xml) {
         match xml[..at].last() {
             Some(b'<') => {},
@@ -201,15 +272,12 @@ pub(super) fn local_only(
         let Some(text) = xml[at + 1..].strip_prefix(b">") else {
             return false;
         };
-        if binds != 0
-            && let Some(tail) = pattern.skip(text)
-        {
+        if let Some(tail) = patterns.iter().find_map(|pattern| pattern.skip(text)) {
             xml = tail;
             continue;
         }
         // Stop early in heterogeneous worksheets and use the full binder.
-        binds += 1;
-        if binds > 8 {
+        if patterns.len() == 8 {
             return false;
         }
         let Some(n) = memchr::memchr(b'<', text) else {
@@ -218,12 +286,14 @@ pub(super) fn local_only(
         let Some(tail) = text[n..].strip_prefix(b"</f>") else {
             return false;
         };
+        let mut pattern = Pattern::default();
         if n == 0 || !pattern.bind(&text[..n], stable) {
             return false;
         }
+        patterns.push(pattern);
         xml = tail;
     }
-    if binds == 0 {
+    if patterns.is_empty() {
         presence.get_or_init(|| false);
     }
     true
@@ -249,6 +319,42 @@ mod tests {
             );
             assert!(local_only(xml.as_bytes(), &Default::default()), "{text}");
         }
+    }
+
+    #[test]
+    fn alternating_copies_check_every_sheet_qualifier() {
+        let mut xml = String::new();
+        for n in 1..=50 {
+            for f in [
+                format!("LEN(A{n})&amp;TEXT(INT(B{n}),\"0\")"),
+                format!("SUMIF($A$1:$A$50,A{n},$B$1:$B$50)"),
+                format!("INDEX($F$1:$F$50,MATCH(B{n},$E$1:$E$50,0))"),
+                format!("A{n}*'My Par'!$A$1"),
+            ] {
+                xml.push_str(&format!("<f>{f}</f>"));
+            }
+        }
+        let independent = |s: &str| {
+            super::local_only(s.as_bytes(), &Default::default(), &|name, binding| {
+                matches!(binding, super::Binding::Function) || name == "My Par"
+            })
+        };
+        assert!(independent(&xml));
+        for last in [
+            "'Notes'!A1",
+            "'My Par:Notes'!A1",
+            "SUMIF(A1:A3,B2,'My Par'!A1:A3)",
+            "INDEX(A1:A3,1):B4",
+            "B4:(INDEX(A1:A3,1))",
+            "A1&amp;NOW()",
+        ] {
+            assert!(!independent(&format!("{xml}<f>{last}</f>")), "{last}");
+        }
+        assert!(!super::local_only(
+            b"<f>TEXT(A1,\"0\")</f>",
+            &Default::default(),
+            &|_, _| false
+        ));
     }
 
     #[test]
