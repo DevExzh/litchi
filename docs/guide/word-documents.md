@@ -120,7 +120,9 @@ To copy a chart to the first paragraph and change its title, use
 `litchi add report.docx '/body/p[1]' --from '/body/p[3]/chart[1]' --prop title=Forecast`.
 The copy has its own workbook. You can also copy a picture, hyperlink or
 embedded file into a paragraph. Pictures share the image data. For a
-drawing that shares a run with text, copy its paragraph.
+drawing that shares a run with text, copy its paragraph. For linked text
+boxes, copy a block containing the entire chain. A copied subdocument
+link still points to the same file.
 
 Copy a paragraph with its footnotes, endnotes or complete comment threads
 to give the copy its own annotations. Use Word for partial comments, notes
@@ -143,10 +145,11 @@ in table cells and rich text content controls. For example, swapping
 exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
 
-When a DOCX paragraph holds just one end of a bookmark or permission
-range, moving or swapping it leaves that boundary at the cut. A comment
-moves with its reference. Cutting only its end and reference turns it into
-a point comment. Keep table column ranges and tracked moves together.
+A bookmark or permission range covering one whole paragraph travels with
+it, including the paragraph mark. When only part of a range is moved or
+swapped, its boundary stays at the cut. A comment moves with its reference.
+Cutting only its end and reference turns it into a point comment.
+Keep table column ranges and tracked moves together.
 
 DOCX paths count paragraphs inside block-level custom XML alongside their
 neighbours. Adding a paragraph before or after a wrapped paragraph puts it
