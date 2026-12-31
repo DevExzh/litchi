@@ -114,7 +114,7 @@ impl TableChange<'_> {
         matches!(self, Self::Remove(targets) if targets.binary_search(&r.map_or(Target::Table(t), |r| Target::Row(t, r))).is_ok())
     }
 
-    pub(super) fn write_table(
+    pub(in crate::edit) fn write_table(
         &self,
         edit: &Edit,
         out: &mut Vec<u8>,
@@ -214,6 +214,7 @@ impl TableChange<'_> {
         let provenance = source.model().text_provenance();
         let mut edits = Vec::new();
         let mut removed = 0;
+        let mut characters = super::super::producer_paragraphs::RowCharacters::default();
         for (t, table) in source.tables().iter().enumerate() {
             let whole = self.removes(t, None);
             removed += usize::from(whole);
@@ -224,6 +225,19 @@ impl TableChange<'_> {
                 let cell = matches!(*self, Self::Cell(i,j,..) if (i,j)==(t,r));
                 if !(remove || whole || insert || cell) {
                     continue;
+                }
+                // The splice starts at the row definition. A field before
+                // it would be left outside the table or on the new first row.
+                if r == 0
+                    && (whole || remove || matches!(self, Self::Rows(_, 0, _)))
+                    && provenance
+                        .table_starts
+                        .get(t)
+                        .is_some_and(|s| s.leading_field.is_some())
+                {
+                    return Err(Error::unsupported_source(
+                        "a field precedes the first RTF row, move it inside the cell in Word before changing that row",
+                    ));
                 }
                 if !simple(row, insert) {
                     return Err(unsafe_row());
@@ -246,6 +260,9 @@ impl TableChange<'_> {
                 let (mut end, depth) = loop {
                     let w = words.next().ok_or_else(unsafe_row)?;
                     let pos = w.span.start;
+                    if (remove || whole) && w.depth == 1 {
+                        characters.record(w.control, w.span);
+                    }
                     match w.control {
                         C::TableRow if pos < first => {
                             start = None;
@@ -313,7 +330,7 @@ impl TableChange<'_> {
                 let line = provenance
                     .table_starts
                     .get(t)
-                    .and_then(|s| s.leading_line)
+                    .and_then(|s| s.leading_text)
                     .filter(|_| r == 0);
                 match *self {
                     Self::Rows(_, at, counts) => {
@@ -323,16 +340,28 @@ impl TableChange<'_> {
                         if at == 0
                             && let Some(line) = line
                         {
-                            // Keep the break with the old first cell, past the new rows.
-                            let span = spans.get(line.token).ok_or_else(unsafe_row)?;
+                            // Keep the prefix with the old first cell, past the new rows.
+                            let span = line.span(&spans).ok_or_else(unsafe_row)?;
                             let text = provenance
                                 .cell((t, 0, 0))
                                 .and_then(|s| s.text.as_ref())
                                 .map_or(first, |s| s.start);
+                            let prefix = if matches!(
+                                tokens.get(line.token),
+                                Some(Token::Control(C::Line))
+                            ) {
+                                br"\line ".to_vec()
+                            } else {
+                                input
+                                    .as_bytes()
+                                    .get(span.clone())
+                                    .ok_or_else(unsafe_row)?
+                                    .to_vec()
+                            };
                             return Ok(vec![
-                                (span.clone(), line.replacement()),
+                                (span, line.replacement()),
                                 (pos..pos, out),
-                                (text..text, br"\line ".to_vec()),
+                                (text..text, prefix),
                             ]);
                         }
                         return Ok(vec![(pos..pos, out)]);
@@ -358,11 +387,11 @@ impl TableChange<'_> {
                     },
                     _ => {
                         if let Some(line) = line {
-                            let span = spans.get(line.token).ok_or_else(unsafe_row)?;
+                            let span = line.span(&spans).ok_or_else(unsafe_row)?;
                             let keep_boundary =
                                 !whole && (1..table.row_count()).any(|r| !self.removes(t, Some(r)));
                             edits.push((
-                                span.clone(),
+                                span,
                                 if keep_boundary {
                                     line.replacement()
                                 } else {
@@ -370,7 +399,8 @@ impl TableChange<'_> {
                                 },
                             ));
                         }
-                        edits.push((start..end, Vec::new()));
+                        let keep = characters.after_removal(input.as_bytes(), start..end);
+                        edits.push((start..end, keep));
                         // Remove only the hidden mark separating adjacent grids.
                         if r + 1 == table.row_count()
                             && (whole || (0..table.row_count()).all(|r| self.removes(t, Some(r))))
@@ -485,32 +515,47 @@ impl TableChange<'_> {
                 return false;
             }
         }
-        if let Self::Append(n, widths, data, _) = *self {
-            let Some(table) = tables.next() else {
-                return false;
-            };
-            if table.row_count() != n {
+        if matches!(self, Self::Append(..)) && !tables.next().is_some_and(|t| self.matches_cells(t))
+        {
+            return false;
+        }
+        tables.next().is_none()
+    }
+
+    pub(in crate::edit) fn matches_inserted(
+        &self,
+        table: &crate::Table<'_>,
+        position: &super::TableFormat,
+    ) -> bool {
+        self.matches_cells(table)
+            && super::replay::position_matches(table, position.alignment, position.indent)
+    }
+
+    fn matches_cells(&self, table: &crate::Table<'_>) -> bool {
+        let Self::Append(n, widths, data, _) = *self else {
+            return false;
+        };
+        if table.row_count() != n {
+            return false;
+        }
+        for (i, row) in table.rows().iter().enumerate() {
+            if row.cell_count() != widths.len() {
                 return false;
             }
-            for (i, row) in table.rows().iter().enumerate() {
-                if row.cell_count() != widths.len() {
+            for (j, (cell, &w)) in row.cells().iter().zip(widths).enumerate() {
+                if cell.text()
+                    != data
+                        .get(i)
+                        .and_then(|r| r.get(j))
+                        .copied()
+                        .unwrap_or_default()
+                    || cell.preferred_width().and_then(|v| v.value()) != Some(w)
+                {
                     return false;
-                }
-                for (j, (cell, &w)) in row.cells().iter().zip(widths).enumerate() {
-                    if cell.text()
-                        != data
-                            .get(i)
-                            .and_then(|r| r.get(j))
-                            .copied()
-                            .unwrap_or_default()
-                        || cell.preferred_width().and_then(|v| v.value()) != Some(w)
-                    {
-                        return false;
-                    }
                 }
             }
         }
-        tables.next().is_none()
+        true
     }
 }
 

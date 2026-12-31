@@ -96,7 +96,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         return root.file().check_source();
     }
     if count <= limits.max_operations() {
-        let has_tail = !content.items.is_empty();
+        let has_tail = !content.items.is_empty() || !content.labels.is_empty();
         if content.settle(out, weigh, header, true) {
             return root.file().check_source();
         }
@@ -173,7 +173,10 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
                         | "fill"
                         | "opacity"
                 );
-                simple |= matches!(key, "layout" | "transition" | "placeholderType");
+                simple |= matches!(
+                    key,
+                    "layout" | "transition" | "placeholderType" | "title" | "description"
+                );
                 if let Some(text) = v.as_text() {
                     // XML tokens and a single annotation's children have
                     // independent limits in addition to the package size.
@@ -264,6 +267,11 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
         (
             700,
             false,
+            r#"<draw:custom-shape svg:x="1cm" svg:y="2cm" svg:width="6cm" svg:height="4cm"><svg:title>Arrow</svg:title><svg:desc>Next</svg:desc><draw:enhanced-geometry/></draw:custom-shape>"#,
+        ),
+        (
+            700,
+            false,
             r#"<p:notes><draw:frame p:class="notes"><draw:text-box><text:p>Speak</text:p></draw:text-box></draw:frame></p:notes>"#,
         ),
         (
@@ -291,7 +299,10 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
         let file = open_bytes(source.into_bytes()).unwrap();
         trial::REPLAYS.set(0);
         let dump = file.dump().unwrap();
-        assert_eq!(dump.items().len(), n + 2);
+        assert_eq!(
+            dump.items().len(),
+            n + 2 + usize::from(extra.contains("custom-shape"))
+        );
         assert_eq!(trial::REPLAYS.get(), 0);
         if paint {
             assert!(

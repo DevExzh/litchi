@@ -322,7 +322,7 @@ struct Scanner<'x> {
     last_href: Option<std::sync::Arc<str>>,
     table: Option<TableBuilder>,
     cells: Vec<CellBuilder>,
-    alt: Option<String>,
+    alt: Option<(usize, String, bool)>,
     prefixes: Prefixes,
     root: RootPhase,
     body_end: Option<usize>,
@@ -514,7 +514,11 @@ impl Scanner<'_> {
                     self.text(&decode_reference(&reference)?, start, end);
                 },
                 Event::Eof => break,
-                Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
+                Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {
+                    if let Some((_, _, nested)) = &mut self.alt {
+                        *nested = true;
+                    }
+                },
             }
         }
         if !self.frames.is_empty() {
@@ -590,7 +594,12 @@ impl Scanner<'_> {
                 return self.open_run_child(ns, local, element, start, end);
             },
             Some(Frame::Opaque | Frame::Control) => return Ok(Frame::Opaque),
-            Some(Frame::Title | Frame::Description) => return Ok(Frame::Opaque),
+            Some(Frame::Title | Frame::Description) => {
+                if let Some((_, _, nested)) = &mut self.alt {
+                    *nested = true;
+                }
+                return Ok(Frame::Opaque);
+            },
             _ => {},
         }
         // `office:automatic-styles` and its children sit at depth 1 and 2.
@@ -773,13 +782,13 @@ impl Scanner<'_> {
         {
             object.direct_interrupted = true;
         }
-        if ns == Some(SVG_NS) && local == b"title" {
-            self.alt = Some(String::new());
-            return Ok(Frame::Title);
-        }
-        if ns == Some(SVG_NS) && local == b"desc" {
-            self.alt = Some(String::new());
-            return Ok(Frame::Description);
+        if ns == Some(SVG_NS) && matches!(local, b"title" | b"desc") {
+            self.alt = Some((start, String::new(), false));
+            return Ok(if local == b"title" {
+                Frame::Title
+            } else {
+                Frame::Description
+            });
         }
         if !is_frame {
             return Ok(Frame::Other);
@@ -1053,7 +1062,7 @@ impl Scanner<'_> {
                 }
             },
             Some(Frame::Title | Frame::Description) => {
-                if let Some(alt) = &mut self.alt {
+                if let Some((_, alt, _)) = &mut self.alt {
                     alt.push_str(text);
                 }
             },
@@ -1182,13 +1191,20 @@ impl Scanner<'_> {
             Frame::Paragraph => self.close_paragraph(content_end, end, empty),
             Frame::Run => self.close_run(content_end, end),
             Frame::Title | Frame::Description => {
-                let text = self.alt.take().map(|text| text.trim().to_owned());
-                if let Some(object) = self.objects.last_mut() {
-                    if frame == Frame::Title {
-                        object.object.title = text;
+                if let Some((start, text, nested)) = self.alt.take()
+                    && let Some(object) = self.objects.last_mut()
+                {
+                    let slot = if frame == Frame::Title {
+                        &mut object.object.title
                     } else {
-                        object.object.description = text;
-                    }
+                        &mut object.object.description
+                    };
+                    object.object.protected_labels[usize::from(frame == Frame::Description)] |=
+                        nested || slot.is_some();
+                    *slot = Some(super::Label {
+                        text: text.trim().into(),
+                        range: start..end,
+                    });
                 }
             },
             Frame::Control => {
