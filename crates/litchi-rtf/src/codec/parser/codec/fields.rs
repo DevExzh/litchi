@@ -236,8 +236,9 @@ impl Parser<'_> {
                         // do not change the field-code text and must not discard it.
                         let mut scope = super::deletions::Scope::new(inherited);
                         let mut nested_depth = 0usize;
-                        let mut inner_field = None;
-                        let mut inner_code = None;
+                        // Group depth, operand start and instruction start for
+                        // each field embedded in the outer instruction.
+                        let mut operands = Vec::<(usize, usize, Option<usize>)>::new();
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
                             scope.observe(Some(token), nested_depth);
@@ -265,17 +266,17 @@ impl Parser<'_> {
                                 Token::CloseBrace => {
                                     // Instructions flatten nested fields. Read their decoded
                                     // operands before the cached result joins that text.
-                                    if let Some((depth, from)) = inner_code
-                                        && depth == nested_depth
+                                    if let Some((depth, _, code_start)) = operands.last_mut()
+                                        && *depth + 1 == nested_depth
+                                        && let Some(from) = code_start.take()
                                     {
                                         let code = instruction.get(from..).unwrap_or_default();
                                         self.text_provenance
                                             .nested_targets
                                             .extend(crate::bookmark::nested_target(code));
-                                        inner_code = None;
                                     }
-                                    if inner_field == Some(nested_depth) {
-                                        inner_field = None;
+                                    if operands.last().is_some_and(|o| o.0 == nested_depth) {
+                                        operands.pop();
                                     }
                                     nested_depth -= 1;
                                     self.pos += 1;
@@ -492,14 +493,15 @@ impl Parser<'_> {
                                                         .exceeded(usize::MAX)
                                                 })?;
                                             if matches!(destination, Some(ControlWord::Field)) {
-                                                inner_field = Some(nested_depth);
-                                                inner_code = None;
+                                                operands.push((nested_depth, before, None));
                                             } else if matches!(
                                                 destination,
                                                 Some(ControlWord::FieldInstruction)
-                                            ) && inner_field == Some(nested_depth - 1)
+                                            ) && let Some((depth, _, code)) =
+                                                operands.last_mut()
+                                                && *depth + 1 == nested_depth
                                             {
-                                                inner_code = Some((nested_depth, before));
+                                                *code = Some(before);
                                             }
                                             self.pos += 1;
                                         },
@@ -546,17 +548,32 @@ impl Parser<'_> {
                             }
                             if in_instruction && scope.current.active && instruction.len() > before
                             {
-                                if instruction
-                                    .get(..before)
-                                    .is_some_and(|s| s.trim_ascii().is_empty())
+                                self.text_provenance.removed_field = true;
+                                let operand = operands.last().copied();
+                                let from = operand.and_then(|o| o.2).unwrap_or_default();
+                                let removed = !inherited.active
+                                    && instruction
+                                        .get(from..before)
+                                        .is_some_and(|s| s.trim_ascii().is_empty())
                                     && instruction
                                         .get(before..)
-                                        .is_some_and(|s| !s.trim_ascii().is_empty())
-                                {
-                                    inherited = scope.current;
-                                }
-                                self.text_provenance.removed_field = true;
+                                        .is_some_and(|s| !s.trim_ascii().is_empty());
                                 instruction.truncate(before);
+                                if removed {
+                                    if let Some((depth, start, Some(_))) = operand {
+                                        // The cache of a deleted operand is not part of
+                                        // the outer address, even when it precedes its code.
+                                        operands.pop();
+                                        instruction.truncate(start);
+                                        while nested_depth >= depth {
+                                            self.skip_until_close_brace()?;
+                                            scope.observe(Some(&Token::CloseBrace), nested_depth);
+                                            nested_depth -= 1;
+                                        }
+                                    } else if operand.is_none() {
+                                        inherited = scope.current;
+                                    }
+                                }
                             }
                             if in_instruction && keyword < 9 {
                                 links::keyword(

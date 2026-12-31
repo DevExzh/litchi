@@ -61,3 +61,15 @@ fn a_late_deleted_instruction_cannot_publish_a_nested_link() {
     assert!(p.fields().is_empty());
     assert_eq!(p.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn deleted_fields_inside_an_instruction_cannot_contribute_cached_operands() {
+    let s = br#"{\rtf1 A{\field{\*\fldinst HYPERLINK "https://example.org/{\field{\*\fldinst {\deleted DATE}}{\fldrslt Old}}Keep"}{\fldrslt Link}}B}"#;
+    let file = Package::from_bytes(s).unwrap();
+    assert_eq!(file.fields().len(), 1);
+    assert_eq!(
+        file.fields()[0].hyperlink().unwrap().external_target(),
+        Some("https://example.org/Keep")
+    );
+    assert_eq!(file.to_bytes().unwrap(), s);
+}
