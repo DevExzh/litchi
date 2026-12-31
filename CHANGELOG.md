@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In ODT and FODT, inspect tracked insertions, deletions and formatting changes, then accept or reject them individually, by author or type, or all at once.
+- In ODT and FODT, inspect and review tracked body changes individually, by author or type, or all at once. Listings warn about separate header and footer changes.
 - In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
 - In ODT, list, inspect, extract and remove packaged charts and embedded files with `/body/chart[N]` and `/body/ole[N]`.
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
