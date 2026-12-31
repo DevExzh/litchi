@@ -58,6 +58,7 @@ impl Grammar {
 
 pub(super) struct Removal<'a> {
     removed: u32,
+    pub(super) context: Option<&'a crate::package::formula::Context>,
     pub(super) grammar: Grammar,
     count: u32,
     limits: Limits,
@@ -125,6 +126,18 @@ impl Removal<'_> {
                 | crate::formula::Error::Encoding(_)) => other.into(),
             })?;
         for (token, span) in tokens {
+            let token = match token {
+                Token::ExternalName {
+                    sheet_index,
+                    name_index,
+                } if self
+                    .context
+                    .is_some_and(|c| c.workbook_name_xti(sheet_index)) =>
+                {
+                    Token::Name(name_index)
+                },
+                other => other,
+            };
             match token {
                 Token::Name(index) if index > self.count => return Err(self.opaque(record)),
                 Token::Name(index) if index >= self.removed => {
@@ -138,9 +151,9 @@ impl Removal<'_> {
                             cell,
                         });
                     }
-                    // Only the four bytes after the opcode change, keeping BIFF12
+                    // Only the final four bytes of the token change, keeping BIFF12
                     // record lengths and binary-index offsets intact.
-                    let at = base + span.start + 1;
+                    let at = base + span.end - 4;
                     patches.push(Splice {
                         span: at..at + 4,
                         bytes: new.to_le_bytes().to_vec(),
@@ -265,6 +278,7 @@ impl<'a> Removal<'a> {
             part,
             removed,
             remap: None,
+            context: None,
             grammar: Grammar::Current,
             count,
             limits,

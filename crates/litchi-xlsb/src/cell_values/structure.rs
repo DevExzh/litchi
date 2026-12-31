@@ -4162,7 +4162,7 @@ fn reject_surviving_binary_sheet_dependencies(
     removed_parts: &HashSet<PackURI>,
     dropped_tables: &HashSet<u32>,
     raw_limits: crate::raw::Limits,
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
     for part in package.iter_parts() {
         if !part
@@ -4379,7 +4379,7 @@ fn rewrite_workbook_remove(
     positions: &[usize],
     removed: &[bool],
     remaining: &[usize],
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
     raw_limits: crate::raw::Limits,
@@ -4613,7 +4613,7 @@ fn check_name_formula(
     removed: &[bool],
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
     let definition =
         crate::named_ranges::parse(payload, raw_limits).map_err(map_named_range_error)?;
@@ -4684,6 +4684,10 @@ fn check_formula_targets(
         let Some(xti) = formula_xti(&token)? else {
             continue;
         };
+        if matches!(token, Token::ExternalName { .. }) && context.workbook_name_xti(xti) {
+            // The declaration, rather than the XTI, determines the scope.
+            continue;
+        }
         // PtgRef3d and PtgArea3d keep their coordinates. The shared XTI
         // becomes a deleted sheet, or shrinks to the surviving endpoints.
         if name_formula_xti_removed(context, xti, removed, scope)?
