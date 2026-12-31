@@ -4398,7 +4398,9 @@ fn sheet_xml_replacements(
                     if filtered
                         && chart
                         && bytes.len() <= 8 * 1024 * 1024
-                        && memchr::memmem::find(bytes, b"formulaRef").is_some() =>
+                        && bytes
+                            .windows(b"formulaRef".len())
+                            .any(|w| w == b"formulaRef") =>
                 {
                     Ok(true)
                 },

@@ -218,6 +218,8 @@ fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn unsupported(reason: &'static str) -> Error {
     Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedContent,

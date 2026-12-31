@@ -10,6 +10,7 @@ use quick_xml::{
     reader::NsReader,
 };
 
+#[cold]
 fn unsupported() -> Error {
     super::children::unsupported(
         "a chart has a complex formula or cache. Redirect its data in Excel before removing the sheet",
@@ -23,9 +24,9 @@ enum Role {
     Values,
 }
 
-enum Node {
+enum Node<'a> {
     Field(Role),
-    Reference(Role, String),
+    Reference(Role, &'a str),
     Extensions,
     Extension,
     FormulaRef,
@@ -35,15 +36,13 @@ enum Node {
 const FILTER: &[u8] = b"http://schemas.microsoft.com/office/drawing/2012/chart";
 
 fn deleted(text: &str, removed: &[Rename<'_>]) -> bool {
-    let Some((sheet, address)) = text.trim().rsplit_once('!') else {
+    let text = text.trim();
+    if text.starts_with('[') {
         return false;
-    };
-    let bare = sheet.strip_prefix('\'').and_then(|s| s.strip_suffix('\''));
-    let name = bare.map(|s| s.replace("''", "'"));
-    removed
-        .iter()
-        .any(|r| excel_name_eq(name.as_deref().unwrap_or(sheet), r.before))
-        && litchi_sheet::formula::text::parse_range(address).is_some()
+    }
+    let (name, address) = litchi_sheet::names::split_pivot_source_name(text);
+    name.is_some_and(|name| removed.iter().any(|r| excel_name_eq(&name, r.before)))
+        && litchi_sheet::formula::text::parse_range(&address).is_some()
 }
 
 // Excel discards category and X caches, shows the error in series names
@@ -100,6 +99,7 @@ fn skip_cache(reader: &mut NsReader<&[u8]>) -> Result<()> {
 }
 
 /// Splice just the formula text and adjacent cache at their source offsets.
+#[cold]
 pub(super) fn remove_sources(xml: &[u8], removed: &[Rename<'_>]) -> Result<Vec<u8>> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -207,11 +207,12 @@ pub(super) fn remove_sources(xml: &[u8], removed: &[Rename<'_>]) -> Result<Vec<u
                     (b"strRef", Some(Node::Field(role @ (Role::Text | Role::Categories))))
                     | (b"multiLvlStrRef", Some(Node::Field(role @ Role::Categories)))
                     | (b"numRef", Some(Node::Field(role @ (Role::Values | Role::Categories)))) => {
-                        let name = e.name();
-                        let prefix =
-                            std::str::from_utf8(&name.as_ref()[..name.as_ref().len() - tag.len()])
-                                .map_err(|_error| unsupported())?;
-                        Node::Reference(*role, prefix.to_owned())
+                        let len = e.name().as_ref().len() - tag.len();
+                        let raw = xml
+                            .get(start + 1..start + 1 + len)
+                            .ok_or_else(unsupported)?;
+                        let prefix = std::str::from_utf8(raw).map_err(|_error| unsupported())?;
+                        Node::Reference(*role, prefix)
                     },
                     (b"extLst", _) => Node::Extensions,
                     (b"ext", _) => Node::Extension,

@@ -1,7 +1,7 @@
 //! Workbook XML map connections, including the IDs on single-cell lists.
 
 use super::{
-    HashMap, HashSet, LIST_CONNECTION, OpcPackage, PackURI, Records, Result, children, field, kind,
+    HashMap, LIST_CONNECTION, OpcPackage, PackURI, Records, Result, children, field, kind,
 };
 use litchi_ooxml_common::{spreadsheet_xml_maps as maps, xml::attributes::BytesStartExt as _};
 use quick_xml::{
@@ -10,6 +10,7 @@ use quick_xml::{
 };
 use std::ops::Range;
 
+#[cold]
 fn unresolved() -> super::Error {
     children::unsupported(
         "an XML map's connection cannot be identified. Check the map in Excel before deleting the sheet",
@@ -22,11 +23,8 @@ pub(super) struct Bindings {
 }
 
 impl Bindings {
-    pub(super) fn read(
-        package: &OpcPackage,
-        deleted: &mut HashSet<u32>,
-        ids: &HashMap<u32, u32>,
-    ) -> Result<Option<Self>> {
+    #[cold]
+    pub(super) fn read(package: &OpcPackage, ids: &mut HashMap<u32, u32>) -> Result<Option<Self>> {
         let mut links = package
             .main_document_part()?
             .rels()
@@ -40,7 +38,11 @@ impl Bindings {
         }
         let uri = link.target_partname()?;
         let source = package.get_part(&uri)?.blob();
-        if memchr::memmem::find(source, b"ConnectionID").is_none() && !source.contains(&0) {
+        if !source.contains(&0)
+            && !source
+                .windows(b"ConnectionID".len())
+                .any(|w| w == b"ConnectionID")
+        {
             return Ok(None);
         }
         let mut fields = Vec::new();
@@ -87,7 +89,7 @@ impl Bindings {
                                 .trim()
                                 .parse::<u32>()
                                 .map_err(|_error| unresolved())?;
-                            if !ids.contains_key(&id) || fields.len() >= maps::MAX_MAPS {
+                            if fields.len() >= maps::MAX_MAPS {
                                 return Err(unresolved());
                             }
                             let at = (attr.value.as_ptr() as usize)
@@ -97,7 +99,7 @@ impl Bindings {
                                 .checked_add(attr.value.len())
                                 .filter(|end| *end <= source.len())
                                 .ok_or_else(unresolved)?;
-                            deleted.remove(&id);
+                            *ids.get_mut(&id).ok_or_else(unresolved)? = id;
                             fields.push((id, at..end));
                         }
                     }
@@ -119,7 +121,12 @@ impl Bindings {
         Ok(Some(Self { uri, fields }))
     }
 
-    pub(super) fn rebase(self, package: &mut OpcPackage, ids: &HashMap<u32, u32>) -> Result<()> {
+    pub(super) fn rebase(
+        self,
+        package: &OpcPackage,
+        ids: &HashMap<u32, u32>,
+        replacements: &mut Vec<(PackURI, Vec<u8>)>,
+    ) -> Result<()> {
         let source = package.get_part(&self.uri)?.blob();
         let mut output = Vec::new();
         let mut from = 0;
@@ -133,7 +140,7 @@ impl Bindings {
         }
         if from != 0 {
             output.extend_from_slice(&source[from..]);
-            package.get_part_mut(&self.uri)?.set_blob(output);
+            replacements.push((self.uri, output));
         }
         Ok(())
     }
@@ -141,11 +148,12 @@ impl Bindings {
 
 pub(super) const SINGLE_CELLS: &str = "application/vnd.ms-excel.tableSingleCells";
 
-pub(super) fn single_cells(
+pub(super) fn single_cells<'a>(
     data: &[u8],
     limits: crate::raw::Limits,
-    deleted: &mut HashSet<u32>,
-    fields: &mut Vec<(u32, usize)>,
+    ids: &mut HashMap<u32, u32>,
+    uri: &'a PackURI,
+    fields: &mut Vec<(&'a PackURI, u32, usize)>,
 ) -> Result<()> {
     let mut records = Records::new(data, limits);
     let mut wrappers = 0usize;
@@ -159,8 +167,8 @@ pub(super) fn single_cells(
             kind::BEGIN_LIST if wrappers == 0 => {
                 let id = field(item.payload(), LIST_CONNECTION)?;
                 if id != 0 {
-                    deleted.remove(&id);
-                    fields.push((id, records.offset() - item.len() + LIST_CONNECTION));
+                    *ids.get_mut(&id).ok_or_else(unresolved)? = id;
+                    fields.push((uri, id, records.offset() - item.len() + LIST_CONNECTION));
                 }
             },
             _ => {},
