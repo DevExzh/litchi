@@ -4,11 +4,59 @@ use super::{Result, Workbook};
 use crate::raw::{Kind, kind};
 use litchi_opc::OpcPackage;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Change {
+#[derive(Clone, Copy)]
+pub(super) enum Change<'a> {
     Insert,
     Reorder,
-    Remove,
+    Remove(&'a [bool]),
+}
+
+/// Excel inserts blank worksheets without creating a VBA document module.
+/// Only a tab with a code name can own one. Check each tab being deleted
+/// against its own worksheet part, regardless of the current tab order.
+pub(super) fn check_sheet_modules(book: &Workbook, removed: &[bool]) -> Result<()> {
+    for (tab, &drop_tab) in book.sheets().zip(removed) {
+        if !drop_tab {
+            continue;
+        }
+        let unresolved = || {
+            super::children::unsupported(
+                "the sheet's VBA code name cannot be determined. Remove the sheet in Excel",
+            )
+        };
+        let sheet = tab.worksheet_position().ok_or_else(unresolved)?;
+        let uri = book.worksheet_uri(sheet.get())?;
+        let data = book.package.get_part(&uri)?.blob();
+        let mut found = false;
+        for record in crate::raw::Records::new(data, book.raw_limits_value()) {
+            let record = record?;
+            if record.kind() == kind::BEGIN_SHEET_DATA {
+                break;
+            }
+            if record.kind() != kind::WS_PROP {
+                continue;
+            }
+            // BrtWsProp ends with the code name after flags, colour and
+            // two synchronization coordinates. Only an empty XLWideString
+            // establishes that there is no host module.
+            let Some(name) = record.payload().get(19..) else {
+                return Err(unresolved());
+            };
+            if found || name.len() < 4 {
+                return Err(unresolved());
+            }
+            if name != [0; 4] {
+                return Err(super::children::unsupported(
+                    "the sheet has a VBA code name. Remove it in Excel to update its document module",
+                ));
+            }
+            found = true;
+        }
+        if !found {
+            return Err(unresolved());
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn candidate(workbook: &Workbook, chain: bool) -> Result<OpcPackage> {

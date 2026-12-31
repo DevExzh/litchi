@@ -3081,7 +3081,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
     if workbook.sheets().any(|tab| excel_name_eq(tab.name(), name)) {
         return Err(Error::InvalidFormat("duplicate sheet name"));
     }
-    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Insert)?;
+    let chain = check_catalog_dependencies(workbook, catalog::Change::Insert)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -3849,7 +3849,7 @@ fn removal_candidate(
 ) -> Result<(litchi_opc::OpcPackage, bool)> {
     let catalog_len = workbook.sheets().len();
     let (remaining, removed) = validate_sheet_removal_positions(positions, catalog_len)?;
-    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
+    let chain = check_catalog_dependencies(workbook, catalog::Change::Remove(&removed))?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -5318,7 +5318,7 @@ fn order_candidate(
     endpoints: &Endpoints<'_>,
 ) -> Result<litchi_opc::OpcPackage> {
     let catalog_len = inverse.len();
-    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Reorder)?;
+    let chain = check_catalog_dependencies(workbook, catalog::Change::Reorder)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -5413,29 +5413,15 @@ fn validate_sheet_order(order: &[usize], catalog_len: usize) -> Result<Vec<usize
     Ok(inverse)
 }
 
-fn check_catalog_dependencies(
-    package: &litchi_opc::OpcPackage,
-    change: catalog::Change,
-) -> Result<bool> {
+fn check_catalog_dependencies(workbook: &Workbook, change: catalog::Change<'_>) -> Result<bool> {
     use catalog::Change;
     use litchi_opc::constants::content_type as ct;
+    let package = &workbook.package;
     let chain = crate::calculation_chain::present(package)?;
+    let mut check_modules = None;
     for part in package.iter_parts() {
         let content_type = part.content_type().to_ascii_lowercase();
         let part_name = part.partname().as_str().to_ascii_lowercase();
-        // Reordering keeps every worksheet part and its VBA code name.
-        // A change in the set of host modules needs a project edit.
-        if change != Change::Reorder
-            && (content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT)
-                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE)
-                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE_AGILE))
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_sheet_catalog",
-                "add or remove the sheet in Excel so its VBA module changes with it",
-            ));
-        }
         if !chain && (content_type.contains("calcchain") || part_name.contains("calcchain")) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -5455,8 +5441,14 @@ fn check_catalog_dependencies(
         }
         // Slicers and timelines refer to stable tab IDs. Queries and the
         // data model bind to names and relationships, not tab positions.
-        if change != Change::Remove {
+        let Change::Remove(removed) = change else {
             continue;
+        };
+        if content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT)
+            || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE)
+            || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE_AGILE)
+        {
+            check_modules = Some(removed);
         }
         if content_type.eq_ignore_ascii_case(crate::slicer::package::CACHE_CONTENT_TYPE)
             || content_type.eq_ignore_ascii_case(crate::slicer::package::VIEWS_CONTENT_TYPE)
@@ -5470,6 +5462,9 @@ fn check_catalog_dependencies(
                 "remove the sheet in Excel to update its slicer, timeline or data model dependencies",
             ));
         }
+    }
+    if let Some(removed) = check_modules {
+        catalog::check_sheet_modules(workbook, removed)?;
     }
     Ok(chain)
 }

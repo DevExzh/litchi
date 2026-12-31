@@ -972,7 +972,11 @@ fn inserting_a_sheet_drops_only_the_optional_calculation_order_and_undo_restores
 
 #[test]
 fn inserting_a_sheet_preserves_the_data_model_and_connections() {
-    for source in [package_with_connections(), package_with_data_model()] {
+    for source in [
+        package_with_connections(),
+        package_with_data_model(),
+        package_with_vba_project(),
+    ] {
         let mut edit = source.edit().unwrap();
         edit.insert_sheet(Position::new(1), "New".to_owned(), State::Visible)
             .unwrap();
@@ -988,7 +992,6 @@ fn inserting_a_sheet_preserves_the_data_model_and_connections() {
 #[test]
 fn opaque_ordinal_owners_are_typed_insertion_guards() {
     let cases = [
-        ("VBA project", package_with_vba_project()),
         ("shared workbook", package_with_shared_workbook()),
         (
             "orphan volatile owner",
