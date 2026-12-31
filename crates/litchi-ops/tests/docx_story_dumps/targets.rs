@@ -280,3 +280,21 @@ fn a_header_without_a_table_only_warns_about_missing_typography() {
         1
     );
 }
+
+#[test]
+fn implicit_word_mode_is_twelve_when_settings_exist() {
+    let dump = sample("ooxml/docx/table_footnotes.docx").dump().unwrap();
+    for mode in BOTH {
+        let (copy, _) = checked(&blank(), dump.items(), mode);
+        assert!(
+            xml(&copy, "word/settings.xml")
+                .split_once("compatibilityMode")
+                .unwrap()
+                .1
+                .split_once("/>")
+                .unwrap()
+                .0
+                .contains(r#"w:val="12""#)
+        );
+    }
+}

@@ -45,7 +45,7 @@ pub(crate) struct Stories {
     placed: Vec<usize>,
     /// The source positions of `placed`, in ascending order.
     taken: Vec<usize>,
-    props: Props<'static>,
+    pub(super) props: Props<'static>,
     bytes: usize,
     media: Vec<(PackURI, String, String)>,
     references: HashSet<String>,

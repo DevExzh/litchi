@@ -114,9 +114,10 @@ impl Stories {
             }
             // Word uses the mode to position table borders and balance
             // columns, even with identical style and section markup.
-            if selection.styled()
-                && let Some(mode) = prefs.compatibility_mode
-                && mode != "14"
+            // Removing the settings part already restores Word's implicit
+            // mode. With a settings part, override the template's mode 14.
+            let mode = prefs.compatibility_mode.unwrap_or_else(|| "12".into());
+            if selection.styled() && self.props.get(Key::wire("settings")).is_none() && mode != "14"
             {
                 if litchi_docx::document::Setting::compatibility_mode(&mode).is_ok() {
                     self.settings.push(Key::wire("compatibility.mode"), mode);
