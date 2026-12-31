@@ -1,5 +1,6 @@
 //! Headers, footers and fields: text of any length in every story.
 
+mod pictures;
 use super::{CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
 use crate::parts::fields::FieldType;
 use crate::parts::headers::HeaderFooterType;

@@ -124,7 +124,9 @@ pub fn has_picture(
         // Image should be in its own run, or in a run with the end-of-special
         // marker. 0x0008 anchors an OfficeArt shape, which can be a picture,
         // a text box or a group; its inherited CPicLocation is not a PICF link.
-        if matches!(text, "\u{0001}" | "\u{0001}\u{0015}") {
+        // Adjacent copies sharing a PICF can occupy one formatting run.
+        let markers = text.strip_suffix('\x15').unwrap_or(text);
+        if !markers.is_empty() && markers.bytes().all(|b| b == 1) {
             let pic_offset = props.pic_offset.unwrap_or(0);
             return does_block_contain_image(data_buff, pic_offset);
         }
