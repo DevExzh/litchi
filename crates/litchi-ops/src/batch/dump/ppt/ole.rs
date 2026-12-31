@@ -39,12 +39,18 @@ pub(super) fn frame(shape: &ShapeEnum<'static>, losses: &mut Losses) -> Option<F
     }
     push(&mut props, "width", shown(length(p.width)).into());
     push(&mut props, "height", shown(length(p.height)).into());
-    placeholder::label(&mut props, "name", shape.name(), losses);
+    let media = shape.as_media_frame().map(|_| shape.id());
+    if media.is_some() && shape.name().is_none_or(str::is_empty) {
+        // Without an explicit name the add command generates one.
+        push(&mut props, "name", "".into());
+    } else {
+        placeholder::label(&mut props, "name", shape.name(), losses);
+    }
     placeholder::label(&mut props, "alt", shape.description(), losses);
     Some(Frame {
         below: None,
         id: picture.external_object_id()?,
-        media: shape.as_media_frame().map(|_| shape.id()),
+        media,
         slot: picture.blip_id().map(u32::from),
         props,
     })
