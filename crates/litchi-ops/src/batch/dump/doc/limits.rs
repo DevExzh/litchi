@@ -446,8 +446,14 @@ fn plain_headers(items: &[BatchItem<'static>], h: &History) -> usize {
     {
         return usize::MAX;
     }
+    // Appends publish formatting pages once per group. As in plain_body,
+    // bound the template and the unformatted text and piece records before
+    // any header edits. The final file also includes all the header tables.
+    let body = items[..end]
+        .iter()
+        .fold(65536usize, |n, item| n.saturating_add(1024 + text(item)));
     h.atomic
-        .saturating_add(h.file.saturating_mul(items.len().div_ceil(256) * 4))
+        .saturating_add(body.saturating_mul(end.div_ceil(256) * 4))
 }
 
 /// The watermark comes after all existing commands have settled. Charge
