@@ -189,6 +189,11 @@ impl Census {
         for object in registry {
             protected.push(object.archive_info.identifier.ok_or(Fault::Invalid)?);
         }
+        self.expand_private(roots, &protected)
+    }
+
+    // Only the registry lookup depends on the application package type.
+    fn expand_private(&self, roots: &[u64], protected: &[u64]) -> FaultResult<BTreeSet<u64>> {
         let mut closure: BTreeSet<u64> = roots.iter().copied().collect();
         loop {
             let mut added = Vec::new();
