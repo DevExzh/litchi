@@ -154,8 +154,8 @@ impl SectionValue {
             .get(2..)
             .ok_or_else(|| invalid("missing DOC section length"))?;
         if let Some(bytes) = encode_layout(before, values, Origin::Authored)? {
-            let length =
-                i16::try_from(bytes.len()).map_err(|_| invalid("DOC section is too long"))?;
+            let length = i16::try_from(bytes.len())
+                .map_err(|_overflow| invalid("DOC section is too long"))?;
             sepx.clear();
             sepx.extend_from_slice(&length.to_le_bytes());
             sepx.extend_from_slice(&bytes);
