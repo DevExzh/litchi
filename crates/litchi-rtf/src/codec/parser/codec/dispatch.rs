@@ -1236,7 +1236,10 @@ impl Parser<'_> {
                         RootDrawingOwner::Body => self.shapes.len(),
                     };
                     ceiling::SHAPE_COUNT.check(count + 1)?;
-                    let mut shape = self.parse_shape_destination(true)?;
+                    let mut shape = self.parse_shape_destination(
+                        true,
+                        matches!(owner, RootDrawingOwner::Body).then_some(count),
+                    )?;
                     match owner {
                         RootDrawingOwner::FieldResult => {
                             let capture = self.current_field_drawing_capture_mut()?;

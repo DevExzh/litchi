@@ -3,6 +3,7 @@
 pub(super) mod filters;
 pub(super) mod names;
 pub(super) mod tables;
+pub(super) mod widths;
 
 #[cfg(test)]
 mod tests;
@@ -150,6 +151,11 @@ fn plan(
             out.xls_runs.estimate = None;
             for (path, props) in &mut sheets {
                 let before = props.len();
+                if props.get(crate::Key::wire("defaultColWidth")).is_some()
+                    && let Some(sheet) = widths::index(path)
+                {
+                    out.xls_runs.widths.omit(sheet);
+                }
                 props.retain(&mut |key, _| !optional(key));
                 if before != props.len() {
                     let message = format!(
@@ -252,6 +258,7 @@ fn append(
 /// Workbook-local state for projecting rich cells.
 #[derive(Default)]
 pub(super) struct Runs {
+    pub(super) widths: widths::Widths,
     pub(super) formulas: bool,
     pub(super) present: bool,
     // A sheet often uses one cell XF and a handful of run fonts. Each

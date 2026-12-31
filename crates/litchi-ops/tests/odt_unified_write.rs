@@ -19,6 +19,8 @@ mod definitions;
 mod drawing;
 #[path = "odt_unified_write/expanded_names.rs"]
 mod expanded_names;
+#[path = "odt_unified_write/grid.rs"]
+mod grid;
 #[path = "odt_unified_write/layout_warnings.rs"]
 mod layout_warnings;
 #[path = "odt_unified_write/list_groups.rs"]
@@ -502,7 +504,7 @@ fn remove_move_and_swap() {
     assert_eq!(order(&removed), ["d", "a", "b"]);
     let start = removed.move_to("/body/p[3]", Placement::Start).unwrap();
     assert_eq!(order(&start), ["b", "d", "a"]);
-    // Cells keep the table grid.
+    // A single row can shrink its declared grid.
     let table = start
         .add(
             "/body",
@@ -512,8 +514,8 @@ fn remove_move_and_swap() {
         )
         .unwrap()
         .file;
-    let error = table.remove("/body/tbl[1]/tr[1]/tc[1]").unwrap_err();
-    assert_eq!(error.code(), Code::InvalidValue);
+    let table = table.remove(CELL).unwrap();
+    assert_eq!(table.query("/body/tbl[1]/col").unwrap().count(), 1);
 }
 
 #[test]

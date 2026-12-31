@@ -5,7 +5,10 @@
 //! before publication instead of being guessed at.
 
 mod formula;
+mod groups;
 mod order;
+
+pub use groups::chart_title_groups;
 
 pub use order::{SheetOrder, ordered_endpoints};
 
@@ -936,7 +939,7 @@ fn scan_insert_metadata(content: &[u8]) -> Result<Option<InsertMetadata>> {
     let mut heading_vector = None::<InsertVector>;
     let mut saw_titles_container = false;
     let mut saw_heading_container = false;
-    let mut pending_heading_label = None::<String>;
+    let mut pending_heading_label = None;
     let mut heading_variant_count = 0usize;
     let mut root_seen = false;
     let mut captured_text_bytes = 0usize;
@@ -1280,22 +1283,33 @@ fn scan_insert_metadata(content: &[u8]) -> Result<Option<InsertMetadata>> {
                             heading_variant_count.checked_add(1).ok_or_else(|| {
                                 invalid("extended-properties heading variant count overflow")
                             })?;
+                        let variant = Span {
+                            start: frame.start,
+                            end: event_end,
+                        };
                         match (heading.label, heading.count) {
-                            (Some(label), Some((count, span))) => {
-                                heading_pairs.push(InsertHeadingPair { label, count, span });
-                            },
                             (Some(label), None) => {
-                                if pending_heading_label.replace(label).is_some() {
+                                if pending_heading_label.replace((label, variant)).is_some() {
                                     return Err(invalid(
                                         "extended-properties HeadingPairs has consecutive labels without counts",
                                     ));
                                 }
                             },
-                            (None, Some((count, span))) => {
-                                let label = pending_heading_label.take().ok_or_else(|| {
-                                    invalid("extended-properties HeadingPairs count has no label")
-                                })?;
-                                heading_pairs.push(InsertHeadingPair { label, count, span });
+                            (label, Some((count, span))) => {
+                                let (label, separate_label) = match label {
+                                    Some(label) => (label, None),
+                                    None => {
+                                        let (label, range) = pending_heading_label.take().ok_or_else(|| invalid("extended-properties HeadingPairs count has no label"))?;
+                                        (label, Some(range))
+                                    },
+                                };
+                                heading_pairs.push(InsertHeadingPair {
+                                    label,
+                                    count,
+                                    span,
+                                    variant,
+                                    separate_label,
+                                });
                             },
                             (None, None) => {
                                 return Err(invalid(
@@ -1454,6 +1468,9 @@ where
         .iter()
         .find(|pair| matches!(pair.label.trim(), "Sheet" | "Worksheets"))
         .ok_or_else(|| invalid("extended-properties heading pairs have no sheet catalog"))?;
+    if insertion_position > catalog_pair.count {
+        return Err(unsupported(false));
+    }
     let new_catalog_count = catalog_pair
         .count
         .checked_add(1)
@@ -1548,15 +1565,6 @@ pub fn remove_titles_with_names(
     let size_span = title_vector.size.map(|(_, span)| span).ok_or_else(|| {
         invalid("extended-properties TitlesOfParts vector has no checked size attribute")
     })?;
-    let catalog_pair = heading_pairs
-        .iter()
-        .find(|pair| matches!(pair.label.trim(), "Sheet" | "Worksheets"))
-        .ok_or_else(|| invalid("extended-properties heading pairs have no sheet catalog"))?;
-    let new_catalog_count = catalog_pair
-        .count
-        .checked_sub(positions.len())
-        .ok_or_else(|| invalid("extended-properties worksheet count removal underflow"))?;
-
     let replacement_count = positions
         .len()
         .checked_add(2)
@@ -1587,24 +1595,18 @@ pub fn remove_titles_with_names(
         };
         replacements.push(Replacement { span, bytes });
     }
-    if dropped > 0 {
-        let pair = heading_pairs
-            .last()
-            .ok_or_else(|| invalid("missing named-range heading"))?;
-        replacements.push(Replacement {
-            span: pair.span,
-            bytes: (pair.count - dropped).to_string().into_bytes(),
-        });
-    }
     let new_size = titles.len() - positions.len() - dropped;
     replacements.push(Replacement {
         span: size_span,
         bytes: new_size.to_string().into_bytes(),
     });
-    replacements.push(Replacement {
-        span: catalog_pair.span,
-        bytes: new_catalog_count.to_string().into_bytes(),
-    });
+    groups::remove(
+        &heading_pairs,
+        &heading_vector,
+        positions,
+        dropped,
+        &mut replacements,
+    )?;
     for &position in positions {
         let title = titles.get(position).ok_or_else(|| {
             invalid(format!(
@@ -1712,6 +1714,8 @@ struct InsertHeadingBuilder {
 
 #[derive(Debug)]
 struct InsertHeadingPair {
+    variant: Span,
+    separate_label: Option<Span>,
     label: String,
     count: usize,
     span: Span,
@@ -2284,7 +2288,10 @@ fn validate_insert_layout<F>(
 where
     F: Fn(&str, &str) -> bool,
 {
-    check_title_categories(heading_pairs)?;
+    let groups = groups::split(heading_pairs);
+    if groups.is_none() {
+        check_title_categories(heading_pairs)?;
+    }
     if title_vector
         .base_type
         .as_deref()
@@ -2339,6 +2346,20 @@ where
         ));
     }
     let trailing = titles.len() - original_titles.len();
+    if let Some((sheets, charts)) = groups {
+        let names_match = match &heading_pairs[2..] {
+            [] => trailing == 0,
+            [names] => {
+                matches!(names.label.trim(), "Named Range" | "Named Ranges")
+                    && names.count == trailing
+            },
+            _ => false,
+        };
+        if !names_match || sheets.count.checked_add(charts.count) != Some(original_titles.len()) {
+            return Err(unsupported(false));
+        }
+        return Ok(());
+    }
     let mut stage = HeadingGroupStage::Start;
     for pair in heading_pairs {
         match pair.label.trim() {

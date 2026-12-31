@@ -82,6 +82,15 @@ impl Parser<'_> {
                         self.scoped_math(text.len(), "comment", deleted)?;
                         continue;
                     }
+                    if !deleted
+                        && self.story_picture(
+                            crate::picture::Owner::Comment(self.annotations.len()),
+                            text.len(),
+                            0,
+                        )?
+                    {
+                        continue;
+                    }
                     if self.is_root_drawing_group() {
                         let order_start = drawing_order.len();
                         self.parse_story_drawing_group(

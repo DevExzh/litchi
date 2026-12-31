@@ -1,8 +1,13 @@
 //! Intrinsic raster extents for pictures without RTF goal dimensions.
-use super::super::model::{ImageData, ImageKind};
+use super::super::{
+    bridge,
+    model::{ImageData, ImageKind, Inline, Picture, RunProps},
+    retained::Budget,
+};
 use crate::Result;
 use crate::report::{Category, Location, Reason, Recorder};
 use litchi_imgconv::density::{bmp_dpi, jpeg_dpi, png_dpi, tiff_dpi};
+use litchi_rtf::raw as r;
 use std::io::Cursor;
 
 const EMU_PER_INCH: f64 = 914_400.0;
@@ -80,4 +85,71 @@ pub(super) fn extent(
         axis(width, pic.width, intrinsic.map(|v| v.0), pic.scale_x),
         axis(height, pic.height, intrinsic.map(|v| v.1), pic.scale_y),
     ))
+}
+
+/// Keep the story queue small until the paragraph takes ownership.
+pub(super) struct Image {
+    index: usize,
+    width: i64,
+    height: i64,
+}
+
+impl Image {
+    pub(super) fn inline(self) -> Inline {
+        Inline::Picture(Picture {
+            image: self.index,
+            width: self.width,
+            height: self.height,
+            floating: None,
+            description: None,
+            props: RunProps::default(),
+        })
+    }
+}
+
+pub(super) fn collect(
+    pic: &r::Picture<'_>,
+    images: &mut Vec<ImageData>,
+    rec: &mut Recorder<'_>,
+    budget: &mut Budget,
+) -> Result<Image> {
+    let kind = bridge::model_kind(crate::shared::image::sniff(pic.data()));
+    let k = if kind == ImageKind::Other {
+        match pic.image_type {
+            r::ImageType::Wmf => ImageKind::Wmf,
+            r::ImageType::Emf => ImageKind::Emf,
+            r::ImageType::Pict => ImageKind::Pict,
+            r::ImageType::Dib => ImageKind::Bmp,
+            _ => kind,
+        }
+    } else {
+        kind
+    };
+    let image = ImageData {
+        kind: k,
+        bytes: if k == ImageKind::Bmp && !pic.data.starts_with(b"BM") {
+            bridge::bitmap_file(&pic.data)
+        } else {
+            pic.data.to_vec()
+        },
+    };
+    if pic.shape_properties.is_some() || pic.identity.is_some() {
+        super::read::unsupported(rec, Category::Images)?;
+    }
+    let (width, height) = extent(pic, &image, rec)?;
+    if [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
+        .into_iter()
+        .flatten()
+        .any(|edge| edge != 0)
+    {
+        super::read::unsupported(rec, Category::Images)?;
+    }
+    budget.reserve(images, 1)?;
+    budget.charge(image.bytes.capacity())?;
+    images.push(image);
+    Ok(Image {
+        index: images.len() - 1,
+        width,
+        height,
+    })
 }
