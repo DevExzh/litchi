@@ -528,3 +528,20 @@ fn missing_names_keep_their_spelling_and_ordinal_until_defined() {
         }
     }
 }
+
+#[test]
+fn implicit_declarations_cannot_silently_drop_a_name_comment() {
+    let book = set(&fixture(None, 0.0, false), "FutureTax+1").unwrap();
+    let annotated = book
+        .set(
+            "/namedrange[FutureTax]",
+            props! {Key::wire("comment")=>"awaiting a definition"},
+        )
+        .unwrap();
+    let dump = annotated.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("defined names"))
+    );
+}

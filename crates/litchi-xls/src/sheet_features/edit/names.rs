@@ -159,6 +159,17 @@ impl crate::DefinedName {
                 && !self.is_macro()
                 && matches!(self.kind, crate::DefinedNameKind::User)
                 && self.formula_tokens.is_empty()
+                && self.formula_extra.is_empty()
+                && self.continuation_chunks.is_empty()
+                && self.comment.is_none()
+                && self.future_records == Default::default()
+                && self.custom_menu.is_empty()
+                && self.description.is_empty()
+                && self.help_topic.is_empty()
+                && self.status_bar.is_empty()
+                && !self.calculated_expression
+                && !self.published
+                && !self.workbook_parameter
                 && can_be_unresolved(&self.name);
         };
         let local = match self.scope {
