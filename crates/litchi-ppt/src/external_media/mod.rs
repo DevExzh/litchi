@@ -9,6 +9,8 @@ mod codec;
 pub(crate) use codec::MAX_EXTERNAL_MEDIA_OBJECTS;
 mod edit;
 mod model;
+pub(crate) mod playback;
+pub use playback::{Settings, Source};
 mod package;
 #[cfg_attr(
     not(test),

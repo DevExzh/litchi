@@ -47,7 +47,14 @@ enum Source<'a> {
     Kind(Cow<'a, str>),
     #[cfg(feature = "ods")]
     Sheet(&'a str),
-    #[cfg(any(feature = "xls", feature = "pptx", feature = "doc", feature = "docx"))]
+    #[cfg(any(
+        feature = "xls",
+        feature = "pptx",
+        feature = "doc",
+        feature = "docx",
+        feature = "odp",
+        feature = "rtf"
+    ))]
     Copy(&'a str),
 }
 
@@ -72,9 +79,17 @@ impl<'a> NewNode<'a> {
         self
     }
 
-    /// Copy an XLS sheet, DOCX element, DOC table row or PPTX slide or drawing within a file.
+    /// Copy an XLS sheet, an RTF body paragraph or table, a DOCX element, a DOC paragraph, table or row,
+    /// an ODP paragraph or run, or a PPTX slide or drawing within a file.
     /// The source is resolved when the add is staged.
-    #[cfg(any(feature = "xls", feature = "pptx", feature = "doc", feature = "docx"))]
+    #[cfg(any(
+        feature = "xls",
+        feature = "pptx",
+        feature = "doc",
+        feature = "docx",
+        feature = "odp",
+        feature = "rtf"
+    ))]
     #[must_use]
     pub fn copy_from(path: &'a str) -> Self {
         Self {
@@ -89,13 +104,22 @@ impl<'a> NewNode<'a> {
         feature = "xls",
         feature = "pptx",
         feature = "doc",
-        feature = "docx"
+        feature = "docx",
+        feature = "odp",
+        feature = "rtf"
     ))]
     pub(crate) fn copy_source(&self) -> Option<&str> {
         match self.source {
             #[cfg(feature = "ods")]
             Source::Sheet(path) => Some(path),
-            #[cfg(any(feature = "xls", feature = "pptx", feature = "doc", feature = "docx"))]
+            #[cfg(any(
+                feature = "xls",
+                feature = "pptx",
+                feature = "doc",
+                feature = "docx",
+                feature = "odp",
+                feature = "rtf"
+            ))]
             Source::Copy(path) => Some(path),
             Source::Kind(_) => None,
         }
@@ -163,7 +187,14 @@ impl<'a> NewNode<'a> {
             Source::Kind(kind) => kind,
             #[cfg(feature = "ods")]
             Source::Sheet(_) => "sheet",
-            #[cfg(any(feature = "xls", feature = "pptx", feature = "doc", feature = "docx"))]
+            #[cfg(any(
+                feature = "xls",
+                feature = "pptx",
+                feature = "doc",
+                feature = "docx",
+                feature = "odp",
+                feature = "rtf"
+            ))]
             Source::Copy(_) => "copy",
         }
     }

@@ -5,6 +5,12 @@ use crate::format::xlsx::{BatchStage, Outcomes};
 use crate::{BatchItem, File};
 
 impl Edit {
+    pub(crate) fn xlsx_sort_batch(&mut self, active: bool) {
+        if let File::Xlsx(file) = &mut self.current {
+            *file = file.sort_batch(active);
+        }
+    }
+
     #[cfg(feature = "eval")]
     pub(crate) fn array_cache_budget(&mut self, bytes: usize) {
         self.limits.array_cache_bytes = bytes;

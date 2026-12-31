@@ -54,7 +54,21 @@ fn a_moved_table_is_named_by_its_new_header_cells() {
             .edit(|tx| tx.set(PLACED, props! {Key::wire("ref") => range}))
             .unwrap();
         let moved = reopen(commit.file(), true);
-        for (old, new) in before
+        let mut expected = before.clone();
+        if names.is_none() {
+            // The new headings turn numbers into text. The sums still
+            // refer to those cells but their old results are no longer valid.
+            for (column, cell) in [(1, "B6"), (3, "D6")] {
+                let path = format!("/sheet[2]/{cell}");
+                assert_eq!(
+                    prop(&moved, &path, "formula"),
+                    prop(&file, &path, "formula")
+                );
+                assert_eq!(prop(&moved, &path, "cachedValue"), None);
+                expected[5 * 6 + column].clear();
+            }
+        }
+        for (old, new) in expected
             .iter()
             .zip(texts(&moved, "/sheet[2]", "ABCDEF", 1..=12))
         {

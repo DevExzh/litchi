@@ -37,7 +37,7 @@ const TEXT_TOO_LONG: &str = "the text exceeds 32,000 UTF-16 units";
 const TEXT_MAX_UNITS: usize = 32_000;
 
 /// The slide records [MS-PPT] 2.5.1 places before `slideProgTagsContainer`.
-const BEFORE_PROG_TAGS: [u16; 7] = [
+pub(crate) const BEFORE_PROG_TAGS: [u16; 7] = [
     RecordType::SlideAtom as u16,
     RecordType::SSSlideInfoAtom as u16,
     RecordType::HeadersFooters as u16,

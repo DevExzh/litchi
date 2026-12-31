@@ -66,6 +66,7 @@ pub mod notes;
 
 /// Sound collection for animations
 mod sound_collection;
+pub(crate) use sound_collection::build_sound_container;
 
 /// Slide comment support
 pub mod comments;

@@ -12,7 +12,7 @@ use litchi_core::{
 use litchi_doc::body_text::{Error as BodyError, Refusal};
 use litchi_doc::package::edit::Error as NativeError;
 
-pub(super) fn failure(error: NativeError) -> Error {
+pub(in crate::format::doc) fn failure(error: NativeError) -> Error {
     let NativeError::Body(BodyError::Refused(reason)) = &error else {
         return error.into();
     };
@@ -21,15 +21,15 @@ pub(super) fn failure(error: NativeError) -> Error {
             "the DOC edit touches a nested table in this row or at the next row boundary"
         },
         Refusal::VerticallyMergedRow => "the DOC row participates in a vertical merge",
-        Refusal::TrackedText => "the DOC row contains tracked changes",
-        Refusal::AnchoredContent => "the DOC row contains a picture, note or anchored range",
+        Refusal::TrackedText => "the DOC selection contains tracked changes",
+        Refusal::AnchoredContent => "the DOC edit would detach a drawing, note or anchored range",
         Refusal::TransferDependency { dependency } => {
             return Error::new(
                 Code::UnsupportedCapability,
-                format!("the DOC row contains a {dependency}"),
+                format!("the DOC edit would split or detach a {dependency}"),
             )
             .with_format(FileFormat::Doc)
-            .with_suggestion("resolve it in Word before editing this row");
+            .with_suggestion("select the complete range or resolve it in Word before editing");
         },
         Refusal::ParagraphLayoutDependency => {
             "the DOC row has shared or oversized paragraph formatting"
@@ -37,12 +37,12 @@ pub(super) fn failure(error: NativeError) -> Error {
         Refusal::ExternalTableProperties => {
             "the DOC row has inconsistent external formatting records"
         },
-        Refusal::ComplexField => "the DOC row boundary crosses a field",
+        Refusal::ComplexField => "the DOC edit crosses a field boundary",
         Refusal::ComplexTableCell => "the DOC row has incomplete cell or row marks",
         _ => return error.into(),
     };
     unsupported(message)
-        .with_suggestion("choose another row or resolve the dependency in Word first")
+        .with_suggestion("choose another range or resolve the dependency in Word first")
 }
 
 pub(in crate::format::doc) fn remove(
@@ -91,10 +91,15 @@ pub(in crate::format::doc) fn add(
         .copy_source()
         .map(|path| crate::path::resolve::get(&nav, &PathArg::parse(path)?))
         .transpose()?;
-    let copy = match source.as_ref().map(Node::item) {
+    let copy = match &source {
         None => None,
-        Some(Item::Row(row)) => Some(row.as_ref()),
-        _ => return Err(unsupported("DOC supports copying only table rows")),
+        Some(src) => match src.item() {
+            Item::Row(row) => Some(row.as_ref()),
+            Item::BodyParagraph { .. } | Item::Table(_) => {
+                return super::moves::copy_body(parent, src, node, limits);
+            },
+            _ => return Err(unsupported("copy a DOC body paragraph, table or row")),
+        },
     };
     let Item::Table(table) = parent.item() else {
         return Err(unsupported("add a DOC row directly under its table"));
