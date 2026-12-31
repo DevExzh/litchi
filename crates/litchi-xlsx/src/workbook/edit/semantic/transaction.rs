@@ -4174,10 +4174,50 @@ impl Edit {
         let mut svg_parts = Vec::new();
         let mut content_types = None;
         headings.lower(&base, &mut sheets, &mut parts)?;
+        let catalog = !added.is_empty()
+            || requested_order
+                .as_ref()
+                .is_some_and(OrderPlan::is_effective)
+            || sheets.iter().any(|(&i, s)| {
+                s.rename
+                    .as_ref()
+                    .is_some_and(|n| n.as_str() != base.inner.sheets[i].name)
+            });
+        let effective_order = requested_order.filter(OrderPlan::is_effective);
+        if let Some(order) = &effective_order {
+            package::validate_order_plan(order, base.inner.sheets.len())?;
+        }
+        let final_order =
+            FinalOrder::plan(base.inner.sheets.len(), effective_order.as_ref(), &added)?;
+        let sheet_titles = if !catalog {
+            Vec::new()
+        } else {
+            base.inner
+                .sheets
+                .iter()
+                .map(|sheet| sheet.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        let moved = effective_order
+            .as_ref()
+            .and_then(|order| match order.moves.as_slice() {
+                [step] if !order.swap => Some(step.sheet),
+                _ => None,
+            });
+        let sheet_order = if effective_order.is_some() || !added.is_empty() {
+            raw::reference_edit::SheetOrder::new(&sheet_titles, &final_order.base_positions, moved)
+                .map_err(Error::SheetNameDependency)?
+        } else {
+            None
+        };
+        let mut sort_keys = base.sort_keys();
         needs_recalculation |= super::super::arrays::invalidate(
             &base,
+            &mut sort_keys,
             &mut sheets,
-            requested_defined_names.is_some(),
+            catalog,
+            sheet_order.as_ref(),
+            requested_defined_names.as_deref(),
         )?;
         let (styles_part_changed, projected_style_count) =
             lower_style_requests(&base, &mut sheets, &mut added, &mut parts, columns, order)?;
@@ -4198,12 +4238,6 @@ impl Edit {
             .iter()
             .map(|(position, name)| (*position, name))
             .collect::<HashMap<_, _>>();
-        let effective_order = requested_order.filter(OrderPlan::is_effective);
-        if let Some(order) = &effective_order {
-            package::validate_order_plan(order, base.inner.sheets.len())?;
-        }
-        let final_order =
-            FinalOrder::plan(base.inner.sheets.len(), effective_order.as_ref(), &added)?;
         if let Some(first) = added.first() {
             let position = final_order
                 .position(Target::Added(0))
@@ -5301,28 +5335,7 @@ impl Edit {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let sheet_titles =
-            if effective_renames.is_empty() && effective_order.is_none() && created.is_empty() {
-                Vec::new()
-            } else {
-                base.inner
-                    .sheets
-                    .iter()
-                    .map(|sheet| sheet.name.as_str())
-                    .collect::<Vec<_>>()
-            };
-        let moved = effective_order
-            .as_ref()
-            .and_then(|order| match order.moves.as_slice() {
-                [step] if !order.swap => Some(step.sheet),
-                _ => None,
-            });
-        let order = if effective_order.is_some() || !created.is_empty() {
-            raw::reference_edit::SheetOrder::new(&sheet_titles, &final_order.base_positions, moved)
-                .map_err(Error::SheetNameDependency)?
-        } else {
-            None
-        };
+        let order = sheet_order;
         let mut referenced_workbook = None;
         if let Some(position) = effective_renames
             .first()
@@ -6045,7 +6058,8 @@ impl Edit {
                 overlay,
             )?;
         }
-        let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        let mut workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        workbook.set_sort_keys(sort_keys);
         if !effective_renames.is_empty() {
             // A new sheet can reuse a renamed sheet's source name. Resolve
             // each owner in its own catalog, then read the final XML and

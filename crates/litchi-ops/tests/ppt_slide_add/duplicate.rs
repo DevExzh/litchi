@@ -115,56 +115,128 @@ fn warning_mode_never_turns_a_refused_copy_into_a_new_slide() {
     use litchi_ops::Code;
     use litchi_ops::batch::{ItemResult, Options, Unsupported};
 
-    for path in [super::SAMPLE, MODERN] {
-        let original = fixture(path);
-        let source = eager(&original);
-        let copy = ("DuPlicateFrom", "1");
-        for field in [("title", "T"), ("text", "B"), ("layout", "blank")] {
-            for props in [[copy, field], [field, copy]] {
-                let mut item = BatchItem::new("add");
-                item.kind = Some("slide".into());
-                item.parent = Some("/".into());
-                item.props = Some(Props::from_wire(props));
-                let warn = Options::new().unsupported(Unsupported::Warn);
-                let strict = source.apply(&item).unwrap_err();
-                let single = source.apply_with(&item, &warn).unwrap_err();
-                let atomic = source
-                    .batch_with([&item], &warn.mode(BatchMode::Atomic))
-                    .unwrap_err();
-                let partial = source
-                    .batch_with([&item], &warn.mode(BatchMode::BestEffort))
-                    .unwrap();
-                let ItemResult::Failed(failed) = &partial.value()[0] else {
-                    panic!("a refused copy was published on {path}");
-                };
-                for error in [&strict, &single, &atomic, failed] {
-                    assert_eq!(
-                        error.code(),
-                        Code::UnsupportedCapability,
-                        "{path} {props:?}"
-                    );
-                    assert_eq!(error.property_wire(), None);
-                    assert_eq!(error.item(), Some(0));
-                }
-                assert!(partial.file().to_bytes().unwrap() == original);
+    let path = "poi/test-data/slideshow/WithComments.ppt";
+    let original = fixture(path);
+    let source = eager(&original);
+    let copy = ("DuPlicateFrom", "1");
+    for field in [("title", "T"), ("text", "B"), ("layout", "blank")] {
+        for props in [[copy, field], [field, copy]] {
+            let mut item = BatchItem::new("add");
+            item.kind = Some("slide".into());
+            item.parent = Some("/".into());
+            item.props = Some(Props::from_wire(props));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let strict = source.apply(&item).unwrap_err();
+            let single = source.apply_with(&item, &warn).unwrap_err();
+            let atomic = source
+                .batch_with([&item], &warn.mode(BatchMode::Atomic))
+                .unwrap_err();
+            let partial = source
+                .batch_with([&item], &warn.mode(BatchMode::BestEffort))
+                .unwrap();
+            let ItemResult::Failed(failed) = &partial.value()[0] else {
+                panic!("a refused copy was published on {path}");
+            };
+            for error in [&strict, &single, &atomic, failed] {
+                assert_eq!(
+                    error.code(),
+                    Code::UnsupportedCapability,
+                    "{path} {props:?}"
+                );
+                assert_eq!(error.property_wire(), None);
+                assert_eq!(error.item(), Some(0));
             }
+            assert!(partial.file().to_bytes().unwrap() == original);
         }
     }
 }
 
 #[test]
-fn a_modern_slide_copy_names_the_powerpoint_version_limit() {
-    let source = eager(&fixture(MODERN));
-    let copy = || NewNode::wire("slide").prop(Key::wire("duplicateFrom"), 1);
-    for node in [copy(), copy().prop(Key::wire("layout"), "titleBody")] {
-        let error = source.add("/", node).unwrap_err();
-        assert_eq!(error.code(), super::Code::UnsupportedCapability);
-        assert_eq!(error.property_wire(), None);
-        assert!(
-            error.message().contains("PowerPoint 2007 or later"),
-            "{}",
-            error.message()
-        );
+fn copies_preserve_powerpoint_slides_and_allocate_separate_objects() {
+    use litchi_ppt::embedded::object::ExternalObject;
+    for (name, numbers) in [
+        (MODERN, &[1][..]),
+        (
+            "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+            &[2, 3],
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-visual-objects.ppt",
+            &[2, 3, 4, 5],
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-media-objects.ppt",
+            &[2, 3, 4],
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-navigation-review.ppt",
+            &[2],
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-master-motion.ppt",
+            &[2],
+        ),
+        ("poi/test-data/slideshow/sound.ppt", &[1]),
+    ] {
+        let bytes = fixture(name);
+        let source = eager(&bytes);
+        for &number in numbers {
+            let mut item = BatchItem::new("add");
+            item.kind = Some("slide".into());
+            item.parent = Some("/".into());
+            item.props = Some(Props::new().with(Key::wire("duplicateFrom"), number));
+            let result = source
+                .apply(&item)
+                .unwrap_or_else(|e| panic!("{name} {number}: {e}"));
+            let written = result.file().to_bytes().unwrap();
+            let pkg = litchi_ppt::Package::from_bytes(&written).unwrap();
+            let reader = pkg.presentation().unwrap();
+            let pages = reader.slides().unwrap();
+            let old = &pages[number as usize - 1];
+            let copy = pages.last().unwrap();
+            assert_ne!(old.slide_id(), copy.slide_id());
+            assert_eq!(old.text().unwrap(), copy.text().unwrap());
+            assert_eq!(old.layout(), copy.layout());
+            if name.ends_with("powerpoint-text-table.ppt") && number == 2 {
+                let effects = old.animations().unwrap();
+                assert!(!effects.is_empty());
+                let copied = copy.animations().unwrap();
+                assert_eq!(effects.len(), copied.len());
+                for (old, new) in effects.iter().zip(copied) {
+                    assert_ne!(old.shape_id, new.shape_id);
+                    assert_eq!(old.animation.legacy_atom, new.animation.legacy_atom);
+                    assert!(copy.shape_by_id(new.shape_id).unwrap().is_some());
+                }
+            }
+            let shapes = old.shapes().unwrap();
+            let others = copy.shapes().unwrap();
+            assert_eq!(shapes.len(), others.len());
+            for (a, b) in shapes.iter().zip(others) {
+                assert_ne!(a.id(), b.id());
+                if let Some(pic) = a.as_picture() {
+                    let other = b.as_picture().unwrap();
+                    assert_eq!(pic.blip_id(), other.blip_id());
+                    if let Some(id) = pic.external_object_id() {
+                        let new = other.external_object_id().unwrap();
+                        assert_ne!(id, new);
+                        if let Some(list) = reader.ole_objects().unwrap()
+                            && let Some(ExternalObject::Object(o)) = list.get(id)
+                        {
+                            let Some(ExternalObject::Object(n)) = list.get(new) else {
+                                panic!("no copied object")
+                            };
+                            assert_ne!(o.object.persist_id, n.object.persist_id);
+                            assert_eq!(
+                                reader.ole_storage(o.object.persist_id).unwrap(),
+                                reader.ole_storage(n.object.persist_id).unwrap()
+                            );
+                        }
+                    }
+                }
+            }
+            let undo = result.patch().inverse().apply(&eager(&written)).unwrap();
+            assert!(undo.to_bytes().unwrap() == bytes);
+        }
     }
 }
 
@@ -213,4 +285,147 @@ fn text_lower_on_the_slide_does_not_squeeze_an_extra_body_against_the_footer() {
         .unwrap()
         .unwrap();
     assert_eq!((body.top(), body.bottom()), (1008, 3859));
+}
+
+#[test]
+fn notes_are_copied_with_their_own_drawing_and_slide_link() {
+    for path in [
+        super::SAMPLE,
+        "poi/test-data/slideshow/basic_test_ppt_file.ppt",
+        "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+    ] {
+        let original = fixture(path);
+        let file = eager(&original);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let mut item = BatchItem::new("add");
+            item.kind = Some("slide".into());
+            item.parent = Some("/".into());
+            item.props = Some(Props::from_wire([
+                ("duplicateFrom", "1"),
+                ("title", "Copy"),
+            ]));
+            let result = file.batch([item], mode).unwrap();
+            let written = result.file().to_bytes().unwrap();
+            let pkg = litchi_ppt::Package::from_bytes(&written).unwrap();
+            let reader = pkg.presentation().unwrap();
+            let slides = reader.slides().unwrap();
+            let copy = slides.last().unwrap();
+            assert_eq!(
+                value(result.file(), &format!("/slide[{}]", slides.len()), "title").as_deref(),
+                Some("Copy")
+            );
+            let first = slides[0].speaker_notes().unwrap().unwrap();
+            let other = copy.speaker_notes().unwrap().unwrap();
+            assert_eq!(copy.name(), slides[0].name());
+            assert_eq!(other.slide_id_ref(), copy.slide_id());
+            assert_ne!(first.persist_id(), other.persist_id());
+            assert_ne!(first.notes_id(), other.notes_id());
+            assert_eq!(first.text().unwrap(), other.text().unwrap());
+            assert_ne!(
+                first.shapes().unwrap()[0].id(),
+                other.shapes().unwrap()[0].id()
+            );
+            assert!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(&eager(&written))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == original
+            );
+        }
+    }
+}
+
+#[test]
+fn a_smaller_layout_keeps_text_and_allows_overrides_in_either_order() {
+    for path in [
+        MODERN,
+        super::SAMPLE,
+        "poi/test-data/slideshow/basic_test_ppt_file.ppt",
+    ] {
+        let bytes = fixture(path);
+        let file = eager(&bytes);
+        let n = file.query("slide").unwrap().count() + 1;
+        let last = format!("/slide[{n}]");
+        let mut props = [
+            ("duplicateFrom", "1"),
+            ("title", "New title"),
+            ("text", "New body"),
+            ("layout", "titleOnly"),
+        ];
+        for _ in 0..2 {
+            props.reverse();
+            let mut item = BatchItem::new("add");
+            item.kind = Some("slide".into());
+            item.parent = Some("/".into());
+            item.props = Some(Props::from_wire(props));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file
+                    .batch([&item], mode)
+                    .unwrap_or_else(|e| panic!("{path}: {e}"));
+                let copy = eager(&result.file().to_bytes().unwrap());
+                assert_eq!(
+                    value(&copy, &last, "layoutType").as_deref(),
+                    Some("titleOnly")
+                );
+                assert_eq!(value(&copy, &last, "title").as_deref(), Some("New title"));
+                assert_eq!(copy.text().unwrap().matches("New body").count(), 1);
+                assert_eq!(
+                    value(&copy, "/slide[1]", "title"),
+                    value(&file, "/slide[1]", "title")
+                );
+                assert!(
+                    result
+                        .patch()
+                        .inverse()
+                        .apply(&copy)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == bytes
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn copy_text_respects_the_table_and_reports_removed_animation_targets() {
+    let deck = eager(&fixture(
+        "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+    ));
+    let mut item = BatchItem::new("add");
+    item.kind = Some("slide".into());
+    item.parent = Some("/".into());
+    let fields = |index| {
+        Props::from_wire([
+            ("duplicateFrom", index),
+            ("layout", "titleOnly"),
+            ("text", "Supplement"),
+        ])
+    };
+    item.props = Some(fields("2"));
+    let animated = deck.apply(&item).unwrap();
+    assert!(
+        animated
+            .value()
+            .warnings
+            .iter()
+            .any(|w| w.message().contains("slide 4"))
+    );
+    item.props = Some(fields("3"));
+    let table = deck.apply(item).unwrap();
+    let pkg = litchi_ppt::Package::from_bytes(&table.file().to_bytes().unwrap()).unwrap();
+    let view = pkg.presentation().unwrap();
+    let copy = view.slide_at(3).unwrap().unwrap();
+    let art = copy.officeart_drawing().unwrap().unwrap();
+    let bounds = |i| {
+        litchi_ppt::odraw::anchor(&art.shapes()[i])
+            .unwrap()
+            .unwrap()
+    };
+    assert!(bounds(2).top() >= bounds(1).bottom());
 }

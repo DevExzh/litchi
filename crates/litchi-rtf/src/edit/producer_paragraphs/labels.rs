@@ -34,8 +34,13 @@ pub(super) fn after_structure(
     new: Package,
     order: &[Slot<'_>],
 ) -> Result<Package, Error> {
+    if new.list_overrides().is_empty() {
+        return Ok(new);
+    }
     let bytes = new.source_bytes().ok_or(Error::PatchConflict)?;
-    let input = std::str::from_utf8(bytes).map_err(|_| Error::PatchConflict)?;
+    // Use the same byte-preserving syntax view as the paragraph cut.
+    let view = super::syntax(bytes);
+    let input = view.as_ref();
     let mut lists = counters(&new, input);
     if lists.is_empty() {
         return Ok(new);
@@ -53,7 +58,7 @@ pub(super) fn after_structure(
     let mut lexer = super::Lexer::new_with_limits(input, &arena, new.limits())
         .for_document(new.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
-    let ranges = super::segment_tokens(&new, input, true, &tokens, &spans)?.ranges;
+    let ranges = super::segment_tokens(&new, input, super::Cut::Inline, &tokens, &spans)?.ranges;
     let mut history = History::default();
     let mut edits = Vec::new();
     for ((p, slot), range) in new.body().paragraphs().zip(order).zip(ranges) {
@@ -178,7 +183,7 @@ pub(in crate::edit) fn obsolete(
     spans: &[std::ops::Range<usize>],
     affected: &HashSet<i32>,
 ) -> Result<Vec<std::ops::Range<usize>>, Error> {
-    let ranges = super::segment_tokens(doc, input, true, tokens, spans)?.ranges;
+    let ranges = super::segment_tokens(doc, input, super::Cut::Inline, tokens, spans)?.ranges;
     let mut history = History::default();
     let mut result = Vec::new();
     for (p, range) in doc.body().paragraphs().zip(ranges) {
