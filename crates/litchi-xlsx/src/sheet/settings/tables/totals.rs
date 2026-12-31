@@ -286,6 +286,11 @@ impl crate::TableColumn {
     /// Does the stored formula match this column's declared total?
     #[doc(hidden)]
     pub fn holds_total(&self, cell: Option<&Cell>, range: Rect, sheet: &str, table: &str) -> bool {
+        if let Some(Cell::Value(value)) = cell {
+            return !matches!(value, Value::Text(_))
+                && self.totals_row_function == Some(Function::Custom)
+                && self.totals_row_formula.is_none();
+        }
         let (Some(Cell::Formula(formula)), Some(f)) = (cell, self.totals_row_function) else {
             return false;
         };
@@ -352,6 +357,12 @@ pub(crate) fn sync_totals(
                     | Payload::SharedString { text: t, .. },
                 ) => Some(t.as_str().to_owned()),
                 Some(Payload::Rich(t)) => Some(t.text()),
+                // Excel needs a function even for a numeric literal, but
+                // rejects a formula child when the cell has no formula.
+                Some(Payload::Set(Content::Value(_))) => {
+                    function = Some(Function::Custom);
+                    None
+                },
                 Some(_) => None,
             },
         };

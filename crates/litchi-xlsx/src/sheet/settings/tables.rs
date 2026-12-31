@@ -399,6 +399,10 @@ impl Package {
             let at = Address::at(end, col)?;
             let total = grid.cell(at)?;
             if code == 0 {
+                if matches!(total.stored(), Some(crate::Cell::Value(v)) if !matches!(v, crate::Value::Text(_)))
+                {
+                    continue;
+                }
                 let Some(crate::Cell::Formula(formula)) = total.stored() else {
                     return Err(Error::refused(
                         RefusalKind::UnsupportedProperty,

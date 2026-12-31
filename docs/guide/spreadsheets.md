@@ -305,8 +305,9 @@ when showing the row, include the new lists in the same edit.
 
 Editing a totals cell also updates its table column. A matching `SUBTOTAL`
 sets the corresponding function. Other formulas such as `SUM(B2:B5)` become
-`custom` totals. Text sets a label, and a number or a cleared cell removes
-the previous declaration. To replace a custom formula, edit its cell directly.
+`custom` totals. A number becomes a `custom` total without a formula.
+Text sets a label, and clearing the cell removes the declaration.
+To replace a custom formula, edit its cell directly.
 
 If an existing file has a different value in the cell than the table
 declares, changing the declaration can report the occupied cell. Clear

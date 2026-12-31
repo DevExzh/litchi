@@ -155,6 +155,11 @@ impl Headings {
                 Some(crate::Cell::Value(Value::Text(t))) => {
                     Some(t.as_str()).filter(|s| !s.is_empty() && s.encode_utf16().count() <= 255)
                 },
+                Some(crate::Cell::Value(_)) => {
+                    return c.totals_row_function == Some(crate::TotalsRowFunction::Custom)
+                        && c.totals_row_formula.is_none()
+                        && c.totals_row_label.is_none();
+                },
                 _ => None,
             };
             return c.totals_row_function.is_none()

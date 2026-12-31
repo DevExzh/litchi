@@ -113,10 +113,13 @@ fn cell_edits_keep_table_totals_and_undo_together() {
             )
             .unwrap();
         round_trip(changed.file(), path, "totalLabel", "New & old,,,,");
-        assert_eq!(
-            prop(changed.file(), path, "totalFunction").as_deref(),
-            Some("none,none,sum,sum,none")
+        round_trip(
+            changed.file(),
+            path,
+            "totalFunction",
+            "none,none,sum,sum,custom",
         );
+        assert_eq!(prop(changed.file(), "/sheet[1]/G9", "formula"), None);
     }
 }
 
