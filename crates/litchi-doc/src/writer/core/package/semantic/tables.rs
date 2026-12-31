@@ -501,7 +501,7 @@ impl Builder {
         for item in paragraph.items() {
             let run = match item {
                 crate::writer::core::model::Item::Run(run) => run,
-                crate::writer::core::model::Item::Reference(reference) => {
+                crate::writer::core::model::Item::Reference(reference, _) => {
                     note_end = self.write_reference(
                         reference,
                         text_fc_start,

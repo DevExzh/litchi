@@ -407,9 +407,14 @@ impl Builder {
             for item in paragraph.items() {
                 let run = match item {
                     super::super::model::Item::Run(run) => run,
-                    super::super::model::Item::Reference(Reference(ReferenceId::Equation(i))) => {
+                    super::super::model::Item::Reference(
+                        Reference(ReferenceId::Equation(i)),
+                        before,
+                    ) => {
+                        let base =
+                            super::equations::typing_format(paragraph, before, &mut font_builder)?;
                         self.write_equation(
-                            i,
+                            (i, base),
                             text_fc_start,
                             &mut text_stream,
                             &mut data_stream,
@@ -420,7 +425,7 @@ impl Builder {
                         last_run_index_for_para = None;
                         continue;
                     },
-                    super::super::model::Item::Reference(reference) => {
+                    super::super::model::Item::Reference(reference, _) => {
                         note_end = self.write_reference(
                             reference,
                             text_fc_start,

@@ -10,6 +10,21 @@ use litchi_cfb::OleWriter;
 const INSTRUCTION: &str = " EMBED Equation.DSMT4  ";
 pub(super) const FIELD_LENGTH: u32 = INSTRUCTION.len() as u32 + 4;
 
+// Match finalizer insertion at the next run, or at a paragraph mark
+// that shares the final run's properties. Do not track the equation itself.
+pub(super) fn typing_format(
+    paragraph: &super::super::model::WritableParagraph,
+    before: usize,
+    fonts: &mut crate::writer::font_table::FontTableBuilder,
+) -> Result<Vec<u8>, WriteError> {
+    let Some(run) = paragraph.runs.get(before).or_else(|| paragraph.runs.last()) else {
+        return Ok(Vec::new());
+    };
+    let mut format = run.formatting.clone();
+    format.special = None;
+    super::super::codec::build_chpx_grpprl(&format, fonts)
+}
+
 impl Builder {
     /// Queue a MathType field for a main-story paragraph and return its UTF-16 length.
     #[doc(hidden)]
@@ -48,7 +63,7 @@ impl Builder {
 
     pub(super) fn write_equation(
         &self,
-        index: usize,
+        (index, base): (usize, Vec<u8>),
         start: u32,
         stream: &mut TextStream,
         data: &mut Vec<u8>,
@@ -69,7 +84,7 @@ impl Builder {
             Default::default(),
         )?;
         let [special, separator, picture] =
-            ObjectFieldInsert::formatting(&[], index as u32 + 1, offset, content.lowering())
+            ObjectFieldInsert::formatting(&base, index as u32 + 1, offset, content.lowering())
                 .map_err(WriteError::Package)?;
         let mut fc = checked_text_fc(start, stream.text_len())?;
         let cp = (fc - start) / 2;
@@ -78,7 +93,7 @@ impl Builder {
         fields.extend([(cp, 0x13), (end - 2, 0xff94), (end, 0x8495)]);
         for (text, formatting) in [
             ("\u{13}", special.clone()),
-            (INSTRUCTION, Vec::new()),
+            (INSTRUCTION, base),
             ("\u{14}", separator),
             ("\u{1}", picture),
             ("\u{15}", special),

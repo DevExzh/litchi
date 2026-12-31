@@ -310,7 +310,7 @@ fn an_equation_that_a_doc_cannot_take_is_left_out_with_a_warning() {
 fn doc_batches_adjacent_equations_across_paragraphs() {
     let mut source = String::from(r"{\rtf1 ");
     for _ in 0..250 {
-        source.push_str(r"A{\mmath{\mr x}}{\mmath{\mr y}}B\par ");
+        source.push_str(r"A{\mmath{\mr x}}{\mmath{\mr y}}{\b B}\par ");
     }
     source.push_str("End}");
     let out = convert(source.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
@@ -320,6 +320,14 @@ fn doc_batches_adjacent_equations_across_paragraphs() {
     assert_eq!(paragraphs.len(), 251);
     for paragraph in &paragraphs[..250] {
         assert_eq!(paragraph.equations_as_latex().unwrap(), ["x", "y"]);
+        for run in paragraph
+            .runs()
+            .unwrap()
+            .iter()
+            .filter(|r| r.has_mtef_equation())
+        {
+            assert_eq!(run.bold(), Some(true));
+        }
         let text = paragraph.text().unwrap();
         assert!(text.starts_with('A') && text.ends_with('B'), "{text:?}");
     }

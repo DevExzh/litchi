@@ -147,7 +147,7 @@ pub(in crate::writer::core) struct WritableParagraph {
 
 pub(in crate::writer::core) enum Item<'a> {
     Run(&'a TextRun),
-    Reference(Reference),
+    Reference(Reference, usize),
 }
 
 impl WritableParagraph {
@@ -157,7 +157,7 @@ impl WritableParagraph {
         std::iter::from_fn(move || {
             let before = self.runs.len() - runs.len();
             if let Some(&(_, id)) = markers.next_if(|(at, _)| *at == before) {
-                Some(Item::Reference(id))
+                Some(Item::Reference(id, before))
             } else {
                 runs.next().map(Item::Run)
             }
