@@ -116,3 +116,43 @@ fn receiving_stories_resolve_their_own_picture_and_link_ids() {
             .count()
     );
 }
+
+#[test]
+fn hyperlink_addresses_belong_to_the_part_that_contains_the_paragraph() {
+    let file = check(
+        &open(false),
+        r#"[
+        {"command":"add","parent":"/body/p[2]","type":"hyperlink","props":{"text":"other","url":"https://example.org/main"}},
+        {"command":"add","parent":"/body/p[1]","type":"hyperlink","props":{"text":"site","url":"https://example.org/local"}},
+        {"command":"add","parent":"/","type":"header","props":{"text":"header"}},
+        {"command":"add","parent":"/","type":"footer","props":{"text":"footer"}},
+        {"command":"add","parent":"/body/p[2]","type":"footnote","props":{"text":"note"}},
+        {"command":"add","parent":"/body/p[2]","type":"endnote","props":{"text":"end"}},
+        {"command":"add","parent":"/header[1]","from":"/body/p[1]"},
+        {"command":"add","parent":"/footer[1]","from":"/body/p[1]"},
+        {"command":"add","parent":"/footnote[1]","from":"/body/p[1]"},
+        {"command":"add","parent":"/endnote[1]","from":"/body/p[1]"}
+    ]"#,
+    );
+    for story in ["header", "footer", "footnote", "endnote"] {
+        let path = format!("/{story}[1]/p[2]/hyperlink[1]");
+        assert_eq!(
+            super::layout_value(&file, &path, "url").as_deref(),
+            Some("https://example.org/local"),
+            "{path}"
+        );
+    }
+    assert_eq!(file.query("hyperlink[url~=local]").unwrap().count(), 5);
+    assert_eq!(file.query("hyperlink[url~=main]").unwrap().count(), 1);
+    assert_eq!(
+        file.query("header hyperlink[url~=local]").unwrap().count(),
+        1
+    );
+    assert_eq!(
+        file.query("p:has(hyperlink[url~=local])").unwrap().count(),
+        5
+    );
+    assert_eq!(file.query("header p").unwrap().count(), 2);
+    assert_eq!(file.query("p").unwrap().count(), 2);
+    assert_eq!(file.query("p:not(:empty)").unwrap().count(), 2);
+}
