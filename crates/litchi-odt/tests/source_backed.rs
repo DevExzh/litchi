@@ -597,20 +597,23 @@ fn source_facade_enforces_source_limits_and_family_validation() {
 
 #[test]
 fn source_facade_retains_lazy_semantic_meta_errors() {
-    let malformed_but_utf8 = format!(
-        r#"<office:document-meta xmlns:office="{OFFICE}" xmlns:meta="{META}"><office:meta><meta:document-statistic meta:page-count="-1"/></office:meta></office:document-meta>"#
-    );
-    let bytes = package_with(
-        content_xml().as_bytes(),
-        None,
-        Some(malformed_but_utf8.as_bytes()),
-        None,
-    );
-    let eager = Package::from_bytes(&bytes).unwrap().document().unwrap();
-    let source = SourceBackedDocument::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
-    assert!(eager.metadata().is_err());
-    assert!(source.metadata().is_err());
-    assert!(source.odf_metadata().is_err());
+    for (count, invalid) in [(-1, false), (-2, true)] {
+        let metadata = format!(
+            r#"<office:document-meta xmlns:office="{OFFICE}" xmlns:meta="{META}"><office:meta><meta:document-statistic meta:page-count="{count}"/></office:meta></office:document-meta>"#
+        );
+        let bytes = package_with(
+            content_xml().as_bytes(),
+            None,
+            Some(metadata.as_bytes()),
+            None,
+        );
+        let eager = Package::from_bytes(&bytes).unwrap().document().unwrap();
+        let source =
+            SourceBackedDocument::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
+        assert_eq!(eager.metadata().is_err(), invalid);
+        assert_eq!(source.metadata().is_err(), invalid);
+        assert_eq!(source.odf_metadata().is_err(), invalid);
+    }
 }
 
 #[cfg(feature = "encryption")]
