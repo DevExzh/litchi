@@ -235,7 +235,7 @@ pub enum CellDefect {
     /// A `t="d"` value is outside the accepted ISO 8601 layouts. The value is demoted to its text.
     MalformedDate,
     /// A shared-formula group is structurally inconsistent — a would-be
-    /// master without `ref` or expression, not first in its `ref`, or a
+    /// master without `ref` or expression, outside its `ref`, or a
     /// second master for one `si`; a member without a master or outside the
     /// master's range.
     ///

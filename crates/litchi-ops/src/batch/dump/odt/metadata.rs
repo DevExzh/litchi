@@ -115,7 +115,8 @@ pub(in crate::batch::dump) fn document_properties(
         warn(out, message, Some("metadata"));
     }
     let before = out.items.len();
-    let mut omitted = odt.dump_regions(&mut |header, props| {
+    let mut sections = Vec::new();
+    let mut omitted = odt.dump_regions(&mut sections, &mut |header, props| {
         out.add(
             "/",
             if header {
@@ -127,6 +128,11 @@ pub(in crate::batch::dump) fn document_properties(
         );
     })?;
     let limits = SemanticLimits::default();
+    for name in sections {
+        out.warnings.push(Error::new(Code::UnsupportedElement, format!(
+            "dump omits the boundary, columns, protection, hidden state and links of header or footer section {name:?}. Hidden text can become visible"
+        )));
+    }
     if out.items.len() > before
         && (out.items.len() > limits.max_operations()
             || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)

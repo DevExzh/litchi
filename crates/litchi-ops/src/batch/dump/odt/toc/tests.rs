@@ -492,13 +492,25 @@ fn a_dump_without_room_for_the_outline_keeps_what_one_without_an_index_has() {
         assert_eq!(count(&dump, "hyperlink"), 30);
 
         // Without its index, the same document has no paragraph and link
-        // for each line. All else is the same.
+        // for each line. It can still restore the headings and their runs
+        // separately. Compare just the required body and its settings.
         let mut remove = BatchItem::new("remove");
         remove.path = Some("/toc[1]".into());
         let bare = furnish(&indexed.apply(remove).unwrap().into_file())
             .dump()
             .unwrap();
-        let lines = bare.items().len() + 60;
+        let lines = bare
+            .items()
+            .iter()
+            .filter(|item| {
+                item.kind.as_deref() != Some("heading")
+                    && !item
+                        .parent
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("/body/h["))
+            })
+            .count()
+            + 60;
         assert_eq!(dump.items().len() < lines, packed);
         assert!(dump.items().len() <= lines);
         for kind in ["footnote", "table", "header", "footer", "abstractNum"] {
