@@ -17,7 +17,7 @@ fn contextualize(_operation: &str, _error: litchi_ooxml_common::Error) -> Error 
 /// Parse a bounded, namespace-aware XLSB Custom XML Maps catalog under
 /// `limits` ([`XmlMapLimits::DEFAULT`] for the default ceilings).
 pub fn parse_xml_map_info(xml: &[u8], limits: &XmlMapLimits) -> Result<XmlMapInfo> {
-    common::parse_xml_map_info(xml, limits).map_err(|error| contextualize("parse", error))
+    Ok(parse_xml_map_info_with_conformance(xml, limits)?.info)
 }
 
 /// Parse a catalog under `limits` and report its SpreadsheetML namespace
@@ -26,7 +26,10 @@ pub fn parse_xml_map_info_with_conformance(
     xml: &[u8],
     limits: &XmlMapLimits,
 ) -> Result<common::ParsedXmlMapInfo> {
-    common::parse_xml_map_info_with_conformance(xml, limits)
+    if xml.len() > limits.max_part_bytes {
+        return Err(Error::InvalidFormat("XLSB Custom XML Maps"));
+    }
+    common::parse_xml_map_info_with_conformance(&crate::package::utils::xml_for_scan(xml)?, limits)
         .map_err(|error| contextualize("parse", error))
 }
 
