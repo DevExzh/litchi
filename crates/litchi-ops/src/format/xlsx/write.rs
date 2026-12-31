@@ -402,10 +402,15 @@ impl Xlsx {
 
     fn set_inner<'p, 'v>(
         &self,
-        target: TargetArg<'p>,
+        mut target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        if target.is_selector()
+            && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(self), &target)?
+        {
+            target = tab;
+        }
         let props = Props::from_props(props)?;
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
             return Ok(commit);
@@ -3142,6 +3147,8 @@ pub(crate) mod merge;
 mod numeric;
 #[cfg(feature = "eval")]
 pub(crate) mod refresh;
+
+pub(crate) mod styles;
 
 pub(crate) mod coalesce {
     use super::{

@@ -68,6 +68,7 @@ pub(crate) fn write_run_strings(
         changes.iter().collect(),
         private,
         extension.as_deref(),
+        &mut [],
     )
 }
 

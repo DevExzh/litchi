@@ -46,6 +46,13 @@ impl Docx {
         let result = self.publish_main(editor, budget, nodes.len(), true, |xml, limits, doc, _| {
             let reader = Reader::new(limits.revisions_value());
             let revisions = reader.main_xml(xml)?;
+            if !nodes.is_empty()
+                && nodes
+                    .iter()
+                    .all(|n| matches!(n.kind, Kind::Row | Kind::Cell))
+            {
+                return super::table::remove(self, doc, &nodes, &meta, &revisions, &reader, budget);
+            }
             let origin = ReaderOrigin::of(xml);
             let own = revisions
                 .iter()
@@ -81,12 +88,39 @@ impl Docx {
             if edits.is_empty() {
                 return Err(refusal("there is no text or paragraph break to delete"));
             }
+            for (range, replacement) in &edits {
+                if replacement.is_empty() && !range.is_empty() {
+                    check_cancellation(&revisions, origin, range, &meta.author)?;
+                }
+            }
             let after = main_part::splice(xml, edits, budget)?;
             check_content(&after, limits, &changes.deleted)?;
             Ok(after)
         });
         self.owner().finish(result.map_err(|e| meta.refusal(e)))
     }
+}
+
+pub(super) fn check_cancellation(
+    revisions: &[litchi_docx::revision::Revision],
+    origin: ReaderOrigin,
+    range: &Range<usize>,
+    author: &str,
+) -> Result<()> {
+    let offset = |r: &litchi_docx::revision::Revision| origin.offset(r.source_offset()? as u64);
+    let first = revisions.partition_point(|r| offset(r).is_some_and(|at| at < range.start));
+    for r in &revisions[first..] {
+        let at = offset(r).ok_or_else(unsupported_target)?;
+        if at >= range.end {
+            break;
+        }
+        if !r.is_historical() && r.author() != Some(author) {
+            return Err(refusal(
+                "review the other author's changes inside this insertion before canceling it",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Check the new wrappers with the same namespace and content rules as
@@ -122,10 +156,19 @@ pub(super) fn check_content(
         limits.tracked_revisions_value(),
     )
     .map_err(|e| match e {
-        litchi_docx::Error::InvalidFormat(reason) => crate::Error::new(
-            crate::Code::UnsupportedCapability,
-            format!("rejecting this edit cannot restore the selected content ({reason})"),
-        ),
+        litchi_docx::Error::InvalidFormat(reason) => {
+            let blocked = records.iter()
+                .filter(|r| ids.contains(r.id()))
+                .filter_map(|r| r.native_path())
+                .find(|path| path.contains("/fldSimple[") || path.contains("/sdt[") || path.contains("/sdtContent["));
+            let message = if let Some(path) = blocked {
+                let owner = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
+                format!("the match at {owner} is inside a field or content control. Narrow the search to an editable paragraph")
+            } else {
+                format!("rejecting this edit cannot restore the selected content ({reason})")
+            };
+            crate::Error::new(crate::Code::UnsupportedCapability, message)
+        },
         other => other.into(),
     })?;
     Ok(())

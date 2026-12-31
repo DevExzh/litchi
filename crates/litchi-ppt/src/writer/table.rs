@@ -761,7 +761,7 @@ impl CellStyle {
     }
 }
 
-fn border_line(
+pub(crate) fn border_line(
     spid: u32,
     mut bounds: ChildAnchor,
     side: usize,
@@ -819,7 +819,7 @@ mod tests;
 pub(crate) fn append_inserted_cell(
     out: &mut Vec<u8>,
     id: u32,
-    text: &str,
+    body: &[u8],
     [left, top, right, bottom]: [i32; 4],
     style: &[u8],
 ) -> Result<(), Error> {
@@ -831,7 +831,6 @@ pub(crate) fn append_inserted_cell(
     } else {
         style
     };
-    let body = build_client_textbox(text, CELL_TEXT_TYPE)?;
     // FSP (16), FOPT header (8), ChildAnchor (24), plus options and text.
     let len = (48 + opts.len() + body.len()) as u32;
     out.extend_from_slice(Header::new(15, 0, record_type::SP_CONTAINER, len).as_bytes());
@@ -863,6 +862,6 @@ pub(crate) fn append_inserted_cell(
         }
         .as_bytes(),
     );
-    out.extend(body);
+    out.extend_from_slice(body);
     Ok(())
 }
