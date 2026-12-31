@@ -56,7 +56,7 @@ pub(super) fn starts(
             return false;
         }
         *outline = *outline || crate::format::odt::write::coalesce::starts_outline(item);
-        if !*outline {
+        if !*outline && !crate::format::odt::write::coalesce::cell_command(item) {
             return false;
         }
     }
@@ -104,7 +104,10 @@ fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
                 |p| matches!(p.as_slice(), [(k, _)] if matches!(k.as_str(), "value" | "height")),
             ),
         #[cfg(feature = "odt")]
-        File::Odt(_) => crate::format::odt::write::coalesce::replay_group(item).is_some(),
+        File::Odt(_) => {
+            crate::format::odt::write::coalesce::cell_command(item)
+                || crate::format::odt::write::coalesce::replay_group(item).is_some()
+        },
         #[cfg(feature = "pptx")]
         File::Pptx(_) => {
             Verb::of(item) == Verb::Set
@@ -209,7 +212,18 @@ pub(super) fn direct<'i>(
     };
     #[cfg(feature = "odt")]
     let count = if matches!(file, File::Odt(_)) {
-        crate::format::odt::write::coalesce::REPLAY_WINDOW
+        use crate::format::odt::write::coalesce;
+        if coalesce::cell_command(&first)
+            && first.command == "set"
+            && first
+                .props
+                .as_ref()
+                .is_some_and(|props| props.get(crate::Key::wire("value")).is_some())
+        {
+            coalesce::VALUE_GROUP
+        } else {
+            coalesce::REPLAY_WINDOW
+        }
     } else {
         count
     };
@@ -333,8 +347,10 @@ fn stage(
                 _ => None,
             }
         },
-        #[cfg(any(feature = "doc", feature = "xls"))]
-        Ok(BatchOp::Set { props, .. }) if matches!(format, FileFormat::Doc | FileFormat::Xls) => {
+        #[cfg(any(feature = "doc", feature = "odt", feature = "xls"))]
+        Ok(BatchOp::Set { props, .. })
+            if matches!(format, FileFormat::Doc | FileFormat::Odt | FileFormat::Xls) =>
+        {
             edit.coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
                 .map(|changed| (changed, None))
         },
