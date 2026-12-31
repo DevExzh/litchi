@@ -1909,7 +1909,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 17] = [
+static XLSB_WRITE_GAPS: [GapSpec; 16] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -1934,16 +1934,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "vba-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "Insert sheets in Excel so it can update the sheet modules in the VBA project.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
             verb: Verb::Remove,
             element: ElementKind::Workbook,
             context: "non-sheet-elements",
@@ -1960,7 +1950,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Use Excel to remove a sheet if a table reference, connection parameter, VBA project, revision history or shared dependency blocks removal.",
+        reason: "Use Excel to remove a sheet if a table reference, connection parameter, VBA code name, revision history or shared dependency blocks removal.",
     },
     GapSpec {
         subject: Subject::Operation {

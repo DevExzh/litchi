@@ -2399,6 +2399,12 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsb")]
     if let File::Xlsb(book) = file {
         out.xlsb_formulas.has_names = book.defined_names().is_ok_and(|names| !names.is_empty());
+        if book.dump_omits_vba()? {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump skips the VBA project. Edit a copy of the workbook to preserve it",
+            ));
+        }
     }
     let mut sheets = 0_usize;
     #[cfg(feature = "xls")]

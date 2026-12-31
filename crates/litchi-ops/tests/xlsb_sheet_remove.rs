@@ -1,6 +1,11 @@
 //! Unified XLSB complete-catalog sheet removal through the public facade.
 #![cfg(feature = "xlsb")]
 
+#[path = "xlsb_sheet_remove/dependencies.rs"]
+mod dependencies;
+#[path = "xlsb_sheet_remove/vba.rs"]
+mod vba;
+
 use std::collections::HashSet;
 use std::io::Cursor;
 use std::mem::size_of;
@@ -237,6 +242,23 @@ fn dependency_free_chart_fixture() -> Vec<u8> {
         .write_to(&mut output)
         .expect("serialize dependency-free chart package");
     output.into_inner()
+}
+
+fn part(bytes: &[u8], name: &str) -> Vec<u8> {
+    litchi_xlsb::Package::from_bytes(bytes)
+        .unwrap()
+        .opc_package()
+        .get_part(&litchi_opc::PackURI::new(name).unwrap())
+        .unwrap()
+        .blob()
+        .to_vec()
+}
+
+fn check_batch(source: &File, item: BatchItem<'static>, mode: BatchMode, expected: &[u8]) {
+    let commit = source.batch([item], mode).unwrap();
+    assert_eq!(commit.file().to_bytes().unwrap(), expected);
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), source.to_bytes().unwrap());
 }
 
 fn remove_batch(path: &'static str) -> BatchItem<'static> {
@@ -689,20 +711,14 @@ fn deleting_a_standalone_text_query_rebinds_the_surviving_table_query() {
 
 #[test]
 fn sheet_dependency_refusals_explain_the_excel_operation() {
-    let macros =
-        include_bytes!("../../../test-data/microsoft-office/excel/excel-recorded-macro.xlsb");
     let revisions =
         include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsb");
-    for (bytes, obstacle) in [(&macros[..], "VBA"), (&revisions[..], "revision tracking")] {
-        let file = open_owner(bytes, false);
-        let error = file
-            .add("/", NewNode::wire("sheet").at(litchi_ops::Placement::Start))
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert!(error.message().contains(obstacle), "{error}");
-        assert_eq!(file.to_bytes().unwrap(), bytes);
-    }
     let file = open_owner(revisions, false);
+    let error = file
+        .add("/", NewNode::wire("sheet").at(litchi_ops::Placement::Start))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.message().contains("revision tracking"), "{error}");
     let error = file.remove(SECOND).unwrap_err();
     assert!(error.message().contains("revision tracking"), "{error}");
     assert_eq!(file.to_bytes().unwrap(), revisions);
