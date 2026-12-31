@@ -223,3 +223,33 @@ fn a_move_and_removal_use_the_final_order_and_keep_the_edited_page() {
             == bytes
     );
 }
+
+#[test]
+fn moving_a_shared_page_past_other_links_keeps_it_on_the_original_slide() {
+    use litchi_core::Position;
+    let input = include_bytes!(
+        "../../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt"
+    );
+    let bytes = patched(input, &[(58001, 0, 256), (61651, 0, 256)]);
+    let source = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.move_slide(Position::new(0), Position::new(2)).unwrap();
+    let result = edit.commit().unwrap();
+    let view = result.package().presentation().unwrap();
+    let slides = view.slides().unwrap();
+    assert!(slides[0].speaker_notes().unwrap().is_none());
+    assert!(slides[1].speaker_notes().unwrap().is_none());
+    let page = slides[2].speaker_notes().unwrap().unwrap();
+    assert_eq!(page.slide_id_ref(), 256);
+    assert!(page.text().unwrap().contains("PPT_NOTES_001"));
+    assert!(
+        result
+            .package()
+            .apply(&result.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+}

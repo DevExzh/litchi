@@ -113,8 +113,10 @@ has none. Use `set` on `/slide[1]/notes` to edit an existing page.
 If two slides reference the same page, removing it from one slide
 leaves the page and its text attached to the other. Removing the slide
 that owns the page transfers it to the first remaining slide that refers
-to it. To give a slide separate notes, detach the page and add new notes.
-A PPT dump restores
+to it. When a move puts another reference ahead of the owner, PPT
+removes that extra reference so PowerPoint still shows the notes on the
+original slide. To give a slide separate notes, detach the page and add
+new notes. A PPT dump restores
 single-line speaker notes as plain text.
 
 Use `duplicateFrom=1` to copy the first slide. You can also supply
