@@ -6,6 +6,7 @@
 //! contract.
 #![cfg(feature = "xls")]
 
+#[path = "xls_unified_batch/inputs.rs"]
 mod inputs;
 
 use std::io::Cursor;
