@@ -674,7 +674,7 @@ pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]
         )));
     }
     for change in changes {
-        if change.change_type != ChangeType::Deletion
+        if (change.change_type != ChangeType::Deletion || change.content.is_empty())
             && let Some(completed) = ranges.completed.remove(&change.id)
         {
             change.content.clear();

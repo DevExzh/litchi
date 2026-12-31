@@ -311,3 +311,14 @@ fn dump_skips_damaged_history_without_reading_its_changes() {
             .any(|w| w.message().contains("tracked changes"))
     );
 }
+
+#[test]
+fn writer_can_store_a_deletion_as_a_live_range() {
+    let file = super::open("../libreoffice-core/sw/qa/uitest/data/redline-autocorrect.fodt");
+    assert_eq!(text(&file, "/revision[1]"), "t");
+    for (action, expected) in [("accept", "s"), ("reject", "ts")] {
+        let result = review(&file, "/revision[1]", action);
+        assert_eq!(text(&result, "/body/p[1]"), expected);
+        assert_eq!(result.query("revision").unwrap().count(), 0);
+    }
+}

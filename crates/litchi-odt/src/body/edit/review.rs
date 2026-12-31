@@ -289,22 +289,30 @@ impl BodyEdits {
             let Some(Some(change)) = selected.get_mut(id.as_ref()) else {
                 continue;
             };
-            if reject && change.found && change.kind == ChangeType::Deletion {
+            // Some Writer files keep deleted text in the body. Accepting
+            // that range removes it, just like rejecting an insertion.
+            let local = xml::tag_name_local(name.as_bytes());
+            let ranged = change.kind == ChangeType::Deletion && local != b"change";
+            let kind = if ranged {
+                ChangeType::Insertion
+            } else {
+                change.kind
+            };
+            if reject && change.found && kind == ChangeType::Deletion {
                 return Err(unsupported());
             }
             change.found = true;
-            if !reject {
+            if reject == ranged {
                 self.replace_revision(body, span, "")?;
                 continue;
             }
             let parent = body.node(*parent).ok_or_else(unsupported)?;
-            // Review changes the displayed scalar only when rejecting
-            // inserted or deleted text. Keep cached results on acceptance.
-            if change.kind != ChangeType::FormatChange {
+            // Invalidate scalar results only when changing the live text.
+            if kind != ChangeType::FormatChange {
                 self.changed_input(parent);
             }
             let paragraph = |node: Node<'_>| matches!(node.kind(), Kind::Paragraph | Kind::Heading);
-            let replacement = match (change.kind, xml::tag_name_local(name.as_bytes())) {
+            let replacement = match (kind, local) {
                 (ChangeType::Deletion, b"change") if *direct => {
                     restore(change.declaration, parent)?
                 },
