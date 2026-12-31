@@ -136,7 +136,7 @@ fn cell_and_run_scopes_keep_word_boundaries_and_adjacent_bytes() {
         ("/body/tbl[1]/tr[1]/tc[1]/p[1]", 2),
         ("/body/tbl[1]/tr[1]/tc[1]/p[1]/r[2]", 1),
     ] {
-        let result = source.apply(&replace(path, "fix", "ready")).unwrap();
+        let result = source.apply(replace(path, "fix", "ready")).unwrap();
         assert_eq!(result.value().matched(), Some(expected), "{path}");
         assert_eq!(
             result
@@ -181,7 +181,7 @@ fn all_stories_share_one_count_and_undo() {
         ("/body/tbl[1]/tr[1]/tc[1]", 2),
         ("/header[1]/p[1]", 1),
     ] {
-        let result = f.apply(&replace(path, "draft", "final")).unwrap();
+        let result = f.apply(replace(path, "draft", "final")).unwrap();
         assert_eq!(result.value().matched(), Some(n), "{path}");
         let bytes_out = result.file().to_bytes().unwrap();
         assert_eq!(
@@ -201,7 +201,7 @@ fn all_stories_share_one_count_and_undo() {
             bytes
         );
     }
-    let same = f.apply(&replace("/", "draft", "draft")).unwrap();
+    let same = f.apply(replace("/", "draft", "draft")).unwrap();
     assert_eq!(same.value().matched(), Some(7));
     assert_eq!(same.file().to_bytes().unwrap(), bytes);
 }
@@ -251,7 +251,7 @@ fn shape_with_legacy_result_counts_once() {
     let input = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.rtf");
     let file = open_bytes(input.as_slice()).unwrap();
     let edited = file
-        .apply(&replace("/", "SHAPE_TEXTBOX_007", "Replacement"))
+        .apply(replace("/", "SHAPE_TEXTBOX_007", "Replacement"))
         .unwrap();
     assert_eq!(edited.value().matched(), Some(1));
     let raw = edited.file().to_bytes().unwrap();
@@ -269,7 +269,7 @@ fn unicode_shared_source_and_cell_selector() {
         ("/body/tbl[1]/tr[1]/tc[1]/p[1]/r[2]", "clair", "éX"),
         ("/body/tbl[1] tc > p > r", "éclair", "X"),
     ] {
-        let result = source.apply(&replace(target, pattern, "X")).unwrap();
+        let result = source.apply(replace(target, pattern, "X")).unwrap();
         assert_eq!(result.value().matched(), Some(1), "{target}");
         assert_eq!(text(result.file(), "/body/tbl[1]/tr[1]/tc[1]"), expected);
     }
@@ -334,7 +334,7 @@ fn new_table_warn_keeps_replacement_replay_and_undo() {
 fn matching_a_whole_word_across_runs_with_the_same_text_keeps_the_formatting() {
     let bytes = br"{\rtf1\ansi\pard {\b a}{\i b}\par\trowd\cellx1000\intbl {\b a}{\i b}\cell\row}";
     let f = open_bytes(bytes.as_slice()).unwrap();
-    let edit = f.apply(&replace("/", "ab", "ab")).unwrap();
+    let edit = f.apply(replace("/", "ab", "ab")).unwrap();
     assert_eq!(edit.value().matched(), Some(2));
     assert_eq!(edit.file().to_bytes().unwrap(), bytes);
 }
@@ -344,7 +344,7 @@ fn table_search_includes_a_text_box_in_that_cell_only() {
     let bytes=br"{\rtf1\ansi\trowd\cellx1000\cellx2000\pard\intbl One{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt draft}}}\cell draft\cell\row\pard draft\par}";
     let f = open_bytes(bytes.as_slice()).unwrap();
     let edit = f
-        .apply(&replace("/body/tbl[1]/tr[1]/tc[1]", "draft", "final"))
+        .apply(replace("/body/tbl[1]/tr[1]/tc[1]", "draft", "final"))
         .unwrap();
     assert_eq!(edit.value().matched(), Some(1));
     let raw = edit.file().to_bytes().unwrap();
