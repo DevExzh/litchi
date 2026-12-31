@@ -1,0 +1,209 @@
+//! Text entry and frame formatting share the same DrawingML body on all three owners.
+use super::{SHAPE, SLIDE, assert_reapply, edit_part, fixture, open_bytes, slide_xml, value};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, ItemResult, Props,
+    batch::{Options, Unsupported},
+};
+
+const SAMPLE: &str = "ooxml/pptx/sample.pptx";
+const RECTANGLE: &str = "libreoffice-core/sd/qa/unit/data/pptx/tdf89064.pptx";
+const MASTER: &str = "/slideMaster[1]/shape[1]";
+const LAYOUT: &str = "/slideMaster[1]/slideLayout[1]/placeholder[1]";
+
+fn set<'a>(path: &'a str, props: Props<'a>) -> BatchItem<'a> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(props);
+    item
+}
+
+#[test]
+fn text_entry_uses_the_empty_paragraph_format_and_preserves_source() {
+    for (part, path) in [
+        (SLIDE, SHAPE),
+        ("/ppt/slideMasters/slideMaster1.xml", MASTER),
+        ("/ppt/slideLayouts/slideLayout1.xml", LAYOUT),
+    ] {
+        let bytes = edit_part(&fixture(SAMPLE), part, |xml| {
+            let first = xml.find("<p:txBody>").unwrap();
+            let last = xml.find("</p:txBody>").unwrap() + "</p:txBody>".len();
+            let mut xml = xml.to_owned();
+            xml.replace_range(first..last, r#"<p:extLst><p:ext uri="keep"/></p:extLst>"#);
+            xml
+        });
+        let file = open_bytes(bytes.clone()).unwrap();
+        let before = slide_xml(&file);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file
+                .batch(
+                    [
+                        set(path, Props::from_wire([("margin", "4pt")])),
+                        set(
+                            path,
+                            Props::from_wire([("bold", "true"), ("align", "right")]),
+                        ),
+                        set(path, Props::from_wire([("text", "A & B")])),
+                        set(
+                            path,
+                            Props::from_wire([("wrap", "false"), ("columns", "2")]),
+                        ),
+                        set(path, Props::from_wire([("columns", "1")])),
+                        set(path, Props::from_wire([("columns", "2")])),
+                    ],
+                    mode,
+                )
+                .unwrap_or_else(|e| panic!("{path} {mode:?}: {e}"));
+            let updated = commit.file().to_bytes().unwrap();
+            let after = open_bytes(updated.clone()).unwrap();
+            assert_eq!(
+                after.get(path).unwrap().view().text().unwrap().as_deref(),
+                Some("A & B")
+            );
+            for (key, wanted) in [
+                ("bold", "true"),
+                ("align", "right"),
+                ("wrap", "false"),
+                ("columns", "2"),
+            ] {
+                assert_eq!(
+                    value(&after, path, key).as_deref(),
+                    Some(wanted),
+                    "{path} {key}"
+                );
+                assert_reapply(&updated, path, key);
+            }
+            if path == SHAPE {
+                assert!(
+                    slide_xml(&after)
+                        .contains(r#"</p:txBody><p:extLst><p:ext uri="keep"/></p:extLst>"#)
+                );
+            } else {
+                assert_eq!(slide_xml(&after), before);
+            }
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn bodyless_rectangle_takes_text_and_formatting_in_either_order() {
+    let file = open_bytes(fixture(RECTANGLE)).unwrap();
+    let mut props = [("text", "Hi"), ("bold", "true")];
+    for _ in 0..2 {
+        let changed = file.set(SHAPE, Props::from_wire(props)).unwrap();
+        assert_eq!(value(&changed, SHAPE, "bold").as_deref(), Some("true"));
+        let bytes = changed.to_bytes().unwrap();
+        assert!(
+            changed
+                .set(SHAPE, Props::from_wire(props))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+        props.reverse();
+    }
+}
+
+#[test]
+fn master_and_layout_frame_settings_do_not_override_the_slide() {
+    let file = open_bytes(fixture(SAMPLE)).unwrap();
+    for path in [MASTER, LAYOUT] {
+        let props = [
+            ("margin", "10pt"),
+            ("valign", "bottom"),
+            ("autoFit", "none"),
+            ("columns", "2"),
+            ("wrap", "false"),
+        ];
+        let changed = file
+            .set(path, Props::from_wire(props))
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        let bytes = changed.to_bytes().unwrap();
+        assert_eq!(slide_xml(&file), slide_xml(&changed));
+        for (key, _) in props {
+            assert_reapply(&bytes, path, key);
+        }
+        let mixed = set(
+            path,
+            Props::from_wire([("NaMe", "other"), ("wrap", "false")]),
+        );
+        let warned = file
+            .apply_with(&mixed, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(warned.value().warnings[0].property_wire(), Some("NaMe"));
+        assert_eq!(value(warned.file(), path, "wrap").as_deref(), Some("false"));
+        let bad = set(
+            path,
+            Props::from_wire([("CoLuMnS", "17"), ("wrap", "false")]),
+        );
+        assert_eq!(
+            file.apply_with(&bad, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn lines_name_the_text_key_and_allow_other_changes_in_warning_mode() {
+    let bytes = edit_part(&fixture(RECTANGLE), SLIDE, |s| {
+        s.replacen("prst=\"rect\"", "prst=\"line\"", 1)
+    });
+    let file = open_bytes(bytes).unwrap();
+    for key in ["BoLd", "WrAp", "TeXt"] {
+        let item = set(SHAPE, Props::from_wire([(key, "true"), ("fill", "123456")]));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let batch = file.batch_with([item.clone()], &options).unwrap();
+            let ItemResult::Applied(applied) = &batch.value()[0] else {
+                panic!("{:?}", batch.value())
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some(key));
+            let changed = slide_xml(batch.file());
+            assert!(changed.contains("123456") && !changed.contains("txBody"));
+        }
+    }
+}
+
+#[test]
+fn formatting_only_replays_on_a_fresh_empty_placeholder() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    let slide = blank
+        .add("/", litchi_ops::NewNode::wire("slide"))
+        .unwrap()
+        .file;
+    let bytes = edit_part(&slide.to_bytes().unwrap(), SLIDE, |s| {
+        s.replacen("<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody>", "", 1)
+    });
+    let deck = open_bytes(bytes)
+        .unwrap()
+        .set(SHAPE, Props::from_wire([("bold", "true")]))
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let dump = deck.dump().unwrap();
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(value(copy.file(), SHAPE, "bold").as_deref(), Some("true"));
+    }
+    let edited = deck
+        .set(MASTER, Props::from_wire([("columns", "2")]))
+        .unwrap();
+    assert!(
+        edited
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("slide masters and layouts"))
+    );
+}
