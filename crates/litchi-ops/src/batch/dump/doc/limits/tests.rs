@@ -450,6 +450,62 @@ fn history_bounds_cover_doc_fixtures() {
 }
 
 #[test]
+fn a_picture_after_plain_paragraphs_needs_no_trial() {
+    let mut writer = litchi_doc::Builder::new();
+    for _ in 0..700 {
+        writer.add_paragraph("word").unwrap();
+    }
+    let bytes =
+        include_bytes!("../../../../../../../test-data/officecli/examples/word/pictures-logo.png");
+    writer
+        .insert_picture(litchi_doc::writer::Picture::new(bytes.to_vec()).unwrap())
+        .unwrap();
+    let file = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    trial::REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    );
+}
+
+#[test]
+fn a_picture_shares_the_replay_trial_for_paragraph_formatting() {
+    let mut writer = litchi_doc::Builder::new();
+    for _ in 0..270 {
+        writer
+            .add_paragraph_with_format(
+                "text",
+                Default::default(),
+                litchi_doc::ParagraphFormatting {
+                    left_indent_chars: Some(100),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let source = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    let picture = crate::NewNode::wire("picture").prop(
+        crate::Key::wire("src"),
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC",
+    );
+    let edited = source.add("/body/p[1]", picture).unwrap();
+    trial::REPLAYS.set(0);
+    source.dump().unwrap();
+    let baseline = trial::REPLAYS.replace(0);
+    let dump = edited.file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    );
+    assert!(baseline > 0);
+    assert_eq!(trial::REPLAYS.get(), baseline);
+}
+
+#[test]
 fn one_comment_among_plain_paragraphs_needs_no_trial() {
     let mut builder = litchi_doc::Builder::new();
     for _ in 0..700 {
