@@ -408,15 +408,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             data.remove(tab).map(drop)
         },
-        ("set", "cell", "fill-replacement-opaque-content") => {
-            let data = xml(
-                &set(f, a, &["fill=FF0000"]),
-                "/xl/styles.xml",
-                r#"<fgColor rgb="FFFF0000""#,
-                r#"<fgColor custom="keep" rgb="FFFF0000""#,
-            );
-            change(&data, a, &["fill=gradient;FF0000;0000FF;45"])
-        },
         ("set", "cell", "font-authoring-profile") => {
             let data = xml(
                 f,
@@ -434,8 +425,8 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
-        ("remove", "sheet", "non-worksheet-tabs") => {
-            fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx")
+        ("remove", "sheet", "macro-and-dialog-tabs") => {
+            fixture("microsoft-office/excel/excel-legacy-sheets.xlsm")
                 .remove(tab)
                 .map(drop)
         },
