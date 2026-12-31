@@ -26,6 +26,8 @@ use litchi_core::selector::Step;
 pub(super) enum Target {
     /// A top-level table, row or cell.
     Grid(TableTarget),
+    Column(usize, usize),
+    Inner(usize),
     /// One header/footer paragraph: section, story position, paragraph.
     StoryParagraph(usize, usize, usize),
     /// A whole single-paragraph header/footer: section and story position.
@@ -40,6 +42,8 @@ impl Target {
     /// The destination story `node` stands for, if any.
     pub(super) fn of(node: &Node<'_>) -> Option<Self> {
         Some(match node.item {
+            Item::Nested(super::super::inner::Inner::Cell(..), id) => Self::Inner(id),
+            Item::Column(t, c) => Self::Column(t, c),
             Item::Table { table, .. } => Self::Grid(TableTarget::Table(table)),
             Item::Row { table, row, .. } => Self::Grid(TableTarget::Row(table, row)),
             Item::Cell {
@@ -189,7 +193,8 @@ pub(super) fn current_len(file: &Rtf, target: Target) -> usize {
             .and_then(|value| value.rows().get(row))
             .and_then(|value| value.cells().get(cell))
             .map_or(0, |value| value.text().len()),
-        Target::Grid(_) => 0,
+        Target::Inner(i) => file.nested_text(i).len(),
+        Target::Grid(_) | Target::Column(..) => 0,
         Target::StoryParagraph(section, story, paragraph) => package
             .sections()
             .get(section)
@@ -307,7 +312,8 @@ pub(super) fn current_text(file: &Rtf, target: Target) -> &str {
             .and_then(|value| value.rows().get(row))
             .and_then(|value| value.cells().get(cell))
             .map_or("", |value| value.text()),
-        Target::Grid(_) => "",
+        Target::Inner(i) => file.nested_text(i),
+        Target::Grid(_) | Target::Column(..) => "",
         Target::StoryParagraph(section, story, i) => package
             .header_paragraph_text(section, story, i)
             .unwrap_or_default(),
@@ -330,9 +336,16 @@ pub(super) fn stage(
     text: &str,
 ) -> Result<()> {
     let staged = match target {
-        Target::Grid(TableTarget::Cell(table, row, cell)) => {
+        Target::Grid(TableTarget::Cell(..)) | Target::Inner(_) => {
+            let path = match target {
+                Target::Grid(TableTarget::Cell(table, row, cell)) => {
+                    TableCellPath::outer(table, row, cell)
+                },
+                Target::Inner(i) => file.inner().target(i),
+                _ => unreachable!(),
+            };
             return edit
-                .set_table_cell_text(TableCellPath::outer(table, row, cell), text)
+                .set_table_cell_text(path, text)
                 .map(|_| ())
                 .map_err(|err| match &err {
                     litchi_rtf::edit::Error::Refused(r) if r.operation() == "text" => {
@@ -341,7 +354,7 @@ pub(super) fn stage(
                     _ => err.into(),
                 });
         },
-        Target::Grid(_) => {
+        Target::Grid(_) | Target::Column(..) => {
             return Err(Error::new(
                 Code::UnsupportedCapability,
                 "RTF text requires a table cell",
@@ -378,6 +391,29 @@ pub(super) fn publish_texts(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if targets.iter().any(|t| matches!(t, Target::Inner(_))) {
+        for (i, (key, _)) in props.iter().enumerate() {
+            if props
+                .iter()
+                .take(i)
+                .any(|(other, _)| other.eq_ignore_ascii_case(key.as_str()))
+            {
+                return Err(
+                    Error::new(Code::InvalidValue, "duplicate inner RTF cell property")
+                        .with_property_wire(key.as_str()),
+                );
+            }
+        }
+        if let Some((key, _)) = props.iter().find(|(k, _)| !k.eq_ignore_ascii_case("text")) {
+            if let [Target::Inner(id)] = targets {
+                return super::table::inner(file, *id, props, limits);
+            }
+            return Err(super::appearance::unsupported(
+                key.as_str(),
+                "format one inner RTF cell at a time",
+            ));
+        }
+    }
     if matches!(targets.first(), Some(Target::Comment(_)))
         && props
             .iter()
@@ -422,7 +458,15 @@ pub(super) fn publish_texts(
             err
         })?;
     }
-    finish(file, edit.commit().map_err(Error::from)?, limits)
+    let native = edit.commit().map_err(|error| {
+        let key = targets
+            .iter()
+            .any(|t| matches!(t, Target::Inner(_)))
+            .then(|| props.iter().next().map(|(key, _)| key.as_str()))
+            .flatten();
+        super::scripts::named_refusal(key, error.into())
+    })?;
+    finish(file, native, limits)
 }
 
 /// Remove the selected pictures through the native exact-source editor.
