@@ -492,6 +492,7 @@ impl Transaction {
                     return Err(unsupported());
                 }
                 let mut records = data.data.as_slice();
+                let mut unknown = false;
                 while !records.is_empty() {
                     // Slide flags, creation time and comments have no cell targets.
                     let kind = RecordType::from(wire::record_type(records)?);
@@ -507,9 +508,13 @@ impl Transaction {
                             | RecordType::SlideTime10Atom
                             | RecordType::Comment2000
                     ) {
-                        return Err(unsupported());
+                        // PowerPoint often puts a hash before the timing tree.
+                        unknown = true;
                     }
                     records = &records[wire::HEADER_LEN + wire::payload(records)?.len()..];
+                }
+                if unknown {
+                    return Err(unsupported());
                 }
             }
         }
