@@ -123,6 +123,7 @@ pub(crate) enum RowMark {
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    pub(crate) tracking: Option<Box<crate::review::changes::Tracking>>,
     pub(crate) search: Option<Box<search::Capture>>,
     pub(crate) deleted_equations: usize,
     pub(crate) equations: Vec<crate::math::Equation>,

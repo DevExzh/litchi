@@ -588,6 +588,47 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, Kind::PermStart) => {
+                let mut cursor = 0;
+                let mut entries =
+                    std::iter::from_fn(|| super::parts::permission(doc, &mut cursor)).enumerate();
+                let entry = if let Some(Some(id)) = identity(select, "id") {
+                    entries.find(|(_, p)| p.0 == Some(id))
+                } else {
+                    let n = doc.document().protection_ranges().len()
+                        + doc.document().editable_regions().len();
+                    let Some(i) = pick(select, n) else {
+                        return Ok(Lookup::NotApplicable);
+                    };
+                    i.and_then(|i| entries.nth(i))
+                };
+                Ok(found(entry.map(|(i, (id, text))| {
+                    Node::top(doc, step.kind, Item::Permission(id, text), Position::new(i))
+                })))
+            },
+            (Kind::Document, Kind::Revision) => {
+                let changes = package.tracked_changes()?;
+                let index = match select {
+                    Select::Identity(ids) => {
+                        ids.pick(changes.iter().enumerate().filter_map(|(i, change)| {
+                            ids.iter()
+                                .all(|(k, v)| super::revision::matches(package, change, k.key, v))
+                                .then_some(i)
+                        }))?
+                    },
+                    _ => {
+                        let Some(i) = pick(select, changes.len()) else {
+                            return Ok(Lookup::NotApplicable);
+                        };
+                        i
+                    },
+                };
+                Ok(found(index.and_then(|i| {
+                    changes.get(i).map(|change| {
+                        Node::top(doc, step.kind, Item::Revision(i, change), Position::new(i))
+                    })
+                })))
+            },
             (Kind::Document, Kind::Equation) => {
                 let Some(index) = pick(select, package.equation_count()) else {
                     return Ok(Lookup::NotApplicable);
@@ -715,6 +756,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 out.kind("footnote", stories::notes(self.doc, true).count());
                 out.kind("endnote", stories::notes(self.doc, false).count());
                 out.kind("comments", usize::from(!package.annotations().is_empty()));
+                if let Ok(changes) = package.tracked_changes() {
+                    out.kind("revision", changes.len());
+                }
             },
             Kind::Body => {
                 out.kind("p", package.paragraph_count());
