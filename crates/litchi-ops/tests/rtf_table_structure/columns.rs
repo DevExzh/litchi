@@ -189,3 +189,33 @@ fn uneven_rows_report_only_widths_shared_by_every_row() {
     }
     assert!(file.remove(COL).is_err());
 }
+
+#[test]
+fn column_changes_retain_the_header_owner() {
+    let input=br"{\rtf1\ansi{\header Top\par\trowd\cellx1400\cellx2800\pard\intbl One\cell Two\cell\row\pard End\par}\trowd\cellx1200\cellx2400\pard\intbl A\cell B\cell\row\pard Body\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    let added = file
+        .add(
+            "/header[1]/tbl[1]",
+            NewNode::wire("column")
+                .at(Placement::Start)
+                .prop(Key::wire("text"), "Inserted"),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message()));
+    assert_eq!(added.path.to_string(), "/header[1]/tbl[1]/col[1]");
+    assert_eq!(
+        added
+            .file
+            .get("/header[1]/tbl[1]/tr[1]/tc[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "Inserted"
+    );
+    let raw = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+    assert!(
+        raw.ends_with(r"\trowd\cellx1200\cellx2400\pard\intbl A\cell B\cell\row\pard Body\par}")
+    );
+}
