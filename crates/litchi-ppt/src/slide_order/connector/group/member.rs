@@ -3,7 +3,10 @@
 //! members fixed, including when the centre moves under a turn or mirror.
 use super::{ROOT, ambiguous, blank, fixed, identity, records, wire};
 use crate::odraw::{self, ShapeExt as _, prop::Id};
-use crate::shapes::{GroupTransform, ShapeEnum, shape_enum::GroupShape};
+use crate::shapes::{
+    GroupTransform, ShapeEnum,
+    shape_enum::{GroupShape, TableShape},
+};
 use crate::slide_order::{DrawingChange, Result, Transaction, objects, stacking};
 use crate::{Anchor, client_anchor::Data, text_edit::Target};
 use std::collections::BTreeSet;
@@ -200,7 +203,7 @@ fn native<'a, 'b>(
 pub(in crate::slide_order::connector) fn remove(
     page: &crate::Slide<'_>,
     slide: &[u8],
-    parents: &[&GroupShape<'_>],
+    parents: &[&GroupShape<'static>],
     id: u32,
     removed: &mut BTreeSet<u32>,
     limits: crate::SourceLimits,
@@ -211,7 +214,7 @@ pub(in crate::slide_order::connector) fn remove(
 }
 
 enum Change<'a> {
-    Place(u32, Anchor),
+    Place(u32, Anchor, Option<&'a TableShape>),
     Add(&'a odraw::Shape<'a>, Anchor, usize),
     Remove(
         u32,
@@ -221,7 +224,7 @@ enum Change<'a> {
     ),
 }
 
-fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Result<Vec<u8>> {
+fn splice(slide: &[u8], parents: &[&GroupShape<'static>], change: Change<'_>) -> Result<Vec<u8>> {
     let root = blank::find_nested(slide, ROOT)?.ok_or_else(ambiguous)?;
     let mut record = root;
     let mut stack = Vec::with_capacity(parents.len());
@@ -252,9 +255,19 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
     let mut children = wire::child_list(record)?;
     let changed;
     let mut replacement = match change {
-        Change::Place(id, a) => {
+        Change::Place(id, a, table) => {
             let i = index(&children, id)?;
-            changed = patch(children[i], a, None)?;
+            let before = anchor(children[i])?;
+            let mut placed = patch(children[i], a, None)?;
+            if let Some(table) = table
+                && (before.width(), before.height()) != (a.width(), a.height())
+            {
+                let old = header(&placed)?;
+                let mut data = crate::slide_order::table::metro::resize_header(old, table, a)?;
+                data.extend_from_slice(&wire::payload(&placed)?[old.len()..]);
+                placed = wire::rebuild(&placed, &data)?;
+            }
+            changed = placed;
             children[i] = &changed;
             refit(record, inner, maps[ancestors.len()], &children[1..])?
         },
@@ -268,6 +281,7 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
                 shape,
                 &anchor,
                 odraw::Flags::empty(),
+                None,
                 None,
             )?;
             children.insert(at + 1, &changed);
@@ -288,7 +302,7 @@ fn splice(slide: &[u8], parents: &[&GroupShape<'_>], change: Change<'_>) -> Resu
                     outer: maps[ancestors.len()],
                     inner: maps[parents.len()],
                 };
-                super::promote(record, owner, Some(lone), &mut out)?;
+                super::promote(record, owner, inner, Some(lone), &mut out)?;
                 out
             } else {
                 refit(record, inner, maps[ancestors.len()], &children[1..])?
@@ -369,9 +383,10 @@ impl Transaction {
         if !changes.is_empty() {
             self.set_drawing(group, members, None, changes)?;
         }
+        let table = shape.as_table().filter(|t| t.embedded_grid.is_some());
         self.stage_records(Some(group.slide()), false, |view| {
             let original = view.slide.ok_or_else(ambiguous)?.bytes;
-            let updated = splice(original, &groups, Change::Place(id, new))?;
+            let updated = splice(original, &groups, Change::Place(id, new, table))?;
             Ok(records::Replacement {
                 slide: Some(super::super::follow(
                     updated,

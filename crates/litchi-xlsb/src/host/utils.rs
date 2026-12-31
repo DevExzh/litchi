@@ -7,6 +7,7 @@
 //! Utility functions for XLSB parsing
 
 use crate::package::error::{Error, Result};
+use std::borrow::Cow;
 
 /// Convert column number to Excel column name (A, B, ..., Z, AA, AB, etc.)
 ///
@@ -166,4 +167,34 @@ mod tests {
         assert!(parse_cell_reference("1").is_err()); // no column
         assert!(parse_cell_reference("A0").is_err()); // rows are 1-based in A1 notation
     }
+}
+
+/// Excel stores some maps and Power Query data as UTF-16. Decode for
+/// scanning while retaining the source bytes in the package.
+pub(crate) fn xml_for_scan(data: &[u8]) -> Result<Cow<'_, [u8]>> {
+    let units = match data {
+        [0xff, 0xfe, rest @ ..] | [0xfe, 0xff, rest @ ..] => rest,
+        _ => return Ok(Cow::Borrowed(data)),
+    };
+    let (pairs, tail) = units.as_chunks::<2>();
+    if !tail.is_empty() {
+        return Err(Error::Encoding("truncated UTF-16 XML"));
+    }
+    let mut text = String::new();
+    text.try_reserve_exact(pairs.len().saturating_mul(3))
+        .map_err(|source| Error::Allocation {
+            resource: "XLSB sheet reference XML",
+            source,
+        })?;
+    let words = pairs.iter().map(|&bytes| {
+        if data[0] == 0xff {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        }
+    });
+    for ch in char::decode_utf16(words) {
+        text.push(ch.map_err(|_error| Error::Encoding("invalid UTF-16 XML"))?);
+    }
+    Ok(Cow::Owned(text.into_bytes()))
 }

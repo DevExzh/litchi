@@ -113,21 +113,11 @@ impl Parser<'_> {
                 self.current_note_buffer.len(),
                 self.current_note_story_events.len(),
             )),
-            Place::Story("header" | "footer") => {
-                let section = self
-                    .sections
-                    .len()
-                    .saturating_sub(usize::from(self.section_properties_active));
-                let slot = self
-                    .sections
-                    .get(section)
-                    .map_or(0, |s| s.headers_footers.len());
-                Some((
-                    Story::HeaderFooter(section, slot),
-                    story.map_or(0, |v| v.0),
-                    self.current_hf_story_events.len(),
-                ))
-            },
+            Place::Story("header" | "footer") => Some((
+                self.header_slot(),
+                story.map_or(0, |v| v.0),
+                self.current_hf_story_events.len(),
+            )),
             _ => None,
         };
         let font = state.formatting.font_ref;

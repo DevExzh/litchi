@@ -9,6 +9,7 @@ mod codec;
 mod host_api;
 mod model;
 mod package;
+pub(crate) use package::{SINGLE_CELLS_CONTENT_TYPE, SINGLE_CELLS_REL};
 mod patch;
 mod snapshot;
 mod transaction;

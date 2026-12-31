@@ -762,7 +762,7 @@ mod order;
 mod photo_album;
 mod scheme;
 mod stacking;
-mod table;
+pub(crate) mod table;
 mod undo;
 pub use insert::{NewSlide, SlideSettings};
 pub use layout::SlideLayout;

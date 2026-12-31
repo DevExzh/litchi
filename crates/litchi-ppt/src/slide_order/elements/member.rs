@@ -1,5 +1,6 @@
 //! Group members and cells both own inline text by drawing ID.
 use super::{Error, Refusal, Result, Transaction, missing_record};
+use crate::slide_order::Position;
 use crate::text_edit::{Target, TextLanguage, TextStyle};
 
 impl Transaction {
@@ -22,11 +23,12 @@ impl Transaction {
         }
         super::super::stacking::check_preset(shape)?;
         let id = shape.id();
+        let cell = (id, None, Position::new(0), Position::new(0));
         let formatting = *style != TextStyle::default() || language.is_some();
         if let Some(value) = text {
-            self.set_inline_text(group, id, value, true)?;
+            self.set_inline_text(group, cell, value, true)?;
         } else if formatting && shape.paragraph_text() == Some("") {
-            self.set_inline_text(group, id, "", true)?;
+            self.set_inline_text(group, cell, "", true)?;
         }
         if formatting {
             let value = text

@@ -250,7 +250,19 @@ For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
 
-## Moving and removing XLS sheets
+## Copying, moving and removing XLS sheets
+
+Use `litchi add book.xls / --from /Data --prop name=Budget` to copy a sheet within
+the workbook. The copy retains cell formatting, formulas, local names,
+notes and drawings. A workbook name that refers only to the source sheet
+becomes a local name on the copy unless a local definition already takes
+precedence. Names that refer to several sheets or none stay shared.
+References to other sheets keep their targets. The copy goes at the end unless you
+give a position. An ordinary table receives a new name. Copy sheets
+with linked tables, pivot reports or embedded OLE objects in Excel.
+
+You can set `name`, `hidden` and `visibility` on chart and macro tabs.
+Removing a macro sheet requires a workbook without a VBA project.
 
 A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
 endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
@@ -281,8 +293,15 @@ A worksheet filter must stay outside the table. A dump of an older file
 with overlapping filters keeps the worksheet filter and warns about the
 omitted table.
 
+Use `row[Price>20]` to select data rows by column heading. The query
+checks Excel tables first, then looks for a block of cells with a header
+row. Use `Sheet1!row[col.Price>20]` to specify the sheet and to distinguish
+a heading from a row property. A bare row property such as `height` keeps
+its usual meaning even if a column has the same name.
+
 Editing a heading cell renames the column, including during import and
-find and replace. Numbers in a new header row become their displayed
+find and replace. An existing pivot report keeps its cached field names
+until you refresh the report in Excel. Numbers in a new header row become their displayed
 text. Headings must be unique and cannot be empty or contain formulas.
 
 Address the table by name at `/table[@name=Sales]` or by position at
@@ -534,6 +553,11 @@ in a workbook with VBA, use Excel so it can update the sheet modules.
 Connections, the data model, slicers and timelines can stay in place when
 you insert or reorder sheets.
 
+Chart sheets count in paths such as `/sheet[2]` and in positions for
+inserting, moving and swapping tabs. You can move or remove a chart sheet
+and rename the worksheet that supplies its data. Removing a worksheet with
+XML-mapped cells removes those bindings and keeps the workbook’s XML map.
+
 Removing a sheet also removes its own printer settings, notes, pictures
 and simple charts. Pictures and printer settings used by another sheet stay
 in the workbook. You can remove a sheet with an unreferenced table, including
@@ -636,7 +660,7 @@ own sizes. To restore a row's automatic height, set its `height` to
 `auto` or JSON `null`.
 
 A sheet reports its stored default height and any explicit standard column
-width. A dump keeps automatic row sizing automatic. For example, query
+width. For example, query
 `sheet[defaultRowHeight=21pt]` to select sheets with that height.
 
 Use `header` and `footer` for the ordinary pages. Setting `firstHeader`
@@ -657,9 +681,10 @@ as `outlineLevel`. Set `collapsed` on the summary row or column and
 either the level or the collapsed marker.
 
 An XLS dump keeps row and column outline markers ahead of cell values.
-If the batch would exceed the replay item limit, the dump warns when it
-omits heights on empty rows. It also warns about omitted column widths
-and hidden columns.
+It restores column widths and hidden columns so Excel can fit row heights
+to wrapped text. If a width cannot be restored, the dump warns and uses
+the saved row heights in points on that sheet. It also warns if the batch
+item limit leaves no room for heights on empty rows.
 
 Set `autofit` to `true` on a column to estimate its width from the longest
 line of a formatted value or cached formula result. The estimate counts wide

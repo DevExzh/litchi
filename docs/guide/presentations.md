@@ -259,11 +259,23 @@ is covered, the whole `text` assignment is skipped.
 
 Removing a row or column shortens a merge. Deleting the row or column
 that holds its first cell clears its text and resets the exposed cell’s
-formatting. Each remaining row and column must still have a cell starting
-there. PowerPoint opens a rotated binary table as a
-group of shapes. Remove rotations and flips and ungroup the table
-before editing its grid. If PowerPoint stored a second copy of the grid
-inside the table, edit that table in PowerPoint.
+formatting. These edits also work on tables saved by PowerPoint with a
+second copy of the grid. Remove rotations and flips and ungroup the
+table before editing its grid.
+
+To merge cells in a PPT table, set `rowspan` and `colspan` on the
+top-left cell, for example `/slide[1]/table[1]/tr[1]/tc[1]`. Nonempty
+cells become successive paragraphs in row order. Set either span back
+to `1` to split along the existing grid lines on that axis. The first
+cell keeps the text. Set spans separately from text and formatting.
+If merges hide a whole row or column boundary, split them before
+formatting cells. You can still edit text and sizes without splitting.
+While a boundary is hidden, PowerPoint may shrink text throughout the
+table if an edited cell needs more room.
+
+To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
+one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and
+columns keep their sizes.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`

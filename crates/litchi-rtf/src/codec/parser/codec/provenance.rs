@@ -242,8 +242,11 @@ pub(super) enum Edge {
 }
 
 impl Parser<'_> {
-    pub(crate) fn with_cell_edits(mut self, enabled: bool) -> Self {
-        self.cell_edits = enabled;
+    pub(crate) fn with_provenance(mut self, options: crate::read::OpenOptions) -> Self {
+        self.cell_edits = options.cell_edits;
+        if options.story_pictures {
+            self.text_provenance.placements = Some(Box::default());
+        }
         self
     }
 

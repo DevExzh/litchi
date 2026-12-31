@@ -1,5 +1,6 @@
 //! Change a connector and the solver records owned by its slide together.
 use super::{Error, PackageError, Position, Refusal, Result, Transaction, blank, records};
+use crate::shapes::shape_enum::GroupShape;
 use crate::{RecordType, odraw, record_wire as wire, text_edit::Target};
 use geometry::Frame;
 use litchi_odraw::rule::{self, Connector, Rule};
@@ -373,7 +374,13 @@ impl Transaction {
                 }
                 group::member::remove(&page, old, &parents, id, &mut removed, view.snapshot.limits)?
             } else if grouped {
-                without_group(old, id, view.snapshot.limits, &mut removed, parent)?
+                without_group(
+                    old,
+                    id,
+                    view.snapshot.limits,
+                    &mut removed,
+                    parent.zip(shape.as_group()),
+                )?
             } else {
                 removed.insert(id);
                 crate::hyperlink::edit::rewrite_slide_shape(old, id, &mut |_| Ok(Vec::new()))?
@@ -543,7 +550,7 @@ fn without_group(
     id: u32,
     limits: crate::SourceLimits,
     removed: &mut BTreeSet<u32>,
-    promote: Option<&odraw::Shape<'_>>,
+    promote: Option<(&odraw::Shape<'_>, &GroupShape<'static>)>,
 ) -> Result<Vec<u8>> {
     let path = &[DRAWING[0], DRAWING[1], 0xf003];
     let root = blank::find_nested(slide, path)?.ok_or_else(unsupported)?;
@@ -551,9 +558,9 @@ fn without_group(
     for record in wire::children(root)? {
         let record = record?;
         if wire::record_type(record)? == 0xf003 && super::stacking::identity(record)?.0 == id {
-            if let Some(group) = promote {
+            if let Some((group, projected)) = promote {
                 removed.insert(id);
-                group::promote(record, group, None, &mut out)?;
+                group::promote(record, group, projected, None, &mut out)?;
                 continue;
             }
             collect_removed(record, limits, removed)?;

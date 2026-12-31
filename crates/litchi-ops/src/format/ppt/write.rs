@@ -257,6 +257,11 @@ enum TargetIdentity {
         slide: usize,
         shape: u32,
     },
+    Column {
+        slide: usize,
+        shape: usize,
+        column: usize,
+    },
     Row {
         slide: usize,
         shape: usize,
@@ -1318,6 +1323,16 @@ fn append_node<'f>(
                 ));
             },
         },
+        Kind::Col => match (node.native_shape_target(), node.element_item()) {
+            (Some(target), Some(super::elements::Element::Column { column, .. })) => {
+                TargetIdentity::Column {
+                    slide: target.slide().get(),
+                    shape: target.shape().get(),
+                    column: *column,
+                }
+            },
+            _ => return Err(unsupported_target("nested table columns cannot be edited")),
+        },
         Kind::Row => match (node.native_shape_target(), node.element_item()) {
             (Some(target), Some(super::elements::Element::Row { row, .. })) => {
                 TargetIdentity::Row {
@@ -1485,6 +1500,15 @@ fn build_plans(
             let mut targets = 0usize;
             for node in &nodes {
                 let grid = super::elements::table(node)?;
+                if grid.has_hidden_edges()
+                    && let Some((key, _)) = props.iter().find(|(key, _)| {
+                        key.as_str()
+                            .get(..7)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("border."))
+                    })
+                {
+                    return Err(table::hidden_appearance(key.as_str()));
+                }
                 targets = targets.saturating_add(grid.rows().saturating_mul(grid.columns()));
             }
             bound(
@@ -1901,12 +1925,22 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     table: &crate::registry::Table<ShapeSetter, N, A>,
     limits: &SemanticLimits,
 ) -> Result<ShapeValues> {
+    admit_resolved_shape_props(props, &|key| table.resolve(key), limits)
+}
+
+// The registry dimensions only affect lookup. Cell and frame edits
+// share value validation, duplicate checks and staging charges.
+#[inline(never)]
+fn admit_resolved_shape_props<'t>(
+    props: &Props<'_>,
+    resolve: &dyn Fn(&str) -> Result<(usize, &'t crate::registry::Entry<ShapeSetter>)>,
+    limits: &SemanticLimits,
+) -> Result<ShapeValues> {
     let mut values = ShapeValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
-        let (index, entry) = table
-            .resolve(key.as_str())
-            .map_err(|error| text::property_error(key.as_str(), error))?;
+        let (index, entry) =
+            resolve(key.as_str()).map_err(|error| text::property_error(key.as_str(), error))?;
         let bit = 1_u128.checked_shl(index as u32).ok_or_else(|| {
             Error::new(
                 Code::InternalError,
@@ -2509,7 +2543,7 @@ fn stage_plans(
             Plan::Ole(input) => input.stage(file, &mut edit, limits)?,
             Plan::Media(input) => input.stage(&mut edit)?,
             Plan::Picture(..) => {},
-            Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
+            Plan::Element(action) => table::stage(action, &mut edit)?,
             Plan::Member(m) => m.stage(&mut edit)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {

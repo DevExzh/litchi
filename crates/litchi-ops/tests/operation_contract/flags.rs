@@ -490,7 +490,7 @@ impl Checks {
             );
             let elements = fixture("unified-ops/acceptance-fixtures/elements.ppt");
             self.check("tr", &elements, GRID, &[], "c1=New");
-            self.check("col", &elements, GRID, &[], "");
+            self.check("col", &elements, GRID, &[], "width=2in");
             self.check(
                 "tc",
                 &elements,

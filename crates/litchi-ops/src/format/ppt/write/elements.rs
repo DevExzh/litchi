@@ -135,7 +135,11 @@ fn comment_target(node: &Node<'_>) -> Result<(Position, Position)> {
 pub(super) enum Action {
     Order(super::NativeTarget, Position),
     Connect(super::NativeTarget, litchi_ppt::slide_order::Attachment),
-    Table(super::NativeTarget, litchi_ppt::slide_order::TableChange),
+    Table(
+        super::NativeTarget,
+        litchi_ppt::slide_order::TableChange,
+        &'static str,
+    ),
     Comment(Position, Position, CommentChange),
     CellText(super::NativeTarget, Position, Position, String),
     CellStyle(
@@ -145,6 +149,7 @@ pub(super) enum Action {
         std::ops::Range<usize>,
         litchi_ppt::text_edit::TextStyle,
     ),
+    Size(super::NativeTarget, litchi_ppt::slide_order::DrawingChange),
     CellDrawing(
         super::NativeTarget,
         Position,
@@ -170,13 +175,14 @@ impl Action {
             Self::Comment(slide, comment, change) => edit.set_comment(slide, comment, &change),
             Self::Connect(target, line) => super::connector::stage(&line, edit, target),
             Self::Order(target, position) => edit.set_shape_order(target, position),
-            Self::Table(target, change) => edit.change_table(target, change),
+            Self::Table(target, change, _) => edit.change_table(target, change),
             Self::CellText(target, row, col, text) => {
                 edit.set_table_cell_text(target, row, col, &text)
             },
             Self::CellStyle(target, row, col, range, style) => {
                 edit.set_text_style(target, Some((row, col)), range, &style)
             },
+            Self::Size(target, change) => edit.set_drawing(target, None, &[change]),
             Self::CellDrawing(target, row, col, changes) => {
                 edit.set_drawing(target, Some((row, col)), &changes)
             },
@@ -316,42 +322,77 @@ fn plan_rows(
     let mut staged = 0usize;
     let mut targets = Vec::new();
     for (i, node) in nodes.iter().enumerate() {
-        let mut columns = std::collections::BTreeMap::new();
+        // The registry has only c1 through c20. Index the assignments
+        // directly so they stage in cell order independent of key order.
+        let mut columns = [const { None }; 20];
+        let mut size = None;
+        let row = node.element() == Kind::Row;
         let props = assignments.at(i);
         for (key, value) in props.iter() {
-            let (_, entry) = super::super::spec::ROW_WRITE_TABLE
-                .resolve(key.as_str())
-                .map_err(|e| e.with_format(FileFormat::Ppt))?;
+            let (_, entry) = if row {
+                super::super::spec::ROW_WRITE_TABLE.resolve(key.as_str())
+            } else {
+                super::super::spec::COLUMN_WRITE_TABLE.resolve(key.as_str())
+            }
+            .map_err(|e| e.with_format(FileFormat::Ppt))?;
             entry
                 .prepare(Operation::Set, value, |col, scalar| {
+                    if let Some(Scalar::Length(len)) = scalar {
+                        let n = master_from_emu(len.emu(), entry.spec.name)?;
+                        if n <= 0 || size.replace(n).is_some() {
+                            return Err(invalid("expected one positive table dimension"));
+                        }
+                        return Ok(());
+                    }
                     let Some(Scalar::Text(text)) = scalar else {
                         return Err(invalid("a row cell needs text"));
                     };
                     staged = staged.saturating_add(text.len());
                     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-                    if columns.insert(col, text.to_owned()).is_some() {
+                    if columns[col]
+                        .replace((key.as_str(), text.to_owned()))
+                        .is_some()
+                    {
                         return Err(invalid("a row cell was assigned twice"));
                     }
                     Ok(())
                 })
                 .map_err(|e| e.with_format(FileFormat::Ppt))?;
         }
-        let (Some(target), Some(Element::Row { row, .. })) =
-            (node.native_shape_target(), node.element_item())
-        else {
-            return Err(unsupported_target("no editable row"));
+        let target = node
+            .native_shape_target()
+            .ok_or_else(|| unsupported_target("select a top-level PPT table"))?;
+        if let Some(n) = size {
+            use litchi_ppt::slide_order::DrawingChange;
+            let n = i32::try_from(n).map_err(|_| invalid("table dimension is too large"))?;
+            let change = match node.element_item() {
+                Some(Element::Row { row, .. }) => DrawingChange::ResizeRow(Position::new(*row), n),
+                Some(Element::Column { column, .. }) => {
+                    DrawingChange::ResizeColumn(Position::new(*column), n)
+                },
+                _ => return Err(unsupported_target("select a table row or column")),
+            };
+            targets.push(super::Plan::Element(Action::Size(target, change)));
+        }
+        let Some(Element::Row { row, .. }) = node.element_item() else {
+            continue;
         };
         let table = super::super::elements::table(node)?;
-        for col in columns.keys() {
-            if table.cell_shape_id(*row, *col).is_none() {
-                return Err(unsupported_target(
-                    "the requested column is absent or covered by a merged cell",
-                ));
+        for (col, assignment) in columns.into_iter().enumerate() {
+            let Some((key, text)) = assignment else {
+                continue;
+            };
+            if table.cell_shape_id(*row, col).is_none() {
+                return Err(covered_cell(table, *row, col, Code::UnsupportedProperty)
+                    .with_property_wire(key));
             }
-        }
-        for (col, text) in columns {
             let text = super::table::cell_text(text, table.cell(*row, col));
-            targets.push((target, Position::new(*row), Position::new(col), text));
+            targets.push(super::Plan::Element(Action::CellText(
+                target,
+                Position::new(*row),
+                Position::new(col),
+                text,
+            )));
         }
     }
     let count = targets.len();
@@ -360,12 +401,30 @@ fn plan_rows(
         count,
         limits.max_expanded_targets(),
     )?;
-    Ok(targets
-        .into_iter()
-        .map(|(target, row, col, text)| {
-            super::Plan::Element(Action::CellText(target, row, col, text))
-        })
-        .collect())
+    Ok(targets)
+}
+
+fn covered_cell(
+    table: &litchi_ppt::shapes::shape_enum::TableShape,
+    row: usize,
+    col: usize,
+    code: Code,
+) -> Error {
+    let Some((r, c, ..)) = table
+        .merged_cells()
+        .find(|&(r, c, w, h)| (r..r + h).contains(&row) && (c..c + w).contains(&col))
+    else {
+        return unsupported_target("the requested cell is absent");
+    };
+    Error::new(
+        code,
+        format!(
+            "a merged cell covers this position. Edit tr[{}]/tc[{}]",
+            r + 1,
+            c + 1
+        ),
+    )
+    .with_format(FileFormat::Ppt)
 }
 
 /// Set the text of every selected table cell in one native edit.
@@ -375,6 +434,19 @@ fn plan_cells(
     limits: &SemanticLimits,
     fonts: &mut NewFonts,
 ) -> Result<Vec<super::Plan>> {
+    for node in nodes {
+        if let Some(Element::Cell { row, column, .. }) = node.element_item() {
+            let table = super::super::elements::table(node)?;
+            if table.cell_shape_id(*row, *column).is_none() {
+                return Err(covered_cell(
+                    table,
+                    *row,
+                    *column,
+                    Code::UnsupportedCapability,
+                ));
+            }
+        }
+    }
     if assignments
         .props
         .iter()
@@ -386,6 +458,19 @@ fn plan_cells(
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
         let props = assignments.at(i);
+        if let Some((key, _)) = props.iter().find(|(k, _)| !k.eq_ignore_ascii_case("text"))
+            && super::super::elements::table(node)?.has_hidden_edges()
+        {
+            // Validate each value before reporting a layout restriction.
+            // There is no character range to assign on this path, so a
+            // text replacement can still run when formatting is skipped.
+            let (ordinary, ..) =
+                body_values(node.file(), &[], Operation::Set, &props, limits, fonts)?;
+            if !ordinary.is_empty() {
+                super::admit_shape_props_from_table(&ordinary, &CELL_WRITE_TABLE, limits)?;
+            }
+            return Err(super::table::hidden_appearance(key.as_str()));
+        }
         let formats = body_formats(
             std::slice::from_ref(node),
             &props,
@@ -1324,7 +1409,7 @@ pub(super) fn plan(
 
     if !matches!(
         kind,
-        Kind::Comment | Kind::Row | Kind::Cell | Kind::Hyperlink | Kind::Run
+        Kind::Comment | Kind::Row | Kind::Col | Kind::Cell | Kind::Hyperlink | Kind::Run
     ) {
         return None;
     }
@@ -1335,7 +1420,7 @@ pub(super) fn plan(
     }
     Some(match kind {
         Kind::Comment => plan_comments(nodes, assignments, limits),
-        Kind::Row => plan_rows(nodes, assignments, limits),
+        Kind::Row | Kind::Col => plan_rows(nodes, assignments, limits),
         Kind::Cell => plan_cells(nodes, assignments, limits, fonts),
         Kind::Hyperlink => plan_hyperlinks(file, nodes, assignments, limits),
         _ => plan_runs(file, nodes, assignments, limits, fonts),
