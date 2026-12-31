@@ -3,6 +3,7 @@
 //! the paragraphs of the body. The rest of the paragraph, the notes, and the
 //! headers and footers follow it in reading order.
 use super::super::{Command, Doc, ElementKind, doc_layout, paragraph_excluded};
+use super::pictures::Plan;
 use super::runs::{Fonts, properties, record_fonts};
 use super::{Key, Node, Out, PropValue, Props, SemanticLimits, warn};
 use crate::batch::BatchItem;
@@ -34,7 +35,7 @@ const LOST: [(u8, &str); 6] = [
         LOOK,
         "dump skipped formatting of DOC fields that differs from the text before them",
     ),
-    (OBJECT, "dump skipped DOC pictures and drawings in the text"),
+    (OBJECT, "dump skipped DOC drawings in the text"),
     (
         NOTE,
         "dump skipped DOC notes with a mark of their own or outside the body paragraphs",
@@ -215,6 +216,10 @@ pub(in crate::batch::dump) fn covers(
         return Ok(false);
     }
     if out.doc_marks.skip {
+        out.doc_marks
+            .tables
+            .locations
+            .record(path, content.matches('\u{1}').count());
         let current = paragraph.paragraph_text()?.unwrap_or_default();
         let text = read::result_text(&current);
         out.doc_marks.lead = Some(Lead {
@@ -422,6 +427,24 @@ fn pieces(
                         pieces.push(Piece::Note(index));
                     }
                 },
+                '\u{1}' if run.has_image() => {
+                    out.doc_marks.tables.locations.record(path, 1);
+                    if !nested.is_empty() {
+                        continue;
+                    }
+                    if let Plan::Without(count) = &mut out.doc_marks.tables.plan {
+                        *count += 1;
+                        continue;
+                    }
+                    if let Some(props) = out
+                        .doc_marks
+                        .tables
+                        .pictures
+                        .props(paragraph.doc().parsed(), run)
+                    {
+                        pieces.push(Piece::Add("picture", props));
+                    }
+                },
                 '\u{5}' => {},
                 '\u{1}' | '\u{8}' => out.doc_marks.lost |= OBJECT,
                 _ => {
@@ -435,7 +458,7 @@ fn pieces(
                         },
                         _ => {
                             let mut own = props.clone();
-                            if let Some(Piece::Text(_, last, _)) = pieces.last()
+                            if let Some(Piece::Text(_, last, _)) = preceding(&pieces)
                                 && !switch_off(&mut own, last)
                             {
                                 out.doc_marks.lost |= LOOK;
@@ -449,6 +472,15 @@ fn pieces(
         }
     }
     Ok(pieces)
+}
+
+// Pictures may be cut to fit the replay budget. Format the following
+// text relative to the run that would then precede it.
+fn preceding(pieces: &[Piece]) -> Option<&Piece> {
+    pieces
+        .iter()
+        .rev()
+        .find(|p| !matches!(p, Piece::Add("picture", _)))
 }
 
 /// New text takes over the formatting of the text before it. Switch off what
@@ -516,7 +548,7 @@ fn command(field: &FieldText, look: Props<'static>, before: &[Piece]) -> (Piece,
         return (Piece::Add("hyperlink", props), same);
     }
     let same = shown.is_empty()
-        || match before.last() {
+        || match preceding(before) {
             Some(Piece::Text(_, last, _)) => *last == look,
             _ => look.is_empty(),
         };
@@ -534,12 +566,13 @@ fn command(field: &FieldText, look: Props<'static>, before: &[Piece]) -> (Piece,
 
 /// Write a header, a footer or a note of the source.
 pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -> Result<()> {
-    if out.doc_marks.skip {
-        return Ok(());
-    }
     let Node::Doc(story) = node else {
         return Ok(());
     };
+    if out.doc_marks.skip {
+        out.doc_marks.tables.locations.omitted(story);
+        return Ok(());
+    }
     let kind = node.kind().as_str();
     let index = story.own_position().map_or(0, litchi_core::Position::get);
     let note = matches!(kind, "footnote" | "endnote");
@@ -556,6 +589,7 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
             Some(added) => added,
             None => {
                 out.doc_marks.lost |= NOTE;
+                out.doc_marks.tables.locations.omitted(story);
                 return Ok(());
             },
         }
@@ -569,10 +603,12 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
             )?),
         };
         let Some((section, name)) = slots.get(index) else {
+            out.doc_marks.tables.locations.omitted(story);
             return Ok(());
         };
         if *section > out.doc_marks.breaks {
             out.doc_marks.lost |= SECTION;
+            out.doc_marks.tables.locations.omitted(story);
             return Ok(());
         }
         let props = Props::new().with(Key::wire("type"), *name);
@@ -737,7 +773,9 @@ pub(in crate::batch::dump) fn group_trailing_breaks(out: &mut Out) {
 /// Add the commands to the dump. Without sections, return whether they fit in
 /// its replay. One with sections is tried by [`super::limits`] instead.
 pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Doc) -> bool {
-    let marks = std::mem::take(&mut out.doc_marks);
+    let mut marks = std::mem::take(&mut out.doc_marks);
+    out.doc_marks.tables.locations = std::mem::take(&mut marks.tables.locations);
+    out.doc_marks.tables.plan = marks.tables.plan;
     if marks.skip {
         if doc.parsed().comment_count() != 0 {
             super::comments::skipped(
@@ -793,11 +831,16 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
         && (out.items.len() > limits.max_operations()
             || super::estimated_history(out, &Props::new(), &limits) > limits.max_snapshot_bytes())
     {
+        if marks.tables.pictures.any() {
+            out.doc_marks.tables.plan = Plan::Retry;
+            return true;
+        }
         return false;
     }
     marks.paragraphs.emit(out, start, appended);
-    marks.tables.finish(out);
-    if doc.parsed().comment_count() != 0 {
+    let pictures = marks.tables.pictures.any();
+    let check = marks.tables.finish(out);
+    if doc.parsed().comment_count() != 0 && out.doc_marks.tables.plan != Plan::Retry {
         if has_contents || appended != 0 || marks.breaks + 1 != doc.parsed().sections().len().max(1)
         {
             super::comments::skipped(
@@ -807,7 +850,20 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
                 "because the body paragraph positions changed",
             );
         } else {
-            marks.anchors.emit(doc, out);
+            marks.anchors.emit(doc, out, pictures);
+        }
+    }
+    if pictures && out.doc_marks.tables.plan != Plan::Retry {
+        let comments = out
+            .items
+            .last()
+            .is_some_and(|i| i.kind.as_deref() == Some("comment"));
+        if check || comments && !super::limits::certainly_fits(&out.items) {
+            out.doc_marks.tables.plan = if super::pictures::all_fit(out) {
+                Plan::Checked
+            } else {
+                Plan::Retry
+            };
         }
     }
     for (bit, message) in LOST {

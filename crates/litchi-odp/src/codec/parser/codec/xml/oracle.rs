@@ -13,8 +13,8 @@
 use super::super::{
     AnimationKind, AnimationNode, DRAW_NAMESPACE, DrawingHyperlink, DrawingShapeKind, Element,
     EnhancedGeometry, Error, Event, Node, NsClass, NsReader, ParagraphText, Parser, Result, Shape,
-    ShapeBuilder, ShapeContainerScope, ShapeType, Slide, Speed, Transition, TransitionStyles,
-    XLINK_NAMESPACE, XmlVersion, validate_legacy_animation_root,
+    ShapeBuilder, ShapeContainerScope, ShapeElement, ShapeType, Slide, Speed, Transition,
+    TransitionStyles, XLINK_NAMESPACE, XmlVersion, validate_legacy_animation_root,
 };
 use super::codec::TransitionStyleCollector;
 
@@ -101,6 +101,7 @@ impl Parser {
         let mut current_notes_text = String::new();
         let mut current_notes_has_paragraph = false;
         let mut in_notes = false;
+        let mut notes_custom_shape = None;
         let mut current_slide_has_segment = false;
         let mut current_transition: Option<Transition> = None;
         let mut current_animations = Vec::new();
@@ -190,6 +191,20 @@ impl Parser {
                             in_slide = true;
                         },
                         Element::Notes if in_slide => in_notes = true,
+                        Element::Shape(ShapeElement::CustomShape) if in_notes => {
+                            notes_custom_shape = Some(element_depth);
+                        },
+                        Element::EnhancedGeometry
+                            if notes_custom_shape == Some(element_depth - 1) =>
+                        {
+                            notes_custom_shape = None;
+                            Self::parse_enhanced_geometry(
+                                &mut reader,
+                                &mut discarded_collector,
+                                element,
+                            )?;
+                            element_depth = Self::rewind_consumed_subtree(element_depth);
+                        },
                         Element::EnhancedGeometry if !shape_stack.is_empty() => {
                             if let Some(builder) = shape_stack.last() {
                                 if builder.drawing_kind != Some(DrawingShapeKind::CustomShape) {
@@ -675,6 +690,10 @@ impl Parser {
                             }
                             slide_index += 1;
                         },
+                        Element::EnhancedGeometry if notes_custom_shape == Some(element_depth) => {
+                            notes_custom_shape = None;
+                            Self::exact_geometry_attributes(&reader, element)?;
+                        },
                         Element::EnhancedGeometry if !shape_stack.is_empty() => {
                             if let Some(builder) = shape_stack.last_mut() {
                                 if builder.drawing_kind != Some(DrawingShapeKind::CustomShape) {
@@ -1047,6 +1066,9 @@ impl Parser {
                         continue;
                     }
                     if in_notes {
+                        if notes_custom_shape == Some(element_depth + 1) {
+                            notes_custom_shape = None;
+                        }
                         buf.clear();
                         continue;
                     }

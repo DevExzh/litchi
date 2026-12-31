@@ -101,7 +101,7 @@ pub(crate) struct Opened<S> {
     signature: Signature,
     /// An intermediate handle of an atomic edit. This belongs to the
     /// handle, never to the state shared with the input file.
-    #[cfg(feature = "docx")]
+    #[cfg(any(feature = "docx", feature = "xlsx"))]
     pub(crate) grouped: bool,
     state: Arc<S>,
     #[cfg(encrypted_ooxml)]
@@ -150,7 +150,7 @@ impl<S> Opened<S> {
             protection: self.protection.as_ref().map(Protection::edited),
             state: Arc::new(state),
             origin: self.origin.clone(),
-            #[cfg(feature = "docx")]
+            #[cfg(any(feature = "docx", feature = "xlsx"))]
             grouped: self.grouped,
             #[cfg(feature = "conversion")]
             conversion_input: std::sync::OnceLock::new(),
@@ -185,7 +185,7 @@ impl<S> Opened<S> {
             signature,
             #[cfg(encrypted_ooxml)]
             protection,
-            #[cfg(feature = "docx")]
+            #[cfg(any(feature = "docx", feature = "xlsx"))]
             grouped: false,
             state,
             #[cfg(feature = "conversion")]
@@ -194,7 +194,7 @@ impl<S> Opened<S> {
         })
     }
 
-    #[cfg(feature = "docx")]
+    #[cfg(any(feature = "docx", feature = "xlsx"))]
     pub(crate) fn with_group(&self, grouped: bool) -> Arc<Self> {
         Arc::new(Self {
             signature: self.signature,
@@ -286,7 +286,7 @@ impl<S> Opened<S> {
             signature: self.signature,
             #[cfg(encrypted_ooxml)]
             protection: self.protection.clone(),
-            #[cfg(feature = "docx")]
+            #[cfg(any(feature = "docx", feature = "xlsx"))]
             grouped: self.grouped,
             state: Arc::clone(&self.state),
             #[cfg(feature = "conversion")]

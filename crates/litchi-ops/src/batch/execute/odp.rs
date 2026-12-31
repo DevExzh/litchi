@@ -35,6 +35,14 @@ fn candidate(item: &BatchItem<'_>) -> Option<Group> {
             return Some(Group::Paragraphs);
         }
         let props = item.props.as_ref()?;
+        if (1..=2).contains(&props.len())
+            && props
+                .iter()
+                .all(|(k, _)| matches!(k.as_str(), "title" | "description"))
+            && item.path.as_deref()?.contains("/shape[")
+        {
+            return Some(Group::Settings);
+        }
         return (props.len() == 1 && props.as_slice()[0].0.as_str() == "placeholderType"
             || (1..=2).contains(&props.len())
                 && props
