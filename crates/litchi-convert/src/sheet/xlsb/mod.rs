@@ -1,5 +1,6 @@
 //! Binary workbook (XLSB) reading and writing.
 
+mod external;
 pub(crate) mod read;
 pub(crate) mod write;
 

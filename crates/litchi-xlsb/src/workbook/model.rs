@@ -131,11 +131,36 @@ impl Workbook {
         self.project_formulas(litchi_sheet::names::NameOutput::SpreadsheetMl)
     }
 
+    /// Project formulas for SpreadsheetML output that omits worksheet tables.
+    ///
+    /// Table operands become unresolved before names and their dependents
+    /// are bound. Formula cells retain their cached values.
+    ///
+    /// # Errors
+    /// Returns a workbook read error if the name records cannot be decoded.
+    pub fn spreadsheetml_formulas_without_tables(
+        &self,
+    ) -> crate::package::error::Result<SpreadsheetMlFormulas<'_>> {
+        let mut context = self.formula_context.clone();
+        if !context.tables.is_empty() {
+            context.tables = Arc::default();
+        }
+        self.project_with_context(litchi_sheet::names::NameOutput::SpreadsheetMl, context)
+    }
+
     /// Render indexed formula operands for a specific target. Binary targets
     /// can bind the projected operand directly to a target name ordinal.
     pub fn project_formulas(
         &self,
         output: litchi_sheet::names::NameOutput,
+    ) -> crate::package::error::Result<SpreadsheetMlFormulas<'_>> {
+        self.project_with_context(output, self.formula_context.clone())
+    }
+
+    fn project_with_context(
+        &self,
+        output: litchi_sheet::names::NameOutput,
+        mut context: Context,
     ) -> crate::package::error::Result<SpreadsheetMlFormulas<'_>> {
         let mut projection = Arc::new(litchi_sheet::names::NameProjection::new(
             (*self.formula_context.name_bindings).clone(),
@@ -143,7 +168,6 @@ impl Workbook {
             &self.worksheet_positions,
             output,
         ));
-        let mut context = self.formula_context.clone();
         context.name_projection = Some(Arc::clone(&projection));
         let part = self.package.main_document_part()?;
         let mut entries =
