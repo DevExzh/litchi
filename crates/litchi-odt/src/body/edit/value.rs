@@ -340,6 +340,14 @@ impl<'a> Node<'a> {
                 .is_some_and(|p| p != "false" && p != "0")
     }
 
+    /// Whether a note in the cell keeps it from holding a value. Writer drops
+    /// such a note when it imports a numeric cell.
+    #[must_use]
+    pub fn has_cell_note(self) -> bool {
+        self.cell_nodes()
+            .any(|child| matches!(child.kind(), Kind::Footnote | Kind::Endnote))
+    }
+
     /// Whether the Writer formula prefix is available on this cell.
     #[must_use]
     pub fn accepts_writer_formula(self) -> bool {

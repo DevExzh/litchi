@@ -103,6 +103,335 @@ fn utf16_xml_still_blocks_deleting_a_referenced_sheet() {
 }
 
 #[test]
+fn surviving_table_formulas_follow_the_sheet_and_name_indexes() {
+    use litchi_xlsb::package::table::{Column, Formula, Range, Table, TotalsRowFunction};
+    let mut builder = super::Builder::new();
+    builder.add_worksheet(super::builder::Worksheet::new("Old"));
+    let mut keep = super::builder::Worksheet::new("Keep");
+    let formula = |tokens| Formula {
+        tokens,
+        ..Formula::default()
+    };
+    // A reference to Old!$A$1 and a reference to the second defined name.
+    let address = vec![0x5a, 2, 0, 0, 0, 0, 0, 0, 0];
+    keep.add_table(Table {
+        id: 1,
+        display_name: Some("Sales".into()),
+        range: Range {
+            last_row: 2,
+            ..Range::default()
+        },
+        header_row_count: 1,
+        totals_row_count: 1,
+        columns: vec![Column {
+            id: 1,
+            caption: Some("Total".into()),
+            calculated_column_formula: Some(formula(address.clone())),
+            totals_row_function: TotalsRowFunction::Custom,
+            totals_row_formula: Some(formula(vec![0x43, 2, 0, 0, 0])),
+            ..Column::default()
+        }],
+        ..Table::default()
+    })
+    .unwrap();
+    builder.add_worksheet(keep);
+    for (name, scope) in [("Unused", Some(0)), ("Rate", None)] {
+        builder.add_named_range(
+            super::NamedRange::new(name.into(), scope).with_formula(vec![0x1e, 24, 0]),
+        );
+    }
+    let source = builder.build().unwrap();
+    let mut opaque = source.opc_package().clone();
+    let table = opaque
+        .get_part_mut(&PackURI::new("/xl/tables/table1.bin").unwrap())
+        .unwrap();
+    let mut raw = table.blob().to_vec();
+    let at = raw
+        .windows(address.len())
+        .position(|w| w == address)
+        .unwrap();
+    raw[at] = 0x7f;
+    table.set_blob(raw);
+    let opaque = Package::from_opc(opaque).unwrap();
+    let mut edit = opaque.edit().unwrap();
+    assert!(matches!(
+        edit.remove_sheet("Old"),
+        Err(super::PackageError::Refused(_))
+    ));
+    assert!(edit.commit().unwrap().patch().is_noop());
+
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Old").unwrap();
+    let commit = edit.commit().unwrap();
+    let book = commit.package().workbook().unwrap();
+    let column = &book.structured_tables()[0].1.columns[0];
+    assert_eq!(
+        column.calculated_column_formula.as_ref().unwrap().tokens,
+        address
+    );
+    assert_eq!(
+        column.totals_row_formula.as_ref().unwrap().tokens,
+        [0x43, 1, 0, 0, 0]
+    );
+    let part = commit.package().opc_package().main_document_part().unwrap();
+    let xti = super::Records::new(part.blob(), Default::default())
+        .map(Result::unwrap)
+        .find(|r| r.kind() == super::kind::EXTERN_SHEET)
+        .unwrap();
+    assert_eq!(&xti.payload()[32..40], &[0xff; 8]);
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(
+        undo.package().to_bytes().unwrap(),
+        source.to_bytes().unwrap()
+    );
+}
+
+pub(super) fn check_broken_chart(package: &Package) {
+    let uri = PackURI::new("/xl/charts/chart1.xml").unwrap();
+    let chart = package.opc_package().get_part(&uri).unwrap();
+    let xml = std::str::from_utf8(chart.blob()).unwrap();
+    assert!(
+        xml.contains("<c:strRef><c:f>#REF!</c:f></c:strRef>"),
+        "{xml}"
+    );
+    assert!(xml.contains(r#"<c:numRef><c:f>#REF!</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef>"#));
+    assert!(!xml.contains("North"));
+}
+
+fn imports() -> Package {
+    Package::from_bytes(include_bytes!(
+        "../../../../test-data/microsoft-office/excel/excel-connections.xlsb"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn xml_map_bindings_keep_and_follow_connections() {
+    use litchi_ooxml_common::spreadsheet_xml_maps as maps;
+    let uri = PackURI::new("/xl/custom-map.xml").unwrap();
+    for (id, count) in [(2, 1), (1, 2)] {
+        let mut opc = imports().opc_package().clone();
+        let xml = format!(
+            r#"<m:MapInfo xmlns:m="{}" SelectionNamespaces=""><m:Schema ID="s"><other ConnectionID="2"/></m:Schema><m:Map ID="7" Name="Orders" RootElement="a" SchemaID="s" ShowImportExportValidationErrors="false" AutoFit="true" Append="false" PreserveSortAFLayout="true" PreserveFormat="true"><m:DataBinding FileBinding="true" ConnectionID = '{id}' DataBindingLoadMode="1"/></m:Map></m:MapInfo>"#,
+            maps::NS_TEXT
+        );
+        opc.try_add_part(Box::new(BlobPart::new(
+            uri.clone(),
+            maps::CONTENT_TYPE.into(),
+            xml.as_bytes().to_vec(),
+        )))
+        .unwrap();
+        let book = opc.main_document_part().unwrap().partname().clone();
+        opc.get_part_mut(&book)
+            .unwrap()
+            .rels_mut()
+            .try_add_relationship(
+                maps::REL.into(),
+                uri.relative_ref(book.base_uri()),
+                "rIdMap".into(),
+                TargetMode::Internal,
+            )
+            .unwrap();
+        let source = Package::from_opc(opc).unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.remove_sheet("Sheet1").unwrap();
+        let commit = edit.commit().unwrap();
+        let result = commit.package();
+        let actual = result.opc_package().get_part(&uri).unwrap().blob();
+        assert_eq!(
+            std::str::from_utf8(actual).unwrap(),
+            xml.replace("= '2'", "= '1'")
+        );
+        assert_eq!(
+            result
+                .workbook()
+                .unwrap()
+                .connections()
+                .unwrap()
+                .connections
+                .len(),
+            count
+        );
+        assert_eq!(
+            result
+                .apply(&commit.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn every_single_cell_list_follows_its_own_connection() {
+    use super::{Encoder, kind};
+    fn lists(id: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut writer = Encoder::new(&mut data, Default::default());
+        writer.write_record(kind::BEGIN_SINGLE_CELLS, &[]).unwrap();
+        for connection in [0, id, id] {
+            let mut list = [0; 88];
+            list[60..64].copy_from_slice(&connection.to_le_bytes());
+            writer.write_record(kind::BEGIN_LIST, &list).unwrap();
+            writer.write_record(kind::END_LIST, &[]).unwrap();
+        }
+        writer.write_record(kind::END_SINGLE_CELLS, &[]).unwrap();
+        data
+    }
+    let uri = PackURI::new("/xl/tables/tableSingleCells1.bin").unwrap();
+    let mut opc = imports().into_opc();
+    opc.try_add_part(Box::new(BlobPart::new(
+        uri.clone(),
+        "application/vnd.ms-excel.tableSingleCells".into(),
+        lists(2),
+    )))
+    .unwrap();
+    let source = Package::from_opc(opc).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Sheet1").unwrap();
+    let result = edit.commit().unwrap();
+    assert_eq!(
+        result
+            .package()
+            .opc_package()
+            .get_part(&uri)
+            .unwrap()
+            .blob(),
+        lists(1)
+    );
+}
+
+#[test]
+fn a_removed_table_drops_an_ordinary_import_but_not_power_query() {
+    let source = imports();
+    let mut opc = source.opc_package().clone();
+    let connections = PackURI::new("/xl/connections.bin").unwrap();
+    let part = opc.get_part_mut(&connections).unwrap();
+    let mut bytes = part.blob().to_vec();
+    let provider: Vec<_> = "Microsoft.Mashup.OleDb.1"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let at = bytes
+        .windows(provider.len())
+        .position(|w| w == provider)
+        .unwrap();
+    bytes[at] = b'N';
+    part.set_blob(bytes);
+
+    for (book, count) in [(source, 2), (Package::from_opc(opc).unwrap(), 1)] {
+        let mut edit = book.edit().unwrap();
+        edit.remove_sheet("native-query-010").unwrap();
+        let commit = edit.commit().unwrap();
+        let result = commit.package();
+        let remaining = result.workbook().unwrap().connections().unwrap();
+        assert_eq!(remaining.connections.len(), count);
+        assert_eq!(remaining.by_id(1).unwrap().name, "native-query-010");
+        assert_eq!(
+            result
+                .apply(&commit.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            book.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn deleting_texts_recounts_shared_uses_and_rebases_later_strings() {
+    use super::{Builder, builder};
+    use litchi_xlsb::cell_values::Reference;
+    let mut builder = Builder::new();
+    let mut old = builder::Worksheet::new("Old");
+    old.set_cell(0, 0, "private");
+    old.set_cell(1, 0, "common");
+    builder.add_worksheet(old);
+    let mut keep = builder::Worksheet::new("Keep");
+    for (row, value) in (0..).zip(["common", "common", "later"]) {
+        keep.set_cell(row, 0, value);
+    }
+    builder.add_worksheet(keep);
+    let source = builder.build().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Old").unwrap();
+    let commit = edit.commit().unwrap();
+    let saved = commit.package().to_bytes().unwrap();
+    let after = Package::from_bytes(&saved).unwrap();
+    let mut cells = after
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(cells.remove(Reference::new(0, 0).unwrap()).unwrap());
+    assert!(!cells.commit().unwrap().patch().is_noop());
+    let strings = after.workbook().unwrap().shared_strings();
+    assert_eq!(strings.len(), 2);
+    assert_eq!(strings[0].text, "common");
+    assert_eq!(strings[1].text, "later");
+    let wire = commit
+        .patch()
+        .to_bytes(super::TransferLimits::DEFAULT)
+        .unwrap();
+    let patch = super::Patch::from_bytes(&wire, super::TransferLimits::DEFAULT, Default::default())
+        .unwrap();
+    assert_eq!(
+        source.apply(&patch).unwrap().package().to_bytes().unwrap(),
+        saved
+    );
+    let mut cells = after
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(
+        cells
+            .set_scalar(
+                Reference::new(2, 0).unwrap(),
+                litchi_xlsb::cell_values::Scalar::Text("edited".into())
+            )
+            .unwrap()
+    );
+    assert!(!cells.commit().unwrap().patch().is_noop());
+    assert_eq!(
+        after
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn a_cube_topic_uses_a_connection_by_name_but_an_rtd_server_does_not() {
+    use super::{Dependencies, DependencyKind, MainTopic, VolatileType};
+    for (kind, count) in [(DependencyKind::Cube, 2), (DependencyKind::Rtd, 1)] {
+        let mut edit = imports().edit_volatile_dependencies().unwrap();
+        edit.set_dependencies(Dependencies::new(vec![VolatileType {
+            kind,
+            mains: vec![MainTopic {
+                first: "native-query-010".into(),
+                topics: vec![],
+            }],
+        }]))
+        .unwrap();
+        let source = edit.commit().unwrap().into_package();
+        let mut edit = source.edit().unwrap();
+        edit.remove_sheet("Sheet1").unwrap();
+        let result = edit.commit().unwrap();
+        let sources = result.package().workbook().unwrap().connections().unwrap();
+        assert_eq!(sources.connections.len(), count);
+    }
+}
+
+#[test]
 fn a_surviving_extended_validation_tracks_a_deleted_sheet_without_changing_its_record() {
     use super::{kind, rewrite_records};
     let source = worksheets(&["Keep", "Data"]);
@@ -165,15 +494,8 @@ fn a_surviving_extended_validation_tracks_a_deleted_sheet_without_changing_its_r
 fn refusal_identifies_the_worksheet_and_formula_kind() {
     for (source, remove, expected) in [
         (
-            &include_bytes!(
-                "../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
-            )[..],
-            2usize,
-            "calculated column on /sheet[2]",
-        ),
-        (
             &include_bytes!("../../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb")[..],
-            1,
+            1usize,
             "table on /sheet[2]",
         ),
         (
@@ -195,33 +517,18 @@ fn refusal_identifies_the_worksheet_and_formula_kind() {
 #[test]
 fn multiple_blocking_formulas_report_the_same_worksheet_on_reopen() {
     use litchi_xlsb::builder::{Builder, Worksheet};
-    let native = Package::from_bytes(include_bytes!(
-        "../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
-    ))
-    .unwrap();
-    let table = &native.workbook().unwrap().structured_tables()[0].1;
-    for calculated in [true, false] {
-        let mut builder = Builder::new();
-        for id in 1..=3 {
-            let mut sheet = Worksheet::new(format!("Source{id}"));
-            if calculated {
-                let mut table = table.clone();
-                table.id = id;
-                table.name = Some(format!("Sales_{id}"));
-                table.display_name = table.name.clone();
-                sheet.add_table(table).unwrap();
-            } else {
-                sheet.set_shared_formula(0, 0, 1, 0, "1").unwrap();
-            }
-            builder.add_worksheet(sheet);
-        }
-        builder.add_worksheet(Worksheet::new("Drop"));
-        let bytes = builder.build().unwrap().to_bytes().unwrap();
-        for _ in 0..8 {
-            let book = Package::from_bytes(&bytes).unwrap();
-            let mut edit = book.edit().unwrap();
-            let message = edit.remove_sheet("Drop").unwrap_err().to_string();
-            assert!(message.contains("/sheet[1]"), "{message}");
-        }
+    let mut builder = Builder::new();
+    for id in 1..=3 {
+        let mut sheet = Worksheet::new(format!("Source{id}"));
+        sheet.set_shared_formula(0, 0, 1, 0, "1").unwrap();
+        builder.add_worksheet(sheet);
+    }
+    builder.add_worksheet(Worksheet::new("Drop"));
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    for _ in 0..8 {
+        let book = Package::from_bytes(&bytes).unwrap();
+        let mut edit = book.edit().unwrap();
+        let message = edit.remove_sheet("Drop").unwrap_err().to_string();
+        assert!(message.contains("/sheet[1]"), "{message}");
     }
 }
