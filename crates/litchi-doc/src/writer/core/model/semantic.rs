@@ -1140,7 +1140,10 @@ impl Builder {
                 })
             })
             .collect::<Result<Vec<_>, WriteError>>()?;
-        Ok(WritableTable { rows })
+        Ok(WritableTable {
+            rows,
+            after_paragraphs: None,
+        })
     }
 
     fn materialize_header_cell(
@@ -1162,11 +1165,9 @@ impl Builder {
                     *paragraph_index = paragraph_index.saturating_add(1);
                 },
                 HeaderFooterBlock::Table(table) => {
-                    nested_tables.push(self.materialize_header_table(
-                        slot,
-                        table,
-                        paragraph_index,
-                    )?);
+                    let mut nested = self.materialize_header_table(slot, table, paragraph_index)?;
+                    nested.after_paragraphs = Some(paragraphs.len());
+                    nested_tables.push(nested);
                 },
             }
         }
@@ -1395,7 +1396,10 @@ impl Builder {
                 "DOC nested table rows cannot exceed 63 cells".to_string(),
             ));
         }
-        let mut table = WritableTable { rows: Vec::new() };
+        let mut table = WritableTable {
+            rows: Vec::new(),
+            after_paragraphs: None,
+        };
         for _ in 0..rows {
             let mut row_data = TableRow {
                 cells: Vec::with_capacity(cols),
@@ -1471,7 +1475,10 @@ impl Builder {
                 "Nested table dimensions are outside the supported range".to_string(),
             ));
         }
-        let mut table = WritableTable { rows: Vec::new() };
+        let mut table = WritableTable {
+            rows: Vec::new(),
+            after_paragraphs: None,
+        };
         for _ in 0..rows {
             let mut row_data = TableRow {
                 cells: Vec::with_capacity(cols),
@@ -1522,6 +1529,17 @@ impl Builder {
             nested_index,
         });
         Ok(path)
+    }
+
+    /// Place a nested table after this many paragraphs of its parent cell.
+    #[doc(hidden)]
+    pub fn position_nested_table(
+        &mut self,
+        path: &TablePath,
+        paragraphs: usize,
+    ) -> Result<(), WriteError> {
+        self.table_path_mut(path)?.after_paragraphs = Some(paragraphs);
+        Ok(())
     }
 
     pub fn set_table_path_cell_paragraph_runs(
@@ -1639,7 +1657,10 @@ impl Builder {
             ));
         }
 
-        let mut table = WritableTable { rows: Vec::new() };
+        let mut table = WritableTable {
+            rows: Vec::new(),
+            after_paragraphs: None,
+        };
 
         for _ in 0..rows {
             let mut row = TableRow {

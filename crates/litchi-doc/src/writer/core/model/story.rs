@@ -367,6 +367,9 @@ pub(in crate::writer::core) struct TableRow {
 /// Represents a table
 #[derive(Debug, Clone)]
 pub(in crate::writer::core) struct WritableTable {
+    /// Number of parent cell paragraphs before this table. By default a
+    /// builder appends nested tables after all paragraphs in the cell.
+    pub(in crate::writer::core) after_paragraphs: Option<usize>,
     /// Rows in the table
     pub(in crate::writer::core) rows: Vec<TableRow>,
 }

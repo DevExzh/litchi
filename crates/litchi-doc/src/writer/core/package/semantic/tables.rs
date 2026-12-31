@@ -271,17 +271,40 @@ impl Builder {
                 "DOC table cells must contain at least one paragraph".to_string(),
             ));
         }
-        let has_nested = !cell.nested_tables.is_empty();
-        let last_paragraph = cell.paragraphs.len() - 1;
-        for (index, paragraph) in cell.paragraphs.iter().enumerate() {
-            let last = index == last_paragraph;
-            let terminator = if last && !has_nested { 0x0007 } else { 0x000D };
+        let mut children = cell.nested_tables.iter().peekable();
+        let count = cell.paragraphs.len();
+        for index in 0..=count {
+            while let Some(nested) =
+                children.next_if(|t| index == count || t.after_paragraphs == Some(index))
+            {
+                self.append_nested_table(
+                    nested,
+                    depth + 1,
+                    pictures,
+                    text_fc_start,
+                    text_stream,
+                    data_stream,
+                    current_cp,
+                    pieces,
+                    chpx_entries,
+                    papx_entries,
+                    field_char_cps,
+                    font_builder,
+                    revision_data,
+                    header_anchor_cps,
+                )?;
+            }
+            let Some(paragraph) = cell.paragraphs.get(index) else {
+                break;
+            };
+            let last = index + 1 == count && children.peek().is_none();
+            let terminator = if last { 0x0007 } else { 0x000D };
             self.append_table_paragraph_with_depth(
                 paragraph,
                 terminator,
                 depth,
                 pictures,
-                depth > 1 && last && !has_nested,
+                depth > 1 && last,
                 false,
                 text_fc_start,
                 text_stream,
@@ -295,26 +318,12 @@ impl Builder {
                 revision_data,
                 header_anchor_cps,
             )?;
+            if last {
+                return Ok(());
+            }
         }
-        for nested in &cell.nested_tables {
-            self.append_nested_table(
-                nested,
-                depth + 1,
-                pictures,
-                text_fc_start,
-                text_stream,
-                data_stream,
-                current_cp,
-                pieces,
-                chpx_entries,
-                papx_entries,
-                field_char_cps,
-                font_builder,
-                revision_data,
-                header_anchor_cps,
-            )?;
-        }
-        if has_nested {
+        // A table at the end of a cell needs a separate outer cell mark.
+        {
             let paragraph = WritableParagraph {
                 references: Vec::new(),
                 runs: vec![TextRun {

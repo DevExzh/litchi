@@ -118,35 +118,9 @@ pub(in crate::word) fn append_table_text(
         let mut remaining = width;
         for cell in &row.cells {
             let blocks = &cell.blocks;
-            if blocks.iter().any(|block| matches!(block, Block::Table(_))) {
-                // The outer cell's paragraphs precede its nested tables.
-                // The last cell mark has its own paragraph after those tables.
-                let mut has_paragraph = false;
-                for block in blocks {
-                    if matches!(block, Block::Paragraph(_)) {
-                        has_paragraph = true;
-                        append_model_blocks(
-                            std::slice::from_ref(block),
-                            main,
-                            Form::DocCell,
-                            fields,
-                            text,
-                        );
-                    }
-                }
-                if !has_paragraph {
-                    text.push('\r');
-                }
-                for block in blocks {
-                    if let Block::Table(child) = block {
-                        append_table_text(child, main, Form::DocCell, fields, text);
-                    }
-                }
+            append_model_blocks(blocks, main, Form::DocCell, fields, text);
+            if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
                 text.push('\r');
-            } else if blocks.is_empty() {
-                text.push('\r');
-            } else {
-                append_model_blocks(blocks, main, Form::DocCell, fields, text);
             }
             let count = span(cell).min(remaining);
             remaining -= count;
@@ -372,225 +346,113 @@ impl Writer<'_, '_, '_> {
             }
             return Ok(());
         }
-        let mut grid = Grid::new(self, table, MAX_TABLE_COLUMNS);
+        let grid = Grid::new(self, table, MAX_TABLE_COLUMNS);
         let columns = grid.columns();
         let table_index = self
             .builder
             .add_table_in_flow(table.rows.len(), columns)
             .map_err(write_error)?;
+        let root = litchi_doc::writer::Builder::table_path(table_index);
+        self.table_rows(table, index, &root, grid, 0)?;
+        // The paragraph the writer adds after each top-level table.
+        self.cp += 1;
+        Ok(())
+    }
+
+    fn table_rows(
+        &mut self,
+        table: &Table,
+        index: usize,
+        path: &litchi_doc::writer::TablePath,
+        mut grid: Grid,
+        depth: usize,
+    ) -> Result<()> {
+        let columns = grid.columns();
+        let location = Location::Table { index };
         for (row_index, row) in table.rows.iter().enumerate() {
             let formatting = self.table_row(&mut grid, row);
-            if self
+            if let Err(error) = self
                 .builder
-                .set_table_row_formatting(table_index, row_index, formatting)
-                .is_err()
+                .set_table_path_row_formatting(path, row_index, formatting)
             {
+                if depth != 0 {
+                    return Err(write_error(error));
+                }
                 self.loss_once(Category::Tables, location, Reason::Approximated)?;
             }
-            let mut column = 0usize;
+            let mut column = 0;
             for cell in &row.cells {
-                let span = span(cell);
                 if column >= columns {
-                    self.loss_once(
-                        Category::Tables,
-                        location,
-                        Reason::ExceedsTargetLimit {
-                            limit: crate::report::TargetLimit::TableColumns,
-                            value: columns as u64 + 1,
-                            maximum: MAX_TABLE_COLUMNS as u64,
-                        },
-                    )?;
-                    break;
+                    self.skipped_notes(&cell.blocks)?;
+                    continue;
                 }
-                let mut paragraph_number = 0usize;
-                let mut nested_seen = false;
+                let mut paragraphs = 0;
                 for block in &cell.blocks {
-                    let Block::Paragraph(paragraph) = block else {
-                        if let Block::Table(nested) = block {
-                            nested_seen = true;
-                            self.nested_table(table_index, row_index, column, nested, location)?;
-                        }
-                        continue;
+                    let paragraph = match block {
+                        Block::Paragraph(p) => p,
+                        Block::Table(child) => {
+                            if depth == 8 {
+                                for c in child.rows.iter().flat_map(|row| &row.cells) {
+                                    self.skipped_notes(&c.blocks)?;
+                                }
+                                self.loss_once(
+                                    Category::Tables,
+                                    location,
+                                    Reason::FlattenedToText,
+                                )?;
+                            } else if !child.rows.is_empty() {
+                                let layout = Grid::new(self, child, MAX_TABLE_COLUMNS);
+                                let nested = self
+                                    .builder
+                                    .add_nested_table_path_in_cell(
+                                        path,
+                                        row_index,
+                                        column,
+                                        child.rows.len(),
+                                        layout.columns(),
+                                    )
+                                    .map_err(write_error)?;
+                                self.builder
+                                    .position_nested_table(&nested, paragraphs)
+                                    .map_err(write_error)?;
+                                self.table_rows(child, index, &nested, layout, depth + 1)?;
+                            }
+                            continue;
+                        },
                     };
-                    if nested_seen {
-                        self.loss_once(Category::Tables, location, Reason::Approximated)?;
-                    }
                     if paragraph.inlines.iter().any(|inline| {
                         matches!(inline, Inline::Picture(picture) if picture.floating.is_some())
                     }) {
                         self.recorder.degraded(
                             Category::Images,
-                            Location::TableCell {
-                                table: index,
-                                row: row_index,
-                                column,
-                            },
+                            Location::TableCell { table: index, row: row_index, column },
                             Reason::Approximated,
                         )?;
                     }
                     let (items, formatting) =
                         self.paragraph_items(paragraph, Story::Main, index, false)?;
                     self.cp += paragraph_output_length(paragraph) + 1;
-                    let result = if paragraph_number == 0 {
-                        self.builder.set_table_cell_paragraph_items(
-                            table_index,
-                            row_index,
-                            column,
-                            items,
-                            formatting,
-                        )
-                    } else {
-                        self.builder.append_table_cell_paragraph_items(
-                            table_index,
-                            row_index,
-                            column,
-                            items,
-                            formatting,
-                        )
-                    };
-                    result.map_err(write_error)?;
-                    paragraph_number += 1;
-                }
-                if paragraph_number == 0 && !nested_seen {
-                    self.cp += 1;
-                }
-                // Merged continuation cells hold one empty paragraph each.
-                self.cp += u32::try_from(span.saturating_sub(1)).unwrap_or(0);
-                column += span;
-            }
-            for _ in column..columns {
-                self.cp += 1;
-            }
-            // The row-end mark.
-            self.cp += 1;
-        }
-        // The paragraph the writer adds after each table.
-        self.cp += 1;
-        self.recorder.converted(Category::Tables, 1);
-        Ok(())
-    }
-
-    fn nested_table(
-        &mut self,
-        parent_table: usize,
-        parent_row: usize,
-        parent_column: usize,
-        table: &Table,
-        location: Location,
-    ) -> Result<()> {
-        let root = litchi_doc::writer::Builder::table_path(parent_table);
-        self.nested_table_path(&root, parent_row, parent_column, table, location, 1)
-    }
-
-    fn nested_table_path(
-        &mut self,
-        parent: &litchi_doc::writer::TablePath,
-        parent_row: usize,
-        parent_column: usize,
-        table: &Table,
-        location: Location,
-        depth: usize,
-    ) -> Result<()> {
-        if depth > 8 {
-            for cell in table.rows.iter().flat_map(|row| &row.cells) {
-                self.skipped_notes(&cell.blocks)?;
-            }
-            self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
-            return Ok(());
-        }
-        if table.rows.is_empty() {
-            return Ok(());
-        }
-        let mut grid = Grid::new(self, table, MAX_TABLE_COLUMNS);
-        let columns = grid.columns();
-        let mut prepared = Vec::with_capacity(table.rows.len());
-        for (row_index, row) in table.rows.iter().enumerate() {
-            let row_formatting = self.table_row(&mut grid, row);
-            let mut prepared_cells = Vec::new();
-            let mut column = 0;
-            for cell in &row.cells {
-                let span = span(cell);
-                if column >= columns {
-                    self.skipped_notes(&cell.blocks)?;
-                    continue;
-                }
-                let paragraphs = cell
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        Block::Paragraph(paragraph) => Some(paragraph),
-                        Block::Table(_) => None,
-                    })
-                    .collect::<Vec<_>>();
-                let child_tables = cell
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        Block::Table(table) => Some(table),
-                        Block::Paragraph(_) => None,
-                    })
-                    .collect::<Vec<_>>();
-                let mut prepared_paragraphs = Vec::new();
-                for paragraph in paragraphs {
-                    let (items, paragraph_formatting) = self.paragraph_items(
-                        paragraph,
-                        Story::Main,
-                        parent_row + row_index,
-                        false,
-                    )?;
-                    prepared_paragraphs.push((items, paragraph_formatting));
-                }
-                prepared_cells.push((column, prepared_paragraphs, child_tables));
-                column += span;
-            }
-            prepared.push((row_formatting, prepared_cells));
-        }
-        let current = self
-            .builder
-            .add_nested_table_path_in_cell(
-                parent,
-                parent_row,
-                parent_column,
-                table.rows.len(),
-                columns,
-            )
-            .map_err(write_error)?;
-        for (row_index, (formatting, cells)) in prepared.into_iter().enumerate() {
-            self.builder
-                .set_table_path_row_formatting(&current, row_index, formatting)
-                .map_err(write_error)?;
-            for (column, paragraphs, children) in cells {
-                for (number, (items, paragraph_formatting)) in paragraphs.into_iter().enumerate() {
-                    let result = if number == 0 {
+                    let result = if paragraphs == 0 {
                         self.builder.set_table_path_cell_paragraph_items(
-                            &current,
-                            row_index,
-                            column,
-                            items,
-                            paragraph_formatting,
+                            path, row_index, column, items, formatting,
                         )
                     } else {
                         self.builder.append_table_path_cell_paragraph_items(
-                            &current,
-                            row_index,
-                            column,
-                            items,
-                            paragraph_formatting,
+                            path, row_index, column, items, formatting,
                         )
                     };
                     result.map_err(write_error)?;
+                    paragraphs += 1;
                 }
-                for child in children {
-                    self.nested_table_path(
-                        &current,
-                        row_index,
-                        column,
-                        child,
-                        location,
-                        depth + 1,
-                    )?;
+                if !matches!(cell.blocks.last(), Some(Block::Paragraph(_))) {
+                    self.cp += 1;
                 }
+                // Merged continuation cells hold one empty paragraph each.
+                self.cp += u32::try_from(span(cell).saturating_sub(1)).unwrap_or(0);
+                column += span(cell);
             }
+            // Pad the row, then count the row-end mark.
+            self.cp += u32::try_from(columns.saturating_sub(column) + 1).unwrap_or(0);
         }
         self.recorder.converted(Category::Tables, 1);
         Ok(())
