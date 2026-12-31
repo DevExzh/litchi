@@ -17,6 +17,7 @@ enum Content {
 
 struct Entry {
     story: Owner,
+    // Index in the source list for this kind of item.
     index: usize,
     at: usize,
     before: usize,
@@ -58,9 +59,9 @@ pub(super) fn collect(
             "The RTF picture limit prevented conversion of further pictures.",
         )?;
     }
-    let mut pictures = source.story_pictures().iter().peekable();
+    let mut pictures = source.story_pictures().iter().enumerate().peekable();
     for i in 0..=source.equation_count() {
-        while let Some(item) = pictures.next_if(|p| p.equations <= i) {
+        while let Some((index, item)) = pictures.next_if(|(_, p)| p.equations <= i) {
             if item.owner == Owner::TextBox(None) {
                 omitted(
                     rec,
@@ -97,7 +98,7 @@ pub(super) fn collect(
             budget.reserve(entries, 1)?;
             entries.push(Entry {
                 story: item.owner,
-                index: i,
+                index,
                 at: item.position,
                 before: item.before,
                 content: Some(Content::Picture(picture::collect(
@@ -278,10 +279,19 @@ impl Cursor<'_> {
     pub(super) fn append(
         &mut self,
         n: usize,
+        deletion: Option<&litchi_rtf::review::DeletedRun>,
         events: &mut Vec<(usize, Vec<Inline>)>,
         budget: &mut Budget,
     ) -> Result<()> {
-        while let Some((at, item)) = self.next(n) {
+        // A deletion consumes no visible character or field event. Use the
+        // source counters to distinguish items at the same text offset.
+        while deletion.is_none_or(|run| {
+            self.entries.peek().is_some_and(|e| match e.content {
+                Some(Content::Picture(_)) => e.index < run.preceding_pictures,
+                _ => e.index < run.preceding_equations,
+            })
+        }) && let Some((at, item)) = self.next(n)
+        {
             budget.reserve(events, 1)?;
             budget.charge(size_of::<Inline>())?;
             events.push((at, vec![item]));

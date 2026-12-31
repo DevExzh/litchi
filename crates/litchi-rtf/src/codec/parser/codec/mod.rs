@@ -880,6 +880,7 @@ struct State {
     pending_cell_layout: crate::TableCellLayout,
     pending_cell_merge: crate::TableCellMergeState,
     pending_cell_revision: Option<crate::CellRevision>,
+    ambiguous_cell_revision: bool,
     pending_cell_borders: crate::TableCellBorders,
     pending_cell_shading: crate::TableShading,
     pending_cell_width_unit: Option<crate::TablePreferredWidthUnit>,
@@ -909,6 +910,7 @@ struct State {
     /// Packed RTF revision timestamp
     revision_date: Option<i32>,
     revision_event_id: Option<usize>,
+    revision_overlap: bool,
     paragraph_content_started: bool,
     paragraph_numbering_declared: bool,
 }
@@ -1281,6 +1283,7 @@ const MAX_LOGICAL_TABLE_ROWS: usize = 65_536;
 #[derive(Default)]
 struct DrawingStoryCapture<'a> {
     link_hidden: Option<bool>,
+    deleted: bool,
     link_deletion: Option<usize>,
     link_insertion: Option<usize>,
     pictures: Vec<crate::CellStoryReference>,
@@ -1297,6 +1300,7 @@ struct NestedTableBuilder<'a> {
     row: super::super::table::Row<'a>,
     cell_text: SmallVec<[u8; 128]>,
     text_tokens: Option<Range<usize>>,
+    search_start: usize,
     definition: Option<usize>,
     sources: Vec<crate::model::provenance::StorySource>,
     inner_rows: Vec<crate::model::provenance::InnerRow>,
@@ -1315,6 +1319,7 @@ impl NestedTableBuilder<'_> {
             row: super::super::table::Row::new(),
             cell_text: SmallVec::new(),
             text_tokens: None,
+            search_start: 0,
             definition: None,
             sources: Vec::new(),
             inner_rows: Vec::new(),
@@ -1735,6 +1740,7 @@ impl Default for State {
             pending_cell_layout: crate::TableCellLayout::default(),
             pending_cell_merge: crate::TableCellMergeState::default(),
             pending_cell_revision: None,
+            ambiguous_cell_revision: false,
             pending_cell_borders: crate::TableCellBorders::default(),
             pending_cell_shading: crate::TableShading::default(),
             pending_cell_width_unit: None,
@@ -1757,6 +1763,7 @@ impl Default for State {
             revision_author_id: None,
             revision_date: None,
             revision_event_id: None,
+            revision_overlap: false,
             paragraph_content_started: false,
             paragraph_numbering_declared: false,
         }
@@ -1775,6 +1782,7 @@ struct PendingAnnotation {
     author: Option<String>,
     initials: Option<String>,
     mark: bool,
+    deleted: bool,
 }
 
 impl PendingAnnotation {
@@ -2903,6 +2911,7 @@ pub(crate) fn check_group_depth(observed: usize) -> crate::Result<()> {
 }
 mod content;
 mod controls;
+mod deletions;
 mod dispatch;
 mod document;
 mod fields;
@@ -3129,14 +3138,14 @@ mod tests {
     fn deletion_heavy_body_keeps_lazy_block_growth() {
         const DELETED_RUNS: usize = 256;
         let filler = "x".repeat(256);
-        let mut source = String::from("{\\rtf1{\\*\\revtbl Unknown;}\\deleted\\revauthdel0 ");
+        let mut source = String::from("{\\rtf1{\\*\\revtbl Unknown;}{\\deleted\\revauthdel0 ");
         for run in 0..DELETED_RUNS {
             source.push_str("hidden-");
             source.push_str(&run.to_string());
             source.push_str(&filler);
             source.push_str(if run % 2 == 0 { "\\b " } else { "\\b0 " });
         }
-        source.push_str("\\deleted0 body}");
+        source.push_str("}body}");
 
         let arena = Bump::new();
         let limits = SourceLimits::default();

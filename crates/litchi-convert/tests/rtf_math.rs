@@ -307,6 +307,51 @@ fn an_equation_that_a_doc_cannot_take_is_left_out_with_a_warning() {
 }
 
 #[test]
+fn equations_and_deletions_share_story_offsets_in_source_order() {
+    const DRAWING: &str =
+        r"{\shp{\*\shpinst\shpleft0\shptop0\shpright280\shpbottom280{\sp{\sn shapeType}{\sv 75}}}}";
+    let eq = r"{\mmath{\mr x}}";
+    let del = r"{\deleted old}";
+    for (content, expected) in [
+        (format!("{eq}{DRAWING}{del}"), &["x", "old"][..]),
+        (format!("{del}{DRAWING}{eq}"), &["old", "x"]),
+        (
+            format!(r"{del}{eq}{{\deleted gone}}"),
+            &["old", "x", "gone"],
+        ),
+        (
+            format!(r"{eq}C{del}{{\mmath{{\mr y}}}}"),
+            &["x", "C", "old", "y"],
+        ),
+    ] {
+        let input = format!(r"{{\rtf1{{\header H{content}I\par}}A{{\footnote N{content}Z}}B}}");
+        let out = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        let file = litchi_docx::Package::from_bytes(&out.output).unwrap();
+        for part in ["header1", "footnotes"] {
+            let xml = part_xml(&file, part);
+            assert!(xml.contains("<w:delText>old</w:delText>"), "{xml}");
+            let mut rest = xml.as_str();
+            for word in expected {
+                rest = rest
+                    .split_once(&format!(">{word}<"))
+                    .unwrap_or_else(|| panic!("{part} misses {word}: {xml}"))
+                    .1;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_deleted_equation_contributes_no_object_to_the_current_paragraph() {
+    let source = br"{\rtf1 A{\deleted{\mmath{\mr x}}}B{\mmath{\mr y}}C}";
+    let out = convert(source, FileFormat::Docx, &Options::new()).unwrap();
+    let file = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    let xml = part_xml(&file, "document");
+    assert!(!xml.contains(">x<"), "{xml}");
+    assert_eq!(xml.matches(">y<").count(), 1);
+}
+
+#[test]
 fn doc_batches_adjacent_equations_across_paragraphs() {
     let mut source = String::from(r"{\rtf1 ");
     for _ in 0..250 {

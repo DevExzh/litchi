@@ -875,6 +875,7 @@ impl Writer<'_, '_, '_> {
                             displaced_comments.push(ParagraphItem::Reference(id));
                         } else {
                             items.push(ParagraphItem::Reference(id));
+                            self.cp += 1;
                             paragraph_offset += 1;
                         }
                     }
@@ -1056,7 +1057,9 @@ impl Writer<'_, '_, '_> {
             items.push(ParagraphItem::Text(text, formatting));
         }
         if main {
-            self.cp += 1;
+            // Only emitted references consume a character position. Counting
+            // a displaced mark earlier shifts every later comment range.
+            self.cp += 1 + displaced_comments.len() as u32;
             items.extend(displaced_comments);
         }
         if story == Story::Main {
@@ -1098,7 +1101,6 @@ impl Writer<'_, '_, '_> {
             .and_then(|(start, end)| (*end > *start).then_some((*start, *end)));
         let end = self.note_format(paragraph.props.style, &paragraph.mark, location)?;
         let citation = self.builder.add_comment_with_mark(entry, end);
-        self.cp += 1;
         self.recorder.converted(Category::Comments, 1);
         self.loss_once(Category::Comments, location, Reason::FlattenedToText)?;
         Ok(Some(citation))

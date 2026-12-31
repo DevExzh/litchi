@@ -181,11 +181,18 @@ impl<'a> Props<'a> {
                 None => Self::Empty,
             },
             Target::Style(style) => Self::Style(StyleRef(style)),
-            Target::Part(part) => Self::Part(PartRef {
-                odt: node.odt,
-                kind: node.kind,
-                part,
-            }),
+            Target::Part(part) => {
+                if let super::node::Part::Object(i) = part
+                    && node.kind == Kind::Chart
+                {
+                    node.odt.parts()?.objects.load(node.odt, i)?;
+                }
+                Self::Part(PartRef {
+                    odt: node.odt,
+                    kind: node.kind,
+                    part,
+                })
+            },
             Target::Synthetic if node.kind == Kind::Document => {
                 // Damaged optional metadata must not make the root unreadable.
                 let meta = match node.odt.metadata() {
