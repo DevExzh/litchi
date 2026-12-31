@@ -1,4 +1,5 @@
 //! Publish formatted ODT paragraphs together before adding their inline children.
+pub(super) mod blocks;
 pub(super) mod drawing;
 mod history;
 pub(super) mod marks;
@@ -174,6 +175,9 @@ pub(super) fn omitted(
         if explicit {
             *warned |= 8;
         }
+        if props.get(crate::Key::wire("listStyle")).is_none() && p.implicit_bullet() {
+            props.push(crate::Key::wire("listStyle"), "bullet");
+        }
         let kind = props
             .get(crate::Key::wire("listStyle"))
             .and_then(super::PropValue::as_text)
@@ -246,46 +250,6 @@ pub(super) fn omitted(
             dropped.push(key);
         }
     }
-}
-
-/// Native items retain their structural addresses in the source. Replay
-/// builds their labeled paragraphs directly under the new body.
-pub(super) fn list(
-    out: &mut Out,
-    node: &Node<'_>,
-    doc: &super::Doc,
-    paragraphs: &mut usize,
-    depth: u8,
-) -> Result<()> {
-    let before = *paragraphs;
-    for child in super::children(node) {
-        let item = child?;
-        for block in super::children(&item) {
-            let block = block?;
-            match block.kind() {
-                ElementKind::Paragraph => {
-                    *paragraphs += 1;
-                    super::paragraph(
-                        out,
-                        &block,
-                        "/body",
-                        &format!("/body/p[{paragraphs}]"),
-                        false,
-                        doc,
-                    )?;
-                },
-                ElementKind::List if depth < 8 => list(out, &block, doc, paragraphs, depth + 1)?,
-                _ => out.skip(&block),
-            }
-        }
-    }
-    if depth == 0 && *paragraphs != before {
-        let expanded = out.marks.lists.last().map_or(0, |pair| pair.1);
-        out.marks
-            .lists
-            .push((before - expanded, expanded + *paragraphs - before));
-    }
-    Ok(())
 }
 
 /// Keep the original paragraph and all rich runs when replay has no
@@ -421,6 +385,11 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
+    if raw.len() >= blocks::CHUNK && out.marks.blocks.writing {
+        let text = super::text(paragraph)?;
+        run_chunks(out, path, &text);
+        return Ok(true);
+    }
     let plain = literal(raw);
     if plain {
         props.push(crate::Key::wire("text"), raw.to_owned());
@@ -448,6 +417,26 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
         out.add(path, ElementKind::Run, props);
     }
     Ok(true)
+}
+
+fn run_chunks(out: &mut Out, path: &str, text: &str) {
+    // Plain words need no XML expansion. Larger runs avoid budgeting a
+    // separate best-effort snapshot for every small piece of a long report.
+    let chunk = if literal(text) {
+        marks::MAX_TEXT / 2
+    } else {
+        blocks::CHUNK
+    };
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (part, tail) = rest.split_at(rest.floor_char_boundary(chunk));
+        out.add(
+            path,
+            ElementKind::Run,
+            Props::new().with(crate::Key::wire("text"), super::break_lines(part)),
+        );
+        rest = tail;
+    }
 }
 
 /// A missing or unrepresentable target cannot be replayed as an ODT
@@ -526,26 +515,9 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
     // Replay starts with the built-in style. Omitted definitions must never
     // leave dangling references in paragraph assignments.
     if out.omitted_odt & 8 != 0 {
-        for item in &mut out.items {
-            if let Some(props) = &mut item.props {
-                props.retain(&mut |key, value| {
-                    if key != "numId" {
-                        return true;
-                    }
-                    let Some(index) = value
-                        .as_text()
-                        .and_then(|id| id.parse::<u32>().ok())
-                        .and_then(|id| originals.binary_search(&id).ok())
-                    else {
-                        skipped = true;
-                        return false;
-                    };
-                    *value = (index + 1).to_string().into();
-                    true
-                });
-            }
-        }
+        skipped |= remap(&mut out.items, &originals);
     }
+    out.marks.blocks.styles = originals;
     if skipped {
         metadata::warn(
             out,
@@ -554,4 +526,29 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
         );
     }
     Ok(())
+}
+
+fn remap(items: &mut [BatchItem<'static>], originals: &[u32]) -> bool {
+    let mut skipped = false;
+    for item in items {
+        if let Some(props) = &mut item.props {
+            props.retain(&mut |key, value| {
+                if key != "numId" {
+                    return true;
+                }
+                let Some(index) = value
+                    .as_text()
+                    .and_then(|id| id.parse::<u32>().ok())
+                    .and_then(|id| originals.binary_search(&id).ok())
+                else {
+                    skipped = true;
+                    return false;
+                };
+                *value = (index + 1).to_string().into();
+                true
+            });
+        }
+    }
+
+    skipped
 }

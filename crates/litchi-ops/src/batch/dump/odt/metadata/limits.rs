@@ -24,7 +24,7 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
         out.set("/", settings);
         out.items.len() - 1
     };
-    if out.marks.packs() || certainly_fits(&out.items) {
+    if out.marks.packs() || fits_with_metadata(out) {
         return;
     }
     let mut ranks = vec![0; out.items.len()];
@@ -63,7 +63,7 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
         }
         return out.items.truncate(keep.max(required));
     }
-    if certainly_fits(&out.items) {
+    if fits_with_metadata(out) {
         return;
     }
     let mut ranks = vec![0; required];
@@ -134,6 +134,21 @@ fn give_up_best_effort(out: &mut Out, ranks: &[u32]) -> bool {
     out.marks.atomic_only
 }
 
+// The combined body has only plain paragraphs and headings. Their full
+// text is a poor measure of the packages retained by a metadata edit.
+// Leave room for both snapshots even with the compressed estimate.
+fn fits_with_metadata(out: &Out) -> bool {
+    if certainly_fits(&out.items) {
+        return true;
+    }
+    let limits = SemanticLimits::default();
+    let mut estimate = Estimate::default();
+    out.marks.blocks.combined
+        && out.items.len() <= limits.max_operations()
+        && estimate.required(&out.items)
+        && estimate.total <= limits.max_snapshot_bytes() / 2
+}
+
 /// The wire item limit counts the declaration. Staging applies within an
 /// edit, so charging all the payloads together also covers grouped appends.
 fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
@@ -147,11 +162,59 @@ fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
 /// Best effort can keep a snapshot for every run, including the images
 /// already written. Only a real replay can decide to omit anything.
 fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    charge(&mut Estimate::default(), items)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::batch::dump::odt) struct Estimate {
+    file: usize,
+    total: usize,
+}
+
+impl Estimate {
+    /// Repeated styles and table markup compress well. If the uncompressed
+    /// estimate leaves no space, use the outline's package estimate once
+    /// for the required prefix. Keep the full byte count for future edits.
+    pub(in crate::batch::dump::odt) fn required(&mut self, items: &[BatchItem<'static>]) -> bool {
+        let limits = SemanticLimits::default();
+        let retained = charge(self, &mut items.iter());
+        if retained <= limits.max_snapshot_bytes() {
+            return true;
+        }
+        if retained == usize::MAX {
+            return false;
+        }
+        self.total = super::super::toc::room::charge(items);
+        self.total <= limits.max_snapshot_bytes()
+    }
+
+    /// Accept the entire addition or leave the preceding estimate intact.
+    pub(in crate::batch::dump::odt) fn take(&mut self, items: &[BatchItem<'static>]) -> bool {
+        let mut next = *self;
+        if charge(&mut next, &mut items.iter()) > SemanticLimits::default().max_snapshot_bytes() {
+            return false;
+        }
+        *self = next;
+        true
+    }
+
+    /// Keep space for later section boundaries and short text, which each
+    /// require at least two publications. Still charge their actual sizes
+    /// as they arrive.
+    pub(in crate::batch::dump::odt) fn reserves(self, later: usize) -> bool {
+        let bytes = self.file.saturating_add(later.saturating_mul(768));
+        self.total
+            .saturating_add(bytes.saturating_mul(later.saturating_mul(4)))
+            <= SemanticLimits::default().max_snapshot_bytes()
+    }
+}
+
+fn charge(estimate: &mut Estimate, items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     // The empty package is under 2 KiB. Keep room for the first styles,
     // namespace declarations, archive headers and compression variation.
     const EMPTY: usize = 6144;
-    let mut file = EMPTY;
-    let mut total = 0usize;
+    let mut file = estimate.file.max(EMPTY);
+    let mut total = estimate.total;
     let mut blank = false;
     for item in items {
         let kind = item.kind.as_deref();
@@ -219,6 +282,7 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         file = file.saturating_add(overhead).saturating_add(bytes);
         total = total.saturating_add(file.saturating_mul(2));
     }
+    *estimate = Estimate { file, total };
     if file > SemanticLimits::default().max_staged_bytes() {
         usize::MAX
     } else {

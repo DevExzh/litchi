@@ -147,8 +147,28 @@ fn a_picture_image_is_replaced_by_a_new_media_part() {
         reopened.opc_package().get_part(&target).unwrap().blob(),
         gif().as_slice()
     );
-    // The previous image stays, unreferenced; nothing else changed.
-    assert_eq!(changed.opc_package().iter_parts().count(), parts + 1);
+    let old_target = base
+        .opc_package()
+        .main_document_part()
+        .unwrap()
+        .rels()
+        .get(&before)
+        .unwrap()
+        .target_partname()
+        .unwrap();
+    assert!(main.rels().get(&before).is_none());
+    assert!(reopened.opc_package().part_metadata(&old_target).is_none());
+    assert_eq!(reopened.opc_package().iter_parts().count(), parts);
+    let other = main
+        .rels()
+        .get(images[1].r_embed())
+        .unwrap()
+        .target_partname()
+        .unwrap();
+    assert_eq!(
+        reopened.opc_package().get_part(&other).unwrap().blob(),
+        png(4, 4)
+    );
     assert_eq!(images[0].width_emu(), 19_050);
     let restored = changed.apply(&patch.inverse()).unwrap().into_package();
     assert_eq!(restored.to_bytes().unwrap(), base.to_bytes().unwrap());
