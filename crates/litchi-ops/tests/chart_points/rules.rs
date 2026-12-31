@@ -82,3 +82,85 @@ fn bar_rules_follow_both_series_and_keep_the_reference_line() {
         }
     }
 }
+
+#[test]
+fn ambiguous_point_and_rule_edits_are_named_and_skipped() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let path = "/Sheet1/chart[1]";
+    let key = "ConditionalColor";
+    let chart = NewNode::wire("chart")
+        .prop(Key::wire("data"), "Sales:-1,0,7")
+        .prop(Key::wire(key), "2:CC0000:00BB00");
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .add("/Sheet1", chart)
+        .unwrap()
+        .file;
+    let command = set(path, &[(key, "1:00CC00:0000CC"), ("title", "Edited")]);
+    for (start, end) in [
+        ("<c:dPt>", "</c:dPt>"),
+        ("<c:ext uri=", "</c:ext>"),
+        ("<c:dPt><c:idx", "/>"),
+    ] {
+        let duplicate = reference::replace_xml(&file, |source| {
+            let from = source.find(start).unwrap();
+            let to = from + source[from..].find(end).unwrap() + end.len();
+            let mut text = source.to_owned();
+            text.insert_str(
+                to,
+                &source[from + if start.ends_with("idx") { 7 } else { 0 }..to],
+            );
+            text
+        });
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        if start == "<c:dPt>" {
+            // The chart reader rejects two complete points with the same index.
+            assert_eq!(
+                duplicate.apply_with(&command, &warn).unwrap_err().code(),
+                Code::CorruptFile
+            );
+            continue;
+        }
+        let applied = duplicate.apply_with(&command, &warn).unwrap();
+        assert_eq!(applied.value().warnings[0].property_wire(), Some(key));
+        assert_eq!(
+            xml(applied.file()),
+            xml(duplicate
+                .apply(set(path, &[("title", "Edited")]))
+                .unwrap()
+                .file())
+        );
+    }
+}
+
+#[test]
+fn conflicts_and_staged_values_are_independent_of_input_order() {
+    let path = "/Sheet1/chart[1]";
+    let chart = NewNode::wire("chart").prop(Key::wire("data"), "Sales:10,0,-7");
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .add("/Sheet1", chart)
+        .unwrap()
+        .file;
+    let rule = ("colorRule", "2:CC0000:00BB00");
+    for other in [
+        ("point1.color", "771144"),
+        ("conditionalcolor", "2:AA2211:1100CC"),
+    ] {
+        for props in [[rule, other], [other, rule]] {
+            assert_eq!(
+                file.apply(set(path, &props)).unwrap_err().code(),
+                Code::InvalidArgument
+            );
+        }
+    }
+    let values = ("series1.values", "1,2,10");
+    for props in [[rule, values], [values, rule]] {
+        let changed = file.apply(set(path, &props)).unwrap();
+        check(
+            changed.file(),
+            path,
+            &[("point1.color", "CC0000"), ("point2.color", "00BB00")],
+        );
+    }
+}

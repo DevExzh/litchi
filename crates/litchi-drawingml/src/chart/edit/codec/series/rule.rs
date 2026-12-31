@@ -14,6 +14,7 @@ impl SeriesFormat {
         use quick_xml::events::Event;
         let mut reader =
             quick_xml::reader::NsReader::from_reader(chart.extension_list.as_ref()?.as_xml());
+        let mut rule = None;
         loop {
             match reader.read_resolved_event().ok()? {
                 (
@@ -25,10 +26,12 @@ impl SeriesFormat {
                     let threshold = fields.next()?.parse::<f64>().ok()?;
                     let below = Argb::parse(fields.next()?).ok()?;
                     let above = Argb::parse(fields.next()?).ok()?;
-                    return (threshold.is_finite() && fields.next().is_none())
-                        .then_some(Self::ColorRule(threshold, below, above));
+                    if rule.is_some() || !threshold.is_finite() || fields.next().is_some() {
+                        return None;
+                    }
+                    rule = Some(Self::ColorRule(threshold, below, above));
                 },
-                (_, Event::Eof) => return None,
+                (_, Event::Eof) => return rule,
                 _ => {},
             }
         }
@@ -47,18 +50,30 @@ impl Update<'_> {
         let Some(list) = self.doc.child(root, b"extLst", Chart)? else {
             return self.insert_ordered(root, "extLst", Chart, element(chart, "extLst", "", &body));
         };
+        let mut found = None;
         for ext in self.children(list) {
             if self.doc.attribute_from(self.xml, ext, b"uri")?.as_deref() == Some(URI.as_bytes()) {
-                let id = self.children(ext).next().ok_or_else(invalid)?;
+                let mut children = self.children(ext);
+                let id = children.next().ok_or_else(invalid)?;
+                if found.replace(id).is_some()
+                    || children.next().is_some()
+                    || self.doc.node(ext).local != b"ext"
+                    || !self.doc.matches_namespace(self.doc.node(ext), Chart)
+                {
+                    return Err(invalid());
+                }
                 if self.doc.node(id).local != b"colorRule"
                     || !self.doc.in_scope(self.xml, id, URI.as_bytes())?
                 {
                     return Err(invalid());
                 }
-                return self.attribute(id, "val", value, false);
             }
         }
-        self.insert_ordered(list, "ext", Chart, body)
+        if let Some(id) = found {
+            self.attribute(id, "val", value, false)
+        } else {
+            self.insert_ordered(list, "ext", Chart, body)
+        }
     }
 
     pub(super) fn rule_points(
@@ -115,16 +130,27 @@ impl Update<'_> {
             cursor = range.end;
             Ok(())
         };
+        let mut seen = vec![false; assigned.len()];
         for p in self.children(ser) {
             let n = self.doc.node(p);
             if n.local != b"dPt" || !self.doc.matches_namespace(n, Chart) {
                 continue;
             }
-            let id = self.find(p, "idx", Chart).ok_or_else(invalid)?;
+            let mut ids = self.children(p).filter(|&id| {
+                self.doc.node(id).local == b"idx"
+                    && self.doc.matches_namespace(self.doc.node(id), Chart)
+            });
+            let id = ids.next().ok_or_else(invalid)?;
+            if ids.next().is_some() {
+                return Err(invalid());
+            }
             let i = parse_u32(&value(id, b"val")?)? as usize;
             let Some(slot) = assigned.get_mut(i) else {
                 continue;
             };
+            if std::mem::replace(&mut seen[i], true) {
+                return Err(invalid());
+            }
             let Some(which) = slot.take() else {
                 continue;
             };

@@ -184,7 +184,7 @@ fn a_warning_skips_the_alias_and_still_changes_the_title() {
     }
 }
 
-fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File {
+pub(super) fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File {
     use std::io::Write;
     let mut input = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
