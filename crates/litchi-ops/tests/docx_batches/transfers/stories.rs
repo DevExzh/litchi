@@ -150,7 +150,13 @@ fn hyperlink_addresses_belong_to_the_part_that_contains_the_paragraph() {
     );
     assert_eq!(
         file.query("p:has(hyperlink[url~=local])").unwrap().count(),
-        5
+        1
+    );
+    assert_eq!(
+        file.query("header p:has(hyperlink[url~=local])")
+            .unwrap()
+            .count(),
+        1
     );
     assert_eq!(file.query("header p").unwrap().count(), 2);
     assert_eq!(file.query("p").unwrap().count(), 2);

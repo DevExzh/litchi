@@ -67,20 +67,20 @@ impl<'f> Nav<'f> {
             .iter()
             .any(|c| KindSet::from_bits(c.kinds).contains(Kind::Sdt));
         // An unscoped paragraph or run query stays in the main story.
-        self.stories = plan.compounds.iter().any(|compound| {
-            let kinds = KindSet::from_bits(compound.kinds);
-            [
-                Kind::Hyperlink,
-                Kind::Header,
-                Kind::Footer,
-                Kind::Footnote,
-                Kind::Endnote,
-                Kind::Footnotes,
-                Kind::Endnotes,
-            ]
-            .iter()
-            .any(|&kind| kinds == KindSet::of(kind))
-        });
+        self.stories = KindSet::from_bits(plan.wanted).contains(Kind::Hyperlink)
+            || plan.compounds.iter().any(|compound| {
+                let kinds = KindSet::from_bits(compound.kinds);
+                [
+                    Kind::Header,
+                    Kind::Footer,
+                    Kind::Footnote,
+                    Kind::Endnote,
+                    Kind::Footnotes,
+                    Kind::Endnotes,
+                ]
+                .iter()
+                .any(|&kind| kinds == KindSet::of(kind))
+            });
         crate::query::walk::Walk::new(self, plan)
     }
 }
