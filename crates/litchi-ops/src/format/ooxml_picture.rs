@@ -37,8 +37,7 @@ pub(crate) fn image_type(
         let (code, message) = if find(data, b"<!DOCTYPE").is_some() {
             (Code::InvalidValue, "SVG images with a DTD are not accepted")
         } else if format == FileFormat::Docx
-            || find(data, b"<svg").is_some()
-            || find(data, b":svg").is_some()
+            || data.windows(4).any(|tag| matches!(tag, b"<svg" | b":svg"))
         {
             (
                 Code::InvalidValue,

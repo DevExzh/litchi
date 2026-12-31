@@ -274,7 +274,10 @@ impl Blip {
             // Choose a prefix absent from the entire blip, including its children.
             let body = &xml[self.tag.start..self.close];
             let mut prefix = String::from("img");
-            for start in memchr::memmem::find_iter(body, b"img") {
+            for (start, name) in body.windows(3).enumerate() {
+                if name != b"img" {
+                    continue;
+                }
                 let suffix = body[start + 3..].iter().take_while(|&&b| b == b'x').count();
                 while prefix.len() <= 3 + suffix {
                     prefix.push('x');

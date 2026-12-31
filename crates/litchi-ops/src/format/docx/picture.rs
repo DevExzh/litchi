@@ -424,13 +424,16 @@ impl Docx {
         if let Some(decorative) = p.decorative {
             change = change.with_decorative(decorative);
         }
-        if let Some((key, src)) = p.src {
+        let source_key = if let Some((key, src)) = p.src {
             let data = source(&key, &src)?;
             if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none() {
                 crate::format::ooxml_picture::image_type(&data, FileFormat::Docx, &key)?;
             }
             change = change.with_image(data);
-        }
+            Some(key)
+        } else {
+            None
+        };
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {
             let Value::Picture(picture) = &node.value else {
@@ -463,8 +466,7 @@ impl Docx {
                             reason: litchi_docx::document::Refusal::UnmodelledProperty,
                             ..
                         } = e
-                            && let Some((key, _)) =
-                                props.iter().find(|(k, _)| k.eq_ignore_ascii_case("src"))
+                            && let Some(key) = &source_key
                         {
                             return error(
                                 Code::UnsupportedProperty,
