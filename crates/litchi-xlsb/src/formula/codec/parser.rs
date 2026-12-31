@@ -842,15 +842,20 @@ impl<'a> Parser<'a> {
         // formula in operand order, but an ordinary area stores ordered
         // bounds, each with its own row and column anchoring.
         if offset_reference && !self.display_offsets {
-            if row_first > row_last {
-                std::mem::swap(&mut row_first, &mut row_last);
-                std::mem::swap(&mut row_first_relative, &mut row_last_relative);
-            }
-            if col_first > col_last {
-                std::mem::swap(&mut col_first, &mut col_last);
-                std::mem::swap(&mut col_first_relative, &mut col_last_relative);
-            }
-        } else if !offset_reference {
+            order_axis(
+                &mut row_first,
+                &mut row_last,
+                &mut row_first_relative,
+                &mut row_last_relative,
+            );
+            order_axis(
+                &mut col_first,
+                &mut col_last,
+                &mut col_first_relative,
+                &mut col_last_relative,
+            );
+        }
+        if !offset_reference || !self.display_offsets {
             Range::new(row_first, row_last, col_first, col_last)?;
         }
 
