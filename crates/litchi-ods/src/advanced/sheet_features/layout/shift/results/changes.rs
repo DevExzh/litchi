@@ -159,7 +159,15 @@ pub(super) fn refresh_with(
     binding: Option<super::bindings::Binding<'_>>,
 ) -> Result<Option<Vec<u8>>> {
     let xml = package.content_xml();
-    if !(xml.contains(":formula") || binding.is_some() && xml.contains(":expression")) {
+    if !(xml.contains(":formula")
+        || binding.is_some()
+            && (xml.contains(":expression")
+                || binding.as_ref().is_some_and(|b| b.rename().is_some())
+                    && (xml.contains("condition")
+                        || package
+                            .styles_xml()
+                            .is_some_and(|x| x.contains(":condition")))))
+    {
         return Ok(None);
     }
     #[cfg(test)]
@@ -262,14 +270,23 @@ pub(super) fn refresh_with(
         tracker.tabs = Some(tabs);
     }
     let mut edits = Vec::new();
+    let mut styles = Vec::new();
     if let Some(change) = binding {
-        tracker.rebind(&grid, change, &mut edits)?;
+        tracker.rebind(&grid, change, &mut edits, &mut styles)?;
     }
     tracker.finish(&grid, Change::Reorder, &mut edits, &[])?;
-    if edits.is_empty() {
+    if edits.is_empty() && styles.is_empty() {
         return Ok(None);
     }
-    sf::splice_sheet(&package.shared_bytes_owner(), edits, limit).map(Some)
+    let mut parts = Vec::new();
+    if !styles.is_empty() {
+        parts.push(sf::publication(
+            &sf::XmlSourcePart::load(package.package(), "styles.xml")?,
+            styles,
+        )?);
+    }
+    grid.splice(&package.shared_bytes_owner(), edits, parts, limit)
+        .map(Some)
 }
 
 // Sheet spans identify the new positions. Only the tabs in the moved

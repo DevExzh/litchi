@@ -989,3 +989,5 @@ mod formula_round_trip;
 
 #[path = "ods_features/cell_formats.rs"]
 mod cell_formats;
+#[path = "ods_features/name_rules.rs"]
+mod name_rules;

@@ -9,7 +9,7 @@ impl Grid<'_> {
         &self,
         source: &[u8],
         change: Change<'_>,
-        mut edits: Vec<Splice>,
+        edits: Vec<Splice>,
         max: usize,
     ) -> Result<Vec<u8>> {
         let package = self.package.package();
@@ -43,16 +43,7 @@ impl Grid<'_> {
         {
             parts.push(view);
         }
-        let bytes = if parts.is_empty() {
-            sf::splice_sheet(source, edits, max)?
-        } else {
-            sf::sort_edits(&mut edits);
-            parts.push(sf::publication(
-                &XmlSourcePart::load(package, "content.xml")?,
-                edits,
-            )?);
-            sf::rebuild_package_with_xml_splices(package, parts, max)?
-        };
+        let bytes = self.splice(source, edits, parts, max)?;
         if matches!(
             change,
             Change::Drop
@@ -80,6 +71,26 @@ impl Grid<'_> {
             self.release_images(bytes)
         } else {
             Ok(bytes)
+        }
+    }
+
+    pub(super) fn splice(
+        &self,
+        source: &[u8],
+        mut edits: Vec<Splice>,
+        mut parts: Vec<XmlSplicePublication>,
+        max: usize,
+    ) -> Result<Vec<u8>> {
+        let package = self.package.package();
+        if parts.is_empty() {
+            sf::splice_sheet(source, edits, max)
+        } else {
+            sf::sort_edits(&mut edits);
+            parts.push(sf::publication(
+                &XmlSourcePart::load(package, "content.xml")?,
+                edits,
+            )?);
+            sf::rebuild_package_with_xml_splices(package, parts, max)
         }
     }
 

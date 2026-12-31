@@ -192,12 +192,16 @@ fn base_cell(file: &Ods, text: &str) -> Result<String> {
     Ok(address)
 }
 
-pub(super) fn change_error(error: litchi_odf_common::Error, props: &Props<'_>) -> crate::Error {
+pub(super) fn change_error(
+    error: litchi_odf_common::Error,
+    props: &Props<'_>,
+    field: &str,
+) -> crate::Error {
     if let litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_)) = &error {
         let key = props
             .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case("name"))
-            .map_or("scope", |(key, _)| key.as_str());
+            .find(|(key, _)| key.eq_ignore_ascii_case(field))
+            .map_or(field, |(key, _)| key.as_str());
         return super::odf_leaf(error, Code::UnsupportedProperty).with_property_wire(key);
     }
     super::odf_leaf(error, Code::InvalidValue)

@@ -764,13 +764,18 @@ fn set_name(
     if updated == *current {
         return no_op(file, limits);
     }
+    let key = if updated.name() == current.name() {
+        "scope"
+    } else {
+        "name"
+    };
     let mut edit = file.leaf_edit()?;
     edit.definitions(|definitions| {
         definitions
             .replace(Position::new(index), updated)
             .map(|_| ())
     })
-    .map_err(|error| names::change_error(error, props))?;
+    .map_err(|error| names::change_error(error, props, key))?;
     finish(file, edit, 1, limits)
 }
 

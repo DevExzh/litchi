@@ -1337,7 +1337,7 @@ impl Edit {
         let mut edit = snapshot.edit();
         update(&mut edit)?;
         let commit = edit.commit()?;
-        self.stage_spliced_family(
+        self.stage_structure(
             "definition.edit",
             "definitions",
             commit.snapshot().as_bytes().to_vec(),
