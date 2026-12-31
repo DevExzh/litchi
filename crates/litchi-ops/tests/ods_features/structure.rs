@@ -215,7 +215,14 @@ fn merged_cells_follow_row_and_column_edits() {
         check(&add("col", 4), "C5:F7");
         check(&file.remove("/sheet[1]/row[6]").must(), "C5:E6");
         check(&file.remove("/sheet[1]/col[D]").must(), "C5:D7");
-        assert!(file.remove("/sheet[1]/row[5]").is_err());
+        assert_eq!(
+            file.remove("/sheet[1]/row[5]")
+                .must()
+                .query("mergeCell")
+                .must()
+                .count(),
+            0
+        );
         assert!(file.move_to("/sheet[1]/col[C]", pos(0)).is_err());
         let items = [5, 6, 8].map(|i| {
             let mut item = BatchItem::new("add");
@@ -276,6 +283,9 @@ fn disjoint_merges_keep_separate_covered_runs_in_a_batch() {
         }));
     }
 }
+
+#[path = "structure/merges.rs"]
+mod merges;
 
 #[path = "structure/padding.rs"]
 mod padding;

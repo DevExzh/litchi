@@ -3,7 +3,7 @@
 //! file so they need neither a second tree walk nor a second copy in memory.
 
 use std::fs::File;
-use std::io::{self, BufWriter, Seek, Write};
+use std::io::{self, BufWriter, Read, Seek, Write};
 
 #[derive(Default)]
 pub(super) struct Spill {
@@ -46,10 +46,18 @@ impl Write for Spill {
         if self.file.is_none() && self.fallback.is_empty() {
             self.file = temporary_file().ok();
         }
-        match &mut self.file {
-            Some(file) => file.write(bytes),
-            None => self.fallback.write(bytes),
+        if let Some(file) = &mut self.file {
+            match file.write(bytes) {
+                Err(error) if error.kind() != io::ErrorKind::Interrupted => {
+                    // The temp directory is full: continue in memory.
+                    file.rewind()?;
+                    file.read_to_end(&mut self.fallback)?;
+                    self.file = None;
+                },
+                result => return result,
+            }
         }
+        self.fallback.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -82,4 +90,28 @@ fn temporary_file() -> io::Result<File> {
 #[cfg(not(any(unix, windows)))]
 fn temporary_file() -> io::Result<File> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_result_continues_in_memory_when_the_temp_file_takes_no_more() {
+        // A file opened for reading refuses the write, like a full disk.
+        let path = std::env::temp_dir().join(format!("litchi-full-{}", std::process::id()));
+        std::fs::write(&path, b"first ").unwrap();
+        let mut spill = Spill {
+            file: Some(File::open(&path).unwrap()),
+            fallback: Vec::new(),
+        };
+        let written = spill
+            .write_all(b"second ")
+            .and_then(|()| spill.write_all(b"third"));
+        std::fs::remove_file(&path).unwrap();
+        written.unwrap();
+        let mut out = Vec::new();
+        spill.copy_to(&mut out).unwrap();
+        assert_eq!(out, b"first second third");
+    }
 }

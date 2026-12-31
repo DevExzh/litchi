@@ -122,6 +122,7 @@ pub struct AutoShape<'a> {
     container: ShapeContainer<'a>,
     /// The type of auto shape
     kind: AutoShapeType,
+    pub(crate) newer_preset: bool,
     /// Adjustment values for shape parameters (for complex shapes)
     adjustments: Vec<i32>,
     /// Explicit custom/freeform geometry, when present.
@@ -205,6 +206,7 @@ impl<'a> AutoShape<'a> {
         Self {
             container: ShapeContainer::new(properties, raw_data),
             kind: AutoShapeType::Rectangle, // Default
+            newer_preset: false,
             adjustments: Vec::new(),
             geometry: None,
         }
@@ -239,6 +241,7 @@ impl<'a> AutoShape<'a> {
         Ok(Self {
             container,
             kind: auto_shape_type,
+            newer_preset: false,
             adjustments,
             geometry,
         })
