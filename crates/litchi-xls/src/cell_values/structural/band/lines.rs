@@ -48,7 +48,9 @@ pub(super) fn layout(kind: u16, p: &[u8], shift: AxisShift) -> Result<Option<Vec
                 if first > last || first > 255 || last > 256 {
                     return Err(Error::InvalidData("invalid ColInfo range".into()));
                 }
-                // A final index of 255 or 256 denotes an open-ended column style.
+                // Excel keeps both forms of D:IV open at the grid edge when
+                // D is deleted. Reversing by insertion would move the start
+                // to E, so this case relies on the saved workbook for undo.
                 let Some((left, right)) =
                     shift_stored_extents((first, last + 1), start.into(), count.into(), false)
                 else {
@@ -74,4 +76,19 @@ pub(super) fn layout(kind: u16, p: &[u8], shift: AxisShift) -> Result<Option<Vec
         _ => return Ok(None),
     }
     Ok(Some(crate::sheet_features::record(kind, &body)?))
+}
+
+#[test]
+fn deleting_the_start_of_an_open_column_style_keeps_the_style_to_the_edge() {
+    let shift = AxisShift::Columns {
+        start: 3,
+        count: 1,
+        insert: false,
+    };
+    for end in [255u16, 256] {
+        let mut span = [3, 0, 0, 0, 0, 17, 15, 0, 2, 0, 0, 0];
+        span[2..4].copy_from_slice(&end.to_le_bytes());
+        let record = layout(COL_INFO, &span, shift).unwrap().unwrap();
+        assert_eq!(record[4..], span);
+    }
 }
