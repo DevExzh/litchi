@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::mem::size_of;
 
 mod features;
+mod inputs;
 mod split;
 
 pub(crate) use split::Parts;

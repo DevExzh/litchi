@@ -6,6 +6,8 @@
 //! contract.
 #![cfg(feature = "xls")]
 
+mod inputs;
+
 use std::io::Cursor;
 use std::ops::Deref;
 

@@ -132,6 +132,14 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "xls")]
+                if verb == Verb::Set
+                    && mode == BatchMode::BestEffort
+                    && matches!(self, File::Xls(_))
+                    && xls::values(&mut items, &item, edit, options, results, &mut history)?
+                {
+                    continue;
+                }
+                #[cfg(feature = "xls")]
                 if verb == Verb::Add
                     && matches!(self, File::Xls(_))
                     && xls::group(&mut items, &mut item, edit, options, results)?

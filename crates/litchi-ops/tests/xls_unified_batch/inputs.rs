@@ -1,0 +1,103 @@
+use super::*;
+
+fn input(path: &str, number: f64) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.to_owned().into());
+    item.props = Some(Props::from_wire([("value", number)]));
+    item
+}
+
+#[test]
+fn best_effort_groups_distinct_inputs_but_preserves_each_outcome() {
+    let bytes = many_cells(1000);
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        let items = (1..=1000).map(|i| input(&format!("/Data/A{i}"), f64::from(i + i % 2)));
+        let batch = file.batch(items, BatchMode::BestEffort).unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        assert_eq!(batch.diagnostics().operations(), 1000);
+        assert_eq!(batch.value().len(), 1000);
+        for (i, item) in batch.value().iter().enumerate() {
+            assert!(matches!(item, ItemResult::Applied(step) if step.changed == (i % 2 == 0)));
+        }
+        let saved = batch.file().to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(saved.clone()).unwrap();
+        let original = batch.patch().inverse().apply(&reopened).unwrap();
+        assert_eq!(original.to_bytes().unwrap(), bytes);
+        assert_eq!(
+            batch.patch().apply(&original).unwrap().to_bytes().unwrap(),
+            saved
+        );
+    }
+}
+
+#[test]
+fn best_effort_observes_the_last_value_across_repeats_errors_and_reads() {
+    let file = open_owner(&fixture(), false);
+    let mut get = BatchItem::new("get");
+    get.path = Some(B1.into());
+    let items = [
+        input(B1, 12.),
+        input(B2, 4.),
+        input("/Data/B1", 2.5),
+        input(B2, 10.),
+        get,
+        input("/absent/A1", 20.),
+        input(B1, 2.5),
+        input(B2, 4.),
+        input(B1, 12.),
+    ];
+    let batch = file.batch(&items, BatchMode::BestEffort).unwrap();
+    let mut single = (*file).clone();
+    for (i, item) in items.iter().enumerate() {
+        let result = single.batch([item], BatchMode::BestEffort).unwrap();
+        match (&batch.value()[i], &result.value()[0]) {
+            (ItemResult::Read(a), ItemResult::Read(b)) => assert_eq!(a.json(), b.json()),
+            (ItemResult::Applied(a), ItemResult::Applied(b)) => assert_eq!(a.changed, b.changed),
+            (ItemResult::Failed(a), ItemResult::Failed(b)) => {
+                assert_eq!(a.item(), Some(5));
+                assert_eq!(a.code(), b.code());
+                assert_eq!(a.message(), b.message());
+            },
+            mismatch => panic!("different outcomes at {i} {mismatch:?}"),
+        }
+        single = result.into_file();
+    }
+    assert_eq!(batch.file().to_bytes().unwrap(), single.to_bytes().unwrap());
+    assert_eq!(cell_text(batch.file(), B1).as_deref(), Some("12"));
+    assert_eq!(cell_text(batch.file(), B2).as_deref(), Some("4"));
+}
+
+#[test]
+fn excel_inputs_clear_the_same_results_across_a_refused_array_member() {
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    let file = open_owner(bytes, true);
+    let items = ["A4", "A6", "C5", "B6", "B4", "B4", "A5"]
+        .map(|cell| input(&format!("/Sheet1/{cell}"), 42.));
+    let grouped = file.batch(&items, BatchMode::BestEffort).unwrap();
+    assert_eq!(grouped.diagnostics().commits(), 3);
+    assert!(matches!(&grouped.value()[2], ItemResult::Failed(error) if error.item() == Some(2)));
+    assert!(matches!(&grouped.value()[5], ItemResult::Applied(step) if !step.changed));
+    let mut single = (*file).clone();
+    for item in &items {
+        single = single
+            .batch([item], BatchMode::BestEffort)
+            .unwrap()
+            .into_file();
+    }
+    assert_eq!(
+        grouped.file().to_bytes().unwrap(),
+        single.to_bytes().unwrap()
+    );
+    assert_eq!(
+        grouped
+            .patch()
+            .inverse()
+            .apply(grouped.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes.as_slice()
+    );
+}
