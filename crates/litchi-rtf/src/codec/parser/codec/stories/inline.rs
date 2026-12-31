@@ -84,29 +84,6 @@ impl Parser<'_> {
         Ok(())
     }
 
-    pub(super) fn story_picture(&mut self) -> crate::Result<bool> {
-        let mut start = self.pos + 1;
-        if matches!(
-            self.tokens.get(start),
-            Some(Token::Control(C::IgnorableDestination))
-        ) {
-            start += 1;
-        }
-        if !matches!(
-            self.tokens.get(start),
-            Some(Token::Control(
-                C::Picture | C::ShapePicture(_) | C::NonShapePicture(_)
-            ))
-        ) {
-            return Ok(false);
-        }
-        // The isolated story document reads the picture when it is requested.
-        self.text_provenance.story_pictures += 1;
-        self.text_provenance.flattened_story_paragraphs = true;
-        self.skip_group()?;
-        Ok(true)
-    }
-
     pub(super) fn story_cell_text(
         &mut self,
         first: &mut Option<super::Formatting>,
