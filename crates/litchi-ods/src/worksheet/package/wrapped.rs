@@ -53,15 +53,53 @@ pub(super) fn changes(
                     if replacement.is_empty() {
                         validate_rewritable_row(xml, spans, index, mode, Some(&mut attrs))?;
                     }
-                    codec::write_row_with_calcext_bounded(
-                        &mut replacement,
-                        row,
-                        count,
-                        budget,
-                        true,
-                        attrs.source,
-                        attrs.visibility,
-                    )?;
+                    // Edits at both ends of a row can leave cells in the
+                    // middle with producer-specific text or formula spelling.
+                    // Keep their exact bytes when the run boundaries agree.
+                    let pairs = source.cells.iter().zip(&row.cells);
+                    if count == source.repeat()
+                        && source.style_name == row.style_name
+                        && source.default_cell_style_name == row.default_cell_style_name
+                        && source.cells.len() == row.cells.len()
+                        && pairs.clone().all(|(a, b)| a.repeat() == b.repeat())
+                        && pairs.clone().any(|(a, b)| a == b)
+                    {
+                        let mut cells = spans[index + 1..]
+                            .iter()
+                            .take_while(|s| s.start < spans[index].end)
+                            .filter(|s| s.parent == Some(index));
+                        for (a, b) in pairs {
+                            let cell = cells
+                                .next()
+                                .ok_or_else(|| invalid("missing ODS cell in a changed row"))?;
+                            if a != b {
+                                let mut markup = String::new();
+                                codec::write_cell_bounded(
+                                    &mut markup,
+                                    b,
+                                    budget,
+                                    attrs.source,
+                                    true,
+                                )?;
+                                budget -= markup.len();
+                                edits.push(RowEdit {
+                                    start: cell.start,
+                                    end: cell.end,
+                                    replacement: markup,
+                                });
+                            }
+                        }
+                    } else {
+                        codec::write_row_with_calcext_bounded(
+                            &mut replacement,
+                            row,
+                            count,
+                            budget,
+                            true,
+                            attrs.source,
+                            attrs.visibility,
+                        )?;
+                    }
                 }
             }
             remaining -= count;
