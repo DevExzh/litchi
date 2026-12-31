@@ -326,7 +326,7 @@ fn ambiguous_layout_defaults_leave_frame_settings_writable() {
         assert_eq!(value(single.file(), path, "margin").as_deref(), Some("5pt"));
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let result = file
-                .batch_with([item.clone()], &options.clone().mode(mode))
+                .batch_with([item.clone()], &options.mode(mode))
                 .unwrap();
             let ItemResult::Applied(applied) = &result.value()[0] else {
                 panic!("expected the margin to be applied")
