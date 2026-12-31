@@ -272,6 +272,9 @@ impl Band {
                 0x009e | 0x009d if local => {
                     return Err(refused("shift cannot preserve an AutoFilter"));
                 },
+                ROW if local && self.line.is_some() && self.vertical => {
+                    changed |= binary::read_u16_le_at(p, 0)? >= self.area.first_row;
+                },
                 HLINK => check_hyperlink(p, limits)?,
                 FORMULA | LBL | BRAI | DV | CF | rules::CF12 | ARRAY | SHARED_FORMULA => {
                     if records.get(i + 1).is_some_and(|r| r.kind == CONTINUE) {

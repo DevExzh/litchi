@@ -125,3 +125,115 @@ fn another_sheets_link_does_not_block_insertion_on_the_destination() {
         assert_eq!(text(&moved, "/sheet[3]/A5"), "Link To First Sheet");
     }
 }
+
+#[test]
+fn deleting_a_referenced_line_updates_formulas_links_and_layout_together() {
+    for (axis, size, layout, cell, formula, remaining) in [
+        (
+            "/Data/row[9]",
+            "height",
+            "/Data/row[10]",
+            "/Data/F10",
+            "/Data/G11",
+            "/Data/row[9]",
+        ),
+        (
+            "/Data/col[D]",
+            "width",
+            "/Data/col[E]",
+            "/Data/E11",
+            "/Data/F12",
+            "/Data/col[D]",
+        ),
+    ] {
+        let source = open_owner(&linked(), true)
+            .set(layout, props! {Key::wire(size)=>23})
+            .unwrap();
+        let original = source.to_bytes().unwrap();
+        let expected = property(&source, layout, size).unwrap();
+        let step = source.apply(remove(axis)).unwrap();
+        let book = reopen(step.file());
+        check(&book, remaining, size, &expected);
+        check(&book, cell, "link", "#Data!D9");
+        check(&book, "/Archive/B2", "link", "#Data!D9");
+        assert!(
+            property(&book, formula, "formula")
+                .unwrap()
+                .contains("#REF!")
+        );
+        assert!(
+            property(&book, "/Archive/A1", "formula")
+                .unwrap()
+                .contains("#REF!")
+        );
+        assert!(
+            step.patch()
+                .inverse()
+                .apply(step.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == original
+        );
+    }
+}
+
+#[test]
+fn excel_arrays_and_packed_inputs_survive_axis_edits() {
+    let bytes = test_data("../../microsoft-office/excel/excel-formula-owners.xls");
+    let file = open_owner(&bytes, true)
+        .set(
+            "/Sheet1/F11",
+            props! {Key::wire("value")=>"Jump", Key::wire("link")=>"#Sheet1!D9"},
+        )
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    for (item, owner, range, link) in [
+        (insert("column"), "/Sheet1/D4", "D4:D7", "/Sheet1/G11"),
+        (
+            remove("/Sheet1/col[B]"),
+            "/Sheet1/B4",
+            "B4:B7",
+            "/Sheet1/E11",
+        ),
+        (
+            remove("/Sheet1/row[2]"),
+            "/Sheet1/C3",
+            "C3:C6",
+            "/Sheet1/F10",
+        ),
+    ] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let warn = Options::new().unsupported(Unsupported::Warn).mode(mode);
+            let step = file.batch_with([item.clone()], &warn).unwrap();
+            let book = reopen(step.file());
+            check(&book, owner, "arrayref", range);
+            check(&book, link, "link", "#Sheet1!D9");
+            assert!(
+                step.patch()
+                    .inverse()
+                    .apply(step.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == before
+            );
+        }
+    }
+}
+
+#[test]
+fn rules_use_the_first_surviving_cell_as_their_base() {
+    for (kind, key) in [("cf", "formula"), ("validation", "formula1")] {
+        for (axis, range, expr, expected) in [
+            ("/Data/row[2]", "B2:B5", "A2>0", "B2:B4"),
+            ("/Data/col[B]", "B2:E2", "B3>0", "B2:D2"),
+        ] {
+            let source = cell_moves::with_rule(kind, range, expr);
+            let next = reopen(&source.remove(axis).unwrap());
+            let path = format!("/Data/{kind}[1]");
+            check(&next, &path, "ref", expected);
+            check(&next, &path, key, &format!("({expr})"));
+        }
+    }
+}

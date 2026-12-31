@@ -1,15 +1,13 @@
 //! Unified XLS row and column structure.
 //!
-//! Row and column insertion and deletion delegate to the native axis shift
-//! of the primary `Package::edit`.  The leaf shifts the worksheet's cells,
-//! row blocks, selections, merges, hyperlinks and drawing anchors in one
-//! closure and refuses workbooks whose formulas, names or tables it cannot
-//! rewrite.  Deletion is limited to empty rows and columns because only an
-//! empty span has a durable semantic inverse.
+//! Use a semantic axis edit when a reverse shift can restore the workbook.
+//! Deleting populated lines and splitting shared formulas need the complete
+//! before image kept by the worksheet feature editor.
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xls::cell_values::Selector;
+use litchi_xls::sheet_features::edit::CellShift;
 
 use super::spec::Kind;
 use super::write::{WriteCommit, finish_commit, native_edit_error};
@@ -185,21 +183,49 @@ impl Xls {
         count: usize,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
+        let direction = match axis {
+            Axis::Row => CellShift::Down,
+            Axis::Column => CellShift::Right,
+        };
+        self.shift_lines(direction, sheet, index, count, limits)
+    }
+
+    fn shift_lines(
+        &self,
+        direction: CellShift,
+        sheet: usize,
+        index: usize,
+        count: usize,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
         let mut edit = self
             .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
             .edit()
             .map_err(native_edit_error)?;
-        match axis {
-            Axis::Row => edit.insert_rows(sheet, index as u16, count as u16),
-            Axis::Column => edit.insert_columns(sheet, index as u8, count as u8),
+        let native = match direction {
+            CellShift::Down => edit.insert_rows(sheet, index as u16, count as u16),
+            CellShift::Right => edit.insert_columns(sheet, index as u8, count as u8),
+            CellShift::Up => edit.delete_rows(sheet, index as u16, count as u16),
+            CellShift::Left => edit.delete_columns(sheet, index as u8, count as u8),
         }
-        .map_err(native_edit_error)?;
-        finish_commit(
-            self,
-            edit.commit().map_err(native_edit_error)?,
-            count,
-            limits,
-        )
+        .and_then(|()| edit.commit());
+        match native {
+            Ok(commit) => finish_commit(self, commit, count, limits),
+            Err(litchi_xls::package::edit::Error::CellValues(litchi_xls::Error::Refused(r)))
+                if r.kind() == litchi_core::edit::RefusalKind::UnsupportedOperation
+                    && r.operation() == "edit cells" =>
+            {
+                let edit = self.feature_edit(limits.max_snapshot_bytes())?;
+                let changed = edit
+                    .shift_lines(sheet, index as u16, count as u16, direction)
+                    .map_err(super::feature_write::native)?;
+                if !changed.diagnostics().changed() {
+                    return Err(refusal(Code::UnsupportedCapability, r.reason()));
+                }
+                self.publish_features(changed, limits)
+            },
+            Err(e) => Err(native_edit_error(e)),
+        }
     }
 }
 
@@ -214,7 +240,7 @@ fn same_sheet(parent: usize, anchor: usize) -> Result<()> {
     }
 }
 
-/// Delete one empty row or column selected by a direct axis path.  Returns
+/// Delete one row or column selected by a direct axis path.  Returns
 /// `None` when the target is not a row or column path.
 pub(crate) fn remove_axis(
     file: &Xls,
@@ -238,18 +264,12 @@ pub(crate) fn remove_axis(
     let sheet = node.sheet_position();
     admit(limits)?;
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 1)?;
-    let mut edit = file
-        .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
-        .edit()
-        .map_err(native_edit_error)?;
-    let selector = Selector::Position(Position::new(sheet));
-    match axis {
-        Axis::Row => edit.delete_rows(selector, index as u16, 1),
-        Axis::Column => edit.delete_columns(selector, index as u8, 1),
-    }
-    .map_err(native_edit_error)?;
-    let native = edit.commit().map_err(native_edit_error)?;
-    finish_commit(file, native, 1, limits).map(Some)
+    let direction = match axis {
+        Axis::Row => CellShift::Up,
+        Axis::Column => CellShift::Left,
+    };
+    file.shift_lines(direction, sheet, index, 1, limits)
+        .map(Some)
 }
 
 /// One resolved layout target.

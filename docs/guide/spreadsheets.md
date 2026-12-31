@@ -26,6 +26,9 @@ In XLS, inserting or removing rows or columns moves hyperlinks with
 their cells. The destination text stays the same. For example, inserting
 a row above A4 moves a link in A4 to A5. A link to `Sheet1!A4` still
 points to A4, while a formula that refers to the old A4 now uses A5.
+Deleting a populated line removes its cells. A formula that loses its
+entire input gets a `#REF!` reference. Select a line outside an array
+formula or what-if table to avoid splitting its results.
 
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
