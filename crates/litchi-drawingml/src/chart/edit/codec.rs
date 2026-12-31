@@ -40,6 +40,7 @@ enum NamespaceKind {
 
 #[derive(Debug, Clone)]
 struct Attribute {
+    name_start: usize,
     name: Vec<u8>,
     value: Vec<u8>,
     value_range: Range<usize>,
@@ -1507,6 +1508,7 @@ fn parse_attributes_with_base(raw: &[u8], base: usize) -> Result<Vec<Attribute>>
             return Err(Error::Invalid("chart XML attribute is unterminated".into()));
         }
         attributes.push(Attribute {
+            name_start: base + name_start,
             name,
             value: raw[value_start..value_end].to_vec(),
             value_range: (base + value_start)..(base + value_end),

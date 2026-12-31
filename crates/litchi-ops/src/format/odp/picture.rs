@@ -97,6 +97,28 @@ impl<'a> Style<'a> {
 }
 
 impl super::Node<'_> {
+    pub(crate) fn inline_picture_bytes(
+        &self,
+        object: &Object,
+        limit: usize,
+    ) -> crate::Result<Option<Vec<u8>>> {
+        let Some(raw) = self
+            .scene()
+            .inline_picture(self.file().content_xml()?, object)
+        else {
+            return Ok(None);
+        };
+        let encoded = raw.split(|&b| b == b'<').next().unwrap_or_default();
+        // Line wrapping does not consume space in the replayed data URI.
+        if encoded.len() > limit
+            && (encoded.len() > 4 * 1024 * 1024
+                || encoded.iter().filter(|b| !b.is_ascii_whitespace()).count() > limit)
+        {
+            return Ok(None);
+        }
+        crate::format::odf_picture::decode_inline(encoded).map(Some)
+    }
+
     pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
         let Some(object) = self.object() else {
             return Ok(None);
@@ -115,13 +137,8 @@ impl super::Node<'_> {
                 return Ok(None);
             };
             self.file().member(&path)?
-        } else if self.element() == super::spec::Kind::Picture
-            && let Some(raw) = self
-                .scene()
-                .inline_picture(self.file().content_xml()?, object)
-        {
-            let encoded = raw.split(|&b| b == b'<').next().unwrap_or_default();
-            Some(crate::format::odf_picture::decode_inline(encoded)?)
+        } else if self.element() == super::spec::Kind::Picture {
+            self.inline_picture_bytes(object, usize::MAX)?
         } else {
             None
         };
@@ -159,6 +176,102 @@ fn object_reference(xml: &str, object: &Object) -> Option<String> {
             Event::End(_) => depth = depth.checked_sub(1)?,
             Event::Eof => return None,
             _ => {},
+        }
+    }
+}
+
+/// The crop to replay, `None` for an uncropped picture. A rectangle that the
+/// write path would refuse is an error, so the dump can name it.
+pub(crate) fn dump_crop(
+    style: &litchi_odp::scene::parts::GraphicProperties<'_>,
+    extent: [i64; 2],
+) -> Result<Option<String>, ()> {
+    use crate::value::Length;
+    use litchi_odf_common::drawing::GraphicAttribute as Attr;
+    let Some(raw) = style.clip() else {
+        return Ok(None);
+    };
+    let edges = super::crop::rectangle(&raw).ok_or(())?;
+    let mut crop = String::new();
+    let mut cropped = false;
+    for edge in edges {
+        let length = if edge == "auto" {
+            Length::from_emu(0)
+        } else {
+            Length::parse(edge).map_err(|_| ())?
+        };
+        cropped |= length.emu() != 0;
+        if !crop.is_empty() {
+            crop.push(',');
+        }
+        crop.push_str(&crate::format::odf_units::odf_length(length));
+    }
+    if !cropped {
+        return Ok(None);
+    }
+    size::validate(&[(Attr::Clip, raw.into_owned())], extent).map_err(|_| ())?;
+    Ok(Some(crop))
+}
+
+impl Odp {
+    /// The declared size of an embedded PNG, JPEG or GIF.
+    pub(crate) fn raster_size(&self, path: &str, limit: usize) -> Option<usize> {
+        use super::OdpOwner;
+        let size = match &self.0.owner {
+            OdpOwner::Eager { presentation, .. } => presentation.member_size(path),
+            #[cfg(any(unix, windows))]
+            OdpOwner::Source { presentation, .. } => presentation.member_size(path),
+            OdpOwner::Flat(_) => return None,
+        };
+        let size = usize::try_from(size.ok()??).ok()?;
+        let extension = path.rsplit('.').next()?;
+        let named = |names: &[&str]| names.iter().any(|e| extension.eq_ignore_ascii_case(e));
+        if named(&["png", "jpg", "jpeg", "gif"]) {
+            return Some(size);
+        }
+        // Office suites name these formats. Only an unknown name is worth
+        // loading the member to look at its signature.
+        if named(&[
+            "svg", "emf", "wmf", "svm", "bmp", "tif", "tiff", "webp", "pdf",
+        ]) {
+            return None;
+        }
+        let bytes = self.picture_bytes(path, limit).ok()??;
+        litchi_odf_common::media::authoring::validate_payload(&bytes)
+            .ok()
+            .map(|_| size)
+    }
+
+    pub(crate) fn picture_bytes(&self, path: &str, limit: usize) -> crate::Result<Option<Vec<u8>>> {
+        use super::OdpOwner;
+        let size = match &self.0.owner {
+            OdpOwner::Eager { presentation, .. } => presentation.member_size(path),
+            #[cfg(any(unix, windows))]
+            OdpOwner::Source { presentation, .. } => presentation.member_size(path),
+            OdpOwner::Flat(_) => return Ok(None),
+        }
+        .map_err(super::core_error)?;
+        if size.is_none_or(|v| v > limit as u64) {
+            return Ok(None);
+        }
+        Ok(self.member(path)?.filter(|b| b.len() <= limit))
+    }
+
+    // PowerPoint leaves presentation:class off chart frames. Their displayed
+    // image can own the frame href, so consult the object itself.
+    pub(crate) fn chart_frame(&self, xml: &str, object: &Object) -> Option<bool> {
+        use super::OdpOwner;
+        if object.class() == Some("chart") {
+            return Some(true);
+        }
+        let href = object_reference(xml, object)?;
+        let path =
+            litchi_odf_common::package::resolve_package_path(href.trim_end_matches('/')).ok()?;
+        match &self.0.owner {
+            OdpOwner::Eager { presentation, .. } => presentation.is_chart(&path).ok(),
+            #[cfg(any(unix, windows))]
+            OdpOwner::Source { presentation, .. } => presentation.is_chart(&path).ok(),
+            OdpOwner::Flat(_) => None,
         }
     }
 }
