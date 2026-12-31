@@ -138,3 +138,12 @@ fn removing_a_note_parent_takes_only_its_own_field_payload() {
     assert_eq!(next.query("footnote").unwrap().count(), 0);
     assert_eq!(next.text().unwrap(), "First\nThird\n");
 }
+
+#[test]
+fn an_operand_of_a_deleted_field_is_not_the_live_instruction() {
+    let erased = r"{\field{\*\fldinst {\deleted IF }{\field{\*\fldinst PAGE}{\fldrslt 1}} = 1 yes no}{\fldrslt Hidden}}";
+    let input = format!(r"{{\rtf1\ansi\pard A{erased}B{LIVE}\par}}");
+    let f = open_bytes(input.as_bytes()).unwrap();
+    let next = check(&f, set("/field[1]", "instruction", "DATE"), erased);
+    assert_eq!(super::property(&next, "/field[1]", "instruction"), "DATE");
+}

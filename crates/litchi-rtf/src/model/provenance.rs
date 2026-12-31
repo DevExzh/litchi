@@ -138,8 +138,8 @@ pub(crate) struct TextProvenance {
     /// Body revisions holding the results of deleted fields, in order. They
     /// lie inside the field's group, apart from the paragraph's own runs.
     pub(crate) field_revisions: Vec<usize>,
-    /// Closing tokens of deleted fields in parser completion order.
-    pub(crate) deleted_field_ends: Vec<usize>,
+    /// Closing token of each field in the model, in parser completion order.
+    pub(crate) field_ends: Vec<usize>,
     /// Complete standalone deleted fields in the body, as token ranges.
     pub(crate) deleted_body_fields: Vec<Range<usize>>,
     /// Inert attachments inside deleted fields, counted as unknown syntax.

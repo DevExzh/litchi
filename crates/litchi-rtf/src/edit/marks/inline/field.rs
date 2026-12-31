@@ -62,37 +62,6 @@ impl InlineObject {
     }
 }
 
-/// The group of every parsed field, in the order of the model.
-pub(super) fn groups<'a>(
-    source: &'a Source<'_>,
-    package: &Package,
-) -> Result<Vec<&'a Group>, Error> {
-    // The parser records fields at their closing brace. It reads a field in
-    // another field's instruction as a part of that instruction, and one in a
-    // text box or an embedded object as a part of that.
-    let mut groups = Vec::new();
-    let mut skipped = 0;
-    for (i, group) in source.groups.iter().enumerate() {
-        if group.open < skipped {
-            continue;
-        }
-        match group.word.as_slice() {
-            b"field" if group.deleted_field(package) => skipped = group.close,
-            b"field" => groups.push((group.close, i)),
-            b"fldinst" | b"shptxt" | b"dptxbxtext" | b"object" => skipped = group.close,
-            _ => {},
-        }
-    }
-    groups.sort_unstable();
-    if groups.len() != package.fields().len() {
-        return Err(refused());
-    }
-    Ok(groups
-        .into_iter()
-        .filter_map(|(_, i)| source.groups.get(i))
-        .collect())
-}
-
 /// Stage the removal of the fields at `indices` and return the indices of
 /// every field that goes, nested ones included.
 pub(super) fn remove(
@@ -101,7 +70,9 @@ pub(super) fn remove(
     indices: &[usize],
     edits: &mut Splices,
 ) -> Result<Vec<usize>, Error> {
-    let groups = groups(source, package)?;
+    if source.fields.len() != package.fields().len() {
+        return Err(refused());
+    }
     let mut removed = Vec::new();
     for &i in indices {
         if package
@@ -113,14 +84,15 @@ pub(super) fn remove(
                 "RTF field removal requires a field of the body",
             ));
         }
-        let group = *groups.get(i).ok_or_else(refused)?;
+        let group = source.field(i).ok_or_else(refused)?;
         // Nested fields close before the field that holds them.
-        let nested = groups
+        let nested = source
+            .fields
             .get(..i)
             .unwrap_or_default()
             .iter()
             .rev()
-            .take_while(|g| g.open > group.open)
+            .take_while(|&&id| source.groups.get(id).is_some_and(|g| g.open > group.open))
             .count();
         removed.extend(i - nested..=i);
         edits.push((group.range.clone(), crossing(source, group)));

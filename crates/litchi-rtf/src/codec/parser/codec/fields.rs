@@ -755,6 +755,7 @@ impl Parser<'_> {
                     .field_lines
                     .insert(field_index, line_breaks);
             }
+            self.text_provenance.field_ends.push(self.pos);
             self.fields.push(field);
             self.field_safety.push(field_safety);
             let story_field = crate::StoryField {
