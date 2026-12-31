@@ -347,7 +347,9 @@ impl PictureProps {
 }
 
 fn source(key: &str, src: &str) -> Result<Vec<u8>> {
-    read_source(src, SemanticLimits::default().max_staged_bytes())
+    let maximum = SemanticLimits::default().max_staged_bytes();
+    read_source(src, maximum)
+        .map(|bytes| crate::format::picture_source::visible_bitmap(bytes, maximum))
         .map_err(|error| error.with_property_wire(key))
 }
 

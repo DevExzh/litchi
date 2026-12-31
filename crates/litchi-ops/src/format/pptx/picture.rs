@@ -133,7 +133,9 @@ impl Pptx {
             .strip_prefix("cid:")
             .filter(|path| path.starts_with("/slide["));
         let resource = if shared.is_none() {
-            let data = read_source(&src, balance.max_staged_bytes())
+            let maximum = balance.max_staged_bytes();
+            let data = read_source(&src, maximum)
+                .map(|bytes| crate::format::picture_source::visible_bitmap(bytes, maximum))
                 .map_err(|e| e.with_property_wire(spelling.to_owned()))?;
             let (content_type, extension) = classify(&data).ok_or_else(|| {
                 error(
@@ -323,7 +325,10 @@ impl Pptx {
         };
         let resource = match &src {
             Some(src) => {
-                let data = read_source(src, payload_limit)?;
+                let data = crate::format::picture_source::visible_bitmap(
+                    read_source(src, payload_limit)?,
+                    payload_limit,
+                );
                 let (content_type, extension) = classify(&data).ok_or_else(|| {
                     error(
                         Code::UnsupportedCapability,
