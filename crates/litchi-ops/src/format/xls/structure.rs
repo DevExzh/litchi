@@ -24,7 +24,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
 /// Canonical `/sheet[N]` path of a catalog position.
-fn sheet_path(position: usize) -> Path<'static> {
+pub(super) fn sheet_path(position: usize) -> Path<'static> {
     Path::from_steps([Step::new("sheet").with(Predicate::Index(Position::new(position)))])
 }
 
@@ -95,7 +95,23 @@ fn require_workbook(file: &Xls, path: &PathArg<'_>) -> Result<()> {
     }
 }
 
-/// Add one empty worksheet tab and return its canonical path.
+pub(super) fn tab_color_target(file: &Xls, position: usize, key: &str) -> Result<()> {
+    if file.owner().workbook().sheet(position)?.is_some_and(|tab| {
+        matches!(
+            tab.kind(),
+            litchi_xls::SheetKind::ChartSheet | litchi_xls::SheetKind::MacroSheet
+        )
+    }) {
+        return Err(refusal(
+            Code::UnsupportedProperty,
+            "change the color of a chart or macro tab in Excel",
+        )
+        .with_property_wire(key));
+    }
+    Ok(())
+}
+
+/// Add a worksheet or copy a tab and return its canonical path.
 pub(crate) fn add_sheet(
     file: &Xls,
     parent: &PathArg<'_>,
@@ -106,6 +122,7 @@ pub(crate) fn add_sheet(
     require_workbook(file, parent)?;
     let mut name = None;
     let mut color = None;
+    let mut color_key = None;
     let mut filter = None;
     let mut hidden = None;
     for (key, value) in node.props().iter() {
@@ -135,6 +152,7 @@ pub(crate) fn add_sheet(
                             "duplicate worksheet tab color",
                         ));
                     }
+                    color_key = Some(key.as_str());
                     color = Some(
                         value
                             .map(|v| {
@@ -207,11 +225,22 @@ pub(crate) fn add_sheet(
         .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
-    edit.insert_sheet(Position::new(position), &name)
-        .map_err(native_edit_error)?;
+    if let Some(path) = node.copy_source() {
+        let source = resolve_sheet(file, &PathArg::parse(path)?)?;
+        if let Some(key) = color_key {
+            tab_color_target(file, source, key)?;
+        }
+        edit.copy_sheet(Position::new(source), Position::new(position), &name)
+    } else {
+        edit.insert_sheet(Position::new(position), &name)
+    }
+    .map_err(native_edit_error)?;
     let native = edit.commit().map_err(native_edit_error)?;
     let mut commit = finish_commit(file, native, 1, limits)?;
-    if color.flatten().is_some() || filter.is_some() {
+    // A copied worksheet can inherit a color even when the caller
+    // explicitly requested an uncolored tab.
+    let set_color = color.is_some() && (node.copy_source().is_some() || color.flatten().is_some());
+    if set_color || filter.is_some() {
         use super::feature_write::native;
         let mut page = litchi_xls::sheet_features::edit::PageChange::default();
         page.tab_color = color;
@@ -229,21 +258,40 @@ pub(crate) fn add_sheet(
     }
     let path = sheet_path(position);
     if hidden == Some(true) {
-        use crate::target::IntoTarget;
-        let remaining = limits
-            .max_snapshot_bytes()
-            .saturating_sub(commit.snapshot_bytes);
-        let visibility = commit.after.set_with_limits(
-            (&path).into_target()?,
-            crate::props! {crate::Key::wire("hidden")=>true},
-            &limits.with_snapshot_budget(remaining),
+        commit = commit.with_visibility(
+            &path,
+            crate::Props::new().with(crate::Key::wire("hidden"), true),
+            limits,
         )?;
-        commit.snapshot_bytes += visibility.snapshot_bytes;
-        commit.patch =
-            super::write::StepPatch::Sequence(Box::new((commit.patch, visibility.patch)));
-        commit.after = visibility.after;
     }
     Ok((commit, path))
+}
+
+impl WriteCommit {
+    pub(super) fn with_visibility(
+        mut self,
+        path: &Path<'_>,
+        props: crate::Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Self> {
+        use crate::target::IntoTarget;
+        let budget = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        let visibility = self
+            .after
+            .set_with_limits(path.into_target()?, props, &budget)?;
+        if visibility.operations != 0 {
+            self.snapshot_bytes += visibility.snapshot_bytes;
+            self.patch =
+                super::write::StepPatch::Sequence(Box::new((self.patch, visibility.patch)));
+            self.after = visibility.after;
+            self.operations = 1;
+        }
+        Ok(self)
+    }
 }
 
 fn add_position(file: &Xls, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {
@@ -514,7 +562,7 @@ impl Xls {
                     return self.add_feature(&parent_node, kind, implied, &node, limits);
                 }
             }
-            if !node.kind_name().eq_ignore_ascii_case("sheet") {
+            if node.copy_source().is_none() && !node.kind_name().eq_ignore_ascii_case("sheet") {
                 return super::layout::add_axis(self, &parent, &node, limits);
             }
             add_sheet(self, &parent, &node, limits)
