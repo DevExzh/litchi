@@ -974,6 +974,26 @@ fn changed_row_edits(
             }
         }
 
+        // A whole-row replacement in a batch must not regenerate untouched
+        // rows in the gap. Keep their validation bindings and other markup
+        // with the same per-run splices used for grouped rows.
+        if matches!(mode, RowRewriteMode::Owned)
+            && old_end - prefix > 1
+            && xml[spans[rows[prefix]].start..spans[rows[old_end - 1]].end]
+                .contains("content-validation-name")
+        {
+            edits.extend(wrapped::changes(
+                xml,
+                spans,
+                rows,
+                before,
+                after,
+                mode,
+                max_output_bytes,
+            )?);
+            continue;
+        }
+
         // Cell edits can split a repeated row. Map visibility by logical
         // position within the splice, leaving unrelated rows untouched.
         let mut attrs = RowAttributes::default();
