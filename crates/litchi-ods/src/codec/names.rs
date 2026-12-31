@@ -67,11 +67,17 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Definition>> {
 
 /// Replace the complete named-definition catalog without rewriting unrelated XML.
 pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
-    apply(xml, &changes(xml, definitions)?)
+    apply(xml, &plan(xml, definitions, false)?)
 }
 
 /// The changes that give `xml` this named-definition catalog.
 pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>> {
+    plan(xml, definitions, true)
+}
+
+// Builders serialize a complete, self-contained catalog. An edit can
+// instead reuse declarations with their original namespace bindings.
+fn plan(xml: &str, definitions: &[Definition], preserve: bool) -> Result<Vec<Edit>> {
     validate_collection(definitions)?;
     let scan = scan(xml)?;
 
@@ -79,7 +85,7 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
     let mut first_container = HashMap::with_capacity(scan.containers.len());
     let mut edits = Vec::with_capacity(scan.containers.len() + groups.len());
 
-    let previous = self::groups(&scan.definitions);
+    let previous = preserve.then(|| self::groups(&scan.definitions));
     for container in &scan.containers {
         let mut content = Content::Nothing;
         if !container.early
@@ -92,7 +98,8 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
             // Preserve the container and splice only the changed declarations.
             let entries = container.entries.clone();
             if previous
-                .get(&container.scope)
+                .as_ref()
+                .and_then(|groups| groups.get(&container.scope))
                 .is_some_and(|old| old.len() == entries.len())
                 && !entries.is_empty()
             {
