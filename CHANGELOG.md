@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In ODS, unmerging reveals hidden values and formulas. Batch edits keep validation rules on untouched rows, and sheet edits update form bindings and recorded cell positions.
+- In DOC, read, rotate or remove existing WordArt and picture watermarks across headers, and change the text, font and colour of WordArt watermarks.
+- In RTF, list editing permissions and review tracked insertions, deletions, moves and character formatting changes individually or in bulk. A bulk review warns about tracked changes that it cannot reach.
 - In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
 - In XLSX, XLSB, DOCX and PPTX, edit axis titles, fonts and visibility on extended charts and set bounds, major and minor units, gridlines and number formats on their value axes.
 - In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
@@ -1062,6 +1064,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC queries work after Word resaves a converted file, list objects in text boxes and report icon display correctly. If a tracked change blocks object removal, the error names the revision.
 - RTF files with empty picture properties open correctly. Conversions to DOCX, ODT and DOC cut cropped bitmaps to the visible part, keep photographs small and warn about hidden parts and omitted pictures.
 - PPT batches fit more embedded WAVs. Replacing a sound frees unused samples, and dump replay preserves unnamed clips.
 - XLSX sheet removal preserves unmarked UTF-16 custom XML. Removing the last chart or picture releases its empty drawing. Replacing a fill keeps extensions on surviving gradient stops.
