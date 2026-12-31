@@ -48,6 +48,26 @@ impl Edit {
         Some(changed)
     }
 
+    // The next command needs the same history headroom it would have
+    // after individual sets. Keep the exact comparison, releasing the
+    // group's semantic operations only after the full patch passed admission.
+    pub(crate) fn finish_xls_inputs(&mut self) -> Result<()> {
+        use crate::format::xls::write::StepPatch;
+        self.flush_pending()?;
+        let Some(step) = &mut self.steps.last else {
+            return Ok(());
+        };
+        let super::Leaf::Xls(patch) = &mut step.leaf else {
+            return Err(pending());
+        };
+        let bytes = patch.before().len() + patch.after().len();
+        let released = step.snapshot_bytes.checked_sub(bytes).ok_or_else(pending)?;
+        **patch = StepPatch::Inputs(patch.before().into(), patch.after().into());
+        step.snapshot_bytes = bytes;
+        self.snapshot_bytes -= released;
+        Ok(())
+    }
+
     pub(crate) fn shift_xls_cells(
         &mut self,
         path: crate::path::PathArg<'_>,

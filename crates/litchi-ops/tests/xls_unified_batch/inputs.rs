@@ -101,3 +101,27 @@ fn excel_inputs_clear_the_same_results_across_a_refused_array_member() {
         bytes.as_slice()
     );
 }
+
+#[test]
+fn earlier_input_history_leaves_room_for_a_following_set() {
+    let file = open_owner(&many_cells(120), true);
+    let items = (0..18)
+        .map(|i| input(&format!("/Data/A{}", i % 16 + 1), f64::from(500 + i)))
+        .collect::<Vec<_>>();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(64 * 1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let batch = file
+        .batch_with_options(
+            &items,
+            BatchMode::BestEffort,
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+        )
+        .unwrap();
+    assert_eq!(batch.diagnostics().commits(), 2);
+    assert_eq!(cell_text(batch.file(), A2).as_deref(), Some("517"));
+    let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+    assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+}
