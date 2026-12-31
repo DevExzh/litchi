@@ -3456,11 +3456,11 @@ static PPTX_WRITE_GAPS: [GapSpec; 3] = [
         subject: Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Tc,
-            context: "merged-cell-formatting",
+            context: "covered-cell-text",
         },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX merged cell formatting",
-        reason: "A covered cell cannot be formatted separately, so edit the first cell of the merged range.",
+        code: Code::UnsupportedProperty,
+        follow_up: "PPTX covered cell text",
+        reason: "Edit the first cell of the merged range to replace visible text. Split the range to edit hidden text.",
     },
 ];
 

@@ -19,6 +19,7 @@ pub struct TableIndex {
     grid: Arc<Vec<u32>>,
     spans: Spans,
     properties: std::sync::OnceLock<Option<super::Properties>>,
+    anchors: std::sync::OnceLock<Option<Vec<u32>>>,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +45,7 @@ impl TableIndex {
             grid: Arc::new(builder.grid),
             spans: builder.spans,
             properties: std::sync::OnceLock::new(),
+            anchors: std::sync::OnceLock::new(),
         })
     }
 
@@ -132,6 +134,68 @@ impl TableIndex {
             context: None,
         }
         .height()
+    }
+
+    /// The visible cell of a covered position. Validate the physical
+    /// rectangles only on the first edit of a continuation in this frame.
+    #[doc(hidden)]
+    pub fn format_anchor(&self, row: usize, column: usize) -> Result<Option<(usize, usize)>> {
+        use crate::table::{Merge, unknown_merge};
+        let Some(cell) = self.cell(row, column)? else {
+            return Ok(None);
+        };
+        let xml = cell.xml()?;
+        if memchr::memmem::find(xml, b"Merge").is_none() {
+            return Ok(None);
+        }
+        let read = |xml: &[u8], spans| {
+            let mut reader = quick_xml::Reader::from_reader(xml);
+            let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event()? else {
+                return Err(unknown_merge());
+            };
+            Merge::for_cell(&tag, spans)
+        };
+        let current = read(xml, false)?;
+        if !current.h_merge && !current.v_merge {
+            return Ok(None);
+        }
+        let width = self.cell_count(0)?;
+        let anchors = self
+            .anchors
+            .get_or_init(|| {
+                let rows = self.spans.row_count().ok()?;
+                if width == 0
+                    || rows.checked_mul(width)? != self.spans.cells.len()
+                    || self.grid.len() != rows
+                    || self.grid.iter().any(|&n| n as usize != width)
+                    || self
+                        .spans
+                        .rows
+                        .iter()
+                        .any(|(_, cells)| cells.len() != width)
+                {
+                    return None;
+                }
+                let mut result = vec![0; self.spans.cells.len()];
+                Merge::visit_rectangles(
+                    rows,
+                    width,
+                    &|r, c| read(self.cell(r, c).ok()??.xml().ok()?, true).ok(),
+                    &mut |r, c, merge| {
+                        let anchor = u32::try_from(r * width + c).ok()?;
+                        for y in r..r + merge.row_span as usize {
+                            let at = y * width + c;
+                            result[at..at + merge.grid_span as usize].fill(anchor);
+                        }
+                        Some(())
+                    },
+                )?;
+                Some(result)
+            })
+            .as_ref()
+            .ok_or_else(unknown_merge)?;
+        let index = anchors[row * width + column] as usize;
+        Ok(Some((index / width, index % width)))
     }
 
     /// A borrowed cell at zero-based descendant row and column positions.
