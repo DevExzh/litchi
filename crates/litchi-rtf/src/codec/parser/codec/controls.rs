@@ -3066,11 +3066,20 @@ impl Parser<'_> {
                     ));
                 }
             },
+            ControlWord::CellRevisionMark(_)
+            | ControlWord::CellRevisionAuthor(..)
+            | ControlWord::CellRevisionDate(..)
+                if state.ambiguous_cell_revision => {},
             ControlWord::CellRevisionMark(kind) => match &mut state.pending_cell_revision {
                 Some(revision) if revision.kind != *kind => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF cell definition has conflicting revision markers".to_string(),
-                    ));
+                    // Word still displays the cell. Keep both marks in the
+                    // source without assigning either one to the other author.
+                    state.pending_cell_revision = None;
+                    state.ambiguous_cell_revision = true;
+                    self.tolerance.record(
+                        crate::leniency::ReviewDefect::CombinedRevision,
+                        control_offset,
+                    );
                 },
                 Some(_) => {},
                 slot @ None => {
@@ -3139,6 +3148,7 @@ impl Parser<'_> {
                 state
                     .cell_revisions
                     .push(state.pending_cell_revision.take());
+                state.ambiguous_cell_revision = false;
                 state.cell_decorations.push((
                     std::mem::take(&mut state.pending_cell_borders),
                     std::mem::take(&mut state.pending_cell_shading),
