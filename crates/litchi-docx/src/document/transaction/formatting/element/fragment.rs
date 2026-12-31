@@ -103,7 +103,35 @@ impl Snapshot {
         anchor: super::ElementAnchor,
     ) -> Result<(Range<usize>, usize, Position, [bool; 2])> {
         let (_, step) = path.split_last().ok_or_else(not_found)?;
+        let range = self.copy_range(path)?;
+        let (offset, position, adjacent) = self.paste_slot(step, parent, anchor)?;
+        Ok((range, offset, position, adjacent))
+    }
+
+    /// Resolve the source of a copy before editing either story.
+    ///
+    /// # Errors
+    /// Refuses a missing source or an open field.
+    #[doc(hidden)]
+    pub fn copy_range(&self, path: &ElementPath) -> Result<Range<usize>> {
+        let step = path.steps().last().ok_or_else(not_found)?;
         let range = self.element_range(path)?;
+        self.check_field_boundary(step.position(), range.start)?;
+        Ok(range)
+    }
+
+    /// Resolve the insertion offset, sibling ordinal and table separators
+    /// in the receiving story.
+    ///
+    /// # Errors
+    /// Refuses incompatible parents, invalid anchors and split fields.
+    #[doc(hidden)]
+    pub fn paste_slot(
+        &self,
+        step: ElementStep,
+        parent: &ElementPath,
+        anchor: super::ElementAnchor,
+    ) -> Result<(usize, Position, [bool; 2])> {
         let (children, local) = container_children(self, parent)?;
         if !step.fits(local) {
             return Err(not_found());
@@ -115,18 +143,17 @@ impl Snapshot {
             _ => super::child_index(&children, local, anchor)?,
         };
         let offset = children.insertion_offset(child).ok_or_else(not_found)?;
-        self.check_field_boundary(step.position(), range.start)?;
         self.check_field_boundary(step.position(), offset)?;
         let mut adjacent = [false; 2];
         if matches!(step, ElementStep::Table(_)) {
             let (before, after) = children.children.split_at(child);
             adjacent = [
                 before.iter().rev().find_map(|c| c.2.as_deref()) == Some(b"tbl"),
-                after.iter().find_map(|c| c.2.as_deref()) == Some(b"tbl"),
+                after.iter().find_map(|c| c.2.as_deref()) == Some(b"tbl")
+                    || (local == b"tc" && after.is_empty()),
             ];
         }
         Ok((
-            range,
             offset,
             Position::new(children.count_before(step.local(), child)),
             adjacent,
