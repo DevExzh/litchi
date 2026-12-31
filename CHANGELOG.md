@@ -1042,6 +1042,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Moving or removing an RTF paragraph keeps pictures, notes, fields and equations with their text across a deleted paragraph mark. Deleted marks immediately after a table row no longer block paragraph edits.
 - RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
 - PowerPoint ODP files stay editable with linked notes drawings, shape text keeps its first run’s style, and you can edit accessible labels on groups, connectors, charts and pictures. ODF metadata edits preserve Word’s unknown character count.
 - RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.
