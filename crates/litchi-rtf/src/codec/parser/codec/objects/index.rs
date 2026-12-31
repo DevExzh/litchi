@@ -8,8 +8,21 @@ use crate::model::provenance::object::{Location, Source, Story};
 use crate::{EmbeddedObject, Package};
 
 impl Parser<'_> {
+    // Earlier readers accepted arbitrarily many opaque story objects.
+    // Bound the new index without changing ordinary reads of those files.
+    fn object_slot(&mut self) -> bool {
+        let index = &mut self.text_provenance;
+        if index.objects.len() >= super::super::MAX_OBJECTS {
+            index.object_overflow = true;
+            return false;
+        }
+        true
+    }
+
     pub(in super::super) fn body_object(&mut self, start: usize, index: usize) {
-        if let Some(range) = self.token_bytes(&(start..self.pos)) {
+        if self.object_slot()
+            && let Some(range) = self.token_bytes(&(start..self.pos))
+        {
             self.text_provenance.objects.push(Source {
                 range,
                 location: Location::Body(index),
@@ -26,6 +39,7 @@ impl Parser<'_> {
             .objects
             .last()
             .is_some_and(|o| o.range.end > self.token_offset(start))
+            || !self.object_slot()
         {
             return;
         }

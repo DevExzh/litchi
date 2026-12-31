@@ -519,7 +519,7 @@ impl<'f> Children<'f> {
                         position,
                     )
                 }),
-            (Kind::Document, Kind::Ole) => (self.ordinal < package.ole_count())
+            (Kind::Document, Kind::Ole) => (self.ordinal < package.ole_count().ok()?)
                 .then(|| Node::top(doc, kind, Item::Ole(self.ordinal), position)),
             (Kind::Document, Kind::Equation) => (self.ordinal < package.equation_count())
                 .then(|| Node::top(doc, kind, Item::Equation(self.ordinal), position)),

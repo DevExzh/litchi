@@ -89,6 +89,7 @@ fn each_story_owns_its_complete_group() {
     assert_eq!(f.query("ole[linked=true]").unwrap().count(), 1);
     assert_eq!(prop(&f, "/ole[2]", "name"), "Book");
     assert_eq!(prop(&f, "/ole[3]", "name"), "report.txt");
+    assert_eq!(prop(&f, "/ole[3]", "display"), "content");
     assert_eq!(prop(&f, "/ole[4]", "width"), "1.27cm");
     let dir = tempfile::tempdir().unwrap();
     let files = f.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
@@ -197,4 +198,13 @@ fn an_empty_packaged_file_keeps_its_name() {
     let files = f.extract("/ole[1]", dir.path(), Overwrite::Refuse).unwrap();
     assert_eq!(files.saved[0].path, dir.path().join("report.txt"));
     assert!(fs::read(&files.saved[0].path).unwrap().is_empty());
+}
+
+#[test]
+fn too_many_story_objects_leave_ordinary_text_readable() {
+    let objects = r"{\object}".repeat(litchi_rtf::MAX_EMBEDDED_OBJECTS + 1);
+    let input = format!(r"{{\rtf1\ansi{{\header {objects}\par}}Hello\par}}");
+    let file = open_bytes(input.into_bytes()).unwrap();
+    assert!(file.get("/body/p[1]").is_ok());
+    assert_eq!(file.get("/ole[1]").unwrap_err().code(), Code::LimitExceeded);
 }

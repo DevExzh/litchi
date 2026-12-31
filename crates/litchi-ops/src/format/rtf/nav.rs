@@ -589,7 +589,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 })))
             },
             (Kind::Document, Kind::Ole) => {
-                let Some(index) = pick(select, package.ole_count()) else {
+                let Some(index) = pick(select, package.ole_count()?) else {
                     return Ok(Lookup::NotApplicable);
                 };
                 Ok(found(index.map(|i| {
@@ -696,6 +696,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
             || parent.kind == Kind::Table && self.skip_tables
         {
             return Ok(Children::empty());
+        }
+        if parent.kind == Kind::Document && kinds.contains(Kind::Ole) {
+            parent.doc.package().ole_count()?;
         }
         let wanted = SPEC.elements[parent.kind as usize]
             .children

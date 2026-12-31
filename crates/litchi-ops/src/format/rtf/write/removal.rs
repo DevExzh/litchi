@@ -98,7 +98,7 @@ impl Removals {
             let count = match axis {
                 Axis::Note(foot) => doc.notes().iter().filter(|n| n.is_footnote == foot).count(),
                 Axis::Comment => doc.annotations().len(),
-                Axis::Ole => doc.ole_count(),
+                Axis::Ole => doc.ole_count().ok()?,
                 Axis::Paragraph
                     if doc.fields().is_empty()
                         && doc.tables().is_empty()

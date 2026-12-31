@@ -52,9 +52,19 @@ impl crate::raw::Tree<'_> {
 
 impl Package {
     /// Number of object destinations across all stories, including linked objects.
-    #[must_use]
-    pub fn ole_count(&self) -> usize {
-        self.raw().text_provenance().objects.len()
+    ///
+    /// # Errors
+    /// Returns a limit error when the combined index would exceed the object limit.
+    pub fn ole_count(&self) -> crate::Result<usize> {
+        let index = self.raw().text_provenance();
+        if index.object_overflow {
+            return Err(crate::error::Ceiling::new(
+                "embedded object count",
+                crate::parser::MAX_OBJECTS,
+            )
+            .exceeded(index.objects.len() + 1));
+        }
+        Ok(index.objects.len())
     }
 
     /// Object at a zero-based source index, including cells, headers and notes.

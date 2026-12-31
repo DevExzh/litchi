@@ -356,7 +356,7 @@ impl Edit {
             },
             InlineChange::RemoveObjects(_) => {
                 crate::edit::run_fields::verify_revisions(&package, &next)?;
-                if next.ole_count() + count != package.ole_count() {
+                if next.ole_count()? + count != package.ole_count()? {
                     return Err(refused());
                 }
             },

@@ -29,13 +29,18 @@ pub(super) struct Description {
     size: Option<u64>,
 }
 
-fn description<'a>(doc: &'a Rtf, index: usize, object: &EmbeddedObject<'_>) -> &'a Description {
+fn description<'a>(
+    doc: &'a Rtf,
+    index: usize,
+    object: &EmbeddedObject<'_>,
+) -> Option<&'a Description> {
+    let count = doc.package().ole_count().ok()?;
     let entries = doc.0.ole.get_or_init(|| {
         let mut slots = Vec::new();
-        slots.resize_with(doc.package().ole_count(), OnceLock::new);
+        slots.resize_with(count, OnceLock::new);
         slots
     });
-    entries[index].get_or_init(|| describe(object))
+    Some(entries.get(index)?.get_or_init(|| describe(object)))
 }
 
 fn describe(object: &EmbeddedObject<'_>) -> Description {
@@ -52,6 +57,7 @@ fn describe(object: &EmbeddedObject<'_>) -> Description {
         return info;
     };
     if !h.is_compound_file() {
+        info.icon = Some(false);
         if h.class_name.eq_ignore_ascii_case(b"Package") {
             if let Some((bytes, name)) = package::native_body(h.native_data) {
                 info.name = crate::extract::basename(&name);
@@ -67,10 +73,13 @@ fn describe(object: &EmbeddedObject<'_>) -> Description {
     };
     // Word includes the same ObjInfo flags it writes in DOC object storages.
     let path = &["\x03ObjInfo"];
-    if matches!(file.stream_len(path), Ok(4 | 6))
+    if !file.exists(path) {
+        info.icon = Some(false);
+    } else if matches!(file.stream_len(path), Ok(4 | 6))
         && let Ok(data) = file.open_stream(path)
         && let [flags, high, ..] = data.as_slice()
         && high & 0x0c == 0
+        && high & 0x30 != 0x20
         && data.get(4).is_none_or(|v| v & 2 == 0)
     {
         info.icon = Some(flags & 0x40 != 0);
@@ -82,18 +91,11 @@ fn describe(object: &EmbeddedObject<'_>) -> Description {
     {
         info.linked |= header[4] & 1 != 0;
     }
-    // The first length-prefixed string after the CompObj header is the
-    // application's display name. Never read the workbook to find its size.
     let path = &["\x01CompObj"];
     if file.stream_len(path).is_ok_and(|len| len <= 65536)
         && let Ok(data) = file.open_stream(path)
-        && let Some((length, text)) = data.get(28..).and_then(|b| b.split_first_chunk::<4>())
-        && let Some(label) = text
-            .get(..u32::from_le_bytes(*length) as usize)
-            .and_then(|s| s.strip_suffix(&[0]))
-            .filter(|s| !s.is_empty() && !s.contains(&0))
     {
-        info.name = Some(litchi_core::binary::parse_windows1252_string(label));
+        info.name = user_type(&data);
     }
     info.size = [
         "Package",
@@ -106,6 +108,47 @@ fn describe(object: &EmbeddedObject<'_>) -> Description {
     .iter()
     .find_map(|name| file.stream_len(&[name]).ok());
     info
+}
+
+// [MS-OLEDS] CompObj. A Unicode user type, when present, supersedes the
+// ANSI label. Walk the clipboard format and optional reserved string by
+// length so that a marker inside either one cannot supply the name.
+fn user_type(stream: &[u8]) -> Option<String> {
+    const UNICODE: u32 = 0x71b2_39f4;
+    fn word(s: &mut &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(s.split_off(..4)?.try_into().ok()?))
+    }
+    let mut s = stream.get(28..)?;
+    let n = word(&mut s)? as usize;
+    let ansi = s.split_off(..n)?;
+    let skip = match word(&mut s)? {
+        0xffff_fffe | 0xffff_ffff => 4,
+        len => len as usize,
+    };
+    s = s.get(skip..)?;
+    if let Some(marker) = word(&mut s) {
+        if marker != UNICODE {
+            s = s.get(marker as usize..)?;
+        }
+        if marker == UNICODE || word(&mut s) == Some(UNICODE) {
+            let n = word(&mut s)? as usize;
+            if n > 1 {
+                let bytes = s.get(..n.checked_mul(2)?)?.strip_suffix(&[0, 0])?;
+                let units = bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&pair| u16::from_le_bytes(pair));
+                let name = char::decode_utf16(units)
+                    .collect::<std::result::Result<String, _>>()
+                    .ok()?;
+                return (!name.contains('\0')).then_some(name);
+            }
+        }
+    }
+    let label = ansi.strip_suffix(&[0])?;
+    (!label.is_empty() && !label.contains(&0))
+        .then(|| litchi_core::binary::parse_windows1252_string(label))
 }
 
 fn extent(
@@ -136,12 +179,12 @@ pub(super) fn value(doc: &Rtf, index: usize, key: usize) -> Option<Value<'_>> {
             Value::Text(std::str::from_utf8(class).ok()?.into())
         },
         2 if !o.name.is_empty() => Value::Text(o.name.as_ref().into()),
-        2 => Value::Text(info().name.as_deref()?.into()),
-        3 => Value::Bool(info().linked),
-        4 => Value::Text(if info().icon? { "icon" } else { "content" }.into()),
+        2 => Value::Text(info()?.name.as_deref()?.into()),
+        3 => Value::Bool(info()?.linked),
+        4 => Value::Text(if info()?.icon? { "icon" } else { "content" }.into()),
         5 => return extent(o.width, o.crop_left, o.crop_right, o.scale_x),
         6 => return extent(o.height, o.crop_top, o.crop_bottom, o.scale_y),
-        7 if !info().linked => Value::Int(i64::try_from(info().size?).ok()?),
+        7 if !info()?.linked => Value::Int(i64::try_from(info()?.size?).ok()?),
         _ => return None,
     })
 }
@@ -154,7 +197,7 @@ pub(super) fn content(doc: &Rtf, index: usize) -> Result<Option<Content>> {
         )
     };
     let object = doc.package().ole_object(index).ok_or_else(invalid)?;
-    if object.data.is_empty() || description(doc, index, object).linked {
+    if object.data.is_empty() || description(doc, index, object).ok_or_else(invalid)?.linked {
         return Ok(None);
     }
     let h = object
@@ -167,4 +210,18 @@ pub(super) fn content(doc: &Rtf, index: usize) -> Result<Option<Content>> {
         return Ok(Some(Content::new(bytes.to_vec(), Some(&name))));
     }
     package::unpack(Content::new(h.native_data.to_vec(), None)).map(Some)
+}
+
+#[cfg(test)]
+#[test]
+fn unicode_user_type_supersedes_ansi() {
+    let mut data = vec![0; 28];
+    data.extend_from_slice(b"\x02\0\0\0?\0\0\0\0\0\0\0\0\0");
+    assert_eq!(user_type(&data).as_deref(), Some("?"));
+    data.extend_from_slice(&0x71b2_39f4_u32.to_le_bytes());
+    data.extend_from_slice(&4_u32.to_le_bytes());
+    for unit in "表📝\0".encode_utf16() {
+        data.extend_from_slice(&unit.to_le_bytes());
+    }
+    assert_eq!(user_type(&data).as_deref(), Some("表📝"));
 }
