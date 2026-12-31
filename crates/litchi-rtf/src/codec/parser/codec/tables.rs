@@ -381,6 +381,7 @@ impl<'a> Parser<'a> {
                 &mut builder.cell_drawings.pictures,
                 builder.table.rows_mut().last_mut(),
             );
+            builder.table.inner_rows = std::mem::take(&mut builder.inner_rows).into();
             builder
                 .table
                 .validate_merges()
@@ -569,13 +570,10 @@ impl<'a> Parser<'a> {
             .map_err(crate::Error::MalformedDocument)?;
         let bytes =
             crate::table::charge_table_bytes(previous_bytes, builder.row.storage_overhead())?;
-        builder
-            .table
-            .inner_rows
-            .push(crate::model::provenance::InnerRow {
-                cells: std::mem::take(&mut builder.sources),
-                definition: start..row_mark,
-            });
+        builder.inner_rows.push(crate::model::provenance::InnerRow {
+            cells: std::mem::take(&mut builder.sources),
+            definition: start..row_mark,
+        });
         builder.table.add_row(std::mem::take(&mut builder.row));
         self.table_bytes = bytes;
         Ok(())

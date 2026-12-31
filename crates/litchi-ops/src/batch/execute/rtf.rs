@@ -10,7 +10,7 @@ use litchi_core::FileFormat;
 
 // Cell paragraphs and runs publish independently, even when the same
 // property on a body paragraph would join a deferred edit.
-pub(super) fn cell_text(item: &BatchItem<'_>) -> bool {
+fn cell_text(item: &BatchItem<'_>) -> bool {
     item.path.as_deref().is_some_and(|path| {
         let mut parts = path.split('/');
         parts.nth(4).is_some_and(|step| {

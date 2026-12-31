@@ -219,3 +219,75 @@ fn column_changes_retain_the_header_owner() {
         raw.ends_with(r"\trowd\cellx1200\cellx2400\pard\intbl A\cell B\cell\row\pard Body\par}")
     );
 }
+
+#[test]
+fn removing_a_cell_never_leaves_its_objects_in_the_next_one() {
+    let objects = [
+        r"{\super\chftn{\footnote\pard\plain\chftn note}}",
+        r"{\*\bkmkstart mark}{\*\bkmkend mark}",
+        r"{\field{\*\fldinst PAGE}{\fldrslt 1}}",
+        r"{\shp{\*\shpinst\shpleft0\shptop0\shpright900\shpbottom900{\sp{\sn shapeType}{\sv 1}}}}",
+        r"{\mmath{\*\moMath{\mr\mscr0 x}}}",
+    ];
+    for object in objects {
+        for content in [format!("{object}A"), format!("A{object}"), object.into()] {
+            let src = format!(
+                r"{{\rtf1\ansi\trowd\trleft0\cellx1500\cellx3000\cellx4500\pard\intbl {{{content}\cell B\cell C\cell }}\row\pard End\par}}"
+            );
+            let file = open_bytes(src.as_bytes()).unwrap();
+            for path in [format!("{ROW}/tc[1]"), COL.to_string()] {
+                match file.remove(&path) {
+                    Ok(next) => {
+                        let raw = String::from_utf8(next.to_bytes().unwrap()).unwrap();
+                        assert!(!raw.contains(object), "{raw}");
+                        assert_eq!(cells(&next), ["B", "C"]);
+                    },
+                    Err(error) => assert_eq!(error.code(), Code::UnsupportedCapability),
+                }
+            }
+            let moved = file.move_to(COL, Placement::End).unwrap();
+            let raw = String::from_utf8(moved.to_bytes().unwrap()).unwrap();
+            assert_eq!(raw.matches(object).count(), 1, "{raw}");
+            assert!(raw.contains(r"\intbl {B\cell C\cell "), "{raw}");
+        }
+    }
+}
+
+#[test]
+fn changing_one_row_does_not_narrow_the_others() {
+    let row = r"\trowd\trleft0\trftsWidth3\trwWidth4500\clbrdrt\brdrtbl\clshdrawnil\cellx1500\clcbpat1\clcbpatraw1\cellx3000\clshdrawnil\cellx4500\pard\intbl A\cell B\cell C\cell\row";
+    let src = format!(r"{{\rtf1\ansi{{\colortbl;\red255\green0\blue0;}}{row}{row}\pard\par}}");
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let raw = |f: &File| String::from_utf8(f.to_bytes().unwrap()).unwrap();
+    let removed = file.remove(&format!("{ROW}/tc[2]")).unwrap();
+    assert_eq!(cells(&removed), ["A", "C", "A", "B", "C"]);
+    assert_eq!(raw(&removed).matches(r"\trwWidth4500").count(), 2);
+    let cell = NewNode::wire("cell").prop(Key::wire("width"), "900");
+    let added = file.add(ROW, cell.at(Placement::Start)).unwrap().file;
+    assert_eq!(raw(&added).matches(r"\trwWidth5400").count(), 1);
+    let column = raw(&file.remove(COL).unwrap());
+    assert_eq!(column.matches(r"\trwWidth3000").count(), 2);
+}
+
+#[test]
+fn many_cell_changes_fit_the_batch_history() {
+    let mut src = String::from(r"{\rtf1\ansi");
+    for i in 0..3000 {
+        src.push_str(&format!(
+            r"\trowd\cellx1500\cellx3000\pard\intbl {i:0200}\cell b{i}\cell\row"
+        ));
+    }
+    src.push_str(r"\pard\par}");
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let items: Vec<_> = (1..=200)
+        .map(|i| {
+            let mut item = BatchItem::new("remove");
+            item.path = Some(format!("{TABLE}/tr[{i}]/tc[1]").into());
+            item
+        })
+        .collect();
+    let done = file.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(cells(done.file()).len(), 5800);
+    let undone = done.patch().inverse().apply(done.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), src.as_bytes());
+}

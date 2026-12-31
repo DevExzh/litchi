@@ -577,8 +577,7 @@ impl File {
                         && (verb == Verb::Move
                             || verb == Verb::Add && (lists.is_none() || item.from.is_some()));
                 #[cfg(feature = "rtf")]
-                let replace = replace
-                    || verb == Verb::Set && matches!(self, File::Rtf(_)) && rtf::cell_text(&item);
+                let replace = replace || matches!(self, File::Rtf(_));
                 if index > 1 && replace {
                     edit.batch_revision(&mut history)?;
                 } else {

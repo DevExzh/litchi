@@ -338,7 +338,7 @@ impl TableChange<'_> {
                         input,
                         places.as_ref().ok_or_else(unsafe_row)?,
                         (t, r),
-                        row,
+                        table,
                         &raw,
                         &mut edits,
                     )?;
@@ -478,15 +478,15 @@ impl TableChange<'_> {
 impl TableChange<'_> {
     fn verify(&self, before: &Package, after: &Package) -> bool {
         // Word repeats the row's table style handle on its cell paragraphs.
-        // Removing that row also removes its otherwise unmodelled style control.
+        // Raw shading and absent borders belong to the cell definitions.
+        // All of them leave with their row or cell.
         let keep = |node: &&crate::opaque::Node| {
             !matches!(
                 self,
                 Self::Remove(_) | Self::DeleteCell(..) | Self::MoveColumn(..)
-            ) || !node
-                .source()
-                .strip_prefix(br"\yts")
-                .is_some_and(|v| v.trim_ascii_end().iter().all(u8::is_ascii_digit))
+            ) || ![br"\yts".as_slice(), br"\cl", br"\brdrtbl"]
+                .iter()
+                .any(|name| node.source().starts_with(name))
         };
         if before.paragraph_count() != after.paragraph_count()
             || before

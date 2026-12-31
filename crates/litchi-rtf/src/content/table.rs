@@ -962,7 +962,7 @@ impl TableEdgeDistances {
 /// A table in an RTF document.
 #[derive(Clone)]
 pub struct Table<'a> {
-    pub(crate) inner_rows: Vec<crate::model::provenance::InnerRow>,
+    pub(crate) inner_rows: std::sync::Arc<[crate::model::provenance::InnerRow]>,
     /// Table rows
     rows: Vec<Row<'a>>,
     /// Explicit table direction from `\taprtl` or `\taprtl0`.
@@ -991,7 +991,7 @@ impl<'a> Table<'a> {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            inner_rows: Vec::new(),
+            inner_rows: std::sync::Arc::default(),
             rows: Vec::new(),
             direction: None,
         }

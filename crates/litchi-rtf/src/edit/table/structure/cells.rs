@@ -11,8 +11,9 @@ use crate::edit::StoryPlaces;
 
 #[derive(Clone, Copy)]
 pub(super) enum Cells<'a> {
-    Insert(usize, &'a str, u16),
-    Delete(usize, Option<i32>),
+    // The last member says whether every row changes.
+    Insert(usize, &'a str, u16, bool),
+    Delete(usize, Option<i32>, bool),
     Move(usize, usize),
 }
 
@@ -20,10 +21,10 @@ impl TableChange<'_> {
     pub(super) fn cells(&self, t: usize, r: usize, width: Option<i32>) -> Option<Cells<'_>> {
         match *self {
             Self::InsertCell(i, j, at, text, width) if i == t && j.is_none_or(|n| n == r) => {
-                Some(Cells::Insert(at, text, width))
+                Some(Cells::Insert(at, text, width, j.is_none()))
             },
             Self::DeleteCell(i, j, at) if i == t && j.is_none_or(|n| n == r) => {
-                Some(Cells::Delete(at, width))
+                Some(Cells::Delete(at, width, j.is_none()))
             },
             Self::MoveColumn(i, from, to) if i == t => Some(Cells::Move(from, to)),
             _ => None,
@@ -93,7 +94,7 @@ impl Cells<'_> {
                 .is_some_and(|c: &crate::Cell<'_>| c.merge().horizontal == Some(Continuation))
         };
         match self {
-            Self::Insert(at, text, w)
+            Self::Insert(at, text, w, _)
                 if count < MAX_TABLE_CELLS_PER_ROW && at <= count && w != 0 =>
             {
                 if continuation(at) && !text.is_empty() {
@@ -101,7 +102,7 @@ impl Cells<'_> {
                 }
                 Ok(None)
             },
-            Self::Delete(at, _) if count > 1 && at < count => {
+            Self::Delete(at, ..) if count > 1 && at < count => {
                 if row
                     .cells()
                     .get(at)
@@ -157,20 +158,36 @@ impl Cells<'_> {
         order
     }
 
+    // Word lays out every row to the width in the first one. Shortening one
+    // row must not narrow the others.
     pub(super) fn plan(
         self,
         input: &str,
         places: &StoryPlaces,
         key: (usize, usize),
-        row: &Row<'_>,
+        table: &crate::Table<'_>,
         words: &[Word<'_>],
         edits: &mut Splices,
     ) -> Result<(), Error> {
+        let row = table.rows().get(key.1).ok_or_else(unsafe_row)?;
+        let widest = match self {
+            Self::Insert(.., false) | Self::Delete(.., false) => table
+                .rows()
+                .iter()
+                .enumerate()
+                .filter(|(r, _)| *r != key.1)
+                .filter_map(|(_, row)| {
+                    let right = row.cells().last()?.right_boundary()?;
+                    right.checked_sub(row.geometry().left_edge_twips().unwrap_or(0))
+                })
+                .max(),
+            _ => None,
+        };
         let cut = self.cut(row)?;
         let order = self.order(row.cell_count(), cut);
         let mut found = false;
         for definition in words.chunk_by(|_, w| !matches!(w.control, C::TableRowDefaults)) {
-            self.definition(input, definition, row, &order, edits)?;
+            self.definition(input, definition, row, &order, widest, edits)?;
             found = true;
         }
         if !found {
@@ -179,7 +196,7 @@ impl Cells<'_> {
         let (t, r) = key;
         let mut add = Vec::new();
         let before = match self {
-            Self::Insert(at, text, _) => {
+            Self::Insert(at, text, ..) => {
                 cell_text(&mut add, text)?;
                 Some(at)
             },
@@ -206,6 +223,7 @@ impl Cells<'_> {
         words: &[Word<'_>],
         row: &Row<'_>,
         order: &[Option<usize>],
+        widest: Option<i32>,
         edits: &mut Splices,
     ) -> Result<(), Error> {
         let first = words
@@ -240,7 +258,7 @@ impl Cells<'_> {
         let mut marker = false;
         let at = match self {
             Self::Insert(i, ..) if role(i) == Some(Continuation) => Some(i),
-            Self::Delete(i, _) if role(i).is_some() => Some(i),
+            Self::Delete(i, ..) if role(i).is_some() => Some(i),
             _ => None,
         };
         if let Some(i) = at {
@@ -259,7 +277,7 @@ impl Cells<'_> {
                 && number(first.1, "clwWidth") == Some(span)
             {
                 let next = match self {
-                    Self::Insert(_, _, width) => {
+                    Self::Insert(_, _, width, _) => {
                         // Inside a Word merge, covered slots take one twip
                         // each and the last boundary carries the full span.
                         if first.2 == 1 {
@@ -269,7 +287,7 @@ impl Cells<'_> {
                         }
                         span + i32::from(width)
                     },
-                    Self::Delete(index, w) => {
+                    Self::Delete(index, w, _) => {
                         let width = if first.2 == 1 {
                             w.ok_or_else(merged)?
                         } else {
@@ -297,7 +315,7 @@ impl Cells<'_> {
         let raw = |r| bytes.get(r).ok_or_else(unsafe_row);
         for (at, old) in order.iter().enumerate() {
             let Some(i) = *old else {
-                let Self::Insert(_, _, width) = self else {
+                let Self::Insert(_, _, width, _) = self else {
                     return Err(unsafe_row());
                 };
                 let index = at.min(parts.len() - 1);
@@ -355,7 +373,10 @@ impl Cells<'_> {
             .checked_sub(left)
             .filter(|n| *n <= 31680 && edge <= 31680)
             .ok_or_else(unsafe_row)?;
-        if number(words, "trftsWidth") == Some(3) && edge != previous {
+        if number(words, "trftsWidth") == Some(3)
+            && edge != previous
+            && widest.is_none_or(|other| width > other)
+        {
             for w in row_words {
                 if w.name == "trwWidth" {
                     edits.push((w.span.clone(), format!(r"\trwWidth{width} ").into_bytes()));
@@ -381,7 +402,7 @@ impl Cells<'_> {
         }
         for (j, (old, y)) in order.iter().zip(b.cells()).enumerate() {
             let Some(i) = *old else {
-                if !matches!(self,Self::Insert(_,s,w) if y.text()==s && y.preferred_width().and_then(|p|p.value())==Some(w))
+                if !matches!(self,Self::Insert(_,s,w,_) if y.text()==s && y.preferred_width().and_then(|p|p.value())==Some(w))
                 {
                     return false;
                 }

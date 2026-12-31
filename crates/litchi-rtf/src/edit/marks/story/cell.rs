@@ -217,7 +217,7 @@ impl StoryPlaces {
             out.extend(std::iter::repeat_n(b'}', usize::from(p.edges.open) + 1));
         }
         // Word can leave the character group open across following cells.
-        // Keep its original controls in place and take only the text and mark.
+        // Keep the controls of the groups that stay open.
         if p.edges.open != 0 {
             let text = self
                 .package
@@ -229,11 +229,36 @@ impl StoryPlaces {
             if text.start < p.range.start || text.end > p.mark.start {
                 return Err(boundary());
             }
-            let mut keep = source
-                .get(p.range.start..text.start)
-                .ok_or_else(boundary)?
-                .to_vec();
-            keep.extend_from_slice(source.get(text.end..p.mark.start).ok_or_else(boundary)?);
+            let mut scanner = Scanner {
+                bytes: source.get(..p.range.end).ok_or_else(boundary)?,
+                pos: p.range.start,
+            };
+            let mut keep = Vec::new();
+            let mut groups = Vec::new();
+            while let Some((item, span)) = scanner.next() {
+                match item {
+                    Item::Open => groups.push(keep.len()),
+                    // Notes, pictures and other closed groups belong to
+                    // the cell and leave with it.
+                    Item::Close => {
+                        if let Some(start) = groups.pop() {
+                            keep.truncate(start);
+                            continue;
+                        }
+                    },
+                    _ if span.start == p.mark.start => continue,
+                    _ => {
+                        for part in [
+                            span.start..span.end.min(text.start),
+                            span.start.max(text.end)..span.end,
+                        ] {
+                            keep.extend_from_slice(source.get(part).unwrap_or_default());
+                        }
+                        continue;
+                    },
+                }
+                keep.extend_from_slice(source.get(span).ok_or_else(boundary)?);
+            }
             return Ok((p.range.clone(), keep));
         }
         let mut keep = controls(&self.package, before, after)?;
