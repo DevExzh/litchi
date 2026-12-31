@@ -10,7 +10,7 @@
 mod breaks;
 pub(crate) mod contents;
 pub(super) mod field;
-mod picture;
+pub(super) mod picture;
 mod review;
 pub(crate) mod section;
 pub(super) mod table;
@@ -384,6 +384,9 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
+        if let Item::Picture(pic) = node.item() {
+            return picture::set(self, pic, props, limits).map(Some);
+        }
         if kind == Kind::Field {
             return field::set(&node, props, limits).map(Some);
         }
@@ -410,41 +413,6 @@ impl Doc {
                 limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
                 table::stage(&mut edit, &node, props, limits)?;
                 operations = props.len();
-            },
-            (Kind::Picture, Item::Picture(pic)) => {
-                let (key, value) = props
-                    .iter()
-                    .next()
-                    .ok_or_else(|| unsupported("a picture needs a source"))?;
-                if props.len() != 1 || !key.as_str().eq_ignore_ascii_case("src") {
-                    return Err(unsupported("set the DOC picture src to replace its bitmap"));
-                }
-                let data = super::objects::source(text(value, "src")?, limits.max_staged_bytes())?;
-                use litchi_doc::body_text::{DrawingDependency, Error::Refused, Refusal};
-                use litchi_doc::package::edit::Error::Body;
-                edit.replace_picture_payload(pic.cp, pic.image.drawing_shape_id(), &data)
-                    .map_err(|err| match err {
-                        Body(Refused(Refusal::DrawingDependency {
-                            dependency: DrawingDependency::PictureGraphCollision,
-                        })) => Error::new(
-                            Code::UnsupportedProperty,
-                            "the DOC picture shares its store entry",
-                        )
-                        .with_property_wire(key.as_str().to_owned())
-                        .with_format(FileFormat::Doc),
-                        Body(Refused(Refusal::DrawingDependency {
-                            dependency: DrawingDependency::UnsupportedPictureGraph,
-                        })) if pic.image.drawing_shape_id().is_some()
-                            && litchi_doc::writer::Picture::new(data).is_ok() =>
-                        {
-                            super::edit::unsupported_property(
-                                key.as_str(),
-                                "use a compatible DOC bitmap of the same format and byte length",
-                            )
-                        },
-                        other => Error::from(other).with_property_wire(key.as_str().to_owned()),
-                    })?;
-                operations += 1;
             },
             (Kind::Hyperlink, Item::Hyperlink(link)) => {
                 let start = link.field.field.start_cp;
@@ -552,7 +520,7 @@ impl Doc {
             .iter()
             .any(|name| kind.eq_ignore_ascii_case(name))
         {
-            return self.add_picture(parent, node, limits).map(Some);
+            return self.add_picture(parent, None, node, limits).map(Some);
         }
         if let Some(added) = self.add_break(parent, node, limits)? {
             return Ok(Some(added));
@@ -880,7 +848,8 @@ impl Doc {
             Kind::Footnote | Kind::Endnote => {
                 return super::edit::notes::remove(&node, limits).map(Some);
             },
-            Kind::Section
+            Kind::Picture
+            | Kind::Section
             | Kind::Hyperlink
             | Kind::Bookmark
             | Kind::Tab
@@ -891,6 +860,9 @@ impl Doc {
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
+            Item::Picture(pic) => edit
+                .remove_picture(pic.cp, pic.image.drawing_shape_id())
+                .map_err(picture::placement_error)?,
             Item::Hyperlink(link) => edit.remove_field(link.field.field.start_cp)?,
             Item::Field(field) => edit.remove_field(field.field.start_cp)?,
             Item::Section(_) => edit.remove_section_break(section_index(&node)?)?,

@@ -267,3 +267,85 @@ fn swap_cannot_assume_an_unresolved_bookmark_ends_before_the_selection() {
     assert!(err.message().contains("bookmark"), "{err}");
     assert!(file.to_bytes().unwrap() == bytes);
 }
+
+#[test]
+fn proofing_boundaries_allow_removing_or_moving_the_final_paragraph() {
+    let doc =
+        open_bytes(include_bytes!("../../../test-data/ole/doc/ThreeColFoot.doc").to_vec()).unwrap();
+    let last = "/body/p[10]";
+    let moved = doc
+        .move_to(last, Placement::before("/body/p[1]").unwrap())
+        .unwrap();
+    check_batch(
+        &doc,
+        r#"[{"command":"move","path":"/body/p[10]","before":"/body/p[1]"}]"#,
+        &moved,
+    );
+    let removed = doc.remove(last).unwrap();
+    check_batch(
+        &doc,
+        r#"[{"command":"remove","path":"/body/p[10]"}]"#,
+        &removed,
+    );
+}
+
+#[test]
+fn after_a_table_stays_before_an_unlisted_section_mark() {
+    use litchi_ops::NewNode;
+    let file = open_bytes(LAYOUT.to_vec()).unwrap();
+    let copy =
+        |at: &'static str| NewNode::copy_from("/body/tbl[1]").at(Placement::before(at).unwrap());
+    let file = file
+        .add(
+            "/body",
+            NewNode::copy_from("/body/tbl[1]").at(Placement::after("/body/p[6]").unwrap()),
+        )
+        .unwrap()
+        .file;
+    let file = file.add("/body", copy("/body/p[7]")).unwrap().file;
+    let after = Placement::after("/body/tbl[2]").unwrap();
+    let moved = file.move_to("/body/tbl[1]", after.clone()).unwrap();
+    let copied = file
+        .add("/body", NewNode::copy_from("/body/tbl[1]").at(after))
+        .unwrap()
+        .file;
+    for (f, count) in [(&moved, 2), (&copied, 3)] {
+        let doc = document(f);
+        let start = doc.sections()[1].start_cp;
+        let tables = doc.tables().unwrap();
+        assert_eq!(tables.len(), count + 1);
+        assert_eq!(tables[count - 1].cp_range().unwrap().end() + 1, start);
+        assert_eq!(tables[count].cp_range().unwrap().start(), start);
+    }
+}
+
+#[test]
+fn removed_paragraphs_clear_only_the_last_copy_of_a_picture() {
+    use litchi_ops::{Key, NewNode, create};
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let file = doc
+        .add(
+            "/body/p[1]",
+            NewNode::wire("picture").prop(
+                Key::wire("src"),
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../test-data/officecli/examples/word/pictures-logo.png"
+                ),
+            ),
+        )
+        .unwrap()
+        .file;
+    let second = file
+        .add("/body", NewNode::copy_from("/body/p[1]"))
+        .unwrap()
+        .file;
+    let one = second.remove("/body/p[1]").unwrap();
+    assert_eq!(one.query("picture").unwrap().count(), 1);
+    let empty = one.remove("/body/p[1]").unwrap();
+    assert!(
+        document(&empty)
+            .data_stream()
+            .is_none_or(|data| data.iter().all(|&n| n == 0))
+    );
+}

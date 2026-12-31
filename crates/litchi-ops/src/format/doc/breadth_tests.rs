@@ -243,7 +243,7 @@ fn replace_inline_and_floating_bitmaps_and_refuse_incompatible_payloads() {
                 props! {Key::wire("src")=>"data:image/png;base64,Zm9v"},
             )
             .unwrap_err();
-        assert_eq!(invalid.code(), crate::Code::UnsupportedCapability);
+        assert_eq!(invalid.code(), crate::Code::InvalidValue);
     }
 }
 
@@ -893,7 +893,7 @@ fn an_embedded_object_preview_reads_its_program_and_refuses_a_new_source() {
     let refused = file
         .set(path, props! {Key::wire("src")=>src.as_str()})
         .unwrap_err();
-    assert_eq!(refused.code(), crate::Code::UnsupportedCapability);
+    assert_eq!(refused.code(), crate::Code::UnsupportedProperty);
     let package = litchi_doc::Package::from_bytes(&source).unwrap();
     let mut edit = package.edit().unwrap();
     let refusal = edit.replace_picture_payload(cp, None, &same).unwrap_err();

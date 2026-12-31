@@ -734,3 +734,6 @@ fn copied_pictures_replay_as_often_as_they_stand_in_the_text() {
         assert_eq!(places(&apply(&blank, dump.items(), mode)), expected);
     }
 }
+
+#[path = "doc_inline_pictures/edit.rs"]
+mod edit;
