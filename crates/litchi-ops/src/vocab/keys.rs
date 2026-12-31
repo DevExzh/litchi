@@ -1437,7 +1437,7 @@ pub const OBJECTS: PropKey<i64> = PropKey::new("objects");
 /// `omml` (string): equation in doc, docx, ppt, pptx, xls, xlsx.
 pub const OMML: PropKey<Text> = PropKey::new("omml");
 
-/// `opacity` (number | string): picture, placeholder, shape, tc, watermark in docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `opacity` (number | string): picture, placeholder, shape, tc, watermark in doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
 /// `operator` (string): conditionalFormatting, dataValidation in ods, xls, xlsb, xlsx.
@@ -1743,7 +1743,7 @@ pub const RIGHT_TO_LEFT: PropKey<bool> = PropKey::new("rightToLeft");
 /// `role` (string, read only): axis in docx, odp, ods, pptx, xls, xlsb, xlsx.
 pub const ROLE: PropKey<Text> = PropKey::new("role");
 
-/// `rotation` (number | string): audio, chart, connector, group, media, model3d, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `rotation` (number | string): audio, chart, connector, group, media, model3d, ole, picture, placeholder, shape, table, textbox, video, watermark in doc, docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
 /// `roundedCorners` (bool): chart in docx, pptx, xlsb, xlsx.
@@ -10420,7 +10420,7 @@ pub mod range {
     use super::*;
 
     /// `arrayformula` (string), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const ARRAYFORMULA: PropKey<Text> = PropKey::new("arrayformula");
 
     /// `border` (enum), scoped to the `range` element.
@@ -10444,7 +10444,7 @@ pub mod range {
     pub const FILL_PATTERN: PropKey<tokens::range::FillPattern> = PropKey::new("fillPattern");
 
     /// `formula` (string), scoped to the `range` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
     /// `merge` (bool), scoped to the `range` element.
@@ -15041,15 +15041,15 @@ pub mod watermark {
     use super::*;
 
     /// `color` (color), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const COLOR: PropKey<Text> = PropKey::new("color");
 
     /// `font` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `height` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const HEIGHT: PropKey<Text> = PropKey::new("height");
 
     /// `image` (string), scoped to the `watermark` element.
@@ -15057,23 +15057,23 @@ pub mod watermark {
     pub const IMAGE: PropKey<Text> = PropKey::new("image");
 
     /// `opacity` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
     /// `rotation` (number), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ROTATION: PropKey<i64> = PropKey::new("rotation");
 
     /// `size` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SIZE: PropKey<Text> = PropKey::new("size");
 
     /// `text` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `width` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const WIDTH: PropKey<Text> = PropKey::new("width");
 }
 

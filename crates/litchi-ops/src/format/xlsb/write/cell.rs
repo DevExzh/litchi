@@ -602,15 +602,7 @@ pub(super) fn assignment_error(error: litchi_xlsb::package::PackageError, key: &
     }
 }
 
-/// Excel displays the two input addresses as TABLE(row, column). This
-/// expression belongs to one output range, even for a single result.
-pub(crate) fn table_arguments(text: &str) -> Option<&str> {
-    let text = text.strip_prefix('=').unwrap_or(text).trim();
-    if !text.get(..5)?.eq_ignore_ascii_case("TABLE") {
-        return None;
-    }
-    text[5..].trim_start().strip_prefix('(')
-}
+pub(crate) use crate::format::workbook::formula_input::table_arguments;
 
 pub(super) fn table_inputs(arguments: &str) -> Result<[Option<super::Reference>; 2]> {
     let invalid = || {

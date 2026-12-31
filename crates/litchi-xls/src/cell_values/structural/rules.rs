@@ -564,10 +564,22 @@ fn range_moves(first: u16, last: u16, shift: AxisShift) -> Option<bool> {
     }
 }
 
+pub(super) fn split_group(what: &str, area: crate::sheet_features::Area) -> Error {
+    let range = litchi_sheet::formula::text::range_text(
+        area.first_row.into(),
+        area.first_column.into(),
+        area.last_row.into(),
+        area.last_column.into(),
+    );
+    Error::UnsupportedFeature(format!(
+        "shift would split {what} {range}, move the whole range together"
+    ))
+}
+
 /// Moves a `Ref` (`rwFirst`, `rwLast`, `colFirst`, `colLast` as bytes) whole,
 /// with `margin` cells before it that must move with it (a data table's
 /// formula row and column). A shift point inside is refused.
-fn patch_ref_whole(range: &mut [u8], shift: AxisShift, margin: u16, _what: &str) -> Result<()> {
+fn patch_ref_whole(range: &mut [u8], shift: AxisShift, margin: u16, what: &str) -> Result<()> {
     let (start, count, insert, limit) = axis(shift);
     let (first, last) = match shift {
         AxisShift::Rows { .. } => (
@@ -605,14 +617,14 @@ fn patch_ref_whole(range: &mut [u8], shift: AxisShift, margin: u16, _what: &str)
             }
             Ok(())
         },
-        None => Err(Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            if margin == 1 {
-                "a row/column shift would split a data table"
-            } else {
-                "a row/column shift through this range would split it"
-            },
+        None => Err(split_group(
+            what,
+            crate::sheet_features::Area::new(
+                binary::read_u16_le_at(range, 0)?,
+                range[4].into(),
+                binary::read_u16_le_at(range, 2)?,
+                range[5].into(),
+            ),
         )),
     }
 }
@@ -629,7 +641,7 @@ pub(super) fn patch_array(
     if payload.len() < 14 {
         return Err(Error::InvalidData("Array record is truncated".into()));
     }
-    patch_ref_whole(&mut payload[0..6], shift, 0, "an array formula's range")?;
+    patch_ref_whole(&mut payload[0..6], shift, 0, "an array formula")?;
     patch_array_formula(payload, shift, edges)
 }
 

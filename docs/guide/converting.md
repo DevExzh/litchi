@@ -118,6 +118,12 @@ sharing an RTF conversion. Litchi counts a control in the Unicode fallback
 as a skipped character. Readers that apply its formatting may hide text
 that remains visible in the converted file.
 
+Cropped bitmaps in RTF files are cut to their visible part in DOCX, ODT and
+DOC. The hidden part is not in the new file, so keep the RTF file if you may
+need it. The report names each such picture. Metafiles, very large pictures
+and pictures beyond a limit for the whole document stay uncropped, which the
+report also names.
+
 For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 `litchi::ConversionLimits::max_xml_attributes` to choose the XML publication
 ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
