@@ -28,6 +28,63 @@ use super::{
     invalid_durable_patch, link_cache, records_of,
 };
 
+impl Patch {
+    // Adding notes to an existing slide still needs the in-memory undo.
+    // A copied notes page has an insertion in the same structural patch.
+    pub(super) fn replayable_resource(&self, rewrite: &super::records::Rewrite) -> bool {
+        use crate::RecordType as T;
+        let record = if rewrite.before.is_empty() {
+            &rewrite.after
+        } else {
+            &rewrite.before
+        };
+        match crate::record_wire::record_type(record).map(T::from) {
+            Ok(T::ExternalOleObjectStg) => true,
+            Ok(T::Notes) => self.structural.iter().any(|change| {
+                let (StructuralChange::Insert(slide) | StructuralChange::Remove(slide)) = change
+                else {
+                    return false;
+                };
+                slide
+                    .payload
+                    .record
+                    .get(32..36)
+                    .is_some_and(|v| v != [0; 4])
+                    && slide.payload.group[0].data.get(12..16) == record.get(16..20)
+            }),
+            _ => false,
+        }
+    }
+
+    pub(super) fn bound_insertions(&self) -> bool {
+        self.formatting.iter().any(|change| {
+            let FormattingChange::Element(element) = change else {
+                return false;
+            };
+            element.rewrites.iter().any(|r| {
+                matches!(r.owner, super::records::Owner::Persist(_)) && r.before.is_empty()
+            })
+        })
+    }
+}
+
+// Resource records are replayed before the structural operations, including
+// resources allocated after a slide. Preserve the assigned IDs in this case.
+// Transfers and ordinary slide insertions continue to use normalized IDs.
+pub(super) fn insertion(
+    payload: &super::SlidePayload,
+    bound: bool,
+) -> std::result::Result<Vec<u8>, PatchError> {
+    if bound {
+        super::encode_payload(payload)
+    } else {
+        super::encode_payload(&super::normalized_payload(payload))
+    }
+    .map_err(|_| PatchError::InvalidText {
+        field: "slide transfer payload",
+    })
+}
+
 /// The precondition holding the record states.
 const KEY: &str = "restore";
 const STREAMS: [(&str, &str); 2] = [("pictures", "Pictures"), ("link-cache", link_cache::STREAM)];

@@ -1,4 +1,5 @@
 pub(super) mod links;
+mod tables;
 use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, DrawingStoryCapture, FormFieldBuilder, ParsedBodyStoryEvent,
@@ -74,6 +75,7 @@ impl Parser<'_> {
         let mut form_field = None;
         let mut data_field = None;
         let mut data_range = None;
+        let mut grid = Vec::new();
         let mut in_instruction;
         let mut in_result;
 
@@ -482,8 +484,10 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                                 Token::Control(_) | Token::Binary(_) => {
-                                    self.text_provenance.discarded_field_result_controls |=
-                                        in_result;
+                                    if in_result {
+                                        self.text_provenance.discarded_field_result_controls = true;
+                                        tables::boundary(&mut grid, token, result.len())?;
+                                    }
                                     self.pos += 1;
                                 },
                             }
@@ -554,6 +558,13 @@ impl Parser<'_> {
             if form_field.is_some() {
                 field_owner = crate::FieldOwner::FormField;
             }
+            let field_position =
+                if field_owner == crate::FieldOwner::Body && self.field_starts_row()? {
+                    field_owner = crate::FieldOwner::TableCell(1);
+                    0
+                } else {
+                    field_position
+                };
             field.owner = field_owner;
             field.position = field_position;
             field.range_end = field_position;
@@ -567,6 +578,9 @@ impl Parser<'_> {
 
             ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();
+            if field.owner == crate::FieldOwner::Body && !grid.is_empty() {
+                self.text_provenance.field_tables.push((field_index, grid));
+            }
             if let crate::field::ParsedFieldCode::Hyperlink(code) = &parsed
                 && let Some(mut link) = link
             {
