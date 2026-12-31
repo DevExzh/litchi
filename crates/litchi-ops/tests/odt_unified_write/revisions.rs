@@ -113,7 +113,7 @@ fn review_crosses_paragraph_and_table_boundaries() {
     );
     assert_eq!(text(&doc, "/revision[2]"), "one\ncell\ntwo");
     let result = review(&doc, "/revision[2]", "reject");
-    assert_eq!(text(&result, "/body/p[1]"), "First word here");
+    assert_eq!(text(&result, "/body/p[1]"), "First  word here");
     assert_eq!(result.query("table").unwrap().count(), 0);
     assert_eq!(result.query("revision").unwrap().count(), 2);
 }

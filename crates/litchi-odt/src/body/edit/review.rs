@@ -1,4 +1,6 @@
 //! Review selected declarations and their live markers together.
+mod spaces;
+
 use super::{AuthoredXmlFragment, Claim, NodeId, toc::split};
 use super::{
     Body, BodyEdits, Kind, Node, Ns, Result, apply_attribute, direct_children, end_tag, open_form,
@@ -130,6 +132,7 @@ fn restore(deletion: &str, parent: Node<'_>) -> Result<String> {
         out.push_str(&inner[start..last.end]);
         out.push_str(parent.start_tag());
     }
+    spaces::protect_leading(p, &mut out);
     Ok(out)
 }
 
@@ -287,6 +290,7 @@ impl BodyEdits {
         }
         let mut open: Option<(usize, Range<usize>, Node<'_>)> = None;
         let mut nested = Vec::new();
+        let first_marker = self.reviews.len();
 
         for (marker, parent, direct) in &index.markers {
             let mut span = source(marker);
@@ -432,7 +436,7 @@ impl BodyEdits {
         if open.is_some() || selected.iter().any(|v| v.as_ref().is_none_or(|c| !c.found)) {
             return Err(unsupported());
         }
-        Ok(())
+        spaces::protect(self, body, first_marker)
     }
     /// A change mark belongs to the unchanged text beside the replacement. A
     /// longer prefix must move the mark, including the formatting inside it.

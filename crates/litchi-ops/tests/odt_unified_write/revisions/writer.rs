@@ -101,3 +101,60 @@ fn noncanonical_archive_keeps_audited_splices_for_reviews_and_adjacent_text() {
         }
     }
 }
+
+#[test]
+fn removing_text_retains_spaces_across_invisible_marks_and_span_boundaries() {
+    for (left, right, expected) in [
+        ("Alpha ", " two", "Alpha  two"),
+        ("", " two", " two"),
+        (
+            "<text:span>Alpha </text:span>",
+            "<text:span> two</text:span>",
+            "Alpha  two",
+        ),
+        ("Alpha", " two", "Alpha two"),
+    ] {
+        for (kind, action) in [("insertion", "reject"), ("deletion", "accept")] {
+            let file = document(
+                "",
+                &format!(
+                    r#"<text:tracked-changes><text:changed-region text:id="a"><text:{kind}><office:change-info/></text:{kind}></text:changed-region></text:tracked-changes><text:p>{left}<text:change-start text:change-id="a"/>one<text:change-end text:change-id="a"/>{right}</text:p>"#
+                ),
+            );
+            assert_eq!(
+                text(&review(&file, "/revision", action), "/body/p[1]"),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn rejecting_a_replacement_in_two_calls_keeps_the_space_after_the_deletion() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes><text:changed-region text:id="a"><text:insertion><office:change-info/></text:insertion></text:changed-region><text:changed-region text:id="b"><text:deletion><office:change-info/><text:p>one</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>Alpha <text:change-start text:change-id="a"/>uno<text:change-end text:change-id="a"/><text:change text:change-id="b"/> two</text:p>"#,
+    );
+    let retained = review(&file, "/revision[1]", "reject");
+    assert_eq!(text(&retained, "/body/p[1]"), "Alpha  two");
+    assert_eq!(
+        text(&review(&retained, "/revision", "reject"), "/body/p[1]"),
+        "Alpha one two"
+    );
+    assert_eq!(
+        text(&review(&file, "/revision", "reject"), "/body/p[1]"),
+        "Alpha one two"
+    );
+}
+
+#[test]
+fn restored_leading_space_does_not_merge_with_the_live_prefix() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes><text:changed-region text:id="a"><text:deletion><office:change-info/><text:p> one</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>Alpha <text:change text:change-id="a"/> two</text:p>"#,
+    );
+    assert_eq!(
+        text(&review(&file, "/revision", "reject"), "/body/p[1]"),
+        "Alpha  one two"
+    );
+}
