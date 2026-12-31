@@ -213,14 +213,18 @@ fn external_media_edits_publish_replay_and_invert_exactly() {
     );
     assert_eq!(movie_path(&source, id), original);
     assert_eq!(slide_texts(commit.package()), slide_texts(&source));
-    // The patch is record-sized: the append-only publisher appends the
-    // rewritten document container and touches a few header, FAT and directory
-    // sectors; the patch carries only those, never the whole package.
+    // The inverse must also restore the samples zeroed in the old document.
+    let view = source.presentation().unwrap();
+    let sounds = view.sound_inventory().unwrap().unwrap();
+    let samples = sounds.sounds[0].data;
+    let saved = commit.package().presentation().unwrap();
+    assert!(saved.sound_inventory().unwrap().unwrap().sounds[0].data == samples);
     let changed = commit.patch().changed_bytes();
     let grown = commit.patch().target_len() - source_bytes.len();
-    assert!(changed >= grown);
+    assert!(changed >= grown + samples.len());
+    let other = changed - samples.len();
     assert!(
-        changed <= grown + 8 * 512 && changed.saturating_mul(2) < source_bytes.len(),
+        other <= grown + 8 * 512 && other.saturating_mul(2) < source_bytes.len(),
         "a one-path patch spans {changed} of {} bytes (grown by {grown})",
         source_bytes.len()
     );

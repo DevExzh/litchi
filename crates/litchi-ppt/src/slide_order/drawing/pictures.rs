@@ -1,5 +1,6 @@
 //! Replace picture-frame BLIPs without changing any other consumers of a slot.
 mod add;
+pub(in crate::slide_order) mod media;
 mod ole;
 use std::collections::HashMap;
 

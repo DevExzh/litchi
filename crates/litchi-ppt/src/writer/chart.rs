@@ -504,7 +504,7 @@ pub(crate) struct ChartFrame {
     /// External-object identifier referenced by the frame's `ExObjRefAtom`.
     ex_obj_id: u32,
     pub(crate) preview: Option<super::PictureId>,
-    pub(super) media: bool,
+    pub(crate) media: bool,
     pub(super) hidden: bool,
     pub(crate) ole: bool,
     pub(super) position: Option<super::MediaPosition>,
