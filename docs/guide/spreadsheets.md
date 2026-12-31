@@ -393,7 +393,7 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
-## Moving XLSX sheets
+## Moving and removing XLSX sheets
 
 `SUM(Jan:Mar!A1)` includes every sheet from Jan through Mar in tab order.
 With Jan, Feb and Mar in that order, moving Jan after Mar changes the
@@ -406,6 +406,14 @@ Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
 When legacy change tracking is on, add, rename or move sheets in Excel so
 it can record the changes in the workbook’s revision history.
+
+Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
+delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
+cells and removes the chart and drawing parts that no other tab uses.
+Local names on the remaining sheets keep their scope. If the deleted tab
+was active, the next visible tab becomes active, or the previous one if
+there is no next tab.
+Keep at least one visible tab. Use Excel to delete macro and dialog sheets.
 
 ## Shifting XLSX cells
 

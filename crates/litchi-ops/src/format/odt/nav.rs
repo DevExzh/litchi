@@ -340,6 +340,12 @@ impl<'f> Nav<'f> {
                     found(index, &|index| Part::Toc(count(index)))
                 }
             },
+            (Kind::Body, _, Kind::Chart | Kind::Ole) => {
+                let Some(index) = pick(select, odt.parts()?.objects.count(kind)) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                found(index, &|index| Part::Object(count(index)))
+            },
             (Kind::Body, _, Kind::Shape | Kind::Equation) => {
                 let total = if kind == Kind::Shape {
                     parts::shape_count(odt)?

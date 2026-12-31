@@ -312,12 +312,17 @@ impl Assignments {
 /// The `office:version` of the package's `content.xml` root, so a created
 /// `meta.xml` declares the same version (`1.3` when absent).
 fn content_version(package: &OwnedPackage) -> Result<String, Error> {
-    const FALLBACK: &str = "1.3";
-    if !package.has_file("content.xml")? {
-        return Ok(FALLBACK.to_owned());
-    }
-    let content = package.get_file("content.xml")?;
-    let mut reader = NsReader::from_reader(content.as_slice());
+    let version = if package.has_file("content.xml")? {
+        stated_version(&package.get_file("content.xml")?)?
+    } else {
+        None
+    };
+    Ok(version.unwrap_or_else(|| "1.3".to_owned()))
+}
+
+/// The `office:version` that the root element of an ODF part states.
+pub(crate) fn stated_version(content: &[u8]) -> Result<Option<String>, Error> {
+    let mut reader = NsReader::from_reader(content);
     let mut buffer = Vec::new();
     loop {
         let event = reader
@@ -337,13 +342,13 @@ fn content_version(package: &OwnedPackage) -> Result<String, Error> {
                                 .bytes()
                                 .all(|byte| byte.is_ascii_digit() || byte == b'.')
                         {
-                            return Ok(value.to_owned());
+                            return Ok(Some(value.to_owned()));
                         }
                     }
                 }
-                return Ok(FALLBACK.to_owned());
+                return Ok(None);
             },
-            Event::Eof => return Ok(FALLBACK.to_owned()),
+            Event::Eof => return Ok(None),
             _ => buffer.clear(),
         }
     }
