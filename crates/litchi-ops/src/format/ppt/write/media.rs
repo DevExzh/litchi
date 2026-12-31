@@ -236,7 +236,11 @@ impl Input {
         ) {
             return Err(error(
                 Code::UnsupportedProperty,
-                "replace a sound with a sound or a movie with a movie",
+                if kind == Kind::Video {
+                    "a video frame needs a movie file"
+                } else {
+                    "an audio frame needs a sound file"
+                },
                 "src",
             ));
         }

@@ -431,3 +431,19 @@ fn wave_samples_do_not_use_the_review_metadata_budget() {
 }
 #[path = "ppt_media/released.rs"]
 mod released;
+
+#[test]
+fn wrong_media_kind_names_the_source_and_expected_type() {
+    let deck = blank();
+    let wave = source();
+    for (kind, path, expected) in [
+        ("video", wave.as_str(), "movie"),
+        ("audio", "show.mp4", "sound"),
+    ] {
+        let error = deck.apply(add(kind, path)).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("path"));
+        assert!(error.to_string().contains(expected));
+        assert!(!error.to_string().contains("replace"));
+    }
+}
