@@ -724,8 +724,13 @@ impl<'a> Props<'a> {
                                 .0
                                 .styles
                                 .read(&slide, shape.id(), node.file.reader()?)?;
-                        if item.path.len() > 1 && !space.is_identity() {
-                            style.place_member(space, node.anchor_bounds());
+                        if item.path.len() > 1
+                            && let Some(map) = litchi_ppt::shapes::GroupTransform::enclosing(
+                                &item.source,
+                                &item.path[..item.path.len() - 1],
+                            )
+                        {
+                            style.place_member(map, node.anchor_bounds());
                         }
                         if kind == Kind::Connector {
                             style.connections(&slide, shape.id());
