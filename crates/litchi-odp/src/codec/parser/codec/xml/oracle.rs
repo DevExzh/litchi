@@ -102,6 +102,9 @@ impl Parser {
         let mut current_notes_has_paragraph = false;
         let mut in_notes = false;
         let mut notes_custom_shape = None;
+        // A direct listener container can occur once on each notes drawing,
+        // including groups. Consume its slot when the container opens.
+        let mut notes_listeners = Vec::new();
         let mut current_slide_has_segment = false;
         let mut current_transition: Option<Transition> = None;
         let mut current_animations = Vec::new();
@@ -191,8 +194,20 @@ impl Parser {
                             in_slide = true;
                         },
                         Element::Notes if in_slide => in_notes = true,
-                        Element::Shape(ShapeElement::CustomShape) if in_notes => {
-                            notes_custom_shape = Some(element_depth);
+                        Element::Shape(shape) if in_notes => {
+                            if matches!(shape, ShapeElement::CustomShape) {
+                                notes_custom_shape = Some(element_depth);
+                            }
+                            if !Self::drawing_kind(shape).is_three_dimensional() {
+                                notes_listeners.push(element_depth);
+                            }
+                        },
+                        Element::EventListeners
+                            if in_notes && notes_listeners.last() == Some(&(element_depth - 1)) =>
+                        {
+                            notes_listeners.pop();
+                            Self::parse_event_listeners(&mut reader, &mut discarded_collector)?;
+                            element_depth = Self::rewind_consumed_subtree(element_depth);
                         },
                         Element::EnhancedGeometry
                             if notes_custom_shape == Some(element_depth - 1) =>
@@ -690,6 +705,11 @@ impl Parser {
                             }
                             slide_index += 1;
                         },
+                        Element::EventListeners
+                            if in_notes && notes_listeners.last() == Some(&element_depth) =>
+                        {
+                            notes_listeners.pop();
+                        },
                         Element::EnhancedGeometry if notes_custom_shape == Some(element_depth) => {
                             notes_custom_shape = None;
                             Self::exact_geometry_attributes(&reader, element)?;
@@ -1066,6 +1086,9 @@ impl Parser {
                         continue;
                     }
                     if in_notes {
+                        if notes_listeners.last() == Some(&(element_depth + 1)) {
+                            notes_listeners.pop();
+                        }
                         if notes_custom_shape == Some(element_depth + 1) {
                             notes_custom_shape = None;
                         }
