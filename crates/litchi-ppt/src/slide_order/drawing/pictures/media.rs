@@ -191,6 +191,9 @@ impl Transaction {
     ) -> Result<Target> {
         let (reader, index) = self.located(slide)?;
         let page = reader.slide_at(index)?.ok_or_else(missing)?;
+        if settings.volume.is_some() {
+            timing::check_volume(&page)?;
+        }
         let shapes = page.shapes()?;
         let persist = self.working.document.slides()[index].persist_id();
         let before = reader.record_bytes_in_snapshot(persist)?;

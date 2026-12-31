@@ -328,3 +328,74 @@ fn add_on_writer_transition_slides() {
         assert_eq!(read(&click, MOVIE, "autoPlay"), "false");
     }
 }
+
+#[test]
+fn volume_on_legacy_animation_slides_is_named_and_skippable() {
+    use litchi_ppt::{
+        Builder,
+        animation::{AnimationInfo, LegacyAnimationAtom, LegacyAnimationBuild},
+    };
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 240, 40, "First")
+        .unwrap();
+    let mut info = AnimationInfo::new();
+    info.legacy_atom = Some(LegacyAnimationAtom {
+        build_type: LegacyAnimationBuild::OneBuild,
+        order_id: 1,
+        ..Default::default()
+    });
+    builder.set_shape_animation(slide, 0, info).unwrap();
+    let package = builder.build().unwrap();
+    let original = package.to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(original.clone()).unwrap();
+    let mut create = add("video", "show.mp4");
+    create.props = Some(Props::from_wire([
+        ("src", "show.mp4"),
+        ("VOLume", "35"),
+        ("name", "Clip"),
+    ]));
+    let mut change = BatchItem::new("set");
+    change.path = Some(MOVIE.into());
+    change.props = Some(Props::from_wire([("name", "Changed"), ("Volume", "20")]));
+    let error = file.apply(&create).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("VOLume"));
+    for mode in MODES {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let result = file.batch_with([&create, &change], &options).unwrap();
+        assert!(
+            matches!(result.value(),[ItemResult::Applied(a),ItemResult::Applied(b)] if a.warnings[0].property_wire()==Some("VOLume") && b.warnings[0].property_wire()==Some("Volume"))
+        );
+        assert_eq!(read(result.file(), MOVIE, "name"), "Changed");
+        let edited = litchi_ppt::Package::from_bytes(&result.file().to_bytes().unwrap())
+            .unwrap()
+            .presentation()
+            .unwrap();
+        let page = edited.slide_at(0).unwrap().unwrap();
+        assert_eq!(
+            page.animations().unwrap()[0].animation.legacy_atom,
+            package
+                .presentation()
+                .unwrap()
+                .slide_at(0)
+                .unwrap()
+                .unwrap()
+                .animations()
+                .unwrap()[0]
+                .animation
+                .legacy_atom
+        );
+        assert!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == original
+        );
+    }
+}

@@ -776,6 +776,8 @@ to play on click. `loop` repeats the clip, `rewind` returns it to the start
 and `hide` requests that the frame be hidden while stopped. With click
 playback, PowerPoint keeps the hide setting in the file and reports
 the poster as visible through automation. `volume` uses the PPTX scale below.
+If PowerPoint is using the slide’s legacy animations, resave the slide in
+PowerPoint before setting its volume.
 Use `playAcrossSlides=true` to continue across slides, or `stopAfterSlides`
 for an explicit count up to 999. Zero stops playback on slide advance.
 Use `/slide[1]/media[1]` for the first clip of either kind. Replacing the

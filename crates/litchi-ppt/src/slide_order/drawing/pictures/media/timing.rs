@@ -18,6 +18,39 @@ pub(super) fn conflict() -> super::Error {
     unsupported("the clip shares an animation sequence. Separate the effects in PowerPoint")
 }
 
+/// If the extended tree is absent or stale, PowerPoint plays the legacy
+/// effects and ignores the volume. Refreshing the hash alone would
+/// suppress every legacy effect that is missing from the tree.
+pub(super) fn check_volume(page: &Slide<'_>) -> Result<()> {
+    let animations = page.animations()?;
+    if animations.is_empty() {
+        return Ok(());
+    }
+    let mut expected = Hash10::from_animations(animations)?.hash();
+    for shape in page.shapes()? {
+        if shape
+            .as_media_frame()
+            .and_then(|p| p.external_object_id())
+            .is_some()
+            && !animations.iter().any(|a| a.shape_id == shape.id())
+        {
+            expected ^= Hash10::media(shape.id(), None)?;
+        }
+    }
+    if page
+        .animation_extension()?
+        .and_then(|ext| ext.animation_hash)
+        .unwrap_or_default()
+        != expected
+    {
+        return Err(super::Error::Refused(super::Refusal::UnsupportedElement {
+            element: "volume",
+            reason: "PowerPoint ignores volume on this slide with legacy animations. Resave the slide in PowerPoint first",
+        }));
+    }
+    Ok(())
+}
+
 pub(in crate::slide_order) fn legacy(
     slide: &Slide<'_>,
     id: u32,
