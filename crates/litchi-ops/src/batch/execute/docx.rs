@@ -347,11 +347,14 @@ pub(super) fn stories(
         .props
         .as_ref()
         .ok_or_else(|| super::missing("missing Word stories"))?;
-    let (_, changed) = edit.isolated(|edit| edit.docx_stories(props, &lists.ids))?;
+    let (warnings, changed) = edit.isolated(|edit| edit.docx_stories(props, &lists.ids))?;
     Ok(Applied {
         path: None,
         changed,
-        warnings: Box::default(),
+        warnings: match edit.wire_item {
+            Some(index) => warnings.into_iter().map(|w| w.with_item(index)).collect(),
+            None => warnings.into_boxed_slice(),
+        },
         found: 0,
     })
 }

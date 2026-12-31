@@ -91,7 +91,7 @@ impl Docx {
         &self,
         props: &Props<'_>,
         lists: &std::collections::HashMap<i64, i64>,
-    ) -> Result<Commit> {
+    ) -> Result<(Commit, Vec<Error>)> {
         self.edit_policy()?;
         let package = match self.owner() {
             DocxOwner::Eager(p) => p.clone(),
@@ -121,11 +121,9 @@ impl Docx {
         opc.get_part_mut(&document)?
             .set_blob_shared(Arc::clone(&after));
         let changed = edit.commit()?.into_package();
-        Ok(Commit::from_main(
-            self.adopt_eager_package(changed),
-            before,
-            after,
-            1,
+        Ok((
+            Commit::from_main(self.adopt_eager_package(changed), before, after, 1),
+            admitted.warnings,
         ))
     }
 }

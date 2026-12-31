@@ -6,7 +6,7 @@ use serde_json::json;
 const MAIN: &str = "word/document.xml";
 const STYLES: &str = "word/styles.xml";
 
-fn styled() -> litchi_ops::File {
+pub(super) fn styled() -> litchi_ops::File {
     let file = modify(&blank(), STYLES, |s| {
         s.replace("</w:styles>", r#"<w:style w:type="table" w:styleId="Report"><w:name w:val="Report"/>
         <w:tblPr><w:tblBorders><w:top w:val="double" w:sz="14"/></w:tblBorders>
@@ -104,10 +104,12 @@ fn styles_cannot_replace_staged_edits_or_link_to_external_parts() {
         ("type", "paragraph"),
     ]));
     items.insert(1, add);
-    let err = blank().batch(&items, BatchMode::Atomic).unwrap_err();
-    assert_eq!(err.property_wire(), Some("styles"), "{err:?}");
-    let best = blank().batch(&items, BatchMode::BestEffort).unwrap();
-    assert!(best.file().get("/styles/Keep").is_ok());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = blank().batch(&items, mode).unwrap().into_file();
+        assert!(copy.get("/styles/Keep").is_ok());
+        assert!(copy.get("/styles/Report").is_ok());
+        assert_eq!(copy.text().unwrap(), file.text().unwrap());
+    }
     let bad =
         format!(r#"<w:styles {NS}><w:style w:type="table" w:styleId="X" r:id="rId1"/></w:styles>"#);
     refuses(
@@ -236,14 +238,9 @@ fn absent_template_parts_remain_absent_and_can_be_undone() {
                 litchi_ops::Props::from_wire([("compatibility.mode", "15")]),
             )
             .unwrap();
-        let result = changed.batch(super::import(props.clone()), mode);
-        match mode {
-            BatchMode::Atomic => assert_eq!(result.unwrap_err().property_wire(), Some("settings")),
-            _ => assert_eq!(
-                result.unwrap().file().to_bytes().unwrap(),
-                changed.to_bytes().unwrap()
-            ),
-        }
+        let result = changed.batch(super::import(props.clone()), mode).unwrap();
+        assert!(result.file().text().unwrap().contains("Report"));
+        assert!(parts(&changed, "word/settings.xml") == parts(result.file(), "word/settings.xml"));
     }
 }
 

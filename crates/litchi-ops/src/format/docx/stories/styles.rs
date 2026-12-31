@@ -5,6 +5,8 @@ use super::{Arc, Docx, OpcPackage, Result, Stories, admission::error, part, rt};
 use crate::format::docx::{nav, parts};
 use litchi_docx::styles::{Type, catalog::Catalog};
 
+mod merge;
+
 // Compare the reader's projection on both sides. The markup compatibility
 // pass may have expanded empty tags from the stored template.
 fn template_section(xml: &[u8]) -> Result<bool> {
@@ -127,16 +129,23 @@ impl Stories {
     }
 }
 
-/// Match only untouched template parts. In particular, a missing theme
-/// leaves the choice of default fonts to Word. The template would impose
-/// its own fonts and language instead.
-pub(super) fn install(opc: Option<&mut OpcPackage>, key: &str, xml: Option<&str>) -> Result<()> {
-    let data = xml.map(|s| Arc::new(s.as_bytes().to_vec()));
+/// Replace only untouched template parts. An existing document or a
+/// previous batch item can supply its own styles, theme and settings.
+pub(super) fn install(
+    opc: Option<&mut OpcPackage>,
+    key: &str,
+    xml: Option<&str>,
+    warnings: &mut Vec<crate::Error>,
+) -> Result<()> {
+    let mut data = xml.map(|s| Arc::new(s.as_bytes().to_vec()));
+    let mut styles = None;
     let (name, relation) = match key {
         "styles" => {
             if let Some(data) = &data {
-                Catalog::from_xml(Arc::clone(data))
-                    .map_err(|_| error(key, "invalid DOCX style definitions"))?;
+                styles = Some(
+                    Catalog::from_xml(Arc::clone(data))
+                        .map_err(|_| error(key, "invalid DOCX style definitions"))?,
+                );
             }
             ("styles.xml", rt::STYLES)
         },
@@ -153,8 +162,25 @@ pub(super) fn install(opc: Option<&mut OpcPackage>, key: &str, xml: Option<&str>
     let Some(opc) = opc else { return Ok(()) };
     let fresh = litchi_docx::Package::new()?;
     let original = fresh.opc_package().get_part(&part(name)?)?;
-    let changed = || error(key, "replay requires the unmodified DOCX template part");
+    let changed = || {
+        error(
+            key,
+            "cannot resolve the destination template part for replay",
+        )
+    };
     let main = opc.main_document_part()?;
+    if !main.rels().iter().any(|r| r.reltype() == relation) {
+        if let Some(data) = data {
+            let owner = main.partname().clone();
+            let target = part(name)?;
+            if opc.contains_part(&target) {
+                return Err(changed());
+            }
+            opc.try_add_owned_xml_part_bytes(target, original.content_type().to_owned(), data)?;
+            opc.get_part_mut(&owner)?.relate_to(name, relation);
+        }
+        return Ok(());
+    }
     let rel = main
         .rels()
         .part_with_reltype(relation)
@@ -166,10 +192,18 @@ pub(super) fn install(opc: Option<&mut OpcPackage>, key: &str, xml: Option<&str>
         || current.blob() != original.blob()
         || !current.rels().is_empty()
     {
-        return Err(changed());
+        // Existing settings, themes and defaults take precedence. The
+        // document may refer to new styles, so retain those definitions.
+        let Some(source) = styles else { return Ok(()) };
+        let existing = Catalog::from_xml(current.blob_arc()).map_err(|_| changed())?;
+        let Some(merged) = merge::missing(&existing, &source, warnings)? else {
+            return Ok(());
+        };
+        data = Some(Arc::new(merged));
     }
     if let Some(data) = data {
-        opc.try_replace_owned_xml_part_bytes(&target, original.blob(), data)
+        let before = current.blob_arc();
+        opc.try_replace_owned_xml_part_bytes(&target, &before, data)
             .map_err(|_| changed())?;
     } else {
         let (id, owner) = (rel.r_id().to_owned(), main.partname().clone());
