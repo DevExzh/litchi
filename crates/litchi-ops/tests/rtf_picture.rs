@@ -389,3 +389,17 @@ fn fallback_can_be_selected_replaced_and_removed_as_one_picture() {
         );
     }
 }
+
+#[test]
+fn matching_text_offsets_across_a_note_do_not_pair_two_pictures() {
+    let input = br"{\rtf1 A{\*\shppict{\pict\pngblip 00}}{\footnote Test}{\nonshppict{\pict\jpegblip ffd8ffd9}}B}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    assert_eq!(file.query("image").unwrap().count(), 2);
+    let edited = file.set(FIRST, wire_props! {"alt"=>"First"}).unwrap();
+    assert!(
+        edited
+            .to_bytes()
+            .unwrap()
+            .ends_with(br"{\footnote Test}{\nonshppict{\pict\jpegblip ffd8ffd9}}B}")
+    );
+}
