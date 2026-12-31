@@ -12,18 +12,18 @@ use crate::edit::StoryPlaces;
 #[derive(Clone, Copy)]
 pub(super) enum Cells<'a> {
     Insert(usize, &'a str, u16),
-    Delete(usize),
+    Delete(usize, Option<i32>),
     Move(usize, usize),
 }
 
 impl TableChange<'_> {
-    pub(super) fn cells(&self, t: usize, r: usize) -> Option<Cells<'_>> {
+    pub(super) fn cells(&self, t: usize, r: usize, width: Option<i32>) -> Option<Cells<'_>> {
         match *self {
             Self::InsertCell(i, j, at, text, width) if i == t && j.is_none_or(|n| n == r) => {
                 Some(Cells::Insert(at, text, width))
             },
             Self::DeleteCell(i, j, at) if i == t && j.is_none_or(|n| n == r) => {
-                Some(Cells::Delete(at))
+                Some(Cells::Delete(at, width))
             },
             Self::MoveColumn(i, from, to) if i == t => Some(Cells::Move(from, to)),
             _ => None,
@@ -39,6 +39,35 @@ fn merged() -> Error {
 }
 
 impl TableChange<'_> {
+    // Word can place the first boundary one twip into a merge. In
+    // that case only the unmerged rows tell us which width to remove.
+    pub(super) fn deleted_width(&self, t: usize, rows: &[Row<'_>]) -> Option<i32> {
+        let Self::DeleteCell(table, _, at) = *self else {
+            return None;
+        };
+        if t != table {
+            return None;
+        }
+        let mut width = None;
+        for row in rows {
+            let cell = row.cells().get(at)?;
+            if cell.merge().horizontal.is_some() {
+                continue;
+            }
+            let left = if at == 0 {
+                row.geometry().left_edge_twips().unwrap_or(0)
+            } else {
+                row.cells().get(at - 1)?.right_boundary()?
+            };
+            let w = cell.right_boundary()?.checked_sub(left)?;
+            if w <= 0 || width.is_some_and(|old| old != w) {
+                return None;
+            }
+            width = Some(w);
+        }
+        width
+    }
+
     pub(super) fn check_cells(&self, row: &Row<'_>) -> Result<(), Error> {
         if let TableChange::InsertCell(_, Some(_), at, ..) | TableChange::DeleteCell(_, Some(_), at) =
             *self
@@ -72,7 +101,7 @@ impl Cells<'_> {
                 }
                 Ok(None)
             },
-            Self::Delete(at) if count > 1 && at < count => {
+            Self::Delete(at, _) if count > 1 && at < count => {
                 if row
                     .cells()
                     .get(at)
@@ -123,7 +152,7 @@ impl Cells<'_> {
         match self {
             Self::Insert(at, ..) => order.insert(at, None),
             Self::Move(from, to) => order.insert(to, Some(from)),
-            Self::Delete(_) => {},
+            Self::Delete(..) => {},
         }
         order
     }
@@ -154,7 +183,7 @@ impl Cells<'_> {
                 cell_text(&mut add, text)?;
                 Some(at)
             },
-            Self::Delete(_) => None,
+            Self::Delete(..) => None,
             Self::Move(from, to) => Some(to + usize::from(from < to)),
         };
         let position = before
@@ -206,6 +235,52 @@ impl Cells<'_> {
         if parts.len() != row.cell_count() {
             return Err(unsafe_row());
         }
+        let role = |i: usize| row.cells().get(i).and_then(|c| c.merge().horizontal);
+        let mut resize = None;
+        let at = match self {
+            Self::Insert(i, ..) if role(i) == Some(Continuation) => Some(i),
+            Self::Delete(i, _) if role(i).is_some() => Some(i),
+            _ => None,
+        };
+        if let Some(i) = at {
+            let mut head = i;
+            while role(head) == Some(Continuation) {
+                head = head.checked_sub(1).ok_or_else(merged)?;
+            }
+            let mut tail = head;
+            while role(tail + 1) == Some(Continuation) {
+                tail += 1;
+            }
+            let first = parts.get(head).ok_or_else(merged)?;
+            let span = parts.get(tail).ok_or_else(merged)?.4 - (first.4 - first.2);
+            if head < tail
+                && number(first.1, "clftsWidth") == Some(3)
+                && number(first.1, "clwWidth") == Some(span)
+            {
+                let next = match self {
+                    Self::Insert(_, _, width) => span + i32::from(width),
+                    Self::Delete(index, w) => {
+                        let width = if first.2 == 1 {
+                            w.ok_or_else(merged)?
+                        } else {
+                            parts.get(index).ok_or_else(merged)?.2
+                        };
+                        let cut = self.cut(row)?.ok_or_else(merged)?;
+                        let last = if tail == cut { tail - 1 } else { tail };
+                        let delta = parts.get(cut).ok_or_else(merged)?.2 - width;
+                        let remaining = parts.get_mut(last).ok_or_else(merged)?;
+                        remaining.2 = remaining
+                            .2
+                            .checked_add(delta)
+                            .filter(|n| *n > 0)
+                            .ok_or_else(merged)?;
+                        span - width
+                    },
+                    _ => return Err(merged()),
+                };
+                resize = Some((head, next));
+            }
+        }
         let mut out = Vec::new();
         let mut edge = left;
         let bytes = input.as_bytes();
@@ -235,27 +310,19 @@ impl Cells<'_> {
                 continue;
             };
             let (range, controls, width, last, original) = parts.get(i).ok_or_else(unsafe_row)?;
-            let unmerge = row
-                .cells()
-                .get(i)
-                .ok_or_else(unsafe_row)?
-                .merge()
-                .horizontal
-                == Some(First)
-                && !order.get(at + 1).is_some_and(|next| {
-                    next.is_none_or(|j| {
-                        row.cells()
-                            .get(j)
-                            .is_some_and(|x| x.merge().horizontal == Some(Continuation))
-                    })
-                });
+            let unmerge = role(i) == Some(First)
+                && !order
+                    .get(at + 1)
+                    .is_some_and(|next| next.is_none_or(|j| role(j) == Some(Continuation)));
             let mut start = range.start;
-            if unmerge {
-                for w in *controls {
-                    if w.name == "clmgf" {
-                        out.extend_from_slice(raw(start..w.span.start)?);
-                        start = w.span.end;
+            for w in *controls {
+                let width = resize.filter(|(head, _)| *head == i && w.name == "clwWidth");
+                if unmerge && w.name == "clmgf" || width.is_some() {
+                    out.extend_from_slice(raw(start..w.span.start)?);
+                    if let Some((_, n)) = width {
+                        out.extend_from_slice(format!(r"\clwWidth{n}").as_bytes());
                     }
+                    start = w.span.end;
                 }
             }
             out.extend_from_slice(raw(start..range.end)?);
@@ -315,7 +382,8 @@ impl Cells<'_> {
                 || x.layout() != y.layout()
                 || x.shading() != y.shading()
                 || x.borders() != y.borders()
-                || x.preferred_width() != y.preferred_width()
+                || (x.merge().horizontal != Some(First)
+                    && x.preferred_width() != y.preferred_width())
                 || x.padding() != y.padding()
                 || x.spacing() != y.spacing()
                 || x.merge().vertical != y.merge().vertical

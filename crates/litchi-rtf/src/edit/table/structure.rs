@@ -225,13 +225,14 @@ impl TableChange<'_> {
         let mut characters = super::super::producer_paragraphs::RowCharacters::default();
         for (t, table) in source.tables().iter().enumerate() {
             let whole = self.removes(t, None);
+            let width = self.deleted_width(t, table.rows());
             removed += usize::from(whole);
             for (r, row) in table.rows().iter().enumerate() {
                 let remove = self.removes(t, Some(r));
                 removed += usize::from(remove);
                 let insert = matches!(*self, Self::Rows(i, at, _) if i == t && at.min(table.row_count()-1)==r && at <= table.row_count());
                 let cell = matches!(*self, Self::Cell(i,j,..) if (i,j)==(t,r));
-                let cells = self.cells(t, r);
+                let cells = self.cells(t, r, width);
                 if !(remove || whole || insert || cell || cells.is_some()) {
                     continue;
                 }
@@ -536,7 +537,7 @@ impl TableChange<'_> {
                     continue;
                 }
                 let Some(b) = rows.next() else { return false };
-                if let Some(op) = self.cells(t, r) {
+                if let Some(op) = self.cells(t, r, None) {
                     if !op.verify(before, after, (t, r), a, b) {
                         return false;
                     }

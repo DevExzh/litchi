@@ -142,3 +142,36 @@ fn removing_a_column_keeps_a_merged_label_and_the_following_row() {
         ["Merged", "Last", "Yankee", "Zulu"]
     );
 }
+
+#[test]
+fn word_places_the_first_boundary_inside_a_merge_at_one_twip() {
+    let src=br"{\rtf1\ansi\trowd\trleft0\clmgf\clftsWidth3\clwWidth3000\cellx1\clmrg\cellx3000\cellx4500\pard\intbl {Merged\cell \cell Last\cell }\row\trowd\trleft0\cellx1500\cellx3000\cellx4500\pard\intbl {Left\cell Middle\cell Right\cell }\row\pard\par}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    for i in [1, 2] {
+        let result = f.remove(&format!("{TABLE}/col[{i}]")).unwrap();
+        assert_eq!(
+            cells(&result),
+            [
+                "Merged",
+                "Last",
+                if i == 1 { "Middle" } else { "Left" },
+                "Right"
+            ]
+        );
+        let bytes = String::from_utf8(result.to_bytes().unwrap()).unwrap();
+        assert!(bytes.contains(r"\clwWidth1500\cellx1500\cellx3000"));
+    }
+    let added = f
+        .add(
+            TABLE,
+            NewNode::wire("column")
+                .at(Placement::after(COL).unwrap())
+                .prop(Key::wire("width"), "850"),
+        )
+        .unwrap();
+    assert!(
+        String::from_utf8(added.file.to_bytes().unwrap())
+            .unwrap()
+            .contains(r"\clwWidth3850\cellx1")
+    );
+}
