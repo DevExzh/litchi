@@ -181,3 +181,33 @@ fn a_saved_plain_name_deletion_keeps_its_original_encoding() {
     assert_eq!(original.to_bytes(TransferLimits::DEFAULT).unwrap(), bytes);
     round_trip(&original);
 }
+
+#[test]
+fn an_earlier_query_removal_replays_with_the_original_string_table() {
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-connections.xlsb"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Sheet1").unwrap();
+    let commit = edit.commit().unwrap();
+    let patch = commit.patch();
+    round_trip(patch);
+    let mut wire = patch.to_bytes(TransferLimits::DEFAULT).unwrap();
+    let start = 32 + patch.before().len();
+    let end = start + patch.after().len();
+    wire[end] = 16;
+    assert!(Patch::from_bytes(&wire, TransferLimits::DEFAULT, Limits::DEFAULT).is_err());
+    // The older operation already removed the query and its connection.
+    // Its surviving cells still used the first shared-string indexes.
+    let uri = litchi_opc::PackURI::new("/xl/sharedStrings.bin").unwrap();
+    let mut previous = commit.package().opc_package().clone();
+    previous
+        .get_part_mut(&uri)
+        .unwrap()
+        .set_blob(source.opc_package().get_part(&uri).unwrap().blob().to_vec());
+    let previous = Package::from_opc(previous).unwrap().to_bytes().unwrap();
+    wire[16..24].copy_from_slice(&(previous.len() as u64).to_le_bytes());
+    wire.splice(start..end, previous);
+    round_trip(&decode(&wire));
+}

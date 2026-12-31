@@ -10,9 +10,10 @@ use litchi_opc::{OpcPackage, Relationship};
 use std::borrow::Cow;
 
 pub(super) const TABLE: &str = "application/vnd.ms-excel.table";
-const QUERY: &str =
+pub(super) const QUERY: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable";
-const STRICT_QUERY: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/queryTable";
+pub(super) const STRICT_QUERY: &str =
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/queryTable";
 
 /// Follow only known edges. The caller checks all incoming relationships
 /// against the complete set before publishing any deletion.

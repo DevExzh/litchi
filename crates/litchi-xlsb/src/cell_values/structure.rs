@@ -3927,7 +3927,14 @@ fn removal_candidate(
     )?;
     if cleanup {
         queries::prune(workbook, &mut package, &workbook_uri, &modeled_parts)?;
-        super::scalar_sst::after_sheet_removal(workbook, &mut package, &roots)?;
+        super::scalar_sst::after_sheet_removal(
+            workbook,
+            &mut package,
+            &roots,
+            worksheet_limits_with_raw(workbook),
+        )?;
+    } else {
+        legacy::prune_direct_queries(workbook, &mut package, &workbook_uri, &roots)?;
     }
     let redirected = names.prune(workbook, &mut package)?;
     Ok((package, redirected))

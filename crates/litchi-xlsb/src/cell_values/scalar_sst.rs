@@ -101,6 +101,7 @@ pub(super) fn after_sheet_removal(
     book: &Workbook,
     package: &mut OpcPackage,
     roots: &[PackURI],
+    limits: Limits,
 ) -> Result<()> {
     let count = book.shared_strings().len();
     if count == 0 {
@@ -148,14 +149,6 @@ pub(super) fn after_sheet_removal(
             }
         }
     }
-    let limits = Limits::DEFAULT;
-    let raw = book.raw_limits_value();
-    let limits = Limits::new(
-        limits.source_bytes(),
-        limits.cells(),
-        raw.payload(),
-        raw.string_units(),
-    );
     reconcile(sheets, package, limits, None, &removed)
 }
 
