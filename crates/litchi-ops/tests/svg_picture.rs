@@ -406,15 +406,10 @@ fn word_releases_a_shared_svg_only_after_the_last_copy_goes() {
             NewNode::wire("picture").prop(Key::wire("src"), src(SVG)),
         )
         .unwrap()
+        .into_file()
+        .add("/body", NewNode::copy_from("/body/p[1]"))
+        .unwrap()
         .into_file();
-    // Word can reuse both image relationships when copying a paragraph.
-    let name = "/word/document.xml";
-    let xml = member(&file, name);
-    let (before, after) = xml.split_once("</w:p>").unwrap();
-    let (_, paragraph) = before.rsplit_once("<w:p>").unwrap();
-    let copy = paragraph.replace("wp:docPr id=\"1\"", "wp:docPr id=\"2\"");
-    let xml = format!("{before}</w:p><w:p>{copy}</w:p>{after}");
-    let file = with_part(&file, name, xml.into_bytes());
     let paths = ["/body/p[1]/picture[1]", "/body/p[2]/picture[1]"];
     for index in [0, 1] {
         let changed = file
