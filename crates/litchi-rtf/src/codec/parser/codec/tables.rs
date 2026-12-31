@@ -413,7 +413,7 @@ impl<'a> Parser<'a> {
                 text: range,
                 terminator,
             },
-            row: 0,
+            definition: 0..0,
         }));
         cell.set_paragraphs(paragraphs)?;
         cell.nested_tables_mut().append(&mut builder.cell_nested);
@@ -478,9 +478,10 @@ impl<'a> Parser<'a> {
             ));
         }
         attach_pictures(&mut builder.cell_drawings.pictures, Some(&mut builder.row));
+        let start = builder.definition.take().unwrap_or(row_mark);
         for (index, cell) in builder.row.cells_mut().iter_mut().enumerate() {
             if let Some(source) = cell.nested_source.as_deref_mut() {
-                source.row = row_mark;
+                source.definition = start..row_mark;
             }
             if let Some((padding, spacing)) = state.cell_distances.get(index) {
                 cell.set_padding(padding.clone());

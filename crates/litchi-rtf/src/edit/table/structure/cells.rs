@@ -237,6 +237,7 @@ impl Cells<'_> {
         }
         let role = |i: usize| row.cells().get(i).and_then(|c| c.merge().horizontal);
         let mut resize = None;
+        let mut marker = false;
         let at = match self {
             Self::Insert(i, ..) if role(i) == Some(Continuation) => Some(i),
             Self::Delete(i, _) if role(i).is_some() => Some(i),
@@ -258,7 +259,16 @@ impl Cells<'_> {
                 && number(first.1, "clwWidth") == Some(span)
             {
                 let next = match self {
-                    Self::Insert(_, _, width) => span + i32::from(width),
+                    Self::Insert(_, _, width) => {
+                        // Inside a Word merge, covered slots take one twip
+                        // each and the last boundary carries the full span.
+                        if first.2 == 1 {
+                            marker = true;
+                            let last = parts.get_mut(tail).ok_or_else(merged)?;
+                            last.2 += i32::from(width) - 1;
+                        }
+                        span + i32::from(width)
+                    },
                     Self::Delete(index, w) => {
                         let width = if first.2 == 1 {
                             w.ok_or_else(merged)?
@@ -305,7 +315,9 @@ impl Cells<'_> {
                 {
                     out.extend_from_slice(br"\clmrg");
                 }
-                edge = edge.checked_add(i32::from(width)).ok_or_else(unsafe_row)?;
+                edge = edge
+                    .checked_add(if marker { 1 } else { i32::from(width) })
+                    .ok_or_else(unsafe_row)?;
                 boundary(&mut out, edge, width)?;
                 continue;
             };

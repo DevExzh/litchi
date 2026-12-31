@@ -6,7 +6,7 @@ use super::{
 use crate::TableCellPath;
 
 pub(super) fn row_mark(row: &Row<'_>) -> Option<usize> {
-    Some(row.cells().last()?.nested_source.as_deref()?.row)
+    Some(row.cells().last()?.nested_source.as_deref()?.definition.end)
 }
 
 fn missing() -> Error {
@@ -74,17 +74,13 @@ impl Rewrite<'_> {
         if !matches!(tokens.get(mark), Some(Token::Control(C::NestedTableRow(_)))) {
             return Err(missing());
         }
-        let start = tokens
-            .get(..mark)
+        let start = row
+            .cells()
+            .last()
+            .and_then(|c| c.nested_source.as_ref())
             .ok_or_else(missing)?
-            .iter()
-            .rposition(|t| {
-                matches!(
-                    t,
-                    Token::Control(C::TableRowDefaults | C::NestedTableCell(_))
-                )
-            })
-            .ok_or_else(missing)?;
+            .definition
+            .start;
         if !matches!(tokens.get(start), Some(Token::Control(C::TableRowDefaults))) {
             return Err(missing());
         }

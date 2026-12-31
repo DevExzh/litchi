@@ -25,11 +25,11 @@ pub(crate) struct StorySource {
     pub(crate) terminator: Option<usize>,
 }
 
-/// Text span and the token of the row definition's closing mark.
+/// Text span and the tokens from the row reset up to its closing mark.
 #[derive(Debug, Clone)]
 pub(crate) struct InnerCell {
     pub(crate) story: StorySource,
-    pub(crate) row: usize,
+    pub(crate) definition: Range<usize>,
 }
 
 /// Outer table-cell coordinate: table, row and cell positions.

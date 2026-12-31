@@ -169,4 +169,14 @@ fn inner_siblings_and_deeper_cells_keep_their_own_source_positions() {
         .replace("Deep", "Deeply")
         .replace("Second", "Replaced");
     assert_eq!(f.to_bytes().unwrap(), expected.as_bytes());
+    let parent = format!("{outer}/tbl[1]/tr[1]/tc[1]");
+    let formatted = f
+        .set(&parent, Props::from_wire([("valign", "bottom")]))
+        .unwrap();
+    assert_eq!(
+        formatted.to_bytes().unwrap(),
+        expected
+            .replacen(r"\cellx1000\nestrow", r"\clvertalb\cellx1000\nestrow", 1)
+            .as_bytes()
+    );
 }

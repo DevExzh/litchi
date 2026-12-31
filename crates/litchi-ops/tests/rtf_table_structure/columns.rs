@@ -172,6 +172,20 @@ fn word_places_the_first_boundary_inside_a_merge_at_one_twip() {
     assert!(
         String::from_utf8(added.file.to_bytes().unwrap())
             .unwrap()
-            .contains(r"\clwWidth3850\cellx1")
+            .contains(r"\clwWidth3850\cellx1\clmrg\clftsWidth3\clwWidth850\cellx2")
     );
+}
+
+#[test]
+fn uneven_rows_report_only_widths_shared_by_every_row() {
+    let file=open_bytes(br"{\rtf1\trowd\cellx1200\cellx2400\pard\intbl A\cell B\cell\row\trowd\cellx1200\pard\intbl C\cell\row}".as_slice()).unwrap();
+    assert_eq!(file.query("col").unwrap().count(), 2);
+    for i in 1..=2 {
+        let node = file.get(&format!("{TABLE}/col[{i}]")).unwrap();
+        assert_eq!(
+            node.view().format().unwrap().any(|p| p.key() == "width"),
+            i == 1
+        );
+    }
+    assert!(file.remove(COL).is_err());
 }
