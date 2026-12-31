@@ -704,3 +704,40 @@ fn paragraph_review_restores_saved_properties_without_changing_the_next_paragrap
         );
     }
 }
+
+#[test]
+fn refusal_identifies_the_blocking_change_after_a_staged_edit() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}A{\revised first}{\deleted\revauthdel1 a{\field{\*\fldinst PAGE}{\fldrslt 7}}}B\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let mut command = item("/revision", "accept");
+    command.props = Some(Props::from_wire([("AcTion", "accept")]));
+    let error = file.apply(command.clone()).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("AcTion"));
+    assert!(
+        error.message().contains("/revision[2] (del, Ada)"),
+        "{error}"
+    );
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let same = file.apply_with(command.clone(), &options).unwrap();
+    assert_eq!(same.value().warnings[0].property_wire(), Some("AcTion"));
+    assert_eq!(same.file().to_bytes().unwrap(), source);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file
+            .batch_with(
+                [item("/revision[1]", "reject"), command.clone()],
+                &options.mode(mode),
+            )
+            .unwrap();
+        let ItemResult::Applied(result) = &batch.value()[1] else {
+            panic!("expected a warning")
+        };
+        assert!(
+            result.warnings[0]
+                .message()
+                .contains("/revision[1] (del, Ada)")
+        );
+        assert_eq!(result.warnings[0].property_wire(), Some("AcTion"));
+        assert_eq!(batch.file().query("revision").unwrap().count(), 1);
+    }
+}

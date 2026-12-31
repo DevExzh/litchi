@@ -10,6 +10,7 @@ struct Row {
     start: Option<(usize, usize)>,
     first_cell: Option<usize>,
     promote: Vec<i32>,
+    removed: Option<usize>,
 }
 
 fn unclear() -> Error {
@@ -156,6 +157,8 @@ pub(super) fn discard(
                 let row = rows.get_mut(at).ok_or_else(unclear)?;
                 let target = targets.next_if(|(end, _)| *end == i);
                 if target.is_some() || !row.promote.is_empty() {
+                    let owner = target.map(|&(_, index)| index).or(row.removed);
+                    let unclear = || owner.map_or_else(unclear, |index| unclear().at_update(index));
                     let (start, base) = row.start.ok_or_else(unclear)?;
                     if row.first_cell.is_none_or(|cell| cell <= start) || base > depth {
                         return Err(unclear());
@@ -186,6 +189,7 @@ pub(super) fn discard(
                         cuts.push((range, replacement));
                     }
                     row.merges(tokens, spans, start..i, target.is_some(), &mut cuts);
+                    row.removed = target.map(|&(_, index)| index);
                 }
                 row.start = None;
                 row.first_cell = None;
@@ -197,8 +201,8 @@ pub(super) fn discard(
             _ => {},
         }
     }
-    if targets.next().is_some() {
-        return Err(unclear());
+    if let Some(&(_, index)) = targets.next() {
+        return Err(unclear().at_update(index));
     }
     let mut ranges = cuts.iter().peekable();
     edits.retain(|(span, _)| {

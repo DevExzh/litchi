@@ -66,15 +66,16 @@ impl Edit {
         }
         let accept = action == ReviewAction::Accept;
         let mut count = 0;
-        for (select, change) in selected.iter_mut().zip(changes) {
+        for (index, (select, change)) in selected.iter_mut().zip(changes).enumerate() {
             *select |= change.move_tag().is_some_and(|t| moves.contains(t));
             if !*select {
                 continue;
             }
             if change.overlap {
-                return Err(Error::unsupported_source(
-                    "review overlapping RTF revisions in Word",
-                ));
+                return Err(
+                    Error::unsupported_source("review overlapping RTF revisions in Word")
+                        .at_update(index),
+                );
             }
             if change.kind == Kind::FormatChange
                 && !accept
@@ -82,17 +83,18 @@ impl Edit {
             {
                 return Err(Error::unsupported_source(
                     "the previous RTF formatting is missing or incomplete. Review it in Word",
-                ));
+                )
+                .at_update(index));
             }
             count += 1;
         }
-        if tracking
-            .open_move
-            .is_some_and(|i| selected.get(i) == Some(&true))
+        if let Some(index) = tracking.open_move
+            && selected.get(index) == Some(&true)
         {
             return Err(Error::unsupported_source(
                 "the RTF move has no matching end marker. Review it in Word",
-            ));
+            )
+            .at_update(index));
         }
         self.ensure_operation_room_for(count)?;
         let bytes = package.source_bytes().ok_or(Error::PatchConflict)?;
@@ -172,11 +174,16 @@ impl Edit {
         if !rows.is_empty() {
             next = remove_rows(&package, next, &rows)?;
         }
-        let remaining = changes
-            .iter()
-            .zip(selected)
-            .filter_map(|(c, selected)| (!selected).then_some(c));
-        if !remaining.eq(next.tracked_changes()?) {
+        let mut remaining = next.tracked_changes()?.iter();
+        for (index, (change, selected)) in changes.iter().zip(selected).enumerate() {
+            if !selected && remaining.next() != Some(change) {
+                return Err(Error::unsupported_source(
+                    "the edit would change another RTF revision. Review these changes in Word",
+                )
+                .at_update(index));
+            }
+        }
+        if remaining.next().is_some() {
             return Err(Error::unsupported_source(
                 "the edit would change another RTF revision. Review these changes in Word",
             ));
@@ -254,14 +261,14 @@ fn check_discarded(
                         tokens.get(i + 1),
                         Some(Token::Control(C::IgnorableDestination))
                     ));
-                if inside.is_some()
+                if let Some(index) = inside
                     && let Some(word) = spans.get(next).and_then(|s| input.get(s.clone()))
                     && let Some(word) = word.trim_ascii().strip_prefix('\\')
                     && OBJECTS.binary_search(&word).is_ok()
                 {
                     return Err(Error::unsupported_source(
                         "the change to discard contains a field, picture, equation, note or comment. Review it in Word",
-                    ));
+                    ).at_update(index));
                 }
             },
             Token::CloseBrace => inside = stack.pop().unwrap_or_default(),
