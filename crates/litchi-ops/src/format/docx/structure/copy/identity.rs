@@ -138,10 +138,7 @@ pub(super) enum Action<'a> {
     Move,
     NoteText,
     // Word can give a hyperlink two local IDs in the two box renderings.
-    Compare(
-        &'a litchi_opc::Relationships,
-        HashMap<(&'a str, &'a str), &'a str>,
-    ),
+    Compare(&'a litchi_opc::Relationships, HashMap<String, String>),
 }
 
 pub(super) struct Copy<'a> {
@@ -191,8 +188,44 @@ impl<'a> Copy<'a> {
             .ok_or_else(|| refusal("missing identifier inventory"))
     }
 
+    /// Read the exact block once with the bindings at its original position.
+    /// Copies within the main story check those bindings at the paste slot.
     #[inline(never)]
-    pub(super) fn duplicate(
+    pub(super) fn fragment(
+        &mut self,
+        doc: &Docx,
+        main: &[u8],
+        source: &litchi_docx::document::Snapshot,
+        path: &super::ElementPath,
+        kind: Kind,
+    ) -> Result<(Vec<u8>, Option<InScopeNamespaces>)> {
+        let span = source.copy_range(path)?;
+        let scope = super::scope_at(source, span.start)?;
+        let mut selected = std::borrow::Cow::Borrowed(&source.xml_bytes()[span]);
+        if matches!(self.action, Action::Move)
+            && let Some(mark) = self.donor.note_label(source, path)?
+        {
+            selected.to_mut().drain(mark);
+            self.action = Action::NoteText;
+        }
+        let raw = self.duplicate(doc, main, &selected, &scope, source.word_namespace(), kind)?;
+        if matches!((self.donor, self.receiver), (Owner::Main, Owner::Main))
+            || matches!(self.action, Action::Compare(..))
+        {
+            return Ok((raw, Some(scope)));
+        }
+        let fragment = match scope
+            .make_self_contained(&raw, &Default::default())
+            .map_err(litchi_docx::Error::from)?
+        {
+            std::borrow::Cow::Borrowed(_) => raw,
+            std::borrow::Cow::Owned(bytes) => bytes,
+        };
+        Ok((fragment, None))
+    }
+
+    #[inline(never)]
+    fn duplicate(
         &mut self,
         doc: &Docx,
         xml: &[u8],
@@ -419,10 +452,12 @@ impl<'a> Copy<'a> {
                         .get(&value)
                         .filter(|rel| rel.is_external() && rel.reltype().ends_with("/hyperlink"))
                         .ok_or_else(|| refusal("repair the text box hyperlink in Word first"))?;
+                    // XML values cannot contain a nul separator.
+                    let key = format!("{}\0{}", rel.reltype(), rel.target_ref());
                     names
-                        .entry((rel.reltype(), rel.target_ref()))
-                        .or_insert(rel.r_id())
-                        .to_string()
+                        .entry(key)
+                        .or_insert_with(|| rel.r_id().to_owned())
+                        .clone()
                 } else if let Some(previous) = pair.as_ref().and_then(|p| recalled(&paired, p)) {
                     previous
                 } else {

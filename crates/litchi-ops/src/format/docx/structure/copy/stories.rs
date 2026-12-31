@@ -177,12 +177,7 @@ impl Paste<'_> {
     ) -> Result<(Arc<Vec<u8>>, Position)> {
         let (at, raw, [left, right]) = snapshot.paste_slot(self.step, self.parent, self.anchor)?;
         if let Some(scope) = self.scope {
-            let dest = litchi_ooxml_common::mce::InScopeNamespaces::at_offset(
-                snapshot.xml_bytes(),
-                at,
-                &Default::default(),
-            )
-            .map_err(litchi_docx::Error::from)?;
+            let dest = super::scope_at(snapshot, at)?;
             if !super::compatible_scopes(scope, &dest, &self.bytes, &[]) {
                 return Err(refusal(
                     "choose a copy destination with the same namespace bindings",

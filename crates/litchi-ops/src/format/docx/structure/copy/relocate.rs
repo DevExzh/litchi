@@ -2,8 +2,8 @@
 //! one package so two notes or two boxes can share their physical part.
 use super::super::{cut, tracked::stories::secondary};
 use super::{
-    Commit, Docx, DocxEditor, ElementAnchor, ElementPath, InScopeNamespaces, Kind, Node, Owner,
-    Paste, Placement, Result, block_anchor,
+    Commit, Docx, DocxEditor, ElementAnchor, ElementPath, Kind, Node, Owner, Paste, Placement,
+    Result, block_anchor,
     identity::{Action, Copy},
     refusal, resolve_path, splice,
 };
@@ -35,10 +35,10 @@ impl Docx {
         let first = left.path(a)?;
         let second = right.path(b)?;
         let mut plan = Transfer::new(self, editor, budget)?;
-        let into_right = plan.extract(a, &left, &first, &right)?;
-        let into_left = plan.extract(b, &right, &second, &left)?;
-        plan.remove(&left, &first, Some((b.kind, into_left)))?;
-        plan.remove(&right, &second, Some((a.kind, into_right)))?;
+        let (left_source, into_right) = plan.extract(a, &left, &first, &right)?;
+        let (right_source, into_left) = plan.extract(b, &right, &second, &left)?;
+        plan.remove(&left, &first, &left_source, Some((b.kind, into_left)))?;
+        plan.remove(&right, &second, &right_source, Some((a.kind, into_right)))?;
         plan.publish(&left, &right).map(Some)
     }
 
@@ -106,11 +106,12 @@ impl Docx {
             .last()
             .ok_or_else(|| refusal("select a block to move"))?;
         let mut plan = Transfer::new(self, editor, budget)?;
+        let (original, bytes) = plan.extract(node, &from, &source, &to)?;
         let mut paste = Paste {
             parent: &parent,
             step,
             anchor,
-            bytes: plan.extract(node, &from, &source, &to)?,
+            bytes,
             scope: None,
             budget,
         };
@@ -118,9 +119,9 @@ impl Docx {
         // then locate the main block on that projection.
         if matches!(from, Owner::Main) {
             plan.insert(&to, &mut paste)?;
-            plan.remove(&from, &source, None)?;
+            plan.remove(&from, &source, &original, None)?;
         } else {
-            plan.remove(&from, &source, None)?;
+            plan.remove(&from, &source, &original, None)?;
             plan.insert(&to, &mut paste)?;
         }
         plan.publish(&from, &to).map(Some)
@@ -161,39 +162,19 @@ impl<'a> Transfer<'a> {
         from: &Owner,
         path: &ElementPath,
         to: &Owner,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(Snapshot, Vec<u8>)> {
         if node.kind == Kind::Sdt {
             super::check_container(node, path, true)?;
         }
         let snapshot = from.source(self.doc, &self.main)?;
         let (source, boundaries) = cut::story_block(&snapshot, path, self.budget)?;
-        let span = source.copy_range(path)?;
-        let scope =
-            InScopeNamespaces::at_offset(source.xml_bytes(), span.start, &Default::default())
-                .map_err(litchi_docx::Error::from)?;
         let mut plan = Copy::new(from, to);
         plan.action = Action::Move;
         plan.graph = self.graph.take();
-        let mut selected = std::borrow::Cow::Borrowed(&source.xml_bytes()[span]);
-        if let Some(mark) = from.note_label(&source, path)? {
-            selected.to_mut().drain(mark);
-            plan.action = Action::NoteText;
-        }
-        let bytes = plan.duplicate(
-            self.doc,
-            self.main.xml_bytes(),
-            &selected,
-            &scope,
-            source.word_namespace(),
-            node.kind,
-        )?;
+        let (bytes, _) =
+            plan.fragment(self.doc, self.main.xml_bytes(), &source, path, node.kind)?;
         self.graph = plan.graph;
-        boundaries.enclose(
-            scope
-                .make_self_contained(&bytes, &Default::default())
-                .map_err(litchi_docx::Error::from)?
-                .into_owned(),
-        )
+        Ok((snapshot, boundaries.enclose(bytes)?))
     }
 
     fn change(
@@ -227,10 +208,10 @@ impl<'a> Transfer<'a> {
         &mut self,
         owner: &Owner,
         path: &ElementPath,
+        original: &Snapshot,
         replacement: Option<(Kind, Vec<u8>)>,
     ) -> Result<()> {
         let budget = self.budget;
-        let original = owner.source(self.doc, &self.main)?;
         let selected = &original.xml_bytes()[original.copy_range(path)?];
         let mut position = None;
         let doc = self.doc;
@@ -239,7 +220,7 @@ impl<'a> Transfer<'a> {
             let changed = &snapshot.xml_bytes()[snapshot.copy_range(path)?] != selected;
             if changed
                 && !(matches!(owner, Owner::Box(_))
-                    && equivalent_links(doc, owner, path, &original, snapshot)?)
+                    && equivalent_links(doc, owner, path, original, snapshot)?)
             {
                 return Err(refusal(
                     "choose matching text box content outside the block being moved",
@@ -259,12 +240,7 @@ impl<'a> Transfer<'a> {
                     let block = &source.xml_bytes()[span.clone()];
                     if let Some((Kind::Paragraph, incoming)) = &replacement {
                         let offset = span.start + label.start;
-                        let scope = InScopeNamespaces::at_offset(
-                            source.xml_bytes(),
-                            offset,
-                            &Default::default(),
-                        )
-                        .map_err(litchi_docx::Error::from)?;
+                        let scope = super::scope_at(&source, offset)?;
                         let run = scope
                             .make_self_contained(&block[label], &Default::default())
                             .map_err(litchi_docx::Error::from)?;
@@ -345,19 +321,7 @@ fn equivalent_links(
         package.opc_package().main_document_part()?.rels(),
         Default::default(),
     );
-    let mut normalized = |source: &Snapshot| {
-        let span = source.copy_range(path)?;
-        let scope =
-            InScopeNamespaces::at_offset(source.xml_bytes(), span.start, &Default::default())
-                .map_err(litchi_docx::Error::from)?;
-        proof.duplicate(
-            doc,
-            &[],
-            &source.xml_bytes()[span],
-            &scope,
-            source.word_namespace(),
-            Kind::Paragraph,
-        )
-    };
-    Ok(normalized(a)? == normalized(b)?)
+    let left = proof.fragment(doc, &[], a, path, Kind::Paragraph)?.0;
+    let right = proof.fragment(doc, &[], b, path, Kind::Paragraph)?.0;
+    Ok(left == right)
 }

@@ -26,11 +26,10 @@ impl Package {
     #[doc(hidden)]
     pub fn copy_part_name(&self, story: crate::image::Story<'_>) -> crate::Result<PackURI> {
         let main = self.opc.main_document_part()?;
-        story
-            .read(main.rels(), |part| {
-                Ok(Some(part.unwrap_or(main.partname()).clone()))
-            })?
-            .ok_or_else(|| crate::Error::PartNotFound("story".to_owned()))
+        if matches!(story, crate::image::Story::Main) {
+            return Ok(main.partname().clone());
+        }
+        story.related_part(main.rels())
     }
 
     /// Copy a relationship between stories of this document. An omitted

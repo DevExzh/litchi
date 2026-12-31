@@ -25,6 +25,14 @@ use litchi_core::{Position, selector::Path};
 use litchi_docx::document::{ElementAnchor, ElementPath, ElementStep};
 use litchi_ooxml_common::mce::InScopeNamespaces;
 
+#[inline(never)]
+fn scope_at(source: &litchi_docx::document::Snapshot, offset: usize) -> Result<InScopeNamespaces> {
+    Ok(
+        InScopeNamespaces::at_offset(source.xml_bytes(), offset, &Default::default())
+            .map_err(litchi_docx::Error::from)?,
+    )
+}
+
 fn related_bytes(
     doc: &Docx,
     graph: Option<&litchi_docx::opc::Edit>,
@@ -249,25 +257,8 @@ impl Docx {
         };
         let xml = snapshot.shared_xml()?;
         let origin = donor.source(self, &snapshot)?;
-        let span = origin.copy_range(&path)?;
-        let source =
-            InScopeNamespaces::at_offset(origin.xml_bytes(), span.start, &Default::default())
-                .map_err(litchi_docx::Error::from)?;
         let mut plan = identity::Copy::new(&donor, &receiver);
-        let mut fragment = plan.duplicate(
-            self,
-            &xml,
-            &origin.xml_bytes()[span],
-            &source,
-            origin.word_namespace(),
-            kind,
-        )?;
-        if !matches!((&donor, &receiver), (Owner::Main, Owner::Main)) {
-            fragment = source
-                .make_self_contained(&fragment, &Default::default())
-                .map_err(litchi_docx::Error::from)?
-                .into_owned();
-        }
+        let (fragment, scope) = plan.fragment(self, &xml, &origin, &path, kind)?;
         plan.bytes += related_bytes(self, plan.graph.as_ref(), &[&receiver])?;
         let mut stories = Vec::new();
         let (after, raw) = Paste {
@@ -278,7 +269,7 @@ impl Docx {
             parent: &container,
             anchor,
             bytes: fragment,
-            scope: matches!((&donor, &receiver), (Owner::Main, Owner::Main)).then_some(&source),
+            scope: scope.as_ref(),
             budget: budget.saturating_sub(plan.bytes),
         }
         .apply(self, &snapshot, &receiver, &mut stories)?;

@@ -15,22 +15,19 @@ impl Package {
         story: Story<'_>,
         paragraph: &crate::Paragraph,
     ) -> Result<Vec<crate::Inline>> {
+        if matches!(story, Story::Main) {
+            return self.paragraph_inlines(paragraph);
+        }
         self.check_source()?;
         let result = self.with_main_relationships(|main| {
-            story
-                .read(main, |part| {
-                    let links = match (part, &self.effective) {
-                        (None, _) => paragraph.inlines_with_relationships(main),
-                        (Some(name), Some(topology)) => {
-                            paragraph.inlines_with_relationships(topology.part(name)?.rels())
-                        },
-                        (Some(name), None) => paragraph.inlines_with_relationships(
-                            self.source_backed_package()?.part(name)?.rels(),
-                        ),
-                    };
-                    links.map(Some)
-                })?
-                .ok_or_else(|| crate::Error::PartNotFound("story".to_owned()))
+            let name = story.related_part(main)?;
+            match &self.effective {
+                Some(topology) => {
+                    paragraph.inlines_with_relationships(topology.part(&name)?.rels())
+                },
+                None => paragraph
+                    .inlines_with_relationships(self.source_backed_package()?.part(&name)?.rels()),
+            }
         });
         self.check_source()?;
         result
