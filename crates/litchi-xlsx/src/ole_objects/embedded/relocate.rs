@@ -287,9 +287,12 @@ pub(crate) fn relocate(
             &legacy_anchor
         };
         let drawing_span = hidden.remove(&id);
-        let Some(frame) = place(&old, &new, anchor, shift).map_err(at_object)? else {
+        let Some(mut frame) = place(&old, &new, anchor, shift).map_err(at_object)? else {
             continue;
         };
+        if controls.contains_key(&id) && anchor.size_with_cells != Some(true) {
+            new.retain_control_offsets(anchor, &mut frame);
+        }
         if stored.is_some() {
             patch(xml, entry, &frame.anchor, &mut worksheet_edits).map_err(at_object)?;
         }
@@ -321,6 +324,23 @@ pub(crate) fn relocate(
 }
 
 impl Grid {
+    // Excel retains offsets beyond the displayed cell edge. A move-only
+    // control can keep its original far marker when both corners translate
+    // together without resizing, even across different default font metrics.
+    fn retain_control_offsets(&self, old: &OleObjectAnchor, frame: &mut Frame) {
+        let from = frame.anchor.from;
+        let mut to = old.to;
+        to.column = (from.column + to.column).saturating_sub(old.from.column);
+        to.row = (from.row + to.row).saturating_sub(old.from.row);
+        if to != frame.anchor.to
+            && let Some(candidate) = self.frame_at(&OleObjectAnchor { from, to, ..*old })
+            && (frame.width_pt - candidate.width_pt).abs() < 0.001
+            && (frame.height_pt - candidate.height_pt).abs() < 0.001
+        {
+            frame.anchor.to = to;
+        }
+    }
+
     // Excel keeps the stored offsets but measures each corner only as far
     // as the current cell edge, including when the cell is hidden.
     fn displayed(&self, mut marker: OleObjectMarker) -> OleObjectMarker {

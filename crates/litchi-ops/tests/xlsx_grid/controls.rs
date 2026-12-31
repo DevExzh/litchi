@@ -47,6 +47,7 @@ fn form_anchors_and_both_copies_of_the_links_follow_the_grid() {
     let book = check(FORM, add("row", Some(0), Props::new()));
     for part in [SHEET, DRAWING] {
         assert!(xml(&book, part).contains("<xdr:row>2</xdr:row><xdr:rowOff>25400</xdr:rowOff>"));
+        assert!(xml(&book, part).contains("<xdr:col>9</xdr:col><xdr:colOff>812800</xdr:colOff>"));
     }
     assert!(xml(&book, VML).contains("<x:Anchor>4, 5, 2, 2,"));
     for part in [VML, "/xl/ctrlProps/ctrlProp2.xml"] {
@@ -54,6 +55,9 @@ fn form_anchors_and_both_copies_of_the_links_follow_the_grid() {
         assert!(content.contains("$B$4") && content.contains("$D$10:$D$12"));
     }
     let book = check(FORM, remove("/Sheet1/A:A"));
+    for part in [VML, "/xl/ctrlProps/ctrlProp8.xml"] {
+        assert!(xml(&book, part).contains("Sheet1!#REF!"));
+    }
     for part in [VML, "/xl/ctrlProps/ctrlProp2.xml"] {
         assert!(xml(&book, part).contains("$C$9:$C$11"));
     }
