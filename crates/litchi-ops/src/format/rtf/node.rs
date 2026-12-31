@@ -480,13 +480,21 @@ impl<'f> Node<'f> {
                     format: run.format(),
                 },
             ),
-            Item::StoryParagraph { value, .. } => {
+            Item::StoryParagraph {
+                section,
+                story,
+                index,
+                value,
+            } => {
                 let format = ParagraphFormat::retained(&value.paragraph);
                 (
                     super::paragraph::readable(format),
                     Props::StoryParagraph {
                         doc: self.doc,
-                        text: value.text.as_ref(),
+                        text: self
+                            .doc
+                            .package()
+                            .header_paragraph_text(section, story, index),
                         format,
                     },
                 )
@@ -614,7 +622,7 @@ pub(crate) enum Props<'a> {
     },
     StoryParagraph {
         doc: &'a Rtf,
-        text: &'a str,
+        text: Option<&'a str>,
         format: ParagraphFormat<'a>,
     },
     Table(&'a Table<'a>),
@@ -721,7 +729,7 @@ impl<'a> Props<'a> {
                 _ => super::scripts::read(doc, Some(format), None, index),
             },
             Self::StoryParagraph { doc, text, format } => match index {
-                0 => Some(Value::Text(Cow::Borrowed(text))),
+                0 => Some(Value::Text(Cow::Borrowed(text?))),
                 _ => paragraph_value(doc, format, index),
             },
             Self::Table(table) => match index {
