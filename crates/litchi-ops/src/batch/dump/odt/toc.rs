@@ -208,6 +208,9 @@ impl Plan {
             }
             let mut lost = leaf.heading_omissions();
             if matches!(self.cache, Cache::Keep | Cache::Omit { .. })
+                // Field results may have no addressable run. Preserve
+                // the entire plain title when their positions are unknown.
+                && !lost.contains(&"fields or other inline content")
                 && (lost.contains(&"notes") || lost.contains(&"pictures or frames"))
                 && let Some(source) = node.as_odt().and_then(|n| n.block_ref())
             {
