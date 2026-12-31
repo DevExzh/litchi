@@ -283,3 +283,6 @@ mod reference;
 
 #[path = "chart_points/rules.rs"]
 mod rules;
+
+#[path = "chart_points/replay.rs"]
+mod replay;

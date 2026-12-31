@@ -205,7 +205,7 @@ pub(super) fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File 
     open_bytes(output.finish().unwrap().into_inner()).unwrap()
 }
 
-fn column(format: FileFormat) -> (File, String) {
+pub(super) fn column(format: FileFormat) -> (File, String) {
     let mut blank = create(format).unwrap();
     let parent = match format {
         FileFormat::Pptx => {

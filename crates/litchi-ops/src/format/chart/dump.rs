@@ -98,6 +98,11 @@ pub(crate) fn embedded(
         }
     }
     if built != xml {
+        // Office omits a blank cell's point. The ordinary chart reader
+        // projects only stored values, while add takes a dense list.
+        if !source.extended && !dense_caches(xml)? {
+            return None;
+        }
         let plain = Summary::read(&built).ok()?;
         source.differences(&plain, xml, &mut props);
         built = build(&props)?;
@@ -108,4 +113,48 @@ pub(crate) fn embedded(
         exact: kind.matches_rebuild(xml, &built),
         bytes,
     })
+}
+
+/// Only inspect a chart that did not match its reconstruction. Check both
+/// ends of every literal and reference cache, including scatter coordinates.
+fn dense_caches(xml: &[u8]) -> Option<bool> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    reader.config_mut().expand_empty_elements = true;
+    let mut points = 0;
+    let mut count = None;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(tag) => {
+                let number = |name: &[u8]| {
+                    let attr = tag.try_get_attribute(name).ok()??;
+                    std::str::from_utf8(&attr.value).ok()?.parse::<usize>().ok()
+                };
+                match tag.local_name().as_ref() {
+                    b"ptCount" => count = Some(number(b"val")?),
+                    b"pt" => {
+                        if number(b"idx")? != points {
+                            return Some(false);
+                        }
+                        points += 1;
+                    },
+                    b"multiLvlStrCache" => return Some(false),
+                    _ => {},
+                }
+            },
+            Event::End(tag)
+                if matches!(
+                    tag.local_name().as_ref(),
+                    b"numCache" | b"strCache" | b"numLit" | b"strLit"
+                ) =>
+            {
+                if count.take().is_some_and(|n| n != points) {
+                    return Some(false);
+                }
+                points = 0;
+            },
+            Event::Eof => return Some(true),
+            _ => {},
+        }
+    }
 }
