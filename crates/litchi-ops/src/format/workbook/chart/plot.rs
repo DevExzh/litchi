@@ -36,6 +36,17 @@ impl Part {
         self.summary.get()
     }
 
+    // ChartEx axes use the selected chart part. The drawing editor
+    // resolves series and axes only for classic charts.
+    pub(crate) fn classic_formatting(
+        &self,
+        edit: &crate::format::chart::ChartEdit,
+    ) -> Result<bool> {
+        Ok(!edit.formats.is_empty()
+            || !edit.sources.is_empty()
+            || (!edit.axis_changes.is_empty() && !self.get()?.extended))
+    }
+
     // Edits use the shared chart reader. Project worksheet-specific
     // plot data only when a property read needs it.
     fn properties(&self) -> Option<&Properties> {

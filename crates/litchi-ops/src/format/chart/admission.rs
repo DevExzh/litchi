@@ -115,7 +115,7 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
         Some(kept)
     }
 
-    #[cfg(any(feature = "docx", feature = "xlsx"))]
+    #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb"))]
     pub(crate) fn check_extended_duplicates(&self, props: &Props<'_>, paints: bool) -> Result<()> {
         use formatting::Field as T;
         let mut seen = super::Assigned::default();

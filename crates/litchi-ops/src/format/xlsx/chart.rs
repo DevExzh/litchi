@@ -410,12 +410,7 @@ impl Xlsx {
             )?;
         }
         let xml = native.chart(sheet, item.chart as usize)?;
-        // ChartEx axes use the chart part selected above. The drawing
-        // editor resolves classic chart series and axes only.
-        if !edit.formats.is_empty()
-            || !edit.sources.is_empty()
-            || (!edit.axis_changes.is_empty() && !item.summary()?.extended)
-        {
+        if item.part.classic_formatting(&edit)? {
             let drawings = source.edit_drawings_with_options(
                 super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
             )?;
