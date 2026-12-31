@@ -108,6 +108,17 @@ fn hidden_contents_return_after_unmerge() {
     assert_eq!(prop(&file, "/S/C1", "merge").as_deref(), Some("A1:D1"));
     assert_eq!(file.query("cell").must().count(), 1);
     assert!(!file.text().must().contains("Hidden"));
+    let dump = file.dump().must();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("hidden cell contents"))
+    );
+    assert!(
+        !serde_json::to_string(dump.items())
+            .unwrap()
+            .contains("Hidden")
+    );
     let same = file
         .set("/S/A1:D1", props! {Key::wire("merge")=>true})
         .must();
