@@ -54,6 +54,11 @@ impl Update {
                 Coerced::Length(length) => odf_length(length),
                 Coerced::Text(text) => match property {
                     P::VerticalAlign if text == "center" => "middle".to_owned(),
+                    P::VerticalAlign
+                        if !matches!(text.as_str(), "top" | "middle" | "bottom" | "automatic") =>
+                    {
+                        return Err(wrong(key));
+                    },
                     P::Align | P::VerticalAlign => text,
                     P::Width if text.ends_with('%') => {
                         property = P::RelativeWidth;

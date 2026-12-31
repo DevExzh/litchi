@@ -51,6 +51,7 @@ enum Source<'a> {
         feature = "pptx",
         feature = "doc",
         feature = "docx",
+        feature = "odt",
         feature = "odp",
         feature = "rtf"
     ))]
@@ -79,12 +80,13 @@ impl<'a> NewNode<'a> {
     }
 
     /// Copy an RTF body paragraph or table, a DOCX element, a DOC paragraph, table or row,
-    /// an ODP paragraph or run, or a PPTX slide or drawing within a file.
+    /// an ODT row, an ODP paragraph or run, or a PPTX slide or drawing within a file.
     /// The source is resolved when the add is staged.
     #[cfg(any(
         feature = "pptx",
         feature = "doc",
         feature = "docx",
+        feature = "odt",
         feature = "odp",
         feature = "rtf"
     ))]
@@ -102,6 +104,7 @@ impl<'a> NewNode<'a> {
         feature = "pptx",
         feature = "doc",
         feature = "docx",
+        feature = "odt",
         feature = "odp",
         feature = "rtf"
     ))]
@@ -113,6 +116,7 @@ impl<'a> NewNode<'a> {
                 feature = "pptx",
                 feature = "doc",
                 feature = "docx",
+                feature = "odt",
                 feature = "odp",
                 feature = "rtf"
             ))]
@@ -187,6 +191,7 @@ impl<'a> NewNode<'a> {
                 feature = "pptx",
                 feature = "doc",
                 feature = "docx",
+                feature = "odt",
                 feature = "odp",
                 feature = "rtf"
             ))]
