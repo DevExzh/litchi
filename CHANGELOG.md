@@ -26,7 +26,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
-- Binary PPT files support adding, replacing, removing and replaying embedded WAV sounds and linked audio and video, with posters and playback settings.
+- In binary PPT files, you can add, replace, remove and replay embedded WAV sounds and linked audio and video with posters and playback settings. Saving clears the data of sounds and attachments after their last use is removed.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
 - In top-level native PPT tables, inserting or removing rows and columns adjusts merged cells. Dumps restore grid sizes and text and warn when merges must be omitted or stacking order can change.
 - In XLSB, you can edit one shared formula cell at a time and replace, clear or remove array and what-if table results by selecting their entire output range.
