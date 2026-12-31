@@ -1,7 +1,7 @@
 //! Reserve identifiers once for an uninterrupted sequence of copies. A
 //! failed command drops its private cursor along with the unpublished edit.
 use super::super::transfer;
-use super::{Docx, Ids, Kind, Result, refusal};
+use super::{Docx, Ids, Kind, Owner, Result, refusal};
 use crate::format::docx::marks::source_or;
 use litchi_docx::paragraph::extensions::WORD_2010_NAMESPACE;
 use litchi_ooxml_common::{mce::InScopeNamespaces, xml::attributes::BytesStartExt as _};
@@ -133,15 +133,26 @@ enum Role {
     Relationship,
 }
 
-#[derive(Default)]
-pub(super) struct Copy {
+pub(super) struct Copy<'a> {
+    donor: &'a Owner,
+    receiver: &'a Owner,
     pub(super) ids: Option<Reserved>,
     pub(super) control: Option<i32>,
     pub(super) graph: Option<litchi_docx::opc::Edit>,
     pub(super) bytes: usize,
 }
 
-impl Copy {
+impl<'a> Copy<'a> {
+    pub(super) fn new(donor: &'a Owner, receiver: &'a Owner) -> Self {
+        Self {
+            donor,
+            receiver,
+            ids: None,
+            control: None,
+            graph: None,
+            bytes: 0,
+        }
+    }
     #[inline(never)]
     fn reserve(&mut self, doc: &Docx, xml: &[u8]) -> Result<&mut Reserved> {
         if self.ids.is_none() {
@@ -199,7 +210,10 @@ impl Copy {
         let mut tables = 0;
         let mut notes = super::notes::Notes::default();
         loop {
-            let tag = match transfer::event(&mut reader)? {
+            let start = reader.buffer_position() as usize;
+            let event = transfer::event(&mut reader)?;
+            let opening = matches!(event, Event::Start(_));
+            let tag = match event {
                 Event::Start(t) => {
                     if t.local_name().as_ref() == b"AlternateContent" {
                         alternate += 1;
@@ -232,8 +246,47 @@ impl Copy {
             };
             let name = local.as_ref();
             let is_word = uri == word.as_bytes();
+            if name == b"anchor"
+                && uri.ends_with(b"/wordprocessingDrawing")
+                && matches!(
+                    self.receiver,
+                    Owner::Box(_)
+                        | Owner::Part(crate::format::docx::element::StoryKey::Note(..), _)
+                )
+            {
+                return Err(refusal(
+                    "change the floating drawing to an inline picture before copying it into a text box or note",
+                ));
+            }
             if is_word {
                 match name {
+                    b"txbxContent" if matches!(self.receiver, Owner::Box(_)) => {
+                        return Err(refusal("place the text box outside the other text box"));
+                    },
+                    b"footnoteReference" | b"endnoteReference"
+                        if !matches!(self.receiver, Owner::Main) =>
+                    {
+                        return Err(refusal(
+                            "copy footnote and endnote references into the main document",
+                        ));
+                    },
+                    b"commentReference" | b"commentRangeStart" | b"commentRangeEnd"
+                        if !matches!(self.receiver, Owner::Main) =>
+                    {
+                        return Err(refusal("copy the comment into the main document"));
+                    },
+                    // Word leaves bookmark names and both ends of every range
+                    // on the original, even if the copy includes just one end.
+                    b"bookmarkStart" | b"bookmarkEnd" => {
+                        if opening {
+                            reader
+                                .read_to_end(tag.name())
+                                .map_err(litchi_docx::Error::from)?;
+                        }
+                        copy.extend_from_slice(&source[from..start]);
+                        from = reader.buffer_position() as usize;
+                        continue;
+                    },
                     b"sectPr" | b"fldChar" | b"dataBinding" => {
                         return Err(refusal(
                             "choose content without section breaks, complex fields or data bindings",
@@ -256,8 +309,17 @@ impl Copy {
                 };
                 let key = key.as_ref();
                 let role = match (attr_uri, key) {
-                    (REL | STRICT_REL, b"embed" | b"link") => continue,
-                    (REL | STRICT_REL, b"id") if name == b"imagedata" => continue,
+                    (REL | STRICT_REL, b"embed" | b"link") | (OFFICE, b"relid") => {
+                        if self.donor.part() == self.receiver.part() {
+                            continue;
+                        }
+                        Role::Relationship
+                    },
+                    (REL | STRICT_REL, b"id")
+                        if name == b"imagedata" && self.donor.part() == self.receiver.part() =>
+                    {
+                        continue;
+                    },
                     (REL | STRICT_REL, b"id") => Role::Relationship,
                     (REL | STRICT_REL, _) => {
                         return Err(refusal(
@@ -349,7 +411,12 @@ impl Copy {
                         Role::Relationship => {
                             let owner = doc.property_package()?;
                             let edit = self.graph.get_or_insert_with(|| owner.edit_opc());
-                            owner.copy_main_relationship(edit.package_mut(), &value)?
+                            owner.copy_relationship(
+                                edit.package_mut(),
+                                self.donor.part(),
+                                self.receiver.part(),
+                                &value,
+                            )?
                         },
                     };
                     if let Some(pair) = pair {

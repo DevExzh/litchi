@@ -14,6 +14,8 @@ mod boxes;
 mod ranges;
 #[path = "transfers/related.rs"]
 mod related;
+#[path = "transfers/stories.rs"]
+mod stories;
 #[path = "transfers/whole.rs"]
 mod whole;
 
@@ -32,8 +34,11 @@ fn parts(file: &File) -> BTreeMap<String, Vec<u8>> {
 fn check(file: &File, json: &str) -> File {
     let input = items(json);
     let mut single = file.clone();
-    for item in &input {
-        single = single.apply(item).unwrap().into_file();
+    for (index, item) in input.iter().enumerate() {
+        single = single
+            .apply(item)
+            .unwrap_or_else(|err| panic!("transfer {index} failed with {}", err.message()))
+            .into_file();
     }
     let bytes = single.to_bytes().unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
