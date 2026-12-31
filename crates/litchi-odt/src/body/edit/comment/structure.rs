@@ -104,13 +104,16 @@ impl Moves {
         body: Body<'_>,
         edits: &BTreeMap<u32, NodeEdit>,
         out: &mut Vec<Splice>,
+        mut changes: Vec<Splice>,
     ) -> Result<()> {
-        if self.blocks.is_empty()
-            || (body.tree().comment_ends.is_empty() && !body.content().contains("annotation"))
-        {
+        if self.blocks.is_empty() {
+            out.extend(changes);
             return Ok(());
         }
         self.blocks.sort_unstable();
+        if body.tree().comment_ends.is_empty() && !body.content().contains("annotation") {
+            return self.publish(changes, out);
+        }
         if body.has_rebound_prefixes() {
             // Legacy removal leaves the surviving endpoint where it is.
             // Only a move or swap can reverse the order of surviving markers.
@@ -127,9 +130,8 @@ impl Moves {
             if moved {
                 check_ranges(body, |at| self.position(at, out))?;
             }
-            return Ok(());
+            return self.publish(changes, out);
         }
-        let mut changes = Vec::new();
         for note in body.nodes().filter(|n| n.kind() == Kind::Annotation) {
             if self.deleted(note, out, edits) {
                 continue;

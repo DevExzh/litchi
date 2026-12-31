@@ -238,7 +238,11 @@ impl BodyEdits {
             });
         }
         let pseudo = NodeId(u32::MAX / 2 - u32::try_from(self.ruby_edits.len()).unwrap_or(0));
+        let offset = range.start;
         self.claim(body, pseudo, range, Claim::Whole)?;
+        if base.is_some() {
+            self.changed_at(body, offset);
+        }
         if let Some((number, definition, _)) = derived {
             self.styles.counter = number;
             self.styles.definitions.push(definition);

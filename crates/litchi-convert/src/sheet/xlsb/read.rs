@@ -242,6 +242,7 @@ pub(crate) fn read(
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<crate::sheet::ir::Model> {
+    recorder.track_xlsb_losses();
     let source = package
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
@@ -286,7 +287,8 @@ pub(crate) fn read(
     });
     let projection = match target {
         FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
-        FileFormat::Xlsx | FileFormat::Ods => Some(source.spreadsheetml_formulas()),
+        FileFormat::Xlsx => Some(source.spreadsheetml_formulas_without_tables()),
+        FileFormat::Ods => Some(source.spreadsheetml_formulas()),
         _ => None,
     }
     .transpose()
@@ -374,8 +376,24 @@ pub(crate) fn read(
     }
     let xf_count = u32::try_from(workbook.styles.cell_xfs.len()).unwrap_or(1);
     let mut shared_rich = HashMap::new();
+    // Table owners are worksheet ordinals in workbook order. Findings use
+    // tab positions, which also count chart sheets.
+    let mut tables = source.structured_tables().iter().peekable();
     for tab in source.sheets() {
         let index = tab.position().get();
+        let location = Location::Sheet { sheet: index };
+        if let Some(position) = tab.worksheet_position() {
+            let mut found = false;
+            while tables
+                .next_if(|(owner, _)| *owner == position.get())
+                .is_some()
+            {
+                found = true;
+            }
+            if found {
+                recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
+            }
+        }
         #[cfg(feature = "ods")]
         if target == FileFormat::Ods {
             storage.push(crate::sheet::model::SheetStorage::default());
@@ -394,54 +412,46 @@ pub(crate) fn read(
             },
             _ => SheetKind::Worksheet,
         };
-        let grid = tab.worksheet_position().and_then(|_| {
+        let grid = tab.worksheet_position().map_or(Ok(None), |_| {
             projection
                 .as_ref()
                 .map_or_else(|| source.grid(index), |p| p.grid(index))
-                .ok()
-                .flatten()
         });
-        let Some(grid) = grid else {
+        let Ok(Some(grid)) = grid else {
             if target == FileFormat::Ods
                 && let Some(position) = tab.worksheet_position()
             {
                 // If another worksheet feature prevented loading the grid,
                 // the separate sparkline projection can still report a loss.
-                let loc = Location::Sheet { sheet: index };
                 match source.sparklines(position.get()) {
                     Ok(groups) if groups.has_block() => {
-                        recorder.dropped(Category::Sparklines, loc, Reason::NotYetSupported)?
+                        recorder.dropped(Category::Sparklines, location, Reason::NotYetSupported)?
                     },
-                    Err(_) => {
-                        recorder.degraded(Category::Sparklines, loc, Reason::UnreadableSource)?
-                    },
+                    Err(_) => recorder.degraded(
+                        Category::Sparklines,
+                        location,
+                        Reason::UnreadableSource,
+                    )?,
                     _ => {},
                 }
             }
-            if sheet.kind != SheetKind::Worksheet {
-                recorder.dropped(
-                    Category::SheetKinds,
-                    Location::Sheet { sheet: index },
-                    Reason::NotYetSupported,
-                )?;
+            if sheet.kind == SheetKind::Worksheet {
+                recorder.dropped(Category::Cells, location, Reason::UnreadableSource)?;
+            } else {
+                recorder.dropped(Category::SheetKinds, location, Reason::NotYetSupported)?;
             }
             workbook.sheets.push(sheet);
             continue;
         };
         let worksheet = grid.worksheet();
+        if worksheet.has_what_if_tables() {
+            recorder.degraded(Category::Formulas, location, Reason::CachedValueOnly)?;
+        }
         if worksheet.sparkline_groups().is_some() {
-            recorder.dropped(
-                Category::Sparklines,
-                Location::Sheet { sheet: index },
-                Reason::NotYetSupported,
-            )?;
+            recorder.dropped(Category::Sparklines, location, Reason::NotYetSupported)?;
         }
         if worksheet.scenarios().is_some() {
-            recorder.dropped(
-                Category::Scenarios,
-                Location::Sheet { sheet: index },
-                Reason::NotYetSupported,
-            )?;
+            recorder.dropped(Category::Scenarios, location, Reason::NotYetSupported)?;
         }
         let page_features = source
             .sheet_features(index, FeatureSet::PAGE_SETUP)
@@ -456,7 +466,6 @@ pub(crate) fn read(
             sheet.page_setup = page_setup(setup);
         }
         if matches!(target, FileFormat::Xlsx | FileFormat::Xls) {
-            let location = Location::Sheet { sheet: index };
             // Calc can retain portrait paper dimensions on a landscape
             // binary sheet, then swap them when opening the XML counterpart.
             if target == FileFormat::Xlsx && sheet.page_setup.landscape == Some(true) {
@@ -522,11 +531,7 @@ pub(crate) fn read(
         }
         for cell in worksheet.cells() {
             let Ok(cell) = cell else {
-                recorder.dropped(
-                    Category::Cells,
-                    Location::Sheet { sheet: index },
-                    Reason::UnreadableSource,
-                )?;
+                recorder.dropped(Category::Cells, location, Reason::UnreadableSource)?;
                 continue;
             };
             let row = cell.row() - 1;
@@ -587,7 +592,7 @@ pub(crate) fn read(
                     };
                     (value, parsed.map(Box::new))
                 },
-                CellValue::String(_) => {
+                CellValue::String(_) if cell.formula_resolution_status().is_none() => {
                     let key = cell.shared_string_index();
                     let rich = cell
                         .rich_string()
@@ -755,7 +760,6 @@ pub(crate) fn read(
                 &mut objects,
             );
         }
-        let location = Location::Sheet { sheet: index };
         if projection.is_some() {
             super::rules::read(
                 worksheet,
@@ -812,11 +816,12 @@ pub(crate) fn read(
             .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
         &native_entries
     };
+    let mut books = super::external::Books::default();
     for (index, entry) in entries.iter().enumerate() {
         if entry.formula_binding {
             continue;
         }
-        let formula = entry
+        let mut formula = entry
             .formula
             .as_deref()
             .and_then(|formula| text::parse(formula).ok())
@@ -828,6 +833,16 @@ pub(crate) fn read(
                 Reason::UnreadableSource,
             )?;
             continue;
+        }
+        if target == FileFormat::Xlsx
+            && let Some(expr) = &mut formula
+            && books.bind(source, &mut workbook.external_books, expr)
+        {
+            recorder.degraded(
+                Category::ExternalLinks,
+                Location::DefinedName { index },
+                Reason::NotYetSupported,
+            )?;
         }
         let builtin = entry
             .built_in

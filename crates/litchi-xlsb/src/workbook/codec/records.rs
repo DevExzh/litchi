@@ -631,6 +631,7 @@ impl Workbook {
         let mut table_header: Option<(u32, String, usize)> = None;
         let mut expected_columns = None;
         let mut columns = Vec::new();
+        let mut field_names = Vec::new();
         let mut in_column = false;
         let mut in_xml_properties = false;
         let mut saw_xml_properties = false;
@@ -750,13 +751,16 @@ impl Workbook {
                             "BrtBeginListCol occurs outside its column collection",
                         ));
                     }
-                    columns.push(Self::parse_table_column(
+                    let (column, field) = Self::parse_table_column(
                         record.payload(),
-                        columns.len(),
                         record_location(record.offset()),
                         tolerance,
                         raw_limits,
-                    )?);
+                    )?;
+                    if let Some(field) = field {
+                        field_names.push((columns.len(), field));
+                    }
+                    columns.push(column);
                     in_column = true;
                     saw_xml_properties = false;
                 },
@@ -816,7 +820,7 @@ impl Workbook {
                 "XLSB table contains of declared columns or is unterminated",
             ));
         }
-        TableDefinition::try_new(table_id, sheet_index, display_name, columns)
+        TableDefinition::from_fields(table_id, sheet_index, display_name, columns, field_names)
     }
 
     fn parse_table_header(
@@ -880,11 +884,10 @@ impl Workbook {
 
     fn parse_table_column(
         data: &[u8],
-        _index: usize,
         location: u32,
         tolerance: &mut Tolerance<'_>,
         raw_limits: crate::raw::Limits,
-    ) -> Result<String> {
+    ) -> Result<(String, Option<String>)> {
         if data.len() < 24 || binary::read_u32_le_at(data, 0)? == 0 {
             return Err(crate::package::error::Error::InvalidFormula(
                 "BrtBeginListCol has an invalid header",
@@ -905,10 +908,14 @@ impl Workbook {
         tolerance.tolerate_trailing(kind::BEGIN_LIST_COL, location, trailing, || {
             crate::package::error::Error::InvalidFormula("BrtBeginListCol has trailing bytes")
         })?;
-        strings[0].clone().or_else(|| strings[1].clone()).ok_or({
-            crate::package::error::Error::InvalidFormula(
+        // Structured references use stCaption. In Excel query tables
+        // stName can be just the field identifier, such as "17".
+        match (strings[0].take(), strings[1].take()) {
+            (field, Some(caption)) => Ok((caption, field)),
+            (Some(field), None) => Ok((field, None)),
+            (None, None) => Err(crate::package::error::Error::InvalidFormula(
                 "BrtBeginListCol has neither a name nor caption",
-            )
-        })
+            )),
+        }
     }
 }

@@ -417,6 +417,9 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     cell_text(RUN_PROPS[7]),
     cell_text(RUN_PROPS[8]),
     cell_text(RUN_PROPS[9]),
+    write("value", ValueType::Scalar),
+    write("formula", ValueType::Text),
+    prop("type", ValueType::Text, false, true, false),
 ];
 
 const fn cell_text(mut spec: PropSpec) -> PropSpec {
@@ -1443,7 +1446,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 8] = [
     operation_gap(
         "remove",
         "cell",
@@ -1478,13 +1481,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "clear-formatting",
         "ODT formatting removal",
         "a null value cannot remove a character or paragraph property; set the property's off value instead",
-    ),
-    operation_gap(
-        "set",
-        "cell",
-        "typed-values",
-        "ODT typed cell values",
-        "cell text writes a string cell; numeric, date and formula cell values are not authored",
     ),
     operation_gap(
         "set",

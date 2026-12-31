@@ -177,9 +177,11 @@ pub(crate) fn read(
                 kind::BEGIN_WS_VIEW if select.contains(FeatureSet::VIEW) => {
                     primary = view.is_none();
                     if primary {
-                        view = Some(crate::package::sheet_view::parse_view(
+                        view = Some(crate::package::sheet_view::parse_view_with_tolerance(
                             record.payload(),
                             raw_limits,
+                            &mut crate::leniency::Tolerance::recording(&mut tolerance),
+                            0,
                         )?);
                     }
                 },

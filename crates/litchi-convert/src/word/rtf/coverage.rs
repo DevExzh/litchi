@@ -160,19 +160,38 @@ pub(super) fn open(
     let mut tracker = Tracker::default();
     rendering.start_rtf(bytes);
     let mut status = Ok(());
+    let mut math = 0..0;
+    let mut equation = 0;
     let pkg =
         litchi_rtf::Package::from_bytes_with_context_visitor(bytes, options, |item, at, model| {
-            // Count physical occurrences once, before unmapped controls can
-            // fill the report. This includes cells and secondary stories.
-            if tracker.stack.is_empty()
-                && matches!(item, SourceToken::GroupStart)
-                && let Some((count, first)) = model.equation_summary()
-            {
-                status = rec.dropped(
-                    Category::Equations,
-                    Location::Document,
-                    Reason::OmittedEquations { count, first },
-                );
+            // Claim exactly the destinations handled by the equation
+            // reader, including their fallback pictures. Offsets are in
+            // the same decoded transport as the native parser.
+            if at >= math.end {
+                math = model
+                    .equation_source(equation)
+                    .unwrap_or(usize::MAX..usize::MAX);
+                equation += 1;
+            }
+            if math.contains(&at) {
+                // A bookmark in a math run does not have a body text
+                // position. Report it without moving it to the paragraph.
+                if status.is_ok()
+                    && matches!(
+                        item,
+                        SourceToken::Word {
+                            name: "bkmkstart",
+                            ..
+                        }
+                    )
+                {
+                    status = rec.dropped(
+                        Category::Bookmarks,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    );
+                }
+                return;
             }
             if status.is_ok() {
                 if matches!(item, SourceToken::GroupEnd)

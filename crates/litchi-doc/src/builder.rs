@@ -117,23 +117,31 @@ impl Finalizer {
     }
 
     /// Insert an embedded equation at the paragraph's UTF-16 offset, retaining
-    /// its CFB layout as the base of subsequent insertions.
+    /// its CFB layout as the base of subsequent insertions. `false` means that
+    /// the place takes no equation, and the document is as before.
     pub fn insert_equation(
         mut self,
         position: Position,
         offset: u32,
         kind: crate::EquationKind,
         content: &crate::EquationContent,
-    ) -> Result<Self> {
+    ) -> Result<(Self, bool)> {
         let mut edit = Self::edit(self.state)?;
         if self.pending_sections {
             edit.publish_authored_sections()?;
             self.pending_sections = false;
         }
-        edit.insert_equation(position, offset, kind, content)?;
-        edit.continue_after_authored_equation()?;
+        // Every refusal comes before the first change to the document.
+        let inserted = match edit.insert_equation_field(position, offset, kind, content, true) {
+            Ok(_) => {
+                edit.continue_after_authored_equation()?;
+                true
+            },
+            Err(body_text::Error::Refused(_)) => false,
+            Err(error) => return Err(error.into()),
+        };
         self.state = FinalizerState::Editing(edit);
-        Ok(self)
+        Ok((self, inserted))
     }
 
     /// Append the section's updated layout to the staged native streams.
