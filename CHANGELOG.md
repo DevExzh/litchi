@@ -10,7 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
+- PPT users can group drawings, ungroup them with supported adjustments intact and add more pictures in a batch. `get` reports the correct position and size of rotated members. `dump` restores simple groups in order with clips and attachments and gives tables priority near the replay limit.
+- In DOCX, use `revision.author` to track text and formatting edits in headers, footers, footnotes, endnotes, comments and text boxes.
 - Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
+- RTF headers, footers and notes support paragraph and table edits while retaining inline pictures, fields and note numbers. You can also edit detached field results and remove or reorder paragraphs with unknown commands or a missing final mark.
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
 - DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
 - You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
@@ -33,6 +37,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
 - Removing an XLSB sheet can now delete its unreferenced tables, keep shared pictures and printer settings, preserve hyperlink destinations and redirect local names to matching workbook names.
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
+- ODT and FODT table cells support numbers, dates, times, percentages, currency amounts and Writer formulas. Edits keep common Writer number formats and clear dependent stored results.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - In binary PPT files, you can add, replace, remove and replay embedded WAV sounds and linked audio and video with posters and playback settings. Saving clears the data of sounds and attachments after their last use is removed.
@@ -659,6 +664,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- XLS edits use less memory when clearing cached formula results, and best-effort batches update existing numeric and Boolean cells faster when you supply unquoted JSON numbers and booleans.
 - Large PPTX and XLSX files dump faster. Near the undo history limit, PPTX dumps can keep more tables by setting slide names during creation.
 - ODP decks with transitions, comments and linked speaker notes replay faster, and dumps keep more slide content near the undo history limit.
 - Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
@@ -1030,6 +1036,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODT dumps run faster on long documents with comments, preserve notes and text boxes in indexed headings where possible, and identify skipped sections, fields and marks.
+- Setting `src` in XLSX, XLSB, DOCX and PPTX updates the picture Office displays and keeps the preview when the SVG is unchanged. XLSX and PPTX dumps warn and use the PNG preview when the SVG would displace another picture.
 - You can edit Excel XLSB files with shared running totals, shared formulas anchored inside their ranges, and rules or local names used across sheets. Removing a sheet identifies blocking formulas. Conversion reports unreadable sheets. XLSX exports report and keep saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
 - Editing an XLSX or XLSB table total now updates its column definition, and saving a macro-enabled Office document with an incompatible extension reports which extension to use.
 - Best-effort replay uses less history for DOCX paragraphs and XLS cells. DOCX reports with lists or complex table cells, PPTX decks with repeated tables and some Excel pivot reports dump faster. PPTX dumps name the range of omitted slides.

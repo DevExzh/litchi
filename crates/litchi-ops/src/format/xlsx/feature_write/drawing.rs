@@ -3,8 +3,8 @@ use super::{
     Align, Arg, Change, Code, ColorContext, Commit, Data, ElementKind, Feature, FileFormat, Fill,
     Font, Geometry, Kind, Line, Marker, Operation, Parent, Path, PictureFormat, PictureKey,
     Placement, Props, Result, SemanticLimits, ShapeKey, ShapeSpec, VerticalAlign, Xlsx, admit,
-    appearance, arg_color, authored, classify, error, feature_path, features, flip_value, invalid,
-    margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
+    appearance, arg_color, authored, error, feature_path, features, flip_value, invalid, margin,
+    measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
 pub(super) use crate::format::workbook::drawing::effects::spelled;
@@ -445,7 +445,7 @@ impl Xlsx {
                 content_type,
                 extension,
             )
-            .map_err(|failure| authored(failure).with_property_wire("src"))?;
+            .map_err(|failure| spelled(authored(failure).with_property_wire("src"), props))?;
         }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
@@ -533,15 +533,7 @@ fn assignment(
                     error(Code::InvalidValue, "src names an image file or a data URI")
                         .with_property_wire("src")
                 })?;
-                let bytes = read_source(&src, limits.max_staged_bytes())?;
-                let (content_type, extension) = classify(&bytes).ok_or_else(|| {
-                    error(
-                        Code::UnsupportedCapability,
-                        "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-                    )
-                    .with_property_wire("src")
-                })?;
-                image = Some((bytes, content_type, extension));
+                image = Some(read_source(src, limits.max_staged_bytes())?);
             },
             "flipBoth" => {
                 flip_h = Some(arg.flag());

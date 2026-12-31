@@ -18,7 +18,12 @@ pub(super) fn applies(path: &PathArg<'_>, add: bool) -> bool {
     let steps = path.path().steps();
     path.is_absolute()
         && match steps {
-            [_, _, _, cell, rest @ ..] if name_is(cell, "tc") || name_is(cell, "cell") => {
+            // A story owns its cell indices. Resolve the story first, then the
+            // local body path, so the same cell number in the body stays put.
+            [_, _, _, cell, rest @ ..]
+                if (name_is(cell, "tc") || name_is(cell, "cell"))
+                    && !super::story::within(path) =>
+            {
                 match rest {
                     [] => add,
                     [p] => name_is(p, "p") || name_is(p, "paragraph"),

@@ -151,12 +151,6 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
             &format!("{cell}/tbl[1]/tr[1]/tc[1]"),
             &["text=New"],
         ),
-        ("set", "header", "native-source-closure") => change(&file, "/header[1]", &["text=New"]),
-        ("set", "footnote", "native-source-closure") => change(
-            &open_bytes(br"{\rtf1\ansi Body{\footnote First\page Last}\par}".as_slice()).unwrap(),
-            "/footnote[1]",
-            &["text=New"],
-        ),
         ("set", "hyperlink", "native-field-editor") => {
             let f = add(
                 &file,
@@ -180,37 +174,11 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
                 change(&list, "/numbering/abstractNum[1]", &["name=New"])
             }
         },
-        ("set" | "remove", "run", "native-source-closure") => {
-            let detached =
-                open_bytes(br"{\rtf1\ansi\pard {\fldrslt Answer} Next\par}".as_slice()).unwrap();
-            if verb == "set" {
-                change(&detached, run, &["text=New"])
-            } else {
-                detached.remove(run).map(drop)
-            }
-        },
         ("set", "paragraph", "native-source-closure") => change(
             &fixture("rtf/repeated-deftab.rtf"),
             "/body/p[1]",
             &["text=New"],
         ),
-        ("remove", "paragraph", "native-source-closure") => {
-            let unknown = br"{\rtf1\ansi\pard Text\future42 More\par Next\par}";
-            open_bytes(unknown.as_slice())
-                .unwrap()
-                .remove("/body/p[1]")
-                .map(drop)
-        },
-        ("add", "paragraph", "native-source-closure")
-        | ("swap", "body", "native-source-closure") => {
-            let unfinished =
-                open_bytes(br"{\rtf1\ansi\pard One\par\pard {\i Two}}".as_slice()).unwrap();
-            if verb == "add" {
-                insert(&unfinished, "/body", element, &["text=New"])
-            } else {
-                unfinished.swap("/body/p[1]", "/body/p[2]").map(drop)
-            }
-        },
         ("remove", "picture", "native-source-closure") => {
             let revised = br"{\rtf1\ansi\pard First{\revised Lead}{\i {\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}} End\par}";
             open_bytes(revised.as_slice())
@@ -424,11 +392,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         (_, "sheet", "order-opaque-dependencies" | "vba-dependency") => {
             let file = fixture(match (verb, context) {
                 ("add", "vba-dependency") => "microsoft-office/excel/excel-recorded-macro.xlsb",
-                ("remove", _) => {
-                    return fixture("microsoft-office/excel/excel-connections.xlsb")
-                        .remove("/sheet[2]")
-                        .map(drop);
-                },
                 _ => "microsoft-office/excel/excel-revisions.xlsb",
             });
             if verb == "add" {

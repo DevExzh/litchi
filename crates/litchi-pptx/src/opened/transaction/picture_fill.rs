@@ -19,12 +19,17 @@ use crate::{Error, ImageFormat, Result};
 pub(super) fn embed_image(
     package: &mut OpcPackage,
     data: &[u8],
-    format: &ImageFormat,
+    format: Option<&ImageFormat>,
 ) -> Result<PackURI> {
+    let (mime, extension) = match format {
+        Some(format) => (format.mime_type(), format.extension()),
+        None => litchi_ooxml_common::picture::svg_type(data)
+            .ok_or_else(|| invalid("the image must be a well-formed SVG without a DTD"))?,
+    };
     let mut equal: Option<&PackURI> = None;
     for part in package.iter_parts() {
         if equal.is_none_or(|name| part.partname().as_str() < name.as_str())
-            && part.content_type() == format.mime_type()
+            && part.content_type() == mime
             && part.partname().as_str().starts_with("/ppt/media/")
             && part.payload_len()? == data.len()
             && package.get_part(part.partname())?.blob() == data
@@ -35,11 +40,11 @@ pub(super) fn embed_image(
     if let Some(name) = equal {
         return Ok(name.clone());
     }
-    let preferred = PackURI::new(format!("/ppt/media/image1.{}", format.extension()))?;
+    let preferred = PackURI::new(format!("/ppt/media/image1.{extension}"))?;
     let name = available_transfer_name(&preferred, &transfer_reservations(package))?;
     package.try_add_part(Box::new(BlobPart::new(
         name.clone(),
-        format.mime_type().to_owned(),
+        mime.to_owned(),
         data.to_vec(),
     )))?;
     Ok(name)
@@ -101,7 +106,8 @@ impl Edit {
         } else {
             Conformance::Transitional
         };
-        let mut added: HashMap<&[u8], String> = HashMap::new();
+        let mut added = HashMap::new();
+        let mut preview = None;
         for edit in chunks.iter().copied().flatten() {
             let Some(data) = edit.picture_image() else {
                 continue;
@@ -116,22 +122,27 @@ impl Edit {
                     maximum,
                 });
             }
-            let format = ImageFormat::detect_from_bytes(data)
-                .ok_or_else(|| invalid("a picture fill needs a known image format"))?;
-            let name = embed_image(&mut candidate, data, &format)?;
+            let format = ImageFormat::detect_from_bytes(data);
+            let name = embed_image(&mut candidate, data, format.as_ref())?;
+            if format.is_none() && preview.is_none() {
+                preview = super::picture::preview(&mut candidate, part, conformance, true)?;
+            }
             let id = candidate.get_part_mut(part)?.relate_to(
                 &name.relative_ref(part.base_uri()),
                 conformance_image_relationship(conformance),
             );
-            added.insert(data, id);
+            added.insert(data, (id, format.is_none()));
         }
         let pictures: Vec<_> = chunks
             .iter()
             .copied()
             .flatten()
             .map(|edit| {
-                let id = edit.picture_image().and_then(|data| added.get(data));
-                edit.resolved_picture(id.map(String::as_str))
+                let source = edit.picture_image().and_then(|data| added.get(data));
+                edit.resolved_picture(
+                    source.map(|(id, _)| id.as_str()),
+                    source.filter(|(_, svg)| *svg).and(preview.as_deref()),
+                )
             })
             .collect();
         let mut pictures = pictures.iter().map(Option::as_ref);
@@ -149,7 +160,12 @@ impl Edit {
         let before = owner.blob_arc();
         let (next, changed) = stage(&before, &resolved)?;
         if let Some(next) = next {
-            let removed = retire_images(owner, &before, &next, &mut added.into_values())?;
+            let removed = retire_images(
+                owner,
+                &before,
+                &next,
+                &mut added.into_values().map(|(id, _)| id).chain(preview),
+            )?;
             owner.set_blob(next);
             remove_unreferenced_dependencies(&mut candidate, removed)?;
             self.working = candidate;

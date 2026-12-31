@@ -42,66 +42,94 @@ impl Metadata {
         docx.publish_main(editor, budget, count, true, |xml, limits, doc, work| {
             let reader = Reader::new(limits.revisions_value());
             let revisions = reader.main_xml(xml)?;
-            let origin = ReaderOrigin::of(xml);
             let mut ids = identifiers(&revisions);
             let mut requested = self.id.as_ref();
-            let mut writer = Writer {
-                attributes: self.attributes(doc),
-                namespace: doc.word_namespace(),
-                allocate: &mut || ids(requested.take()),
-                content: HashSet::new(),
-                own: HashSet::new(),
-                insertions: Vec::new(),
-                source: xml,
-                breaks: Vec::new(),
-            };
-            for revision in &revisions {
-                let Some(start) = revision
-                    .source_offset()
-                    .and_then(|at| origin.offset(at as u64))
-                else {
-                    continue;
-                };
-                if revision.author() == Some(self.author.as_str()) {
-                    writer.own.insert(start);
-                }
-                if matches!(
-                    revision.revision_type(),
-                    RevisionType::ParagraphMarkInsert | RevisionType::ParagraphMarkDelete
-                ) {
-                    writer.breaks.push(start);
-                }
-                if revision.revision_type() == RevisionType::Insert {
-                    let mut input = XmlReader::from_reader(&xml[start..]);
-                    if let Event::Start(tag) = input.read_event().map_err(bad_xml)? {
-                        input.read_to_end(tag.name()).map_err(bad_xml)?;
-                        writer
-                            .insertions
-                            .push(start..start + input.buffer_position() as usize);
-                    }
-                }
-            }
-            let edits = prepare(&mut writer, doc, work)?;
-            if edits.is_empty() {
-                return Ok(xml.clone());
-            }
-            if revisions.iter().any(|r| {
-                matches!(
-                    r.revision_type(),
-                    RevisionType::RowDelete | RevisionType::CellDelete
-                )
-            }) {
-                let mut targets = edits.iter().map(|(r, _)| r.start).collect::<Vec<_>>();
-                targets.sort_unstable();
-                crate::format::docx::review::Grid::read(doc)?
-                    .check_deletions(&revisions, &targets)?;
-            }
-            let after = main_part::splice(xml, edits, budget)?;
-            super::deletion::check_content(&after, limits, &writer.content)?;
-            Ok(after)
+            self.record(
+                xml,
+                doc.word_namespace(),
+                limits,
+                budget,
+                &revisions,
+                &mut || ids(requested.take()),
+                &mut |writer| prepare(writer, doc, work),
+            )
         })
         .map_err(|e| self.refusal(e))
     }
+    pub(in crate::format::docx) fn record(
+        &self,
+        xml: &std::sync::Arc<Vec<u8>>,
+        namespace: &str,
+        limits: &litchi_docx::SemanticLimits,
+        budget: usize,
+        revisions: &[litchi_docx::revision::Revision],
+        allocate: &mut dyn FnMut() -> Result<i64>,
+        prepare: &mut dyn FnMut(&mut Writer<'_>) -> Result<Edits>,
+    ) -> Result<std::sync::Arc<Vec<u8>>> {
+        let origin = ReaderOrigin::of(xml);
+        let mut writer = Writer {
+            attributes: self.attributes_in(namespace),
+            namespace,
+            allocate,
+            content: HashSet::new(),
+            own: HashSet::new(),
+            insertions: Vec::new(),
+            source: xml,
+            breaks: Vec::new(),
+        };
+        for revision in revisions {
+            let Some(start) = revision
+                .source_offset()
+                .and_then(|at| origin.offset(at as u64))
+            else {
+                continue;
+            };
+            if revision.author() == Some(self.author.as_str()) {
+                writer.own.insert(start);
+            }
+            if matches!(
+                revision.revision_type(),
+                RevisionType::ParagraphMarkInsert | RevisionType::ParagraphMarkDelete
+            ) {
+                writer.breaks.push(start);
+            }
+            if revision.revision_type() == RevisionType::Insert {
+                let mut input = XmlReader::from_reader(&xml[start..]);
+                if let Event::Start(tag) = input.read_event().map_err(bad_xml)? {
+                    input.read_to_end(tag.name()).map_err(bad_xml)?;
+                    writer
+                        .insertions
+                        .push(start..start + input.buffer_position() as usize);
+                }
+            }
+        }
+        let edits = prepare(&mut writer)?;
+        if edits.is_empty() {
+            return Ok(xml.clone());
+        }
+        check_deletions(xml, revisions, &edits)?;
+        let after = main_part::splice(xml, edits, budget)?;
+        super::deletion::check_content(&after, limits, &writer.content)?;
+        Ok(after)
+    }
+}
+
+pub(super) fn check_deletions(
+    xml: &[u8],
+    revisions: &[litchi_docx::revision::Revision],
+    edits: &Edits,
+) -> Result<()> {
+    if revisions.iter().any(|r| {
+        matches!(
+            r.revision_type(),
+            RevisionType::RowDelete | RevisionType::CellDelete
+        )
+    }) {
+        let mut targets = edits.iter().map(|(r, _)| r.start).collect::<Vec<_>>();
+        targets.sort_unstable();
+        crate::format::docx::review::Grid::from_xml(xml)?.check_deletions(revisions, &targets)?;
+    }
+    Ok(())
 }
 
 // Direct children only. Keep all bytes outside the selected elements,
@@ -230,6 +258,23 @@ fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
     Ok(range)
 }
 
+/// The run without the attributes that preserve space.
+fn without_space(run: &[u8]) -> Vec<u8> {
+    const SPACE: &[u8] = br#" xml:space="preserve""#;
+    let mut out = Vec::with_capacity(run.len());
+    let mut from = 0;
+    for at in memchr::memmem::find_iter(run, SPACE) {
+        // The same words between two tags are text.
+        if memchr::memrchr2(b'<', b'>', &run[..at]).is_none_or(|tag| run[tag] == b'>') {
+            continue;
+        }
+        out.extend_from_slice(&run[from..at]);
+        from = at + SPACE.len();
+    }
+    out.extend_from_slice(&run[from..]);
+    out
+}
+
 impl Writer<'_> {
     fn wrapper(&mut self, kind: &str, bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
         let id = (self.allocate)()?;
@@ -247,8 +292,10 @@ impl Writer<'_> {
         new: &[u8],
         out: &mut Vec<u8>,
     ) -> Result<()> {
-        if old == new {
-            out.extend_from_slice(new);
+        // The setter omits xml:space where the text does not need it. That is no
+        // change, and marking it would touch one copy of a text box only.
+        if old == new || without_space(old) == new {
+            out.extend_from_slice(old);
             return Ok(());
         }
         let index = self.insertions.partition_point(|r| r.start < at);
@@ -532,6 +579,104 @@ impl Writer<'_> {
         }
         out.extend_from_slice(&formatted[cursor..]);
         Ok(out)
+    }
+}
+
+impl Writer<'_> {
+    pub(in crate::format::docx) fn replace(
+        &mut self,
+        story: &litchi_docx::document::substitute::Story,
+        replacements: &[litchi_docx::document::substitute::Replacement],
+        format: &mut dyn FnMut(&mut litchi_docx::properties::Run),
+    ) -> Result<Edits> {
+        let mut failed = None;
+        let result = story.replacement_splices(replacements, format, &mut |at, old, new, out| {
+            if let Err(error) = self.run(at, old, new, out) {
+                failed = Some(error);
+                return Err(litchi_docx::document::Error::Refused {
+                    position: at,
+                    reason: litchi_docx::document::Refusal::RevisionDependency,
+                });
+            }
+            Ok(())
+        });
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        Ok(result?.collect())
+    }
+}
+
+impl Metadata {
+    pub(in crate::format::docx) fn find(
+        &self,
+        doc: &Docx,
+        work: WorkEdit,
+        budget: usize,
+        count: usize,
+        plans: Vec<(
+            litchi_docx::document::substitute::Story,
+            Vec<litchi_docx::document::substitute::Replacement>,
+        )>,
+        text_only: bool,
+        format: &mut dyn FnMut(&mut litchi_docx::properties::Run),
+    ) -> Result<Commit> {
+        use crate::format::docx::review::stories::StoryEdit;
+        let editor = match work {
+            WorkEdit::Eager(e) => DocxEditor::Edit(e),
+            WorkEdit::Source(e) => DocxEditor::Source(e),
+        };
+        doc.publish_stories(editor, budget, count, true, |main, limits, source, edit| {
+            let mut updated = main.clone();
+            let mut parts = Vec::new();
+            let mut requested = self.id.as_ref();
+            for (story, mut replacements) in plans {
+                if text_only {
+                    replacements.retain(|r| {
+                        r.text() != Some(&story.paragraphs()[r.paragraph()].text()[r.range()])
+                    });
+                }
+                if replacements.is_empty() {
+                    continue;
+                }
+                let before = match story.part() {
+                    None => main.clone(),
+                    Some(name) => {
+                        let WorkEdit::Eager(e) = edit else {
+                            return Err(refusal("the story part is unavailable"));
+                        };
+                        e.part_payload(name)?
+                            .ok_or_else(|| refusal("the story part is missing"))?
+                    },
+                };
+                let revisions = Reader::new(limits.revisions_value()).main_xml(&before)?;
+                let mut ids = identifiers(&revisions);
+                let after = self.record(
+                    &before,
+                    source.word_namespace(),
+                    limits,
+                    budget,
+                    &revisions,
+                    &mut || ids(requested.take()),
+                    &mut |writer| writer.replace(&story, &replacements, format),
+                )?;
+                if after != before {
+                    if let Some(name) = story.part() {
+                        let name = litchi_opc::PackURI::new(name.to_owned())
+                            .map_err(litchi_docx::Error::Uri)?;
+                        parts.push(StoryEdit {
+                            name,
+                            before,
+                            after,
+                        });
+                    } else {
+                        updated = after;
+                    }
+                }
+            }
+            Ok((updated, parts))
+        })
+        .map_err(|e| self.refusal(e))
     }
 }
 

@@ -147,6 +147,15 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "xls")]
+                if verb == Verb::Set
+                    && mode == BatchMode::BestEffort
+                    && !replay
+                    && matches!(self, File::Xls(_))
+                    && xls::values(&mut items, &item, edit, options, results, &mut history)?
+                {
+                    continue;
+                }
+                #[cfg(feature = "xls")]
                 if verb == Verb::Add
                     && matches!(self, File::Xls(_))
                     && xls::group(&mut items, &mut item, edit, options, results)?
@@ -315,7 +324,7 @@ impl File {
                     {
                         group.push(next);
                     }
-                    group.apply(edit, options, index, results)?;
+                    group.apply(edit, options, index, results, &mut history)?;
                     continue;
                 }
                 #[cfg(any(
@@ -586,6 +595,20 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        // A PPT picture or group publishes a whole compound file.
+                        // Steps keeps the first and latest proofs only. Charge
+                        // those just as for a publication at a read boundary.
+                        #[cfg(feature = "ppt")]
+                        if verb == Verb::Add
+                            && matches!(self, File::Ppt(_))
+                            && applied
+                                .path
+                                .as_ref()
+                                .and_then(|p| p.last())
+                                .is_some_and(|s| matches!(s.name(), "picture" | "group"))
+                        {
+                            edit.batch_revision(&mut history)?;
+                        }
                         #[cfg(any(
                             feature = "odt",
                             feature = "doc",

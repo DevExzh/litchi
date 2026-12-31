@@ -852,7 +852,7 @@ pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 /// `format` (enum | string): abstractNum, axis, field, level, num, picture, sdt in doc, docx, odm, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
-/// `formula` (string): cell, conditionalFormatting, equation, range, tc in docx, keynote, numbers, ods, pages, xls, xlsb, xlsx.
+/// `formula` (string): cell, conditionalFormatting, equation, range, tc in docx, keynote, numbers, odm, ods, odt, oth, pages, xls, xlsb, xlsx.
 pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
 /// `formula1` (string): dataValidation in ods, xls, xlsb, xlsx.
@@ -1905,7 +1905,7 @@ pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
 /// `shapeType` (string, read only): connector, placeholder, shape in odg, odp, ppt.
 pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
 
-/// `shapes` (list): group in odp, pptx.
+/// `shapes` (list): group in odp, ppt, pptx.
 pub const SHAPES: PropKey<List> = PropKey::new("shapes");
 
 /// `shd` (string): paragraph, style in doc, docx, rtf.
@@ -2259,7 +2259,7 @@ pub const UI_PRIORITY: PropKey<i64> = PropKey::new("uiPriority");
 /// `underflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const UNDERFLOW_BIN: PropKey<f64> = PropKey::new("underflowBin");
 
-/// `ungroup` (bool): group in odp, pptx.
+/// `ungroup` (bool): group in odp, ppt, pptx.
 pub const UNGROUP: PropKey<bool> = PropKey::new("ungroup");
 
 /// `unhideWhenUsed` (bool): style in doc, docx.
@@ -3074,7 +3074,7 @@ pub mod cell {
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `formula` (string), scoped to the `cell` element.
-    /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
+    /// Declared by numbers, odm, ods, odt, oth, pages, xls, xlsb, xlsx.
     pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
     /// `hideMark` (bool), scoped to the `cell` element.
@@ -3186,7 +3186,7 @@ pub mod cell {
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
     /// `type` (enum | string), scoped to the `cell` element.
-    /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
+    /// Declared by numbers, odm, ods, odt, oth, pages, xls, xlsb, xlsx.
     pub const TYPE: PropKey<tokens::cell::Type> = PropKey::new("type");
 
     /// `underline` (bool | enum), scoped to the `cell` element.
@@ -3198,7 +3198,7 @@ pub mod cell {
     pub const VALIGN: PropKey<tokens::cell::VAlign> = PropKey::new("valign");
 
     /// `value` (scalar), scoped to the `cell` element.
-    /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
+    /// Declared by numbers, odm, ods, odt, oth, pages, xls, xlsb, xlsx.
     pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
 
     /// `valueType` (string, read only), scoped to the `cell` element.
@@ -6318,7 +6318,7 @@ pub mod group {
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
     /// `shapes` (list), scoped to the `group` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const SHAPES: PropKey<List> = PropKey::new("shapes");
 
     /// `tooltip` (string), scoped to the `group` element.
@@ -6326,7 +6326,7 @@ pub mod group {
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
     /// `ungroup` (bool), scoped to the `group` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const UNGROUP: PropKey<bool> = PropKey::new("ungroup");
 
     /// `width` (length), scoped to the `group` element.
@@ -15652,6 +15652,9 @@ pub mod odm {
         /// `size` in `odm`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const SIZE: PropKey<Length> = PropKey::new("size");
+        /// `type` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
         /// `underline` in `odm`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
@@ -15946,6 +15949,9 @@ pub mod odt {
         /// `size` in `odt`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const SIZE: PropKey<Length> = PropKey::new("size");
+        /// `type` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
         /// `underline` in `odt`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
@@ -16060,6 +16066,9 @@ pub mod oth {
         /// `size` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const SIZE: PropKey<Length> = PropKey::new("size");
+        /// `type` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
         /// `underline` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
