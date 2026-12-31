@@ -55,14 +55,8 @@ impl<'a> Parser<'a> {
                 // Only a hidden separator between adjacent grids is structural.
                 // A visible paragraph mark after a row is an empty paragraph.
                 let closed = self.finalize_table_before_non_table_body_content(true)?;
-                let structural_table_boundary = closed
-                    && matches!(control, ControlWord::Par)
-                    && self.current_state()?.formatting.hidden;
-                if structural_table_boundary
-                    && let Some(table) = self.text_provenance.table_starts.last_mut()
-                {
-                    table.separator = Some(self.pos);
-                }
+                let structural_table_boundary =
+                    closed && matches!(control, ControlWord::Par) && self.table_mark()?;
                 self.pos += 1;
                 // Paragraph break - flush current text
                 if !text_buffer.is_empty() {
@@ -70,28 +64,8 @@ impl<'a> Parser<'a> {
                 }
                 // A leading break immediately before a row belongs to its
                 // first cell. A break inside body text stays with that text.
-                if matches!(control, ControlWord::Line)
-                    && matches!(
-                        self.tokens.get(self.pos),
-                        Some(Token::Control(ControlWord::TableRowDefaults))
-                    )
-                    && self.current_table.is_none()
-                    && (closed || self.body_text_len == self.body_after_last_paragraph_break)
-                    && self.current_state().is_ok_and(|s| {
-                        s.destination == Destination::DocumentBody
-                            && !s.in_table
-                            && s.revision_type.is_none()
-                    })
-                {
-                    self.start_table_if_needed();
-                    self.append_table_text(b"\n", 1)?;
-                    self.current_cell_text_tokens = None;
-                    if let Some(table) = self.text_provenance.table_starts.last_mut() {
-                        table.leading_line = Some(crate::model::provenance::LeadingLine {
-                            token: self.pos - 1,
-                            separates_tables: closed,
-                        });
-                    }
+                if matches!(control, ControlWord::Line) && self.leads_row(closed) {
+                    self.start_cell_text(b"\n", closed)?;
                 } else if !structural_table_boundary {
                     let table_level = self.current_state().ok().and_then(|state| {
                         (state.in_table || state.table_nesting_level >= 2)
@@ -467,8 +441,36 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_content(&mut self) -> crate::Result<()> {
         let mut text_buffer = SmallVec::<[u8; 256]>::new();
 
+        let mut prefix_end = None;
         while let Some(token) = self.tokens.get(self.pos) {
             self.text_origin = self.pos;
+            if prefix_end.is_some_and(|end| self.pos >= end) {
+                self.current_state_mut()?.in_table = false;
+                self.current_cell_text_tokens = None;
+                prefix_end = None;
+            }
+            if self.current_table.is_none()
+                && (matches!(token, Token::Text(text) if !text.is_empty())
+                    || matches!(
+                        token,
+                        Token::Control(ControlWord::Unicode(_) | ControlWord::Tab)
+                    ))
+                && self.body_text_len <= self.body_after_last_paragraph_break
+                && matches!(text_buffer.as_slice(), b"" | b"\n")
+                && let Some(end) = self.first_cell_prefix()
+            {
+                self.flush_text_buffer(&mut text_buffer)?;
+                self.start_table_if_needed();
+                self.current_state_mut()?.in_table = true;
+                if let Some(table) = self.text_provenance.table_starts.last_mut() {
+                    table.leading_text = Some(crate::model::provenance::LeadingText {
+                        token: self.pos,
+                        end,
+                        separates_tables: false,
+                    });
+                }
+                prefix_end = Some(end);
+            }
             match token {
                 Token::CloseBrace => {
                     // Flush any buffered text
@@ -496,7 +498,8 @@ impl<'a> Parser<'a> {
                     if text.is_empty() {
                         continue;
                     }
-                    self.finalize_table_before_non_table_body_content(!text.trim().is_empty())?;
+                    let closed =
+                        self.finalize_table_before_non_table_body_content(!text.trim().is_empty())?;
                     if self
                         .states
                         .last()
@@ -527,7 +530,18 @@ impl<'a> Parser<'a> {
                         .current_state()
                         .is_ok_and(|s| s.destination == Destination::DocumentBody)
                     {
-                        append_transport_bytes(&mut text_buffer, text)?;
+                        if self.leads_row(closed) && matches!(text_buffer.as_slice(), b"" | b"\n") {
+                            self.flush_text_buffer(&mut text_buffer)?;
+                            append_transport_bytes(&mut text_buffer, text)?;
+                            let encoding = self.effective_text_encoding(self.current_state()?)?;
+                            self.start_cell_text(
+                                encoding.decode(&text_buffer)?.as_bytes(),
+                                closed,
+                            )?;
+                            text_buffer.clear();
+                        } else {
+                            append_transport_bytes(&mut text_buffer, text)?;
+                        }
                     }
                 },
                 Token::Binary(_) => {

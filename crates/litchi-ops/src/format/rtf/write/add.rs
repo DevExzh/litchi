@@ -4,10 +4,9 @@ use super::super::Kind;
 use super::{
     Code, Commit, Error, FileFormat, LimitKind, Nav, NewNode, Node, PARAGRAPH_TEXT_BYTES, Path,
     PathArg, Placement, Position, Predicate, Props, RUN_TEXT_BYTES, Resources, Result, Rtf,
-    RunFormatPatch, RunTables, SemanticLimits, Step, appearance, bound, cell, lists, marks,
-    name_eq, native_edit, numbering, objects, paragraph_fields, paragraph_position, publish_format,
-    resolve_exact, run_format_patch, run_text, scripts, sections, staged_limit, story, styles,
-    table,
+    RunFormatPatch, RunTables, SemanticLimits, Step, appearance, body, bound, cell, lists, marks,
+    name_eq, native_edit, numbering, objects, paragraph_fields, publish_format, resolve_exact,
+    run_format_patch, run_text, scripts, sections, staged_limit, story, styles, table,
 };
 
 /// Add one ordinary main-story paragraph through the native lifecycle editor.
@@ -63,6 +62,9 @@ pub(crate) fn add_command(
         return Ok((stories.commit(limits, false)?, path));
     }
     let parent = resolve_exact(file, &parent)?;
+    if let Some(path) = node.copy_source() {
+        return body::copy(file, parent, &node, path, limits);
+    }
     if let Some(kind) = table::structure::kind(&node) {
         return table::structure::add(file, &parent, kind, &node, limits)
             .map_err(|e| e.with_format(FileFormat::Rtf));
@@ -124,8 +126,8 @@ pub(crate) fn add_command(
         .with_property_wire("text")
         .with_format(FileFormat::Rtf));
     }
-    let count = file.0.package.paragraph_count();
-    let position = add_position(file, count, node.placement())?;
+    let place = body::place(file, node.placement(), None)?;
+    let position = place.paragraph;
     if lists::requested(&properties) {
         let previous = lists::previous(file, position, &properties);
         lists::Planner::default().plan(
@@ -157,13 +159,18 @@ pub(crate) fn add_command(
     )?;
 
     let mut edit = native_edit(file, limits)?;
-    let native = if styled
+    let native = if place.before_table.is_some()
+        || styled
         || properties.layout.is_some()
         || properties.alignment.is_some()
         || !run.is_empty()
     {
         tables.commit(edit, |edit| {
-            edit.commit_styled_paragraph(Position::new(position), text, &appearance, run)
+            if let Some(table) = place.before_table {
+                edit.commit_paragraph_before_table(Position::new(table), text, &appearance, run)
+            } else {
+                edit.commit_styled_paragraph(Position::new(position), text, &appearance, run)
+            }
         })
     } else {
         edit.insert_paragraph(Position::new(position), text)
@@ -323,40 +330,6 @@ fn run_sibling_position(node: Node<'_>, paragraph: Position) -> Result<usize> {
         )
         .with_format(FileFormat::Rtf)
     })
-}
-
-fn add_position(file: &Rtf, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {
-    let nav = Nav::new(file);
-    let position = match placement {
-        None | Some(Placement::End) => count,
-        Some(Placement::Start) => 0,
-        Some(Placement::Position(position)) => position.get(),
-        Some(Placement::Before(path)) => {
-            paragraph_position(crate::path::resolve::get(&nav, path)?)?
-        },
-        Some(Placement::After(path)) => {
-            paragraph_position(crate::path::resolve::get(&nav, path)?)?.saturating_add(1)
-        },
-        Some(Placement::Into(path, position)) => {
-            let parent = crate::path::resolve::get(&nav, path)?;
-            if parent.element_kind() != Kind::Body {
-                return Err(Error::new(
-                    Code::UnsupportedType,
-                    "RTF paragraphs can only be added within the body",
-                )
-                .with_format(FileFormat::Rtf));
-            }
-            position.map_or(count, Position::get)
-        },
-    };
-    if position > count {
-        return Err(Error::new(
-            Code::OutOfRange,
-            "the RTF paragraph insertion position is outside the body",
-        )
-        .with_format(FileFormat::Rtf));
-    }
-    Ok(position)
 }
 
 pub(super) fn paragraph_path(position: usize) -> Path<'static> {

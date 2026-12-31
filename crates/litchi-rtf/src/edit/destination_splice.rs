@@ -89,13 +89,17 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
                     && let Some(line) = provenance
                         .table_starts
                         .get(table)
-                        .and_then(|t| t.leading_line)
+                        .and_then(|t| t.leading_text)
                 {
-                    if let Some(rest) = text.strip_prefix('\n') {
+                    if matches!(
+                        tokens.get(line.token),
+                        Some(Token::Control(crate::lexer::ControlWord::Line))
+                    ) && let Some(rest) = text.strip_prefix('\n')
+                    {
                         text = rest;
                     } else {
                         splices.push(Splice {
-                            range: spans.get(line.token).ok_or(Error::PatchConflict)?.clone(),
+                            range: line.span(&spans).ok_or(Error::PatchConflict)?,
                             bytes: line.replacement(),
                         });
                     }

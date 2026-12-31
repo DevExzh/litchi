@@ -13,6 +13,11 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 The document view lists paragraphs and tables through `elements()`.
 DOC, DOCX, RTF and ODT keep them in body order. RTF numbers paragraphs and
 tables independently, so the first table is always `/body/tbl[1]`.
+When you add, move, copy or swap an RTF paragraph or table, positions
+count both kinds in reading order. For example, if a table follows
+`/body/p[1]`, placing a paragraph after that path puts it before the table.
+Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
+its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
 Runs carry their direct formatting.
 

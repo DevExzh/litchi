@@ -30,6 +30,7 @@ mod targets;
 use targets::{MutationTargets, resolve_mutation_targets};
 mod appearance;
 pub(crate) mod append;
+mod body;
 mod cell;
 pub(crate) mod coalesce;
 mod comments;
@@ -685,7 +686,6 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
-    let nav = Nav::new(file);
     let selected = resolve_exact(file, &path)?;
     if let Some(run) = selected.run_position() {
         return run_order::reorder(
@@ -699,16 +699,6 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     if let Some(marks::Target::Bookmark(index)) = marks::Target::of(&selected) {
         return marks::move_bookmark(file, index, placement, limits);
     }
-    let from = paragraph_position(selected)?;
-    let count = file.0.package.paragraph_count();
-    if count == 0 {
-        return Err(
-            Error::new(Code::PathNotFound, "the RTF body has no paragraphs")
-                .with_format(FileFormat::Rtf),
-        );
-    }
-    let to = move_destination(&nav, from, count, &placement)?;
-
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     let text_bytes = selected
         .body_paragraph()
@@ -730,12 +720,7 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
         .into());
     }
 
-    let mut edit = native_edit(file, limits)?;
-    edit.move_paragraph(Position::new(from), Position::new(to))
-        .map_err(Error::from)?;
-    let native = edit.commit().map_err(Error::from)?;
-
-    publish_format(file, native, limits)
+    body::move_block(file, selected, &placement, limits)
 }
 
 /// Exchange two ordinary main-story paragraphs in one native lifecycle edit.
@@ -757,10 +742,14 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     if let Some(run) = left.run_position() {
         return run_order::reorder(file, left, run, run_order::Destination::Swap(right), limits);
     }
+    if left.element_kind() == super::Kind::Table || right.element_kind() == super::Kind::Table {
+        return body::swap(file, left, right, limits);
+    }
     let left_bytes = left.body_paragraph().map_or(0, |paragraph| paragraph.len());
     let right_bytes = right
         .body_paragraph()
         .map_or(0, |paragraph| paragraph.len());
+    let nodes = (left, right);
     let left = paragraph_position(left)?;
     let right = paragraph_position(right)?;
 
@@ -792,65 +781,12 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     let mut edit = native_edit(file, limits)?;
     edit.swap_paragraphs(Position::new(left), Position::new(right))
         .map_err(Error::from)?;
-    let native = edit.commit().map_err(Error::from)?;
-
-    publish_format(file, native, limits)
-}
-
-fn move_destination(
-    nav: &Nav<'_>,
-    from: usize,
-    count: usize,
-    placement: &Placement<'_>,
-) -> Result<usize> {
-    let last = count.checked_sub(1).ok_or_else(|| {
-        Error::new(Code::PathNotFound, "the RTF body has no paragraphs")
-            .with_format(FileFormat::Rtf)
-    })?;
-    let destination = match placement {
-        Placement::Start => 0,
-        Placement::End => last,
-        Placement::Position(position) => position.get(),
-        Placement::Before(path) => {
-            let anchor = paragraph_position(crate::path::resolve::get(nav, path)?)?;
-            if from == anchor {
-                from
-            } else if from < anchor {
-                anchor.saturating_sub(1)
-            } else {
-                anchor
-            }
+    match edit.commit() {
+        Err(litchi_rtf::edit::Error::Refused(_)) if !file.package().tables().is_empty() => {
+            body::swap(file, nodes.0, nodes.1, limits)
         },
-        Placement::After(path) => {
-            let anchor = paragraph_position(crate::path::resolve::get(nav, path)?)?;
-            if from == anchor {
-                from
-            } else if from < anchor {
-                anchor
-            } else {
-                anchor.saturating_add(1)
-            }
-        },
-        Placement::Into(path, position) => {
-            let parent = crate::path::resolve::get(nav, path)?;
-            if parent.element_kind() != super::Kind::Body {
-                return Err(Error::new(
-                    Code::UnsupportedType,
-                    "RTF paragraphs can only be moved within the body",
-                )
-                .with_format(FileFormat::Rtf));
-            }
-            position.map_or(last, Position::get)
-        },
-    };
-    if destination >= count {
-        return Err(Error::new(
-            Code::OutOfRange,
-            "the RTF paragraph move position is outside the body",
-        )
-        .with_format(FileFormat::Rtf));
+        result => publish_format(file, result?, limits),
     }
-    Ok(destination)
 }
 
 fn paragraph_position(node: Node<'_>) -> Result<usize> {
