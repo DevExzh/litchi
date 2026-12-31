@@ -137,14 +137,15 @@ fn input<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, &'a crate::Props<'a>, 
         return None;
     }
     let (path, props) = set_fields(item).ok()?;
-    let [(key, PropValue::Int(_) | PropValue::Number(_) | PropValue::Bool(_))] = props.as_slice()
+    let [(key, value @ (PropValue::Int(_) | PropValue::Number(_) | PropValue::Bool(_)))] =
+        props.as_slice()
     else {
         return None;
     };
     key.eq_ignore_ascii_case("value").then_some((
         path,
         props,
-        size_of_val(item) + path.len() + key.as_str().len(),
+        size_of_val(item) + size_of_val(value) + path.len() + key.as_str().len(),
     ))
 }
 
@@ -190,6 +191,8 @@ pub(super) fn values<'i>(
             && *index < limits.max_operations()
             && let Some((path, props, cost)) = input(next)
             && let Some(left) = budget.checked_sub(cost)
+            && retry.try_reserve(1).is_ok()
+            && results.try_reserve(1).is_ok()
             && let Some(changed) = edit.stage_xls_input(path, props, *index)
         {
             budget = left;

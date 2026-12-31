@@ -397,9 +397,9 @@ impl Caches {
                 restored
             };
             if tab.is_none() && order.is_empty() && plan.forward.is_empty() {
-                // The address sort above puts duplicates together even for
-                // producers that write cells out of order. Keep the old map's
-                // distinct count for the in-place eligibility check.
+                // Without a tab reorder, the sort key is the workbook index.
+                // Worksheets follow that order even with chart tabs between
+                // them. Count each address once for in-place eligibility.
                 if plan.pending.last() != Some(&(sheet, cell)) {
                     plan.pending.push((sheet, cell));
                 }
@@ -410,6 +410,7 @@ impl Caches {
         if !input.is_empty() {
             return Err(stale());
         }
+        debug_assert!(plan.pending.is_sorted());
         plan.strings.sort_unstable_by_key(|r| r.start);
         Ok(plan)
     }
