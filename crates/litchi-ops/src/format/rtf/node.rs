@@ -364,14 +364,27 @@ impl<'f> Node<'f> {
                     .as_str()
                     .map_or_else(|| Cow::Owned(paragraph.to_text()), Cow::Borrowed),
             ),
-            Item::StoryParagraph { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
+            Item::StoryParagraph {
+                section,
+                story,
+                index,
+                ..
+            } => self
+                .doc
+                .package()
+                .header_paragraph_text(section, story, index)
+                .map(Cow::Borrowed),
             Item::Cell { value, .. } => Some(Cow::Borrowed(value.text())),
             Item::Story { value, .. } => Some(match value.paragraphs.as_slice() {
                 [] => Cow::Borrowed(""),
                 [paragraph] => Cow::Borrowed(paragraph.text.as_ref()),
                 _ => Cow::Owned(value.text()),
             }),
-            Item::Note { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
+            Item::Note { index, .. } => self
+                .doc
+                .package()
+                .note_paragraph_text(index)
+                .map(Cow::Borrowed),
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
             Item::Hyperlink(index) => self.doc.package().hyperlink_label(index),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
@@ -470,7 +483,7 @@ impl<'f> Node<'f> {
                 super::paragraph::readable(p.format()),
                 Props::StoryParagraph {
                     doc: self.doc,
-                    text: p.text(),
+                    text: Some(p.text()),
                     format: p.format(),
                 },
             ),
@@ -489,13 +502,21 @@ impl<'f> Node<'f> {
                     format: run.format(),
                 },
             ),
-            Item::StoryParagraph { value, .. } => {
+            Item::StoryParagraph {
+                section,
+                story,
+                index,
+                value,
+            } => {
                 let format = ParagraphFormat::retained(&value.paragraph);
                 (
                     super::paragraph::readable(format),
                     Props::StoryParagraph {
                         doc: self.doc,
-                        text: value.text.as_ref(),
+                        text: self
+                            .doc
+                            .package()
+                            .header_paragraph_text(section, story, index),
                         format,
                     },
                 )
@@ -672,7 +693,13 @@ impl<'f> Project<'f> for Node<'f> {
                     .saturating_add(super::stories::hyperlinks(self.doc, anchors.clone()).count())
                     .saturating_add(super::stories::pictures(self.doc, anchors).count())
             },
+            (Kind::Footnote | Kind::Endnote, _) => return Ok(None),
             (Kind::Header | Kind::Footer, _) => match self.item {
+                Item::Story { section, story, .. }
+                    if litchi_rtf::edit::StoryPlaces::has_table(package, section, story) =>
+                {
+                    return Ok(None);
+                },
                 Item::Story { value, .. } => value.paragraphs.len(),
                 _ => 0,
             },
@@ -685,7 +712,16 @@ impl<'f> Project<'f> for Node<'f> {
         Ok(self.format_props())
     }
 
-    fn children(&self, _: &ViewOptions) -> ViewChildren<'_, 'f> {
+    fn children(&self, options: &ViewOptions) -> ViewChildren<'_, 'f> {
+        // A single paragraph would repeat the note text in shallow views.
+        // Only expand the isolated document for a deeper view or a table.
+        if options.depth == 1
+            && let Item::Note { index, value, .. } = self.item
+            && !value.content.contains('\n')
+            && self.doc.package().note_paragraph_text(index) == Some(value.content.as_ref())
+        {
+            return ViewChildren::empty();
+        }
         self.children()
     }
 }

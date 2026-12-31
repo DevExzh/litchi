@@ -30,6 +30,7 @@ use std::sync::{Arc, OnceLock};
 
 mod composition;
 mod destination_splice;
+use destination_splice::header_text;
 mod frame;
 mod header;
 mod info;
@@ -4088,15 +4089,11 @@ impl Edit {
 
     /// Stages replacement of one retained header/footer paragraph.
     ///
-    /// The paragraph's formatting is preserved. Destinations with drawings,
-    /// fields, or other positional story events are refused because changing
-    /// text could stale dependent offsets.  Publication splices the
-    /// replacement into the paragraph's recorded source range (see
-    /// [`Self::set_table_cell_text`]).
+    /// The paragraph keeps its formatting, fields, drawings and pictures.
     ///
     /// # Errors
-    /// Returns an error for an invalid selector, dependent story content,
-    /// duplicate destination, mixed body work, or finite limits.
+    /// Returns an error for an invalid selector, duplicate destination,
+    /// mixed body work or finite limits.
     pub fn set_header_footer_text<'text>(
         &mut self,
         target: HeaderFooterParagraph,
@@ -4110,21 +4107,7 @@ impl Edit {
                 "one header/footer paragraph cannot contain a paragraph break",
             ));
         }
-        let header_footer = header_footer(&self.source, target)?;
-        if !header_footer.shapes.is_empty()
-            || !header_footer.shape_groups.is_empty()
-            || !header_footer.story_events.is_empty()
-        {
-            return Err(Error::unsupported_source(
-                "header/footer text has dependent positioned content",
-            ));
-        }
-        let before = header_footer
-            .paragraphs
-            .get(target.paragraph)
-            .ok_or(Error::DestinationOutOfRange("header/footer paragraph"))?
-            .text
-            .to_string();
+        let before = header_text(&self.source, target)?.to_owned();
         let effect = header_footer_effect(target);
         self.ensure_unique_destination(&effect)?;
         self.charge_replacement(after.len())?;
@@ -4179,15 +4162,12 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replacement of one retained footnote or endnote body.
-    ///
-    /// The note kind, reference mark, formatting, and main-story anchor are
-    /// preserved. Positioned drawings or fields are refused because replacing
-    /// the complete text could stale their offsets.
+    /// Stages replacement of a note's text, retaining its reference,
+    /// formatting, fields, drawings and inline pictures.
     ///
     /// # Errors
-    /// Returns an error for an invalid index, dependent story content,
-    /// duplicate destination, mixed body work, or finite limits.
+    /// Returns an error for an invalid index, duplicate destination,
+    /// mixed body work or finite limits.
     pub fn set_note_text<'text>(
         &mut self,
         index: usize,
@@ -4197,16 +4177,22 @@ impl Edit {
         self.ensure_operation_room()?;
         let after = self.admit_text(input, 0)?;
         let note = note(&self.source, index)?;
-        if !note.shapes.is_empty() || !note.shape_groups.is_empty() || !note.story_events.is_empty()
-        {
-            return Err(Error::unsupported_source(
-                "note text has dependent positioned content",
-            ));
+        // Positions in an edited story are validated when it is reparsed.
+        if note.story_events.is_empty() {
+            let mut candidate = note.clone();
+            candidate.content = Cow::Owned(after.clone());
+            candidate.validate()?;
         }
-        let mut candidate = note.clone();
-        candidate.content = Cow::Owned(after.clone());
-        candidate.validate()?;
-        let before = note.content.to_string();
+        let before = self
+            .source
+            .note_paragraph_text(index)
+            .ok_or(Error::DestinationOutOfRange("note"))?
+            .to_owned();
+        let after = if before.is_empty() && self.source.same_note_text(index, &after) {
+            String::new()
+        } else {
+            after
+        };
         let effect = note_effect(index);
         self.ensure_unique_destination(&effect)?;
         self.charge_replacement(after.len())?;
@@ -5893,7 +5879,9 @@ fn commit_body_run_formats(
                 count: 0,
             })?;
         source_run_index = source_run_index.saturating_add(1);
-        source_run.protection.check(false)?;
+        if source_run.protection != run_fields::Protection::FieldResult {
+            source_run.protection.check(false)?;
+        }
         let changed = RunFormatPatch::changed_from(*before, *after);
         if source_run.protection == run_fields::Protection::WholeEntry
             || changed.style.is_some()
@@ -6223,7 +6211,11 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
         let text_after = text_after.as_ref().filter(|_| {
             source_run.protection == run_fields::Protection::None || text_before != text_after
         });
-        source_run.protection.check(text_after.is_some())?;
+        // A detached result is literal text in Word. Its enclosing braces
+        // stay intact. Real fields are skipped by the source scanner.
+        if source_run.protection != run_fields::Protection::FieldResult {
+            source_run.protection.check(text_after.is_some())?;
+        }
         let changed = RunFormatPatch::changed_from(*before, *after);
         if let Some(text_after) = text_after {
             let original = text_before.as_deref().ok_or(Error::Internal(
@@ -7423,7 +7415,18 @@ fn commit_destinations(edit: Edit, operation_count: usize) -> Result<Commit, Err
             },
             // Without body tables the canonical writer below retains story
             // order; with tables it would relocate them after the body.
-            Err(error) if !edit.source.tables().is_empty() => return Err(error),
+            Err(error)
+                if !edit.source.tables().is_empty()
+                    || edit.source.model().text_provenance().story_pictures != 0
+                    || edit.operations.iter().any(|op| {
+                        matches!(
+                            op,
+                            Operation::HeaderFooterText { .. } | Operation::NoteText { .. }
+                        )
+                    }) =>
+            {
+                return Err(error);
+            },
             Err(_) => {},
         }
     } else if !edit.source.tables().is_empty() {
@@ -16207,12 +16210,7 @@ where
                     .ok_or_else(|| {
                         Error::DurablePatch("missing header/footer text precondition".to_string())
                     })?;
-                let actual = header_footer(source, target)?
-                    .paragraphs
-                    .get(target.paragraph)
-                    .ok_or(Error::DestinationOutOfRange("header/footer paragraph"))?
-                    .text
-                    .as_ref();
+                let actual = header_text(source, target)?;
                 if actual != expected {
                     return Err(Error::StalePrecondition("header/footer text differs"));
                 }
@@ -16247,7 +16245,7 @@ where
                     .ok_or_else(|| {
                         Error::DurablePatch("missing note text precondition".to_string())
                     })?;
-                if note(source, index)?.content != expected {
+                if source.note_paragraph_text(index) != Some(expected) {
                     return Err(Error::StalePrecondition("note text differs"));
                 }
                 let replacement = operation.value.as_str().ok_or_else(|| {

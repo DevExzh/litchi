@@ -25,6 +25,19 @@ pub(crate) struct StorySource {
     pub(crate) terminator: Option<usize>,
 }
 
+/// The source of one contiguous stretch of header, footer or note text.
+/// Pictures, fields and formatting controls occupy the spaces between runs.
+#[derive(Debug, Clone)]
+pub(crate) struct StoryRun {
+    pub(crate) range: Range<usize>,
+    pub(crate) chars: usize,
+    pub(crate) delimiter: bool,
+    pub(crate) hidden: bool,
+    pub(crate) tracked: bool,
+    pub(crate) line: bool,
+    pub(crate) before_table: bool,
+}
+
 /// Outer table-cell coordinate: table, row and cell positions.
 pub(crate) type CellKey = (usize, usize, usize);
 
@@ -96,6 +109,14 @@ pub(crate) struct TextProvenance {
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
     pub(crate) section_inheritance: Vec<u16>,
+    pub(crate) story_runs: Vec<StoryRun>,
+    pub(crate) story_pictures: usize,
+    pub(crate) story_rows: usize,
+    pub(crate) story_tables: Vec<(usize, usize)>,
+    /// Editable text of paragraphs whose export view also includes cells.
+    pub(crate) header_text: Vec<(StoryParagraphKey, String)>,
+    /// Only notes with tables need a second text view for paragraph editing.
+    pub(crate) note_paragraphs: Vec<(usize, String)>,
     cells: Vec<(CellKey, StorySource)>,
     pub(crate) grid: Option<Box<grid::Grid>>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
@@ -109,6 +130,8 @@ pub(crate) struct TextProvenance {
     pub(crate) note_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     /// Body text offset of each picture opened directly in the main story.
     pub(crate) pictures: Vec<InlinePicture>,
+    /// Indexed like the raw pictures. Only paired renditions have a selection.
+    pub(crate) picture_selection: Vec<Option<bool>>,
     pub(crate) unplaced_pictures: Vec<usize>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     pub(crate) table_starts: Vec<TableSource>,

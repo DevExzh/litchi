@@ -588,7 +588,8 @@ fn line_edits_split_only_the_repeated_data() {
             "/Sheet1/col[C]"
         };
         let removed = file.remove(first).must();
-        assert_eq!(removed.query("picture").must().count(), 0);
+        assert_eq!(removed.query("picture").must().count(), 1);
+        assert_eq!(prop(&removed, PIC, axis).as_deref(), Some("2"));
         assert!(!part(&removed, "content.xml").contains("<draw:rect"));
     }
 }
@@ -888,7 +889,7 @@ fn alternative_images_share_one_position_in_dump_warnings() {
 }
 
 #[test]
-fn removing_the_anchor_names_only_the_lost_picture() {
+fn removing_an_anchor_preserves_the_picture_and_its_media() {
     use litchi_ops::{BatchItem, BatchMode, ItemResult};
     let mut file = workbook();
     for (name, anchor) in [("Blue", "B2:D4"), ("Green", "A1:D4")] {
@@ -906,17 +907,16 @@ fn removing_the_anchor_names_only_the_lost_picture() {
         let mut item = BatchItem::new("remove");
         item.path = Some(path.into());
         let single = file.apply(item.clone()).must();
-        let warnings = &single.value().warnings;
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].message().contains("Blue"));
-        assert!(!warnings[0].message().contains("Green"));
+        assert!(single.value().warnings.is_empty());
+        assert_eq!(single.file().query("picture").must().count(), 2);
+        assert!(part(single.file(), "content.xml").contains("Blue"));
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let batch = file.batch([item.clone(), item.clone()], mode).must();
-            for (i, result) in batch.value().iter().enumerate() {
+            for result in batch.value() {
                 let ItemResult::Applied(applied) = result else {
                     panic!("line removal failed")
                 };
-                assert_eq!(applied.warnings.len(), usize::from(i == 0));
+                assert!(applied.warnings.is_empty());
             }
             assert_eq!(
                 batch

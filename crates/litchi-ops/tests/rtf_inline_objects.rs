@@ -346,14 +346,24 @@ fn a_refused_story_rewrite_names_the_text_key_and_keeps_the_author_edit() {
 }
 
 #[test]
-fn a_queued_note_edit_names_the_original_text_key_when_history_would_be_lost() {
+fn a_queued_note_edit_leaves_header_history_in_place() {
     let source = br"{\rtf1\ansi{\header H{\deleted Earlier}I}Body{\footnote A\qc B}}";
     let file = open_bytes(source).unwrap();
     let mut item = BatchItem::new("set");
     item.path = Some("/footnote[1]".into());
     item.props = Some(wire_props! {"tExT"=>"Changed"}.into_iter().collect());
-    let error = file.apply(&item).unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property_wire(), Some("tExT"));
+    let after = file.apply(&item).unwrap();
+    let bytes = after.file().to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r"{\header H{\deleted Earlier}I}"));
+    assert_eq!(
+        after
+            .patch()
+            .inverse()
+            .apply(after.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
     assert_eq!(file.to_bytes().unwrap(), source);
 }

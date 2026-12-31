@@ -308,22 +308,13 @@ pub(super) fn current_text(file: &Rtf, target: Target) -> &str {
             .and_then(|value| value.cells().get(cell))
             .map_or("", |value| value.text()),
         Target::Grid(_) => "",
-        Target::StoryParagraph(section, story, paragraph) => package
-            .sections()
-            .get(section)
-            .and_then(|value| value.headers_footers.get(story))
-            .and_then(|value| value.paragraphs.get(paragraph))
-            .map_or("", |value| value.text.as_ref()),
+        Target::StoryParagraph(section, story, i) => package
+            .header_paragraph_text(section, story, i)
+            .unwrap_or_default(),
         Target::Story(section, story) => package
-            .sections()
-            .get(section)
-            .and_then(|value| value.headers_footers.get(story))
-            .and_then(|value| value.paragraphs.first())
-            .map_or("", |value| value.text.as_ref()),
-        Target::Note(index) => package
-            .notes()
-            .get(index)
-            .map_or("", |value| value.content.as_ref()),
+            .header_paragraph_text(section, story, 0)
+            .unwrap_or_default(),
+        Target::Note(index) => package.note_paragraph_text(index).unwrap_or_default(),
         Target::Comment(index) => package
             .annotations()
             .get(index)

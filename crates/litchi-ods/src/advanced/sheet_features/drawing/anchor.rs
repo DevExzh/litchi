@@ -274,7 +274,7 @@ pub(super) fn insert_cells(
             let c = containing(&columns, *col);
             if let Some(frame) = moving {
                 let owner = c.or(r).map_or(table, |run| run.span);
-                if !same_bindings(xml, spans, frame, owner) {
+                if !same_bindings((xml, spans), frame, (xml, spans), owner) {
                     return Err(litchi_core::Error::Unsupported(
                         "moving the drawing would change or lose an XML namespace binding".into(),
                     ));
@@ -411,13 +411,18 @@ pub(crate) fn relocate(
 
 // Compare the expanded names that would be written. Local declarations
 // on the fragment move with it, including declarations on nested elements.
-fn same_bindings(xml: &str, spans: &[Span], frame: usize, destination: usize) -> bool {
+fn same_bindings(
+    (xml, spans): (&str, &[Span]),
+    frame: usize,
+    next: (&str, &[Span]),
+    destination: usize,
+) -> bool {
     use quick_xml::{
         Reader,
         events::Event,
         name::{NamespaceResolver, QName, ResolveResult},
     };
-    let scope = |parent: Option<usize>| {
+    let scope = |xml: &str, spans: &[Span], parent: Option<usize>| {
         let mut scope = NamespaceResolver::default();
         let chain: Vec<usize> = std::iter::successors(parent, |&i| spans[i].parent).collect();
         for i in chain.into_iter().rev() {
@@ -435,7 +440,10 @@ fn same_bindings(xml: &str, spans: &[Span], frame: usize, destination: usize) ->
         Some(scope)
     };
     let span = &spans[frame];
-    let (Some(mut old), Some(mut new)) = (scope(span.parent), scope(Some(destination))) else {
+    let (Some(mut old), Some(mut new)) = (
+        scope(xml, spans, span.parent),
+        scope(next.0, next.1, Some(destination)),
+    ) else {
         return false;
     };
     let mut reader = Reader::from_str(&xml[span.start..span.end]);
@@ -474,4 +482,95 @@ fn same_bindings(xml: &str, spans: &[Span], frame: usize, destination: usize) ->
         old.pop();
         new.pop();
     }
+}
+
+/// Direct pictures stay at the same address when their anchor line
+/// disappears. Reinsert the original frames before unused images are
+/// pruned, after all reference changes have been applied to the grid.
+#[inline(never)]
+pub(in crate::advanced::sheet_features) fn reanchor(
+    old: (&str, &[Span], usize),
+    sheet: &str,
+    rows: bool,
+    at: u32,
+    bytes: Vec<u8>,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let (xml, spans, table) = old;
+    if !xml[spans[table].start..spans[table].end].contains("<draw:frame") {
+        return Ok(bytes);
+    }
+    let mut frames = Vec::new();
+    for row in row_runs(xml, spans, table)? {
+        if rows && row.first != at {
+            continue;
+        }
+        let r = &spans[row.span];
+        if !xml[r.start..r.end].contains("<draw:frame") {
+            continue;
+        }
+        for cell in cell_runs(xml, spans, row.span)? {
+            if !rows && cell.first != at {
+                continue;
+            }
+            for (i, frame) in super::descendants(spans, cell.span) {
+                if frame.parent == Some(cell.span)
+                    && super::is_element(frame, super::DRAW, "frame")
+                    && super::picture_frame(spans, i)
+                {
+                    frames.push((row.first, cell.first, i));
+                }
+            }
+        }
+    }
+    if frames.is_empty() {
+        return Ok(bytes);
+    }
+    let (after, owners) = super::content(&bytes)?;
+    let table = super::super::select_sheet(&after, &owners, sheet)?;
+    let lines = row_runs(&after, &owners, table)?;
+    let mut cells = Vec::new();
+    let mut previous = None;
+    let mut columns = Vec::new();
+    for group in frames.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        let (row, column, index) = group[0];
+        let mut element = String::new();
+        let mut owner = table;
+        if let Some(line) = containing(&lines, row) {
+            owner = line.span;
+            if previous != Some(owner) {
+                columns = cell_runs(&after, &owners, line.span)?;
+                previous = Some(owner);
+            }
+            if let Some(cell) = containing(&columns, column) {
+                owner = cell.span;
+            }
+        }
+        for &(_, _, i) in group {
+            if !same_bindings((xml, spans), i, (&after, &owners), owner) {
+                return invalid(
+                    "the next cell changes picture namespace bindings. Move the picture before removing the line",
+                );
+            }
+            element.push_str(&xml[spans[i].start..spans[i].end]);
+        }
+        cells.push(Insertion {
+            row,
+            column,
+            index,
+            element,
+            previous_rows: 0,
+        });
+    }
+    let mut edits = Vec::new();
+    insert_cells(
+        &after,
+        &owners,
+        table,
+        &mut cells,
+        None,
+        String::new(),
+        &mut edits,
+    )?;
+    super::splice_sheet(&bytes, edits, limit)
 }

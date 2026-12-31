@@ -350,3 +350,31 @@ fn a_deleted_equation_contributes_no_object_to_the_current_paragraph() {
     assert!(!xml.contains(">x<"), "{xml}");
     assert_eq!(xml.matches(">y<").count(), 1);
 }
+
+#[test]
+fn doc_batches_adjacent_equations_across_paragraphs() {
+    let mut source = String::from(r"{\rtf1 ");
+    for _ in 0..250 {
+        source.push_str(r"A{\mmath{\mr x}}{\mmath{\mr y}}{\b B}\par ");
+    }
+    source.push_str("End}");
+    let out = convert(source.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let pkg = litchi_doc::Package::from_bytes(&out.output).unwrap();
+    let doc = pkg.document();
+    let paragraphs = doc.paragraphs().unwrap();
+    assert_eq!(paragraphs.len(), 251);
+    for paragraph in &paragraphs[..250] {
+        assert_eq!(paragraph.equations_as_latex().unwrap(), ["x", "y"]);
+        for run in paragraph
+            .runs()
+            .unwrap()
+            .iter()
+            .filter(|r| r.has_mtef_equation())
+        {
+            assert_eq!(run.bold(), Some(true));
+        }
+        let text = paragraph.text().unwrap();
+        assert!(text.starts_with('A') && text.ends_with('B'), "{text:?}");
+    }
+    assert_eq!(paragraphs[250].text().unwrap(), "End");
+}

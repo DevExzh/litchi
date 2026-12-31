@@ -25,6 +25,7 @@ pub(super) enum ReferenceId {
     Footnote(usize),
     Endnote(usize),
     Comment(usize),
+    Equation(usize),
 }
 
 /// Formatting carried to the DOC writer by a citation or paragraph mark.

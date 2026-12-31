@@ -362,14 +362,14 @@ fn an_adjacent_insertion_does_not_flatten_other_review_history() {
 }
 
 #[test]
-fn a_story_that_needs_rewriting_cannot_erase_a_different_deletion() {
+fn changing_note_text_preserves_a_header_deletion() {
     let bytes = br"{\rtf1\ansi{\header H{\deleted Earlier}I}Body{\footnote A\qc B}}";
     let source = litchi_rtf::Package::from_bytes(bytes).unwrap();
     let mut edit = source.edit();
     edit.set_note_text(0, "Changed").unwrap();
-    let Err(error) = edit.commit() else {
-        panic!("unexpected story rewrite")
-    };
-    assert!(error.to_string().contains("tracked deletions"), "{error}");
+    let after = edit.commit().unwrap();
+    assert_eq!(after.package().notes()[0].content, "Changed");
+    let raw = after.package().to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&raw).contains(r"{\header H{\deleted Earlier}I}"));
     assert_eq!(source.to_bytes().unwrap(), bytes);
 }

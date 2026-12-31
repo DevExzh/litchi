@@ -1514,7 +1514,13 @@
         "scope": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "baseCell": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3883,7 +3889,7 @@
       "context": "formatting-properties",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss. Only Litchi-generated number styles read back as format codes. Changing the number format leaves cached display text unchanged. Dumps retain font, fill and wrapping and omit other cell formatting."
+      "reason": "You can format cells with different styles together, but some custom styles and number formats cannot be edited or replayed."
     },
     {
       "subject": "operation",
@@ -3929,24 +3935,6 @@
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
       "reason": "Column shifts can stop if they would split a merge, push data off the sheet or leave a note, drawing or reference in the wrong place."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "namedrange",
-      "context": "scope",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "a named range's scope is fixed once added; named expressions are retargeted through `ref` and are not added"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "sheet",
-      "context": "flat-view",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "freeze, zoom and gridlines require a packaged ODS settings.xml part. Flat spreadsheets retain their original view"
     },
     {
       "subject": "operation",

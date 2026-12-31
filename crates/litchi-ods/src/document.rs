@@ -1239,6 +1239,16 @@ pub struct Edit {
     spliced_parts: BTreeSet<String>,
 }
 
+/// Base style, cell and text properties, native attributes and number format
+/// of a derived cell style.
+pub type CellFormatRequest<'a> = (
+    Option<&'a str>,
+    &'a CellProperties,
+    &'a TextProperties,
+    &'a [(crate::advanced::CellAttribute, String)],
+    Option<&'a str>,
+);
+
 impl Edit {
     /// Borrow the exact current package candidate.
     #[must_use]
@@ -1327,7 +1337,7 @@ impl Edit {
         let mut edit = snapshot.edit();
         update(&mut edit)?;
         let commit = edit.commit()?;
-        self.stage_spliced_family(
+        self.stage_structure(
             "definition.edit",
             "definitions",
             commit.snapshot().as_bytes().to_vec(),
@@ -2228,30 +2238,56 @@ impl Edit {
         attrs: &[(crate::advanced::CellAttribute, String)],
         number_format: Option<&str>,
     ) -> FamilyResult<String> {
+        self.ensure_cell_formats(&[(base, cell, text, attrs, number_format)])
+            .map(|mut names| names.remove(0))
+    }
+
+    /// Derive one automatic style per request and store them in one step.
+    /// Each request holds the base style, the cell and text properties,
+    /// native attribute values and a number format.
+    ///
+    /// # Errors
+    /// Refuses invalid attributes, an unmodeled base or an unsafe style splice.
+    pub fn ensure_cell_formats(
+        &mut self,
+        requests: &[CellFormatRequest<'_>],
+    ) -> FamilyResult<Vec<String>> {
         let xml = self.package.content_xml();
         let mut formats = crate::advanced::CellFormats::read(
             xml,
             self.package.styles_xml(),
             self.before.xml_limits,
         )?;
-        if base
-            .and_then(|name| formats.resolve(name))
-            .is_some_and(|style| style.has_maps())
-            && !self.maps_allowed()
+        if requests.iter().any(|request| {
+            request
+                .0
+                .and_then(|name| formats.resolve(name))
+                .is_some_and(|style| style.has_maps())
+        }) && !self.maps_allowed()
         {
             formats.keep_producer_maps();
         }
-        let (name, markup) = formats.derive(xml, base, cell, text, attrs, number_format)?;
-        if let Some(markup) = markup {
+        let mut names = Vec::with_capacity(requests.len());
+        let mut added = Vec::new();
+        let mut styles = String::new();
+        for &(base, cell, text, attrs, number_format) in requests {
+            let (name, markup) = formats.derive(xml, base, cell, text, attrs, number_format)?;
+            if let Some(markup) = markup {
+                styles.push_str(&markup);
+                added.push(name.clone());
+            }
+            names.push(name);
+        }
+        if let Some(first) = added.first() {
             let bytes = crate::advanced::insert_automatic_styles(
                 &self.candidate,
-                &markup,
-                std::slice::from_ref(&name),
+                &styles,
+                &added,
                 self.before.limits.package_bytes,
             )?;
-            self.stage_spliced_family("style.put", &name, bytes)?;
+            self.stage_spliced_family("style.put", first, bytes)?;
         }
-        Ok(name)
+        Ok(names)
     }
 
     /// Add one compact automatic table-cell style to `content.xml`.
