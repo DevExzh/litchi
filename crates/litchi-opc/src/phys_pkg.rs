@@ -16,6 +16,8 @@ use std::io::{Cursor, Read, Seek, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+mod member;
+
 /// Aggregate limits for OPC part materialization.
 ///
 /// A successful read is charged per materialization, not per distinct archive
@@ -364,12 +366,7 @@ impl<'data> PhysPkgReader<'data> {
     /// # Errors
     /// Returns an error if the member is missing or unreadable.
     pub fn read_member(&self, name: &str) -> Result<Vec<u8>> {
-        self.archive
-            .validate_unencrypted_entry(name)
-            .map_err(|error| map_archive_error(&error))?;
-        self.archive
-            .read(name)
-            .map_err(|error| map_archive_error(&error))
+        self.read_member_shared(name).map(|blob| (*blob).clone())
     }
 
     /// Get the `[Content_Types].xml` content.
