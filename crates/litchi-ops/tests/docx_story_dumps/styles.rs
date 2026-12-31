@@ -176,3 +176,34 @@ fn page_and_text_defaults_travel_without_producer_metadata() {
         }
     }
 }
+
+#[test]
+fn numbering_in_a_style_uses_the_same_replay_id_as_a_paragraph() {
+    let num = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"#;
+    let file = modify(&styled(), STYLES, |s| {
+        s.replacen(
+            r#"<w:spacing w:before="40""#,
+            &format!(r#"{num}<w:spacing w:before="40""#),
+            1,
+        )
+    });
+    let file = modify(&file, MAIN, |s| {
+        s.replace(
+            "<w:body>",
+            &format!(r#"<w:body><w:p><w:pPr>{num}</w:pPr><w:r><w:t>Numbered</w:t></w:r></w:p>"#),
+        )
+    });
+    let copy = replay(&file);
+    let id = |part| {
+        let xml = String::from_utf8(parts(&copy, part).pop().unwrap()).unwrap();
+        xml.split_once(r#"<w:numId w:val=""#)
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(id(MAIN), "1");
+    assert_eq!(id(STYLES), id(MAIN));
+}
