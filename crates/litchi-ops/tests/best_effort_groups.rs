@@ -493,3 +493,62 @@ fn a_retried_slide_copy_sees_only_the_text_before_it() {
     let copied = batch.file().get("/slide[3]/shape[1]").unwrap();
     assert_eq!(copied.view().text().unwrap().unwrap(), "before copy");
 }
+
+#[cfg(all(feature = "docx", feature = "xls"))]
+#[test]
+fn dump_replay_shares_history_and_recovers_at_the_failed_item() {
+    for (format, body) in [
+        (
+            FileFormat::Docx,
+            r#"
+        {"command":"add","parent":"/body","type":"paragraph"},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"one"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"two"}},
+        {"command":"add","parent":"/body/p[2]","type":"run","props":{"bold":true,"text":"three"}}"#,
+        ),
+        (
+            FileFormat::Xls,
+            r#"
+        {"command":"set","path":"/sheet[1]/row[1]","props":{"height":"14pt"}},
+        {"command":"set","path":"/sheet[1]/row[2]","props":{"height":"15pt"}},
+        {"command":"set","path":"/sheet[1]/A1","props":{"value":"one"}},
+        {"command":"set","path":"/sheet[1]/A2","props":{"value":"two"}}"#,
+        ),
+    ] {
+        let source = open_bytes(create(format).unwrap().to_bytes().unwrap()).unwrap();
+        let mut commands = items(&format!(r#"[{{"command":"meta","dumpVersion":2}},{body}]"#));
+        let atomic = source.batch(&commands, BatchMode::Atomic).unwrap();
+        let best = source.batch(&commands, BatchMode::BestEffort).unwrap();
+        assert_eq!(best.diagnostics().commits(), atomic.diagnostics().commits());
+        assert!(best.diagnostics().commits() <= 2);
+        assert_eq!(best.file().text().unwrap(), atomic.file().text().unwrap());
+        let undo = best.patch().inverse().apply(best.file()).unwrap();
+        assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+
+        let mut bad = commands[2].clone();
+        if format == FileFormat::Docx {
+            bad.parent = Some("/body/p[98]".into());
+        } else {
+            bad.props = Some(Props::from_wire([("height", "bad")]));
+        }
+        commands.insert(3, bad);
+        for policy in [Unsupported::Refuse, Unsupported::Warn] {
+            let options = Options::new()
+                .mode(BatchMode::BestEffort)
+                .unsupported(policy);
+            let batch = source.batch_with(&commands, &options).unwrap();
+            for (i, result) in batch.value().iter().enumerate() {
+                if let ItemResult::Failed(error) = result {
+                    assert_eq!(i, 3);
+                    same_error(error, &source.apply(&commands[3]).unwrap_err(), i);
+                }
+            }
+            assert!(matches!(batch.value()[3], ItemResult::Failed(_)));
+            // Separate BIFF saves can lay out the compound file differently.
+            let dump = |file: &File| serde_json::to_value(file.dump().unwrap().items()).unwrap();
+            assert_eq!(dump(batch.file()), dump(atomic.file()));
+            let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+            assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+        }
+    }
+}

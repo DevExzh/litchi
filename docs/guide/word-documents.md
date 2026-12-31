@@ -114,12 +114,25 @@ Use `litchi add report.docx /body --from '/body/p[1]'` to copy a DOCX
 paragraph with its formatting. You can also copy tables and unbound block
 content controls to the body, runs to paragraphs and rows within their table.
 If the copy would touch another table, Litchi inserts an empty paragraph
-between them so Word keeps the tables separate.
-For a vertical merge, copy the whole table to keep the rows together.
+between them so Word keeps the tables separate. This shifts the paragraph
+numbers in later commands. For a vertical merge, copy the whole table.
+
 Use `from` in a batch in place of `type`. The copy keeps its styles and
-numbering. Any properties you supply apply to the new element. Copy
-drawings, notes, comments, range marks, tracked changes, complex fields,
-section breaks and data-bound controls in Word.
+numbering and inherits formatting from its new parent. Any properties
+you supply apply to the new element.
+
+To copy a chart to the first paragraph and change its title, use
+`litchi add report.docx '/body/p[1]' --from '/body/p[3]/chart[1]' --prop title=Forecast`.
+The copy has its own workbook. You can also copy a picture, hyperlink or
+embedded file into a paragraph. Pictures share the image data. For a
+drawing that shares a run with text, copy its paragraph. For linked text
+boxes, copy a block containing the entire chain. A copied subdocument
+link still points to the same file.
+
+Copy a paragraph with its footnotes, endnotes or complete comment threads
+to give the copy its own annotations. Use Word for partial comments, notes
+with embedded objects, other range marks, tracked changes, complex fields,
+section breaks and data-bound controls.
 
 In DOCX a move can set properties on the element it moves. If you specify
 `--to` with `--before` or `--after`, the anchor must be a child of that
@@ -136,6 +149,12 @@ in table cells and rich text content controls. For example, swapping
 `/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`
 exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
+
+A bookmark or permission range covering one whole paragraph travels with
+it, including the paragraph mark. When only part of a range is moved or
+swapped, its boundary stays at the cut. A comment moves with its reference.
+Cutting only its end and reference turns it into a point comment.
+Keep table column ranges and tracked moves together.
 
 DOCX paths count paragraphs inside block-level custom XML alongside their
 neighbours. Adding a paragraph before or after a wrapped paragraph puts it
@@ -883,8 +902,8 @@ Move a row by its zero-based index after removing it, or place it before
 or after another row. Use `--to` to move it to another table. To move or
 swap rows across tables, both tables must have the same column count
 throughout. Moved, swapped and copied rows take the destination table’s
-position, text direction and table style. They keep their cell widths,
-direct formatting and complete fields.
+position, alignment, indentation, text direction and table style. They keep
+their cell widths and direct formatting.
 
 ```sh
 litchi move report.doc '/body/tbl[1]/tr[2]' --to '/body/tbl[2]' --index 0
@@ -895,17 +914,32 @@ Move a whole table before or after a body paragraph or another table.
 A table move by index counts both paragraphs and tables in body order,
 starting at zero after detaching the table. An empty paragraph separates
 neighboring tables. Use `swap` to exchange two tables in place.
+Copy a paragraph or whole table with `add` under `/body` and `--from`.
+At a section boundary, `--after` the preceding paragraph keeps the pasted
+block in that section. Use `--before` the next paragraph to place it at
+the start of the new section.
 
 ```sh
 litchi move report.doc '/body/tbl[1]' --before '/body/p[2]'
 litchi swap report.doc '/body/tbl[1]' '/body/tbl[2]'
+litchi add report.doc /body --from '/body/tbl[1]' --before '/body/p[2]'
+litchi add report.doc /body --from '/body/p[1]'
 ```
 
+Moving a DOC body paragraph, row or table carries its complete fields,
+bookmarks, comments, notes and picture anchors. Copies get their own
+comments, notes and pictures. The original keeps the bookmark names.
+Swapping two paragraphs inside a bookmark keeps both in its range.
+Copied floating bitmaps can be replaced independently. Removing the
+last reference to an embedded object removes its storage. If ownership
+is unclear, the command warns that the DOC may still contain the data.
+Check the file in Word before sharing it. Resolve tracked text,
+dependent drawings and ranges that would be split before editing.
+
 Removing the last row removes its table. To remove a whole table directly,
-use `remove` on its path. A template row or copy source must have no nested
-table or merged cells. Edits that would split a vertical merge or detach a
-bookmark, note, comment, drawing or tracked change fail before the file is saved.
-A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
+use `remove` on its path. A template row or row copy source must have no
+nested table or merged cells. A new row uses one paragraph per cell.
+Copy the row to keep all its paragraphs.
 
 Add a `cell` to a DOC row or a `column` to a table. The optional `text`
 goes into each new cell. The default width is one inch (1440 twips), or

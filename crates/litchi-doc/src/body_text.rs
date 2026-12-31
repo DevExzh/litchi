@@ -2034,6 +2034,7 @@ pub(crate) struct Edit {
     replacement_units: usize,
     auxiliary_changed: bool,
     auxiliary_operations: usize,
+    retained_object: bool,
 }
 
 impl Edit {
@@ -2062,6 +2063,7 @@ impl Edit {
             replacement_units: 0,
             auxiliary_changed: false,
             auxiliary_operations: 0,
+            retained_object: false,
         }
     }
 
@@ -2875,24 +2877,26 @@ impl Edit {
         Ok(())
     }
 
-    /// Removes the ordinary main-story paragraph at `position`, its mark
-    /// included.
+    /// Removes the ordinary main-story paragraph at `position`. When taking
+    /// anchored content out of the only paragraph, retain its final mark.
     ///
     /// # Errors
     ///
-    /// Returns a typed refusal when the paragraph is absent or the only one,
-    /// holds structural or tracked content or an anchored range, or when its
-    /// removal would join two tables or end the story in a table.
+    /// Refuses a missing paragraph, a sole ordinary paragraph without
+    /// anchors, and edits that would split references or tracked content.
     pub(crate) fn remove_paragraph(&mut self, position: Position) -> Result<()> {
         let paragraphs = source_paragraphs(&self.editor)?;
         if paragraphs.get(position.get()).is_none() {
             return Err(Error::Refused(Refusal::ParagraphNotFound));
         }
+        let last = &paragraphs[position.get()];
+        if let Some(range) = self.anchored_paragraph(last)? {
+            return self.transfer_paragraphs(range, None);
+        }
         if paragraphs.len() < 2 {
             return Err(Error::Refused(Refusal::SoleParagraph));
         }
         self.ensure_structural_capacity()?;
-        let last = &paragraphs[position.get()];
         if last.end_cp + 1 == self.editor.main_story_cp_len()
             && self
                 .editor
@@ -2929,14 +2933,7 @@ impl Edit {
     /// paragraph, and [`Refusal::ParagraphNotFound`] for a destination past
     /// the end.
     pub(crate) fn move_paragraph(&mut self, from: Position, to: Position) -> Result<()> {
-        let paragraphs = source_paragraphs(&self.editor)?;
-        if from.get() >= paragraphs.len() || to.get() >= paragraphs.len() {
-            return Err(Error::Refused(Refusal::ParagraphNotFound));
-        }
-        if from == to {
-            return Ok(());
-        }
-        self.relocate_paragraph(&paragraphs, from, to, false)
+        self.move_paragraph_beside(from, to, from < to)
     }
 
     /// Move a paragraph to the start of the one at `to`, or with `behind` to
@@ -3533,6 +3530,7 @@ impl Edit {
             self.changes,
             self.auxiliary_changed,
             self.editor.advisory_adjustments,
+            self.retained_object,
         );
         let diagnostics = Diagnostics::new(!patch.is_noop());
         Ok(Commit::new(snapshot, patch, diagnostics))
@@ -3608,6 +3606,7 @@ impl Edit {
             self.changes,
             self.auxiliary_changed,
             self.editor.advisory_adjustments,
+            self.retained_object,
         );
         Ok(PackageCommit {
             snapshot,
@@ -3685,6 +3684,7 @@ impl Edit {
                 self.changes,
                 self.auxiliary_changed,
                 self.editor.advisory_adjustments,
+                self.retained_object,
             ))
         })?;
         let diagnostics = Diagnostics::new(!patch.is_noop());
@@ -3788,6 +3788,7 @@ pub(crate) struct Patch {
     changes: Vec<Change>,
     auxiliary_changed: bool,
     pub(crate) advisory_adjustments: Vec<AdvisoryAdjustment>,
+    pub(crate) retained_object: bool,
 }
 
 impl std::fmt::Debug for Patch {
@@ -3809,6 +3810,7 @@ impl Patch {
         changes: Vec<Change>,
         auxiliary_changed: bool,
         advisory_adjustments: Vec<AdvisoryAdjustment>,
+        retained_object: bool,
     ) -> Self {
         Self {
             before,
@@ -3816,6 +3818,7 @@ impl Patch {
             changes,
             auxiliary_changed,
             advisory_adjustments,
+            retained_object,
         }
     }
 
@@ -3945,6 +3948,7 @@ impl Patch {
             changes: self.changes.iter().rev().map(Change::inverse).collect(),
             auxiliary_changed: self.auxiliary_changed,
             advisory_adjustments: self.advisory_adjustments.clone(),
+            retained_object: false,
         }
     }
 

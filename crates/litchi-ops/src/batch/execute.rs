@@ -1,7 +1,21 @@
 //! Strict command admission over the shared immutable coordinator.
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx",
+    feature = "rtf"
+))]
 mod best_effort;
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx",
+    feature = "rtf"
+))]
 mod buffer;
 #[cfg(feature = "odp")]
 mod odp;
@@ -13,7 +27,7 @@ mod doc;
 #[cfg(feature = "docx")]
 mod docx;
 #[cfg(feature = "docx")]
-pub(super) use docx::permits_stories;
+pub(super) use docx::{continues_append, permits_stories, shared_appends};
 #[cfg(feature = "ppt")]
 mod ppt;
 #[cfg(feature = "doc")]
@@ -289,7 +303,8 @@ impl File {
     /// retries the preceding items together and dispatches that item alone.
     /// A second failure or a group limit resumes ordinary execution.
     /// Best effort also groups DOC body paragraph commands and direct
-    /// PPTX shape edits. A refused publication retries shorter groups in
+    /// PPTX shape edits. During dump replay it groups DOCX paragraph and run
+    /// additions and XLS values and row heights. A refused group retries in
     /// order, so later paths see only successful edits.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
@@ -707,6 +722,7 @@ fn admit_on<'a>(
                 && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)
                     || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx)
                     || cfg!(feature = "docx") && format == Some(FileFormat::Docx)
+                    || cfg!(feature = "odp") && format == Some(FileFormat::Odp)
                     || cfg!(feature = "doc") && format == Some(FileFormat::Doc)
                     || cfg!(feature = "rtf") && format == Some(FileFormat::Rtf))
             {
@@ -732,10 +748,22 @@ fn admit_on<'a>(
             };
             let at = placement(item, false)?;
             let node = NewNode::wire(kind);
-            #[cfg(any(feature = "pptx", feature = "doc", feature = "docx", feature = "rtf"))]
+            #[cfg(any(
+                feature = "pptx",
+                feature = "doc",
+                feature = "docx",
+                feature = "odp",
+                feature = "rtf"
+            ))]
             let node = match (format, item.from.as_deref()) {
                 (
-                    Some(FileFormat::Pptx | FileFormat::Doc | FileFormat::Docx | FileFormat::Rtf),
+                    Some(
+                        FileFormat::Pptx
+                        | FileFormat::Doc
+                        | FileFormat::Docx
+                        | FileFormat::Odp
+                        | FileFormat::Rtf,
+                    ),
                     Some(path),
                 ) => NewNode::copy_from(path),
                 _ => node,

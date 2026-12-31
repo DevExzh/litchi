@@ -1,4 +1,6 @@
 //! Bounded Graph publication and opaque OfficeArt-host metadata on native PowerPoint parents.
+#[path = "support/incremental.rs"]
+mod incremental;
 use litchi_core::{Position, edit::RefusalKind};
 use litchi_ppt::builder::{Chart as Request, ChartKind};
 use litchi_ppt::client_data::{ClientDataChild as Child, ClientDataChildKind as ChildKind};
@@ -73,8 +75,8 @@ fn preserve(p: &Package, q: &Package, owned: &[u32]) {
         }
     }
     let doc = vec!["PowerPoint Document".into()];
-    assert!(b[&doc].starts_with(&a[&doc]));
     let user = vec!["Current User".into()];
+    incremental::assert_saved_prefix(&a[&doc], &b[&doc], &b[&user]);
     assert_eq!(&a[&user][..16], &b[&user][..16]);
     assert_eq!(&a[&user][20..], &b[&user][20..]);
     assert_eq!(

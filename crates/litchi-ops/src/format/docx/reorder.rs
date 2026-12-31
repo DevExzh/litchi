@@ -135,6 +135,10 @@ impl Run {
                         };
                         before.xml_bytes() != after.xml_bytes()
                     },
+                    Err(litchi_docx::document::Error::Refused {
+                        reason: litchi_docx::document::Refusal::OpenRange,
+                        ..
+                    }) => return Ok(None),
                     Err(litchi_docx::document::Error::Limit {
                         kind: litchi_docx::document::LimitKind::ReplacementTextBytes,
                         ..
