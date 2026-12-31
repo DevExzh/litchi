@@ -65,6 +65,10 @@ impl<'a> Parser<'a> {
             .pictures
             .push(crate::CellStoryReference { index, position });
         if let Some(p) = self.text_provenance.placements.as_deref_mut() {
+            // After a nested row the table is still buffered until the
+            // parent's next text or cell mark emits its table event.
+            let before =
+                before + usize::from(self.nested_table_builders.len() >= usize::from(level.max(1)));
             p.cells
                 .push((index, before, self.text_provenance.equations.len(), level));
         }

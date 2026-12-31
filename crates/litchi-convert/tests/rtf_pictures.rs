@@ -183,22 +183,26 @@ fn two_preferred_pictures_without_fallbacks_survive() {
 #[test]
 fn a_nested_cell_can_start_with_a_picture() {
     let source = format!(
-        r"{{\rtf1\trowd\cellx5000\pard\intbl Outer\par\pard\intbl\itap2 {}Inner\nestcell{{\*\nesttableprops\trowd\cellx2400\nestrow}}{{\nonesttables\par}}\pard\intbl\itap1 After\cell\row}}",
-        pair()
+        r"{{\rtf1\trowd\cellx5000\pard\intbl Outer{}\par\pard\intbl\itap2 {}Inner\nestcell{{\*\nesttableprops\trowd\cellx2400\nestrow}}{{\nonesttables\par}}\pard\intbl\itap1 {}After\cell\row}}",
+        picture(300),
+        pair(),
+        picture(400)
     );
     let data = xml(&source, "document");
     assert_order(
         &data,
         &[
             "Outer",
+            "cx=\"190500\"",
             "<w:tbl>",
-            "<w:drawing",
+            "cx=\"63500\"",
             "Inner",
             "</w:tbl>",
+            "cx=\"254000\"",
             "After",
         ],
     );
-    assert_eq!(data.matches("<w:drawing").count(), 1);
+    assert_eq!(data.matches("<w:drawing").count(), 3);
 }
 
 #[test]
@@ -230,4 +234,41 @@ fn invalid_wrappers_do_not_publish_a_partial_picture() {
         r"{{\rtf1{{\header A{{\*\shppict{{\pict\pngblip 0}}}}{{\nonshppict{pic}}}B}}body}}"
     );
     assert_order(&xml(&source, "header1"), &[">A<", "cx=\"190500\"", ">B<"]);
+}
+
+#[test]
+fn doc_cell_marks_do_not_inherit_the_last_picture() {
+    use litchi_doc::parts::{
+        chp_bin_table::ChpBinTable, fib::FileInformationBlock, piece_table::PieceTable,
+    };
+    let source = format!(
+        r"{{\rtf1\trowd\cellx3000\cellx6000\pard\intbl {}\cell {}\cell\row\pard Tail}}",
+        pair(),
+        picture(300)
+    );
+    let out = convert(source.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let mut ole =
+        litchi_cfb::OleFile::open(std::io::Cursor::new(out.output), Default::default()).unwrap();
+    let word = ole.open_stream(&["WordDocument"]).unwrap();
+    let fib = FileInformationBlock::parse(&word).unwrap();
+    let table = ole
+        .open_stream(&[if fib.which_table_stream() {
+            "1Table"
+        } else {
+            "0Table"
+        }])
+        .unwrap();
+    let part = |index| {
+        let (offset, len) = fib.get_table_pointer(index).unwrap();
+        &table[offset as usize..(offset + len) as usize]
+    };
+    let pieces = PieceTable::parse(part(33)).unwrap();
+    let chp = ChpBinTable::parse(part(12), &word, &pieces).unwrap();
+    let pictures: Vec<_> = chp
+        .runs()
+        .iter()
+        .filter(|r| r.properties.pic_offset.is_some())
+        .map(|r| r.start_cp..r.end_cp)
+        .collect();
+    assert_eq!(pictures, [0..1, 2..3]);
 }
