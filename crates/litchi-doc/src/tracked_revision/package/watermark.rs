@@ -7,7 +7,7 @@ use litchi_odraw::{
     builder::PropertyBuilder,
     prop::{Id, Props},
 };
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 // Some producers supply only a SPA, omitting the redundant ClientAnchor
 // ordinal even when fHaveAnchor is set. Use the SPA's shape ID in both forms.
@@ -26,13 +26,13 @@ pub(crate) fn header_watermarks(
     anchors: &[ShapeAnchor],
     header: &dyn Fn(u32) -> bool,
 ) -> Result<Vec<Watermark>> {
-    let (_, group) = header_group(wire)?;
+    let drawing = drawing_bytes(wire, true)?;
     let mut shapes = HashMap::new();
-    for record in group.children() {
-        let record = record.map_err(|_| invalid())?;
-        if record.kind() != K::SpContainer {
-            continue;
-        }
+    let limits = litchi_odraw::Limits::default();
+    for record in litchi_odraw::Parser::new(drawing, limits)
+        .shapes(limits)
+        .map_err(|_| invalid())?
+    {
         let (id, atom) = crate::image::shape_identity(&record).map_err(corrupted)?;
         if shapes.insert(id, (record, atom.instance())).is_some() {
             return Err(corrupted("duplicate header shape ID"));
@@ -40,12 +40,12 @@ pub(crate) fn header_watermarks(
     }
     let mut marks = Vec::new();
     for a in anchors {
+        let (record, native) = shapes
+            .remove(&a.spa.shape_id)
+            .ok_or_else(|| corrupted("missing or repeated shape ID in the header anchor table"))?;
         if !header(a.cp) {
             continue;
         }
-        let Some((record, native)) = shapes.remove(&a.spa.shape_id) else {
-            continue;
-        };
         let shape = Container::try_new(record).map_err(|_| invalid())?;
         let props = Props::from_container(&shape, Default::default()).map_err(|_| invalid())?;
         if let Some(mark) = Watermark::read(&props, native, *a) {
@@ -53,6 +53,35 @@ pub(crate) fn header_watermarks(
         }
     }
     Ok(marks)
+}
+
+/// The generic shape reader expects fHaveAnchor to describe a record
+/// inside the shape. In some DOC producers it describes only the SPA.
+/// Adjust the parser's view, keeping the original flags in the output.
+pub(super) fn removal_view(wire: &[u8]) -> Result<Cow<'_, [u8]>> {
+    use litchi_odraw::shape::Flags;
+    let (_, group) = header_group(wire)?;
+    let mut view = Cow::Borrowed(wire);
+    for record in group.children() {
+        let record = record.map_err(|_| invalid())?;
+        if record.kind() != K::SpContainer {
+            continue;
+        }
+        let shape = Container::try_new(record).map_err(|_| invalid())?;
+        if shape
+            .find(K::ClientAnchor)
+            .map_err(|_| invalid())?
+            .is_none()
+        {
+            let (_, atom) = crate::image::shape_identity(shape.record()).map_err(corrupted)?;
+            let flags = u32_at(atom.data(), 4)?;
+            if flags & Flags::HAVE_ANCHOR.bits() != 0 {
+                let pos = atom.data_offset(wire).ok_or_else(invalid)? + 4;
+                put_u32(view.to_mut(), pos, flags & !Flags::HAVE_ANCHOR.bits())?;
+            }
+        }
+    }
+    Ok(view)
 }
 
 fn invalid() -> crate::package::Error {

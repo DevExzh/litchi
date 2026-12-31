@@ -72,7 +72,11 @@ fn word_header_copies_are_one_mark() {
 
 #[test]
 fn remove_every_copy_and_undo_exactly() {
-    for bytes in [TEXT, PICTURE] {
+    for bytes in [
+        TEXT,
+        PICTURE,
+        include_bytes!("../../../test-data/ole/doc/watermark.doc"),
+    ] {
         let file = open_bytes(bytes.to_vec()).unwrap();
         let mut remove = BatchItem::new("remove");
         remove.path = Some(PATH.into());

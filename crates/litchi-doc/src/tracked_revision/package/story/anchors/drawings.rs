@@ -111,9 +111,16 @@ impl RevisionEditor {
         if count == order.len() && order.iter().enumerate().all(|(i, e)| i == e.index) {
             return Ok(());
         }
-        let wire = self.table_slice(FIB_INDEX_DGG_INFO)?.ok_or_else(invalid)?;
-        let drawing = story_drawing(wire, old.index == crate::parts::spa::FIB_INDEX_PLC_SPA_HDR)?;
-        let mut bytes = wire.to_vec();
+        let source = self.table_slice(FIB_INDEX_DGG_INFO)?.ok_or_else(invalid)?;
+        let header_story = old.index == crate::parts::spa::FIB_INDEX_PLC_SPA_HDR;
+        let view = if header_story {
+            super::super::super::watermark::removal_view(source)?
+        } else {
+            std::borrow::Cow::Borrowed(source)
+        };
+        let wire = view.as_ref();
+        let drawing = story_drawing(wire, header_story)?;
+        let mut bytes = source.to_vec();
         let (dgg, size) = Record::parse(wire, 0, Default::default()).map_err(|_| invalid())?;
         let (dg, _) = Record::parse(drawing.bytes, 0, Default::default()).map_err(|_| invalid())?;
         let offset = |r: &Record<'_>| r.data_offset(wire).ok_or_else(invalid);
@@ -140,6 +147,9 @@ impl RevisionEditor {
             let shape = shapes
                 .get(&u32_at(&old.records, e.index * 26)?)
                 .ok_or_else(invalid)?;
+            if header_story && shape.client_anchor().is_none() {
+                continue;
+            }
             let anchor = shape
                 .client_anchor()
                 .filter(|r| r.len() == 4)
