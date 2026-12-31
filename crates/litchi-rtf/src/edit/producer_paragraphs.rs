@@ -282,10 +282,10 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
         Operation::RemoveParagraph { position, .. } => cut.ranges.get(*position),
         _ => None,
     };
-    let retain = removed.filter(|range| cut.unknown.iter().any(|at| range.contains(at)));
+    let retain = removed.filter(|range| cut.needs_retention(range));
     let attempt = |replay: bool| -> Result<(Vec<u8>, Package), Error> {
         let bytes = if let Some(range) = retain {
-            let state = removal::retain_state(&source, source_bytes, range.clone())?;
+            let state = cut.retain_state(&source, source_bytes, range.clone())?;
             super::splice_body(source_bytes, range.clone(), &state, source.limits())?
         } else {
             splice(source_bytes, &cut, operation, &order, replay, &anchors)?
@@ -3093,8 +3093,10 @@ fn arrange<'a>(
             };
             items.insert(at, Item::New(text));
         },
-        // The splice keeps complete deleted fields at this block's position.
-        Operation::RemoveParagraph { .. } => {},
+        Operation::RemoveParagraph { position, .. } => {
+            let at = position_of(&items, block_of(*position)?)?;
+            items.remove(at);
+        },
         Operation::MoveParagraph {
             position,
             final_position,
@@ -3150,14 +3152,6 @@ fn splice(
         ));
     };
     let items = arrange(cut, operation, order)?;
-    let removed = match operation {
-        Operation::RemoveParagraph { position, .. } => Some(
-            *cut.paragraph_blocks
-                .get(*position)
-                .ok_or(Error::PatchConflict)?,
-        ),
-        _ => None,
-    };
     let mut output = Vec::new();
     output
         .try_reserve_exact(source.len().saturating_add(64))
@@ -3166,16 +3160,6 @@ fn splice(
     let mut previous: Option<usize> = None;
     for (index, item) in items.iter().enumerate() {
         match item {
-            Item::Block(block) if Some(*block) == removed => {
-                // These groups have no current content. Keep their original
-                // instructions and results at the join for revision review.
-                let removed = &blocks.get(*block).ok_or(Error::PatchConflict)?.range;
-                for field in &cut.deleted_fields {
-                    if removed.contains(&field.start) && field.end <= removed.end {
-                        output.extend_from_slice(part(source, field.clone())?);
-                    }
-                }
-            },
             Item::New(text) => {
                 if index + 1 == items.len() && cut.unterminated_last {
                     output.extend_from_slice(br"\par");

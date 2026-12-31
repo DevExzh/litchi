@@ -147,3 +147,14 @@ fn an_operand_of_a_deleted_field_is_not_the_live_instruction() {
     let next = check(&f, set("/field[1]", "instruction", "DATE"), erased);
     assert_eq!(super::property(&next, "/field[1]", "instruction"), "DATE");
 }
+
+#[test]
+fn a_removed_paragraph_keeps_both_unknown_groups_and_deleted_fields() {
+    let input = format!(r"{{\rtf1\ansi\pard A\par B{{\*\private untouched}}{DELETED}C\par D\par}}");
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/p[2]".into());
+    let next = check(&file, remove, DELETED);
+    assert!(String::from_utf8_lossy(&next.to_bytes().unwrap()).contains(r"{\*\private untouched}"));
+    assert_eq!(next.text().unwrap(), "A\nD\n");
+}
