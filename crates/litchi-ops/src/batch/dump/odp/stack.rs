@@ -27,7 +27,7 @@ impl<'a> Stack<'a> {
                     if is_connector(o) == line
                         && (o.kind() != ObjectKind::Group
                             || o.children().len() < 2
-                            || !scene.can_ungroup(xml, o))
+                            || !scene.can_recreate_group(xml, o))
                     {
                         stack.leaves.push((o, false));
                     }
@@ -53,7 +53,7 @@ impl<'a> Stack<'a> {
             }
             if object.kind() == ObjectKind::Group
                 && object.children().len() >= 2
-                && scene.can_ungroup(xml, object)
+                && scene.can_recreate_group(xml, object)
             {
                 if depth == self.levels.len() {
                     self.levels.push(Vec::new());
@@ -108,6 +108,24 @@ impl<'a> Stack<'a> {
             .enumerate()
             .filter_map(|(i, &(object, _))| (prefix[i] != prefix[i + 1]).then_some(object));
         effective(&mut emitted, &[]).into_iter().eq(0..count)
+    }
+
+    pub(super) fn group_labels(
+        &self,
+        content: &mut super::content::Content,
+        path: &str,
+        base: bool,
+    ) -> bool {
+        let mut lost = false;
+        for (depth, level) in self.levels.iter().enumerate() {
+            for (i, group) in level.iter().enumerate() {
+                if group.object.title().is_some() || group.object.description().is_some() {
+                    lost |=
+                        base || depth != 0 || !content.labels(path, "group", i + 1, group.object);
+                }
+            }
+        }
+        lost
     }
 
     pub(super) fn close(self, path: &str, prefix: &[usize], out: &mut Out, limit: usize) -> bool {

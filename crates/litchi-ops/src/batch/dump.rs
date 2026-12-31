@@ -2519,12 +2519,17 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                     props.push(key, value);
                 }
             }
+            let width = crate::Key::wire("defaultColWidth");
+            let needs_width = layout.needs_default_width || props.get(width.clone()).is_some();
             let settings = crate::format::xls::write::dump_sheet_settings(
                 &mut blank_sheet,
                 props,
                 &path,
                 &mut out.warnings,
             )?;
+            if needs_width && settings.get(width).is_none() {
+                out.xls_runs.widths.omit(sheets);
+            }
             if !settings.is_empty() {
                 sheet_settings.push((path, settings));
             }
@@ -2602,6 +2607,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let filters = xls::filters::emit(out, book, filters, source);
         xls::names::emit(out, book, source);
         xls::tables::emit(out, book, source, &filters);
+        xls::widths::emit(out, book, source)?;
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

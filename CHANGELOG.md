@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS sheet copies preserve formulas and drawings and give workbook names that refer only to the source sheet a local scope on the copy. You can rename and hide chart and macro tabs and query rows by heading. Table edits keep totals in sync. Dumps restore column widths or keep the saved row heights.
+- ODT and FODT tables support inserting, removing and moving cells and columns, copying rows, and moving rows across merged cells. Grid edits clear affected formula results.
 - In DOC, resize, crop, replace, move, copy or remove inline pictures and change alt text or remove independently anchored floating pictures. DOCX and PPTX keep BMPs with unused alpha channels visible.
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
 - PPT users can group drawings, ungroup them with supported adjustments intact and add more pictures in a batch. `get` reports the correct position and size of rotated members. `dump` restores simple groups in order with clips and attachments and gives tables priority near the replay limit.
@@ -1040,6 +1042,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
+- PowerPoint ODP files stay editable with linked notes drawings, shape text keeps its first run’s style, and you can edit accessible labels on groups, connectors, charts and pictures. ODF metadata edits preserve Word’s unknown character count.
 - RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.
 - XLSB edits clear affected what-if table results and dependent formulas’ cached values until Excel recalculates them. Calculated columns now follow row and column shifts.
 - DOCX dumps run faster on tables with uneven rows and preserve column spans in large reports when whole tables fit the replay limits.
