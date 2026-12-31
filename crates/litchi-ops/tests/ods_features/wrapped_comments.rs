@@ -344,3 +344,35 @@ fn hidden_lines_have_zero_extent_for_note_removals_and_moves() {
         }
     }
 }
+
+#[test]
+fn captions_keep_their_offset_when_rows_become_visible() {
+    use super::{part, structure::input};
+    let styles = r#"<style:style style:family="table-row" style:name="r"><style:table-row-properties style:row-height="1cm"/></style:style>"#;
+    let rows = r#"<table:table-row table:style-name="r"><table:table-cell/></table:table-row><table:table-row table:style-name="r" table:visibility="filter" table:number-rows-repeated="2"><table:table-cell/></table:table-row><table:table-row table:style-name="r"><table:table-cell/><table:table-cell><office:annotation xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:y="1cm"/></table:table-cell></table:table-row>"#;
+    let filter = r#"<table:database-ranges><table:database-range table:name="Sales" table:target-range-address="S.A1:S.D3"><table:filter><table:filter-condition table:field-number="0" table:operator="=" table:value="a"/></table:filter></table:database-range></table:database-ranges>"#;
+    let file = input(styles, "", rows, "", filter);
+    let y = |file: &File, expected: &str| {
+        assert!(part(file, "content.xml").contains(&format!(r#"svg:y="{expected}cm""#)))
+    };
+    y(
+        &file
+            .set("/S/row[1]", props! {Key::wire("height")=>"2cm"})
+            .must(),
+        "2",
+    );
+    y(
+        &file
+            .set("/S/row[2]", props! {Key::wire("hidden")=>false})
+            .must(),
+        "2",
+    );
+    for props in [
+        props! {Key::wire("hidden")=>false,Key::wire("height")=>"2cm"},
+        props! {Key::wire("height")=>"2cm",Key::wire("hidden")=>false},
+    ] {
+        y(&file.set("/S/row[3]", props).must(), "3");
+    }
+    let out = file.remove("/S/col[A]").must();
+    y(&out, "3");
+}

@@ -17,6 +17,7 @@ pub(super) mod formatting;
 pub(super) mod formula;
 pub(crate) mod import;
 mod insert;
+mod names;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -25,7 +26,6 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_ods::annotations::Annotation;
 use litchi_ods::document::{ColumnEdit, Edit, LogicalRowOperation, SheetPosition};
-use litchi_ods::model::names::{Definition, Range as NamedRange, Scope};
 use litchi_ods::worksheet::{CellChange, Selector};
 use litchi_ods::{Cell, Package, Row, Sheet};
 
@@ -34,7 +34,7 @@ use self::cells::{
 };
 use super::layout::Changes;
 use super::node::{Item, Node};
-use super::spec::{COMMENT_WRITE_TABLE, CommentSetter, Kind, NAME_WRITE_TABLE, NameSetter};
+use super::spec::{COMMENT_WRITE_TABLE, CommentSetter, Kind};
 use super::{Nav, Ods, OdsOwner, core_error, odf_error};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
@@ -760,54 +760,19 @@ fn set_name(
             "the named range is outside the workbook",
         )
     })?;
-    let mut updated = current.clone();
-    for (key, value) in props.iter() {
-        let (_, entry) = NAME_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ods)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
-        let entry = *entry;
-        entry
-            .prepare(Operation::Set, value, |setter, value| {
-                let Some(Scalar::Text(text)) = value else {
-                    return Err(refusal(
-                        Code::InvalidValue,
-                        "a named-range property requires text",
-                    ));
-                };
-                match (setter, &mut updated) {
-                    (NameSetter::Name, Definition::Range(range)) => range.name = text.to_owned(),
-                    (NameSetter::Name, Definition::Expression(expression)) => {
-                        expression.name = text.to_owned();
-                    },
-                    (NameSetter::Ref, Definition::Range(range)) => {
-                        range.cell_range_address = range_address(text);
-                    },
-                    (NameSetter::Ref, Definition::Expression(expression)) => {
-                        expression.expression = text.to_owned();
-                    },
-                    (NameSetter::Scope, _) => {
-                        return Err(refusal(
-                            Code::UnsupportedCapability,
-                            "a named range's scope is fixed once added",
-                        ));
-                    },
-                }
-                Ok(())
-            })
-            .map_err(|error| error.with_format(FileFormat::Ods))?;
-    }
+    let updated = names::definition(file, Some(current), props)?;
     if updated == *current {
         return no_op(file, limits);
     }
+    let key = if updated.name() == current.name() {
+        "scope"
+    } else {
+        "name"
+    };
     let mut edit = file.leaf_edit()?;
-    edit.definitions(|definitions| {
-        definitions
-            .replace(Position::new(index), updated)
-            .map(|_| ())
-    })
-    .map_err(|error| odf_leaf(error, Code::InvalidValue))?;
+    names::Change::Replace(index, updated)
+        .stage(&mut edit)
+        .map_err(|error| names::change_error(error, props, key))?;
     finish(file, edit, 1, limits)
 }
 
@@ -996,7 +961,8 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 "an ODS named-range removal takes one name per call",
             )?;
             let mut edit = file.leaf_edit()?;
-            edit.definitions(|definitions| definitions.remove(Position::new(index)).map(|_| ()))
+            names::Change::Remove(index)
+                .stage(&mut edit)
                 .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
             finish(file, edit, 1, limits)
         },
@@ -1421,47 +1387,11 @@ fn add_name(
             "ODS named ranges live under the workbook",
         ));
     }
-    let (mut name, mut reference, mut scope) = (None, None, Scope::Global);
-    for (key, value) in node.props().iter() {
-        let (_, entry) = NAME_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ods)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
-        let entry = *entry;
-        entry
-            .prepare(Operation::Add, value, |setter, value| {
-                let Some(Scalar::Text(text)) = value else {
-                    return Err(refusal(
-                        Code::InvalidValue,
-                        "a named-range property requires text",
-                    ));
-                };
-                match setter {
-                    NameSetter::Name => name = Some(text.to_owned()),
-                    NameSetter::Ref => reference = Some(range_address(text)),
-                    NameSetter::Scope => {
-                        if !text.eq_ignore_ascii_case("workbook") {
-                            scope = Scope::sheet(text);
-                        }
-                    },
-                }
-                Ok(())
-            })
-            .map_err(|error| error.with_format(FileFormat::Ods))?;
-    }
-    let (Some(name), Some(reference)) = (name, reference) else {
-        return Err(refusal(
-            Code::MissingProperty,
-            "an ODS named range needs `name` and `ref`",
-        ));
-    };
-    let definition = Definition::Range(
-        NamedRange::new(name, reference, scope).map_err(|error| leaf(error, Code::InvalidValue))?,
-    );
+    let definition = names::definition(file, None, node.props())?;
     let added = definition.clone();
     let mut edit = file.leaf_edit()?;
-    edit.definitions(|definitions| definitions.add(definition))
+    names::Change::Add(definition)
+        .stage(&mut edit)
         .map_err(|error| odf_leaf(error, Code::InvalidValue))?;
     let commit = finish(file, edit, 1, limits)?;
     // The names of a sheet stand before those of the workbook.
@@ -1470,7 +1400,12 @@ fn add_name(
         .definitions()?
         .iter()
         .rposition(|definition| *definition == added)
-        .unwrap_or_default();
+        .ok_or_else(|| {
+            refusal(
+                Code::UnsupportedCapability,
+                "the new ODS named range was not stored",
+            )
+        })?;
     let path =
         Path::from_steps([Step::new("namedrange").with(Predicate::Index(Position::new(index)))]);
     Ok((commit, path))

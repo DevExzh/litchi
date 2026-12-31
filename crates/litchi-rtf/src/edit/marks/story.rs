@@ -6,6 +6,8 @@
 //! colors that the edit adds go to the tables of the whole document.
 
 mod cell;
+mod reference;
+
 use super::{Bump, Error, Group, Package, Source, control_name, inline, section};
 use crate::HeaderFooterType;
 use crate::edit::{
@@ -111,13 +113,20 @@ type Story = (usize, Option<HeaderFooterType>, String);
 fn stories(package: &Package) -> Vec<Option<Story>> {
     let mut stories = Vec::new();
     for (index, section) in package.sections().iter().enumerate() {
-        for story in section.headers_footers.iter() {
-            let text = story.text().to_string();
-            stories.push(Some((index, Some(story.header_type), text)));
+        for (i, story) in section.headers_footers.iter().enumerate() {
+            stories.push(
+                package
+                    .editable_header(index, i)
+                    .map(|text| (index, Some(story.header_type), text)),
+            );
         }
     }
-    for note in package.notes().iter() {
-        stories.push(Some((usize::MAX, None, note.content.to_string())));
+    for index in 0..package.notes().len() {
+        stories.push(
+            package
+                .note_paragraph_text(index)
+                .map(|text| (usize::MAX, None, text.to_owned())),
+        );
     }
     stories
 }
@@ -152,6 +161,17 @@ fn content(source: &Source<'_>, group: &Group) -> Range<usize> {
 }
 
 impl StoryPlaces {
+    /// Whether the selected header or footer has a table of its own.
+    #[must_use]
+    pub fn has_table(package: &Package, section: usize, story: usize) -> bool {
+        package
+            .model()
+            .text_provenance()
+            .story_tables
+            .binary_search(&(section, story))
+            .is_ok()
+    }
+
     /// Locate the stories of a package.
     ///
     /// # Errors
@@ -339,6 +359,10 @@ impl StoryPlaces {
         self.checked(id, Package::with_tables(&story, &self.package)?)
     }
 
+    pub(in crate::edit) fn original(&self, id: StoryId) -> Result<(&Package, Range<usize>), Error> {
+        Ok((&self.package, self.place(id)?.1[1].clone()))
+    }
+
     /// The bytes between the braces of a story.
     fn source(&self, id: StoryId) -> Result<&[u8], Error> {
         let content = source_bytes(&self.package)?.get(self.place(id)?.1[1].clone());
@@ -352,14 +376,34 @@ impl StoryPlaces {
                 let model = self.package.sections().get(section);
                 let model = model.and_then(|s| s.headers_footers.get(index));
                 let model = model.ok_or_else(refused)?;
-                let look = model.paragraphs.iter().find(|p| !p.text.is_empty());
-                (model.text().into(), look.map(|p| &p.formatting))
+                // A flat story can take its formatting from a table cell.
+                // Compare only a run shared by both views of the story.
+                let look = model
+                    .paragraphs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| !p.text.is_empty())
+                    .filter(|(i, p)| {
+                        self.package.header_paragraph_text(section, index, *i)
+                            == Some(p.text.as_ref())
+                    });
+                (
+                    self.package
+                        .editable_header(section, index)
+                        .ok_or_else(refused)?
+                        .into(),
+                    look.map(|(_, p)| &p.formatting),
+                )
             },
             StoryId::Note(index) => {
                 let note = self.package.notes().get(index).ok_or_else(refused)?;
+                let text = self
+                    .package
+                    .note_paragraph_text(index)
+                    .ok_or_else(refused)?;
                 (
-                    std::borrow::Cow::from(note.content.as_ref()),
-                    Some(&note.formatting),
+                    std::borrow::Cow::from(text),
+                    (text == note.content).then_some(&note.formatting),
                 )
             },
         };
@@ -373,6 +417,10 @@ impl StoryPlaces {
         });
         if same && same_text(&text, story.text()) {
             Ok(story)
+        } else if !story.revisions().is_empty() {
+            Err(Error::unsupported_source(
+                "tracked changes affect the story text, accept or reject them in Word before formatting it",
+            ))
         } else {
             Err(refused())
         }
@@ -696,15 +744,29 @@ impl Edit {
             }
             if let Some((content, text)) = content {
                 let mut content = content.to_vec();
+                if slot.1.is_none() {
+                    reference::retain(
+                        &package,
+                        bytes.get(place.clone()).ok_or_else(refused)?,
+                        &mut content,
+                    )?;
+                }
+                let mut expected_text = *text;
                 // The end of a note ends its last paragraph.
                 if slot.1.is_none() && !slot.2.ends_with('\n') {
-                    let braced = content.ends_with(b"}");
-                    let end = content.len() - usize::from(braced);
-                    if content
-                        .get(..end)
-                        .is_some_and(|open| open.ends_with(br"\par"))
+                    // Word closes the groups of the text after the mark.
+                    let end = content
+                        .iter()
+                        .rposition(|b| !matches!(b, b'}' | b'\r' | b'\n'))
+                        .map_or(0, |at| at + 1);
+                    let open = content.get(..end).unwrap_or_default();
+                    let open = open.strip_suffix(b" ").unwrap_or(open);
+                    if let Some(kept) = open.strip_suffix(br"\par")
+                        && kept.iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0
                     {
-                        content.drain(end - br"\par".len()..end);
+                        let start = kept.len();
+                        content.drain(start..end);
+                        expected_text = text.strip_suffix('\n').unwrap_or(text);
                     }
                 }
                 let before = bytes.get(..place.start).and_then(<[u8]>::last);
@@ -714,7 +776,7 @@ impl Edit {
                     content.insert(0, b' ');
                 }
                 put(&mut edits, place, content);
-                slot.2 = (*text).to_owned();
+                slot.2 = expected_text.to_owned();
             }
         }
         if let Some(at) = facing {
@@ -767,11 +829,19 @@ impl Edit {
             && found.len() == held.len()
             && found.iter().zip(&held).all(|(found, b)| {
                 let a = found.as_ref();
-                a.is_some_and(|a| a.0 == b.0 && a.1 == b.1 && same_text(&a.2, &b.2))
+                a.is_some_and(|a| a.0 == b.0 && a.1 == b.1)
             });
         if !placed {
             return Err(Error::unsupported_source(
                 "a section of the RTF document has no settings of its own, so the header or footer would take effect in another section; save the document with Word first",
+            ));
+        }
+        if found.iter().zip(&held).any(|(item, expected)| {
+            item.as_ref()
+                .is_none_or(|held| !same_text(&held.2, &expected.2))
+        }) {
+            return Err(Error::unsupported_source(
+                "the edited story reads back with different text or paragraph breaks, edit its runs separately",
             ));
         }
         Ok(Commit::new(self.source, next, updates.len(), Vec::new()))
