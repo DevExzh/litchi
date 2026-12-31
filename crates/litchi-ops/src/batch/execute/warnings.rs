@@ -454,6 +454,23 @@ fn apply_skipping(
         };
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
+            && matches!(verb, Verb::Add | Verb::Set | Verb::Remove | Verb::Move)
+            && crate::format::docx::warnings::blocked_tracking(
+                attempt,
+                &error,
+                index,
+                &mut warnings,
+            )
+        {
+            return Ok(Applied {
+                path: None,
+                changed: false,
+                warnings: warnings.into_boxed_slice(),
+                found: 0,
+            });
+        }
+        #[cfg(feature = "docx")]
+        if format == Some(litchi_core::FileFormat::Docx)
             && verb == Verb::Set
             && error.code() == Code::UnsupportedProperty
             && error
@@ -571,12 +588,6 @@ fn apply_skipping(
         warnings.try_reserve(1).map_err(|source| {
             Error::from(TransactionError::Allocation { source }).with_item(index)
         })?;
-        #[cfg(feature = "docx")]
-        let (error, rest) = if format == Some(litchi_core::FileFormat::Docx) && verb == Verb::Add {
-            crate::format::docx::warnings::added(error, rest, index, &mut warnings)
-        } else {
-            (error, rest)
-        };
         let mut rest = rest;
         #[cfg(feature = "xlsx")]
         let retry_array = format == Some(litchi_core::FileFormat::Xlsx)

@@ -535,6 +535,7 @@ dependencies = [
  "memchr",
  "quick-xml",
  "rand",
+ "serde_json",
  "sha2",
  "thiserror",
  "unicode-normalization",
