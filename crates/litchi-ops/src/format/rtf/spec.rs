@@ -77,6 +77,8 @@ pub enum Kind {
     Equation,
     /// The same physical cell index in each row of a table.
     Column,
+    /// An embedded or linked object in any story.
+    Ole,
 }
 
 impl Kind {
@@ -120,6 +122,7 @@ impl Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Ole => "ole",
         }
     }
 }
@@ -146,6 +149,7 @@ impl ElementKind for Kind {
             "comment" => Some(Self::Comment),
             "hyperlink" => Some(Self::Hyperlink),
             "picture" => Some(Self::Picture),
+            "embed" | "object" | "ole" | "oleobject" => Some(Self::Ole),
             "styles" => Some(Self::Styles),
             "style" => Some(Self::Style),
             "numbering" => Some(Self::Numbering),
@@ -198,6 +202,7 @@ impl ElementKind for Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Ole => "ole",
         }
     }
 
@@ -225,6 +230,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Field,
         Kind::Toc,
         Kind::Equation,
+        Kind::Ole,
     ],
     identities: &[],
     paths: &["/"],
@@ -1545,6 +1551,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/tbl[N]/col[N]"],
                 COLUMN_PROPS,
             ),
+            element(
+                K::Ole,
+                "ole",
+                &["embed", "object", "ole", "oleobject"],
+                &[K::Document],
+                &[],
+                &["/ole[N]"],
+                super::ole::PROPS,
+            ),
         ],
         gaps: &[
             GapSpec {
@@ -1553,7 +1568,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 follow_up: "follow-up: RTF form fields (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) as formfield nodes and their writes",
                 reason: "RTF form fields are read by the native model but not yet projected into generic paths and queries",
             },
-            read_gap("ole"),
             GapSpec {
                 subject: Subject::PropertyWire {
                     element: "equation",
@@ -1654,15 +1668,6 @@ const fn word_family_gap(
     }
 }
 
-const fn read_gap(element: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::ElementWire(element),
-        code: crate::Code::UnsupportedCapability,
-        follow_up: "unified RTF retained-node projection",
-        reason: "this native RTF concept is not yet integrated into generic paths and queries",
-    }
-}
-
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
     "abstractNum",
@@ -1714,6 +1719,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "ole",
     "abstractNum",
     "num",
     "style",

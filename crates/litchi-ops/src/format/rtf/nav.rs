@@ -588,6 +588,14 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, Kind::Ole) => {
+                let Some(index) = pick(select, package.ole_count()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.map(|i| {
+                    Node::top(doc, Kind::Ole, Item::Ole(i), Position::new(i))
+                })))
+            },
             (Kind::Document, Kind::Equation) => {
                 let Some(index) = pick(select, package.equation_count()) else {
                     return Ok(Lookup::NotApplicable);

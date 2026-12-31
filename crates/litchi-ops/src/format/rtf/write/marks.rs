@@ -25,6 +25,7 @@ use crate::value::Scalar;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Target {
     Section(usize),
+    Ole(usize),
     Bookmark(usize),
     Field(usize),
     Hyperlink(usize),
@@ -37,6 +38,7 @@ impl Target {
     /// The native entry `node` stands for, if any.
     pub(super) fn of(node: &Node<'_>) -> Option<Self> {
         Some(match node.item {
+            Item::Ole(index) => Self::Ole(index),
             Item::Section { index, .. } => Self::Section(index),
             Item::Bookmark { index, .. } => Self::Bookmark(index),
             Item::Hyperlink(index) => Self::Hyperlink(index),
@@ -54,6 +56,7 @@ impl Target {
             Self::Field(_) | Self::Toc(_) => 2,
             Self::Tab(..) => 3,
             Self::Hyperlink(_) => 4,
+            Self::Ole(_) => 5,
         }
     }
 }
@@ -489,6 +492,10 @@ pub(super) fn set(
             }
             Ok(commit)
         },
+        Some(Target::Ole(_)) => Err(super::update::unsupported(
+            props.iter().next().map_or("", |(key, _)| key.as_str()),
+            "RTF object properties are read-only. Use Word to change the object",
+        )),
         Some(Target::Hyperlink(_)) => super::links::set(file, targets, props, limits),
         Some(Target::Field(_) | Target::Toc(_)) => {
             let mut plans = Vec::with_capacity(targets.len());
@@ -558,6 +565,18 @@ pub(super) fn remove(file: &Rtf, targets: &[Target], limits: &SemanticLimits) ->
             }
             Ok(())
         }),
+        Some(Target::Ole(_)) => {
+            let indices: Vec<_> = targets
+                .iter()
+                .filter_map(|t| match t {
+                    Target::Ole(i) => Some(*i),
+                    _ => None,
+                })
+                .collect();
+            let native = native_edit(file, limits)?
+                .commit_inline(litchi_rtf::edit::InlineChange::RemoveObjects(&indices))?;
+            publish_format(file, native, limits)
+        },
         Some(Target::Field(_) | Target::Hyperlink(_)) => {
             let indices: Vec<_> = targets
                 .iter()

@@ -13,6 +13,7 @@ use crate::transaction::SemanticLimits;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Axis {
     Picture,
+    Ole,
     Note(bool),
     Comment,
     Paragraph,
@@ -76,7 +77,12 @@ impl Removals {
             Some(Target::Paragraph(i)) if !doc.list_overrides().is_empty() => {
                 Some((Axis::Paragraph, i.get()))
             },
-            _ => None,
+            _ => match path.path().steps() {
+                [step] if path.path().is_absolute() && coalesce::name_is(step, "ole") => {
+                    Some((Axis::Ole, step.index()?.get()))
+                },
+                _ => None,
+            },
         };
         if let Some((axis, i)) = next {
             if limits != &SemanticLimits::default() {
@@ -92,6 +98,7 @@ impl Removals {
             let count = match axis {
                 Axis::Note(foot) => doc.notes().iter().filter(|n| n.is_footnote == foot).count(),
                 Axis::Comment => doc.annotations().len(),
+                Axis::Ole => doc.ole_count(),
                 Axis::Paragraph
                     if doc.fields().is_empty()
                         && doc.tables().is_empty()
@@ -135,7 +142,7 @@ impl Removals {
         indices.reverse();
         // In ascending rank order each deletion occupies the first original
         // slot at or after its rank that is not already selected.
-        if matches!(self.axis, Axis::Comment | Axis::Note(_)) {
+        if matches!(self.axis, Axis::Comment | Axis::Ole | Axis::Note(_)) {
             let mut next = 0;
             for i in &mut indices {
                 *i = (*i).max(next);
@@ -145,6 +152,9 @@ impl Removals {
         let doc = self.base.package();
         let mut edit = super::native_edit(&self.base, limits)?;
         let native = match self.axis {
+            Axis::Ole => {
+                edit.commit_inline(litchi_rtf::edit::InlineChange::RemoveObjects(&indices))?
+            },
             Axis::Comment => edit.commit_comments(&indices, None)?,
             Axis::Note(foot) => {
                 let places = StoryPlaces::new(doc)?;

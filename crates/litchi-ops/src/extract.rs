@@ -11,6 +11,7 @@ use crate::node::Node;
 use crate::{Code, ElementKind, Error, File, Overwrite, Result};
 
 #[cfg(any(
+    feature = "rtf",
     feature = "doc",
     feature = "docx",
     feature = "pptx",
@@ -18,7 +19,7 @@ use crate::{Code, ElementKind, Error, File, Overwrite, Result};
     feature = "odp",
     feature = "xlsx"
 ))]
-mod package;
+pub(crate) mod package;
 
 impl File {
     /// Write a picture or embedded file at a path, or every match of a selector.
@@ -369,7 +370,7 @@ fn payload(
         feature = "odp",
         feature = "xlsx"
     ))]
-    if node.kind() == ElementKind::Ole {
+    if node.kind() == ElementKind::Ole && node.format() != litchi_core::FileFormat::Rtf {
         return package::unpack(data);
     }
     Ok(data)
@@ -397,6 +398,7 @@ impl Content {
     feature = "doc",
     feature = "ppt",
     feature = "xls",
+    feature = "rtf",
     feature = "odp",
     feature = "docx",
     feature = "pptx",

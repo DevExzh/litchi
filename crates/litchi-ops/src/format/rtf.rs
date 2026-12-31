@@ -12,6 +12,7 @@ mod inner;
 pub(crate) mod links;
 mod nav;
 mod node;
+mod ole;
 mod paragraph;
 pub(crate) use paragraph::ALIASES as PARAGRAPH_ALIASES;
 mod parts;

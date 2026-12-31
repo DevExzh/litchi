@@ -121,6 +121,7 @@ pub(crate) enum Item<'f> {
     /// A main-story `HYPERLINK` field.
     Hyperlink(usize),
     Equation(usize),
+    Ole(usize),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -403,6 +404,7 @@ impl<'f> Node<'f> {
             | Item::Row { .. }
             | Item::Picture { .. }
             | Item::Equation(_)
+            | Item::Ole(_)
             | Item::Style(_)
             | Item::AbstractNum(_)
             | Item::Num(_)
@@ -576,6 +578,7 @@ impl<'f> Node<'f> {
             ),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
             Item::Hyperlink(index) => (spec::HYPERLINK_PROPS, Props::Hyperlink(self.doc, index)),
+            Item::Ole(index) => (super::ole::PROPS, Props::Ole(self.doc, index)),
             Item::Equation(index) => (super::equation::PROPS, Props::Equation(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
@@ -644,6 +647,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Bookmark => "bookmark",
         Kind::Field => "field",
         Kind::Equation => "equation",
+        Kind::Ole => "ole",
         Kind::Toc => "toc",
         Kind::Break => "break",
         Kind::Tab => "tab",
