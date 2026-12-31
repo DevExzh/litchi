@@ -671,12 +671,19 @@ omitted formatting, unsupported roles and content beyond replay limits.
 
 ## Accessible text in ODP and FODP
 
-Set `title` and `description` on an existing shape such as
-`/slide[1]/shape[1]` to edit its accessible text. The visible text uses
-`text`. For example, a button can display “Next” and have the description
-“Go to the sales forecast”. The read-only `alt` property of a shape shows
-its title, falling back to its description when the title is absent.
-Replay restores these labels on top-level shapes that it can recreate.
+Set `title` and `description` on a shape, group, connector, chart or embedded
+object. For example, a button at `/slide[1]/shape[1]` can display “Next” and
+have the description “Go to the sales forecast”. PowerPoint may store a
+chart as an embedded object at a path such as `/slide[2]/ole[1]`. The
+labels belong to the frame, so changing them leaves the chart data intact.
+
+A shape’s read-only `alt` shows its title and falls back to its description.
+On pictures, set `title` and use `alt` for the description. Replay restores
+labels on top-level shapes, connectors and groups it can recreate.
+
+Replacing a shape’s visible `text` uses the first run’s character style for
+each new line. Set a property such as `size` in the same command to override
+it. To keep several different styles, edit individual runs instead.
 
 ## Shape fills in ODP and FODP
 
