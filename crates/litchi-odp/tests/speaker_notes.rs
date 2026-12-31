@@ -85,6 +85,38 @@ fn powerpoint_notes_geometry_stays_with_its_shape() {
 }
 
 #[test]
+fn notes_listeners_belong_to_their_own_drawings() {
+    let events = r#"<office:event-listeners><presentation:event-listener xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0" script:event-name="dom:click" presentation:action="next-page"/></office:event-listeners>"#;
+    let deck = |notes: &str| {
+        let xml = SLIDE.replace(
+            "<presentation:notes>",
+            &format!("<presentation:notes>{notes}"),
+        );
+        Package::from_bytes(&package_with(&xml))
+            .unwrap()
+            .presentation()
+            .and_then(|p| p.slides())
+    };
+    let slides = deck(&format!(
+        "<draw:g><draw:rect>{events}</draw:rect>{events}</draw:g>"
+    ))
+    .unwrap();
+    assert!(slides[0].shapes().unwrap().is_empty());
+    assert_eq!(slides[0].notes().unwrap(), Some("Speaker notes <here>"));
+    for bad in [
+        events.to_owned(),
+        format!("<draw:rect/>{events}"),
+        format!("<draw:rect><text:p>{events}</text:p></draw:rect>"),
+        format!("<draw:rect><office:event-listeners/>{events}</draw:rect>"),
+        format!("<draw:rect>{events}<office:event-listeners/></draw:rect>"),
+        "<draw:frame><office:event-listeners><text:p/></office:event-listeners></draw:frame>"
+            .to_owned(),
+    ] {
+        assert!(deck(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn notes_are_read_separately_from_slide_text() {
     let presentation = Package::from_bytes(&package())
         .unwrap()

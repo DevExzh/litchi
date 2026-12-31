@@ -125,6 +125,7 @@ doc     = [
 ]
 sign    = ["odf-sign", "litchi-ppt?/sign"]
 docx    = [
+    "dep:litchi-imgconv",
     "dep:base64",
     "dep:litchi-cfb",
     "dep:litchi-docx",
@@ -146,6 +147,7 @@ ppt     = [
     "opc",
 ]
 pptx    = [
+    "dep:litchi-imgconv",
     "dep:base64",
     "dep:litchi-cfb",
     "dep:litchi-drawingml",

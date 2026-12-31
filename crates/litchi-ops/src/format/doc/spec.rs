@@ -883,19 +883,23 @@ const HYPERLINK: ElementSpec<Kind> = element(
 );
 
 pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
-    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_ADD),
-    prop("height", ValueType::Length(LengthSpec::EXTENT), READ_ADD),
-    prop("alt", ValueType::Text, READ_ADD),
+    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET_ADD),
+    prop(
+        "height",
+        ValueType::Length(LengthSpec::EXTENT),
+        READ_SET_ADD,
+    ),
+    prop("alt", ValueType::Text, READ_SET_ADD),
     read("format", ValueType::Text),
     read("floating", ValueType::Bool),
     read("start", ValueType::Int),
     prop("src", ValueType::Text, SET_ADD_ONLY),
     read("progId", ValueType::Text),
-    prop("crop", ValueType::Text, READ_ADD),
-    prop("cropLeft", ValueType::Text, ADD_ONLY),
-    prop("cropTop", ValueType::Text, ADD_ONLY),
-    prop("cropRight", ValueType::Text, ADD_ONLY),
-    prop("cropBottom", ValueType::Text, ADD_ONLY),
+    prop("crop", ValueType::Text, READ_SET_ADD),
+    prop("cropLeft", ValueType::Text, SET_ADD_ONLY),
+    prop("cropTop", ValueType::Text, SET_ADD_ONLY),
+    prop("cropRight", ValueType::Text, SET_ADD_ONLY),
+    prop("cropBottom", ValueType::Text, SET_ADD_ONLY),
 ];
 pub(crate) const FORM_PROPS: &[PropSpec] = &[
     read("type", ValueType::Text),
@@ -1230,6 +1234,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "picture",
     "comment",
     "comments",
     "abstractNum",

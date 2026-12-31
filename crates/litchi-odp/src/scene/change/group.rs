@@ -98,6 +98,13 @@ impl Scene {
     /// geometry and paint and leave no references to a deleted group ID.
     #[doc(hidden)]
     pub fn can_ungroup(&self, xml: &str, group: &Object) -> bool {
+        group.title.is_none() && group.description.is_none() && self.can_recreate_group(xml, group)
+    }
+
+    /// Replay can restore a group's labels after grouping its members.
+    /// Ungrouping in place would discard those labels.
+    #[doc(hidden)]
+    pub fn can_recreate_group(&self, xml: &str, group: &Object) -> bool {
         let Some(draw) = self.prefixes.draw.as_deref() else {
             return false;
         };
@@ -108,17 +115,32 @@ impl Scene {
             || group.wrapped
             || group.children().is_empty()
             || !super::super::parts::raw_attributes(tag.as_bytes()).all(|(key, _)| {
-                matches!(
-                    key.strip_prefix(draw.as_bytes()),
-                    Some(b":name" | b":z-index")
-                )
+                match key.strip_prefix(draw.as_bytes()) {
+                    Some(b":name" | b":z-index") => true,
+                    // PowerPoint gives its labelled groups a drawing ID.
+                    Some(b":id") => group.title.is_some() || group.description.is_some(),
+                    _ => false,
+                }
             })
         {
             return false;
         }
-        // Only a drawing and its own link may be promoted to the parent.
-        // A title, listener or glue point between drawings belongs to the group.
         let mut cursor = group.start_tag.end;
+        let mut labels = [&group.title, &group.description];
+        if let [Some(a), Some(b)] = labels
+            && a.range.start > b.range.start
+        {
+            labels.swap(0, 1);
+        }
+        for label in labels.into_iter().flatten() {
+            if !xml
+                .get(cursor..label.range.start)
+                .is_some_and(|gap| gap.trim_ascii().is_empty())
+            {
+                return false;
+            }
+            cursor = label.range.end;
+        }
         for member in group.children() {
             let Some(range) = member.drawing_range(xml) else {
                 return false;

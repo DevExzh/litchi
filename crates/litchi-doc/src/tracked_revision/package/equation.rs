@@ -10,8 +10,9 @@
 //! and the field end (`0x15`).
 
 use super::{FcRun, PLCFFLD_MOM, Result, RevisionEditor, corrupted, put_fib_pair, read_units};
+use crate::sprm::Sprm;
 use crate::sprm_operations::{
-    SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_SPEC, SPRM_C_HPS_POS, SPRM_C_PIC_LOCATION,
+    SPRM_C_F_DATA, SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_SPEC, SPRM_C_HPS_POS, SPRM_C_PIC_LOCATION,
 };
 use crate::tracked_revision::codec::{retain_sprms, strict_sprms};
 
@@ -285,7 +286,14 @@ impl RevisionEditor {
     /// overwrite it with zeros so that no other Data offset moves. A block
     /// another character also shows, or one that does not fit the stream,
     /// is kept.
-    fn release_picture_block(&mut self, offset: u32) -> Result<()> {
+    pub(crate) fn release_picture_block(&mut self, offset: u32) -> Result<()> {
+        if self.picture_references(offset)? <= 1 {
+            self.erase_picture_block(offset)?;
+        }
+        Ok(())
+    }
+
+    fn erase_picture_block(&mut self, offset: u32) -> Result<()> {
         let start = usize::try_from(offset).map_err(|_error| corrupted("Data offset overflow"))?;
         let Some(length) = self
             .data()
@@ -299,7 +307,7 @@ impl RevisionEditor {
         let Some(end) = start.checked_add(length) else {
             return Ok(());
         };
-        if length < 4 || end > self.data().len() || self.picture_references(offset)? > 1 {
+        if length < 4 || end > self.data().len() {
             return Ok(());
         }
         if end == self.data().len() {
@@ -338,6 +346,89 @@ impl RevisionEditor {
     /// separators, whose location is a storage number instead.
     fn picture_references(&self, offset: u32) -> Result<usize> {
         self.characters_located_at(offset, false)
+    }
+
+    /// Check all deleted picture offsets together against the surviving
+    /// pieces of every story. A copied paragraph can share a PICF.
+    pub(crate) fn release_block_pictures(
+        &mut self,
+        source: &Self,
+        range: crate::CpRange,
+    ) -> Result<()> {
+        if range.is_empty() || source.data().is_empty() {
+            return Ok(());
+        }
+        let location = |group: &[u8]| -> Result<Option<u32>> {
+            let sprms = strict_sprms(group)?;
+            if sprms
+                .iter()
+                .any(|s| s.opcode == SPRM_C_F_OLE2 && s.operand_bytes() != [0])
+            {
+                return Ok(None);
+            }
+            sprms
+                .iter()
+                .rev()
+                .find(|s| s.opcode == SPRM_C_PIC_LOCATION)
+                .map(|s| super::u32_at(s.operand_bytes(), 0))
+                .transpose()
+        };
+        let mut removed = std::collections::HashSet::new();
+        for group in source.character_groups(range.start, range.end)? {
+            if let Some(offset) = location(group)?
+                && source.picture_shape_id(offset).is_some()
+            {
+                removed.insert(offset);
+            }
+        }
+        if removed.is_empty() {
+            return Ok(());
+        }
+        let mut pieces = super::pieces::Pieces::new(&self.pieces);
+        for run in &self.chpx {
+            if let Some(offset) = location(&run.grpprl)?
+                && removed.contains(&offset)
+            {
+                let sprms = strict_sprms(&run.grpprl)?;
+                let used = pieces.covering(run.start, run.end)?.any(|piece| {
+                    let width = if piece.unicode { 2 } else { 1 };
+                    let end = piece.fc + (piece.end - piece.start) * width;
+                    let from = piece.fc.max(run.start);
+                    let bytes = end.min(run.end).saturating_sub(from);
+                    self.data_owners(from, bytes, piece.unicode, &sprms) > 0
+                });
+                if used {
+                    removed.remove(&offset);
+                }
+            }
+        }
+        let mut offsets: Vec<_> = removed.into_iter().collect();
+        offsets.sort_unstable();
+        for offset in offsets.into_iter().rev() {
+            self.erase_picture_block(offset)?;
+        }
+        Ok(())
+    }
+
+    /// How many of the `length` bytes of text at `from` show their Data
+    /// block. Word and Litchi also leave a picture location on paragraph
+    /// marks, field marks and notes; only a picture marker, or a field
+    /// mark with field data, reads it.
+    fn data_owners(&self, from: u32, length: u32, unicode: bool, sprms: &[Sprm]) -> usize {
+        let field_data = sprms
+            .iter()
+            .any(|sprm| sprm.opcode == SPRM_C_F_DATA && sprm.operand_bytes() != [0]);
+        let text = usize::try_from(from)
+            .ok()
+            .zip(usize::try_from(length).ok())
+            .and_then(|(from, length)| self.word.get(from..from.checked_add(length)?));
+        let width = if unicode { 2 } else { 1 };
+        let Some(text) = text else {
+            return usize::MAX;
+        };
+        text.chunks_exact(width)
+            .filter(|unit| field_data || unit[0] == 1 && unit.get(1).is_none_or(|high| *high == 0))
+            .count()
     }
 
     /// A cached preview points into Data. Only the enclosing field's OLE
@@ -437,9 +528,13 @@ impl RevisionEditor {
                 else {
                     continue;
                 };
-                let overlap = piece_end.min(*end).saturating_sub(piece.fc.max(*start));
-                let characters = usize::try_from(overlap / width).unwrap_or(usize::MAX);
-                count = count.saturating_add(characters);
+                let from = piece.fc.max(*start);
+                let overlap = piece_end.min(*end).saturating_sub(from);
+                count = count.saturating_add(if ole {
+                    usize::try_from(overlap / width).unwrap_or(usize::MAX)
+                } else {
+                    self.data_owners(from, overlap, piece.unicode, &sprms)
+                });
             }
         }
         Ok(count)

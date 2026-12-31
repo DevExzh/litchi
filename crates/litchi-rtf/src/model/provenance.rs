@@ -136,8 +136,8 @@ pub(crate) struct TextProvenance {
     pub(crate) unplaced_pictures: Vec<usize>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     pub(crate) table_starts: Vec<TableSource>,
-    /// Deleted paragraph marks after grids take no visible space. Unlike
-    /// hidden separators, they must survive a change to the preceding table.
+    /// Deleted paragraph marks beside grids take no visible space. Unlike
+    /// hidden separators, they must survive a change to the adjacent table.
     pub(crate) deleted_table_marks: Vec<usize>,
     pub(crate) cell_marks: bool,
     pub(crate) cell_annotations: Vec<usize>,
