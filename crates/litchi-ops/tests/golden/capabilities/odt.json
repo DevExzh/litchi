@@ -5888,9 +5888,9 @@
     {
       "subject": "element",
       "element": "sdt",
-      "code": "unsupported_path",
-      "followUp": "none: content controls are DOCX-only",
-      "reason": "OpenDocument text has no structured document tags"
+      "code": "unsupported_capability",
+      "followUp": "Writer content control support",
+      "reason": "Writer stores inline content controls in loext:content-control elements"
     },
     {
       "subject": "element",

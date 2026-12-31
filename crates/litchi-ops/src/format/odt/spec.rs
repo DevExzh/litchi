@@ -1276,9 +1276,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         read_gap("settings"),
         GapSpec {
             subject: Subject::ElementWire("sdt"),
-            code: crate::Code::UnsupportedPath,
-            follow_up: "none: content controls are DOCX-only",
-            reason: "OpenDocument text has no structured document tags",
+            code: crate::Code::UnsupportedCapability,
+            follow_up: "Writer content control support",
+            reason: "Writer stores inline content controls in loext:content-control elements",
         },
         GapSpec {
             subject: Subject::ElementWire("watermark"),
@@ -1370,7 +1370,6 @@ pub(crate) const ABSENT: &[&str] = &[
     "instrText",
     "permStart",
     "ptab",
-    "sdt",
     "series",
     "theme",
 ];

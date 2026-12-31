@@ -253,7 +253,7 @@ mod unified {
         assert!(file.find("/body/p[9999]").unwrap().is_none());
         assert_eq!(
             file.get("/body/sdt[1]").unwrap_err().code(),
-            Code::UnsupportedPath
+            Code::UnsupportedCapability
         );
         assert_eq!(
             file.get("/slide[1]").unwrap_err().code(),
