@@ -372,3 +372,86 @@ fn a_story_find_skips_deletions_and_never_rewrites_an_insertion() {
         assert!(String::from_utf8_lossy(&raw).contains(r"{\deleted gone}{\revised new}"));
     }
 }
+
+#[test]
+fn cell_find_and_replace_stays_in_the_selected_story() {
+    let src =
+        br"{\rtf1\ansi Key\par\trowd\cellx1500\cellx3000\pard\intbl Key\par Key\cell Key\cell\row}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    let first = "/body/tbl[1]/tr[1]/tc[1]";
+    for (suffix, n) in [("", 2), ("/p[1]", 1), ("/p[1]/r[1]", 1)] {
+        let path = format!("{first}{suffix}");
+        let (next, count) = find(
+            &f,
+            &path,
+            Props::from_wire([("find", "Key"), ("replace", "Longer")]),
+        )
+        .unwrap();
+        assert_eq!(count, Some(n));
+        assert_eq!(
+            text(&next, first),
+            if n == 2 {
+                "Longer\nLonger"
+            } else {
+                "Longer\nKey"
+            }
+        );
+        assert_eq!(text(&next, "/body/tbl[1]/tr[1]/tc[2]"), "Key");
+        assert_eq!(text(&next, "/body/p[1]"), "Key");
+        let (unchanged, matches) = find(
+            &next,
+            &path,
+            Props::from_wire([("find", "missing"), ("replace", "X")]),
+        )
+        .unwrap();
+        assert_eq!(matches, Some(0));
+        assert_eq!(next.to_bytes().unwrap(), unchanged.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn inner_cell_paths_select_their_own_runs() {
+    use litchi_ops::{BatchMode, ItemResult};
+    let sample = br"{\rtf1\ansi\trowd\cellx5000\intbl N2\par\pard\intbl\itap2 N2\nestcell N{\b 2}\nestcell{\*\nesttableprops\itap2\trowd\cellx1500\cellx3000\nestrow}\pard\intbl\itap1 N2\cell\row}";
+    for (bytes, outer, count) in [
+        (sample.as_slice(), "/body/tbl[1]/tr[1]/tc[1]", 2),
+        (
+            include_bytes!("../../../test-data/microsoft-office/word/word-tables-layout.rtf")
+                .as_slice(),
+            "/body/tbl[1]/tr[4]/tc[4]",
+            1,
+        ),
+    ] {
+        let source = open_bytes(bytes).unwrap();
+        let first = format!("{outer}/tbl[1]/tr[1]/tc[1]");
+        let second = format!("{outer}/tbl[1]/tr[1]/tc[2]");
+        for (suffix, n) in [
+            ("/tbl[1]", count),
+            ("/tbl[1]/tr[1]", count),
+            ("/tbl[1]/tr[1]/tc[2]", 1),
+        ] {
+            let path = format!("{outer}{suffix}");
+            let cmd = replace(&path, "N2", "Second");
+            let next = source.apply(&cmd).unwrap();
+            assert_eq!(next.value().matched(), Some(n), "{path}");
+            assert_eq!(text(next.file(), &second), "Second");
+            assert_eq!(text(next.file(), outer), text(&source, outer));
+            if n == 1 {
+                assert_eq!(text(next.file(), &first), text(&source, &first));
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = source.batch([&cmd], mode).unwrap();
+                let ItemResult::Applied(item) = &result.value()[0] else {
+                    panic!()
+                };
+                assert_eq!(item.matched(), Some(n));
+                assert_eq!(
+                    result.file().to_bytes().unwrap(),
+                    next.file().to_bytes().unwrap()
+                );
+                let restored = result.patch().inverse().apply(result.file()).unwrap();
+                assert!(restored.to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+}

@@ -34,6 +34,8 @@ pub(crate) struct Capture {
     pub(crate) spans: Vec<Span>,
     pub(crate) group: usize,
     pub(crate) next: usize,
+    /// Inner cell terminator and the runs emitted while its cell was open.
+    pub(crate) nested: Vec<(usize, Range<usize>)>,
     pub(crate) deleted: bool,
     pub(crate) revised: bool,
     pub(crate) groups: Vec<(bool, bool)>,

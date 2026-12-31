@@ -102,8 +102,8 @@ impl Grid {
     ) -> crate::Result<&Self> {
         if !self.has_edit_index() {
             options.cell_edits = true;
-            let model = crate::raw::Tree::parse_transport(bytes, options, None, None)?;
-            if let Some(mut index) = model.text_provenance.grid {
+            let mut model = crate::raw::Tree::parse_transport(bytes, options, None, None)?;
+            if let Some(mut index) = model.text_provenance.grid.take() {
                 // The original already owns the text spans and paragraph map.
                 index.cells = Vec::new();
                 index.runs = Vec::new();

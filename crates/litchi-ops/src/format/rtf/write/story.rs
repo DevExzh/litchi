@@ -459,6 +459,8 @@ impl Stories {
                         "picture",
                         "image",
                         "img",
+                        "column",
+                        "col",
                         "row",
                         "tr",
                         "cell",

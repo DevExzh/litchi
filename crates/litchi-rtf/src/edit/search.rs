@@ -31,8 +31,29 @@ impl DestinationText {
         })
     }
 
+    /// The run range of an inner cell including its descendants.
+    ///
+    /// # Errors
+    /// Refuses a missing or ambiguous cell terminator.
+    pub fn nested_cell(
+        &self,
+        path: &crate::TableCellPath,
+    ) -> Result<std::ops::Range<usize>, Error> {
+        let missing = || {
+            Error::unsupported_source("cannot locate this inner cell. Save the table in Word first")
+        };
+        let mark = super::table::inner::story(&self.source, path)
+            .and_then(|s| s.terminator)
+            .ok_or_else(missing)?;
+        let cells = &self.capture.nested;
+        let i = cells
+            .binary_search_by_key(&mark, |c| c.0)
+            .map_err(|_| missing())?;
+        Ok(cells.get(i).ok_or_else(missing)?.1.clone())
+    }
+
     /// Source-ordered runs. Matches may span adjacent runs of the same group.
-    pub fn runs(&self) -> impl Iterator<Item = (TextLocation, usize, &str)> {
+    pub fn runs(&self) -> impl ExactSizeIterator<Item = (TextLocation, usize, &str)> {
         self.capture.spans.iter().map(|s| {
             (
                 s.location,

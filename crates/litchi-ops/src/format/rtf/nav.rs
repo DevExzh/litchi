@@ -62,7 +62,8 @@ impl<'f> Nav<'f> {
         let named = |k: Kind| 1_u128 << k as u8;
         let table_scope = matches!(&plan.scope, crate::query::plan::ScopePlan::Path(path)
             if path.steps().iter().any(|step| step.name().eq_ignore_ascii_case("tbl") || step.name().eq_ignore_ascii_case("table")));
-        let tables = named(Kind::Table) | named(Kind::Row) | named(Kind::Cell);
+        let tables =
+            named(Kind::Table) | named(Kind::Row) | named(Kind::Cell) | named(Kind::Column);
         // In a union like `p,tbl`, the table is another result, not
         // an ancestor of the requested paragraphs.
         self.cells = table_scope
@@ -74,6 +75,9 @@ impl<'f> Nav<'f> {
                     !test.any
                         && test.kinds & tables != 0
                         && (!test.has.is_empty()
+                            || i > 0
+                                && test.kinds & named(Kind::Cell) != 0
+                                && chain.kinds & tables != 0
                             || i > 0
                                 && chain.kinds & (named(Kind::Paragraph) | named(Kind::Run)) != 0)
                 })
@@ -319,6 +323,19 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     parent.content_child(story, step.kind, Position::new(i))
                 })))
             },
+            (Kind::Cell, Kind::Table) | (Kind::Table, Kind::Row) | (Kind::Row, Kind::Cell)
+                if matches!(parent.item, Item::Nested(..) | Item::Cell { .. }) =>
+            {
+                let count = match parent.item {
+                    Item::Cell { value, .. } => value.nested_tables().len(),
+                    Item::Nested(v, _) => v.count(),
+                    _ => 0,
+                };
+                let Some(index) = pick(select, count) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|i| parent.inner_child(step.kind, i))))
+            },
             (Kind::Body, Kind::Table) => {
                 let Some(index) = pick(select, package.tables().len()) else {
                     return Ok(Lookup::NotApplicable);
@@ -334,6 +351,17 @@ impl<'f> Navigate<'f> for Nav<'f> {
                             Position::new(index),
                         )
                     })
+                })))
+            },
+            (Kind::Table, Kind::Column) => {
+                let Item::Table { table, value } = parent.item else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                let Some(index) = pick(select, super::cell::columns(value)) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.map(|i| {
+                    parent.child(Kind::Column, Item::Column(table, i), Position::new(i))
                 })))
             },
             (Kind::Table, Kind::Row) => {

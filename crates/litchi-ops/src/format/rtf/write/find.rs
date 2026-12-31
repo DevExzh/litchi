@@ -47,6 +47,23 @@ impl Scope {
     }
 }
 
+// A nested cell includes the runs of any tables below it. For a table
+// or row, select its immediate cells and let the parser supply the ranges.
+fn inner_cells(node: Node<'_>, ids: &mut Vec<usize>) {
+    let Item::Nested(value, id) = node.item else {
+        return;
+    };
+    if node.kind == Kind::Cell {
+        ids.push(id);
+    } else {
+        for i in 0..value.count() {
+            if let Some(child) = node.inner_child(value.child_kind(), i) {
+                inner_cells(child, ids);
+            }
+        }
+    }
+}
+
 impl Rtf {
     pub(crate) fn find_replace(
         &self,
@@ -84,6 +101,7 @@ impl Rtf {
         let mut root = false;
         let mut body = false;
         let mut scopes = Vec::new();
+        let mut nested = Vec::new();
         let mut boxes = None;
         surface::each_target(&nav, target, |node: Node<'_>| {
             if !std::ptr::eq(node.doc, self) {
@@ -106,6 +124,7 @@ impl Rtf {
                 Item::Cell {
                     table, row, cell, ..
                 } => scopes.push(Scope::Table(TableTarget::Cell(table, row, cell))),
+                Item::Nested(..) => inner_cells(node, &mut nested),
                 Item::CellParagraph(_, p) => scopes.push(Scope::Cell((t, r, c), p, None)),
                 Item::CellRun(_, p, i) => scopes.push(Scope::Cell((t, r, c), p, Some(i))),
                 Item::Story { section, story, .. } => {
@@ -149,7 +168,10 @@ impl Rtf {
                 group += 1;
             }
         }
-        let extended = root || body || scopes.last().is_some_and(|s| !matches!(s, Scope::Body(..)));
+        let extended = !nested.is_empty()
+            || root
+            || body
+            || scopes.last().is_some_and(|s| !matches!(s, Scope::Body(..)));
         let destinations = (extended
             && (!package.tables().is_empty()
                 || !package.shapes().is_empty()
@@ -163,9 +185,18 @@ impl Rtf {
         .then(|| DestinationText::new(package))
         .transpose()?;
         if let Some(index) = &destinations {
-            for (location, g, text) in index.runs() {
+            let mut inner = Vec::new();
+            if !nested.is_empty() {
+                inner.resize(index.runs().len(), false);
+                for id in nested {
+                    let range = index.nested_cell(&self.inner().target(id))?;
+                    inner[range].fill(true);
+                }
+            }
+            for (n, (location, g, text)) in index.runs().enumerate() {
                 let selected = root
                     || body && !matches!(location, TextLocation::Story(_))
+                    || inner.get(n) == Some(&true)
                     || Scope::contains(&scopes, location);
                 runs.push(Run::new(text, group + g).scoped(selected));
             }

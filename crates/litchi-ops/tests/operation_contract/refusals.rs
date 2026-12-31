@@ -135,21 +135,8 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     let body = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}}{\header First\par Second\par}\pard One {\b two}\par Other\par}";
     let file = open_bytes(body.as_slice()).unwrap();
     let run = "/body/p[1]/r[1]";
-    let cell = "/body/tbl[1]/tr[1]/tc[1]";
-    let grid = || {
-        open_bytes(
-            br"{\rtf1\ansi\trowd\clmgf\cellx1000\clmrg\cellx2000\pard\intbl A\cell B\cell\row}"
-                .as_slice(),
-        )
-        .unwrap()
-    };
     match (verb, element, context) {
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        ("set", "cell", "nested-table-cells") => change(
-            &grid(),
-            &format!("{cell}/tbl[1]/tr[1]/tc[1]"),
-            &["text=New"],
-        ),
         ("set", "hyperlink", "native-field-editor") => {
             let f = add(
                 &file,
