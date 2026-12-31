@@ -1,6 +1,9 @@
 //! Unified XLSX merged-range writes.
 #![cfg(feature = "xlsx")]
 
+#[path = "xlsx_merge_writes/commands.rs"]
+mod commands;
+
 use litchi_core::selector::{Path as SelectorPath, Query, Scope};
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, File, OpenOptions, PropValue, Props, SourceMode, props};
