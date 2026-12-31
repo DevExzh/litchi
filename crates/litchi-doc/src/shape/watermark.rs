@@ -90,6 +90,14 @@ pub struct WatermarkUpdate {
     pub color: Option<(u8, u8, u8)>,
     /// Clockwise rotation in 16.16 degrees.
     pub rotation: Option<i32>,
+    /// WordArt opacity in 16.16 units, from zero through one.
+    pub opacity: Option<i32>,
+    /// WordArt font size in 16.16 points.
+    pub size: Option<i32>,
+    /// Unrotated frame width in twips.
+    pub width: Option<i32>,
+    /// Unrotated frame height in twips.
+    pub height: Option<i32>,
 }
 
 /// Word stores the frame around the same centre, with its axes exchanged

@@ -7432,25 +7432,25 @@
         "opacity": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },

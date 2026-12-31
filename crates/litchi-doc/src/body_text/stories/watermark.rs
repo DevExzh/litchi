@@ -47,7 +47,16 @@ impl Edit {
             if update
                 .rotation
                 .is_some_and(|n| !(0..360 << 16).contains(&n))
-                || (units != 0 || update.color.is_some()) && marks.iter().any(|m| m.text.is_none())
+                || update.opacity.is_some_and(|n| !(0..=65536).contains(&n))
+                || [update.size, update.width, update.height]
+                    .iter()
+                    .flatten()
+                    .any(|&n| n <= 0)
+                || (units != 0
+                    || update.color.is_some()
+                    || update.opacity.is_some()
+                    || update.size.is_some())
+                    && marks.iter().any(|m| m.text.is_none())
             {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }

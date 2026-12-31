@@ -200,6 +200,11 @@ fn invalid_and_duplicate_keys_cannot_partially_apply() {
         ("TeXt", ""),
         ("CoLoR", "garbage"),
         ("ROTATION", "nan"),
+        ("Opacity", "101%"),
+        ("opacity", "-1"),
+        ("width", "0pt"),
+        ("height", "-2cm"),
+        ("size", "NaN"),
         ("font", "\0"),
         ("TEXT", "other"),
     ] {
@@ -225,6 +230,83 @@ fn a_refused_fill_still_applies_the_other_property() {
             let commit = file.batch_with(&[set(props.clone())], &options).unwrap();
             assert_eq!(read(commit.file(), "text").as_deref(), Some("New"));
             assert_eq!(read(commit.file(), "color").as_deref(), Some("#A1B2C3"));
+        }
+    }
+}
+
+#[test]
+fn text_fill_font_and_frame_are_independent_of_rotation() {
+    let source = open_bytes(TEXT.to_vec()).unwrap();
+    let mut changes = [
+        ("opacity", "25%"),
+        ("width", "350pt"),
+        ("height", "121pt"),
+        ("size", "24pt"),
+        ("rotation", "90"),
+    ];
+    let original = Props::from_wire([
+        ("opacity", "0.5"),
+        ("width", "439.9pt"),
+        ("height", "219.95pt"),
+        ("size", "1pt"),
+        ("rotation", "315"),
+    ]);
+    assert!(
+        source
+            .set(PATH, original.clone())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == TEXT
+    );
+    for _ in 0..2 {
+        changes.reverse();
+        let props = Props::from_wire(changes);
+        let result = batch(&source, &[set(props.clone())]);
+        let bytes = result.to_bytes().unwrap();
+        let marks = litchi_doc::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .watermarks()
+            .unwrap();
+        assert_eq!(marks.len(), 3);
+        for mark in marks {
+            assert_eq!(mark.size, Some(24 << 16));
+            assert_eq!(mark.opacity, Some(1 << 14));
+            assert_eq!(mark.extent(), Some((7000, 2420)));
+            assert_eq!(mark.rotation, 90 << 16);
+        }
+        assert!(result.set(PATH, props.clone()).unwrap().to_bytes().unwrap() == bytes);
+        let back = batch(&source, &[set(props), set(original.clone())]);
+        for (key, _) in changes {
+            assert_eq!(read(&back, key), read(&source, key));
+        }
+    }
+}
+
+#[test]
+fn frame_only_edits_keep_the_other_dimension_and_the_image() {
+    let picture = open_bytes(PICTURE.to_vec()).unwrap();
+    let props = Props::from_wire([("width", "275pt")]);
+    let updated = picture.set(PATH, props.clone()).unwrap();
+    assert_eq!(read(&updated, "width").as_deref(), Some("275pt"));
+    assert_eq!(read(&updated, "height"), read(&picture, "height"));
+    assert!(updated.set(PATH, props).unwrap().to_bytes().unwrap() == updated.to_bytes().unwrap());
+    for (key, value) in [("SiZe", "12pt"), ("OpAcItY", "0.25")] {
+        let mut pairs = [(key, value), ("height", "140pt")];
+        for _ in 0..2 {
+            pairs.reverse();
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let commit = picture
+                    .batch_with(&[set(Props::from_wire(pairs))], &options)
+                    .unwrap();
+                let ItemResult::Applied(item) = &commit.value()[0] else {
+                    panic!("expected a warning")
+                };
+                assert_eq!(item.warnings[0].property_wire(), Some(key));
+                assert_eq!(read(commit.file(), "height").as_deref(), Some("140pt"));
+            }
         }
     }
 }

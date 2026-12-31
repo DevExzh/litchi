@@ -10,7 +10,7 @@ use crate::{
     Props, Result,
     node::Value,
     transaction::SemanticLimits,
-    value::{Base, Color, Scalar},
+    value::{Base, Color, Length, LengthContext, Scalar},
 };
 use litchi_core::Position;
 use litchi_doc::shape::{Watermark, WatermarkUpdate};
@@ -62,7 +62,7 @@ fn parse(props: &Props<'_>, picture: bool) -> Result<WatermarkUpdate> {
         else {
             return Err(unsupported_property(
                 name,
-                "set DOC watermark text, color, font or rotation",
+                "use a DOC watermark property listed by get",
             ));
         };
         if seen & (1 << slot) != 0 {
@@ -110,12 +110,56 @@ fn parse(props: &Props<'_>, picture: bool) -> Result<WatermarkUpdate> {
                     update.rotation =
                         Some((n.rem_euclid(360.) * 65536.).round() as i32 % (360 << 16))
                 },
+                (4, Some(Scalar::Text(s))) => {
+                    let s = s.trim();
+                    let (value, divisor) = if let Some(p) = s.strip_suffix('%') {
+                        (p, 100.)
+                    } else if let Some(n) = s.strip_suffix('f') {
+                        (n, 65536.)
+                    } else {
+                        (s, 1.)
+                    };
+                    let fraction = value
+                        .parse::<f64>()
+                        .ok()
+                        .map(|n| n / divisor)
+                        .filter(|n| (0.0..=1.0).contains(n))
+                        .ok_or_else(|| {
+                            invalid("use an opacity from zero to one or a percentage", name)
+                        })?;
+                    update.opacity = Some((fraction * 65536.).round() as i32);
+                },
+                (5, Some(Scalar::Text(s))) => {
+                    // Parse in points without rounding a 16.16 readback to EMU.
+                    let s = s.trim();
+                    let points = s
+                        .strip_suffix("pt")
+                        .unwrap_or(s)
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| (0.5..=4000.).contains(n))
+                        .ok_or_else(|| invalid("use a font size from 0.5 to 4000 points", name))?;
+                    update.size = Some((points * 65536.).round() as i32);
+                },
+                (6 | 7, Some(Scalar::Text(s))) => {
+                    let twips = Length::parse_in(s, LengthContext::LineWidth)
+                        .ok()
+                        .and_then(|v| i32::try_from((v.emu() + 317) / 635).ok())
+                        .filter(|&v| v > 0)
+                        .ok_or_else(|| invalid("use a positive frame length", name))?;
+                    if slot == 6 {
+                        update.width = Some(twips)
+                    } else {
+                        update.height = Some(twips)
+                    }
+                },
                 _ => return Err(invalid("invalid DOC watermark value", name)),
             }
-            if picture && slot != 3 {
+            if picture && !matches!(slot, 3 | 6 | 7) {
                 return Err(unsupported_property(
                     name,
-                    "a picture watermark supports only rotation",
+                    "a picture watermark supports rotation, width and height",
                 ));
             }
             Ok(())

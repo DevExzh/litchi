@@ -1397,16 +1397,19 @@ an independent picture.
 Use `/watermark` or `query watermark` to read the first named WordArt or
 picture watermark in header order. Editing or removing it applies to all
 header copies. Use an opaque RGB fill, a font name of up to 31 UTF-16 code
-units and a rotation in degrees. Width, height, opacity and font
-size are read-only when present.
+units and a rotation in degrees. For text, `size` sets the font size in
+points. Set `opacity` from zero (transparent) to one (opaque), or use a
+percentage such as `25%`. The frame's `width` and `height` are lengths
+before rotation.
 
 ```sh
 litchi get report.doc /watermark
 litchi set report.doc /watermark --prop text=Draft --prop color=#446688 --prop font=Arial --prop rotation=315
+litchi set report.doc /watermark --prop size=24pt --prop opacity=0.25 --prop width=350pt --prop height=121pt
 litchi remove report.doc /watermark
 ```
 
-A picture watermark supports rotation and removal. Use Word to insert a
+A picture watermark supports resizing, rotation and removal. Use Word to insert a
 new watermark. A DOC dump skips header drawings, including watermarks.
 
 ## DOC embedded objects
