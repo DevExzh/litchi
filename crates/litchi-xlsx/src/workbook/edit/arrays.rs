@@ -13,8 +13,10 @@ use std::collections::BTreeMap;
 
 mod catalog;
 mod keys;
+mod undo;
 use catalog::{Catalog, Source};
 pub(crate) use keys::BatchKeys;
+pub(super) use undo::Cleared;
 mod presence;
 pub(crate) use litchi_sheet::formula::results::Event;
 pub(crate) use presence::has_formula;

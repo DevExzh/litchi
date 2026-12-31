@@ -212,3 +212,43 @@ fn encoded_parts_clear_only_readers_and_restore_original_bytes() {
         assert_eq!(undone.package().opc().get_part(uri).unwrap().blob(), bytes);
     }
 }
+
+#[test]
+fn bulk_clears_preserve_patch_order_and_both_endpoints() {
+    use std::fmt::Write as _;
+    let base = Package::new().unwrap();
+    let mut opc = base.inner.package.clone();
+    let mut xml = String::from(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+    );
+    for n in 1..=4200 {
+        write!(
+            xml,
+            r#"<row r="{n}"><c r="B{n}"><f>A1*2</f><v>4</v></c></row>"#
+        )
+        .unwrap();
+    }
+    xml.push_str("</sheetData></worksheet>");
+    opc.get_part_mut(&base.inner.sheets[0].part_uri)
+        .unwrap()
+        .set_blob(xml.into_bytes());
+    let source = Package::from_opc(opc).unwrap();
+    let mut edit = source.edit().unwrap();
+    let mut sheet = edit.sheet(0usize).unwrap().unwrap();
+    for at in ["A1", "C3", "A421", "C4200"] {
+        sheet.set(at, 7).unwrap();
+    }
+    let changed = edit.commit().unwrap();
+    let cells = changed
+        .patch()
+        .changes()
+        .iter()
+        .filter_map(|c| c.cell().map(|(at, _, _)| at))
+        .collect::<Vec<_>>();
+    assert_eq!(cells.len(), 4204);
+    assert!(cells.windows(2).all(|pair| pair[0] < pair[1]));
+    let restored = changed.package().apply(&changed.patch().inverse()).unwrap();
+    assert!(source.same_content(restored.package()).unwrap());
+    let again = restored.package().apply(changed.patch()).unwrap();
+    assert!(again.package().same_content(changed.package()).unwrap());
+}

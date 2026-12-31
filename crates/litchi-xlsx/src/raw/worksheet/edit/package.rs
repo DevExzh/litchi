@@ -86,9 +86,13 @@ fn rewrite_with_layout(content: &[u8], sheet: &str, layout: Layout, plan: Plan) 
     let dimension = expanded_dimension(&layout, &plan.cells);
     let extension_names = ExtensionNames::plan(&layout, plan_sets_descent(&plan))?;
 
-    let effects = plan
+    // Removing a stored result needs no extra room in the XML buffer.
+    let growth = plan
         .cells
-        .len()
+        .values()
+        .filter(|cell| !matches!(cell.payload(), Some(Payload::Cache(None))))
+        .count();
+    let effects = growth
         .checked_add(plan.rows.len())
         .and_then(|count| count.checked_add(plan.columns.len()))
         .and_then(|count| count.checked_add(usize::from(plan.defaults.is_some())))
