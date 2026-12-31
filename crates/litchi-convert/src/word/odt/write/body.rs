@@ -381,8 +381,9 @@ impl Writer<'_, '_, '_> {
                 }
             },
             Inline::Picture(p) => {
-                if let Some(Some(image)) = self.media.get(p.image) {
-                    let path = image.path(p.image);
+                let (index, crop) = self.extra.picture_crops.resolve(p.image);
+                if let Some(Some(image)) = self.media.get(index) {
+                    let path = image.path(index);
                     let mut drawing = element(
                         "draw:image",
                         &format!(
@@ -390,14 +391,31 @@ impl Writer<'_, '_, '_> {
                         ),
                         "",
                     );
-                    if let Some(title) = self.extra.picture_titles.get(&p.image) {
+                    if let Some(title) = self.extra.picture_titles.get(&index) {
                         drawing.push_str(&element("svg:title", "", &escaped(title)));
                     }
                     if let Some(desc) = &p.description {
                         drawing.push_str(&element("svg:desc", "", &escaped(desc)));
                     }
-                    xml = self.frame(p.floating, Some((p.width, p.height)), &drawing, loc)?;
-                } else if p.image >= self.media.len() {
+                    let clip = if crop == [0; 4] {
+                        None
+                    } else {
+                        let clip = super::super::crop::write(crop, &image.bytes);
+                        if clip.is_none() {
+                            self.rec.degraded(Category::Images,loc,Reason::StoryPicture {
+                                message: "The original picture size is unknown. The ODT picture was left uncropped."
+                            })?;
+                        }
+                        clip
+                    };
+                    xml = self.frame(
+                        p.floating,
+                        Some((p.width, p.height)),
+                        clip.as_deref(),
+                        &drawing,
+                        loc,
+                    )?;
+                } else if index >= self.media.len() {
                     self.rec
                         .dropped(Category::Images, loc, Reason::UnreadableSource)?;
                 }
@@ -413,6 +431,7 @@ impl Writer<'_, '_, '_> {
                 }
                 xml = self.frame(
                     *floating,
+                    None,
                     None,
                     &element(
                         "draw:text-box",
@@ -462,12 +481,16 @@ impl Writer<'_, '_, '_> {
         &mut self,
         floating: Option<Floating>,
         size: Option<(i64, i64)>,
+        clip: Option<&str>,
         child: &str,
         loc: Location,
     ) -> Result<String> {
         let mut a = String::new();
+        let mut props = String::new();
+        if let Some(clip) = clip {
+            attr(&mut props, "fo:clip", clip);
+        }
         if let Some(f) = floating {
-            let mut props = String::new();
             attr(&mut props, "style:horizontal-pos", "from-left");
             attr(
                 &mut props,
@@ -510,6 +533,8 @@ impl Writer<'_, '_, '_> {
             {
                 self.loss(Category::Shapes, loc)?;
             }
+        }
+        if !props.is_empty() {
             let style = self.optional_style(
                 "graphic",
                 None,
@@ -517,6 +542,8 @@ impl Writer<'_, '_, '_> {
                 element("style:graphic-properties", &props, ""),
             );
             attr(&mut a, "draw:style-name", &style);
+        }
+        if let Some(f) = floating {
             attr(
                 &mut a,
                 "text:anchor-type",

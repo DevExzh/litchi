@@ -456,6 +456,21 @@ impl<'a> Catalog<'a> {
         self.entry(n, family, name).map(|s| s.node)
     }
 
+    pub(super) fn clip(&self, frame: Element<'a>) -> Option<&'a str> {
+        let name = frame.attribute((DRAWNS, "style-name"))?;
+        let mut style = self.node(frame, "graphic", name)?;
+        for _ in 0..128 {
+            if let Some(value) = child(style, STYLENS, "graphic-properties")
+                .and_then(|p| p.attribute((FONS, "clip")))
+            {
+                return Some(value);
+            }
+            let parent = style.attribute((STYLENS, "parent-style-name"))?;
+            style = self.entries.get(&("graphic", parent, Part::Common))?.node;
+        }
+        None
+    }
+
     pub(super) fn apply(
         &self,
         n: Element<'_>,

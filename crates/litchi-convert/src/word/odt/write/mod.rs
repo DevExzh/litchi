@@ -316,6 +316,10 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
 
     fn prepare_media(&mut self) -> Result<()> {
         for (index, image) in self.doc.images.iter().enumerate() {
+            if self.extra.picture_crops.resolve(index).0 != index {
+                self.media.push(None);
+                continue;
+            }
             let location = Location::Image { index };
             let info = match image.kind {
                 ImageKind::Png => ("png", "image/png"),

@@ -181,6 +181,7 @@ impl<'a> Reader<'a, '_, '_> {
                 .and_then(|n| n.text())
                 .filter(|s| !s.is_empty());
             let path = image.attribute((XLINKNS, "href")).and_then(local_path);
+            let previous = self.doc.images.len();
             let index =
                 if let Some(index) = path.and_then(|v| self.image_ids.get(&(v, title))).copied() {
                     index
@@ -231,6 +232,26 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                     index
                 };
+            let mut crop = [0; 4];
+            if let Some(clip) = self.styles.clip(n) {
+                if let Some(edges) = super::super::crop::read(clip, &self.doc.images[index].bytes) {
+                    crop = edges;
+                } else {
+                    self.rec.degraded(Category::Images, self.location(), Reason::StoryPicture {
+                        message: "The ODT clipping rectangle or original picture size could not be read. The picture was left uncropped."
+                    })?;
+                }
+            }
+            if self.resources.picture_crops.resolve(index).1 != crop {
+                self.budget.charge(64)?;
+                if index < previous {
+                    self.budget.reserve(&mut self.doc.images, 1)?;
+                }
+            }
+            let index =
+                self.resources
+                    .picture_crops
+                    .place(&mut self.doc.images, index, previous, crop);
             let width = n.attribute((SVGNS, "width")).and_then(emu);
             let height = n.attribute((SVGNS, "height")).and_then(emu);
             if width.is_none() || height.is_none() {
