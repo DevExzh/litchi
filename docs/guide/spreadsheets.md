@@ -482,12 +482,16 @@ To change a what-if table’s inputs, set `formula` on its exact output
 range. For example, set `formula=TABLE(,H5)` on `/Sheet1/J4:J7` for a
 column input, or `formula=TABLE(H5,H4)` on `/Sheet1/M4:P7` for a row input
 and a column input. Keep the existing orientation and use cells on the same
-sheet outside the table and its headings. The stored results are blank
-until Excel recalculates. This changes an existing table only.
+sheet outside the table and its headings. This changes an existing table
+only. Changing an input, a heading or the formula under test clears the
+table’s stored results and the results of formulas that read them. Excel
+recalculates them when it opens the workbook.
 
 Inserting, moving or removing rows or columns can split a shared formula
 into individual formulas. Keep an array together and keep a what-if table
 with its headings. Change the table’s inputs before deleting their cells.
+When a worksheet table moves as a whole, references in calculated columns
+and totals follow the moved cells.
 If a row contains an unrecognized cell record, you can still remove cells
 in other rows when shared strings do not need to be renumbered.
 
