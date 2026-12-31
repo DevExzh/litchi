@@ -375,3 +375,14 @@ fn only_current_equations_are_visible_inside_reviewed_stories() {
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
 }
+
+#[test]
+#[cfg(feature = "equation")]
+fn deletion_inside_a_math_run_keeps_only_the_remaining_letters() {
+    let input = br"{\rtf1 A{\mmath{\moMath{\mr{\deleted x}{\revised\deleted w}}}}B{\mmath{\moMath{\mr a{\deleted x}b}}}C{\mmath{\moMath{\mr c\deleted d}}}D}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    assert_eq!(file.query("equation").unwrap().count(), 2);
+    assert_eq!(property(&file, "/equation[1]", "latex"), "ab");
+    assert_eq!(property(&file, "/equation[2]", "latex"), "c");
+    assert_eq!(file.to_bytes().unwrap(), input);
+}
