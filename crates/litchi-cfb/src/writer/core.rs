@@ -914,6 +914,21 @@ impl OleWriter {
             return Ok(());
         }
 
+        self.append_payload(path, data)
+    }
+
+    /// Append a newly allocated stream of a fresh package. The caller owns
+    /// the names, so directory construction checks uniqueness at publication
+    /// without a replacement search for every stream.
+    #[doc(hidden)]
+    pub fn append_new_stream(&mut self, path: &[&str], bytes: Vec<u8>) -> Result<(), OleError> {
+        if path.is_empty() {
+            return Err(OleError::InvalidData("Empty path".to_string()));
+        }
+        self.append_payload(path, StreamPayload::Owned(bytes))
+    }
+
+    fn append_payload(&mut self, path: &[&str], data: StreamPayload) -> Result<(), OleError> {
         let owned_path = own_path(path, "stream path", "stream path component")?;
         self.streams
             .try_reserve(1)

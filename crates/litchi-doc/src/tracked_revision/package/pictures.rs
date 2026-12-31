@@ -1,5 +1,6 @@
 //! A bounded replacement keeps the FBSE and bitmap BLIP framing. A new
 //! inline PICF prevents other characters sharing the old PICF from changing.
+mod attributes;
 use super::{
     RevisionEditor, SPRM_C_PIC_LOCATION, corrupted, fib_pair, main_drawing, picture_pib, slice,
 };
