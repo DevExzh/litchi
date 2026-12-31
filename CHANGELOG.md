@@ -1021,7 +1021,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Excel XLSB files with shared running totals, offset formula anchors or rules and local names that refer to other sheets now open and accept edits. Conversion reports unreadable sheets. XLSX exports keep and report saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
+- Excel XLSB files with shared running totals, offset formula anchors or cross-sheet rules and local names now open and accept edits. Formulas that use local names keep their results after unrelated cell edits. Conversion reports unreadable sheets. XLSX exports keep and report saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
 - RTF edits follow reading order, so `--index` counts both paragraphs and tables. Edits preserve inherited fonts and tracked paragraph deletions after tables. Text views show leading cell text and tables in field results.
 - XLSX and XLSB edits clear outdated formula results, including those from changed sheet ranges, and ask Excel to recalculate on open. XLSX batches warn when a sort uses a cell’s last saved result.
 - DOCX uses less memory when removing pictures or accepting their tracked deletion. Atomic batches group consecutive picture paragraph removals. Replacing a picture removes the old image after its last use.
