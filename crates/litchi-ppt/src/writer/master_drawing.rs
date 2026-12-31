@@ -3,6 +3,8 @@
 //! Programmatically constructs the MainMaster PPDrawing record structure
 //! including all placeholder shapes and their properties.
 
+pub(crate) mod notes;
+
 // =============================================================================
 // PPT Record Types
 // =============================================================================
