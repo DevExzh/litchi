@@ -340,3 +340,35 @@ fn review_all_never_leaves_header_or_footer_history_silently() {
         }
     }
 }
+
+#[test]
+fn accepting_a_deleted_break_at_the_start_inherits_the_next_paragraph_style() {
+    let styles = r#"<style:style style:name="A" style:family="paragraph"/><style:style style:name="B" style:family="paragraph"/>"#;
+    for (prefix, expected) in [("", "B"), ("lead", "A")] {
+        let file = document(
+            styles,
+            &format!(
+                r#"<text:tracked-changes><text:changed-region text:id="delete"><text:deletion><office:change-info/><text:p text:style-name="A"/><text:p text:style-name="B">removed</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p text:style-name="A">{prefix}<text:change text:change-id="delete"/></text:p>"#
+            ),
+        );
+        let after = review(&file, "/revision", "accept");
+        assert_eq!(
+            prop(&after, "/body/p[1]", "style").as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn accepting_a_deleted_heading_break_restores_the_empty_paragraph_kind() {
+    let file = document(
+        r#"<style:style style:name="Heading" style:family="paragraph"/><style:style style:name="Body" style:family="paragraph"/>"#,
+        r#"<text:tracked-changes><text:changed-region text:id="delete"><text:deletion><office:change-info/><text:h text:style-name="Heading" text:outline-level="2"/><text:p text:style-name="Body"/></text:deletion></text:changed-region></text:tracked-changes><text:h text:outline-level="2" text:style-name="Heading"><text:change text:change-id="delete"/></text:h>"#,
+    );
+    let result = review(&file, "/revision", "accept");
+    assert_eq!(result.query("h").unwrap().count(), 0);
+    assert_eq!(
+        prop(&result, "/body/p[1]", "style").as_deref(),
+        Some("Body")
+    );
+}

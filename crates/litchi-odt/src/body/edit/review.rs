@@ -1,6 +1,7 @@
 //! Review selected declarations and their live markers together.
 mod formatting;
 mod lists;
+mod paragraph;
 mod rows;
 mod spaces;
 
@@ -425,7 +426,17 @@ impl BodyEdits {
                 continue;
             }
             if reject == ranged {
-                self.replace_revision(body, span, "")?;
+                let replacement = if kind == ChangeType::Deletion && *direct {
+                    paragraph::accept_break(
+                        self,
+                        body.node(*parent).ok_or_else(unsupported)?,
+                        &mut span,
+                        change.declaration,
+                    )?
+                } else {
+                    None
+                };
+                self.replace_revision(body, span, replacement.as_deref().unwrap_or_default())?;
                 continue;
             }
             let parent = body.node(*parent).ok_or_else(unsupported)?;
