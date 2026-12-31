@@ -15,6 +15,17 @@ fn unsupported() -> Error {
 
 impl Transaction {
     pub(crate) fn duplicate_slide(&mut self, from: Position, destination: Position) -> Result<()> {
+        self.duplicate_slide_with(from, destination, None, None, None)
+    }
+
+    pub(crate) fn duplicate_slide_with(
+        &mut self,
+        from: Position,
+        destination: Position,
+        layout: Option<crate::writer::spec::SlideLayoutType>,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<()> {
         self.require_change_allowed()?;
         self.require_position(from)?;
         if destination.get() > self.slide_count() {
@@ -31,13 +42,15 @@ impl Transaction {
             .iter()
             .position(|s| s.persist_id() == pid)
             .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
-        let source = super::persisted_record(&self.working, pid)?;
-        let (root, consumed) = crate::Record::parse(&source, 0, &self.working.limits)?;
-        if consumed != source.len() || root.record_type != RecordType::Slide {
-            return Err(unsupported());
-        }
-        super::order::outline(&self.working, index)?;
-        let atom = blank::find_nested(&source, &[RecordType::SlideAtom.as_u16()])?
+        // A layout or title override must not hide a refusal of the copy itself.
+        let stored;
+        let source = if let Some(view) = self.opened_source() {
+            view.record_bytes_in_snapshot(pid)?
+        } else {
+            stored = super::persisted_record(&self.working, pid)?;
+            &stored
+        };
+        let atom = blank::find_nested(source, &[RecordType::SlideAtom.as_u16()])?
             .ok_or_else(unsupported)?;
         if atom.len() != 32 || atom[..2] != [2, 0] || source.get(8..40) != Some(atom) {
             return Err(unsupported());
@@ -47,8 +60,60 @@ impl Transaction {
                 dependency: Dependency::SpeakerNotes,
             }));
         }
+        if blank::find_nested(
+            source,
+            &[RecordType::RoundTripContentMasterId12Atom.as_u16()],
+        )?
+        .is_some()
+        {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "slide",
+                reason: "slides saved by PowerPoint 2007 or later cannot be duplicated yet. Duplicate the slide in PowerPoint",
+            }));
+        }
         let master_id = super::read_payload_u32(atom, 20)?;
         super::require_master(&self.document, master_id)?;
+        // Resolve the text against its original drawing and outline. Only the
+        // finished slide payload gets new IDs and enters the destination edit.
+        let payload = if layout.is_none() && title.is_none() && body.is_none() {
+            self.copy_payload(index, master_id, source)?
+        } else {
+            let mut draft = self.clone();
+            if let Some(geometry) = layout {
+                draft
+                    .set_slide_layout(from, Some(geometry), None)
+                    .map_err(|e| field(e, "layout"))?;
+            }
+            if let Some(title) = title {
+                draft
+                    .set_slide_title(from, title)
+                    .map_err(|e| field(e, "title"))?;
+            }
+            if let Some(text) = body {
+                draft
+                    .set_copy_body(from, text)
+                    .map_err(|e| field(e, "text"))?;
+            }
+            draft.copy_payload(
+                index,
+                master_id,
+                &super::persisted_record(&draft.working, pid)?,
+            )?
+        };
+        self.insert_payloads(destination, vec![payload])
+    }
+
+    fn copy_payload(
+        &self,
+        index: usize,
+        master_id: u32,
+        source: &[u8],
+    ) -> Result<super::SlidePayload> {
+        let (root, consumed) = crate::Record::parse(source, 0, &self.working.limits)?;
+        if consumed != source.len() || root.record_type != RecordType::Slide {
+            return Err(unsupported());
+        }
+        super::order::outline(&self.working, index)?;
         for record in &root.children {
             match record.record_type {
                 RecordType::SlideAtom
@@ -81,7 +146,7 @@ impl Transaction {
                 _ => return Err(unsupported()),
             }
         }
-        let drawing = blank::find_nested(&source, &[RecordType::PPDrawing.as_u16()])?
+        let drawing = blank::find_nested(source, &[RecordType::PPDrawing.as_u16()])?
             .ok_or_else(unsupported)?;
         super::order::copied_drawing(drawing)?;
         let fdg = blank::find_nested(drawing, &[0xf002, 0xf008])?.ok_or_else(unsupported)?;
@@ -139,17 +204,29 @@ impl Transaction {
         }
         let empty = BTreeMap::new();
         super::rewrite_officeart_records(&mut bytes, &empty, &empty, &empty, &empty, &ids)?;
-        let record = blank::replace_nested(&source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
+        let record = blank::replace_nested(source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
         let record = super::grids::without_grid_spacing(record)?;
         let group = self.working.document.edit().slide_group(index)?;
-        self.insert_payloads(
-            destination,
-            vec![super::SlidePayload {
-                record,
-                group,
-                master_id,
-                pictures: Vec::new(),
-            }],
-        )
+        Ok(super::SlidePayload {
+            record,
+            group,
+            master_id,
+            pictures: Vec::new(),
+        })
+    }
+}
+
+fn field(error: Error, element: &'static str) -> Error {
+    match error {
+        Error::Refused(Refusal::UnsupportedElement { reason, .. }) => {
+            Error::Refused(Refusal::UnsupportedElement { element, reason })
+        },
+        Error::Text(ref cause) if matches!(cause.as_ref(), crate::text_edit::Error::Refused(_)) => {
+            Error::Refused(Refusal::UnsupportedElement {
+                element,
+                reason: "the placeholder has dependent text records. Edit the copy separately in PowerPoint",
+            })
+        },
+        other => other,
     }
 }

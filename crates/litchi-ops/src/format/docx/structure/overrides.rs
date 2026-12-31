@@ -9,29 +9,17 @@ use crate::{Code, Error};
 
 impl Docx {
     pub(crate) fn check_move_props(&self, path: &PathArg<'_>, props: &Props<'_>) -> Result<()> {
-        if props.len() < 2 {
-            return Ok(());
+        if props.len() >= 2 {
+            check(resolve_path(self, path)?.kind, props)?;
         }
-        let kind = resolve_path(self, path)?.kind;
-        check(kind, props)?;
-        // A tracked replacement can split a run into an insertion and a
-        // deletion. Moving one of those would strand the other at the source.
-        if kind == Kind::Run
-            && props.iter().any(|(k, _)| k.eq_ignore_ascii_case("text"))
-            && Insertion::parse_for(props, Action::Set)?.is_some_and(|r| r.metadata.is_some())
-        {
-            let mut keys = props
-                .iter()
-                .map(|(k, _)| k.as_str())
-                .filter(|k| revision(k));
-            if let Some(key) = keys.next() {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "move the run first, then track its text replacement with set",
-                )
-                .with_property_wire(key)
-                .optional_spellings(keys.map(str::to_owned).collect()));
-            }
+        if let Some((key, _)) = props.iter().find(|(k, _)| revision(k.as_str())) {
+            // Validate malformed metadata before reporting a tracking limitation.
+            Insertion::parse_for(props, Action::Set)?;
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "move cannot track revisions. Omit revision properties to move without tracking",
+            )
+            .with_property_wire(key.as_str()));
         }
         Ok(())
     }

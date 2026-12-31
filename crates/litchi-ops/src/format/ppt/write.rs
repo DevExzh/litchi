@@ -797,6 +797,7 @@ pub(crate) fn add_with_limits(
             "the PPT slide insertion position is outside the presentation",
         ));
     }
+    // Skipping duplicateFrom would add an ordinary slide and lose the source content.
     let native = stage_structural(file, 1, limits, |edit| {
         slide.insert(edit, Position::new(position))
     })

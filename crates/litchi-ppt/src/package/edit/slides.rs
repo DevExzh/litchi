@@ -12,6 +12,25 @@ pub enum PictureSource {
 }
 
 impl Edit {
+    /// Copy a slide with optional changes to its layout, title and first body.
+    /// Omitted values come from the source slide.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unsupported dependencies, ambiguous text owners and incompatible layouts.
+    pub fn duplicate_slide_with(
+        &mut self,
+        from: Position,
+        destination: Position,
+        layout: Option<crate::writer::spec::SlideLayoutType>,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.duplicate_slide_with(from, destination, layout, title, body)
+        })
+    }
+
     /// Change the drawing properties and sibling position of a group member.
     /// Each index in `members` selects a child of the previous group, starting
     /// at `group`. Positions count from zero at the back.

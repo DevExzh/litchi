@@ -108,6 +108,13 @@ impl History {
         self.sizes[slide - 1] += 2048;
     }
 
+    /// Merges remove the covered cells from this and every later copy
+    /// of the slide. The containing document still changes its shape count.
+    pub(super) fn merge(&mut self, slide: usize, removed_bytes: usize) -> bool {
+        self.sizes[slide - 1] -= removed_bytes;
+        self.revision(&[slide], 0, Some(0))
+    }
+
     /// The object definition and storage, picture store and slide flags can
     /// write the document three times. Labels can rewrite the frame once.
     pub(super) fn object(

@@ -72,11 +72,11 @@ fn notes_with_many_text_runs_are_left_out_as_far_as_needed() {
 
 #[test]
 fn wide_column_bands_count_by_their_columns() {
-    // Each full width of columns takes about 4.9 MB of the history. The first
-    // number of sheets replays completely, and one more does not.
-    for (fits, columns) in [
+    // Each full width of bands costs about 4.9 MB. A run of individual
+    // columns releases the preceding sheet's superseded snapshots.
+    for (cases, columns) in [
         (
-            51,
+            [(51, true), (52, true)],
             &[
                 (1, 1, 30),
                 (2, 2, 12),
@@ -85,8 +85,18 @@ fn wide_column_bands_count_by_their_columns() {
                 (5, 16_384, 0),
             ][..],
         ),
-        (54, &[(1, 2, 12), (3, 16_384, 20)]),
-        (55, &[(1, 16_384, 20)]),
+        (
+            [(51, true), (52, false)],
+            &[
+                (1, 2, 30),
+                (3, 4, 12),
+                (5, 6, 14),
+                (7, 8, 9),
+                (9, 16_384, 0),
+            ],
+        ),
+        ([(54, true), (55, false)], &[(1, 2, 12), (3, 16_384, 20)]),
+        ([(55, true), (56, false)], &[(1, 16_384, 20)]),
     ] {
         let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><cols>"#);
         for (min, max, width) in columns {
@@ -100,7 +110,7 @@ fn wide_column_bands_count_by_their_columns() {
         xml.push_str(
             r#"</cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
         );
-        for sheets in [fits, fits + 1] {
+        for (sheets, complete) in cases {
             let blank = create(FileFormat::Xlsx).unwrap();
             let more = (1..sheets).map(|_| {
                 let mut item = litchi_ops::BatchItem::new("add");
@@ -120,7 +130,7 @@ fn wide_column_bands_count_by_their_columns() {
             let widths = props.filter(|props| props.get(Key::wire("width")).is_some());
             let kept = widths.count();
             let all = sheets * columns.len();
-            if sheets == fits {
+            if complete {
                 assert_eq!((kept, dump.warnings().len()), (all, 0), "{sheets}");
             } else {
                 assert!((all * 4 / 5..all).contains(&kept), "{sheets}: {kept}");

@@ -38,6 +38,10 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
     use litchi_ppt::package::edit::Error::Native;
     use litchi_ppt::slide_order::{Error::Refused, Refusal};
     let (key, reason, code) = match error {
+        Native(litchi_ppt::slide_order::Error::Package(litchi_ppt::Error::DualFormat))
+        | litchi_ppt::package::edit::Error::Package(litchi_ppt::Error::DualFormat) => {
+            return Error::from(Native(Refused(Refusal::DualFormatSource)));
+        },
         Native(litchi_ppt::slide_order::Error::Text(ref cause))
             if matches!(
                 cause.as_ref(),

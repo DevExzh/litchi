@@ -329,7 +329,7 @@ fn direct_reference(tokens: &[u8]) -> bool {
     };
     let len = match op & 0x1f {
         3 => 5,
-        25 => 7,
+        25 | 26 => 7,
         5 | 13 => 9,
         27 => 11,
         _ => return false,
