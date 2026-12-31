@@ -129,7 +129,6 @@ impl<'a> Bindings<'a> {
 
     pub(super) fn rebase(
         self,
-        package: &OpcPackage,
         ids: &HashMap<u32, u32>,
         replacements: &mut Vec<(PackURI, Vec<u8>)>,
     ) -> Result<()> {
@@ -146,19 +145,22 @@ impl<'a> Bindings<'a> {
         }
         if from != 0 {
             output.extend_from_slice(&source[from..]);
-            // Spans refer to the decoded XML. Keep the source byte order,
-            // BOM and declaration when a connection actually changes.
-            if matches!(self.xml, Cow::Owned(_)) {
-                let little = package.get_part(&self.uri)?.blob()[0] == 0xff;
-                let text = std::str::from_utf8(&output).map_err(|_error| unresolved())?;
-                output = std::iter::once(0xfeff)
-                    .chain(text.encode_utf16())
-                    .flat_map(if little {
-                        u16::to_le_bytes
-                    } else {
-                        u16::to_be_bytes
-                    })
-                    .collect();
+            // OPC accepts newly authored XML in UTF-8. A changed map is
+            // already decoded, so only its declaration needs adjusting.
+            if matches!(self.xml, Cow::Owned(_)) && output.starts_with(b"<?xml") {
+                let end = output
+                    .iter()
+                    .position(|&b| b == b'>')
+                    .ok_or_else(unresolved)?;
+                for encoding in [b"UTF-16LE".as_slice(), b"UTF-16BE", b"UTF-16"] {
+                    if let Some(i) = output[..end]
+                        .windows(encoding.len())
+                        .position(|w| w.eq_ignore_ascii_case(encoding))
+                    {
+                        output.splice(i..i + encoding.len(), b"UTF-8".iter().copied());
+                        break;
+                    }
+                }
             }
             replacements.push((self.uri, output));
         }

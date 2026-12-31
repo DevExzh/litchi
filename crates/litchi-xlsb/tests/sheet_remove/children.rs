@@ -215,7 +215,7 @@ fn xml_map_bindings_keep_and_follow_connections() {
     for (id, count) in [(2, 1), (1, 2)] {
         let mut opc = imports().opc_package().clone();
         let xml = format!(
-            r#"<m:MapInfo xmlns:m="{}" SelectionNamespaces=""><m:Schema ID="s"><other ConnectionID="2"/></m:Schema><m:Map ID="7" Name="Orders" RootElement="a" SchemaID="s" ShowImportExportValidationErrors="false" AutoFit="true" Append="false" PreserveSortAFLayout="true" PreserveFormat="true"><m:DataBinding FileBinding="true" ConnectionID = '{id}' DataBindingLoadMode="1"/></m:Map></m:MapInfo>"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?><m:MapInfo xmlns:m="{}" SelectionNamespaces=""><m:Schema ID="s"><other ConnectionID="2"/></m:Schema><m:Map ID="7" Name="Orders" RootElement="a" SchemaID="s" ShowImportExportValidationErrors="false" AutoFit="true" Append="false" PreserveSortAFLayout="true" PreserveFormat="true"><m:DataBinding FileBinding="true" ConnectionID = '{id}' DataBindingLoadMode="1"/></m:Map></m:MapInfo>"#,
             maps::NS_TEXT
         );
         opc.try_add_part(Box::new(BlobPart::new(
@@ -241,14 +241,11 @@ fn xml_map_bindings_keep_and_follow_connections() {
             let mut edit = wide.edit().unwrap();
             edit.remove_sheet("Sheet1").unwrap();
             let commit = edit.commit().unwrap();
-            let expected = std::iter::once(0xfeff)
-                .chain(xml.replace("= '2'", "= '1'").encode_utf16())
-                .flat_map(if little {
-                    u16::to_le_bytes
-                } else {
-                    u16::to_be_bytes
-                })
-                .collect::<Vec<_>>();
+            let expected = if id == 1 {
+                wide.opc_package().get_part(&uri).unwrap().blob().to_vec()
+            } else {
+                xml.replace("= '2'", "= '1'").into_bytes()
+            };
             assert_eq!(
                 commit
                     .package()
@@ -257,6 +254,16 @@ fn xml_map_bindings_keep_and_follow_connections() {
                     .unwrap()
                     .blob(),
                 expected
+            );
+            assert_eq!(
+                commit
+                    .package()
+                    .apply(&commit.patch().inverse())
+                    .unwrap()
+                    .package()
+                    .to_bytes()
+                    .unwrap(),
+                wide.to_bytes().unwrap()
             );
         }
         let mut edit = source.edit().unwrap();

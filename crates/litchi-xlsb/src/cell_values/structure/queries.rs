@@ -167,7 +167,7 @@ pub(super) fn prune(
     let output = compact(package.get_part(&name)?.blob(), limits, &mut ids)?;
     let mut replacements = vec![(name, output)];
     if let Some(bindings) = bindings {
-        bindings.rebase(package, &ids, &mut replacements)?;
+        bindings.rebase(&ids, &mut replacements)?;
     }
     // The scan records the fields of each part together. Copy a part
     // only once, even when it has many single-cell lists.
