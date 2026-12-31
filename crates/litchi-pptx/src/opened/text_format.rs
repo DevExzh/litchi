@@ -65,6 +65,7 @@ pub(super) mod grouping;
 pub(super) mod inheritance;
 mod merge;
 mod new_body;
+pub(super) mod placeholder;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
 mod table_edges;
@@ -2182,9 +2183,16 @@ fn rewrite_scoped_properties(
             _ => false,
         };
         if !same {
+            // List levels and their default runs use the same child slots
+            // as paragraph and run properties.
+            let owner: &[u8] = match node.local(element) {
+                [b'l', b'v', b'l', b'1'..=b'9', b'p', b'P', b'r'] => b"pPr",
+                b"defRPr" => b"rPr",
+                name => name,
+            };
             guard::change(
                 element,
-                node.local(element),
+                owner,
                 existing,
                 change.bytes.as_deref(),
                 scope,

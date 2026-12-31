@@ -207,3 +207,111 @@ fn formatting_only_replays_on_a_fresh_empty_placeholder() {
             .any(|w| w.message().contains("slide masters and layouts"))
     );
 }
+
+#[test]
+fn design_text_defaults_reach_slide_runs_without_replacing_local_format() {
+    let mut deck = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    for _ in 0..2 {
+        deck = deck
+            .add(
+                "/",
+                litchi_ops::NewNode::wire("slide")
+                    .prop(litchi_ops::Key::wire("layout"), "Title and Content")
+                    .prop(litchi_ops::Key::wire("title"), "Title")
+                    .prop(litchi_ops::Key::wire("text"), "Body"),
+            )
+            .unwrap()
+            .file;
+    }
+    let bytes = deck
+        .set("/slide[2]/shape[1]", Props::from_wire([("size", "17pt")]))
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let deck = open_bytes(bytes.clone()).unwrap();
+        let edits = [
+            set(
+                MASTER,
+                Props::from_wire([("size", "24pt"), ("bold", "true")]),
+            ),
+            set(
+                "/slideMaster[1]/shape[2]",
+                Props::from_wire([("size", "21pt")]),
+            ),
+            set(
+                "/slideLayout[2]/shape[2]",
+                Props::from_wire([("align", "right"), ("italic", "true")]),
+            ),
+        ];
+        let batch = deck.batch(edits.clone(), mode).unwrap();
+        let result = batch.file().to_bytes().unwrap();
+        let read = open_bytes(result.clone()).unwrap();
+        assert_eq!(slide_xml(&read), slide_xml(&deck));
+        for (path, key, want) in [
+            ("/slide[1]/shape[1]/run[1]", "effective.size", "24pt"),
+            ("/slide[2]/shape[1]/run[1]", "size", "17pt"),
+            ("/slide[1]/shape[1]/run[1]", "effective.bold", "true"),
+            ("/slide[1]/shape[2]/run[1]", "effective.size", "21pt"),
+            ("/slide[1]/shape[2]/run[1]", "effective.italic", "true"),
+            ("/slide[1]/shape[2]/run[1]", "effective.align", "right"),
+        ] {
+            assert_eq!(
+                value(&read, path, key).as_deref(),
+                Some(want),
+                "{path} {key}"
+            );
+        }
+        assert!(read.batch(edits, mode).unwrap().file().to_bytes().unwrap() == result);
+        assert!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}
+
+#[test]
+fn ambiguous_layout_defaults_leave_frame_settings_writable() {
+    let bytes = edit_part(
+        &fixture(SAMPLE),
+        "/ppt/slideLayouts/slideLayout2.xml",
+        |xml| {
+            xml.replacen(
+                "<a:lstStyle/>",
+                "<a:lstStyle><a:lvl1pPr/><a:lvl1pPr/></a:lstStyle>",
+                1,
+            )
+        },
+    );
+    let file = open_bytes(bytes.clone()).unwrap();
+    let path = "/slideLayout[2]/shape[1]";
+    for props in [
+        [("BoLd", "true"), ("margin", "5pt")],
+        [("margin", "5pt"), ("BoLd", "true")],
+    ] {
+        let item = set(path, Props::from_wire(props));
+        let options = Options::new().unsupported(Unsupported::Warn);
+        let err = file.apply(&item).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("BoLd"));
+        let single = file.apply_with(&item, &options).unwrap();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("BoLd"));
+        assert_eq!(value(single.file(), path, "margin").as_deref(), Some("5pt"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file
+                .batch_with([item.clone()], &options.clone().mode(mode))
+                .unwrap();
+            let ItemResult::Applied(applied) = &result.value()[0] else {
+                panic!("expected the margin to be applied")
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some("BoLd"));
+            assert!(result.file().to_bytes().unwrap() == single.file().to_bytes().unwrap());
+        }
+    }
+}

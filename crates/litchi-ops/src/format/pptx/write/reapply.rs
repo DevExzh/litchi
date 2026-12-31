@@ -136,6 +136,16 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     let same = current.as_scalar().display(Some(spec.ty)).to_string() == requested
         || current.to_string() == requested
         || paint::equivalent(spec.name, wanted, &current);
+    // A design placeholder can have matching example text but different
+    // defaults for its slides. The native edit checks both owners.
+    if same
+        && !owners.is_empty()
+        && let Item::Tree(tree) = node.item()
+        && tree.container.slide().is_none()
+        && tree.handle.view().placeholder().is_some()
+    {
+        return false;
+    }
     // A frame can advertise an extent that disagrees with its grid. The
     // row and column sizes then still need to be synchronized.
     if same
