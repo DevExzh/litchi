@@ -1019,7 +1019,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSB files from Excel now open when shared formulas start inside their ranges or conditional formats use extended records. Conversion reports unreadable sheets. XLSX exports keep the saved values of formulas that need omitted tables and report the affected cells, avoiding `#REF!` after recalculation.
+- Excel XLSB files with shared running totals, offset formula anchors or rules and local names that refer to other sheets now open and accept edits. Conversion reports unreadable sheets. XLSX exports keep and report saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
 - Long batches of XLSX and XLSB cell formatting, XLSX column widths, XLS cell edits and DOCX copies and moves now use less undo history.
 - XLSX sheet edits update 3-D ranges and request recalculation. Sheet paths accept spaces, and new XLSX names reject tabs and count UTF-16 units. Conversions between XLSX and XLSB and from XLSX to XLS preserve recalculation requests.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
