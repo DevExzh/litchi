@@ -208,7 +208,7 @@ impl Summary {
     }
 }
 
-fn dash(text: &str) -> Result<PresetDash> {
+pub(super) fn dash(text: &str) -> Result<PresetDash> {
     match text.to_ascii_lowercase().as_str() {
         "longdash" => Ok(PresetDash::LargeDash),
         "dashdotdot" => Ok(PresetDash::SystemDashDotDot),

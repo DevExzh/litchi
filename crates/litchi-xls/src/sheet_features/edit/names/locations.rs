@@ -159,21 +159,19 @@ fn unquote(sheet: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// Called on the surviving streams, after the tab directory has changed.
-/// Reordering keeps the spelling, so only renames and removals need this.
+/// Only a rename changes the text of an internal hyperlink in Excel.
 pub(crate) fn sheet_links(
     bytes: &mut Vec<u8>,
     limits: &crate::SourceLimits,
     old: &str,
-    rename: Option<&str>,
+    new: &str,
     links: &mut crate::cell_values::LinkSpellings,
 ) -> crate::Result<()> {
     let globals = Globals::parse(bytes)?;
     let mut locals = BTreeSet::new();
-    if let Some(new) = rename
-        && let Some(index) = globals.bounds.iter().position(|b| {
-            crate::sheet_features::read::sheet_name(b.record.payload(bytes)).as_deref() == Some(new)
-        })
-    {
+    if let Some(index) = globals.bounds.iter().position(|b| {
+        crate::sheet_features::read::sheet_name(b.record.payload(bytes)).as_deref() == Some(new)
+    }) {
         for r in globals.records.iter().filter(|r| r.kind == stream::LBL) {
             let p = r.payload(bytes);
             if p.len() >= 15 && p[0] & 0x20 == 0 && usize::from(stream::u16_at(p, 8)) == index + 1 {
@@ -197,16 +195,11 @@ pub(crate) fn sheet_links(
         };
         let tab = unquote(qualifier);
         if !crate::sheet_name::equivalent(old, &tab) {
-            if rename.is_some_and(|new| crate::sheet_name::equivalent(new, &tab))
-                && locals.contains(&target.to_lowercase())
-            {
+            if crate::sheet_name::equivalent(new, &tab) && locals.contains(&target.to_lowercase()) {
                 return Err(captured(location, target));
             }
             return Ok(None);
         }
-        let Some(new) = rename else {
-            return Err(invalid("a hyperlink refers to the sheet"));
-        };
         links.source.push_str(qualifier);
         links.source.push('\0');
         let sheet = if !links.restore.is_empty() {
@@ -228,11 +221,7 @@ pub(crate) fn sheet_links(
             return err;
         }
         crate::Error::refused(
-            if rename.is_some() {
-                super::RefusalKind::UnsupportedProperty
-            } else {
-                super::RefusalKind::UnsupportedOperation
-            },
+            super::RefusalKind::UnsupportedProperty,
             "name",
             "an internal hyperlink cannot follow the worksheet change",
         )
@@ -576,7 +565,7 @@ mod tests {
         let limits = crate::SourceLimits::default();
         let mut workbook = original.clone();
         let mut links = crate::cell_values::LinkSpellings::default();
-        sheet_links(&mut workbook, &limits, "Data", Some("合同 2"), &mut links).unwrap();
+        sheet_links(&mut workbook, &limits, "Data", "合同 2", &mut links).unwrap();
         let names = |bytes: &[u8]| {
             let globals = Globals::parse(bytes).unwrap();
             assert_eq!(globals.bounds[0].position, globals.end());
@@ -590,7 +579,7 @@ mod tests {
         assert_eq!(names(&workbook), ["合同 2!", "Other!", "合同 2!"]);
         assert_eq!(names(&original), ["Data!", "Other!", "DATA!"]);
         links.restore = std::mem::take(&mut links.source);
-        sheet_links(&mut workbook, &limits, "合同 2", Some("Data"), &mut links).unwrap();
+        sheet_links(&mut workbook, &limits, "合同 2", "Data", &mut links).unwrap();
         assert!(workbook == original);
     }
 }

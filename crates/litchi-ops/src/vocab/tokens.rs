@@ -1911,6 +1911,7 @@ pub mod cell {
     pub use super::Horizontal;
     pub use super::MergeState;
     pub use super::ReadingOrder;
+    pub use super::RevisionType;
     pub use super::Scheme;
     pub use super::TextDirection;
     pub use super::Type;
@@ -2119,6 +2120,7 @@ pub mod revision {
 
 pub mod row {
     pub use super::LineRule;
+    pub use super::RevisionType;
     pub use super::RowAlign;
 }
 

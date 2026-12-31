@@ -12,7 +12,9 @@ use std::{
     sync::Arc,
 };
 
+mod layout;
 mod paragraphs;
+pub(super) mod tables;
 use paragraphs::{merge_paragraphs, surviving_paragraphs};
 
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
@@ -64,6 +66,12 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"p" => "p",
         b"body" => "body",
         b"tbl" => "tbl",
+        b"tblPr" => "tblPr",
+        b"tblW" => "tblW",
+        b"tblGrid" => "tblGrid",
+        b"gridCol" => "gridCol",
+        b"gridBefore" => "gridBefore",
+        b"gridAfter" => "gridAfter",
         b"tr" => "tr",
         b"tc" => "tc",
         b"pPr" => "pPr",
@@ -72,13 +80,19 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"moveTo" => "moveTo",
         b"moveFromRangeStart" => "fromRange",
         b"moveToRangeStart" => "toRange",
+        b"del" | b"cellDel" => "deletion",
+        b"cellIns" => "cellIns",
         b"trPr" => "trPr",
         b"tcPr" => "tcPr",
         b"numPr" => "numPr",
         b"sectPr" => "sectPr",
         b"pPrChange" => "pPrChange",
         b"tcPrChange" => "tcPrChange",
+        b"trPrChange" => "trPrChange",
+        b"tblPrEx" => "tblPrEx",
         b"sdtContent" => "sdtContent",
+        b"sdt" => "sdt",
+        b"customXml" => "customXml",
         b"hMerge" => "hMerge",
         b"gridSpan" => "gridSpan",
         b"tcW" => "tcW",
@@ -148,7 +162,14 @@ impl<'a> Index<'a> {
                         if selected.contains_key(&at)
                             || matches!(
                                 kind,
-                                "fldChar"
+                                "tblW"
+                                    | "gridCol"
+                                    | "tcW"
+                                    | "gridBefore"
+                                    | "gridAfter"
+                                    | "gridSpan"
+                                    | "vMerge"
+                                    | "fldChar"
                                     | "bookmarkStart"
                                     | "bookmarkEnd"
                                     | "commentRangeStart"
@@ -171,6 +192,8 @@ impl<'a> Index<'a> {
                                             | b"original"
                                             | b"vMerge"
                                             | b"vMergeOrig"
+                                            | b"w"
+                                            | b"type"
                                             | b"val"
                                     )
                                 {
@@ -341,6 +364,7 @@ pub(super) fn apply(
     let mut historical_merges = HashMap::new();
     let mut removed_cells = HashSet::new();
     let mut removed_rows = HashSet::new();
+    let mut inserted_rows = HashSet::new();
     if index.positions.len() != selected.len()
         && let Some((_, &revision)) = selected
             .iter()
@@ -373,6 +397,9 @@ pub(super) fn apply(
                 if accept == (revision == R::RowDelete) {
                     removed_rows.insert(row);
                 } else {
+                    if accept {
+                        inserted_rows.insert(row);
+                    }
                     drops.push(node.range());
                 }
             },
@@ -455,25 +482,13 @@ pub(super) fn apply(
         accept,
         &historical_merges,
     )?);
-    for &cell in &removed_cells {
-        let row = index.parent(cell, "tr", R::CellDelete)?;
-        if index
-            .children(row)
-            .filter(|c| index.elements[*c].kind == "tc")
-            .all(|c| removed_cells.contains(&c))
-        {
-            removed_rows.insert(row);
-        }
-        drops.push(index.elements[cell].range());
-    }
-    for &row in &removed_rows {
-        let tbl = index.parent(row, "tbl", R::RowDelete)?;
-        let all = index
-            .children(tbl)
-            .filter(|c| index.elements[*c].kind == "tr")
-            .all(|c| removed_rows.contains(&c));
-        drops.push(index.elements[if all { tbl } else { row }].range());
-    }
+    index.drop_members(
+        &removed_cells,
+        &mut removed_rows,
+        &inserted_rows,
+        &mut drops,
+        &mut edits,
+    )?;
     // Content, cell and paragraph property changes can overlap a discarded
     // row, cell, numbering override, or inline wrapper.
     let mut remaining = Vec::new();

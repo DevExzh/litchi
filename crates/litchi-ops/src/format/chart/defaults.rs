@@ -1,5 +1,5 @@
 //! Some chart-wide defaults have historically been accepted on every family.
-//! Report unused ones to the command channel without re-reading a chart after
+//! Report chart warnings to the command channel without re-reading a chart after
 //! each edit. Direct library edits have no warning channel.
 use super::{Appearance, FormatKey, Kind, MarkerStyle, RadarStyle, Spec, Variant};
 use std::cell::Cell;
@@ -27,13 +27,14 @@ pub(crate) fn type_first<'p, 'a>(
         )
 }
 
-const DEFAULTS: [FormatKey; 6] = [
+const DEFAULTS: [FormatKey; 7] = [
     FormatKey::Marker,
     FormatKey::ShowMarkers,
     FormatKey::MarkerSize,
     FormatKey::LineWidth,
     FormatKey::Smooth,
     FormatKey::ScatterStyle,
+    FormatKey::ReferenceLine,
 ];
 
 thread_local! {
@@ -80,7 +81,7 @@ impl Notices {
             return;
         };
         let Some(props) = props else { return };
-        // Report an ignored setting once, using its final spelling.
+        // Report each setting once, using its final spelling.
         let start = warnings.len();
         for (key, _) in props.as_slice().iter().rev() {
             if let Some(i) = super::format_index(key.as_str())
@@ -90,7 +91,11 @@ impl Notices {
                 warnings.push(
                     crate::Error::new(
                         crate::Code::UnsupportedProperty,
-                        "the chart type ignores this formatting option",
+                        if super::FORMAT_PROPS[i].0 == FormatKey::ReferenceLine {
+                            "the reference line stretches the percentage axis. Use 0.5 for 50%"
+                        } else {
+                            "the chart type ignores this formatting option"
+                        },
                     )
                     .with_property_wire(key.as_str())
                     .with_item(index),
@@ -135,7 +140,7 @@ pub(super) fn ignored(key: FormatKey, a: &Appearance) {
     notice(key);
 }
 
-fn notice(key: FormatKey) {
+pub(super) fn notice(key: FormatKey) {
     if let Some(mask) = UNUSED.get() {
         UNUSED.set(Some(mask | bit(key)));
     }
