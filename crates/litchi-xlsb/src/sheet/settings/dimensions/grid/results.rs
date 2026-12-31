@@ -8,6 +8,7 @@
 )]
 
 mod values;
+mod what_if;
 
 use super::effect::{ANCHOR, Name, OFFSET, future, is_own_name};
 use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
@@ -112,7 +113,7 @@ impl Shift<'_> {
     /// Add every formula that reads a cell or name with a new result.
     pub(super) fn spread(
         &self,
-        edit: &Edit,
+        edit: &mut Edit,
         sheets: &[(PackURI, usize)],
         tables: &[PackURI],
         book: &PackURI,
@@ -143,12 +144,20 @@ impl Shift<'_> {
             self.collect(edit.staged.blob(uri)?, *sheet, &mut graph, marked)?;
         }
         graph.spread(effects);
+        let mut pending = Effects::default();
         for node in &graph.nodes {
-            if let Target::Group(cell) = node.target
-                && node.dirty
-            {
-                return Err(self.unknown_result(cell));
+            if node.dirty {
+                match node.target {
+                    Target::Group(cell) => return Err(self.unknown_result(cell)),
+                    Target::Table((s, r, c)) => {
+                        pending.cells.insert(pack(s, r, c));
+                    },
+                    _ => {},
+                }
             }
+        }
+        if !pending.cells.is_empty() {
+            edit.discard_tables(pending, effects)?;
         }
         Ok(())
     }
@@ -171,6 +180,12 @@ impl Shift<'_> {
             let target = match k {
                 kind::ROW_HDR => {
                     row = get(p, 0)?;
+                    continue;
+                },
+                kind::TABLE => {
+                    let table = graph.what_if(sheet, p, self.limits)?;
+                    let (r, c) = table.outputs.top_left();
+                    graph.reads_areas(Target::Table((sheet, r, c)), table.inputs);
                     continue;
                 },
                 kind::NAME => {
@@ -358,6 +373,7 @@ impl Shift<'_> {
 enum Target {
     Cell(ResultCell),
     Group(ResultCell),
+    Table(ResultCell),
     Name(usize),
 }
 
@@ -390,6 +406,18 @@ struct Graph {
 }
 
 impl Graph {
+    fn reads_areas(&mut self, target: Target, areas: Range<usize>) {
+        self.nodes.push(Node {
+            target,
+            areas,
+            names: 0..0,
+            all: false,
+            text: false,
+            visible: false,
+            dirty: false,
+        });
+    }
+
     /// Formulas mostly read cells above or below them, so passes in both
     /// directions soon reach the end of a chain.
     fn spread(&mut self, effects: &mut Effects) {
@@ -442,7 +470,7 @@ impl Graph {
                     Target::Cell((s, r, c)) => {
                         cells.insert(pack(s, r, c));
                     },
-                    Target::Group(_) => {},
+                    Target::Group(_) | Target::Table(_) => {},
                 }
             }
             if !changed {
@@ -602,14 +630,23 @@ impl Edit {
                 if r.kind() == kind::ROW_HDR {
                     row = get(p, 0)?;
                 }
-                let Some(flags) = flags_at(r.kind(), p)? else {
+                if !crate::binary_index::is_cell_kind(r.kind()) {
                     continue;
-                };
+                }
                 let cell = (sheet, row, get(p, 0)?);
                 let Some((outdated, result)) = results.next_if(|(v, _)| v.cell == cell) else {
                     continue;
                 };
-                let mut value = p.get(..8).ok_or_else(outside)?.to_vec();
+                let header = p.get(..8).ok_or_else(outside)?;
+                let Some(flags) = flags_at(r.kind(), p)? else {
+                    // BrtTable outputs have no GrbitFmla. Preserve their
+                    // cell headers, including formatting, until Excel recalculates.
+                    out.extend_from_slice(&data[from..r.offset()]);
+                    Encoder::new(&mut out, limits).write_record(kind::CELL_BLANK, header)?;
+                    from = records.offset();
+                    continue;
+                };
+                let mut value = header.to_vec();
                 let k = match result {
                     Some(FormulaResult::Number(n)) if n.is_finite() => {
                         // Neither a negative zero nor a subnormal number is stored.

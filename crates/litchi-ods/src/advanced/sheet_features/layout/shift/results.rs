@@ -1,7 +1,9 @@
 //! Track dependencies at their original coordinates while the splice planner
 //! reads the tags. A repeated run and a matrix each have a single owner.
 
+mod bindings;
 mod changes;
+pub(crate) use bindings::definitions;
 pub(crate) use changes::{Input, independent, refresh, stable_tabs};
 
 use super::{Action, Change, Grid, Result, Splice, TABLE, put, sf};
@@ -50,6 +52,7 @@ pub(super) struct Results<'a> {
     next_column: u32,
     target: usize,
     moved: bool,
+    dirty: Vec<usize>,
     inserted_data: bool,
     writes: Vec<(Area, bool, usize)>,
     supplied: HashMap<(usize, [u32; 2]), usize>,
@@ -293,7 +296,10 @@ impl Results<'_> {
                 } else {
                     sheet
                 };
-                self.names.get(&(*self.sheets.get(sheet)?, name.to_owned()))
+                self.names.get(&(
+                    *self.sheets.get(sheet)?,
+                    name.trim_start_matches('$').to_owned(),
+                ))
             })
             .copied()
     }
@@ -743,6 +749,7 @@ impl Results<'_> {
             .tabs
             .as_mut()
             .map_or_else(Vec::new, |tabs| std::mem::take(&mut tabs.circular));
+        pending.append(&mut self.dirty);
         let mut dynamic = Vec::new();
         let mut expressions = self.scan(
             Scan::Splice,
