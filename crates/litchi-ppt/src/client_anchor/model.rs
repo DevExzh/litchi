@@ -225,7 +225,8 @@ impl Anchor {
 
     /// Whether the client rectangle of a shape at this clockwise rotation, in
     /// signed 16.16 degrees, has the width and height of its frame exchanged.
-    pub(crate) fn is_transposed(angle: i32) -> bool {
+    #[must_use]
+    pub fn is_transposed(angle: i32) -> bool {
         (45 << 16..135 << 16).contains(&angle.rem_euclid(180 << 16))
     }
 

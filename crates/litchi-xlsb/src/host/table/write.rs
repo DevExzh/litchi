@@ -133,7 +133,7 @@ fn column_payload(column: &Column) -> Vec<u8> {
 }
 
 /// `BrtListCCFmla`/`BrtListTrFmla` payload (MS-XLSB 2.4.706, 2.4.708).
-fn formula_payload(formula: &Formula) -> Vec<u8> {
+pub(crate) fn formula_payload(formula: &Formula) -> Vec<u8> {
     let mut data = Vec::with_capacity(formula.tokens.len() + formula.extra.len() + 9);
     data.push(if formula.array { FORMULA_ARRAY } else { 0 });
     write_blob(&mut data, &formula.tokens);

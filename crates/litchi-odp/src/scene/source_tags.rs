@@ -22,6 +22,14 @@ impl Layout {
         self.restore.is_empty()
     }
 
+    /// Relocate a producer element intact before changing its opening
+    /// tag. This also keeps indentation between paragraphs in flat files.
+    pub(super) fn retag(&mut self, at: usize, old_len: usize, new: &str) -> Result<()> {
+        let fragment = AuthoredXmlFragment::start_tag(new.as_bytes())?;
+        self.restore.push((at..at + old_len, fragment));
+        Ok(())
+    }
+
     pub(super) fn audit(
         &mut self,
         raw: &mut String,

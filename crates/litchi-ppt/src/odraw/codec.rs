@@ -273,16 +273,13 @@ pub fn anchor(shape: &Shape<'_>) -> Result<Option<Anchor>> {
     Anchor::new(parsed.left(), parsed.top(), parsed.right(), parsed.bottom()).map(Some)
 }
 
-/// Resolve a top-level client anchor to its unrotated size for the shape
-/// projection. Group members already use the group's own coordinate space.
+/// Resolve the stored box to the unrotated size in its parent space.
+/// PowerPoint transposes both client anchors and group child anchors.
 pub(crate) fn logical_anchor(shape: &Shape<'_>) -> Result<Option<Anchor>> {
     let raw = anchor(shape)?;
     let Some(angle) = shape.props().get_int(litchi_odraw::prop::Id::Rotation) else {
         return Ok(raw);
     };
-    if shape.anchor().is_some() {
-        return Ok(raw);
-    }
     let Some(a) = raw else {
         return Ok(None);
     };

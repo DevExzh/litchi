@@ -49,38 +49,48 @@ pub(super) fn replace_text<P: Clone>(
     } else {
         let path = ElementPath::new([ElementStep::Paragraph(position)]);
         let story = edit.story_within(&[path])?;
-        let [owner] = story.paragraphs() else {
-            return Err(refused.into());
-        };
-        if owner.text() != current || !owner.fields().is_empty() {
-            return Err(refused.into());
-        }
-        let mut remaining = text.as_str();
-        let mut pieces = owner
-            .segments()
-            .filter(|part| !part.range().is_empty())
-            .peekable();
-        let mut replacements = Vec::new();
-        while let Some(piece) = pieces.next() {
-            let range = piece.range();
-            let count = current[range.clone()].chars().count();
-            let end = if pieces.peek().is_some() {
-                remaining
-                    .char_indices()
-                    .nth(count)
-                    .map_or(remaining.len(), |(byte, _)| byte)
-            } else {
-                remaining.len()
-            };
-            replacements.push(Replacement::new(0, range, &remaining[..end]));
-            remaining = &remaining[end..];
-        }
-        if replacements.is_empty() {
-            return Err(refused.into());
-        }
+        let replacements = pieces(&story, &current, &text, refused.into())?;
         edit.substitute(&story, &replacements)?;
     }
     Ok(())
+}
+
+pub(super) fn pieces(
+    story: &litchi_docx::document::substitute::Story,
+    current: &str,
+    text: &str,
+    refused: crate::Error,
+) -> Result<Vec<Replacement>> {
+    let [owner] = story.paragraphs() else {
+        return Err(refused);
+    };
+    if owner.text() != current || !owner.fields().is_empty() {
+        return Err(refused);
+    }
+    let mut remaining = text;
+    let mut pieces = owner
+        .segments()
+        .filter(|part| !part.range().is_empty())
+        .peekable();
+    let mut replacements = Vec::new();
+    while let Some(piece) = pieces.next() {
+        let range = piece.range();
+        let count = current[range.clone()].chars().count();
+        let end = if pieces.peek().is_some() {
+            remaining
+                .char_indices()
+                .nth(count)
+                .map_or(remaining.len(), |(byte, _)| byte)
+        } else {
+            remaining.len()
+        };
+        replacements.push(Replacement::new(0, range, &remaining[..end]));
+        remaining = &remaining[end..];
+    }
+    if replacements.is_empty() {
+        return Err(refused);
+    }
+    Ok(replacements)
 }
 
 pub(super) use super::super::word::SHADING_PATTERNS;

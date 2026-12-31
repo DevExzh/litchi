@@ -174,7 +174,7 @@ impl Docx {
         let mut format = |run: &mut litchi_docx::properties::Run| {
             format_run(&assignments, run, &mut failure);
         };
-        let mut tracked = None;
+        let mut tracked = Vec::new();
         if reach.main() {
             let story = both!(&work, |edit| if reach.body {
                 edit.story()
@@ -192,7 +192,7 @@ impl Docx {
                 &mut totals,
             )?;
             if meta.is_some() {
-                tracked = Some((story, replacements));
+                tracked.push((story, replacements));
             } else if !replacements.is_empty() {
                 both!(&mut work, |edit| edit
                     .substitute_formatted(&story, &replacements, &mut format)
@@ -225,45 +225,23 @@ impl Docx {
                     &mut totals,
                 )?;
                 if !replacements.is_empty() {
-                    if let Some(meta) = meta {
-                        return Err(meta.refusal(element::refusal("the search also matches text outside the main story. Target /body to track body matches")));
+                    if meta.is_some() {
+                        tracked.push((story, replacements));
+                        continue;
                     }
                     edit.substitute_part_formatted(&story, &replacements, &mut format)?;
                 }
             }
         }
-        if let (Some(meta), Some((story, mut replacements))) = (meta, tracked) {
-            if assignments.is_empty() {
-                replacements.retain(|r| {
-                    r.text() != Some(&story.paragraphs()[r.paragraph()].text()[r.range()])
-                });
-            }
-            let commit = meta.change(
+        if let Some(meta) = meta {
+            let commit = meta.find(
                 self,
                 work,
                 limits.max_snapshot_bytes(),
                 totals.matches,
-                &mut |writer, _, _| {
-                    let mut failed = None;
-                    let result = story.replacement_splices(
-                        &replacements,
-                        &mut format,
-                        &mut |at, old, new, out| {
-                            if let Err(error) = writer.run(at, old, new, out) {
-                                failed = Some(error);
-                                return Err(litchi_docx::document::Error::Refused {
-                                    position: at,
-                                    reason: litchi_docx::document::Refusal::RevisionDependency,
-                                });
-                            }
-                            Ok(())
-                        },
-                    );
-                    if let Some(error) = failed {
-                        return Err(error);
-                    }
-                    Ok(result?.collect())
-                },
+                tracked,
+                assignments.is_empty(),
+                &mut format,
             );
             if let Some(error) = failure {
                 return Err(error);

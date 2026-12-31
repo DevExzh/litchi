@@ -12,6 +12,7 @@ pub(crate) mod print;
 mod table_name;
 mod tables;
 pub use print::{PrintAlternatives, PrintDetails};
+pub(crate) use tables::totals::sync_totals;
 pub use tables::{NewTable, complete_columns, holds_total};
 
 family!("worksheet settings");
@@ -497,8 +498,16 @@ pub(crate) fn attrs(xml: &[u8], changes: &[(&str, Option<String>)]) -> Result<Ve
 fn set_child(
     xml: &[u8],
     name: &str,
-    make: impl FnOnce(Option<&[u8]>, &str) -> Result<Option<Vec<u8>>>,
+    make: impl Fn(Option<&[u8]>, &str) -> Result<Option<Vec<u8>>>,
 ) -> Result<Vec<u8>> {
+    edit_child(xml, name, &make)
+}
+
+type ChildEdit<'a> = dyn Fn(Option<&[u8]>, &str) -> Result<Option<Vec<u8>>> + 'a;
+
+// Share the XML splice across the different worksheet and table edits.
+#[inline(never)]
+fn edit_child(xml: &[u8], name: &str, make: &ChildEdit<'_>) -> Result<Vec<u8>> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let e = reader.read_event().map_err(malformed)?;
     let empty = matches!(e, Event::Empty(_));
@@ -538,7 +547,9 @@ fn set_child(
         return Ok(out);
     }
     // The page setup properties follow the tab colour and outline.
-    let at = if name == "pageSetUpPr" {
+    let at = if name == "totalsRowFormula" {
+        child(xml, "calculatedColumnFormula")?.map_or(opening, |e| e.whole.end)
+    } else if name == "pageSetUpPr" {
         child(xml, "extLst")?
             .map(|e| e.whole.start)
             .or_else(|| xml.iter().rposition(|&b| b == b'<'))

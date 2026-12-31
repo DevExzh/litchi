@@ -2,8 +2,8 @@
 use super::{
     Change, Code, Error, FileFormat, Item, Kind, Nav, NewPage, Odp, PathArg, Placement, Position,
     Result, SemanticLimits, WriteCommit, add_property, admit, check_link_run, comments,
-    commit_changes, commit_scene, connector, drawing_path, group, insertion_index, link_refusal,
-    link_values, missing_link, new_text_box, owned_path, picture, shape_click_change, text,
+    commit_changes, commit_scene, connector, drawing_path, group, link_refusal, link_values,
+    missing_link, new_text_box, out_of_range, owned_path, picture, shape_click_change, text,
     unsupported_target,
 };
 /// Add a slide under `/`, a frame under a slide, or a paragraph under a
@@ -18,9 +18,13 @@ pub(crate) fn add_with_limits(
     file.package()?;
     let nav = Nav::new(file);
     let parent = crate::path::resolve::get(&nav, &parent)?;
+    if let Some(path) = node.copy_source() {
+        return super::story::copy(&parent, path, &node, limits);
+    }
     let kind = node.kind_name().to_ascii_lowercase();
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
+        (_, "tr" | "row" | "col" | "column" | "tc" | "cell") => super::grid::add(&parent,&node,&kind,limits),
         (Item::Presentation, "slide") => {
             let values = admit(file,None, Kind::Slide, node.props(), limits)?;
             let mut new_page = NewPage { name: values.name, ..Default::default() };
@@ -28,7 +32,7 @@ pub(crate) fn add_with_limits(
                 new_page.master = file.masters()?.first().map(|master| master.name.clone());
             }
             let count = scene.pages().len();
-            let index = insertion_index(file, count, node.placement(), Kind::Slide)?;
+            let index = insertion_index(&parent, count, node.placement(), Kind::Slide)?;
             let insert = [match values.slide {
                 Some(content)=>Change::InsertSlide{index,page:new_page,content},
                 None=>Change::InsertPage { index, page: new_page },
@@ -84,8 +88,12 @@ pub(crate) fn add_with_limits(
             let count = scene
                 .story(&story)
                 .map_or(0, |story| story.paragraphs().len());
-            let index = insertion_index(file, count, node.placement(), Kind::Paragraph)?;
-            let mut changes = vec![Change::InsertParagraph { story: story.clone(), index, text }];
+            let index = insertion_index(&parent, count, node.placement(), Kind::Paragraph)?;
+            let mut changes = vec![if matches!(node.placement(),Some(Placement::Before(_))) {
+                Change::InsertParagraphBefore { story: story.clone(), index, text }
+            } else {
+                Change::InsertParagraph { story: story.clone(), index, text }
+            }];
             if !values.format.is_empty() {
                 changes.push(Change::SetTextProperties {
                     story,
@@ -155,7 +163,7 @@ pub(crate) fn add_with_limits(
         },
         _ => Err(Error::new(
             Code::UnsupportedElement,
-            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and runs or line breaks in paragraphs",
+            "Choose a supported ODP parent, such as a slide for a drawing, a text story for a paragraph, a table for a row or column, or a row for a cell.",
         )
         .with_format(FileFormat::Odp)),
     }
@@ -181,4 +189,44 @@ pub(super) fn run_link(parent: &super::Node<'_>, props: &crate::Props<'_>) -> Re
         href: link,
         title: values.tooltip.filter(|tooltip| !tooltip.is_empty()),
     })
+}
+
+/// The final position an `add` placement names among `count` siblings.
+fn insertion_index(
+    parent: &super::Node<'_>,
+    count: usize,
+    placement: Option<&Placement<'_>>,
+    kind: Kind,
+) -> Result<usize> {
+    let index = match placement {
+        None | Some(Placement::End) => count,
+        Some(Placement::Start) => 0,
+        Some(Placement::Position(position)) => position.get(),
+        Some(Placement::Before(path)) => sibling_index(parent, path, kind)?,
+        Some(Placement::After(path)) => sibling_index(parent, path, kind)? + 1,
+        Some(Placement::Into(_, position)) => position.map_or(count, Position::get),
+    };
+    if index > count {
+        return Err(out_of_range(
+            "the ODP insertion position is outside its parent",
+        ));
+    }
+    Ok(index)
+}
+
+fn sibling_index(parent: &super::Node<'_>, path: &PathArg<'_>, kind: Kind) -> Result<usize> {
+    let node = crate::path::resolve::get(&Nav::new(parent.file()), path)?;
+    match (node.item(), kind) {
+        (Item::Slide(page), Kind::Slide) => Ok(*page),
+        (Item::Paragraph(owner, index), Kind::Paragraph)
+            if parent.own_story().as_ref() == Some(owner) =>
+        {
+            Ok(*index)
+        },
+        _ => Err(Error::new(
+            Code::UnsupportedType,
+            "the ODP placement anchor is not a sibling of the new element",
+        )
+        .with_format(FileFormat::Odp)),
+    }
 }

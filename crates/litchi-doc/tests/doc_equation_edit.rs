@@ -152,9 +152,11 @@ fn finalizing_equations_and_sections_preserves_the_staged_file_layout() {
         edit.insert_equation(position, 5, EquationKind::MathType, &content)
             .unwrap();
         separate = edit.commit().unwrap().into_package();
-        together = together
+        let inserted;
+        (together, inserted) = together
             .insert_equation(position, 5, EquationKind::MathType, &content)
             .unwrap();
+        assert!(inserted);
     }
     let mut edit = separate.edit().unwrap();
     for section in [0, 1] {
