@@ -359,7 +359,7 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
     }
     let crowded = !later && !pending.is_empty();
     if crowded {
-        drawings::finish_groups(out, group_end, std::mem::take(&mut pending));
+        drawings::finish_groups(out, &history, group_end, std::mem::take(&mut pending));
     }
     if tables.has_merged() || later {
         tables.write_merged(out, &mut history, &mut losses, crowded);
@@ -369,7 +369,7 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
         if !losses.uncertain {
             pending = drawings::admit_groups(out, &mut history, pending);
         }
-        drawings::finish_groups(out, out.items.len(), pending);
+        drawings::finish_groups(out, &history, out.items.len(), pending);
     }
     file.check_source()?;
     Ok(grouped_drawings && losses.limited)

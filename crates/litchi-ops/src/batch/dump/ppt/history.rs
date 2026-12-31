@@ -60,6 +60,11 @@ impl History {
         self.past + 2 * (self.file + self.list)
     }
 
+    /// The bytes that this many further revisions of the whole file write.
+    pub(super) fn rewrites(&self, count: usize) -> usize {
+        self.file.saturating_mul(count)
+    }
+
     fn close(&mut self) {
         self.past = self.total();
         self.file += self.list;

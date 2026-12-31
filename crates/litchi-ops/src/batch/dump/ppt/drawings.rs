@@ -585,8 +585,20 @@ pub(super) fn admit_groups(out: &mut Out, history: &mut History, groups: Groups)
 /// Only at the estimated history ceiling, try the remaining groups once
 /// the other commands have their places. Later commands use no stacking
 /// indices when the drawing stack is incomplete.
-pub(super) fn finish_groups(out: &mut Out, start: usize, pending: Groups) {
+///
+/// Every group rewrites the file, so a replay takes time for the product of
+/// both. A deck beyond that bound keeps the groups that the estimate admits.
+pub(super) fn finish_groups(out: &mut Out, history: &History, start: usize, pending: Groups) {
     if pending.is_empty() {
+        return;
+    }
+    let groups = out
+        .items
+        .iter()
+        .filter(|item| item.kind.as_deref() == Some("group"))
+        .count();
+    if history.rewrites(groups + pending.len()) > SemanticLimits::default().max_snapshot_bytes() {
+        super::losses::groups(out, pending.len());
         return;
     }
     let original = out.items.len();
@@ -794,9 +806,10 @@ fn unknown(shape: &odraw::Shape<'_>, restored: bool) -> bool {
     })
 }
 
-#[test]
-fn a_conservative_history_estimate_keeps_groups_that_replay() {
-    use crate::batch::dump::trial::REPLAYS;
+#[cfg(test)]
+/// Dumps a slide with `count` groups of two shapes when the estimated
+/// history is nearly full.
+fn groups_near_the_ceiling(count: usize) -> Out {
     let mut out = Out::new(FileFormat::Ppt);
     out.items.push(super::super::meta());
     let mut history = History::default();
@@ -805,32 +818,52 @@ fn a_conservative_history_estimate_keeps_groups_that_replay() {
     // Simulate a large upper bound left by earlier drawing commands.
     assert!(history.revision(&[1], 60 << 20, None));
     let mut drawings = Drawings::new(false).unwrap();
-    for _ in 0..4 {
+    for _ in 0..2 * count {
         out.add(
             "/slide[1]",
             ElementKind::Shape,
             Props::from_wire([("width", "1in"), ("height", "1in")]),
         );
     }
-    for numbers in ["3,4", "1,2"] {
+    for group in (0..count).rev() {
+        let shapes = format!("{},{}", 2 * group + 1, 2 * group + 2);
         drawings
             .groups
-            .push((1, Props::from_wire([("shapes", numbers)])));
+            .push((1, Props::from_wire([("shapes", shapes)])));
     }
     let mut losses = Losses::default();
-    REPLAYS.set(0);
+    crate::batch::dump::trial::REPLAYS.set(0);
     let (_, pending) = drawings.write(&mut out, &mut history, &mut losses, &mut Default::default());
     let pending = admit_groups(&mut out, &mut history, pending);
     let start = out.items.len();
-    finish_groups(&mut out, start, pending);
+    finish_groups(&mut out, &history, start, pending);
     losses.warn(&mut out);
-    assert_eq!(
-        out.items
-            .iter()
-            .filter(|i| i.kind.as_deref() == Some("group"))
-            .count(),
-        2
-    );
-    assert_eq!(REPLAYS.get(), 2);
+    out
+}
+
+#[cfg(test)]
+fn groups(out: &Out) -> usize {
+    let group = |i: &&BatchItem<'_>| i.kind.as_deref() == Some("group");
+    out.items.iter().filter(group).count()
+}
+
+#[test]
+fn a_conservative_history_estimate_keeps_groups_that_replay() {
+    let out = groups_near_the_ceiling(2);
+    assert_eq!(groups(&out), 2);
+    assert_eq!(crate::batch::dump::trial::REPLAYS.get(), 2);
     assert!(out.warnings.is_empty());
+}
+
+#[test]
+fn many_groups_near_the_ceiling_are_not_tried() {
+    let out = groups_near_the_ceiling(40);
+    assert_eq!(crate::batch::dump::trial::REPLAYS.get(), 0);
+    assert_eq!(groups(&out), 0);
+    assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+    assert!(
+        out.warnings[0].message().contains("40"),
+        "{:?}",
+        out.warnings
+    );
 }
