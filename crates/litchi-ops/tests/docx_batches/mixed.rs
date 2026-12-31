@@ -154,3 +154,26 @@ fn tracked_changes_cover_overlapping_runs_once() {
         assert!(!main_document_xml(&restored).contains("<w:rtl"));
     }
 }
+
+#[test]
+fn tracking_cannot_silently_turn_a_wrapper_edit_into_an_untracked_change() {
+    let xml = XML.replace(
+        "<w:r><w:t>second</w:t></w:r>",
+        r#"<w:smartTag w:element="word"><w:r><w:t>second</w:t></w:r></w:smartTag>"#,
+    );
+    let file = litchi_ops::open_bytes(super::bytes_with_xml(&xml)).unwrap();
+    let commands = items(
+        r#"[{"command":"set","path":"/body/p, r[text='second']","props":{"bold":"true","ReVISION.author":"Ada"}}]"#,
+    );
+    let error = file.apply(&commands[0]).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("ReVISION.author"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let result = file.batch_with(&commands, &options).unwrap();
+        let warning = &applied(&result.value()[0]).warnings[0];
+        assert_eq!(warning.property_wire(), Some("ReVISION.author"));
+        assert!(warning.message().contains("wrapper"));
+        assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+}
