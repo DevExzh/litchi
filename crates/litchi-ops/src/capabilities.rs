@@ -2121,7 +2121,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 7] = [
+static XLSX_WRITE_GAPS: [GapSpec; 6] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2143,16 +2143,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
         code: Code::UnsupportedProperty,
         follow_up: "XLSX row/column payload and table write admission",
         reason: "Row and column layout targets cannot accept cell values, so set the values on a cell range.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
-            context: "fill-replacement-opaque-content",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSX fill replacements that remove extended colors or stops",
-        reason: "If a fill color or gradient stop has extension data, keep the fill type and stop positions when changing colors.",
     },
     GapSpec {
         subject: Subject::Operation {

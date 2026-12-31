@@ -7572,15 +7572,6 @@
       "subject": "operation",
       "verb": "set",
       "element": "cell",
-      "context": "fill-replacement-opaque-content",
-      "code": "unsupported_property",
-      "followUp": "XLSX fill replacements that remove extended colors or stops",
-      "reason": "If a fill color or gradient stop has extension data, keep the fill type and stop positions when changing colors."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
       "context": "font-authoring-profile",
       "code": "unsupported_capability",
       "followUp": "XLSX stylesheet creation, markup compatibility and inherited formatting",
