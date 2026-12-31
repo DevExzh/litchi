@@ -690,9 +690,9 @@ pub enum Reason {
         /// The cache, view or layout feature that prevented conversion.
         detail: &'static str,
     },
-    /// Deleted text in a source story may be visible in the output.
+    /// A deleted object or its change history could not be preserved.
     UnresolvedDeletion {
-        /// Which parts of the document to check before sharing.
+        /// Which content was affected and how to recover it.
         warning: &'static str,
     },
     /// An explicit source item is outside the verified conversion subset.

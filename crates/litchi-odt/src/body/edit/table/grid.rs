@@ -60,11 +60,13 @@ impl BodyEdits {
 }
 
 // BODY is never a cell. It marks a new blank or a slot outside a merge.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 struct Slot {
     source: NodeId,
     owner: NodeId,
-    width: usize,
+    // Both counts fit the table column limit.
+    width: u16,
+    occurrence: u16,
     height: usize,
 }
 
@@ -72,11 +74,12 @@ const BLANK: Slot = Slot {
     source: NodeId::BODY,
     owner: NodeId::BODY,
     width: 1,
+    occurrence: 0,
     height: 1,
 };
 
 #[derive(Clone)]
-struct Row<'a> {
+pub(in crate::body::edit) struct Row<'a> {
     source: Node<'a>,
     repeat: usize,
     slots: Vec<Slot>,
@@ -146,6 +149,11 @@ fn read(table: Node<'_>) -> Result<Vec<Row<'_>>> {
                 }
                 slots.push(Slot {
                     source: cell.id(),
+                    occurrence: if owner == NodeId::BODY {
+                        (x - col) as u16
+                    } else {
+                        0
+                    },
                     owner,
                     ..BLANK
                 });
@@ -225,7 +233,7 @@ fn spans(rows: &mut [Row<'_>], removed: &mut [bool]) -> Result<()> {
                 return Err(grid_error());
             }
             let top = &mut rows[y].slots[x];
-            top.width = right - x;
+            top.width = (right - x) as u16;
             top.height = if height == rows[y].repeat { 1 } else { height };
             x = right;
         }
@@ -355,6 +363,19 @@ pub(in crate::body::edit) fn apply(
         },
     }
     spans(&mut rows, &mut removed)?;
+    edits.refresh_results(body, &rows, false)?;
+    // Only a pasted row can have two distinct expressions for one source.
+    let mut copied = None;
+    if let GridEdit::CopyRow { to, .. } = edit
+        && rows[to].source.xml().contains(":formula")
+    {
+        let mut plan = Box::new(BodyEdits {
+            grid: edits.grid,
+            ..BodyEdits::default()
+        });
+        plan.refresh_results(body, &rows, true)?;
+        copied = Some(plan);
+    }
     for (i, _) in removed.into_iter().enumerate().filter(|(_, gone)| *gone) {
         let original = node(body, NodeId(i as u32))?;
         if original.kind() == Kind::CoveredCell {
@@ -386,7 +407,8 @@ pub(in crate::body::edit) fn apply(
         if local && dest.start != row.source.range().start {
             check_copy(body.content(), row.source.range(), dest.start)?;
         }
-        write_row(&row, dest, edits, proofs, out, moves)?;
+        let plan = copied.as_deref_mut().filter(|_| row.copy).unwrap_or(edits);
+        write_row(&row, dest, plan, proofs, out, moves)?;
     }
     Ok(())
 }
@@ -412,10 +434,14 @@ fn write_row(
     let mut offset = 0;
     let mut changes = Vec::new();
     let mut tail = Fragment::deletion();
-    for run in row
-        .slots
-        .chunk_by(|a, b| a == b && a.source != NodeId::BODY)
-    {
+    for run in row.slots.chunk_by(|a, b| {
+        // Adjacent copies of the same stored cell can share a tag.
+        a.source != NodeId::BODY
+            && a.source == b.source
+            && a.owner == b.owner
+            && a.width == b.width
+            && a.height == b.height
+    }) {
         let slot = run[0];
         let place = original.next();
         let range = place.map_or_else(
@@ -433,7 +459,7 @@ fn write_row(
                 p.tag(&mut tag, "<", Ns::Table, "covered-table-cell", "/>");
             } else {
                 p.tag(&mut tag, "<", Ns::Table, "table-cell", ">");
-                resize(&mut tag, p, WIDTH, slot.width);
+                resize(&mut tag, p, WIDTH, usize::from(slot.width));
                 resize(&mut tag, p, HEIGHT, slot.height);
                 p.tag(&mut tag, "<", Ns::Text, "p", "/>");
                 p.tag(&mut tag, "</", Ns::Table, "table-cell", ">");
@@ -450,7 +476,7 @@ fn write_row(
                 if target.range().start >= cell.range().end {
                     break;
                 }
-                if edit.stale {
+                if edit.formula_edit() {
                     node_splices(
                         body,
                         target,
@@ -462,12 +488,16 @@ fn write_row(
                     )?;
                 }
             }
-            let stale = pending.first().filter(|s| s.range == cell.range());
-            let xml = stale.map_or(cell.xml(), |s| s.bytes.as_str());
+            // Combine a rewritten expression with any span change in one tag.
+            let own = pending
+                .first()
+                .is_some_and(|s| s.range.start == cell.range().start)
+                .then(|| pending.remove(0));
+            let xml = own.as_ref().map_or(cell.xml(), |s| s.bytes.as_str());
             let start = xml::tag_end(xml.as_bytes(), 0).ok_or_else(grid_error)?;
             let mut tag = xml[..start].to_owned();
             for (key, n) in [
-                (WIDTH, slot.width.max(1)),
+                (WIDTH, usize::from(slot.width.max(1))),
                 (HEIGHT, slot.height),
                 (COLS, run.len()),
             ] {
@@ -493,7 +523,7 @@ fn write_row(
             if !row.copy {
                 moves.copied(&cell.content_range(), out.len(), offset + tag.len());
             }
-            if stale.is_some() {
+            if own.as_ref().is_some_and(|s| !s.start_tag) {
                 tag.push_str(&xml[start..]);
                 Fragment::markup(tag.into_bytes())?
             } else if pending.is_empty() && (!expose || cell.is_empty_element()) {
@@ -507,7 +537,13 @@ fn write_row(
                     ));
                 }
                 for change in pending {
-                    nested.push((change.range, Fragment::markup(change.bytes.into_bytes())?));
+                    let bytes = change.bytes.into_bytes();
+                    let fragment = if change.start_tag {
+                        Fragment::start_tag(bytes)?
+                    } else {
+                        Fragment::markup(bytes)?
+                    };
+                    nested.push((change.range, fragment));
                 }
                 if tag != cell.start_tag() {
                     nested.push((
@@ -652,26 +688,25 @@ fn check_copy_row(row: Node<'_>) -> Result<()> {
     }
 }
 
-impl GridEdit {
-    pub(in crate::body::edit) fn first_column(self) -> usize {
-        match self {
-            Self::Insert(i) | Self::Remove(i) => i,
-            Self::Move { from, to } => from.min(to),
-            _ => 0,
-        }
+impl Row<'_> {
+    /// The width and height of each stored cell after the edit.
+    pub(in crate::body::edit) fn sizes(&self) -> impl Iterator<Item = (NodeId, usize, usize)> + '_ {
+        let cells = self.slots.iter().filter(|s| !self.copy && s.width > 0);
+        cells.map(|s| (s.source, usize::from(s.width), s.height))
     }
 
-    pub(in crate::body::edit) fn shifts(
-        self,
-        parent: NodeId,
-        table: NodeId,
-        row: NodeId,
-        i: usize,
-    ) -> bool {
-        match self {
-            Self::MoveRow { from, to } => (from.min(to)..=from.max(to)).contains(&i),
-            Self::CopyRow { to, .. } => i >= to,
-            _ => parent == table || parent == row,
-        }
+    // A copy leaves the original as the target of existing references.
+    // Only the first slot of each horizontal span has a Writer address.
+    pub(in crate::body::edit) fn addresses(
+        &self,
+    ) -> impl Iterator<Item = (usize, (NodeId, usize))> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|&(x, s)| {
+                !self.copy && (s.width > 0 || x == 0 || self.slots[x - 1].owner != s.owner)
+            })
+            .map(|(_, s)| (s.source, usize::from(s.occurrence)))
+            .enumerate()
     }
 }

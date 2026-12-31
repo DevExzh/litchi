@@ -52,6 +52,8 @@ impl Parser<'_> {
                 "RTF annotation destination requires a preceding chatn marker".to_string(),
             ));
         }
+        let removed = self.pending_annotation.deleted
+            || self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
         self.pending_annotation.mark = false;
         self.pos += 2; // ignorable marker and annotation destination
         let mut reference = None;
@@ -66,23 +68,41 @@ impl Parser<'_> {
         let mut story_events = Vec::new();
         let mut depth = 1usize;
         let mut scopes = Vec::new();
-        let mut deleted = false;
+        let mut deletion = super::deletions::Deletion::default();
+        let mut deletions = Vec::new();
         let mut text_tokens: Option<std::ops::Range<usize>> = None;
         let mut origin = self.pos;
         let mut observed_len = 0usize;
         while self.pos < self.tokens.len() && depth > 0 {
+            if deletion.active && text.len() != observed_len {
+                deletion.record(
+                    &mut deletions,
+                    observed_len,
+                    story_events.len(),
+                    &self.text_provenance,
+                    text.get(observed_len..)
+                        .ok_or_else(super::parser_classification_error)?,
+                );
+                text.truncate(observed_len);
+            }
             if text.len() != observed_len {
                 super::provenance::extend(&mut text_tokens, origin, self.pos);
             }
             origin = self.pos;
             observed_len = text.len();
+            if matches!(self.tokens.get(self.pos), Some(Token::OpenBrace))
+                && self.skip_removed_field(removed || deletion.active)?
+            {
+                continue;
+            }
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
                     if self.is_story_math() {
-                        self.scoped_math(text.len(), "comment", deleted)?;
+                        self.scoped_math(text.len(), "comment", removed || deletion.active)?;
                         continue;
                     }
-                    if !deleted
+                    if !removed
+                        && !deletion.active
                         && self.story_picture(
                             crate::picture::Owner::Comment(self.annotations.len()),
                             text.len(),
@@ -176,7 +196,7 @@ impl Parser<'_> {
                         },
                         _ => {
                             let state = self.current_state()?;
-                            scopes.push((state.formatting.font_ref, state.unicode_skip, deleted));
+                            scopes.push((state.formatting.font_ref, state.unicode_skip, deletion));
                             depth += 1;
                             self.pos += 1;
                         },
@@ -186,13 +206,12 @@ impl Parser<'_> {
                 Some(Token::CloseBrace) => {
                     depth -= 1;
                     if let Some((font, skip, inherited)) = scopes.pop() {
-                        deleted = inherited;
+                        deletion = inherited;
                         let state = self.current_state_mut()?;
                         state.formatting.font_ref = font;
                         state.unicode_skip = skip;
                     }
                 },
-                Some(Token::Control(ControlWord::Deleted(on))) => deleted = *on,
                 Some(Token::Control(
                     control @ (ControlWord::FontNumber(_) | ControlWord::Plain),
                 )) => {
@@ -250,7 +269,11 @@ impl Parser<'_> {
                         "character baseline formatting in annotation text",
                     ));
                 },
-                Some(Token::Control(_)) => {
+                Some(Token::Control(control)) => {
+                    if matches!(control, ControlWord::Revised(true)) {
+                        self.text_provenance.story_insertions += 1;
+                    }
+                    deletion.control(control);
                     self.mark_unknown_syntax()?;
                 },
                 Some(Token::Binary(_)) => {
@@ -298,6 +321,11 @@ impl Parser<'_> {
             },
             None => (self.body_text_len, self.body_text_len),
         };
+        if removed {
+            self.pending_annotation = Default::default();
+            self.text_provenance.removed_comment = true;
+            return Ok(());
+        }
         let annotation = super::super::super::annotation::Annotation {
             annotation_type: super::super::super::annotation::AnnotationType::Comment,
             id,
@@ -321,6 +349,7 @@ impl Parser<'_> {
         if self.current_state()?.in_table {
             self.text_provenance.cell_annotations.push(index);
         }
+        self.store_deletions(crate::review::DeletionStory::Comment(index), deletions);
         self.record_annotation_source(index, text_tokens, close_token);
         self.annotations.push(annotation);
         if !has_reference {
@@ -432,23 +461,19 @@ impl Parser<'_> {
                     continue;
                 },
                 ParsedBodyStoryEvent::Resolved(resolved_event) => resolved_event,
+                // All ranges were paired before this pass. A deleted reference
+                // consumed its range but published no comment.
                 ParsedBodyStoryEvent::AnnotationStart(reference) => {
-                    crate::BodyStoryEvent::AnnotationStart(
-                        *annotation_indices.get(&reference).ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF annotation start has no resolved comment".to_string(),
-                            )
-                        })?,
-                    )
+                    let Some(&index) = annotation_indices.get(&reference) else {
+                        continue;
+                    };
+                    crate::BodyStoryEvent::AnnotationStart(index)
                 },
                 ParsedBodyStoryEvent::AnnotationEnd(reference) => {
-                    crate::BodyStoryEvent::AnnotationEnd(
-                        *annotation_indices.get(&reference).ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF annotation end has no resolved comment".to_string(),
-                            )
-                        })?,
-                    )
+                    let Some(&index) = annotation_indices.get(&reference) else {
+                        continue;
+                    };
+                    crate::BodyStoryEvent::AnnotationEnd(index)
                 },
                 // A revision group without text (`{\revised \par}`) has no
                 // revision to point at; `ReviewDefect::RevisionWithoutText`

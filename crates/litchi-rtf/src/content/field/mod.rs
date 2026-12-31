@@ -40,14 +40,14 @@ pub(crate) fn link_operands(code: &str) -> Option<[std::ops::Range<usize>; 2]> {
 }
 
 impl Field<'_> {
-    /// Text supplied by a drawing in a link label, at its cached result offset.
+    /// Drawing text in a hyperlink or SHAPE field, at its cached result offset.
     /// The final paragraph mark terminates the shape's own text story.
     #[must_use]
     pub fn hyperlink_drawing(&self, event: StoryEvent) -> Option<(usize, &str)> {
         let StoryEvent::Drawing(crate::StoryDrawing::Shape(index)) = event else {
             return None;
         };
-        if self.field_type != FieldType::Hyperlink {
+        if !matches!(self.field_type, FieldType::Hyperlink | FieldType::Shape) {
             return None;
         }
         let shape = self.shapes.get(index)?;

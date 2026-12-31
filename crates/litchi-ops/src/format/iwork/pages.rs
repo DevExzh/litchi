@@ -216,11 +216,11 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         subject: Subject::OperationWire {
             verb: "add",
             element: "tbl",
-            context: "a document without a body table",
+            context: "a document without a body table or a compatible blank template",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "follow-up: a built-in table template",
-        reason: "a new body table copies the structure (styles, header counts, storage layout) of the document's first body table; a document without one has none to copy",
+        follow_up: "start with a blank Pages document or one with a body table",
+        reason: "Pages can create the first body table in a document based on the built-in blank template. Other documents need a body table to copy.",
     },
     GapSpec {
         subject: Subject::OperationWire {
