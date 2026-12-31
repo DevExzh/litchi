@@ -130,6 +130,20 @@ impl Edit {
         kind: EquationKind,
         content: &EquationContent,
     ) -> Result<u32> {
+        self.insert_equation_field(position, offset, kind, content, false)
+    }
+
+    /// Insert an equation object as [`Self::insert_equation`] does, also
+    /// before or inside tracked text when `beside_tracked` is set. The field
+    /// itself is never tracked.
+    pub(crate) fn insert_equation_field(
+        &mut self,
+        position: Position,
+        offset: u32,
+        kind: EquationKind,
+        content: &EquationContent,
+        beside_tracked: bool,
+    ) -> Result<u32> {
         if EquationKind::for_mtef_version(content.mtef_version()) != kind {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
@@ -154,7 +168,7 @@ impl Edit {
             return Err(Error::Refused(Refusal::ComplexField));
         }
         let next = at.checked_add(1).ok_or_else(cp_overflow)?;
-        if text_revision_intersects(&self.editor, at, next)? {
+        if !beside_tracked && text_revision_intersects(&self.editor, at, next)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         self.length_change_admitted(at, at, 1)?;

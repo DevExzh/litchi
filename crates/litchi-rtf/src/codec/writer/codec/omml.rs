@@ -81,6 +81,14 @@ impl Projection<'_> {
 
     fn values(&mut self, properties: &crate::MathProperties<'_>) -> Option<()> {
         for property in &properties.properties {
+            if property.name == crate::MathPropertyName::Break {
+                self.xml.push_str("<m:brk");
+                if let Ok(at @ 1..) = property.value.parse::<u32>() {
+                    write!(self.xml, r#" m:alnAt="{at}""#).ok()?;
+                }
+                self.xml.push_str("/>");
+                continue;
+            }
             let key = Controls::math_property_control(property.name).strip_prefix('m')?;
             write!(
                 self.xml,

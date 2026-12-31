@@ -252,6 +252,7 @@ pub struct StrongProtection {
 pub struct Worksheet {
     name: String,
     cells: BTreeMap<(u32, u32), Cell>,
+    pub(crate) has_what_if_tables: bool,
     max_row: u32,
     max_col: u32,
     merged_cells: Vec<MergedCell>,
@@ -293,6 +294,7 @@ impl Worksheet {
         Worksheet {
             name,
             cells: BTreeMap::new(),
+            has_what_if_tables: false,
             max_row: 0,
             max_col: 0,
             merged_cells: Vec::new(),
@@ -515,6 +517,12 @@ impl Worksheet {
     /// [`litchi_sheet::view::View`].
     pub fn views(&self) -> &[View] {
         &self.views
+    }
+
+    /// Whether the worksheet contains what-if data tables (`BrtTable`).
+    /// Their result cells expose the saved values.
+    pub fn has_what_if_tables(&self) -> bool {
+        self.has_what_if_tables
     }
 
     /// The worksheet's inert Scenario Manager snapshot, if present.

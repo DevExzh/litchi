@@ -37,6 +37,9 @@ mod error;
 mod options;
 mod report;
 mod route;
+#[cfg(feature = "rtf-equations")]
+#[doc(hidden)]
+pub mod rtf_equation;
 #[allow(
     dead_code,
     reason = "the family converters call these helpers as they land"
