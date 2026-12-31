@@ -27,7 +27,7 @@ impl<'a> Props<'a> {
 
     /// CLI values and explicit types require an unambiguous value.
     /// Untyped API calls keep the format's existing ordered assignments.
-    #[cfg(any(feature = "ods", feature = "numbers"))]
+    #[cfg(any(feature = "ods", feature = "numbers", feature = "odt"))]
     pub(crate) fn types_cell_value(&self) -> bool {
         self.iter().any(|(key, _)| {
             matches!(key.0, KeyRepr::CliValue(_)) || key.eq_ignore_ascii_case("type")
