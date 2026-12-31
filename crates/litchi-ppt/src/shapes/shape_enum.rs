@@ -431,6 +431,7 @@ pub struct TableShape {
     // Child-coordinate edges including the far side of the group.
     row_edges: Vec<i32>,
     column_edges: Vec<i32>,
+    pub(crate) embedded_grid: Option<bool>,
     /// Left coordinate
     left: i32,
     /// Top coordinate
@@ -458,6 +459,7 @@ impl TableShape {
             merged_cells: Default::default(),
             row_edges: Vec::new(),
             column_edges: Vec::new(),
+            embedded_grid: None,
             left: 0,
             top: 0,
             width: 0,
@@ -683,6 +685,7 @@ pub struct GroupShape<'a> {
     height: i32,
     /// The coordinate space of the children's anchors (`OfficeArtFSPGR`).
     child_bounds: Option<crate::odraw::Bounds>,
+    pub(crate) orientation: (i32, crate::odraw::Flags),
     powerpoint12_shape_metadata: Option<ShapeMetadata>,
     identity: ShapeIdentity,
     source_bound: bool,
@@ -700,6 +703,7 @@ impl<'a> GroupShape<'a> {
             width: 0,
             height: 0,
             child_bounds: None,
+            orientation: (0, crate::odraw::Flags::empty()),
             powerpoint12_shape_metadata: None,
             identity: ShapeIdentity::default(),
             source_bound: false,

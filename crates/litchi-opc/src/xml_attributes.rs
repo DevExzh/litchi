@@ -8,6 +8,9 @@
 //! `litchi_ooxml_common::xml::attributes::first_wins`. Readers that need no
 //! duplicate check can use [`BytesStartExt::unchecked_attributes`].
 
+#[doc(hidden)]
+pub mod start_tag;
+
 pub use xml_minifier::xml_attributes::{BytesStartExt, CheckedAttributes};
 
 #[doc(hidden)]

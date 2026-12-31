@@ -88,6 +88,8 @@ pub(crate) const fn target_holds(target: FileFormat, kind: ImageKind) -> bool {
                 | ImageKind::Pict
                 | ImageKind::Bmp
         ),
+        // Word for Windows cannot display a native Macintosh PICT BLIP.
+        FileFormat::Doc if matches!(kind, ImageKind::Pict) => false,
         FileFormat::Doc | FileFormat::Xls | FileFormat::Ppt => matches!(
             kind,
             ImageKind::Png

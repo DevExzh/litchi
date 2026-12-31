@@ -197,17 +197,17 @@ impl Paragraph {
             }))
     }
 
-    /// A tracked insertion can be formatted in place, but its text must
-    /// never cross the revision boundary as part of a structural edit.
+    /// A new run can share its anchor's insertion. Moving an existing
+    /// run across that revision boundary would change its history.
     pub(crate) fn structural_run(
         &self,
         position: litchi_core::Position,
-        paragraph_after: bool,
+        insertion: Option<crate::document::RunAnchor>,
     ) -> Result<Option<(std::ops::Range<usize>, litchi_core::Position)>> {
-        let kind = if paragraph_after {
-            EditKind::ParagraphAfter
-        } else {
-            EditKind::Structure
+        let kind = match insertion {
+            Some(crate::document::RunAnchor::After(_)) => EditKind::ParagraphAfter,
+            Some(_) => EditKind::Format,
+            None => EditKind::Structure,
         };
         let candidates = self.run_candidates::<true>(kind)?;
         let mut visible = candidates.iter().filter(|c| c.addressable);
@@ -438,7 +438,7 @@ impl Paragraph {
                         links += 1;
                         Frame::Hyperlink(link, 0)
                     } else if matches!(local.as_ref(), b"customXml" | b"smartTag")
-                        || (edit == EditKind::Format && local.as_ref() == b"ins")
+                        || (edit != EditKind::Structure && local.as_ref() == b"ins")
                     {
                         Frame::Wrapper
                     } else {

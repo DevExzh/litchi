@@ -8,10 +8,13 @@ use crate::writer::{
 };
 
 pub(super) fn empty_cell(part: Part<'_>) -> Result<Vec<u8>> {
-    super::rewrite::removable(part.shape, false)?;
+    super::rewrite::removable(part.shape)?;
     let mut shape = Vec::new();
     let body = crate::writer::escher::build_client_textbox("", 4).map_err(|_| unsupported())?;
-    append_inserted_cell(&mut shape, word(part.shape, 16)?, &body, [0; 4], &[])
+    // Explicitly disable fill and line. Omitting fUsefFilled gives the
+    // cell a white background when PowerPoint reconstructs the table.
+    let style = [0xbf, 1, 0, 0, 0x10, 0, 0xff, 1, 0, 0, 8, 0];
+    append_inserted_cell(&mut shape, word(part.shape, 16)?, &body, [0; 4], &style)
         .map_err(|_| unsupported())?;
     Ok(shape)
 }
@@ -26,6 +29,36 @@ pub(super) struct Edges {
 
 impl Edges {
     pub(super) fn plan(table: &TableShape, change: TableChange) -> Self {
+        if let TableChange::Merge {
+            row,
+            column,
+            columns,
+            rows,
+        } = change
+        {
+            let (r, c) = (row.get(), column.get());
+            let (w, h) = table.cell_span(r, c).unwrap_or_default();
+            let mut edges = Self {
+                width: table.columns() + 1,
+                vertices: vec![0; (table.columns() + 1) * (table.rows() + 1)],
+                lines: Vec::new(),
+            };
+            for x in c + 1..c + columns.max(w) {
+                if w == 1 || columns == 1 {
+                    edges.add([x, r, x, r + rows.max(h)]);
+                }
+            }
+            for y in r + 1..r + rows.max(h) {
+                if h == 1 || rows == 1 {
+                    edges.add([c, y, c + columns.max(w), y]);
+                }
+            }
+            // A merge clips existing lines. A split draws the exposed edges.
+            if (w, h) == (1, 1) {
+                edges.lines.clear();
+            }
+            return edges;
+        }
         let (row, at) = match change {
             TableChange::RemoveRow(at) => (true, at.get()),
             TableChange::RemoveColumn(at) => (false, at.get()),
