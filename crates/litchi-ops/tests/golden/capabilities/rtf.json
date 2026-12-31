@@ -208,6 +208,10 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "ole",
+          "pathSegment": "ole"
         }
       ],
       "properties": {
