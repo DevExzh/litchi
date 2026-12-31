@@ -192,7 +192,8 @@ pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static
             _ => fill.foreground_color(palette).map(color),
         },
         CellKey::FillPattern => match fill.pattern() {
-            FillPattern::None | FillPattern::Solid => None,
+            FillPattern::None => None,
+            FillPattern::Solid if fill.foreground_color(palette).is_some() => None,
             pattern => FILL_PATTERNS
                 .iter()
                 .find(|(candidate, _)| *candidate == pattern)

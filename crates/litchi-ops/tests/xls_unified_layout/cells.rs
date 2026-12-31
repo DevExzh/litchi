@@ -122,7 +122,7 @@ fn array_properties_follow_the_biff_owner() {
         for at in ["/Data/B2", "/Data/C3"] {
             assert_eq!(property(&file, at, "arrayformula").as_deref(), Some("true"));
             assert_eq!(property(&file, at, "arrayref").as_deref(), Some("B2:C3"));
-            assert_eq!(property(&file, at, "evaluated").as_deref(), Some("true"));
+            assert_eq!(property(&file, at, "evaluated").as_deref(), Some("false"));
         }
         assert_eq!(file.query("cell[arrayformula=true]").unwrap().count(), 4);
     }

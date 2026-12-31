@@ -187,13 +187,8 @@ impl Parser<'_> {
                         "RTF htmltag destination must be starred".to_string(),
                     ));
                 },
-                Token::Control(ControlWord::MathZoneInline) => {
-                    self.parse_math_zone_destination(false)?;
-                    self.states.pop();
-                    return Ok(true);
-                },
-                Token::Control(ControlWord::MathZoneDisplay) => {
-                    self.parse_math_zone_destination(true)?;
+                Token::Control(ControlWord::MathZoneInline | ControlWord::MathZoneDisplay) => {
+                    self.parse_math_zone_destination()?;
                     self.states.pop();
                     return Ok(true);
                 },
@@ -204,6 +199,16 @@ impl Parser<'_> {
                     ));
                 },
                 Token::Control(ControlWord::IgnorableDestination) => {
+                    if matches!(
+                        self.tokens.get(self.pos + 1),
+                        Some(Token::Control(
+                            ControlWord::MathZoneInline | ControlWord::MathZoneDisplay
+                        ))
+                    ) {
+                        self.parse_math_zone_destination()?;
+                        self.states.pop();
+                        return Ok(true);
+                    }
                     if matches!(
                         self.tokens.get(self.pos + 1),
                         Some(Token::Control(ControlWord::PasswordHash))

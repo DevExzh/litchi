@@ -185,11 +185,16 @@ impl Siblings {
             if let Some(child) = loss.visible(child?)? {
                 // The group writer cannot add a zoom or its picture fallback.
                 // Keep the other members in their original relative order.
-                if child
-                    .as_pptx()
-                    .and_then(|s| s.shape())
-                    .is_some_and(|h| h.zoom().is_some())
-                {
+                let handle = child.as_pptx().and_then(|s| s.shape());
+                if handle.is_some_and(|h| h.model3d().is_some()) {
+                    loss.record(
+                        ElementKind::Model3d,
+                        "3D model inside a group",
+                        &child.positional_path().to_string(),
+                    );
+                    continue;
+                }
+                if handle.is_some_and(|h| h.zoom().is_some()) {
                     loss.record(
                         ElementKind::Zoom,
                         "zoom inside a group",

@@ -506,9 +506,10 @@ keeping its paragraph, remove the picture directly, for example with
 While a deletion is pending, the package keeps its pictures and notes so
 you can reject it. Accepting the deletion removes pictures and notes that
 lose their last reference. Converting a DOCX to binary DOC keeps pending
-deletions as tracked deletions. Deleted table rows are left out instead,
-with a warning. Review pending table edits before conversion if you want to
-choose which rows and cells to keep.
+deletions of text in the body and its tables as tracked deletions. Deleted
+table rows, pictures and notes, and deleted text in headers, footers, notes
+and comments, are left out with a warning. Review pending table edits before
+conversion if you want to choose which rows and cells to keep.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change. The unfiltered `/revision` command also reviews
@@ -1631,6 +1632,13 @@ DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt
 LibreOffice can display the same stored page-number format differently when importing DOC and DOCX. For example, Litchi preserves `decimalZero` as DOC format code 22, but LibreOffice can display page seven as `07` in DOCX and `7` in DOC. Check the printed page numbers in the application that will render the document.
 
 ## Equations
+
+Use `litchi query report.rtf equation` to read native Word equations,
+including those in links, tables, notes, headers, text boxes and comments.
+The first equation is `/equation[1]`. RTF keeps unrecognized equations
+in the file and reports an `error` on the corresponding read-only node.
+Markdown includes supported body equations as LaTeX and warns about
+omissions. Text views, dumps and document conversions warn too.
 
 When you add or set an equation, `formula` is another spelling of `latex`.
 Giving both with different values is refused. Reading an equation returns

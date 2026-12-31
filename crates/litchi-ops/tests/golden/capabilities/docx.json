@@ -9977,6 +9977,12 @@
           "set": true,
           "get": false
         },
+        "referenceline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "catAxisVisible": {
           "type": "bool",
           "add": true,
