@@ -4475,15 +4475,6 @@
       "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
     },
     {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "table-cell-find-replace",
-      "code": "unsupported_type",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly."
-    },
-    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",

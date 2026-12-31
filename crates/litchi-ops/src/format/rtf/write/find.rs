@@ -46,6 +46,19 @@ impl Rtf {
         limits: &SemanticLimits,
     ) -> Result<(Commit, usize)> {
         self.admit_edit()?;
+        if let Some(path) = target
+            .path()
+            .filter(|p| super::cell::applies(p, false) || super::cell::applies(p, true))
+        {
+            let mut count = 0;
+            let (commit, _) = super::cell::edit(
+                self,
+                path,
+                super::cell::Change::Find(spec, &mut count),
+                limits,
+            )?;
+            return Ok((commit, count));
+        }
         let replacement = surface::text_only(
             spec,
             FileFormat::Rtf,

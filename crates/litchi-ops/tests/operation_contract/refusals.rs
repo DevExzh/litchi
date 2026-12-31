@@ -132,19 +132,8 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     let body = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}}{\header First\par Second\par}\pard One {\b two}\par Other\par}";
     let file = open_bytes(body.as_slice()).unwrap();
     let run = "/body/p[1]/r[1]";
-    let grid = || {
-        open_bytes(
-            br"{\rtf1\ansi\trowd\clmgf\cellx1000\clmrg\cellx2000\pard\intbl A\cell B\cell\row}"
-                .as_slice(),
-        )
-        .unwrap()
-    };
     match (verb, element, context) {
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        ("set", "cell", "table-cell-find-replace") => rejected_batch(
-            &grid(),
-            r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"find":"A","replace":"X"}}]"#,
-        ),
         ("set", "header", "native-source-closure") => change(&file, "/header[1]", &["text=New"]),
         ("set", "footnote", "native-source-closure") => change(
             &open_bytes(br"{\rtf1\ansi Body{\footnote First\page Last}\par}".as_slice()).unwrap(),

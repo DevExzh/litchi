@@ -1735,14 +1735,13 @@ const fn operation_gap(
 
 const RICH_RUN: &str = "RTF rich run preservation";
 const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
-const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
 const STORY_EDITOR: &str = "follow-up: native RTF story lifecycle editor";
 const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     operation_gap(
         crate::Code::UnsupportedCapability,
         "set",
@@ -1814,13 +1813,5 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "native-source-closure",
         PICTURE_EDITOR,
         "If tracked changes prevent picture removal, accept or reject them in Word first.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "set",
-        "cell",
-        "table-cell-find-replace",
-        TABLE_EDITOR,
-        "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly.",
     ),
 ];
