@@ -84,6 +84,10 @@ class GeneratedVocabularyTests(unittest.TestCase):
         self.assertIs(typing.get_origin(style), typing.Literal)
         self.assertIn("thin", typing.get_args(style))
         self.assertIs(typing.get_type_hints(vocabulary.DocxCellProps)["border.all"], str)
+        writer = typing.get_type_hints(vocabulary.OdfCellProps)
+        self.assertIs(writer["border.all"], str)
+        self.assertIs(writer["underline"], bool)
+        self.assertIn(L.RGBColor, typing.get_args(writer["highlight"]))
 
     def test_run_highlight_keeps_the_published_literal_type(self) -> None:
         from litchi_py import vocabulary
