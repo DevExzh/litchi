@@ -495,6 +495,14 @@ impl Slide<'_> {
                 if let Some(a) = anchor {
                     group.set_decoded_bounds(a.left(), a.top(), a.width(), a.height());
                 }
+                use crate::odraw::Flags;
+                group.orientation = (
+                    escher_shape
+                        .props()
+                        .get_int(Id::Rotation)
+                        .unwrap_or_default(),
+                    escher_shape.flags() & (Flags::FLIP_H | Flags::FLIP_V),
+                );
                 group.set_decoded_child_bounds(escher_shape.group_bounds().copied());
                 group.set_powerpoint12_shape_metadata(powerpoint12_shape_metadata);
 
@@ -531,6 +539,18 @@ impl Slide<'_> {
                 let mut column_positions: Vec<_> = columns.into_iter().collect();
                 let mut row_positions: Vec<_> = rows.into_iter().collect();
 
+                let right = cells.iter().map(|(_, anchor)| anchor.right()).max();
+                let bottom = cells.iter().map(|(_, anchor)| anchor.bottom()).max();
+                let embedded_grid = right.zip(bottom).and_then(|(right, bottom)| {
+                    crate::slide_order::table::metro::recover(
+                        escher_shape,
+                        &mut column_positions,
+                        &mut row_positions,
+                        right,
+                        bottom,
+                    )
+                });
+
                 let mut table = shape_enum::TableShape::new(
                     shape_id,
                     row_positions.len(),
@@ -541,8 +561,6 @@ impl Slide<'_> {
                 }
                 table.set_powerpoint12_shape_metadata(powerpoint12_shape_metadata);
 
-                let right = cells.iter().map(|(_, anchor)| anchor.right()).max();
-                let bottom = cells.iter().map(|(_, anchor)| anchor.bottom()).max();
                 let grid_end = |positions: &[i32], last, edge| {
                     if Some(edge) == last {
                         Some(positions.len())
@@ -575,6 +593,7 @@ impl Slide<'_> {
                     column_positions.push(right);
                     row_positions.push(bottom);
                 }
+                table.embedded_grid = embedded_grid;
                 table.set_grid(row_positions, column_positions);
                 Ok(Some(ShapeEnum::Table(table)))
             },
@@ -600,6 +619,8 @@ impl Slide<'_> {
                     escher_shape.native_kind().raw(),
                     escher_shape.props(),
                 );
+                autoshape.newer_preset = matches!(escher_shape.native_kind().raw(), 0 | 100)
+                    && crate::record_wire::has_metro_blob(escher_shape)?;
                 autoshape.set_decoded_text(Self::shape_text(escher_shape, outline, report)?);
                 Ok(Some(ShapeEnum::AutoShape(autoshape)))
             },

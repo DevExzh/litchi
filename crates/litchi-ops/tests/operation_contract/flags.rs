@@ -134,6 +134,7 @@ impl Checks {
             self.check("comments", &annotated, "/comments", &[], "");
         }
         if fmt == Rtf {
+            self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             self.check("style", f, "/styles", &["name=Custom"], "bold=true");
             let list = self.check("abstractNum", f, "/numbering", &["id=7"], "indent=900");
             self.check(
@@ -186,6 +187,8 @@ impl Checks {
             let red = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC";
             let green = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
             self.check("picture", &two, P, &[red], green);
+            let objects = fixture("microsoft-office/word/word-visual-objects.doc");
+            self.check("ole", &objects, "/body/p[7]/ole[1]", &[], "");
             self.check("revision", &edits, "/revision[1]", &[], "action=accept");
             return;
         }
@@ -490,7 +493,7 @@ impl Checks {
             );
             let elements = fixture("unified-ops/acceptance-fixtures/elements.ppt");
             self.check("tr", &elements, GRID, &[], "c1=New");
-            self.check("col", &elements, GRID, &[], "");
+            self.check("col", &elements, GRID, &[], "width=2in");
             self.check(
                 "tc",
                 &elements,

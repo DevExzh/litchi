@@ -25,6 +25,7 @@ struct Grid {
     props: Props<'static>,
     extra: usize,
     merges: Vec<[usize; 4]>,
+    hidden_edges: bool,
 }
 
 impl Grid {
@@ -32,6 +33,9 @@ impl Grid {
     // both sides of the cutoff, so an uncertain last merge still goes to
     // the shared trial. The bound is only needed for long sequences.
     fn simple_limit(&self) -> Option<usize> {
+        if self.hidden_edges {
+            return None;
+        }
         let limit = SemanticLimits::default().max_snapshot_bytes();
         if self.extra.saturating_mul((self.merges.len() + 2).pow(2)) < limit / 2 {
             return None;
@@ -264,6 +268,7 @@ impl Tables {
             props,
             extra,
             merges,
+            ..
         } in grids
         {
             if !uncertain && !history.revision(&[slide], extra, Some(64 + extra / 1024)) {
@@ -427,12 +432,21 @@ fn grid(slide: usize, table: &TableShape) -> Option<Grid> {
     } else {
         98 + 4 * table.rows() + cells * EMPTY_CELL + 2 * data.len()
     };
+    // A wholly hidden edge requires a DrawingML copy from the first
+    // such merge onward. Charge it in every revision, before compression.
+    let hidden_edges = !merges.is_empty() && table.has_hidden_edges();
+    let extra = if hidden_edges {
+        extra + 4096 + cells * 256 + data.len() * 48
+    } else {
+        extra
+    };
     push(&mut props, "data", data.into());
     Some(Grid {
         slide,
         props,
         extra,
         merges,
+        hidden_edges,
     })
 }
 

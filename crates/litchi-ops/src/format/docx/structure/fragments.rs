@@ -260,6 +260,9 @@ impl Docx {
         let mut ordinal = position;
         let commit = self.change_main(editor, budget, 1, |xml, _, source, _| {
             let (offset, inserted) = match at {
+                RunAnchor::Before(run) if parent.kind == Kind::Paragraph => {
+                    source.before_paragraph_run(&path, run)
+                },
                 RunAnchor::After(run) if parent.kind == Kind::Paragraph => {
                     source.after_paragraph_run(&path, run)
                 },
