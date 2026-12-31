@@ -277,3 +277,6 @@ fn a_blank_cell_is_not_a_zero_valued_point() {
 
 #[path = "chart_points/inheritance.rs"]
 mod inheritance;
+
+#[path = "chart_points/reference.rs"]
+mod reference;

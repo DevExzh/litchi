@@ -366,7 +366,7 @@ pub(crate) fn read_whole_source(
 }
 
 /// The OOXML format an OOXML file name extension names.
-fn ooxml_format_for_extension(path: &Path) -> Option<FileFormat> {
+pub(crate) fn ooxml_format_for_extension(path: &Path) -> Option<FileFormat> {
     let extension = path.extension()?.to_str()?;
     let names = |known: &[&str]| {
         known

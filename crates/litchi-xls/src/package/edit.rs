@@ -952,6 +952,21 @@ impl Edit {
         self.inner_mut()?.reorder_sheets(order).map_err(Error::from)
     }
 
+    /// Move a tab to its final position. Moving a 3-D range endpoint
+    /// past the other endpoint leaves its former neighbour at the edge.
+    ///
+    /// # Errors
+    /// Returns a typed error for invalid positions or protected workbooks.
+    pub fn move_sheet(
+        &mut self,
+        from: litchi_core::Position,
+        to: litchi_core::Position,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .move_sheet(from.get(), to.get())
+            .map_err(Error::from)
+    }
+
     /// Insert one empty worksheet at a complete-catalog position.
     ///
     /// # Errors
@@ -964,7 +979,8 @@ impl Edit {
             .map_err(Error::from)
     }
 
-    /// Remove one ordinary worksheet tab.
+    /// Remove one worksheet or chart tab. Formulas and names keep a
+    /// deleted reference and hyperlinks retain their original destinations.
     ///
     /// # Errors
     ///

@@ -169,9 +169,17 @@ pub(crate) fn depends_on_sheet(
     target_position: usize,
     sheets: &[&str],
 ) -> bool {
-    if formula.is_empty() || target_position >= sheets.len() {
-        return false;
-    }
+    target_position < sheets.len()
+        && references_sheet(formula, target, Some((target_position, sheets)))
+}
+
+/// After a removal, interior tabs have already left the range. A surviving
+/// span still refers to its two endpoints but cannot refer to a removed tab.
+pub(crate) fn references_sheet(
+    formula: &str,
+    target: &str,
+    catalog: Option<(usize, &[&str])>,
+) -> bool {
     let bytes = formula.as_bytes();
     let mut index = 0usize;
     while index < bytes.len() {
@@ -187,13 +195,7 @@ pub(crate) fn depends_on_sheet(
             None
         };
         if let Some((end, quoted)) = candidate {
-            if prefix_depends_on_sheet(
-                &formula[index..end - 1],
-                quoted,
-                target,
-                target_position,
-                sheets,
-            ) {
+            if prefix_depends_on_sheet(&formula[index..end - 1], quoted, target, catalog) {
                 return true;
             }
             index = end;
@@ -266,8 +268,7 @@ fn prefix_depends_on_sheet(
     raw: &str,
     quoted: bool,
     target: &str,
-    target_position: usize,
-    sheets: &[&str],
+    catalog: Option<(usize, &[&str])>,
 ) -> bool {
     let decoded;
     let prefix = if quoted {
@@ -303,7 +304,7 @@ fn prefix_depends_on_sheet(
     {
         return true;
     }
-    let Some(last) = last else {
+    let (Some(last), Some((target_position, sheets))) = (last, catalog) else {
         return false;
     };
     let first_position = sheets

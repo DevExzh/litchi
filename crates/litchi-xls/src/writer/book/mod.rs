@@ -348,11 +348,34 @@ pub fn write_projected_with_shown_notes(
     first_page: &dyn Fn(usize) -> Option<PageNumber>,
     shown_note: &dyn Fn(usize, usize) -> bool,
 ) -> Result<(Written, Vec<usize>), WriteError> {
+    write_projected_with_calculation(
+        book,
+        indexed_operands,
+        links,
+        calculation_mode,
+        false,
+        first_page,
+        shown_note,
+    )
+}
+
+/// As [`write_projected_with_shown_notes`], preserving a request for
+/// recalculation on load in every worksheet's UNCALCED record.
+pub fn write_projected_with_calculation(
+    book: &Book,
+    indexed_operands: &[(usize, String)],
+    links: &[Option<ExternalLink>],
+    calculation_mode: crate::CalculationMode,
+    pending: bool,
+    first_page: &dyn Fn(usize) -> Option<PageNumber>,
+    shown_note: &dyn Fn(usize, usize) -> bool,
+) -> Result<(Written, Vec<usize>), WriteError> {
     let mut indices = Vec::new();
     let mut writer = Writer::new(book, Some(indexed_operands), links);
     writer.first_page = first_page;
     writer.shown_note = shown_note;
     writer.calculation_mode = calculation_mode;
+    writer.pending = pending;
     let written = publish(writer, crate::OpenOptions::default(), None, &mut indices)?;
     Ok((written, indices))
 }
@@ -937,6 +960,7 @@ impl ArrayIndex {
 
 struct Writer<'a> {
     book: &'a Book,
+    pending: bool,
     calculation_mode: crate::CalculationMode,
     first_page: &'a dyn Fn(usize) -> Option<PageNumber>,
     shown_note: &'a dyn Fn(usize, usize) -> bool,
@@ -973,6 +997,7 @@ impl<'a> Writer<'a> {
         let mut writer = Self {
             first_page: &|_| None,
             shown_note: &|_, _| false,
+            pending: false,
             calculation_mode: crate::CalculationMode::Automatic,
             book,
             findings: Vec::new(),
@@ -1970,6 +1995,12 @@ impl Writer<'_> {
         let sheet: &Sheet = &book.sheets[index];
         let mut records = Records::default();
         Self::bof(&mut records, 0x0010);
+        if self.pending {
+            records.push(
+                crate::calculation::UNCALCED_RECORD_TYPE,
+                &0_u16.to_le_bytes(),
+            );
+        }
         records.push(0x000D, &self.calculation_mode.record_value().to_le_bytes());
         records.push(0x000C, &100_u16.to_le_bytes());
         records.push(0x000F, &1_u16.to_le_bytes());
