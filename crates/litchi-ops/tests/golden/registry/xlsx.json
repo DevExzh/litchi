@@ -2626,6 +2626,20 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "value": {
+          "type": "scalar",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "formula": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2740,6 +2754,20 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "value": {
+          "type": "scalar",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "formula": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -7568,15 +7596,6 @@
       "code": "unsupported_capability",
       "followUp": "XLSX dependency-aware and compatibility-aware merge edits",
       "reason": "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "row-column-table-targets",
-      "code": "unsupported_property",
-      "followUp": "XLSX row/column payload and table write admission",
-      "reason": "Row and column layout targets cannot accept cell values, so set the values on a cell range."
     },
     {
       "subject": "operation",

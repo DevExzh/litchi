@@ -1110,7 +1110,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                                 | "runs"
                                 | "ref"
                         )))
-                || (matches!(element.name(), "row" | "column") && property.name() == "outline")
+                || (matches!(element.name(), "row" | "column")
+                    && matches!(property.name(), "outline" | "value" | "formula"))
                 || (element.name() == "sheet" && property.name() == "merge");
             assert_eq!(property.get(), !write_only, "{}", property.name());
             let sheet_write = element.name() == "sheet"
@@ -1118,7 +1119,14 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             let dimension_write = matches!(element.name(), "row" | "column")
                 && matches!(
                     property.name(),
-                    "height" | "width" | "hidden" | "outline" | "outlineLevel" | "collapsed"
+                    "height"
+                        | "width"
+                        | "hidden"
+                        | "outline"
+                        | "outlineLevel"
+                        | "collapsed"
+                        | "value"
+                        | "formula"
                 );
             assert_eq!(
                 property.set(),
