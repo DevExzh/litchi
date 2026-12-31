@@ -790,7 +790,7 @@ impl Cells {
         u32::try_from(self.cells.len() + self.merges.len()).unwrap_or(u32::MAX)
     }
 
-    fn cell_count(&self) -> u32 {
+    pub(super) fn cell_count(&self) -> u32 {
         u32::try_from(self.cells.len()).unwrap_or(u32::MAX)
     }
 
@@ -802,7 +802,15 @@ impl Cells {
             .chain(self.merges.iter())
             .filter(|item| item.get().is_some())
             .count();
-        format!("cells {built}/{}", self.cells.len() + self.merges.len())
+        let axes = if self.axis_items.get().is_some() {
+            "+axes"
+        } else {
+            ""
+        };
+        format!(
+            "cells {built}/{}{axes}",
+            self.cells.len() + self.merges.len()
+        )
     }
 
     /// The slot count: the stored cells, the merged ranges, the rows and
