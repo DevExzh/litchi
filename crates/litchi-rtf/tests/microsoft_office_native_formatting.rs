@@ -453,18 +453,15 @@ fn native_dependent_formatting_boundaries_keep_original_artifacts() {
                 ParagraphLayoutPatch::new().with_frame(frame()),
             )
             .unwrap();
-        if name == TABLES {
-            assert!(matches!(layout.commit(), Err(Error::Refused(r))
-                if r.reason() == "a paragraph ends inside a group that continues with more content"));
-        } else {
-            let layout = layout.commit().unwrap();
-            let changed = save_reopen(&p, &layout);
-            assert_eq!(
-                changed.body().paragraphs().next().unwrap().format().frame(),
-                Some(frame())
-            );
-            assert_eq!(changed.text(), p.text());
-        }
+        let changed = save_reopen(&p, &layout.commit().unwrap());
+        assert_eq!(
+            changed.body().paragraphs().next().unwrap().format().frame(),
+            Some(frame())
+        );
+        assert_eq!(changed.text(), p.text());
+        assert_eq!(characters(&changed), characters(&p));
+        assert_eq!(paragraphs(&changed)[1..], paragraphs(&p)[1..]);
+        assert_eq!(changed.tables().len(), p.tables().len());
         let mut edit = p.edit();
         edit.patch_run_format(
             Position::new(0),
