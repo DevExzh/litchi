@@ -5,8 +5,6 @@ use super::{Arc, Docx, OpcPackage, Result, Stories, admission::error, part, rt};
 use crate::format::docx::{nav, parts};
 use litchi_docx::styles::{Type, catalog::Catalog};
 
-mod merge;
-
 // Compare the reader's projection on both sides. The markup compatibility
 // pass may have expanded empty tags from the stored template.
 fn template_section(xml: &[u8]) -> Result<bool> {
@@ -137,7 +135,7 @@ impl Stories {
 /// Replace only untouched template parts. An existing document or a
 /// previous batch item can supply its own styles, theme and settings.
 pub(super) fn install(
-    opc: Option<&mut OpcPackage>,
+    destination: Option<(&mut OpcPackage, &litchi_docx::Package)>,
     key: &str,
     xml: Option<&str>,
     warnings: &mut Vec<crate::Error>,
@@ -170,10 +168,10 @@ pub(super) fn install(
                 let mode = value.strip_suffix(",even").unwrap_or(value);
                 let mode_setting = Setting::compatibility_mode(mode)
                     .map_err(|_| error(key, "invalid Word compatibility mode"))?;
-                if opc.is_none() || append {
+                let Some((_, fresh)) = destination.as_ref().filter(|_| !append) else {
                     return Ok(0);
-                }
-                let mut edit = litchi_docx::Package::new()?.edit()?;
+                };
+                let mut edit = fresh.edit()?;
                 let preferences = [mode_setting, Setting::Toggle("evenAndOddHeaders", true)];
                 edit.set_preferences(&preferences[..1 + usize::from(mode != value)])?;
                 data = Some(
@@ -184,8 +182,9 @@ pub(super) fn install(
             ("settings.xml", rt::SETTINGS)
         },
     };
-    let Some(opc) = opc else { return Ok(0) };
-    let fresh = litchi_docx::Package::new()?;
+    let Some((opc, fresh)) = destination else {
+        return Ok(0);
+    };
     let original = fresh.opc_package().get_part(&part(name)?)?;
     let changed = || {
         error(
@@ -223,7 +222,16 @@ pub(super) fn install(
         // document may refer to new styles, so retain those definitions.
         let Some(source) = styles else { return Ok(0) };
         let existing = Catalog::from_xml(current.blob_arc()).map_err(|_| changed())?;
-        let Some(merged) = merge::missing(&existing, &source, warnings)? else {
+        let Some(merged) = existing.with_missing_styles(&source, &mut |id| {
+            warnings.push(
+                crate::Error::new(
+                    crate::Code::UnsupportedProperty,
+                    format!("kept the destination definition of style '{id}'"),
+                )
+                .with_property_wire("styles"),
+            );
+        })?
+        else {
             return Ok(0);
         };
         merged_bytes = merged.len();

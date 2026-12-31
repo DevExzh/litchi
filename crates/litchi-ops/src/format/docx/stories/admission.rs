@@ -70,6 +70,13 @@ pub(super) fn check<'a>(
             }
         }
     }
+    // Capture only validates. Replay compares all three parts against
+    // the same blank package, even if earlier items customized the target.
+    let fresh = if opc.is_some() && seen.contains("styles") {
+        Some(litchi_docx::Package::new()?)
+    } else {
+        None
+    };
     let mut graph = references::Graph::default();
     let mut names = Vec::new();
     let mut section = None;
@@ -80,28 +87,17 @@ pub(super) fn check<'a>(
         let value = value.as_text().unwrap_or_default();
         match kind {
             "text" if key == "text" => continue,
-            "styles" | "theme" | "settings"
-                if key == kind && value == "absent" && seen.contains("styles") =>
-            {
-                if !append {
-                    super::styles::install(opc.as_deref_mut(), key, None, &mut warnings, false)?;
-                }
-            },
-            "settings" if key == kind && seen.contains("styles") => {
-                super::styles::install(
-                    opc.as_deref_mut(),
-                    key,
-                    Some(value),
-                    &mut warnings,
-                    append,
-                )?;
-            },
-            "styles" | "theme" if key == kind && seen.contains("styles") => {
-                let xml = graph.check(key, value, lists)?;
+            "styles" | "theme" | "settings" if key == kind && seen.contains("styles") => {
+                let data = match value {
+                    "absent" if append => continue,
+                    "absent" => None,
+                    _ if key == "settings" => Some(Cow::Borrowed(value)),
+                    _ => Some(graph.check(key, value, lists)?),
+                };
                 merged += super::styles::install(
-                    opc.as_deref_mut(),
+                    opc.as_deref_mut().zip(fresh.as_ref()),
                     key,
-                    Some(&xml),
+                    data.as_deref(),
                     &mut warnings,
                     append,
                 )?;

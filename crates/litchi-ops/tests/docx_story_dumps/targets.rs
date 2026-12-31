@@ -397,3 +397,20 @@ fn edited_setting_survives_source_compatibility_mode() {
         assert!(parts(&copy, "word/settings.xml") == parts(&target, "word/settings.xml"));
     }
 }
+
+#[test]
+fn two_aliases_of_the_same_destination_name_get_one_warning() {
+    let target = super::styles::styled();
+    let styles = format!(
+        r#"<w:styles {}><w:style w:type="table" w:styleId="Grid"><w:name w:val="Report"/></w:style><w:style w:type="table" w:styleId="Grid2"><w:name w:val="Report"/></w:style></w:styles>"#,
+        super::NS
+    );
+    let items =
+        super::import(serde_json::json!({"block/1":super::paragraph("data"), "styles":styles}));
+    for mode in BOTH {
+        let (copy, warnings) = checked(&target, &items, mode);
+        assert!(parts(&copy, STYLES) == parts(&target, STYLES));
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("'Report'"));
+    }
+}
