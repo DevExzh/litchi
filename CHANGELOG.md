@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In DOC, resize, crop, replace, move, copy or remove inline pictures and change alt text or remove independently anchored floating pictures. DOCX and PPTX keep BMPs with unused alpha channels visible.
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
 - PPT users can group drawings, ungroup them with supported adjustments intact and add more pictures in a batch. `get` reports the correct position and size of rotated members. `dump` restores simple groups in order with clips and attachments and gives tables priority near the replay limit.
 - In DOCX, `add --from` copies paragraphs and tables with pictures and links between the body, cells, headers, footers, rich text controls, notes and text boxes. Bookmarks stay on the original.
@@ -1039,6 +1040,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
 - RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.
 - XLSB edits clear affected what-if table results and dependent formulas’ cached values until Excel recalculates them. Calculated columns now follow row and column shifts.
 - ODT dumps run faster on long documents with comments, preserve notes and text boxes in indexed headings where possible, and identify skipped sections, fields and marks.

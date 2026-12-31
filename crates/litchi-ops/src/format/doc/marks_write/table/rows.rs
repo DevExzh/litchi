@@ -94,6 +94,7 @@ pub(in crate::format::doc) fn add(
     let copy = match &source {
         None => None,
         Some(src) => match src.item() {
+            Item::Picture(pic) => return doc.add_picture(parent, Some(pic), node, limits),
             Item::Row(row) => Some(row.as_ref()),
             Item::BodyParagraph { .. } | Item::Table(_) => {
                 return super::moves::copy_body(parent, src, node, limits);
