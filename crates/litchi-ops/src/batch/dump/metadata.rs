@@ -4,6 +4,15 @@ use super::{Command, ElementKind, Error, File, FileFormat, Node, Out, PropValue,
 use crate::{Code, Key, node::Value, transaction::SemanticLimits};
 
 fn skipped(out: &mut Out, props: &crate::Props<'_>) {
+    #[cfg(feature = "doc")]
+    if out.format == FileFormat::Doc
+        && out
+            .items
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    {
+        out.doc_marks.tables.plan = super::doc::pictures::Plan::Retry;
+    }
     let mut message = String::from("dump skipped document properties to keep the batch replayable");
     for (i, (name, _)) in props.iter().enumerate() {
         message.push_str(if i == 0 { " (" } else { ", " });

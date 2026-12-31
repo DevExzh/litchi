@@ -68,6 +68,7 @@ pub(super) fn set(
     target: TargetArg<'_>,
     props: Props<'_>,
     limits: &SemanticLimits,
+    warnings: Option<(&mut Vec<Error>, usize)>,
 ) -> Result<Commit> {
     let mut rest = Props::new();
     let mut protection = Props::new();
@@ -154,8 +155,16 @@ pub(super) fn set(
         (commit.into_parts().2, bytes)
     };
     let options = super::feature_write::part_edit_options(&input, max);
+    let mut used = None;
     let (native, skipped) = input
-        .sort_rows_with_diagnostics(position, area, &keys, header, options)
+        .sort_rows_reporting_keys(
+            position,
+            area,
+            &keys,
+            header,
+            options,
+            warnings.as_ref().map(|_| &mut used),
+        )
         .map_err(|e| {
             Error::from(e)
                 .with_format(FileFormat::Xlsx)
@@ -178,6 +187,17 @@ pub(super) fn set(
     }
     let changed = !source.same_content(&after)?;
     let mut commit = file.publish_with_limit(source, after, changed, proof, max)?;
+    if let (Some((warnings, index)), Some(at)) = (warnings, used) {
+        let message = format!(
+            "Sort used the saved result for {at} from before this batch. Recalculate and sort again to use updated values."
+        );
+        warnings.push(
+            Error::new(Code::RefreshFailed, message)
+                .with_format(FileFormat::Xlsx)
+                .with_property_wire(names[0].as_deref().unwrap_or("sort"))
+                .with_item(index),
+        );
+    }
     commit.skipped_anchors = skipped;
     Ok(commit)
 }
