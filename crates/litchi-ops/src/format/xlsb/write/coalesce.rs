@@ -147,6 +147,11 @@ impl Xlsb {
                 .map_err(|error| super::content::spelled(error, props))?;
             if ((assignments.formula.is_some() || assignments.date.is_some())
                 && self.signature() == crate::format::signature::Signature::Signed)
+                || assignments
+                    .formula
+                    .as_deref()
+                    .and_then(super::cell::table_arguments)
+                    .is_some()
                 || assignments.retype.is_some()
                 || props.cell_decimal().is_some()
             {

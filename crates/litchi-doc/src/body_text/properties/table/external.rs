@@ -108,6 +108,10 @@ fn table_setting(code: u16) -> bool {
     matches!(
         code,
         SPRM_T_ISTD
+            | SPRM_T_JC
+            | SPRM_T_JC90
+            | SPRM_T_DXA_LEFT
+            | SPRM_T_WIDTH_INDENT
             | SPRM_T_TLP
             | SPRM_T_F_BI_DI
             | SPRM_T_F_BI_DI90
@@ -186,6 +190,34 @@ fn layout(style: &[u8], list: Vec<u8>, huge: bool, data: &mut Data<'_>) -> Resul
     Ok(layout)
 }
 
+// The same indentation can also be stored directly in the grid. Shift
+// every edge by the same distance, keeping the incoming column widths.
+fn inherit_row(body: &mut Vec<u8>, target: &[u8]) -> Result<bool> {
+    let mut changed = inherit(body, &settings(target)?)?;
+    let origin = |bytes: &[u8]| -> Result<Option<(i16, std::ops::Range<usize>)>> {
+        let records = records_of(bytes)?;
+        let Some(def) = records.iter().find(|r| r.opcode == op::SPRM_T_DEF_TABLE) else {
+            return Ok(None);
+        };
+        let grid = &bytes[def.offset + 4..def.offset + def.size];
+        match grid {
+            [count, lo, hi, rest @ ..] if rest.len() >= usize::from(*count) * 2 => Ok(Some((
+                i16::from_le_bytes([*lo, *hi]),
+                def.offset..def.offset + def.size,
+            ))),
+            _ => Err(COMPLEX),
+        }
+    };
+    if let (Some((old, definition)), Some((new, _))) = (origin(body)?, origin(target)?)
+        && old != new
+    {
+        // Width overrides outside TDefTable stay relative to this grid.
+        super::grid_layout(&mut body[definition], 0, &[], Some(new))?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
 pub(super) fn place_row(
     editor: &mut RevisionEditor,
     text: &mut StoryText,
@@ -199,7 +231,7 @@ pub(super) fn place_row(
     };
     let mut row = RowProperties::read(before, data.source)?;
     let dest = RowProperties::read(row_mark(editor, target)?, data.source)?;
-    let mut changed = inherit(&mut row.primary, &settings(&dest.primary)?)?;
+    let mut changed = inherit_row(&mut row.primary, &dest.primary)?;
     if let Some((inline, at)) = &mut row.compatibility {
         let old = dest
             .compatibility
@@ -208,7 +240,7 @@ pub(super) fn place_row(
         if changed {
             inline[*at..*at + 4].copy_from_slice(&data.append(&row.primary)?);
         }
-        changed |= inherit(inline, &settings(old)?)?;
+        changed |= inherit_row(inline, old)?;
     }
     // Word repeats the floating frame on every direct cell paragraph.
     // A stale frame alone splits off the incoming row even when both
@@ -423,6 +455,20 @@ pub(super) fn widths(body: &mut Vec<u8>, first: u8, widths: &[i16]) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shifting_a_grid_preserves_direct_column_widths() -> Result<()> {
+        let mut row = vec![0x08, 0xd6, 6, 0, 1, 0, 0, 100, 0, 0x23, 0x76, 0, 1, 120, 0];
+        let target = [0x08, 0xd6, 6, 0, 1, 50, 0, 220, 0, 0x8a, 0x54, 2, 0];
+        assert!(inherit_row(&mut row, &target)?);
+        assert_eq!(
+            row,
+            [
+                0x8a, 0x54, 2, 0, 0x08, 0xd6, 6, 0, 1, 50, 0, 150, 0, 0x23, 0x76, 0, 1, 120, 0
+            ]
+        );
+        Ok(())
+    }
 
     #[test]
     fn huge_row_keeps_both_unknown_records_and_repoints_each_list() -> Result<()> {

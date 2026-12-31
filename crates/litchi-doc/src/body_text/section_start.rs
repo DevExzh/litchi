@@ -39,23 +39,57 @@ impl Edit {
         if from == anchor {
             return Ok(());
         }
-        // The place among the others once the paragraph is gone.
-        let to = anchor.get() + usize::from(behind) - usize::from(from < anchor);
-        // The two paragraphs around the place. Numbers cannot tell the side
-        // of a table or a lone break between them.
-        let next = anchor.get() + usize::from(behind);
-        let apart = match (next.checked_sub(1), paragraphs.get(next)) {
-            (Some(before), Some(next)) => {
-                paragraphs[before].end_cp.checked_add(1) != Some(next.start_cp)
-            },
-            _ => false,
+        // Resolve the side of the original anchor before removing anything.
+        // Equal paragraph ordinals can denote opposite sides of a table.
+        let p = &paragraphs[anchor.get()];
+        let at = if behind {
+            p.end_cp.checked_add(1).ok_or_else(cp_overflow)?
+        } else {
+            self.editor
+                .after_section_breaks(p.start_cp, p.end_cp)
+                .map_err(Error::Invalid)?
         };
-        if !apart || (!behind && to != from.get()) {
-            return self.move_paragraph(from, Position::new(to));
+        let source = &paragraphs[from.get()];
+        let start = self
+            .editor
+            .after_section_breaks(source.start_cp, source.end_cp)
+            .map_err(Error::Invalid)?;
+        if at == start || at == source.end_cp + 1 {
+            return Ok(());
         }
+        if self.anchored_paragraph(source)?.is_some() || (!behind && at != p.start_cp) {
+            return self.transfer_paragraphs(
+                CpRange {
+                    start,
+                    end: source.end_cp + 1,
+                },
+                Some(CpRange { start: at, end: at }),
+            );
+        }
+        let to = anchor.get() + usize::from(behind) - usize::from(from < anchor);
+        let next = anchor.get() + usize::from(behind);
+        let apart = next > 0
+            && paragraphs
+                .get(next)
+                .is_some_and(|p| paragraphs[next - 1].end_cp + 1 != p.start_cp);
         self.relocate_paragraph(&paragraphs, from, Position::new(to), behind)?;
-        self.auxiliary_changed = true;
+        self.auxiliary_changed |= apart;
         Ok(())
+    }
+
+    pub(super) fn anchored_paragraph(&self, p: &SourceParagraph) -> Result<Option<CpRange>> {
+        let start = self
+            .editor
+            .after_section_breaks(p.start_cp, p.end_cp)
+            .map_err(Error::Invalid)?;
+        let range = CpRange {
+            start,
+            end: p.end_cp + 1,
+        };
+        Ok((p.text.contains([
+            '\u{1}', '\u{2}', '\u{5}', '\u{8}', '\u{13}', '\u{14}', '\u{15}',
+        ]) || self.editor.has_block_anchor(range))
+        .then_some(range))
     }
 
     /// Exchange two paragraphs. Each takes the section of the other. Nothing
@@ -82,6 +116,44 @@ impl Edit {
             })
         };
         let (a_range, b_range) = (own_text(a)?, own_text(b)?);
+        let enclosing =
+            self.editor
+                .enclosing_bookmark(a_range, b_range)
+                .map_err(|_invalid_bookmark| {
+                    Error::Refused(Refusal::TransferDependency {
+                        dependency: "bookmark",
+                    })
+                })?;
+        let anchored_a = self.anchored_paragraph(a)?.is_some();
+        let anchored_b = self.anchored_paragraph(b)?.is_some();
+        if anchored_a || anchored_b || enclosing.is_some() {
+            let result = if let Some(span) = enclosing {
+                self.swap_enclosed_paragraphs(a_range, b_range, span)
+            } else {
+                self.transfer_paragraphs(a_range, Some(b_range))
+            };
+            if a_range.end != b_range.start
+                || anchored_a == anchored_b
+                || !matches!(
+                    result,
+                    Err(Error::Refused(
+                        Refusal::ComplexField | Refusal::TransferDependency { .. }
+                    ))
+                )
+            {
+                return result;
+            }
+            // A spanning field or bookmark can stay in place when just
+            // its ordinary neighbour is moved across it.
+            let single = if anchored_a {
+                [None, Some(b_range)]
+            } else {
+                [Some(a_range), None]
+            };
+            return self
+                .exchange(single, a_range.start, b_range.end, [first, second])
+                .or(result);
+        }
         let both = [Some(a_range), Some(b_range)];
         if a_range.end == b_range.start {
             // Nothing stands between them, no table and no break. Then only
