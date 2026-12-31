@@ -65,12 +65,21 @@ impl Notes {
             let mut ranks = vec![0; start];
             ranks.extend(1..=(out.items.len() - required) as u32);
             ranks.resize(out.items.len(), 0);
-            trial::settle(
+            // Each page publishes separately. The prefix before the
+            // failed page can fit, with metadata still required last.
+            trial::settle_with(
                 FileFormat::Ppt,
                 &mut out.items,
                 &mut ranks,
                 true,
-                &|_, _| limit,
+                true,
+                &|items, _| {
+                    let pages = items
+                        .skip(start)
+                        .take_while(|i| i.kind.as_deref() == Some("notes"))
+                        .count();
+                    limit.saturating_mul(pages + 1)
+                },
                 &mut |_, _, _| {},
             );
         }
@@ -112,7 +121,7 @@ fn near_the_limit_only_notes_are_optional() {
     assert!(history.admits(&Props::new()));
     assert!(history.revision(&[1], 60 << 20, None));
     trial::REPLAYS.set(0);
-    let notes = Notes(vec![(1, "First".into()), (1, "Duplicate".into())]);
+    let notes = Notes(vec![(1, "Duplicate".into()); 8]);
     notes.write(&mut out, &mut history, 1, false);
     assert!(trial::REPLAYS.get() > 0);
     assert_eq!(out.items.last().unwrap().path.as_deref(), Some("/metadata"));

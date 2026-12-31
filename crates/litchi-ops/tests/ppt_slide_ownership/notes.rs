@@ -1,6 +1,7 @@
 //! Notes links in binary PowerPoint presentations.
 use super::{PATH as SLIDE, patched};
 use litchi_core::FileFormat;
+use litchi_ops::batch::{ItemResult, Options, Unsupported};
 use litchi_ops::{BatchItem, BatchMode, Code, File, Key, NewNode, Props, create, open_bytes};
 
 const OFFICE: &[u8] = include_bytes!(
@@ -50,8 +51,15 @@ fn first_page_creates_one_master_and_undo_restores_the_original() {
         let mut set = BatchItem::new("set");
         set.path = Some(PAGE.into());
         set.props = Some(Props::from_wire([("text", "Résumé")]));
+        let extra = add.props.take().unwrap();
+        add.props = Some(extra.with(Key::wire("NoTeSxyz"), "unsupported"));
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-            let commit = source.batch([&add, &set], mode).unwrap();
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let commit = source.batch_with([&add, &set], &options).unwrap();
+            assert!(
+                matches!(commit.value(),[ItemResult::Applied(item), ItemResult::Applied(next)]
+                if item.changed && !next.changed && item.warnings[0].property_wire()==Some("NoTeSxyz"))
+            );
             assert!(commit.file().to_bytes().unwrap() == expected);
             let edited = open_bytes(expected.clone()).unwrap();
             assert_eq!(body(&edited, PAGE), "Résumé");
@@ -114,7 +122,8 @@ fn detach_either_link_to_the_same_page() {
         assert_eq!(body(&added.file, kept), original);
         assert_eq!(body(&added.file, removed), "Separate");
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-            let commit = file.batch([&remove], mode).unwrap();
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let commit = file.batch_with([&remove], &options).unwrap();
             let before = single.to_bytes().unwrap();
             assert!(commit.file().to_bytes().unwrap() == before);
             let result = open_bytes(before).unwrap();
