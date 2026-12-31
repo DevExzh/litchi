@@ -519,3 +519,21 @@ fn list_markers_keep_their_own_paragraph_resets() {
         assert!(bytes.contains(&format!(r"{{\{marker}\pard\tab}}")));
     }
 }
+
+#[test]
+fn edits_beside_a_cell_equation_retain_its_source_and_position() {
+    let src = br"{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Left{\mmath{\mr x}}Right\cell Next\cell\row\pard End\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    let eq = "/equation[1]";
+    assert_eq!(prop(&file, eq, "mode"), "inline");
+    assert_eq!(text(&file, P), "LeftRight");
+    let edit = file
+        .set(RUN, Props::from_wire([("text", "First")]))
+        .unwrap();
+    assert_eq!(text(&edit, P), "FirstRight");
+    assert_eq!(text(&edit, NEXT), "Next");
+    assert_eq!(prop(&edit, eq, "mode"), "inline");
+    let bytes = String::from_utf8(edit.to_bytes().unwrap()).unwrap();
+    assert!(bytes.contains(r"{\mmath{\mr x}}Right"));
+    assert_eq!(file.to_bytes().unwrap(), src);
+}
