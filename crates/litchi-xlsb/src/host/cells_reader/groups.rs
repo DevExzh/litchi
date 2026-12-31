@@ -37,7 +37,7 @@ pub(crate) fn orphan_definition() -> Error {
 }
 
 pub(crate) enum GroupRole<'a, T> {
-    Definition(GroupFrame<'a>),
+    Definition((u32, u32), GroupFrame<'a>),
     Member(T),
     Standalone,
 }
@@ -65,7 +65,7 @@ impl FormulaSite {
         next: DataRecord,
         data: &'a [u8],
         limits: Limits,
-        groups: &[T],
+        groups: &[((u32, u32), T)],
         range: impl Fn(&T) -> Range,
     ) -> Result<GroupRole<'a, T>> {
         if let DataRecord::Definition(kind) = next {
@@ -83,23 +83,26 @@ impl FormulaSite {
                     "array/shared formula definition cannot contain PtgExp",
                 ));
             }
-            if group.range.top_left() != self.position {
-                return Err(Error::InvalidFormula(match kind {
-                    GroupKind::Array => "BrtArrFmla range is not anchored",
-                    GroupKind::Shared => "BrtShrFmla range is not anchored",
-                }));
+            // A shared range can have holes, including its top-left cell.
+            // The PtgExp just before the definition identifies its anchor.
+            match kind {
+                GroupKind::Array if group.range.top_left() != self.position => {
+                    return Err(Error::InvalidFormula("BrtArrFmla range is not anchored"));
+                },
+                GroupKind::Shared if !group.range.contains(self.position.0, self.position.1) => {
+                    return Err(Error::InvalidFormula("BrtShrFmla anchor outside its range"));
+                },
+                GroupKind::Array | GroupKind::Shared => {},
             }
             group.formula.check_expression()?;
-            return Ok(GroupRole::Definition(group));
+            return Ok(GroupRole::Definition(self.position, group));
         }
         if let Some(target) = self.target {
-            let member = groups.iter().rev().find(|group| {
-                let span = range(group);
-                span.top_left() == target && span.contains(self.position.0, self.position.1)
+            let member = groups.iter().rev().find(|(anchor, group)| {
+                *anchor == target && range(group).contains(self.position.0, self.position.1)
             });
             return member
-                .cloned()
-                .map(GroupRole::Member)
+                .map(|(_, group)| GroupRole::Member(group.clone()))
                 .ok_or(Error::InvalidFormula(
                     "PtgExp cell has no array/shared formula definition",
                 ));

@@ -325,6 +325,11 @@ impl File {
                     out.marks.cache = cache;
                     document(&mut out, &root, format)?;
                 }
+                // Nested table paths are final only after all body blocks.
+                #[cfg(feature = "odt")]
+                if format == FileFormat::Odt {
+                    odt::values::finish(&mut out);
+                }
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()
@@ -542,6 +547,8 @@ struct Out {
     #[cfg(feature = "odt")]
     marks: odt::marks::Marks,
     #[cfg(feature = "odt")]
+    values: odt::values::Values,
+    #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
@@ -647,6 +654,8 @@ impl Out {
             frames: Default::default(),
             #[cfg(feature = "odt")]
             marks: Default::default(),
+            #[cfg(feature = "odt")]
+            values: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             #[cfg(feature = "rtf")]
@@ -2065,6 +2074,10 @@ fn paragraph(
         {
             odt::pack_text(out, first, existing);
         }
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt && !existing && parent == "/body" {
+            odt::values::record_plain(out, first, path);
+        }
         Ok(false)
     } else {
         #[cfg(feature = "doc")]
@@ -2305,6 +2318,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                 c
             };
             let cell_path = format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1);
+            #[cfg(feature = "odt")]
+            let first_item = out.items.len();
             #[cfg(feature = "docx")]
             if let Some(docx) = cell.as_docx() {
                 // The table add created this cell. Keep layout separate from
@@ -2340,6 +2355,10 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                     paragraphs == 1,
                     doc,
                 )?;
+            }
+            #[cfg(feature = "odt")]
+            if out.format == FileFormat::Odt {
+                odt::values::collect(out, cell, &cell_path, merged_odt, first_item)?;
             }
         }
         // A repeated covered cell can make the stored row shorter than

@@ -26,6 +26,7 @@ use std::collections::HashSet;
 pub(in crate::format::docx) mod change;
 mod deletion;
 mod mark;
+pub(in crate::format::docx) mod stories;
 pub(in crate::format::docx) mod table;
 
 pub(in crate::format::docx) struct Insertion<'a> {
@@ -33,6 +34,7 @@ pub(in crate::format::docx) struct Insertion<'a> {
     pub(in crate::format::docx) metadata: Option<Metadata>,
 }
 
+#[derive(Clone)]
 pub(in crate::format::docx) struct Metadata {
     pub(in crate::format::docx) key: String,
     author: String,
@@ -197,9 +199,12 @@ fn identifiers(
 
 impl Metadata {
     fn attributes(&self, snapshot: &Snapshot) -> String {
+        self.attributes_in(snapshot.word_namespace())
+    }
+    fn attributes_in(&self, namespace: &str) -> String {
         let mut attributes = format!(
             r#"xmlns:w="{}" w:author="{}""#,
-            snapshot.word_namespace(),
+            namespace,
             escape_xml(&self.author)
         );
         if let Some(date) = &self.date {
@@ -290,60 +295,71 @@ pub(in crate::format::docx) fn publish(
             let reader = Reader::new(limits.revisions_value());
             let revisions = reader.main_xml(before)?;
             let mut ids = identifiers(&revisions);
-            let mut changes = Vec::new();
-            let mut wrappers = Vec::new();
-            let mut marks = mark::Cursor::new(&snapshot, inserts, &revisions);
-            for (meta, target) in inserts {
-                let id = ids(meta.id.as_ref())?;
-                let attributes = meta.attributes(&snapshot);
-                let (range, extend) = match *target {
-                    Target::Run(p, run) => marks
-                        .run(p, run, meta.id.is_none().then_some(&attributes))
-                        .map_err(|e| meta.refusal(e))?,
-                    Target::Paragraph(p, has_run) => {
-                        marks
-                            .insert(
-                                p,
-                                &attributes,
-                                mark::Break {
-                                    id,
-                                    has_run,
-                                    author: &meta.author,
-                                },
-                                &mut || ids(None),
-                                &mut changes,
-                            )
-                            .map_err(|e| meta.refusal(e))?;
-                        if !has_run {
-                            continue;
-                        }
-                        (
-                            snapshot.element_range(
-                                &paragraph_at(p).child(ElementStep::Run(Position::new(0))),
-                            )?,
-                            None,
-                        )
-                    },
-                };
-                if let Some(closing) = extend {
-                    wrappers.push((closing, Vec::new()));
-                } else {
-                    wrappers.push((
-                        range.start..range.start,
-                        format!(r#"<w:ins {attributes} w:id="{id}">"#).into_bytes(),
-                    ));
-                }
-                wrappers.push((range.end..range.end, b"</w:ins>".to_vec()));
-            }
-            // A paragraph with no properties starts at the same offset as its first run.
-            changes.extend(wrappers);
-            let after = main_part::splice(snapshot.xml_bytes(), changes, budget)?;
-            reader.main_xml(&after)?;
-            Ok(after)
+            insertions(&snapshot, inserts, &revisions, &mut ids, &reader, budget)
         },
     )
 }
 
 fn paragraph_at(at: Position) -> ElementPath {
     ElementPath::body().child(ElementStep::Paragraph(at))
+}
+
+fn insertions(
+    snapshot: &Snapshot,
+    inserts: &[(Metadata, Target)],
+    revisions: &[litchi_docx::revision::Revision],
+    ids: &mut dyn FnMut(Option<&(i64, String)>) -> Result<i64>,
+    reader: &Reader,
+    budget: usize,
+) -> Result<std::sync::Arc<Vec<u8>>> {
+    let mut changes = Vec::new();
+    let mut wrappers = Vec::new();
+    let mut marks = mark::Cursor::new(snapshot, inserts, revisions);
+    for (meta, target) in inserts {
+        let id = ids(meta.id.as_ref())?;
+        let attributes = meta.attributes(snapshot);
+        let (range, extend) = match *target {
+            Target::Run(p, run) => marks
+                .run(p, run, meta.id.is_none().then_some(&attributes))
+                .map_err(|e| meta.refusal(e))?,
+            Target::Paragraph(p, has_run) => {
+                marks
+                    .insert(
+                        p,
+                        &attributes,
+                        mark::Break {
+                            id,
+                            has_run,
+                            author: &meta.author,
+                        },
+                        &mut || ids(None),
+                        &mut changes,
+                    )
+                    .map_err(|e| meta.refusal(e))?;
+                if !has_run {
+                    continue;
+                }
+                (
+                    snapshot.element_range(
+                        &paragraph_at(p).child(ElementStep::Run(Position::new(0))),
+                    )?,
+                    None,
+                )
+            },
+        };
+        if let Some(closing) = extend {
+            wrappers.push((closing, Vec::new()));
+        } else {
+            wrappers.push((
+                range.start..range.start,
+                format!(r#"<w:ins {attributes} w:id="{id}">"#).into_bytes(),
+            ));
+        }
+        wrappers.push((range.end..range.end, b"</w:ins>".to_vec()));
+    }
+    // A paragraph with no properties starts at the same offset as its first run.
+    changes.extend(wrappers);
+    let after = main_part::splice(snapshot.xml_bytes(), changes, budget)?;
+    reader.main_xml(&after)?;
+    Ok(after)
 }

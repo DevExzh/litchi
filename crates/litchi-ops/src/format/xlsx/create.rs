@@ -9,7 +9,7 @@ use crate::options::OpenOptions;
 
 impl Xlsx {
     pub(crate) fn template_has_vba(&self) -> Result<bool> {
-        if self.template_extension() != Some("xltm") {
+        if self.required_extension() != Some("xltm") {
             return Ok(false);
         }
         self.0.owner.finish(|| {
@@ -27,16 +27,17 @@ impl Xlsx {
         })
     }
 
-    pub(crate) fn template_extension(&self) -> Option<&'static str> {
+    pub(crate) fn required_extension(&self) -> Option<&'static str> {
         let flavor = match &self.0.owner {
             super::XlsxOwner::Source(book) => book.flavor(),
             super::XlsxOwner::Eager(package) => package.workbook_ref().flavor(),
         };
-        flavor.is_template().then_some(if flavor.allows_macros() {
-            "xltm"
-        } else {
-            "xltx"
-        })
+        match (flavor.is_template(), flavor.allows_macros()) {
+            (true, true) => Some("xltm"),
+            (true, false) => Some("xltx"),
+            (false, true) => Some("xlsm"),
+            (false, false) => None,
+        }
     }
 }
 

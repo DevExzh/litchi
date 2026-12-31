@@ -12,6 +12,7 @@ mod model;
 mod package;
 pub(crate) mod pivots;
 mod source;
+mod totals;
 
 #[cfg(test)]
 mod tests;

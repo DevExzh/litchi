@@ -81,6 +81,32 @@ mod model_tests {
     }
 
     #[test]
+    fn excel_icon_threshold_uses_the_embedded_formula_length() {
+        use crate::leniency::{LayoutDefect, Tolerance, ToleranceReport};
+        use crate::raw::Limits;
+
+        // Excel wrote nine for a seven-byte $T$5 token in a BrtCFVO.
+        let mut data = numeric_cfvo_payload(7, 0.);
+        data[20..].copy_from_slice(&9u32.to_le_bytes());
+        data.extend_from_slice(&[7, 0, 0, 0, 0x44, 4, 0, 0, 0, 19, 0, 0, 0, 0, 0]);
+        assert!(Value::parse(&data, Limits::DEFAULT).is_err());
+        let mut report = ToleranceReport::default();
+        let mut parse = |bytes: &[u8]| {
+            Value::parse_with_tolerance(
+                bytes,
+                (1, 19),
+                &EmptyFormulaResolution,
+                Limits::DEFAULT,
+                3,
+                &mut Tolerance::recording(&mut report),
+            )
+        };
+        assert!(parse(&data[..data.len() - 1]).is_err());
+        assert_eq!(parse(&data).unwrap().value.as_deref(), Some("$T$5"));
+        assert_eq!(report.count(LayoutDefect::ConditionalFormulaLength), 1);
+    }
+
+    #[test]
     fn test_cfvo_parse_too_short() {
         let result = Value::parse(&[0x01], crate::raw::Limits::DEFAULT);
         assert!(result.is_err());
