@@ -33,9 +33,9 @@ use crate::transaction::{LimitKind, SemanticLimits};
 /// One equation object of a paragraph.
 #[derive(Debug)]
 pub(crate) struct Equation {
-    /// The CP of the field begin, for a main-story equation whose field
-    /// the field table holds; the leaf edit address.
-    pub(crate) start_cp: Option<u32>,
+    /// The stored separator locates the field for an edit. Queries only
+    /// need the run and storage, even in a paragraph full of equations.
+    separator_cp: Option<u32>,
     /// The `ObjectPool` storage number.
     pub(crate) storage_id: u32,
     /// The MTEF as LaTeX, when it decodes.
@@ -65,7 +65,6 @@ fn font_size_pt(run: Option<&litchi_doc::Run>) -> f64 {
 pub(super) fn equations(doc: &Doc, paragraph: &litchi_doc::Paragraph) -> Result<Vec<Equation>> {
     let reader = doc.reader()?;
     let mut found = Vec::new();
-    let mut fields = None;
     for run in paragraph.runs()? {
         let properties = run.properties();
         let Some(storage_id) = properties.pic_offset.filter(|_| properties.is_ole2) else {
@@ -74,18 +73,8 @@ pub(super) fn equations(doc: &Doc, paragraph: &litchi_doc::Paragraph) -> Result<
         if reader.equation_native(storage_id).is_none() {
             continue;
         }
-        if fields.is_none() {
-            fields = Some(super::marks::fields(doc)?);
-        }
-        let separator = run.cp_range().map(|range| range.start());
-        let start_cp = fields.as_ref().and_then(|fields| {
-            fields
-                .iter()
-                .find(|field| separator.is_some() && field.field.separator_cp == separator)
-                .map(|field| field.field.start_cp)
-        });
         found.push(Equation {
-            start_cp,
+            separator_cp: run.cp_range().map(|range| range.start()),
             storage_id,
             latex: run.mtef_equation_latex().map(Arc::from),
             font_size_pt: font_size_pt(Some(&run)),
@@ -320,10 +309,22 @@ fn target_equation<'f>(doc: &'f Doc, target: &TargetArg<'_>) -> Result<Option<No
     Ok((node.element_kind() == Kind::Equation).then_some(node))
 }
 
+impl Equation {
+    fn field_start(&self, doc: &Doc) -> Option<u32> {
+        let separator = self.separator_cp?;
+        doc.parsed()
+            .fields_table()?
+            .main_document_fields()
+            .iter()
+            .find(|field| field.separator_cp == Some(separator))
+            .map(|field| field.start_cp)
+    }
+}
+
 /// The leaf edit address of an equation node.
 fn start_cp(node: &Node<'_>) -> Result<u32> {
     match node.item() {
-        Item::Equation(equation) => equation.start_cp.ok_or_else(|| {
+        Item::Equation(equation) => equation.field_start(node.doc).ok_or_else(|| {
             error(
                 Code::UnsupportedType,
                 "DOC equations are written in ordinary main-story paragraphs",
@@ -483,7 +484,7 @@ impl Doc {
         let size = font_size_pt(covers(at).or_else(|| at.checked_sub(1).and_then(covers)));
         let index = equations(self, paragraph)?
             .iter()
-            .filter(|equation| equation.start_cp.is_some_and(|cp| cp < at))
+            .filter(|equation| equation.field_start(self).is_some_and(|cp| cp < at))
             .count();
         #[cfg(feature = "equation")]
         {

@@ -190,23 +190,13 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "add",
-            element: "notes",
-            context: "notes-page",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Supply one nonempty text line without surrounding whitespace",
-        reason: "Adding notes requires a notes master, so start with a presentation that has one and use set for existing notes.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "remove",
             element: "notes",
             context: "notes-page",
         },
         code: Code::UnsupportedCapability,
         follow_up: "Select one notes page",
-        reason: "Notes shared by slides or missing a slide reference cannot be detached, so repair the references in PowerPoint first.",
+        reason: "If more than two slides share a page or the notes lack a matching slide reference, repair the links in PowerPoint before removing notes.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -327,16 +317,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedCapability,
         follow_up: "Use one valid timing record per slide",
         reason: "A transition speed needs an effect, so set the effect before or alongside the speed.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "shape",
-            context: "native-shape-preservation",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPT nested shape and dependent text edits",
-        reason: "To change the text or position of a group member, set ungroup=true on the group first.",
     },
 ];
 

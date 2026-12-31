@@ -4,12 +4,17 @@
 use super::{Frame, fixed};
 use crate::odraw::ShapeExt as _;
 use crate::odraw::{self, Flags, Shape, prop::Id};
-use crate::shapes::shape_enum::{GroupShape, TableShape};
+use crate::shapes::{
+    GroupTransform,
+    shape_enum::{GroupShape, TableShape},
+};
 use crate::slide_order::{
     DrawingChange, Error, Position, Result, Transaction, add_shape, blank, drawing, records,
     stacking::identity,
 };
 use crate::{RecordType, record_wire as wire, writer::escher};
+
+pub(super) mod member;
 
 const ROOT: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 
@@ -45,7 +50,7 @@ fn relocate(
         match wire::record_type(field)? {
             0xf00a => {
                 let mut flags = shape.flags() ^ mirrors;
-                flags.set(Flags::CHILD, rotation.is_none());
+                flags.set(Flags::CHILD, wire::record_type(anchor)? == 0xf00f);
                 data.extend_from_slice(&field[..12]);
                 data.extend_from_slice(&flags.bits().to_le_bytes());
             },
@@ -97,6 +102,7 @@ pub(super) fn promote(
     record: &[u8],
     group: &Shape<'_>,
     projected: &GroupShape<'static>,
+    lone: Option<Lone>,
     output: &mut Vec<u8>,
 ) -> Result<()> {
     if !group.interactions()?.is_empty() {
@@ -127,7 +133,14 @@ pub(super) fn promote(
             .next()
             .filter(|s| s.id() == id)
             .ok_or_else(ambiguous)?;
+        if lone.is_some_and(|l| l.removed == id) {
+            continue;
+        }
         let (anchor, angle, flips) = frame.promote(bounds, shape)?;
+        let anchor = match lone {
+            Some(l) if group.flags().contains(Flags::CHILD) => l.place(shape, angle)?,
+            _ => anchor,
+        };
         // A scaled table now uses slide coordinates. Match its original
         // child index and ID even when the reader omitted another member.
         let resize = tables
@@ -138,10 +151,15 @@ pub(super) fn promote(
                         || i64::from(t.height()) != anchor.height())
             })
             .map(|t| (t, anchor));
+        let anchor = if lone.is_some() && group.flags().contains(Flags::CHILD) {
+            wire::encode(0xf00f, 0, 0, &anchor.data().to_bytes())?
+        } else {
+            anchor.to_bytes()
+        };
         output.extend_from_slice(&relocate(
             child,
             shape,
-            &anchor.to_bytes(),
+            &anchor,
             flips,
             Some((angle, DrawingChange::member_adjustments(group, shape)?)),
             resize,
@@ -151,6 +169,29 @@ pub(super) fn promote(
         return Err(ambiguous());
     }
     Ok(())
+}
+
+/// The member left when all others are gone, and the coordinates of the
+/// dissolving group and of its parent.
+#[derive(Clone, Copy)]
+pub(super) struct Lone {
+    removed: u32,
+    outer: GroupTransform,
+    inner: GroupTransform,
+}
+
+impl Lone {
+    // Unequal parent scales do not commute with the dissolving group's
+    // turn, so go through the member's box on the slide.
+    fn place(self, shape: &Shape<'_>, angle: i32) -> Result<crate::Anchor> {
+        let a = odraw::logical_anchor(shape)?.ok_or_else(ambiguous)?;
+        let before = shape.props().get_int(Id::Rotation).unwrap_or_default();
+        let slide = self.inner.project(
+            [a.left(), a.top(), a.width(), a.height()].map(f64::from),
+            before,
+        );
+        member::stored(self.outer.local(slide, angle), angle)
+    }
 }
 
 impl Transaction {

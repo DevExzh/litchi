@@ -8,6 +8,7 @@
 
 mod flip;
 mod language;
+mod member;
 mod paragraph;
 mod ruler;
 mod run;
@@ -427,6 +428,17 @@ impl Transaction {
     ) -> Result<()> {
         self.require_position(target.slide())?;
         let (shape_id, owner) = self.table_cell_ids(target, row, column, false)?;
+        self.set_inline_text(target, (shape_id, owner, row, column), text, false)
+    }
+
+    // `owner` names the table when the text belongs to one of its cells.
+    fn set_inline_text(
+        &mut self,
+        target: crate::text_edit::Target,
+        cell: (u32, Option<u32>, Position, Position),
+        text: &str,
+        create: bool,
+    ) -> Result<()> {
         let mut repairs = crate::ToleranceReport::default();
         let mut warnings = Vec::new();
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
@@ -435,8 +447,9 @@ impl Transaction {
             Ok(Replacement {
                 slide: super::table::metro::rewrite_text(
                     slide.bytes,
-                    (shape_id, owner, row, column),
+                    cell,
                     text,
+                    create,
                     &mut repairs,
                     (target.slide(), &mut warnings),
                 )?,
@@ -447,7 +460,7 @@ impl Transaction {
             0,
             crate::leniency::DefectLocation {
                 persist_id: Some(persist_id),
-                shape_id: Some(shape_id),
+                shape_id: Some(cell.0),
             },
         );
         self.edit_report.append(&repairs);
@@ -626,12 +639,13 @@ impl Transaction {
         range: std::ops::Range<usize>,
         style: &crate::text_edit::TextStyle,
     ) -> Result<()> {
-        self.style_range(target, cell, range, style, false)
+        self.style_range(target, &[], cell, range, style, false)
     }
 
     fn style_range(
         &mut self,
         target: crate::text_edit::Target,
+        members: &[usize],
         cell: Option<(Position, Position)>,
         range: std::ops::Range<usize>,
         style: &crate::text_edit::TextStyle,
@@ -690,10 +704,7 @@ impl Transaction {
         let id = if let Some((row, column)) = cell {
             self.table_cell_ids(target, row, column, true)?.0
         } else {
-            let shape = slide
-                .shapes()?
-                .get(target.shape().get())
-                .ok_or_else(missing_record)?;
+            let shape = super::stacking::selected(&slide, target, members)?;
             if pf.bullet.is_some()
                 && shape
                     .as_textbox()
