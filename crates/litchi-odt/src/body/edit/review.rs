@@ -157,7 +157,7 @@ struct Selected<'a> {
 /// Deleted content may include a paragraph boundary. Audit each token
 /// before joining it to the live paragraph. Publication checks the complete
 /// document with its original namespace bindings.
-fn fragment(value: &str) -> Result<AuthoredXmlFragment> {
+fn fragment(edits: &mut BodyEdits, body: Body<'_>, value: &str) -> Result<AuthoredXmlFragment> {
     use quick_xml::events::Event;
     let mut out = AuthoredXmlFragment::deletion();
     if value.is_empty() {
@@ -173,8 +173,18 @@ fn fragment(value: &str) -> Result<AuthoredXmlFragment> {
         let token = &value[start..end];
         let part = match event {
             Event::Eof => break,
+            Event::Start(tag) if body.prefixes().is(tag.name().as_ref(), Ns::Text, "note") => {
+                let mut note = token.to_owned();
+                edits.restore_note_id(body, &mut note);
+                AuthoredXmlFragment::start_tag(note)
+            },
             Event::Start(_) => AuthoredXmlFragment::start_tag(token),
             Event::End(_) => AuthoredXmlFragment::end_tag(token),
+            // Flat Writer documents indent block children of deleted notes.
+            Event::Text(_) if token.trim().is_empty() && token.contains('\n') => {
+                start = end;
+                continue;
+            },
             Event::Text(_) if token == " " => AuthoredXmlFragment::text("&#32;"),
             Event::Text(_) | Event::GeneralRef(_) => AuthoredXmlFragment::text(token),
             _ => AuthoredXmlFragment::markup(token),
@@ -187,7 +197,7 @@ fn fragment(value: &str) -> Result<AuthoredXmlFragment> {
 
 impl BodyEdits {
     fn replace_revision(&mut self, body: Body<'_>, range: Range<usize>, bytes: &str) -> Result<()> {
-        let fragment = fragment(bytes)?;
+        let fragment = fragment(self, body, bytes)?;
         let id = NodeId(u32::MAX - (self.reviews.len() + self.fields.len()) as u32);
         self.claim(body, id, range.clone(), Claim::Whole)?;
         self.reviews.push((range, fragment));
@@ -229,7 +239,8 @@ impl BodyEdits {
                 self.replace_revision(body, span, "")?;
             }
         }
-        let mut open = None;
+        let mut open: Option<(std::borrow::Cow<'_, str>, Range<usize>, Node<'_>)> = None;
+        let mut nested = Vec::new();
 
         for (marker, parent, direct) in &index.markers {
             let mut span = source(marker);
@@ -244,8 +255,36 @@ impl BodyEdits {
             }
             let id =
                 xml::attribute(tag, prefixes, Ns::Text, "change-id").ok_or_else(unsupported)?;
-            if open.as_ref().is_some_and(|(held, _, _)| held != &id) {
-                return Err(unsupported());
+            if let Some((held, _, _)) = &open {
+                // An inserted footnote can have its own tracked insertions.
+                // Rejecting both removes the outer range exactly once.
+                if held != &id {
+                    let insertion = Some(ChangeType::Insertion);
+                    if selected
+                        .get(held.as_ref())
+                        .and_then(Option::as_ref)
+                        .map(|c| c.kind)
+                        != insertion
+                    {
+                        return Err(unsupported());
+                    }
+                    let Some(Some(inner)) = selected.get_mut(id.as_ref()) else {
+                        return Err(unsupported());
+                    };
+                    if inner.kind != ChangeType::Insertion {
+                        return Err(unsupported());
+                    }
+                    inner.found = true;
+                    match xml::tag_name_local(name.as_bytes()) {
+                        b"change-start" => nested.push(id),
+                        b"change-end" if nested.pop().as_ref() == Some(&id) => {},
+                        _ => return Err(unsupported()),
+                    }
+                    continue;
+                }
+                if !nested.is_empty() {
+                    return Err(unsupported());
+                }
             }
             let Some(Some(change)) = selected.get_mut(id.as_ref()) else {
                 continue;

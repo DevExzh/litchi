@@ -276,3 +276,38 @@ fn packaged_review_keeps_manifest_spelling_and_exact_undo() {
         );
     }
 }
+
+#[test]
+fn writer_changes_in_notes_with_empty_creators() {
+    let file = super::open("odt/note-tracked-changes.fodt");
+    assert_eq!(file.query("revision").unwrap().count(), 53);
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.message().contains("tracked changes"))
+    );
+    for action in ["accept", "reject"] {
+        let result = review(&file, "/revision", action);
+        assert_eq!(result.query("revision").unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn dump_skips_damaged_history_without_reading_its_changes() {
+    let doc = document(
+        BOLD,
+        &format!(
+            "{CHANGES}{}",
+            BODY.replace("change-id=\"new\"", "change-id=\"unknown\"")
+        ),
+    );
+    assert!(doc.get("/revision[1]").is_err());
+    let dump = doc.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("tracked changes"))
+    );
+}

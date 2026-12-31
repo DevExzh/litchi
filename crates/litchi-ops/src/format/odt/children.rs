@@ -192,3 +192,14 @@ impl<'f> Iterator for Children<'f> {
         }
     }
 }
+
+impl<'f> Node<'f> {
+    /// Dump uses only the structural children. The declaration count
+    /// already tells it whether to warn about omitted revision history.
+    pub(crate) fn dump_children(&self) -> crate::node::Children<'_, 'f> {
+        match Children::listing(self, KindSet::ALL, KindSet::EMPTY) {
+            Ok(list) => crate::node::Children::odt(list),
+            Err(error) => crate::node::Children::failed(error),
+        }
+    }
+}

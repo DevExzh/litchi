@@ -99,6 +99,9 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                     ));
                 }
                 if let Some(change) = active.as_mut() {
+                    // The empty element is a child at the same depth as
+                    // its start/end spelling, including Writer's empty creator.
+                    change.depth = checked_semantic_depth(change.depth, "changed region")?;
                     process_change_declaration_empty(
                         &reader,
                         element,
@@ -107,6 +110,7 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                         dc_element,
                         change,
                     )?;
+                    change.depth -= 1;
                 }
             },
             Event::Empty(ref element)

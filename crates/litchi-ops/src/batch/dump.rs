@@ -1212,6 +1212,12 @@ impl Out {
 /// leave the format of a child the view lists at depth 0 unread (PPTX
 /// slides), so the walk asks for one more level.
 fn children<'n, 'f>(node: &'n Node<'f>) -> crate::node::Children<'n, 'f> {
+    #[cfg(feature = "odt")]
+    if let Node::Odt(root) = node
+        && root.element_kind() == crate::format::odt::Kind::Document
+    {
+        return root.dump_children();
+    }
     node.view_with(ViewOptions::DEFAULT.depth(2)).children()
 }
 
