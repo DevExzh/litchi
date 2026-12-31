@@ -366,19 +366,11 @@ fn heading_controls_and_inline_content_replay() {
                     .all(|r| matches!(r, ItemResult::Applied(_)))
             );
             assert_eq!(text(copy.file(), "/body/p[1]"), "keep me");
-            if !index.is_empty() {
-                assert_eq!(text(copy.file(), "/body/h[1]"), "A\nB\tC   D");
-                assert_eq!(
-                    copy.file().query("heading").unwrap().count(),
-                    file.query("heading").unwrap().count()
-                );
-            } else {
-                assert!(
-                    dump.warnings()
-                        .iter()
-                        .any(|w| w.message().contains("heading"))
-                );
-            }
+            assert_eq!(text(copy.file(), "/body/h[1]"), "A\nB\tC   D");
+            assert_eq!(
+                copy.file().query("heading").unwrap().count(),
+                file.query("heading").unwrap().count()
+            );
         }
     }
     for kind in ["h", "heading"] {
