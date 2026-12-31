@@ -13,9 +13,7 @@ pub(super) fn parse_track_changes(content: &str) -> Result<Vec<TrackChange>> {
 
 pub(super) fn parse_tracked_changes(content: &str) -> Result<TrackedChanges> {
     let mut tracked = codec::parse_change_declarations(content, false)?;
-    if let Some(problem) = codec::correlate_change_ranges(content, &mut tracked.changes)? {
-        return Err(litchi_core::Error::InvalidFormat(problem));
-    }
+    codec::correlate_change_ranges(content, &mut tracked.changes, false)?;
     Ok(tracked)
 }
 

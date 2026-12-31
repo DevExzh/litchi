@@ -541,6 +541,7 @@ fn append_change_declaration_text(change: &mut ActiveTrackedChange, value: &str)
 pub(crate) fn correlate_change_ranges(
     content: &str,
     changes: &mut Vec<TrackChange>,
+    allow_incomplete: bool,
 ) -> Result<Option<String>> {
     let change_types: HashMap<String, ChangeType> = changes
         .iter()
@@ -694,24 +695,29 @@ pub(crate) fn correlate_change_ranges(
             "incomplete change-range XML structure".to_string(),
         ));
     }
-    let incomplete = if ranges.pending.is_empty() {
-        None
-    } else {
-        changes
+    let incomplete = if let Some(id) = ranges.pending.keys().min() {
+        // Both readers identify the same unclosed range, independently of
+        // declaration order. The strict parser keeps its original error.
+        let Some((i, change)) = changes
             .iter()
             .enumerate()
-            .find(|(_, c)| ranges.pending.contains_key(&c.id))
-            .map(|(i, c)| {
-                format!(
-                    "unclosed text:change-start for /revision[{}] ({})",
-                    i + 1,
-                    c.review_label()
-                )
-            })
-    };
-    if incomplete.is_some() {
+            .find(|(_, c)| &c.id == id)
+            .filter(|_| allow_incomplete)
+        else {
+            return Err(Error::InvalidFormat(format!(
+                "unclosed text:change-start for '{id}'"
+            )));
+        };
+        let message = format!(
+            "unclosed text:change-start for /revision[{}] ({})",
+            i + 1,
+            change.review_label()
+        );
         changes.retain(|c| !ranges.pending.contains_key(&c.id));
-    }
+        Some(message)
+    } else {
+        None
+    };
     for change in changes {
         if (change.change_type != ChangeType::Deletion || change.content.is_empty())
             && let Some(completed) = ranges.completed.remove(&change.id)

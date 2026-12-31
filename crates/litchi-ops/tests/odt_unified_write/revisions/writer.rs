@@ -496,3 +496,24 @@ fn removing_a_tracked_row_moves_formula_addresses_with_the_surviving_cells() {
         assert_eq!(text(&result, "/body/tbl[1]/tr[1]/tc[2]"), "42");
     }
 }
+
+#[test]
+fn the_warning_uses_the_smallest_unclosed_id_and_its_own_declaration_path() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes xmlns:dc="http://purl.org/dc/elements/1.1/"><text:changed-region text:id="zzz"><text:insertion><office:change-info><dc:creator>Bob</dc:creator></office:change-info></text:insertion></text:changed-region><text:changed-region text:id="aaa"><text:insertion><office:change-info><dc:creator>Ada</dc:creator></office:change-info></text:insertion></text:changed-region></text:tracked-changes><text:p><text:change-start text:change-id="zzz"/>first<text:change-start text:change-id="aaa"/>second</text:p>"#,
+    );
+    let error = file
+        .set(
+            "/revision",
+            litchi_ops::Props::from_wire([("action", "reject")]),
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("/revision[2] (insertion aaa by Ada)"),
+        "{}",
+        error.message()
+    );
+}

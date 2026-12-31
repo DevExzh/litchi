@@ -18,7 +18,7 @@ impl Index {
             return Ok(&held.0);
         }
         let mut changes = codec::parse_change_declarations(xml, true)?;
-        let problem = codec::correlate_change_ranges(xml, &mut changes.changes)?;
+        let problem = codec::correlate_change_ranges(xml, &mut changes.changes, true)?;
         Ok(&self.changes.get_or_init(|| (changes, problem)).0)
     }
 }
