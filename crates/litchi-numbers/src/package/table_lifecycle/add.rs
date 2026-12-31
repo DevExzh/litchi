@@ -130,6 +130,7 @@ pub(super) fn add_table(source: &Package, request: &Request<'_>) -> Result<Publi
             create::fresh(&mut working, shape, sheet, &component, &styles)?
         },
     };
+    graph.complete_storage(&mut working, request.rows)?;
     let limits = working.archive_limits();
 
     // Attach to the sheet's drawables.

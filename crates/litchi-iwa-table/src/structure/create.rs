@@ -22,6 +22,8 @@
 //! its host does. No clock or randomness is consulted: identities derive
 //! from the registry payload and the allocated identifiers.
 
+mod storage;
+
 use std::collections::HashMap;
 
 use litchi_iwa_common::wire::{parse_wire_view, transform_length_delimited_field};
@@ -418,7 +420,19 @@ pub fn fresh<P: TableLeaf>(
     let limits = working.archive_limits();
     let mut inserted = Vec::with_capacity(objects.len());
     let mut origins = HashMap::with_capacity(objects.len());
-    for object in objects {
+    for mut object in objects {
+        // The bootstrap tile records whole-table maxima. Multi-strip grids
+        // use zeroes in these legacy slots, as emptied templates do.
+        if object.identifier == ids.tile && request.rows > 256 {
+            object.payload = table_create::empty_storage(
+                table_create::Role::Tile,
+                &object.payload,
+                request.rows,
+                request.columns,
+                ids.model,
+            )
+            .map_err(write_fault)?;
+        }
         let mut built = new_object(
             object.identifier,
             None,
