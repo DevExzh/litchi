@@ -52,3 +52,18 @@ fn a_shorter_replacement_cannot_leave_an_insertion_at_a_stale_offset() {
         Err(litchi_rtf::edit::Error::Refused(_))
     ));
 }
+
+#[test]
+fn rejecting_changes_cannot_revive_an_insertion_removed_in_the_same_run() {
+    use litchi_rtf::review::DeletionStory::{Comment, Field};
+    for changes in [r"\revised\deleted", r"\deleted\revised"] {
+        let s = r#"{\rtf1 A{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt First{@ Old}Last}}B{\*\atnid A}{\*\atnauthor Ada}\chatn{\*\annotation First{@ Old}Last}}"#.replace('@', changes);
+        let file = Package::from_bytes(s.as_bytes()).unwrap();
+        assert_eq!(file.annotations()[0].text, "FirstLast");
+        assert_eq!(file.fields()[0].result, "FirstLast");
+        for story in [Field(0), Comment(0)] {
+            assert!(file.story_deletions(story).is_empty(), "{story:?}");
+        }
+        assert_eq!(file.to_bytes().unwrap(), s.as_bytes());
+    }
+}

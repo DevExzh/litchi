@@ -9,6 +9,7 @@ use crate::review::{DeletedRun, DeletionStory};
 #[derive(Clone, Copy, Default)]
 pub(super) struct Deletion {
     pub(super) active: bool,
+    inserted: bool,
     pub(super) format: LinkFormat,
     pub(super) author: Option<i32>,
     pub(super) date: Option<i32>,
@@ -18,6 +19,8 @@ impl Deletion {
     pub(super) fn inherited(state: &State) -> Self {
         Self {
             active: state.revision_type == Some(crate::RevisionType::Deletion),
+            inserted: state.revision_overlap
+                || state.revision_type == Some(crate::RevisionType::Insertion),
             format: LinkFormat::inherited(state.formatting),
             author: state.revision_author_id,
             date: state.revision_date,
@@ -26,9 +29,11 @@ impl Deletion {
 
     pub(super) fn control(&mut self, control: &C<'_>) {
         match *control {
+            C::Revised(on) => self.inserted = on,
             C::Deleted(active) if active != self.active => {
                 *self = Self {
                     active,
+                    inserted: self.inserted,
                     format: self.format,
                     ..Self::default()
                 }
@@ -51,6 +56,10 @@ impl Deletion {
         preceding_events: usize,
         text: &str,
     ) {
+        // Rejecting a deletion of an insertion also rejects the insertion.
+        if self.inserted {
+            return;
+        }
         if let Some(last) = runs.last_mut()
             && last.position == position
             && last.preceding_events == preceding_events
@@ -94,7 +103,6 @@ impl Parser<'_> {
             return Ok(false);
         };
         let deletion = Deletion::inherited(state);
-        let overlap = state.revision_overlap;
         let (position, events) = match state.destination {
             super::Destination::Header | super::Destination::Footer => (
                 self.current_hf_story_offset + usize::from(pending_break),
@@ -125,9 +133,7 @@ impl Parser<'_> {
             },
             _ => return Ok(false),
         };
-        if !overlap {
-            deletion.record(runs, position, events, text);
-        }
+        deletion.record(runs, position, events, text);
         Ok(true)
     }
 }
@@ -157,7 +163,9 @@ impl Scope {
                     self.current = saved;
                 }
             },
-            Some(Token::Control(c)) if self.current.active || matches!(c, C::Deleted(true)) => {
+            Some(Token::Control(c))
+                if self.current.active || matches!(c, C::Deleted(true) | C::Revised(_)) =>
+            {
                 if self.stack.last().is_none_or(|&(level, _)| level != depth) {
                     self.stack.push((depth, self.current));
                 }
