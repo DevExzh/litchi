@@ -18,6 +18,16 @@ impl Planner<'_> {
         let mut added = String::new();
         for (i, label) in [&shape.title, &shape.description].into_iter().enumerate() {
             let Some(value) = values[i] else { continue };
+            if i == 1
+                && shape.content() == FrameContent::Image
+                && label.is_none()
+                && shape.title() == Some(value)
+                && values[0].is_none_or(|title| title == value)
+            {
+                // Without a description, alt reads the title. A simultaneous
+                // title change needs a real description to keep the old alt.
+                continue;
+            }
             if let Some(child) = label {
                 if child.text.as_ref() == value {
                     continue;
@@ -39,7 +49,9 @@ impl Planner<'_> {
                 // A group or shape can shadow the root's SVG prefix.
                 // Keep the existing picture and table alt markup.
                 let (svg, binding) = match (&self.scene.prefixes.svg, shape.content()) {
-                    (Some(prefix), FrameContent::Image | FrameContent::Table) => {
+                    (Some(prefix), FrameContent::Image | FrameContent::Table)
+                        if i == 1 || shape.content() == FrameContent::Table =>
+                    {
                         (prefix.as_str(), "")
                     },
                     _ => (

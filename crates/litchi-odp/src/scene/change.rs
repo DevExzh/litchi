@@ -444,6 +444,7 @@ impl<'a> Planner<'a> {
         story: &Story,
         text: &str,
         paragraph_style: Option<&str>,
+        run_style: Option<&str>,
     ) -> Result<String> {
         let prefix = self.text_prefix()?;
         let (wrappers, start, end) = match story.paragraphs.first() {
@@ -463,6 +464,10 @@ impl<'a> Planner<'a> {
                 )
             },
         };
+        let span = run_style.map(|name| {
+            let name = escape_attribute(name);
+            format!(r#"<{prefix}:span {prefix}:style-name="{name}">"#)
+        });
         let mut out = String::with_capacity(text.len() + 64);
         let (outer, inner) = match wrappers.split_first() {
             Some((outer, inner)) => (Some(outer), inner),
@@ -476,7 +481,15 @@ impl<'a> Planner<'a> {
                 out.push_str(&template(&self.xml[wrapper.start_tag.clone()])?);
             }
             out.push_str(&start);
+            if let Some(span) = &span {
+                out.push_str(span);
+            }
             super::markup::append_text(&mut out, prefix, line)?;
+            if span.is_some() {
+                out.push_str("</");
+                out.push_str(prefix);
+                out.push_str(":span>");
+            }
             out.push_str("</");
             out.push_str(&end);
             out.push('>');
@@ -505,7 +518,14 @@ impl<'a> Planner<'a> {
         if let Some(paragraph) = story.paragraphs.iter().find(|p| !p.objects.is_empty()) {
             return Err(dropped(&paragraph.objects[0].1));
         }
-        let markup = self.story_markup(story, text, None)?;
+        // PowerPoint often puts the character formatting solely on a span.
+        // Carry its style, without copying the span's identity or a link.
+        let run_style = if reference.cell.is_none() && reference.object.scope == Scope::Page {
+            story.first_run_style()
+        } else {
+            None
+        };
+        let markup = self.story_markup(story, text, None, run_style)?;
         if let Some(empty) = &story.empty {
             return self.expand(empty.clone(), &markup);
         }

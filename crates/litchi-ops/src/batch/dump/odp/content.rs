@@ -28,6 +28,7 @@ impl Content {
     pub(super) fn labels(
         &mut self,
         path: &str,
+        kind: &str,
         ordinal: usize,
         object: &litchi_odp::scene::Object,
     ) -> bool {
@@ -46,7 +47,7 @@ impl Content {
         }
         if !props.is_empty() {
             let mut set = BatchItem::new("set");
-            set.path = Some(format!("{path}/shape[{ordinal}]").into());
+            set.path = Some(format!("{path}/{kind}[{ordinal}]").into());
             set.props = Some(props);
             self.labels.push(set);
         }
