@@ -19,7 +19,7 @@ use litchi_xlsx::{self as xlsx, HeightAt, RowAt, WidthAt};
 
 use super::node::Node;
 use super::spec::{COLUMN_WRITE_TABLE, Kind, ROW_WRITE_TABLE};
-use super::write::{Commit, edit_with_snapshot_limit};
+use super::write::{Commit, bands::Fill, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::dimensions::Setter;
@@ -55,6 +55,8 @@ pub(crate) static COLUMN_CAPABILITY_PROPS: &[PropSpec] = &{
         AUTOFIT.readable(),
         name,
         super::spec::COLUMN_PROPS[5],
+        super::spec::BAND_PROPS[0],
+        super::spec::BAND_PROPS[1],
     ]
 };
 
@@ -79,16 +81,16 @@ struct ColumnAssignments {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum DimensionKind {
+pub(super) enum DimensionKind {
     Row,
     Column,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct DimensionTarget {
-    kind: DimensionKind,
-    sheet: usize,
-    index: u32,
+pub(super) struct DimensionTarget {
+    pub(super) kind: DimensionKind,
+    pub(super) sheet: usize,
+    pub(super) index: u32,
 }
 
 struct ResolvedDimensions {
@@ -123,6 +125,8 @@ pub(crate) fn try_set_dimensions(
         let Some(resolved) = resolve_targets(file, target, limits)? else {
             return Ok(None);
         };
+        let fill = Fill::split(file, props);
+        let props = fill.as_ref().map_or(props, |f| &f.layout);
         let (charge, assignments) = match resolved.kind {
             DimensionKind::Row => {
                 let assignments = admit_rows(props)?;
@@ -139,6 +143,7 @@ pub(crate) fn try_set_dimensions(
                 )
             },
         };
+        let charge = if props.is_empty() { 0 } else { charge };
         check_target_count(resolved.targets.len(), charge, limits)?;
 
         let source = file.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
@@ -155,6 +160,17 @@ pub(crate) fn try_set_dimensions(
             DimensionAssignments::Column(a) => a.format.as_ref(),
             _ => None,
         };
+        if let Some(fill) = &fill {
+            fill.stage(
+                &source,
+                &mut edit,
+                &resolved.targets,
+                format.map(|(_, code)| code),
+                charge * resolved.targets.len(),
+                limits,
+            )
+            .map_err(|e| fill.error(e))?;
+        }
         let result = if let Some((_, code)) = format {
             let targets = resolved
                 .targets
@@ -170,6 +186,24 @@ pub(crate) fn try_set_dimensions(
             edit.commit()
         };
         let native = result.map_err(|err| {
+            if let Some(fill) = &fill {
+                if matches!(err, xlsx::Error::EditBlocked { .. }) {
+                    return fill.error(native_error(err));
+                }
+                if matches!(
+                    err,
+                    xlsx::Error::ColumnEditBlocked {
+                        reason: xlsx::ColumnEditBlock::MarkupCompatibility,
+                        ..
+                    }
+                ) && let Some((key, _)) = props.iter().next()
+                {
+                    return property_error(
+                        Error::new(Code::UnsupportedProperty, err.to_string()),
+                        key,
+                    );
+                }
+            }
             if let Some((key, _)) = format
                 && matches!(
                     err,
@@ -202,7 +236,11 @@ pub(crate) fn try_set_dimensions(
             {
                 return property_error(Error::new(Code::UnsupportedProperty, err.to_string()), key);
             }
-            native_error(err)
+            let error = native_error(err);
+            match &fill {
+                Some(fill) => fill.error(error),
+                None => error,
+            }
         })?;
         Commit::from_native_with_limit(file, source, native, limits.max_snapshot_bytes()).map(Some)
     })();
