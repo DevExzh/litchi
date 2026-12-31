@@ -166,3 +166,22 @@ fn private_strips_fit_the_registry_of_a_million_row_table() {
     let restored = added.file().remove("/sheet[1]/table[2]").unwrap();
     check(&restored, "/sheet[1]", "tableCount", "1");
 }
+
+#[test]
+fn imported_formula_can_read_the_entire_preceding_strip() {
+    let file = create(FileFormat::Numbers)
+        .unwrap()
+        .apply(table(257))
+        .unwrap();
+    let csv = "1\n".repeat(256) + "=SUM(A1:A256)";
+    let imported = file
+        .file()
+        .import(
+            "/sheet[1]/table[2]",
+            csv.as_bytes(),
+            &litchi_ops::import::Options::csv().formulas(true),
+        )
+        .unwrap();
+    let reopened = open_bytes(imported.file().to_bytes().unwrap()).unwrap();
+    check(&reopened, "/sheet[1]/table[2]/A257", "cachedValue", "256");
+}
