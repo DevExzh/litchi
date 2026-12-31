@@ -87,7 +87,7 @@ fn with_links_ppt_exposes_slide_timing_and_advance_mode() {
         assert_eq!(transition.transition_type, TransitionType::None);
         assert_eq!(transition.speed, TransitionSpeed::Medium);
         assert_eq!(transition.advance_mode, AdvanceMode::OnClick);
-        assert_eq!(transition.advance_time_ms, None);
+        assert_eq!(transition.advance_time_ms, Some(1024));
 
         let timing = slides[0].timing().expect("slide 1 has timing");
         assert_eq!(timing.advance_time_ms, 1024);

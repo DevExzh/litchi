@@ -49,7 +49,7 @@ pub fn parse_transition(record: &Record) -> Result<TransitionInfo> {
     transition.speed = parse_transition_speed(effect_speed);
     // PowerPoint can retain a delay after automatic advance is disabled.
     let automatic = flags & (1 << 10) != 0;
-    transition.advance_time_ms = automatic.then_some(slide_time);
+    transition.advance_time_ms = (automatic || slide_time != 0).then_some(slide_time);
     transition.advance_mode = parse_advance_mode(flags, automatic);
     transition.loop_sound = (flags & 0x40) != 0;
 

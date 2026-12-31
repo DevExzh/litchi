@@ -27,9 +27,10 @@ impl Timings {
         {
             return false;
         }
+        let inactive_delay = !timing.auto_advance && timing.advance_time_ms != 0;
         self.0.push((item, speed, timing));
         // The timing can be replayed even if sound or other flags cannot.
-        data[4..8] == [0; 4] && data[10] & !5 == 0 && data[11] & !4 == 0
+        !inactive_delay && data[4..8] == [0; 4] && data[10] & !5 == 0 && data[11] & !4 == 0
     }
 
     pub(super) fn write(self, out: &mut Out, history: &History, uncertain: bool) {
