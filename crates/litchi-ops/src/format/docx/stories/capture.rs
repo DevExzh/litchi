@@ -68,8 +68,8 @@ impl Stories {
         let mut stories = Self::collect(doc, number, losses, selection)?;
         if selection == Selection::Styled
             && let Some(stories) = &mut stories
+            && let Some(styles) = super::super::parts::styles(doc)?
         {
-            let styles = super::super::parts::styles(doc)?.ok_or_else(invalid)?;
             stories.xml("styles".into(), styles.xml(), number)?;
             if let Some(theme) = doc.theme_xml()? {
                 stories.xml("theme".into(), &theme, number)?;
@@ -79,7 +79,7 @@ impl Stories {
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
         if let Some(stories) = &mut stories {
-            stories.preferences(doc)?;
+            stories.preferences(doc, losses, selection)?;
             super::admission::check(&stories.props, None, &super::part("document.xml")?, None)?;
         }
         Ok(stories)
@@ -528,6 +528,13 @@ impl Stories {
         1 + usize::from(!self.settings.is_empty())
     }
 
+    pub(crate) fn related_table(&self) -> bool {
+        self.props.iter().any(|(key, value)| {
+            PARTS.iter().any(|p| key.as_str().starts_with(p.0))
+                && value.as_text().is_some_and(|xml| xml.contains("tbl"))
+        })
+    }
+
     pub(crate) fn has_styles(&self) -> bool {
         self.props.get(Key::wire("styles")).is_some()
     }
@@ -734,6 +741,7 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
+    pub(super) mode: bool,
     kinds: [(usize, &'static str, usize); 16],
     pub(crate) additional: bool,
     pub(crate) independent: bool,
@@ -771,6 +779,9 @@ impl Losses {
         kept: Option<&Stories>,
         warn: &mut dyn FnMut(String),
     ) {
+        if self.mode {
+            warn("dump skipped an unsupported Word compatibility mode".into());
+        }
         for (flag, name) in [
             (HEADER, "headers and footers"),
             (FOOTNOTE, "footnotes"),

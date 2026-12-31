@@ -623,11 +623,17 @@ pub(super) fn document(
         Some(_) => Selection::All,
     };
     let format = out.format;
-    let styled = doc.has_styled_tables()?;
+    let mut styled = doc.dump_layout()?;
+    if !styled {
+        prepare(out, doc, selection)?;
+        styled = out.docx_stories.as_ref().is_some_and(|s| s.related_table());
+    }
     if styled && selection == Selection::All && packed(out, doc, root, Selection::Styled)? {
         return Ok(());
     }
-    prepare(out, doc, selection)?;
+    if styled && out.docx_stories.is_none() {
+        prepare(out, doc, selection)?;
+    }
     super::document(out, root, format)?;
     // If even the required cell commands cannot fit, try all tables in
     // the same checked import. Rebuild positions with the ordinary walk.

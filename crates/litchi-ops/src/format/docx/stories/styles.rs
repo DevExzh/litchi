@@ -5,17 +5,81 @@ use super::{Arc, Docx, OpcPackage, Result, Stories, admission::error, part, rt};
 use crate::format::docx::{nav, parts};
 use litchi_docx::styles::{Type, catalog::Catalog};
 
+// Compare the reader's projection on both sides. The markup compatibility
+// pass may have expanded empty tags from the stored template.
+fn template_section(xml: &[u8]) -> Result<bool> {
+    static BLANK: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if let Some(blank) = BLANK.get() {
+        return Ok(xml == blank);
+    }
+    let blank = litchi_docx::Package::new()?.document()?.body_blocks()?;
+    let Some(section) = blank.nth(
+        litchi_docx::BlockKind::SectionProperties,
+        litchi_core::Position::new(0),
+    ) else {
+        return Ok(false);
+    };
+    Ok(xml == BLANK.get_or_init(|| section.xml_bytes().to_vec()))
+}
+
 impl Docx {
-    pub(crate) fn has_styled_tables(&self) -> Result<bool> {
-        Ok(
-            nav::load_body(self)?.count(litchi_docx::BlockKind::Table) != 0
-                && parts::styles(self)?.is_some_and(|styles| {
-                    styles
-                        .entries()
+    pub(crate) fn dump_layout(&self) -> Result<bool> {
+        use litchi_docx::BlockKind::{SectionProperties, Table};
+        use memchr::memmem::find;
+        let body = nav::load_body(self)?;
+        let section = body.nth(SectionProperties, litchi_core::Position::new(0));
+        // A section with references already travels with its headers.
+        if let Some(section) = &section {
+            let xml = section.xml_bytes();
+            if (find(xml, b"pgSz").is_some() || find(xml, b"pgMar").is_some())
+                && find(xml, b"Reference").is_none()
+                && !template_section(xml)?
+            {
+                return Ok(true);
+            }
+        }
+        if body.count(Table) != 0
+            && parts::source_or(self, |p| p.preferences(), |p| p.preferences())
+                .ok()
+                .is_none_or(|p| p.compatibility_mode.is_some_and(|mode| mode != "14"))
+        {
+            return Ok(true);
+        }
+        let Some(styles) = parts::styles(self)? else {
+            return Ok(false);
+        };
+        if body.count(Table) != 0 {
+            let mut tables = styles
+                .entries()
+                .iter()
+                .filter(|s| s.kind() == Some(Type::Table))
+                .peekable();
+            if tables.peek().is_some()
+                && (tables.any(|s| s.is_default())
+                    || body
                         .iter()
-                        .any(|s| s.kind() == Some(Type::Table))
-                }),
-        )
+                        .any(|b| b.kind() == Table && find(b.xml_bytes(), b"tblStyle").is_some()))
+            {
+                return Ok(true);
+            }
+        }
+        // A language setting already has a compact command of its own.
+        if section.is_some() && find(styles.xml(), b"docDefaults").is_some() {
+            let blank = litchi_docx::builder::generate_styles_xml(&[])?;
+            if !styles
+                .xml()
+                .starts_with(blank.trim_end_matches("</w:styles>").as_bytes())
+            {
+                let Ok(mut source) = styles.document_defaults() else {
+                    // Leave unsupported values to the checked XML import.
+                    return Ok(true);
+                };
+                source.run.language = None;
+                let template = Catalog::from_xml(Arc::new(blank.into_bytes()))?;
+                return Ok(source != template.document_defaults()?);
+            }
+        }
+        Ok(false)
     }
 
     pub(crate) fn imported_style_ids(&self, known: &mut Vec<String>) -> Result<()> {
@@ -27,21 +91,36 @@ impl Docx {
 }
 
 impl Stories {
-    pub(super) fn preferences(&mut self, doc: &Docx) -> Result<()> {
+    pub(super) fn preferences(
+        &mut self,
+        doc: &Docx,
+        losses: &mut super::Losses,
+        selection: super::Selection,
+    ) -> Result<()> {
         use crate::Key;
-        if self.headers || self.has_styles() {
-            let prefs = parts::source_or(doc, |p| p.preferences(), |p| p.preferences())?;
+        if self.headers || selection == super::Selection::Styled {
+            let prefs = match parts::source_or(doc, |p| p.preferences(), |p| p.preferences()) {
+                Ok(prefs) => prefs,
+                Err(e) if self.headers || e.code() == crate::Code::IoError => return Err(e),
+                Err(_) => {
+                    losses.mode = true;
+                    return Ok(());
+                },
+            };
             if self.headers && prefs.flag("evenAndOddHeaders") == Some(true) {
                 self.settings.push(Key::wire("evenAndOddHeaders"), true);
             }
             // Word uses the mode to position table borders and balance
             // columns, even with identical style and section markup.
-            if self.has_styles()
+            if selection == super::Selection::Styled
                 && let Some(mode) = prefs.compatibility_mode
                 && mode != "14"
-                && litchi_docx::document::Setting::compatibility_mode(&mode).is_ok()
             {
-                self.settings.push(Key::wire("compatibility.mode"), mode);
+                if litchi_docx::document::Setting::compatibility_mode(&mode).is_ok() {
+                    self.settings.push(Key::wire("compatibility.mode"), mode);
+                } else {
+                    losses.mode = true;
+                }
             }
         }
         Ok(())
