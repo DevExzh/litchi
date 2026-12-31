@@ -184,17 +184,27 @@ its other style properties. Examples of `numberformat` include `#,##0.000`,
 Changing the code keeps the display text stored by the last application.
 
 In a packaged ODS workbook, set a sheet's `name` to update references in
-formulas, named ranges, validations and linked chart series, including
+formulas, named ranges, validations, form bindings and linked chart series, including
 charts on other sheets. Moving a sheet keeps these references. You can copy
 a sheet that supplies data to a chart on another sheet. To duplicate a sheet
 that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
 
+When you insert, copy, move or remove sheets, recorded cell changes stay
+with the original sheet. Resolve the changes before deleting their sheet
+or splitting a tracked range. Copy the cells separately if the sheet owns
+a form control. Detach any script whose target cannot be updated.
+
+Calc can store values and formulas in the cells under a merge. ODS keeps
+these contents hidden until you unmerge the range. Excel can discard them
+when it saves the file, so unmerge before saving in Excel to retain them.
+
 Inserting a blank row or column inside a merged range extends the merge.
 Deleting the row or column containing the top-left cell removes that cell
 and unmerges the remaining cells. Removing another line or moving it out
 of the range shortens the merge. For example, deleting row 3 from B2:D4
-leaves B2:D3 merged. Deleting row 2 from B2:D4 leaves B2:D3 unmerged.
+leaves B2:D3 merged. Deleting row 2 from B2:D4 leaves B2:D3 unmerged
+in ODS, as in Calc. Excel and litchi's XLSX editor keep B2:D3 merged.
 Unmerge first to move the top-left cell away or move another line into
 the merge. Sheets padded to the grid limit use the trailing blank rows
 or columns to make room.
