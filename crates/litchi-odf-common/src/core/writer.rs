@@ -695,7 +695,7 @@ struct ManifestEntry {
 
 struct PreservedManifest {
     bytes: Vec<u8>,
-    entries: std::collections::HashMap<String, ManifestEntry>,
+    entries: HashMap<String, ManifestEntry>,
     physical_paths: HashSet<String>,
 }
 
@@ -1948,7 +1948,7 @@ impl<W: Write> PackageWriter<W> {
             }
         }
 
-        let mut entries = std::collections::HashMap::new();
+        let mut entries = HashMap::new();
         entries
             .try_reserve(source_manifest.entries.len())
             .map_err(|source| Error::Allocation {
