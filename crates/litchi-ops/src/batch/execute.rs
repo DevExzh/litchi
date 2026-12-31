@@ -723,6 +723,11 @@ fn admit_on<'a>(
                     || cfg!(feature = "xls") && format == Some(FileFormat::Xls)
                     || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx)
                     || cfg!(feature = "docx") && format == Some(FileFormat::Docx)
+                    || cfg!(feature = "odt")
+                        && matches!(
+                            format,
+                            Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
+                        )
                     || cfg!(feature = "odp") && format == Some(FileFormat::Odp)
                     || cfg!(feature = "doc") && format == Some(FileFormat::Doc)
                     || cfg!(feature = "rtf") && format == Some(FileFormat::Rtf))
@@ -755,6 +760,7 @@ fn admit_on<'a>(
                 feature = "doc",
                 feature = "docx",
                 feature = "odp",
+                feature = "odt",
                 feature = "rtf"
             ))]
             let node = match (format, item.from.as_deref()) {
@@ -765,6 +771,9 @@ fn admit_on<'a>(
                         | FileFormat::Doc
                         | FileFormat::Docx
                         | FileFormat::Odp
+                        | FileFormat::Odt
+                        | FileFormat::Oth
+                        | FileFormat::Odm
                         | FileFormat::Rtf,
                     ),
                     Some(path),

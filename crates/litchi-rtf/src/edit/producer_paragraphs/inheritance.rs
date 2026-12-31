@@ -73,25 +73,48 @@ impl Reset {
 
 // The row editor already walks the root controls up to each removed row.
 #[derive(Default)]
-pub(in crate::edit) struct RowCharacters(Vec<(Range<usize>, Reset)>);
+pub(in crate::edit) struct RowCharacters {
+    controls: Vec<(Range<usize>, Reset)>,
+    skipped: Option<Range<usize>>,
+}
 
 impl RowCharacters {
     pub(in crate::edit) fn record(&mut self, control: &ControlWord<'_>, span: &Range<usize>) {
         let kind = Reset::of(control);
         if matches!(kind, Reset::Character | Reset::CharacterProperty) {
-            self.0.push((span.clone(), kind));
+            self.controls.push((span.clone(), kind));
         }
     }
 
-    pub(in crate::edit) fn after_removal(&self, bytes: &[u8], row: Range<usize>) -> Vec<u8> {
+    pub(in crate::edit) fn after_removal(&mut self, bytes: &[u8], row: Range<usize>) -> Vec<u8> {
         let mut out = Vec::new();
+        // A reset in the next row lets us omit the restoration only while
+        // that row survives. Carry the original state across adjacent cuts.
+        let start = self
+            .skipped
+            .take()
+            .filter(|s| s.contains(&row.start))
+            .map_or(row.start, |s| s.start);
         let mut next = bytes.get(row.end..).unwrap_or_default().trim_ascii_start();
         while let Some(rest) = next.strip_prefix(br"\pard") {
             next = rest.trim_ascii_start();
         }
-        if !next.starts_with(br"\plain") && !next.starts_with(b"}") {
-            let at = self.0.partition_point(|(span, _)| span.start < row.start);
-            restore(bytes, &self.0, at, self.0.len(), false, &mut out);
+        if next.starts_with(br"\plain") {
+            // The row starts at the last \pard. All preceding paragraph
+            // resets leave the character state unchanged.
+            self.skipped = Some(start..bytes.len() - next.len());
+        } else if !next.starts_with(b"}") {
+            let at = self
+                .controls
+                .partition_point(|(span, _)| span.start < start);
+            restore(
+                bytes,
+                &self.controls,
+                at,
+                self.controls.len(),
+                false,
+                &mut out,
+            );
         }
         out
     }

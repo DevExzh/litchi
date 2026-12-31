@@ -343,6 +343,8 @@ pub(crate) const GROUP_PROPS: &[PropSpec] = &[
     raw("id", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     PropSpec::new("zorder", ValueType::Int),
+    PropSpec::new("title", ValueType::Text),
+    PropSpec::new("description", ValueType::Text),
 ];
 
 /// A table cell.
@@ -723,7 +725,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Series, Kind::Axis],
             SHAPE_IDS,
             &["/slide[N]/chart[N]"],
-            FRAME_PROPS,
+            super::registry::EMBEDDED_PROPS,
         ),
         element(
             Kind::Group,
@@ -753,7 +755,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/ole[N]"],
-            FRAME_PROPS,
+            super::registry::EMBEDDED_PROPS,
         ),
         element(
             Kind::Media,
