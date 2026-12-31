@@ -197,9 +197,12 @@ fn identifiers(
 
 impl Metadata {
     fn attributes(&self, snapshot: &Snapshot) -> String {
+        self.attributes_in(snapshot.word_namespace())
+    }
+    fn attributes_in(&self, namespace: &str) -> String {
         let mut attributes = format!(
             r#"xmlns:w="{}" w:author="{}""#,
-            snapshot.word_namespace(),
+            namespace,
             escape_xml(&self.author)
         );
         if let Some(date) = &self.date {
