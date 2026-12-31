@@ -269,14 +269,21 @@ impl Headings {
             for n in 0..self.on(base, position).len() {
                 let heading = &mut self.on(base, position)[n];
                 let mut changed = Vec::new();
-                let width = if heading.header {
-                    heading.names.len()
-                } else {
-                    0
-                };
-                for i in 0..width {
-                    let start = heading.area.start();
-                    let at = Address::at(start.row().get(), start.column().get() + i as u32)?;
+                let mut totals = false;
+                let start = heading.area.start();
+                for i in 0..heading.names.len() {
+                    let col = start.column().get() + i as u32;
+                    if !heading.totals.is_empty() && !totals {
+                        let total = Address::at(heading.area.end().0 - 1, col)?;
+                        totals = actions
+                            .cells
+                            .get(&total)
+                            .is_some_and(crate::workbook::edit::arrays::writes);
+                    }
+                    if !heading.header {
+                        continue;
+                    }
+                    let at = Address::at(start.row().get(), col)?;
                     // The earlier check of an item saw only the items before it.
                     let mut name = heading.source[i].clone();
                     if let Some(action) = actions.cells.get_mut(&at)
@@ -295,15 +302,6 @@ impl Headings {
                     self.validate(base, position, n, i)?;
                 }
                 let heading = &self.on(base, position)[n];
-                let row = heading.area.end().0 - 1;
-                let left = heading.area.start().column().get();
-                let totals = !heading.totals.is_empty()
-                    && actions
-                        .cells
-                        .range(
-                            Address::at(row, left)?..=Address::at(row, heading.area.end().1 - 1)?,
-                        )
-                        .any(|(_, action)| crate::workbook::edit::arrays::writes(action));
                 if !changed.is_empty() || totals {
                     let before = base.inner.package.get_part(&heading.uri)?.blob_arc();
                     let mut after = if changed.is_empty() {
