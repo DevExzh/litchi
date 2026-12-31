@@ -150,6 +150,44 @@ fn zero_is_a_run_even_when_word_omits_the_math_run_group() {
 }
 
 #[test]
+fn characters_without_a_math_run_group_are_runs() {
+    for (source, expected) in [
+        (",", ","),
+        (".", "."),
+        (r"\{", "{"),
+        (r"\}", "}"),
+        (r"\\", "\\"),
+        ("00", "00"),
+        (r"\bullet ", "\u{2022}"),
+        (r"\endash ", "\u{2013}"),
+        (r"\emdash ", "\u{2014}"),
+        (r"\rquote ", "\u{2019}"),
+        (r"\~", "\u{a0}"),
+        (r"\'2c", ","),
+        (r"\u8226 ?", "\u{2022}"),
+        (r"\u8226 \'95,", "\u{2022},"),
+    ] {
+        let file = format!(
+            r"{{\rtf1\ansi\uc1 A{{\mmath{{\*\moMath{{\mr x}}{{\rtlch\fs24 \ltrch\i\f0\insrsid42 {source}}}{{\mr y}}}}}}B}}"
+        );
+        let doc = Package::parse(&file).unwrap();
+        assert_eq!(doc.text(), "AB", "{source}");
+        let zone = doc.equation(0).unwrap_or_else(|| panic!("{source}"));
+        let runs = zone.content.iter().map(|object| match object {
+            MathObject::Run(run) => run.text.as_ref(),
+            _ => panic!("expected a run for {source}"),
+        });
+        assert_eq!(runs.collect::<Vec<_>>(), ["x", expected, "y"], "{source}");
+    }
+    // Spaces and line ends between formatting controls are not content.
+    let doc = Package::parse("{\\rtf1{\\mmath{\\mr x}{\\rtlch\\i \r\n}}}").unwrap();
+    assert_eq!(doc.equation(0).unwrap().content.len(), 1);
+    // A deleted comma leaves the current equation.
+    let doc = Package::parse(r"{\rtf1{\mmath{\mr x}{\deleted\i ,}{\mr y}}}").unwrap();
+    assert_eq!(doc.equation(0).unwrap().content.len(), 2);
+}
+
+#[test]
 fn word_display_justification_and_line_breaks() {
     let xml = word("left.rtf").equation_omml(0, 4096).unwrap();
     assert!(xml.contains(r#"<m:jc m:val="left"/>"#));

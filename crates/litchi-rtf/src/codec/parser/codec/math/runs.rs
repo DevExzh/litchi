@@ -32,7 +32,19 @@ impl<'a> Parser<'a> {
         self.expect_token(&Token::OpenBrace)?;
         let state = self.current_state()?.clone();
         self.states.push(state);
+        let mut text = String::new();
+        let mut fallback_skip = 0usize;
         loop {
+            // A run ends where its formatting or its group ends.
+            if !text.is_empty()
+                && match self.tokens.get(self.pos) {
+                    Some(Token::CloseBrace | Token::OpenBrace) => true,
+                    Some(Token::Control(control)) => Self::math_character_control(control),
+                    _ => false,
+                }
+            {
+                self.push_ungrouped_run(content, std::mem::take(&mut text))?;
+            }
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
@@ -71,25 +83,46 @@ impl<'a> Parser<'a> {
                     }
                     self.pos += 1;
                 },
-                // Word omits the mr destination when the run is a lone zero.
-                Some(Token::Text(text)) if text.as_ref() == "0" => {
-                    ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
-                    let deleted =
-                        self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
-                    if let Some(zero) = self.finish_math_run("0".into(), None, false, deleted)? {
-                        content.push(zero);
-                    }
+                Some(Token::Text(space)) if text.is_empty() && space.trim().is_empty() => {
                     self.pos += 1;
                 },
-                Some(Token::Text(text)) if text.trim().is_empty() => self.pos += 1,
                 None => return Err(crate::Error::UnexpectedEof),
+                // Word omits the mr destination for runs without letters,
+                // such as a lone zero, comma, brace or dash.
                 _ => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF math formatting group contains non-formatting content".to_string(),
-                    ));
+                    let state = self.current_state()?;
+                    let font = state.formatting.font_ref;
+                    let mut unicode_skip = state.unicode_skip.max(0).cast_unsigned() as usize;
+                    if !self.consume_destination_text_token_bounded(
+                        &mut text,
+                        &mut unicode_skip,
+                        &mut fallback_skip,
+                        crate::math::MAX_MATH_RUN_TEXT_BYTES,
+                        "RTF math run text",
+                        Some(font),
+                    )? || text.chars().any(char::is_alphabetic)
+                    {
+                        return Err(crate::Error::MalformedDocument(
+                            "RTF math formatting group contains non-formatting content".to_string(),
+                        ));
+                    }
+                    ceiling::MATH_RUN_TEXT.check(text.len())?;
                 },
             }
         }
+    }
+
+    fn push_ungrouped_run(
+        &mut self,
+        content: &mut Vec<crate::MathObject<'a>>,
+        text: String,
+    ) -> crate::Result<()> {
+        ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
+        let deleted = self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
+        if let Some(run) = self.finish_math_run(text, None, false, deleted)? {
+            content.push(run);
+        }
+        Ok(())
     }
 
     pub(super) fn math_character_control(control: &ControlWord<'_>) -> bool {
