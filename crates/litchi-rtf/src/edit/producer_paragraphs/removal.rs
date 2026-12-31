@@ -77,3 +77,22 @@ pub(super) fn retain_state(
     }
     Ok(kept)
 }
+
+// The picture reader records one unknown-syntax marker for the entire
+// starred \picprop group even when it also read the shape properties.
+// Only those markers may disappear with their enclosing pictures.
+pub(super) fn removed_picture_properties(before: &Package, after: &Package) -> bool {
+    let other_markers = |package: &Package| {
+        let properties = package
+            .pictures()
+            .iter()
+            .filter(|picture| picture.shape_properties.is_some())
+            .count();
+        package
+            .model()
+            .unknown_syntax_markers()
+            .checked_sub(properties)
+    };
+    before.pictures().len() > after.pictures().len()
+        && other_markers(before).is_some_and(|count| Some(count) == other_markers(after))
+}

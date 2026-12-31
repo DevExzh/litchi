@@ -18,6 +18,9 @@ count both kinds in reading order. For example, if a table follows
 `/body/p[1]`, placing a paragraph after that path puts it before the table.
 If Word tracks the deletion of a paragraph mark beside a table, the mark
 keeps its revision history and does not count as a paragraph.
+A picture, note, field or equation on its own before a deleted mark belongs
+to the following visible paragraph. Moving or removing that paragraph also
+moves or removes the object, even directly after a table.
 Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
 its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
