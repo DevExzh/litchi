@@ -54,7 +54,7 @@ element_kinds! {
     Endnote => "endnote",
     /// The `endnotes` element (docx, pages).
     Endnotes => "endnotes",
-    /// The `equation` element (doc, docx, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx).
+    /// The `equation` element (doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Equation => "equation",
     /// The `field` element (doc, docx, odm, odt, oth, rtf).
     Field => "field",

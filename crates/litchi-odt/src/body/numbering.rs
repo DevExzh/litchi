@@ -121,6 +121,30 @@ impl<'a> Node<'a> {
         self.wrapper().is_some() || self.parent().is_some_and(|n| n.kind() == Kind::ListItem)
     }
 
+    /// Writer defaults the first paragraph of an unstyled list item
+    /// to a bullet. A list header or a continuation has no marker.
+    #[doc(hidden)]
+    pub fn implicit_bullet(self) -> bool {
+        let Some(item) = self.parent().filter(|n| n.kind() == Kind::ListItem) else {
+            return false;
+        };
+        item.children().next().is_some_and(|n| n.id() == self.id())
+            && self.body.prefixes().is(
+                xml::tag_name(item.start_tag()).as_bytes(),
+                Ns::Text,
+                "list-item",
+            )
+            && item.parent().is_some_and(|list| {
+                list.style_name().is_none()
+                    && list.parent().is_some_and(|p| {
+                        matches!(
+                            p.kind(),
+                            Kind::Section | Kind::Cell | Kind::Footnote | Kind::Endnote
+                        )
+                    })
+            })
+    }
+
     /// The paragraph's bullet or decimal label and its level. List headers and
     /// additional paragraphs of the same item do not have a separate label.
     #[must_use]

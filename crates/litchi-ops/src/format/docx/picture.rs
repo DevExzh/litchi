@@ -458,9 +458,7 @@ impl Docx {
         if let Some(decorative) = p.decorative {
             change = change.with_decorative(decorative);
         }
-        if let Some(src) = p.src {
-            change = change.with_image(image("src", &src)?);
-        }
+        let replacement = p.src.map(|src| image("src", &src)).transpose()?;
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {
             let Value::Picture(picture) = &node.value else {
@@ -471,6 +469,19 @@ impl Docx {
             };
             let (paragraph, ordinal) = picture_target(self, node)?;
             let mut change = change.clone();
+            if let Some(data) = &replacement {
+                let id = picture.r_embed();
+                // A damaged image cannot be compared, so it is replaced.
+                if picture.original_embed() != id
+                    || !matches!(super::parts::source_or(
+                        self,
+                        |p| p.related_part_payload(None, id),
+                        |p| p.related_part_payload(None, id),
+                    ), Ok(Some(bytes)) if bytes.as_slice() == data)
+                {
+                    change = change.with_image(data.clone());
+                }
+            }
             if p.width.is_some() || p.height.is_some() {
                 change = change.with_size(
                     p.width.unwrap_or(picture.width_emu()),
@@ -508,14 +519,12 @@ impl Docx {
         });
         targets.dedup();
         self.owner().check_source()?;
-        let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
-        let WorkEdit::Eager(eager) = &mut edit else {
-            return Err(refusal("pictures need the owning package editor"));
-        };
+        let mut edit = WorkEdit::from(editor)?;
         for (paragraph, ordinal) in &targets {
-            eager
-                .remove_picture_at(paragraph, *ordinal)
-                .map_err(Error::from)?;
+            match &mut edit {
+                WorkEdit::Eager(edit) => edit.remove_picture_at(paragraph, *ordinal)?,
+                WorkEdit::Source(edit) => edit.remove_picture_markup(paragraph, *ordinal)?,
+            }
         }
         edit.commit(self)
     }

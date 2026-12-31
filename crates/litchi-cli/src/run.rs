@@ -230,7 +230,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                     || (exported.target == litchi_core::FileFormat::Pptx
                         && f.category == Category::Hyperlinks))
                     && matches!(f.reason, Reason::UnmappedSourceItem { .. }))
-                    || matches!(f.reason, Reason::UnresolvedDeletion { .. })
+                    || matches!(
+                        f.reason,
+                        Reason::UnresolvedDeletion { .. } | Reason::OmittedEquations { .. }
+                    )
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
@@ -240,7 +243,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                         Category::DataValidation | Category::ConditionalFormatting
                     ) && f.reason == Reason::FormulaNotTranslatable)
             })
-            .map(|finding| (finding, 1)),
+            .map(|finding| match finding.reason {
+                Reason::OmittedEquations { count, .. } => (finding, count as u64),
+                _ => (finding, 1),
+            }),
     );
     let warnings = warnings.chain(accepted.iter().map(|f| (f, 1)));
     let findings_retained = exported.report.findings().len();
@@ -283,8 +289,12 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         }
         .map_err(|error| render::io(&error))?;
         for (warning, count) in warnings {
-            writeln!(out, "warning {warning} (count {count})")
-                .map_err(|error| render::io(&error))?;
+            if matches!(warning.reason, Reason::OmittedEquations { .. }) {
+                writeln!(out, "warning {warning}")
+            } else {
+                writeln!(out, "warning {warning} (count {count})")
+            }
+            .map_err(|error| render::io(&error))?;
         }
         if args.upgrade_biff8 {
             for finding in exported.report.findings() {
@@ -707,6 +717,12 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
             .with_suggestion("use text, annotated, outline, stats or issues")
     })?;
     let file = crate::limits::open(&args.file)?;
+    if matches!(mode, Mode::Text | Mode::Annotated)
+        && let File::Rtf(rtf) = &file
+        && let Some(warning) = rtf.equation_warning()
+    {
+        render::warnings(&[warning]);
+    }
     if json {
         let mut buffer = std::io::BufWriter::new(out);
         file.view_json(mode)?

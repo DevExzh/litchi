@@ -155,7 +155,11 @@ fn replay_after_inserting_beside_repeated_covered_cells() {
         let blank = litchi_ops::create(super::FileFormat::Odt).unwrap();
         let replay = blank.batch(dump.items(), mode).unwrap();
         assert_eq!(prop(replay.file(), TABLE, "rows").as_deref(), Some("4"));
-        assert_eq!(text(replay.file(), CELL), "anchor");
+        assert_eq!(text(replay.file(), CELL), "anchor\nnested");
+        assert_eq!(
+            text(replay.file(), &format!("{CELL}/tbl[1]/tr[1]/tc[1]")),
+            "nested"
+        );
         assert_eq!(text(replay.file(), "/body/tbl[1]/tr[4]/tc[3]"), "below");
     }
 }
