@@ -297,3 +297,58 @@ fn a_rejected_extra_does_not_hide_other_optional_blocks() {
         assert!(!s.contains("entryMacro"));
     });
 }
+
+#[test]
+fn many_tables_preserve_spans_and_the_order_of_plain_neighbours() {
+    let start =
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid>"#;
+    let span = r#"<w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>wide</w:t></w:r></w:p></w:tc>"#;
+    let cell = "<w:tc><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:tc>";
+    let row = format!("<w:tr>{cell}{cell}</w:tr>");
+    let report = |rows| {
+        let pair = format!(
+            "{start}<w:tr>{span}</w:tr></w:tbl>{}{start}{}</w:tbl>",
+            paragraph("between"),
+            row.repeat(rows)
+        );
+        body(&pair.repeat(125))
+    };
+    // Keep ordinary commands where they already fit.
+    let small = report(1).dump().unwrap();
+    assert_eq!(
+        small
+            .items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("table"))
+            .count(),
+        125
+    );
+    // The plain tables alone would need ten thousand run commands.
+    let large = report(40);
+    both(&large, |s| {
+        assert_eq!(s.matches("</w:tbl>").count(), 250);
+        assert_eq!(s.matches(r#"<w:gridSpan w:val="2""#).count(), 125);
+        assert_eq!(s.matches(r#"<w:gridCol w:w="4680""#).count(), 500);
+        assert_eq!(s.matches(">plain<").count(), 10_000);
+        let mut blocks = s.split("</w:tbl>");
+        for _ in 0..125 {
+            assert!(blocks.next().unwrap().contains(">wide<"));
+            let next = blocks.next().unwrap();
+            let (before, table) = next.split_once("<w:tbl").unwrap();
+            assert!(before.contains(">between<"));
+            assert_eq!(table.matches(">plain<").count(), 80);
+        }
+    });
+
+    // A companion table beyond the story limit must not displace just
+    // the last few spans or leave the import addressing the wrong blocks.
+    let too_large = modify(&large, MAIN, |s| {
+        s.replacen(">plain<", &format!(">{}<", "x".repeat(3_900_000)), 1)
+    });
+    let dump = too_large.dump().unwrap();
+    assert!(!dump.items().iter().any(|i| i.command == "import"));
+    assert!(dump.warnings().iter().any(|w| {
+        w.message()
+            .contains("125 DOCX tables with nested tables or column spans")
+    }));
+}
