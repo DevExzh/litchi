@@ -289,7 +289,7 @@ fn skip_values(input: &mut &[u8], col: &mut u32) {
         else {
             break;
         };
-        let Some(close) = memchr::memchr(b'<', value) else {
+        let Some(close) = memchr::memchr2(b'<', b'&', value) else {
             break;
         };
         let Some(tail) = value[close..].strip_prefix(b"</v></c>") else {
@@ -310,7 +310,12 @@ fn skip_values(input: &mut &[u8], col: &mut u32) {
 mod tests {
     #[test]
     fn input_scan_keeps_implicit_columns_and_prefixed_formulas() {
-        let xml = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="3"><c r="B3" t="s"><v>1</v></c><c><f>A3</f></c><c r="D3"><v>4</v></c><c r="E3"><v>1</v><f>F3</f></c><c><x:f xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">Q3</x:f></c></row></sheetData></worksheet>"#;
+        let xml = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+            xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+            <row r="3"><c r="B3" t="s"><v>1</v></c><c><f>A3</f></c><c r="D3"><v>4</v></c><c r="E3"><v>1</v><f>F3</f></c><c><x:f>Q3</x:f></c></row>
+            <row r="4"><c r="G4"><v>2</v></c><c r="B4"><v>2</v></c><c r="K4" xmlns=""><v>4</v></c><c><f>1</f></c></row>
+            <x:row r="5" xmlns="urn:foreign"><c r="G5"><v>4</v></c><x:c><x:f>2</x:f></x:c></x:row>
+            </sheetData></worksheet>"#;
         let mut found = Vec::new();
         assert!(
             super::inputs(xml, &mut |at, _, _| {
@@ -319,6 +324,6 @@ mod tests {
             })
             .unwrap()
         );
-        assert_eq!(found, ["C3", "E3", "F3"]);
+        assert_eq!(found, ["C3", "E3", "F3", "C4", "A5"]);
     }
 }
