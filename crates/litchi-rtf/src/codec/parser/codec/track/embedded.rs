@@ -31,6 +31,7 @@ impl Parser<'_> {
         {
             return;
         }
+        let first = tracking.changes.len();
         let saved = self.pos;
         let Some(state) = self.states.last_mut() else {
             return;
@@ -43,11 +44,17 @@ impl Parser<'_> {
         let mut fields: Vec<Field> = Vec::new();
         let mut primary = None;
         self.pos = start;
+        // Word drops a simple empty equation, including its cached picture.
+        // A fraction or another structure still has meaning with empty slots.
+        let mut simple = matches!(self.nested_control_word(), Some(C::MathZoneInline));
         while let Some(token) = self.tokens.get(self.pos) {
             let at = self.pos;
             match token {
                 Token::OpenBrace => {
                     let word = self.nested_control_word();
+                    if simple && word.as_ref().and_then(Self::math_structure_kind).is_some() {
+                        simple = false;
+                    }
                     let starred = matches!(
                         self.tokens.get(at + 1),
                         Some(Token::Control(C::IgnorableDestination))
@@ -78,6 +85,7 @@ impl Parser<'_> {
                             continue;
                         },
                         _ if starred => {
+                            simple = false;
                             self.pos = group_end(self.tokens, at);
                             self.tracked_destination(at);
                             continue;
@@ -122,7 +130,11 @@ impl Parser<'_> {
                             ..
                         }) = fields.pop()
                     {
-                        self.change_part(Some(index.get() as usize - 1), open..at + 1, Role::Field);
+                        self.change_part(
+                            Some(index.get() as usize - 1),
+                            open..at + 1,
+                            Role::Container,
+                        );
                     }
                     let Some((previous, change, uc, f, saved_primary)) = stack.pop() else {
                         break;
@@ -169,6 +181,7 @@ impl Parser<'_> {
                         continue;
                     }
                     if self.owner().is_none() {
+                        simple &= matches!(token,Token::Text(t) if t.is_empty());
                         self.pos += 1;
                         continue;
                     }
@@ -197,6 +210,9 @@ impl Parser<'_> {
                     }
                 },
                 Token::Control(c) => {
+                    if simple && self.owner().is_none() && super::control_symbol_text(c).is_some() {
+                        simple = false;
+                    }
                     if self.owner().is_some() && matches!(content, Content::Text) {
                         self.story_symbol();
                     }
@@ -208,6 +224,12 @@ impl Parser<'_> {
         }
         if let Some(t) = &mut self.text_provenance.tracking {
             t.embedded_end = self.pos;
+            if simple
+                && t.changes.len() == first + 1
+                && t.changes.last().is_some_and(|c| !c.text.is_empty())
+            {
+                self.change_part(Some(first), start..self.pos, Role::Container);
+            }
         }
         self.pos = saved;
         if let Some(state) = self.states.last_mut() {

@@ -108,10 +108,10 @@ impl Edit {
                 .ok_or(Error::PatchConflict)?;
             let mut replacement = Vec::new();
             match part.role {
-                Role::Text | Role::Field if keeps_text(change.kind, accept) => continue,
+                Role::Text | Role::Container if keeps_text(change.kind, accept) => continue,
                 Role::Drawing => continue,
-                Role::Field => {
-                    // The field ends after its instruction and cached result.
+                Role::Container => {
+                    // The container closes after all its editable parts.
                     // Discard the whole group instead of editing its contents.
                     while edits
                         .last()

@@ -671,6 +671,7 @@ fn word_math_runs_are_ordered_with_body_revisions() {
         assert!(edited.value().warnings.is_empty());
         assert_eq!(edited.file().query("revision").unwrap().count(), 0);
         let raw = String::from_utf8(edited.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(edited.file().query("equation").unwrap().count(), 3);
         assert_eq!(raw.contains("msty2 new"), action == "accept");
         assert_eq!(raw.contains("msty2 gone"), action == "reject");
     }
