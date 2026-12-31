@@ -10,6 +10,9 @@
 //! reparsed with the source's open policy and compared with the source on
 //! every retained story before it is published.
 
+mod story;
+pub(super) use story::header_text;
+
 use super::{Error, HeaderFooterParagraph, Operation, Package};
 
 use crate::lexer::{Lexer, Token};
@@ -70,6 +73,10 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         .try_reserve_exact(operations.len())
         .map_err(|_error| allocation_error("destination splices", operations.len()))?;
     for operation in operations {
+        if matches!(operation, Operation::HeaderFooterText { before,after,.. } | Operation::NoteText { before,after,.. } if before==after)
+        {
+            continue;
+        }
         let (story, after) = match operation {
             Operation::TableCellText { path, after, .. } if !path.nested.is_empty() => {
                 (super::table::inner::story(source, path), after.as_str())
@@ -119,7 +126,41 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         let story = story.ok_or(Error::unsupported_source(
             "destination text has no exact source provenance",
         ))?;
-        splices.push(locate(
+        if let Operation::NoteText { index, .. } = operation
+            && provenance
+                .note_paragraphs
+                .binary_search_by_key(index, |(i, _)| *i)
+                .is_ok()
+        {
+            // The last mark can be the only boundary before a terminal row.
+            let end = story.terminator.ok_or(Error::PatchConflict)?;
+            if let Some(range) = &story.text
+                && !story::between(provenance, range.start..end).is_empty()
+            {
+                story::replace(provenance, range.start..end, after, None, &mut splices)?;
+            } else {
+                // A table-only note can end immediately after a row,
+                // with the table flag still in force.
+                let mut bytes = br"{\pard\plain ".to_vec();
+                encode_text(after, true, &mut bytes)?;
+                bytes.push(b'}');
+                splices.push(Splice {
+                    range: end..end,
+                    bytes,
+                });
+            }
+            continue;
+        }
+        if matches!(
+            operation,
+            Operation::HeaderFooterText { .. } | Operation::NoteText { .. }
+        ) && let Some(range) = &story.text
+            && story::tracked(provenance, range.clone())
+        {
+            story::replace(provenance, range.clone(), after, None, &mut splices)?;
+            continue;
+        }
+        let located = locate(
             input.as_bytes(),
             &tokens,
             &spans,
@@ -127,7 +168,20 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             story,
             operation,
             after,
-        )?);
+        );
+        // A simple range keeps the first visible group's formatting. When
+        // it crosses a destination, edit the literal text on either side.
+        if matches!(located, Err(Error::Refused(_)))
+            && matches!(
+                operation,
+                Operation::HeaderFooterText { .. } | Operation::NoteText { .. }
+            )
+            && let Some(range) = &story.text
+        {
+            story::replace(provenance, range.clone(), after, None, &mut splices)?;
+        } else {
+            splices.push(located?);
+        }
     }
     splices.sort_by_key(|splice| splice.range.start);
     for pair in splices.windows(2) {
@@ -830,8 +884,11 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
                     .stories
                     .get(&(section_index, story_index, paragraph_index))
                     .copied()
-                    .unwrap_or_else(|| left_paragraph.text.as_ref());
-                if right_paragraph.text != expected
+                    .or_else(|| {
+                        source.header_paragraph_text(section_index, story_index, paragraph_index)
+                    });
+                if candidate.header_paragraph_text(section_index, story_index, paragraph_index)
+                    != expected
                     || left_paragraph.paragraph != right_paragraph.paragraph
                 {
                     return Err(changed(
@@ -852,8 +909,8 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
             .notes
             .get(&index)
             .copied()
-            .unwrap_or_else(|| left.content.as_ref());
-        if right.content != expected
+            .or_else(|| source.note_paragraph_text(index));
+        if candidate.note_paragraph_text(index) != expected
             || left.is_footnote != right.is_footnote
             || left.reference != right.reference
             || left.position != right.position
@@ -890,7 +947,9 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
             .all(|(i, (left, right))| {
                 left.instruction == right.instruction
                     && left.result == right.result
-                    && (left.position == right.position
+                    && left.owner == right.owner
+                    && (left.owner != crate::FieldOwner::Body
+                        || left.position == right.position
                         || overrides.moved_fields.binary_search(&i).is_ok())
             });
     if !annotations_equal

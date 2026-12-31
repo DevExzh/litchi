@@ -205,7 +205,7 @@ fn set_properties(
     if let Some(path) = target.path().filter(|p| cell::applies(p, false)) {
         return cell::edit(file, path, cell::Change::Set(&props), limits).map(|x| x.0);
     }
-    if story::sets(&target, &props)
+    if (story::sets(&target, &props) || story::whole(file, &target, &props))
         && let Some(path) = target.path()
     {
         let mut stories = story::Stories::new(file)?;
@@ -685,6 +685,9 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     placement: Placement<'q>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if story::within(&path) {
+        return story::Stories::reorder(file, &path, story::Order::Move(&placement), limits);
+    }
     file.admit_edit()?;
     let selected = resolve_exact(file, &path)?;
     if let super::node::Item::Column(t, c) = selected.item {
@@ -739,6 +742,9 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     right: PathArg<'q>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if story::within(&left) {
+        return story::Stories::reorder(file, &left, story::Order::Swap(&right), limits);
+    }
     file.admit_edit()?;
     let left = resolve_exact(file, &left)?;
     let right = resolve_exact(file, &right)?;

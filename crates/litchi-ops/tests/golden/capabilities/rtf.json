@@ -354,7 +354,9 @@
         "body",
         "cell",
         "header",
-        "footer"
+        "footer",
+        "footnote",
+        "endnote"
       ],
       "elementAliases": [
         "p"
@@ -371,7 +373,9 @@
           "/body/p[N]",
           "/body/tbl[N]/tr[M]/tc[K]/p[N]",
           "/header[N]/p[M]",
-          "/footer[N]/p[M]"
+          "/footer[N]/p[M]",
+          "/footnote[N]/p[M]",
+          "/endnote[N]/p[M]"
         ]
       },
       "children": [
@@ -1291,7 +1295,11 @@
       "element": "table",
       "parent": [
         "body",
-        "cell"
+        "cell",
+        "header",
+        "footer",
+        "footnote",
+        "endnote"
       ],
       "elementAliases": [
         "tbl"
@@ -1305,7 +1313,11 @@
       },
       "paths": {
         "positional": [
-          "/body/tbl[N]"
+          "/body/tbl[N]",
+          "/header[N]/tbl[M]",
+          "/footer[N]/tbl[M]",
+          "/footnote[N]/tbl[M]",
+          "/endnote[N]/tbl[M]"
         ]
       },
       "children": [
@@ -4392,74 +4404,11 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "run",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "RTF rich run preservation",
-      "reason": "A detached field result cannot be edited as a run, so select the text beside it or correct the field in Word."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "paragraph",
       "context": "native-source-closure",
       "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
       "reason": "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "paragraph",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "RTF rich paragraph preservation",
-      "reason": "A paragraph with unrecognized RTF commands cannot be removed safely, so clear its text instead."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "paragraph",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "RTF rich paragraph preservation",
-      "reason": "If a missing final paragraph mark prevents insertion, add the mark in Word and try again."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "body",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "RTF rich paragraph preservation",
-      "reason": "If the last paragraph has no clear boundary, add a paragraph mark in Word before swapping it."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "run",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "RTF rich run preservation",
-      "reason": "A detached field result cannot be removed as a run, so delete the result in Word."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "header",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "A header or footer with several paragraphs cannot be replaced as a whole, so set each paragraph separately."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "footnote",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "A note containing drawings, fields or page breaks cannot be replaced as plain text, so simplify the note in Word first."
     },
     {
       "subject": "operation",
