@@ -706,10 +706,11 @@ impl<'a> Props<'a> {
                 } else {
                     Default::default()
                 };
+                let space = enclosing_space(&item.source, &item.path);
                 PropKind::Shape {
                     kind,
                     shape,
-                    space: enclosing_space(&item.source, &item.path),
+                    space,
                     style: if matches!(
                         kind,
                         Kind::Picture
@@ -723,6 +724,9 @@ impl<'a> Props<'a> {
                                 .0
                                 .styles
                                 .read(&slide, shape.id(), node.file.reader()?)?;
+                        if item.path.len() > 1 && !space.is_identity() {
+                            style.place_member(space, node.anchor_bounds());
+                        }
                         if kind == Kind::Connector {
                             style.connections(&slide, shape.id());
                         }

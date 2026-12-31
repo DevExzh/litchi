@@ -24,8 +24,6 @@ use crate::format::xlsb::appearance;
 #[path = "../xlsx_appearance.rs"]
 mod appearance;
 
-use std::io::Read as _;
-
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsx as xlsx;
@@ -1312,118 +1310,24 @@ impl Xlsx {
 // Pictures and shapes
 
 /// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str, staged_limit: usize) -> Result<Vec<u8>> {
-    const NATIVE_MAXIMUM: usize = xlsx::drawing::edit::MAX_IMAGE_BYTES;
-    let maximum = staged_limit.min(NATIVE_MAXIMUM);
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| invalid("src", "a data URI needs a comma before its payload"))?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            )
-            .with_property_wire("src"));
-        }
-        let significant = payload
-            .bytes()
-            .filter(|byte| !byte.is_ascii_whitespace())
-            .count();
-        let padding = payload
-            .bytes()
-            .rev()
-            .skip_while(u8::is_ascii_whitespace)
-            .take_while(|byte| *byte == b'=')
-            .count();
-        let decoded = significant
-            .saturating_add(3)
-            .checked_div(4)
-            .unwrap_or(usize::MAX)
-            .saturating_mul(3)
-            .saturating_sub(if significant % 4 == 0 {
-                padding.min(2)
-            } else {
-                0
-            });
-        if decoded > maximum {
-            return Err(invalid("src", "the image is too large"));
-        }
-        let mut decoder = base64::read::DecoderReader::new(
-            Base64Input::new(payload.as_bytes()),
-            &base64::engine::general_purpose::STANDARD,
-        );
-        let mut output = Vec::with_capacity(decoded.min(maximum));
-        let mut chunk = [0_u8; 8192];
-        loop {
-            let count = decoder
-                .read(&mut chunk)
-                .map_err(|_| invalid("src", "the data URI payload is not base64"))?;
-            if count == 0 {
-                break;
-            }
-            let observed = output.len().saturating_add(count);
-            if observed > maximum {
-                return Err(invalid("src", "the image is too large"));
-            }
-            output.extend_from_slice(&chunk[..count]);
-        }
-        return Ok(output);
+fn read_source(
+    mut src: String,
+    staged_limit: usize,
+) -> Result<(Vec<u8>, &'static str, &'static str)> {
+    // XLSX accepts wrapped base64. Compact only the payload, in the string
+    // already owned by the assignment, without a second encoded buffer.
+    if src.starts_with("data:") && src.bytes().any(|b| b.is_ascii_whitespace()) {
+        let mut payload = false;
+        src.retain(|ch| {
+            payload |= ch == ',';
+            !payload || !ch.is_ascii_whitespace()
+        });
     }
-    crate::format::picture_bytes(src, maximum, |size| {
-        if size > maximum {
-            return Err(invalid("src", "the image is too large"));
-        }
-        Ok(())
-    })
+    let maximum = staged_limit.min(xlsx::drawing::edit::MAX_IMAGE_BYTES);
+    crate::format::ooxml_picture::source(&src, maximum, FileFormat::Xlsx, "src")
 }
 
-/// A zero-copy filtering reader for base64 payloads.  Data URI whitespace is
-/// ignored by the base64 grammar, but is never copied into a second complete
-/// encoded buffer before bounded decoding.
-struct Base64Input<'a> {
-    bytes: &'a [u8],
-    offset: usize,
-}
-
-impl<'a> Base64Input<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, offset: 0 }
-    }
-}
-
-impl std::io::Read for Base64Input<'_> {
-    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
-        let mut written = 0;
-        while written < output.len() && self.offset < self.bytes.len() {
-            let byte = self.bytes[self.offset];
-            self.offset += 1;
-            if byte.is_ascii_whitespace() {
-                continue;
-            }
-            output[written] = byte;
-            written += 1;
-        }
-        Ok(written)
-    }
-}
-
-/// The image content type and file extension of `data`, by signature.
-pub(super) fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("image/png", "png"))
-    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if data.starts_with(b"BM") {
-        Some(("image/bmp", "bmp"))
-    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
-        Some(("image/tiff", "tiff"))
-    } else {
-        None
-    }
-}
+pub(super) use crate::format::ooxml_picture::raster_type as classify;
 
 /// A geometry value: a count of cells, or a length.
 #[derive(Clone, Copy)]

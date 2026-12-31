@@ -9,7 +9,7 @@ use litchi_opc::package::BlobChange;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
-static EXTENSIONS: [&str; 5] = ["png", "jpeg", "gif", "bmp", "tiff"];
+static EXTENSIONS: [&str; 6] = ["png", "jpeg", "gif", "bmp", "tiff", "svg"];
 
 struct Anchor {
     span: Range<usize>,
@@ -34,7 +34,7 @@ pub struct Batch {
     rels: litchi_opc::Relationships,
     changes: Vec<BlobChange>,
     media: HashSet<String>,
-    next_media: [usize; 5],
+    next_media: [usize; 6],
     references: HashMap<String, usize>,
     owners: HashMap<String, usize>,
     bytes: usize,
@@ -74,8 +74,10 @@ impl Edit {
         if rels.iter().any(|r| r.r_id().starts_with("rId0")) {
             return Err(unsupported_drawing());
         }
-        let mut references: HashMap<_, _> = rels.iter().map(|r| (r.r_id().to_owned(), 0)).collect();
-        quotes(&mut references, xml, true);
+        let mut references = HashMap::new();
+        objects::visit_relationships(xml, &mut |_, id| {
+            *references.entry(id.to_owned()).or_default() += 1;
+        })?;
         let mut owners = HashMap::new();
         for link in crate::part_edit::internal_links(self.staged.opc()) {
             if let Ok(target) = link.target_partname() {
@@ -92,7 +94,7 @@ impl Edit {
             next_rel: 1,
             rels: rels.clone(),
             changes: Vec::new(),
-            next_media: [1; 5],
+            next_media: [1; 6],
             media: self
                 .staged
                 .opc()
@@ -110,20 +112,6 @@ impl Edit {
             owners,
             removed: 0,
         })
-    }
-}
-
-// Match the full-part quoted-value test in objects::detach, including
-// references inside unprojected anchors and extension content.
-fn quotes(counts: &mut HashMap<String, usize>, data: &[u8], add: bool) {
-    for value in data.split(|b| *b == b'"') {
-        if let Ok(value) = std::str::from_utf8(value) {
-            if let Some(n) = counts.get_mut(value) {
-                *n = if add { *n + 1 } else { n.saturating_sub(1) };
-            } else if add && value.starts_with("rId") {
-                counts.insert(value.to_owned(), 1);
-            }
-        }
     }
 }
 
@@ -177,7 +165,6 @@ impl Batch {
             return Err(unsupported_drawing());
         }
         self.ids.push((self.next_id(), self.anchors.len()));
-        quotes(&mut self.references, fragment.as_bytes(), true);
         let slots = if kind == ElementKind::Picture {
             &mut self.pictures
         } else {
@@ -211,10 +198,30 @@ impl Batch {
     #[inline(never)]
     pub fn add_picture(&mut self, spec: &PictureSpec) -> Result<usize> {
         objects::check_picture(spec, &self.limits)?;
-        let ext = &spec.extension;
+        let id = self.image_part(&spec.extension, &spec.content_type, &spec.image)?;
+        let preview = if spec.content_type == litchi_ooxml_common::picture::SVG {
+            Some(self.image_part(
+                "png",
+                "image/png",
+                litchi_ooxml_common::picture::TRANSPARENT_PNG,
+            )?)
+        } else {
+            None
+        };
+        let fragment = objects::picture_with_preview(
+            spec,
+            self.next_id(),
+            &id,
+            preview.as_deref(),
+            &self.limits,
+        )?;
+        self.append(ElementKind::Picture, spec.placement, fragment)
+    }
+
+    fn image_part(&mut self, ext: &str, mime: &str, data: &[u8]) -> Result<String> {
         let bucket = EXTENSIONS
             .iter()
-            .position(|s| s == ext)
+            .position(|s| *s == ext)
             .ok_or_else(unsupported_drawing)?;
         let cursor = &mut self.next_media[bucket];
         let name = loop {
@@ -233,7 +240,6 @@ impl Batch {
             }
         };
         let media = PackURI::new(name).map_err(|_| unsupported_drawing())?;
-        let object_id = self.next_id();
         let id = loop {
             let id = format!("rId{}", self.next_rel);
             self.next_rel += 1;
@@ -241,7 +247,6 @@ impl Batch {
                 break id;
             }
         };
-        let fragment = objects::picture_fragment(spec, object_id, &id, &self.limits)?;
         self.rels.add_relationship(
             if self.strict {
                 rt::STRICT_IMAGE
@@ -250,13 +255,15 @@ impl Batch {
             }
             .to_owned(),
             media.relative_ref(self.drawing.base_uri()),
-            id,
+            id.clone(),
             false,
         );
-        let image = BlobPart::new(media.clone(), spec.content_type.clone(), spec.image.clone());
+        let image = BlobPart::new(media.clone(), mime.to_owned(), data.to_vec());
         self.changes.push(BlobChange::Put(Box::new(image)));
         self.owners.insert(media.as_str().to_owned(), 1);
-        self.append(ElementKind::Picture, spec.placement, fragment)
+        // The new picture names each allocated image exactly once.
+        *self.references.entry(id.clone()).or_default() += 1;
+        Ok(id)
     }
 
     // Give the existing anchor writers a single-object part. Names on the
@@ -333,12 +340,7 @@ impl Batch {
             let slot = self.indices(kind)?[index];
             let anchor = &mut self.anchors[slot];
             self.bytes = bytes;
-            let old = anchor
-                .replacement
-                .as_deref()
-                .unwrap_or(&self.edit.staged.blob(&self.drawing)?[anchor.span.clone()]);
-            quotes(&mut self.references, old, false);
-            quotes(&mut self.references, body, true);
+            // Geometry and formatting edits leave image and click IDs intact.
             anchor.replacement = Some(body.to_vec());
             anchor.placement = change.placement.or(anchor.placement);
         }
@@ -353,9 +355,13 @@ impl Batch {
     pub fn remove(&mut self, kind: ElementKind, index: usize) -> Result<()> {
         let (xml, range) = self.single(kind, index)?;
         let detached = objects::detach(&xml, kind, 0, &self.limits)?;
-        quotes(&mut self.references, &xml[range.clone()], false);
         for id in detached.released {
-            if self.references.get(&id).copied().unwrap_or(0) == 0 {
+            let count = self
+                .references
+                .get_mut(&id)
+                .ok_or_else(unsupported_drawing)?;
+            *count = count.checked_sub(1).ok_or_else(unsupported_drawing)?;
+            if *count == 0 {
                 self.release(&id)?;
             }
         }
