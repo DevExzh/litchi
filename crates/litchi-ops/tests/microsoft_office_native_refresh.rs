@@ -668,7 +668,8 @@ fn xlsx_refresh_preserves_array_inputs_and_their_dependents() {
         assert!(sheet.contains("<v>11.75</v>"));
         assert!(sheet.contains("<f t=\"array\" ref=\"D3\">D2*2</f><v>23.5</v>"));
         assert!(sheet.contains("<f>D2*4</f><v>47</v>"));
-        assert!(sheet.contains("<f>SUM(D2:D5)</f><v>106.25</v>"));
+        // D5 changed and the aggregate cannot be refreshed independently.
+        assert!(sheet.contains("<f>SUM(D2:D5)</f></c>"));
         assert!(sheet.contains("<f>B5*C5</f><v>24</v>"));
         check_commit(&file, &commit, mode, "xlsx", |reopened| {
             assert!(reopened.refresh(&options).unwrap().patch().is_noop());
@@ -1169,6 +1170,9 @@ fn native_workbook_cache_refresh_writes_only_stale_results_including_after_chart
                         "xl/worksheets/sheet2.xml",
                         "xl/worksheets/sheet1.bin",
                         "xl/worksheets/sheet2.bin",
+                        // The numeric results replace shorter string placeholders.
+                        "xl/worksheets/binaryIndex1.bin",
+                        "xl/worksheets/binaryIndex2.bin",
                     ],
                 );
             }
@@ -1179,8 +1183,19 @@ fn native_workbook_cache_refresh_writes_only_stale_results_including_after_chart
                     ("Sheet1!D6", 51.0),
                     ("Sheet1!B23", 3.75),
                     ("Sheet2!B3", 51.0),
-                    ("Sheet2!B4", if ext == "xls" { 15.0 } else { 14.0 }),
+                    ("Sheet2!B4", 15.0),
                 ] {
+                    if path == "Sheet2!B4" && ext != "xls" {
+                        // The quantity changed. A structured reference the
+                        // evaluator cannot compute must not return the old 14.
+                        assert_eq!(
+                            r.evaluate(path, &litchi_ops::calc::Options::new())
+                                .unwrap_err()
+                                .code(),
+                            Code::UnsupportedCapability
+                        );
+                        continue;
+                    }
                     let v = r.evaluate(path, &litchi_ops::calc::Options::new()).unwrap();
                     assert_eq!(
                         (v.value(), v.origin()),
