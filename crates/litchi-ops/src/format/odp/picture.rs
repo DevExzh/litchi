@@ -109,7 +109,11 @@ impl super::Node<'_> {
             return Ok(None);
         };
         let encoded = raw.split(|&b| b == b'<').next().unwrap_or_default();
-        if encoded.len() > limit {
+        // Line wrapping does not consume space in the replayed data URI.
+        if encoded.len() > limit
+            && (encoded.len() > 4 * 1024 * 1024
+                || encoded.iter().filter(|b| !b.is_ascii_whitespace()).count() > limit)
+        {
             return Ok(None);
         }
         crate::format::odf_picture::decode_inline(encoded).map(Some)

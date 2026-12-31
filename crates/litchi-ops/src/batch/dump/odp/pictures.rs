@@ -82,7 +82,8 @@ impl Pictures {
             }
             file.picture_bytes(path, limit).ok()??
         } else {
-            root.inline_picture_bytes(object, 4 * 1024 * 1024).ok()??
+            root.inline_picture_bytes(object, limit.div_ceil(3) * 4)
+                .ok()??
         };
         // Two distinct members can have identical bytes. The package writer
         // deduplicates by contents, independently for each raster format.
