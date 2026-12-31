@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLS sheet copies keep formulas and drawings and get local copies of workbook names that refer only to the source sheet. You can rename and hide chart and macro tabs, query rows by heading and edit table totals. Dumps restore column widths or keep the saved row heights.
+- Copying an XLS sheet preserves formulas and drawings. Workbook names that refer only to that sheet get local copies. You can rename and hide chart and macro tabs, query rows by heading and edit table totals. Dumps restore column widths or keep the saved row heights.
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
 - PPT users can group drawings, ungroup them with supported adjustments intact and add more pictures in a batch. `get` reports the correct position and size of rotated members. `dump` restores simple groups in order with clips and attachments and gives tables priority near the replay limit.
 - In DOCX, use `revision.author` to track text and formatting edits in headers, footers, footnotes, endnotes, comments and text boxes.
