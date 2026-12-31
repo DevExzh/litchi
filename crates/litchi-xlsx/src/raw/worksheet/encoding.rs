@@ -22,27 +22,26 @@ pub(crate) fn unsupported(xml: &[u8]) -> bool {
 // An explicit UTF-8 declaration can be wrong. Validate the bytes before
 // tracing formulas whose results might need rewriting.
 pub(crate) fn unreadable(xml: &[u8]) -> bool {
-    !wide(xml) && std::str::from_utf8(xml).is_err()
+    utf16(xml).is_none() && std::str::from_utf8(xml).is_err()
 }
 
-fn wide(xml: &[u8]) -> bool {
-    matches!(
-        xml,
-        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] | [b'<', 0, b'?', 0, ..] | [0, b'<', 0, b'?', ..]
-    )
+/// Byte order and length of the optional mark. An XML declaration also
+/// identifies the byte order of an unmarked UTF-16LE or UTF-16BE part.
+pub(in crate::raw) fn utf16(xml: &[u8]) -> Option<(bool, usize)> {
+    match xml {
+        [0xff, 0xfe, ..] => Some((true, 2)),
+        [0xfe, 0xff, ..] => Some((false, 2)),
+        [b'<', 0, b'?', 0, ..] => Some((true, 0)),
+        [0, b'<', 0, b'?', ..] => Some((false, 0)),
+        _ => None,
+    }
 }
 
 pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
-    if !wide(xml) {
+    let Some((little, mark)) = utf16(xml) else {
         return Ok(Cow::Borrowed(xml));
-    }
-    let little = matches!(xml[0], 0xff | b'<');
-    let content = if matches!(xml[0], 0xff | 0xfe) {
-        &xml[2..]
-    } else {
-        xml
     };
-    let mut bytes = crate::raw::reference_scan::decode_utf16(content, little)?.into_bytes();
+    let mut bytes = crate::raw::reference_scan::decode_utf16(&xml[mark..], little)?.into_bytes();
     if let Some(name) = declared(&bytes)
         && [b"UTF-16".as_slice(), b"UTF-16LE", b"UTF-16BE"]
             .iter()
