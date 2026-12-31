@@ -251,7 +251,7 @@ impl Package {
         tables.map_or(&self.inner.model, |base| &base.inner.model)
     }
 
-    fn from_model(model: Tree<'static>, options: OpenOptions) -> Self {
+    pub(crate) fn from_model(model: Tree<'static>, options: OpenOptions) -> Self {
         Self::assemble(model, options, None)
     }
 

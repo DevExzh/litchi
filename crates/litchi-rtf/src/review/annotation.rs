@@ -316,6 +316,13 @@ pub struct Revision<'a> {
 }
 
 impl<'a> Revision<'a> {
+    /// Whether only paragraph marks were deleted, without any text.
+    pub(crate) fn is_deleted_mark(&self) -> bool {
+        self.revision_type == RevisionType::Deletion
+            && !self.content.is_empty()
+            && self.content.bytes().all(|byte| byte == b'\n')
+    }
+
     /// Create a new revision
     #[inline]
     #[must_use]

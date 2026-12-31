@@ -34,16 +34,16 @@ pub struct PictureShapeProperties<'a> {
 }
 
 impl PictureShapeProperties<'_> {
-    /// Validate the normative nonempty property list and resource bounds.
+    /// Validate the shape identifier or property list and resource bounds.
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
         crate::error::Ceiling::new("RTF picture shape properties", MAX_PICTURE_SHAPE_PROPERTIES)
             .check(self.properties.len())?;
-        if self.properties.is_empty() {
+        if self.shape_id.is_none() && self.properties.is_empty() {
             return Err(crate::Error::MalformedDocument(
-                "RTF picprop must contain a bounded nonempty property list".to_string(),
+                "RTF picprop requires a shape identifier or properties".to_string(),
             ));
         }
         let mut bytes = 0usize;

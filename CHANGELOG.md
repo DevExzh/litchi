@@ -10,7 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In ODS, unmerging restores hidden values and formulas, batches preserve intervening validations, and sheet edits update form bindings and recorded cell positions.
+- In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
+- In XLSX, XLSB, DOCX and PPTX, edit axis titles, fonts and visibility on extended charts and set bounds, major and minor units, gridlines and number formats on their value axes.
+- In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
+- In ODT, list, inspect, extract and remove packaged charts and embedded files with `/body/chart[N]` and `/body/ole[N]`.
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
 - In ODS, deleting the first row or column of a merged range unmerges the remaining cells. Moving a covered row or column out of the range shortens the merge.
 - In PPT, edit text and formatting inside nested groups. Group frames follow as you move, resize, add or remove drawings. Setting a slide or its copy to Blank now clears an overriding PowerPoint layout.
@@ -21,6 +24,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX and PPTX dumps restore supported charts and warn when they skip a chart with missing points. In DOCX, PPTX, XLSX and XLSB, use `colorRule` to color columns and bars by value and `--clear colorRule` to remove the rule.
 - In XLSB workbooks with chart sheets, insert worksheets and rename, move, swap or remove tabs. Removing a worksheet with XML-mapped cells keeps the workbook’s XML map.
 - XLS sheet copies preserve formulas and drawings and give workbook names that refer only to the source sheet a local scope on the copy. You can rename and hide chart and macro tabs and query rows by heading. Table edits keep totals in sync. Dumps restore column widths or keep the saved row heights.
+- ODT and FODT table formulas follow cells through grid edits and row copies, keep valid results and mark broken references with `?`.
 - ODT and FODT tables support inserting, removing and moving cells and columns, copying rows, and moving rows across merged cells. Grid edits clear affected formula results.
 - In DOC, resize, crop, replace, move, copy or remove inline pictures and change alt text or remove independently anchored floating pictures. DOCX and PPTX keep BMPs with unused alpha channels visible.
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.
@@ -30,8 +34,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
 - RTF headers, footers and notes support paragraph and table edits while retaining inline pictures, fields and note numbers. You can also edit detached field results and remove or reorder paragraphs with unknown commands or a missing final mark.
 - XLSX merges keep the top-left value and warn about cleared cells. If the top left is empty, the command identifies the first filled cell to move. Unmerge from a single cell or select the full range named in a partial unmerge error.
+- XLSX `remove` can delete a chart sheet while keeping its source cells, shared drawings and names on other sheets.
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
 - DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
+- ODP and FODP dumps restore supported pictures, nested groups and member labels, reuse shared image data and warn about omitted charts, audio and video.
 - You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
 - In XLSX, XLSB, DOCX and PPTX, `referenceline` draws a target across all categories on 2D column, line and area charts, and outlined negative columns keep their alternate fill.
 - In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
@@ -1053,6 +1059,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF files with empty picture properties open correctly. Conversions to DOCX, ODT and DOC cut cropped bitmaps to the visible part, keep photographs small and warn about hidden parts and omitted pictures.
+- PPT batches fit more embedded WAVs. Replacing a sound frees unused samples, and dump replay preserves unnamed clips.
 - XLSX sheet removal preserves unmarked UTF-16 custom XML. Removing the last chart or picture releases its empty drawing. Replacing a fill keeps extensions on surviving gradient stops.
 - Listing the equations of a DOC with very many equations takes seconds instead of minutes.
 - Converting DOCX, ODT and RTF to DOC keeps pictures in footnotes and endnotes, prevents duplicated table cells after pictures, and displays placeable WMF and supported Macintosh PICT images in Word.
@@ -1079,7 +1087,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Long batches of XLSX and XLSB cell formatting, XLSX column widths, XLS cell edits and DOCX copies and moves now use less undo history.
 - XLSX sheet edits update 3-D ranges and request recalculation. Sheet paths accept spaces, and new XLSX names reject tabs and count UTF-16 units. Conversions between XLSX and XLSB and from XLSX to XLS preserve recalculation requests.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
-- DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
+- DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. RTF reads and conversions show current text, keep tables, pictures and equations in order beside deleted text and prevent deleted fields from being recalculated. RTF files with overlapping revisions or deleted comment references open and retain their changes through edits. Editing text or moving paragraphs beside a deleted field preserves its history, including next to a table. Word conversions keep the surviving paragraph’s formatting and handle multiple comments in one paragraph.
 - Excel opens XLS patterns with automatic colours, XLSX replay preserves totals and column formats, and Word honours DOC row revision decisions. `create --from` protects the template from overwrite. Removing PowerPoint effects updates click timing. RTF names retain escaped characters, and extracted EMZ, WDP and HEIC pictures keep their extensions.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - RTF files saved by Word with Unicode style names now open and keep their names and list labels through edits. Numbered paragraphs follow both list indents, and Markdown shows saved `QUOTE` field results.

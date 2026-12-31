@@ -397,15 +397,29 @@ fn overlapping_edits_disappear_on_both_word_decisions() {
     ] {
         let input = with_body_xml(format!(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-            <w:body><w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr><w:r><w:t>First</w:t></w:r>
+            <w:body><w:p><w:pPr><w:jc w:val="center"/><w:rPr>{mark}</w:rPr></w:pPr><w:r><w:t>First</w:t></w:r>
             <w:ins w:id="3" w:author="Ada"><w:del w:id="4" w:author="Bob"><w:r><w:delText>Removed</w:delText></w:r></w:del></w:ins>
-            </w:p><w:p><w:r><w:t>Second</w:t></w:r>
+            </w:p><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>Second</w:t></w:r>
             <w:ins w:id="5" w:author="Cy"><w:r><w:t>Third</w:t></w:r></w:ins></w:p></w:body></w:document>"#
         ));
         let output = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
         let package = Package::from_bytes(&output.output).unwrap();
         assert_eq!(review(&package, true).trim(), "FirstSecondThird");
         assert_eq!(review(&package, false).trim(), "FirstSecond");
+        #[cfg(feature = "rtf")]
+        {
+            let output = convert(&input, FileFormat::Rtf, &Options::new()).unwrap();
+            let file = litchi_rtf::Package::from_bytes(&output.output).unwrap();
+            assert_eq!(
+                file.raw()
+                    .iter_paragraphs()
+                    .next()
+                    .unwrap()
+                    .properties
+                    .alignment,
+                litchi_rtf::Alignment::Right
+            );
+        }
         assert!(
             output
                 .report
@@ -441,40 +455,42 @@ fn word_rtf_author_zero_is_reserved_for_unknown() {
 
 #[cfg(feature = "rtf")]
 #[test]
-fn rtf_warns_about_removed_text_in_flattened_stories_and_cached_results() {
-    use litchi_convert::Reason;
-    for (fragment, exposed) in [
-        (r"{\header A{\deleted X}B}", true),
-        (r"{\footer A{\deleted X}B}", true),
-        (r"{\footnote A{\deleted X}B}", true),
-        (r"{\footnote\ftnalt A{\deleted X}B}", true),
-        (
-            r"{\field{\*\fldinst QUOTE value}{\fldrslt A{\deleted X}B}}",
-            true,
-        ),
-        (
-            r#"{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt {\deleted X}B}}"#,
-            true,
-        ),
-        (r"{\footer A{\deleted0 X}B}", false),
-        (r"{\deleted X}", false),
+fn rtf_deletions_keep_their_story_in_docx() {
+    let input = concat!(
+        r"{\rtf1\ansi{\*\revtbl{Unknown;}{Ada;}}",
+        r"{\header A{\deleted OldHeader}B}{\footer C{\deleted OldFooter}D}",
+        r"Body{\footnote X{\deleted OldNote}Y}{\footnote\ftnalt E{\deleted OldEnd}F}",
+        r"{\*\atnid AM}{\*\atnauthor Ada}\chatn{\*\annotation C{\deleted OldComment}Z}",
+        r#"{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt A{\deleted\revauthdel1 OldLink}B}}"#,
+        r"{\field{\*\fldinst QUOTE value}{\fldrslt X{\deleted OldField}Y}}}",
+    );
+    let out = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    let zip = litchi_opc::OpcPackage::from_bytes(&out.output, Default::default()).unwrap();
+    for (part, old) in [
+        ("header1", "OldHeader"),
+        ("footer1", "OldFooter"),
+        ("footnotes", "OldNote"),
+        ("endnotes", "OldEnd"),
+        ("comments", "OldComment"),
+        ("document", "OldLink"),
+        ("document", "OldField"),
     ] {
-        let input = format!(r"{{\rtf1\ansi {fragment}Body}}");
-        for target in [FileFormat::Doc, FileFormat::Docx, FileFormat::Odt] {
-            if !litchi_convert::is_supported(FileFormat::Rtf, target) {
-                continue;
-            }
-            let output = convert(input.as_bytes(), target, &Options::new()).unwrap();
-            let warnings = output.report.findings_in(Category::TrackedChanges).filter(|finding| {
-                matches!(finding.reason, Reason::UnresolvedDeletion { warning } if warning.contains("deleted text"))
-            });
-            assert_eq!(
-                warnings.count(),
-                usize::from(exposed),
-                "{fragment} {target:?}"
-            );
-        }
+        let uri = litchi_opc::PackURI::new(format!("/word/{part}.xml")).unwrap();
+        let xml = std::str::from_utf8(zip.get_part(&uri).unwrap().blob()).unwrap();
+        assert!(
+            xml.contains(&format!("<w:delText>{old}</w:delText>")),
+            "{part}: {xml}"
+        );
+        assert_eq!(xml.matches(old).count(), 1);
     }
+    let package = doc(input.as_bytes());
+    let current = review(&package, true);
+    let original = review(&package, false);
+    assert!(!current.contains("Old"), "{current:?}");
+    assert!(
+        original.contains("OldLink") && original.contains("OldField"),
+        "{original:?}"
+    );
 }
 
 #[test]
@@ -542,4 +558,82 @@ fn deleted_cell_paragraph_keeps_its_break_but_not_the_cell_terminator() {
     let change = &marks[0];
     let range = litchi_doc::CpRange::new(change.start_cp, change.end_cp).unwrap();
     assert_eq!(package.document().text_in_range(range), "Old\r");
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_cell_changes_stay_in_their_cell_on_rejection() {
+    let input = br"{\rtf1\ansi FIRST\par BEFORE{\deleted\par}\trowd\cellx2300\cellx4600\pard\intbl K{\deleted OLD}{\revised NEW}eep\cell B\cell\row\pard AFTER\par}";
+    let binary = doc(input);
+    let current = review(&binary, true);
+    assert!(current.contains("KNEWeep"), "{current:?}");
+    assert!(!current.contains("OLD"));
+    let original = review(&binary, false);
+    assert!(original.starts_with("FIRST"), "{original:?}");
+    assert!(original.contains("KOLDeep"), "{original:?}");
+    let output = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let zip = litchi_opc::OpcPackage::from_bytes(&output.output, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+    let xml = std::str::from_utf8(zip.get_part(&uri).unwrap().blob()).unwrap();
+    let (body, table) = xml.split_once("<w:tbl>").unwrap();
+    assert!(!body.contains("OLD") && !body.contains("NEW"));
+    let cell = table.split_once("</w:tc>").unwrap().0;
+    assert!(cell.contains("<w:delText>OLD</w:delText>"), "{cell}");
+    assert!(cell.contains("<w:ins ") && cell.contains(">NEW<"), "{cell}");
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn two_comments_in_one_paragraph_reach_rtf_through_doc() {
+    let mut zip = litchi_opc::OpcPackage::from_bytes(REVIEW, Default::default()).unwrap();
+    let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>
+        <w:commentRangeStart w:id="0"/><w:r><w:t>One</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
+        <w:commentRangeStart w:id="1"/><w:r><w:t>Two</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>
+        </w:p></w:body></w:document>"#;
+    let comments = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:comment w:id="0" w:author="Ada"><w:p><w:r><w:t>A</w:t></w:r></w:p></w:comment>
+        <w:comment w:id="1" w:author="Cy"><w:p><w:r><w:t>B</w:t></w:r></w:p></w:comment>
+        </w:comments>"#;
+    zip.replace_part_payloads(vec![
+        (
+            litchi_opc::PackURI::new("/word/document.xml").unwrap(),
+            document.into(),
+        ),
+        (
+            litchi_opc::PackURI::new("/word/comments.xml").unwrap(),
+            comments.into(),
+        ),
+    ])
+    .unwrap();
+    let mut bytes = Vec::new();
+    zip.write_to(&mut bytes).unwrap();
+    let binary = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
+    let output = convert(&binary.output, FileFormat::Rtf, &Options::new()).unwrap();
+    let file = litchi_rtf::Package::from_bytes(&output.output).unwrap();
+    let mut anchors: Vec<_> = file
+        .annotations()
+        .iter()
+        .map(|a| (a.position, a.range_end, a.text.as_ref()))
+        .collect();
+    anchors.sort_unstable();
+    assert_eq!(anchors, [(0, 3, "A"), (3, 6, "B")]);
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn a_deleted_note_reference_does_not_publish_a_live_note() {
+    let input =
+        br"{\rtf1\ansi\ftnbj\fet0 A{\deleted{\super\chftn}{\footnote\chftn GoneNote}}B\par}";
+    let source = litchi_rtf::Package::from_bytes(input).unwrap();
+    assert_eq!(source.to_bytes().unwrap(), input);
+    let binary = doc(input);
+    assert_eq!(binary.document().text().unwrap().trim(), "AB");
+    let output = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let zip = litchi_opc::OpcPackage::from_bytes(&output.output, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+    let xml = std::str::from_utf8(zip.get_part(&uri).unwrap().blob()).unwrap();
+    assert!(
+        !xml.contains("GoneNote") && !xml.contains("<w:footnoteReference"),
+        "{xml}"
+    );
 }

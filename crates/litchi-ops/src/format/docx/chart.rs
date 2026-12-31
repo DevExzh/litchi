@@ -705,6 +705,9 @@ impl Docx {
         let mut edit = ChartEdit::default();
         let mut size = [None; 4];
         let last = CHART_WRITE_TABLE.last_values(props);
+        if last.is_some() && summary()?.extended {
+            CHART_WRITE_TABLE.check_extended_duplicates(props, false)?;
+        }
         let props = last.as_ref().unwrap_or(props);
         for (key, value) in shared::defaults::type_first(props) {
             let (_, entry) = CHART_WRITE_TABLE
@@ -741,6 +744,7 @@ impl Docx {
             .summary(self)?
             .ok_or_else(|| error(Code::CorruptFile, "the chart names no chart part"))?;
         let mut edit = ChartEdit::default();
+        let mut assigned = shared::Assigned::default();
         for (key, value) in props.iter() {
             if kind == Kind::Series {
                 let index = summary
@@ -754,10 +758,12 @@ impl Docx {
                     .axes
                     .get(child as usize)
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
-                let entry = shared::axis::resolve(key.as_str())?;
-                entry.prepare(Operation::Set, value, |setter, scalar| {
-                    edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
-                })?;
+                let entry = shared::axis::resolve(key.as_str(), axis, &mut assigned)?;
+                entry
+                    .prepare(Operation::Set, value, |setter, scalar| {
+                        edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
+                    })
+                    .map_err(|e| e.with_property_wire(key.as_str()))?;
             }
         }
         Ok(edit)

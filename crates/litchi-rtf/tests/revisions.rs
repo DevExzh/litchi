@@ -138,9 +138,6 @@ fn malformed_revision_grammar_is_rejected() {
     let cases = [
         r"{\rtf1{\*\revtbl{A;}}{\*\revtbl{B;}}}",
         r"{\rtf1{\*\revtbl{A{\field x};}}}",
-        r"{\rtf1{\*\revtbl{A;}}{\revised\deleted\revauth0\revdttm1 x}}",
-        r"{\rtf1{\*\revtbl{A;}}\revauth0 x}",
-        r"{\rtf1{\*\revtbl{A;}}{\revised\revauthdel0\revdttm1 x}}",
         r"{\rtf1{\*\revtbl{A;}}{\revised\revauth0\revdttm1{\field x}}}",
         r"{\rtf1{\*\revtbl{A;}}{\deleted\revauthdel0\revdttmdel1\bin3 abc}}",
     ];
@@ -245,4 +242,134 @@ fn canonical_writer_offsets_revision_authors_once_including_structural_marks() {
         assert_eq!(names, [(1, "Ada"), (2, "Bob")]);
         output = write(&reopened);
     }
+}
+
+#[test]
+fn replacing_visible_story_text_preserves_the_original_deletion_bytes() {
+    use litchi_rtf::{
+        HeaderFooterType, Package, edit::HeaderFooterParagraph, review::DeletionStory,
+    };
+    let deletion = r"{\deleted\revauthdel1\revdttmdel132500111 Old{\b \u945?}\tab end}";
+    let input = format!(
+        r"{{\rtf1\ansi{{\*\revtbl{{Unknown;}}{{Ada;}}}}{{\header A{deletion}B}}Body{{\footnote C{deletion}D}}{{\*\atnid A}}{{\*\atnauthor Ada}}\chatn{{\*\annotation E{deletion}F}}}}"
+    );
+    let p = Package::from_bytes(input.as_bytes()).unwrap();
+    assert_eq!(p.to_bytes().unwrap(), input.as_bytes());
+    assert_eq!(p.sections()[0].headers_footers[0].text(), "AB");
+    assert_eq!(p.notes()[0].content, "CD");
+    assert_eq!(p.annotations()[0].text, "EF");
+    for story in [
+        DeletionStory::HeaderFooter(0, 0),
+        DeletionStory::Note(0),
+        DeletionStory::Comment(0),
+    ] {
+        let runs = p.story_deletions(story);
+        assert_eq!(
+            runs.iter().map(|run| &*run.text).collect::<String>(),
+            "Oldα\tend"
+        );
+        assert!(runs.iter().all(|run| run.position == 1));
+        assert!(
+            runs.iter()
+                .any(|r| r.text == "α" && r.formatting().is_some_and(|f| f.bold))
+        );
+    }
+    let mut edit = p.edit();
+    edit.set_header_footer_text(
+        HeaderFooterParagraph::new(0, HeaderFooterType::Header, 0),
+        "Top",
+    )
+    .unwrap();
+    edit.set_note_text(0, "Note").unwrap();
+    edit.set_annotation_text(0, "Comment").unwrap();
+    let changed = edit.commit().unwrap();
+    let saved = changed.package().to_bytes().unwrap();
+    assert_eq!(String::from_utf8_lossy(&saved).matches(deletion).count(), 3);
+    let after = Package::from_bytes(&saved).unwrap();
+    assert_eq!(after.sections()[0].headers_footers[0].text(), "Top");
+    assert_eq!(after.notes()[0].content, "Note");
+    assert_eq!(after.annotations()[0].text, "Comment");
+}
+
+#[test]
+fn floating_boxes_have_their_own_revision_scope() {
+    let input = concat!(
+        r"{\rtf1 A{\deleted{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}",
+        r"{\shptxt Start{\deleted Old}Box}}}}",
+        r"{\deleted{\*\do\dptxbx{\dptxbxtext Legacy{\mvf Removed}Box}}}B}",
+    );
+    let file = litchi_rtf::Package::from_bytes(input.as_bytes()).unwrap();
+    assert_eq!(file.shapes()[0].text, "StartBox");
+    assert_eq!(file.raw().legacy_text_boxes()[0].text, "LegacyBox");
+    assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+}
+
+#[test]
+fn removing_a_field_or_note_reference_leaves_no_live_object() {
+    let input = br#"{\rtf1 A{\deleted{\field{\*\fldinst HYPERLINK "http://example.org"}{\fldrslt Gone}}}{\deleted{\footnote Old}}B}"#;
+    let file = litchi_rtf::Package::from_bytes(input).unwrap();
+    assert_eq!(file.text(), "AB");
+    assert!(file.notes().is_empty());
+    assert!(file.fields().is_empty());
+    assert_eq!(file.revisions()[0].content, "Gone");
+    assert_eq!(file.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn word_deletion_markers_end_at_the_group_boundary() {
+    let story = r"A{\deleted0 one}B{\deleted two\deleted0 three}C{\deleted four{\deleted0 five}six}D{\mvf seven\mvf0 eight}E{\deldttm12 nine}F";
+    let input = format!(r"{{\rtf1\ansi{{\header {story}}}{story}{{\footnote {story}}}}}");
+    let p = litchi_rtf::Package::from_bytes(input.as_bytes()).unwrap();
+    assert_eq!(p.text(), "ABCDEnineF");
+    assert_eq!(p.sections()[0].headers_footers[0].text(), p.text());
+    assert_eq!(p.notes()[0].content, p.text());
+    assert_eq!(p.to_bytes().unwrap(), input.as_bytes());
+}
+
+#[test]
+fn remeasure_deletion_positions_after_replacing_visible_cell_and_note_text() {
+    use litchi_rtf::{Package, TableCellPath};
+    let input = br"{\rtf1 A{\footnote{\chftn One}{\deleted Old}{Two}}\par\trowd\cellx2000\pard\intbl A{\deleted Former}B\cell\row}";
+    let mut p = Package::from_bytes(input).unwrap();
+    for visible in ["Longer text", "X", "AB"] {
+        let mut edit = p.edit();
+        edit.set_table_cell_text(TableCellPath::outer(0, 0, 0), visible)
+            .unwrap();
+        edit.set_note_text(0, visible).unwrap();
+        p = edit.commit().unwrap().package().clone();
+        assert_eq!(p.notes()[0].content, visible);
+        assert_eq!(p.tables()[0].rows()[0].cells()[0].text(), visible);
+        let bytes = p.to_bytes().unwrap();
+        let saved = std::str::from_utf8(&bytes).unwrap();
+        for group in [r"{\deleted Old}", r"{\deleted Former}", r"\chftn"] {
+            assert!(saved.contains(group), "{saved}");
+        }
+    }
+}
+
+#[test]
+fn an_adjacent_insertion_does_not_flatten_other_review_history() {
+    let original = br"{\rtf1\ansi{\*\revtbl{Unknown;}{Ada;}}{\header H{\deleted Earlier}I}Body{\footnote A{\deleted Old}{\revised\revauth1\revdttm132500111 B}\pard C}}";
+    let source = litchi_rtf::Package::from_bytes(original).unwrap();
+    let mut edit = source.edit();
+    edit.set_note_text(0, "Changed").unwrap();
+    let committed = edit.commit().unwrap();
+    assert_eq!(committed.package().notes()[0].content, "Changed");
+    let bytes = committed.package().to_bytes().unwrap();
+    let saved = std::str::from_utf8(&bytes).unwrap();
+    assert!(saved.contains(r"{\header H{\deleted Earlier}I}"), "{saved}");
+    assert!(saved.contains(r"{\deleted Old}"), "{saved}");
+}
+
+#[test]
+fn changing_note_text_preserves_a_header_deletion() {
+    let bytes = br"{\rtf1\ansi{\header H{\deleted Earlier}I}Body{\footnote A\qc B}}";
+    let source = litchi_rtf::Package::from_bytes(bytes).unwrap();
+    let mut edit = source.edit();
+    edit.set_note_text(0, "Changed").unwrap();
+    let after = edit.commit().unwrap();
+    assert_eq!(after.package().notes()[0].content, "Changed");
+    let raw = after.package().to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&raw).contains(r"{\header H{\deleted Earlier}I}"));
+    assert_eq!(source.to_bytes().unwrap(), bytes);
 }
