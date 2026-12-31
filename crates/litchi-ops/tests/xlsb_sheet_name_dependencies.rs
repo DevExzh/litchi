@@ -305,3 +305,74 @@ fn sheet_name_scan_limits_keep_typed_sources_and_limit_codes() {
         assert_eq!(error.code(), Code::LimitExceeded);
     }
 }
+
+#[test]
+fn shape_links_follow_renames_in_both_branches() {
+    use litchi_opc::{PackageWriter, constants::content_type as ct};
+    let mut package = OpcPackage::from_bytes(&fixture(), Default::default()).unwrap();
+    let uri = package
+        .iter_parts()
+        .find(|p| p.content_type() == ct::OFC_DRAWING)
+        .unwrap()
+        .partname()
+        .clone();
+    let original = package.get_part_mut(&uri).unwrap();
+    let link = r#"<xdr:sp textlink='Data!$A$1'/>"#;
+    let xml=String::from_utf8(original.blob().to_vec()).unwrap().replace("</xdr:wsDr>",&format!(r#"<mc:AlternateContent xmlns:mc="{MCE_NS}"><mc:Choice Requires="xdr">{link}</mc:Choice><mc:Fallback>{link}</mc:Fallback></mc:AlternateContent><xdr:sp textlink="[Ext]Data!$B$2"/></xdr:wsDr>"#));
+    assert!(xml.contains(link));
+    original.set_blob(xml.as_bytes().to_vec());
+    let source = PackageWriter::to_bytes(&package).unwrap();
+    let file = open_owner(&source, false);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch([set_batch(DATA, "O'Neil & Co")], mode).unwrap();
+        let after = edit.file().to_bytes().unwrap();
+        assert_eq!(
+            xml_part(&after, ct::OFC_DRAWING),
+            xml.replace(
+                "'Data!$A$1'",
+                "'&apos;O&apos;&apos;Neil &amp; Co&apos;!$A$1'"
+            )
+        );
+
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+    }
+}
+
+#[test]
+fn excel_power_query_keeps_its_utf16_part_during_a_rename() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-connections.xlsb");
+    let xml = |data: &[u8]| {
+        OpcPackage::from_bytes(data, Default::default())
+            .unwrap()
+            .get_part(&PackURI::new("/customXml/item1.xml").unwrap())
+            .unwrap()
+            .blob()
+            .to_vec()
+    };
+    let before = xml(bytes);
+    assert!(before.starts_with(&[0xff, 0xfe]));
+    let file = open_owner(bytes, false);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch([set_batch("/sheet[1]", "North")], mode).unwrap();
+        let after = edit.file().to_bytes().unwrap();
+        assert!(open_owner(&after, true).get("/North").is_ok());
+        assert_eq!(xml(&after), before);
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

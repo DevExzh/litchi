@@ -49,6 +49,7 @@ mod catalog;
 mod charts;
 mod children;
 mod legacy;
+mod links;
 mod merges;
 mod order;
 mod queries;
@@ -4507,12 +4508,13 @@ fn sheet_xml_replacements(
                 {
                     Ok(true)
                 },
-                Err(XmlError::Blocked(_)) => Err(children::unsupported(
-                    "a sheet reference is inside unsupported XML. Redirect the reference in Excel first",
-                )),
+                Err(XmlError::Blocked(_)) => Err(links::blocked(part.partname())),
                 Err(other) => Err(other.into()),
             }
         };
+        if links::text_links(part.partname(), &xml, &renames)?.is_some() {
+            return Err(links::blocked(part.partname()));
+        }
         if !refers(&xml, true)? {
             continue;
         }
@@ -6227,12 +6229,7 @@ fn collect_sheet_name_dependency_replacements(
         {
             titles::Titles::rename(part.blob(), tabs, &renames)?
         } else {
-            litchi_ooxml_common::xml::sheet_name::rewrite(
-                part.blob(),
-                &renames,
-                &[],
-                excel_name_eq,
-            )?
+            links::rename(&partname, part.blob(), &renames)?
         };
         if let Some(payload) = payload {
             replacements.push((partname, payload));

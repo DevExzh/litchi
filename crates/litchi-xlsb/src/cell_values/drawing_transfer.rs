@@ -1834,7 +1834,7 @@ fn xml_error(_error: impl fmt::Display) -> Error {
     Error::Encoding("invalid drawing XML")
 }
 
-fn xdr(namespace: &ResolveResult<'_>) -> bool {
+pub(super) fn xdr(namespace: &ResolveResult<'_>) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == XDR || *value == STRICT_XDR)
 }
 
