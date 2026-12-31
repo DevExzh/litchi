@@ -16,6 +16,15 @@ struct OpenWriterField {
     separator_marker: Option<usize>,
 }
 
+// An embedded equation supplies the complete FLD for its separator and
+// end. The low seven bits still name the character in the text stream.
+fn character(marker: u16) -> u16 {
+    match marker {
+        0xff94 | 0x8495 => marker & 0x7f,
+        _ => marker,
+    }
+}
+
 fn story_code_unit(story_text: &[u8], cp: u32) -> Option<u16> {
     let offset = usize::try_from(cp).ok()?.checked_mul(2)?;
     let bytes = story_text.get(offset..offset.checked_add(2)?)?;
@@ -99,6 +108,7 @@ pub(super) fn build_plcffld(
     let mut stack = Vec::new();
     let mut previous_cp = None;
     for (index, &(cp, field_character)) in field_char_cps.iter().enumerate() {
+        let field_character = character(field_character);
         if cp >= text_length
             || previous_cp.is_some_and(|previous| cp <= previous)
             || story_code_unit(story_text, cp) != Some(field_character)
@@ -184,7 +194,7 @@ pub(super) fn build_plcffld(
         if !included[index] {
             continue;
         }
-        let (fldch, flt_or_flags) = match *field_character {
+        let (fldch, flt_or_flags) = match character(*field_character) {
             0x13 => {
                 field_stack.push(false);
                 let field_type = begin_types[index]
@@ -207,8 +217,12 @@ pub(super) fn build_plcffld(
             },
             _ => unreachable!("validated field marker"),
         };
-        plcffld.push(fldch);
-        plcffld.push(flt_or_flags);
+        if *field_character > 0xff {
+            plcffld.extend_from_slice(&field_character.to_le_bytes());
+        } else {
+            plcffld.push(fldch);
+            plcffld.push(flt_or_flags);
+        }
     }
     debug_assert!(field_stack.is_empty());
     Ok(plcffld)

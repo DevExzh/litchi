@@ -48,6 +48,7 @@ impl Builder {
     pub fn new() -> Self {
         Self {
             paragraphs: Vec::new(),
+            equations: Vec::new(),
             font_definitions: Default::default(),
             tables: Vec::new(),
             flow_tables: Vec::new(),
@@ -792,7 +793,7 @@ impl Builder {
 
     /// Allocate the next shape id from the sequence shared by pictures and
     /// drawing shapes (group shape ids start one below the first picture id).
-    fn allocate_shape_id(&mut self) -> Result<u32, WriteError> {
+    pub(in crate::writer::core) fn allocate_shape_id(&mut self) -> Result<u32, WriteError> {
         let shape_id = self.next_shape_id;
         self.next_shape_id = self
             .next_shape_id

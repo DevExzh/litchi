@@ -5,6 +5,7 @@
 //! paragraph and run; the style names and hierarchy are kept as user
 //! styles. What the writer cannot hold is reported.
 
+mod equations;
 mod formatting;
 mod lists;
 mod notes;
@@ -222,17 +223,9 @@ fn apply_equations(
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::builder::Finalizer> {
     for equation in equations.iter().rev() {
-        let target = litchi_equation::MtefTarget::MathType;
-        let limits = recorder.options().equation_limits;
-        let font_size = 12.0;
-        let Ok((content, losses)) =
-            litchi_doc::EquationContent::from_latex(&equation.latex, &target, font_size, &limits)
+        let Some((content, degraded)) =
+            equations::encode(&equation.latex, equation.location, recorder)?
         else {
-            recorder.dropped(
-                Category::Equations,
-                equation.location,
-                Reason::EquationConversionFailed,
-            )?;
             continue;
         };
         let inserted;
@@ -250,7 +243,7 @@ fn apply_equations(
                 equation.location,
                 Reason::NotRepresentable,
             )?;
-        } else if !losses.is_empty() {
+        } else if degraded {
             recorder.degraded(Category::Equations, equation.location, Reason::Approximated)?;
         }
     }
@@ -724,6 +717,7 @@ impl Writer<'_, '_, '_> {
         }
         let mut items = Vec::new();
         let mut paragraph_offset = 0u32;
+        let mut field_depth = 0usize;
         let mut displaced_comments = Vec::new();
         let mut last_content = None;
         for (position, inline, keep) in projected_fields(paragraph) {
@@ -785,9 +779,15 @@ impl Writer<'_, '_, '_> {
                     items.push(ParagraphItem::Text(text, formatting));
                     continue;
                 },
-                Inline::FieldBegin(props) => ("\u{13}".to_owned(), props, true),
+                Inline::FieldBegin(props) => {
+                    field_depth += 1;
+                    ("\u{13}".to_owned(), props, true)
+                },
                 Inline::FieldSeparator(props) => ("\u{14}".to_owned(), props, true),
-                Inline::FieldEnd(props) => ("\u{15}".to_owned(), props, true),
+                Inline::FieldEnd(props) => {
+                    field_depth = field_depth.saturating_sub(1);
+                    ("\u{15}".to_owned(), props, true)
+                },
                 Inline::FieldCode { code, props } => (code.clone(), props, false),
                 Inline::BookmarkStart { id, name } => {
                     if main {
@@ -1000,7 +1000,19 @@ impl Writer<'_, '_, '_> {
                     }
                 },
                 Inline::Equation { latex, .. } => {
-                    if main {
+                    // Preserve the existing physical layout for a few objects.
+                    // The reader counted these when it lowered the body.
+                    if main && self.recorder.converted_count(Category::Equations) > 8 {
+                        if field_depth == 0 {
+                            self.push_equation(latex, location, &mut items)?;
+                        } else {
+                            self.recorder.dropped(
+                                Category::Equations,
+                                location,
+                                Reason::NotRepresentable,
+                            )?;
+                        }
+                    } else if main {
                         self.pending_equations.push(PendingEquation {
                             paragraph: index,
                             offset: paragraph_offset,

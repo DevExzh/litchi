@@ -145,6 +145,7 @@ impl Builder {
             properties.write_into(ole_writer)?;
         }
 
+        self.write_equation_objects(ole_writer)?;
         if let Some(project) = &self.vba_project {
             ole_writer.create_storage(&[VBA_PROJECT_STORAGE_NAME])?;
             project.write_into(ole_writer, &[VBA_PROJECT_STORAGE_NAME])?;
@@ -406,6 +407,19 @@ impl Builder {
             for item in paragraph.items() {
                 let run = match item {
                     super::super::model::Item::Run(run) => run,
+                    super::super::model::Item::Reference(Reference(ReferenceId::Equation(i))) => {
+                        self.write_equation(
+                            i,
+                            text_fc_start,
+                            &mut text_stream,
+                            &mut data_stream,
+                            &mut chpx_entries,
+                            &mut field_char_cps,
+                        )?;
+                        para_chars += super::equations::FIELD_LENGTH;
+                        last_run_index_for_para = None;
+                        continue;
+                    },
                     super::super::model::Item::Reference(reference) => {
                         note_end = self.write_reference(
                             reference,

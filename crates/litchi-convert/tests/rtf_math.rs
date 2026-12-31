@@ -305,3 +305,23 @@ fn an_equation_that_a_doc_cannot_take_is_left_out_with_a_warning() {
         out.report
     );
 }
+
+#[test]
+fn doc_batches_adjacent_equations_across_paragraphs() {
+    let mut source = String::from(r"{\rtf1 ");
+    for _ in 0..250 {
+        source.push_str(r"A{\mmath{\mr x}}{\mmath{\mr y}}B\par ");
+    }
+    source.push_str("End}");
+    let out = convert(source.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let pkg = litchi_doc::Package::from_bytes(&out.output).unwrap();
+    let doc = pkg.document();
+    let paragraphs = doc.paragraphs().unwrap();
+    assert_eq!(paragraphs.len(), 251);
+    for paragraph in &paragraphs[..250] {
+        assert_eq!(paragraph.equations_as_latex().unwrap(), ["x", "y"]);
+        let text = paragraph.text().unwrap();
+        assert!(text.starts_with('A') && text.ends_with('B'), "{text:?}");
+    }
+    assert_eq!(paragraphs[250].text().unwrap(), "End");
+}

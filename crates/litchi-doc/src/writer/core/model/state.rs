@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 pub struct Builder {
     pub(in crate::writer::core) template: bool,
     pub(in crate::writer::core) font_definitions: std::collections::BTreeMap<String, Vec<u8>>,
+    pub(in crate::writer::core) equations: Vec<(u32, crate::EquationContent)>,
     /// Paragraphs in the document
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
     /// Tables in the document
