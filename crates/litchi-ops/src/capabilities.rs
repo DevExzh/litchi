@@ -2168,11 +2168,11 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
         subject: Subject::Operation {
             verb: Verb::Remove,
             element: ElementKind::Sheet,
-            context: "non-worksheet-tabs",
+            context: "macro-and-dialog-tabs",
         },
         code: Code::UnsupportedType,
-        follow_up: "XLSX non-worksheet tab removal",
-        reason: "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel.",
+        follow_up: "XLSX macro and dialog sheet removal",
+        reason: "Use Excel to remove macro and dialog sheets.",
     },
 ];
 
