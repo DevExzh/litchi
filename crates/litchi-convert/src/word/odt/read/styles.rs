@@ -466,7 +466,11 @@ impl<'a> Catalog<'a> {
                 return Some(value);
             }
             let parent = style.attribute((STYLENS, "parent-style-name"))?;
-            style = self.entries.get(&("graphic", parent, Part::Common))?.node;
+            style = self
+                .entries
+                .get(&("graphic", parent, Part::Common))
+                .or_else(|| self.entry(frame, "graphic", parent))?
+                .node;
         }
         None
     }

@@ -325,6 +325,12 @@ fn compare(
     }
     if a.images != b.images
         || source_resources.picture_crops != target_resources.picture_crops
+            && (target != FileFormat::Doc
+                || (0..a.images.len()).any(|index| {
+                    let (left, x) = source_resources.picture_crops.resolve(index);
+                    let (right, y) = target_resources.picture_crops.resolve(index);
+                    left != right || super::bridge::doc_crop(x) != super::bridge::doc_crop(y)
+                }))
         || source_resources.picture_titles != target_resources.picture_titles
     {
         return Err(Category::Images);
