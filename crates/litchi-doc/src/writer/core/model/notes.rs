@@ -2,11 +2,19 @@
 
 use crate::writer::footnotes::{MarkFormat, Reference, ReferenceId};
 
-use super::{Builder, FootnoteEntry, ParagraphFormatting};
+use super::{Builder, FootnoteEntry, ParagraphFormatting, WriteError};
+use crate::writer::Picture;
+
+/// Plain one-paragraph notes need no separate layout.
+#[derive(Default)]
+pub(in crate::writer::core) struct NoteLayout {
+    pub paragraphs: Box<[(usize, ParagraphFormatting)]>,
+    pub pictures: Vec<(usize, u32, Picture)>,
+}
 
 pub(in crate::writer::core) struct FormattedNote {
     pub entry: FootnoteEntry,
-    pub paragraphs: Box<[(usize, ParagraphFormatting)]>,
+    pub layout: Option<Box<NoteLayout>>,
     pub reference: Option<MarkFormat>,
     pub mark: MarkFormat,
     pub paragraph_end: MarkFormat,
@@ -22,7 +30,12 @@ impl FormattedNote {
     ) -> Self {
         Self {
             entry,
-            paragraphs: paragraphs.into_boxed_slice(),
+            layout: (!paragraphs.is_empty()).then(|| {
+                Box::new(NoteLayout {
+                    paragraphs: paragraphs.into_boxed_slice(),
+                    pictures: Vec::new(),
+                })
+            }),
             reference,
             mark,
             paragraph_end,
@@ -43,6 +56,44 @@ impl From<FootnoteEntry> for FormattedNote {
 }
 
 impl Builder {
+    /// Bind a note's inline picture to its marker run in source order.
+    #[doc(hidden)]
+    pub fn note_picture(
+        &mut self,
+        Reference(id): Reference,
+        run: usize,
+        picture: Picture,
+    ) -> Result<(), WriteError> {
+        let shape = self.allocate_shape_id()?;
+        let note = match id {
+            ReferenceId::Footnote(index) => self.footnotes.get_mut(index),
+            ReferenceId::Endnote(index) => self.endnotes.get_mut(index),
+            _ => None,
+        };
+        let Some(note) = note else {
+            return Err(WriteError::InvalidData(
+                "missing DOC note for picture".into(),
+            ));
+        };
+        let layout = note.layout.get_or_insert_with(Default::default);
+        if !note
+            .entry
+            .runs
+            .get(run)
+            .is_some_and(|(text, _)| text == "\u{1}")
+            || layout
+                .pictures
+                .last()
+                .is_some_and(|&(last, ..)| last >= run)
+        {
+            return Err(WriteError::InvalidData(
+                "invalid DOC note picture run".into(),
+            ));
+        }
+        layout.pictures.push((run, shape, picture));
+        Ok(())
+    }
+
     /// Append a text paragraph with one trailing citation without allocating
     /// a second character formatting for the mark.
     pub fn add_note_host(

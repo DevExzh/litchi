@@ -1,9 +1,9 @@
 //! DOC note bodies and reference marks.
 
-use super::{Category, Location, Reason, Result, Story, Writer};
+use super::{Category, Location, Reason, Result, Story, Writer, write_error};
 use crate::word::model::{Block, Inline, NoteKind, Paragraph, RunProps, VerticalAlign};
 use litchi_doc::writer::{
-    CharacterFormatting, FootnoteEntry,
+    CharacterFormatting, FootnoteEntry, ParagraphItem,
     footnotes::{MarkFormat, Reference},
 };
 use std::sync::Arc;
@@ -179,6 +179,7 @@ impl Writer<'_, '_, '_> {
         let mut mark = None;
         let mut runs = Vec::new();
         let mut ends = Vec::new();
+        let mut pictures = Vec::new();
         let story = match kind {
             NoteKind::Footnote => Story::Footnote,
             NoteKind::Endnote => Story::Endnote,
@@ -214,12 +215,29 @@ impl Writer<'_, '_, '_> {
                 runs.push((text.clone(), format));
                 continue;
             }
-            let (paragraph_runs, formatting) =
-                self.story_runs(paragraph, story, paragraph_index)?;
+            let (items, formatting) =
+                self.paragraph_items(paragraph, story, paragraph_index, false)?;
             if runs.is_empty() {
-                runs = paragraph_runs;
+                runs.reserve_exact(items.len());
             } else {
-                runs.extend(paragraph_runs);
+                runs.reserve(items.len());
+            }
+            for item in items {
+                let floating = matches!(item, ParagraphItem::FloatingPicture(..));
+                match item {
+                    ParagraphItem::Text(text, format) => runs.push((text, format)),
+                    ParagraphItem::Picture(image, mut format)
+                    | ParagraphItem::FloatingPicture(image, _, mut format) => {
+                        if floating {
+                            self.lost
+                                .note(Category::Images, "floating position of a note picture");
+                        }
+                        pictures.push((runs.len(), image));
+                        format.special = Some(true);
+                        runs.push(("\u{1}".into(), format));
+                    },
+                    ParagraphItem::Reference(_) => unreachable!("notes cannot contain references"),
+                }
             }
             if ends.is_empty() {
                 ends.reserve_exact(paragraphs.len());
@@ -237,6 +255,11 @@ impl Writer<'_, '_, '_> {
                 .builder
                 .add_endnote_with_marks(entry, ends, reference, mark, end),
         };
+        for (run, picture) in pictures {
+            self.builder
+                .note_picture(citation, run, picture)
+                .map_err(write_error)?;
+        }
         self.cp += 1;
         self.recorder.converted(Category::FootnotesEndnotes, 1);
         Ok(Some(citation))
