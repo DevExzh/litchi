@@ -234,10 +234,7 @@ pub(in crate::format::xls) fn stage_format(
         ),
         CellSetter::Fill => {
             assign!(change.fill_foreground, "fill", style::rgb(value));
-            // A bare fill color is a solid fill, as in the XLSX adapter.
-            if change.fill_pattern.is_none() {
-                change.fill_pattern = Some(litchi_xls::FillPattern::Solid);
-            }
+            change.solid_on_color_change = true;
         },
         CellSetter::FillBg => assign!(change.fill_background, "fillBg", style::rgb(value)),
         CellSetter::Merge

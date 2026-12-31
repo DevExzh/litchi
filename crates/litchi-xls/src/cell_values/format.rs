@@ -72,6 +72,9 @@ pub struct FormatChange {
     pub fill_pattern: Option<FillPattern>,
     /// Pattern foreground color; must equal a workbook palette entry.
     pub fill_foreground: Option<Color>,
+    /// Without an explicit pattern, make a new or changed fill color solid.
+    /// Reassigning the visible color preserves the cell's existing pattern.
+    pub solid_on_color_change: bool,
     /// Pattern background color; must equal a workbook palette entry.
     pub fill_background: Option<Color>,
 }
@@ -373,14 +376,32 @@ pub(crate) fn apply(
     let mut fill = binary::read_u16_le_at(&output, 18)?;
     let source_fill = fill;
     let source_pattern = (lower >> 26) & 0x3f;
-    if let Some(pattern) = change.fill_pattern {
+    if let Some(color) = change.fill_foreground {
+        let same = palette.color(fill & 0x7f) == Some(color);
+        if change.solid_on_color_change && (!same || source_pattern == 0) {
+            applied.fill_pattern.get_or_insert(FillPattern::Solid);
+        }
+        if !same {
+            fill = (fill & !0x007f) | u16::try_from(palette_index(palette, color)?).unwrap_or(0);
+        }
+    }
+    if let Some(color) = change.fill_background
+        && palette.color((fill >> 7) & 0x7f) != Some(color)
+    {
+        fill = (fill & !0x3f80) | (u16::try_from(palette_index(palette, color)?).unwrap_or(0) << 7);
+    }
+    if let Some(pattern) = applied.fill_pattern {
         lower = set_bits(lower, 26, 6, u32::from(pattern.code()));
     }
-    if let Some(color) = change.fill_foreground {
-        fill = (fill & !0x007f) | u16::try_from(palette_index(palette, color)?).unwrap_or(0);
-    }
-    if let Some(color) = change.fill_background {
-        fill = (fill & !0x3f80) | (u16::try_from(palette_index(palette, color)?).unwrap_or(0) << 7);
+    if applied.fill_pattern.is_some_and(|p| p != FillPattern::None) {
+        // An unfilled XF can have 0x7f in both slots. Excel requires
+        // window text and window background when the pattern becomes active.
+        if fill & 0x7f == 0x7f {
+            fill = (fill & !0x7f) | 0x40;
+        }
+        if fill & 0x3f80 == 0x3f80 {
+            fill = (fill & !0x3f80) | (0x41 << 7);
+        }
     }
     if fill != source_fill || (lower >> 26) & 0x3f != source_pattern {
         attributes |= ATTRIBUTE_PATTERN;

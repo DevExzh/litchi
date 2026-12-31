@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In XLSX, XLSB, DOCX and PPTX, `referenceline` draws a target across all categories on 2D column, line and area charts, and outlined negative columns keep their alternate fill.
 - In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
 - ODS row and column edits use blank space at the grid edge, keep notes aligned across hidden and filtered lines, resize merged ranges, keep formulas with `#REF!` for deleted inputs and warn when drawings or groups lose their anchors.
 - XLS sheet edits update 3-D ranges and preserve saved reorders. Removing a sheet clears its cached chart data, keeps links and visible tabs, and marks deleted references with `#REF!`. Stop sharing in Excel first if change tracking is on.
@@ -1022,6 +1023,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX sheet edits update 3-D ranges and request recalculation. Sheet paths accept spaces, and new XLSX names reject tabs and count UTF-16 units. Conversions between XLSX and XLSB and from XLSX to XLS preserve recalculation requests.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
+- Excel opens XLS patterns with automatic colours, XLSX replay preserves totals and column formats, and Word honours DOC row revision decisions. `create --from` protects the template from overwrite. Removing PowerPoint effects updates click timing. RTF names retain escaped characters, and extracted EMZ, WDP and HEIC pictures keep their extensions.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - RTF files saved by Word with Unicode style names now open and keep their names and list labels through edits. Numbered paragraphs follow both list indents, and Markdown shows saved `QUOTE` field results.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.

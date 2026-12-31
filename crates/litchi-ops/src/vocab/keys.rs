@@ -1662,6 +1662,9 @@ pub const REF: PropKey<Text> = PropKey::new("ref");
 /// `referenceDeleted` (bool, read only): endnote, footnote in doc.
 pub const REFERENCE_DELETED: PropKey<bool> = PropKey::new("referenceDeleted");
 
+/// `referenceline` (string): chart in docx, pptx, xlsb, xlsx.
+pub const REFERENCELINE: PropKey<Text> = PropKey::new("referenceline");
+
 /// `reflection` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
@@ -3704,6 +3707,10 @@ pub mod chart {
     /// `radarStyle` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const RADAR_STYLE: PropKey<Text> = PropKey::new("radarStyle");
+
+    /// `referenceline` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const REFERENCELINE: PropKey<Text> = PropKey::new("referenceline");
 
     /// `rotation` (number, read only), scoped to the `chart` element.
     /// Declared by keynote, pptx.

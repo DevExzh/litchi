@@ -575,3 +575,36 @@ fn assigning_the_reported_custom_path_preserves_its_spelling() {
         );
     }
 }
+
+#[test]
+fn click_steps_follow_the_longest_remaining_effect() {
+    let first = add(&deck(), SHAPE, &["effect=fade", "duration=2000"]);
+    let with = add(
+        &first,
+        SHAPE,
+        &[
+            "effect=fade",
+            "trigger=withPrevious",
+            "delay=500",
+            "duration=1000",
+        ],
+    );
+    let after = add(&with, SHAPE, &["effect=fade", "trigger=afterPrevious"]);
+    let clicked = rewrite(&after, |s| {
+        let cond =
+            r#"<p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="2"/></p:tgtEl></p:cond>"#;
+        let mut xml = s.replace(r#"dur="indefinite" nodeType="mainSeq">"#, &format!(r#"restart="whenNotActive" fill="hold" nodeType="interactiveSeq"><p:stCondLst>{cond}</p:stCondLst>"#))
+            .replace(r#"delay="indefinite""#, r#"delay="0""#);
+        let start = xml.find("<p:prevCondLst>").unwrap();
+        let end = xml.find("</p:seq>").unwrap();
+        xml.replace_range(
+            start..end,
+            &format!("<p:nextCondLst>{cond}</p:nextCondLst>"),
+        );
+        xml
+    });
+    assert_eq!(steps(&clicked), ["0", "0", "2000"]);
+    let next = clicked.remove(FIRST).unwrap();
+    assert_eq!(steps(&next), ["0", "0", "1500"]);
+    assert_eq!(steps(&next.remove(FIRST).unwrap()), ["0", "0"]);
+}
