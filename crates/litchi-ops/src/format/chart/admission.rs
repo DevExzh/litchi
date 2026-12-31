@@ -57,14 +57,42 @@ impl super::ChartEdit {
             Some("categories")
         } else if self.data_replaced {
             Some("data")
-        } else if !self.series_colors.is_empty()
-            || !self.series_names.is_empty()
-            || !self.series_values.is_empty()
-        {
-            Some("series")
         } else {
-            None
+            self.changed_series_key(original)
         }
+    }
+
+    // A retry must remove exactly the property that would rebuild the
+    // chart. An equal assignment on another series is still supported.
+    fn changed_series_key(&self, original: &Spec) -> Option<&'static str> {
+        use super::{NUMBERED_SERIES, SeriesField, dotted_key};
+        let key = |index: u32, field: SeriesField, name: &'static str| match self.numbered_inputs {
+            None => name,
+            Some(mask) if !matches!(field, SeriesField::Color) && mask & (1 << index) != 0 => {
+                NUMBERED_SERIES[index as usize]
+            },
+            Some(_) => dotted_key(index as usize + 1, field),
+        };
+        let series = original.series();
+        for (i, name) in &self.series_names {
+            if series
+                .get(*i as usize)
+                .is_none_or(|s| s.name != name.as_deref().unwrap_or_default())
+            {
+                return Some(key(*i, SeriesField::Name, "name"));
+            }
+        }
+        for (i, values) in &self.series_values {
+            if series.get(*i as usize).is_none_or(|s| s.values != *values) {
+                return Some(key(*i, SeriesField::Values, "values"));
+            }
+        }
+        for (i, color) in &self.series_colors {
+            if series.get(*i as usize).is_none_or(|s| s.color != *color) {
+                return Some(key(*i, SeriesField::Color, "color"));
+            }
+        }
+        None
     }
 }
 

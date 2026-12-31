@@ -224,3 +224,26 @@ fn wrapped_charts_keep_display_units_and_style_tick_labels() {
         assert_eq!(xml.matches(r#"<a:endParaRPr sz="1200">"#).count(), 2);
     }
 }
+
+#[test]
+fn skipped_series_changes_name_the_assignment_and_keep_the_title() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = slides();
+    let path = "/slide[7]/chart[1]";
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for rejected in [
+        ("Series1", "Other:1,2,3,4,5,6,7,8"),
+        ("Series1.Name", "Other"),
+        ("Series1.Values", "1,2,3,4,5,6,7,8"),
+        ("Series1.Color", "112233"),
+    ] {
+        let title = ("title", "Totals");
+        for props in [[rejected, title], [title, rejected]] {
+            let mut item = set(Props::from_wire(props));
+            item.path = Some(path.into());
+            let result = file.apply_with(item, &options).unwrap();
+            assert_eq!(result.value().warnings[0].property_wire(), Some(rejected.0));
+            assert_eq!(value(result.file(), path, "title"), "Totals");
+        }
+    }
+}

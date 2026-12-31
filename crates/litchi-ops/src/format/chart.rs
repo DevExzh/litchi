@@ -2290,6 +2290,9 @@ pub(crate) struct ChartEdit {
     pub(crate) series_names: Vec<(u32, Option<String>)>,
     pub(crate) series_values: Vec<(u32, Vec<f64>)>,
     pub(crate) series_colors: Vec<(u32, Option<Argb>)>,
+    /// Chart-level series assignments. A set bit marks the combined
+    /// `seriesN` spelling for names and values. Absent for series nodes.
+    pub(crate) numbered_inputs: Option<u32>,
     pub(crate) axis_titles: Vec<(u32, Option<String>)>,
     /// `(axis id, minimum, maximum)`: the complete new range.
     pub(crate) axis_ranges: Vec<(u32, Option<f64>, Option<f64>)>,
@@ -2593,6 +2596,7 @@ impl ChartEdit {
         field: SeriesField,
         text: Option<String>,
     ) -> Result<()> {
+        self.numbered_inputs.get_or_insert(0);
         let property = dotted_key(number, field);
         let index = summary
             .series
