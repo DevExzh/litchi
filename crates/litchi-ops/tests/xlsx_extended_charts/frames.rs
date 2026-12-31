@@ -36,7 +36,7 @@ fn word() -> File {
         let start = s.find("<w:drawing>").unwrap();
         let end = s.find("</w:drawing>").unwrap() + "</w:drawing>".len();
         format!(
-            r#"{}<w:t>Before</w:t><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice Requires="chart" xmlns:chart="http://schemas.microsoft.com/office/drawing/2015/10/21/chartex">{}</m:Choice><m:Fallback><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="Preview"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"/></a:graphicData></a:graphic></wp:inline></w:drawing></m:Fallback></m:AlternateContent><w:t>After</w:t>{}"#,
+            r#"{}<w:t>Before</w:t><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice Requires="chart" xmlns:chart="http://schemas.microsoft.com/office/drawing/2015/10/21/chartex"> <!--chart--> {} </m:Choice><m:Fallback><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="Preview"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"/></a:graphicData></a:graphic></wp:inline></w:drawing></m:Fallback></m:AlternateContent><w:t>After</w:t>{}"#,
             &s[..start],
             &s[start..end],
             &s[end..]
@@ -70,6 +70,7 @@ fn office_frames_edit_extract_and_undo() {
         change.path = Some(path.into());
         let result = file.apply(&change).unwrap();
         assert_eq!(result.value().warnings[0].code(), Code::StalePreview);
+        assert_eq!(result.value().warnings[0].format(), file.format());
         assert_eq!(value(result.file(), path, "title"), "Cash & flow");
         assert_eq!(
             result

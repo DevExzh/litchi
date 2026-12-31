@@ -385,7 +385,7 @@ impl Pptx {
                     .map_err(crate::extract::damaged)?
             {
                 let id = payload.relationship_id().map_err(crate::extract::damaged)?;
-                shared::defaults::preview(part.part.blob(), &id);
+                shared::defaults::preview(part.part.blob(), &id, litchi_core::FileFormat::Pptx);
             }
             native.set_chart(slide as usize, position, edited.xml, workbook)?;
         }

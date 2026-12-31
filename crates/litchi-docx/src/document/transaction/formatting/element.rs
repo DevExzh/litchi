@@ -1954,8 +1954,11 @@ impl Edit {
                 if span.chart.is_extended()
                     && memchr::memmem::find(&before, b"AlternateContent").is_some()
                 {
-                    range = litchi_drawingml::chart::chartex::frame::removal(&before, range)
+                    let raw = located.start + range.start..located.start + range.end;
+                    let block = litchi_drawingml::chart::chartex::frame::removal(self.projected.xml_bytes(), raw)
+                        .filter(|block| block.start >= located.start && block.end <= located.end)
                         .ok_or_else(|| invalid("the chart shares a compatibility branch. Separate its drawings in Word before removal"))?;
+                    range = block.start - located.start..block.end - located.start;
                 }
                 let range = span.sole_run.clone().unwrap_or(range);
                 after.drain(range);

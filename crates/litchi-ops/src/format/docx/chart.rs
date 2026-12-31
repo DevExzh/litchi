@@ -845,7 +845,7 @@ impl Docx {
                 .map_err(Error::from)?;
         }
         if changed && chart.chart.is_extended() {
-            shared::defaults::preview(&eager.element_xml(&paragraph)?, id);
+            shared::defaults::preview(&eager.element_xml(&paragraph)?, id, FileFormat::Docx);
         }
         work.commit(self)
     }

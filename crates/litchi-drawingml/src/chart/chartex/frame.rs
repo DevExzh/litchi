@@ -1,7 +1,7 @@
 //! Office chart frames and their compatibility pictures.
 
 use litchi_ooxml_common::mce::Capabilities;
-use quick_xml::{Reader, events::Event};
+use quick_xml::{NsReader, Reader, events::Event, name::ResolveResult};
 use std::ops::Range;
 
 /// Select Office's chart frame instead of its fallback picture. Funnel
@@ -17,19 +17,20 @@ pub fn enable(capabilities: &mut Capabilities) {
 /// picture. Never remove a branch shared with another drawing or text.
 #[must_use]
 pub fn removal(xml: &[u8], drawing: Range<usize>) -> Option<Range<usize>> {
-    let origin = litchi_core::xml::ReaderOrigin::of(xml).skipped();
-    let mut reader = Reader::from_reader(xml);
-    let position = |reader: &Reader<&[u8]>| origin + reader.buffer_position() as usize;
-    while position(&reader) < drawing.start {
-        let start = position(&reader);
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
+    let mut reader = NsReader::from_reader(xml);
+    while origin.offset(reader.buffer_position())? < drawing.start {
+        let start = origin.offset(reader.buffer_position())?;
         match reader.read_event().ok()? {
             Event::Start(tag) if tag.local_name().as_ref() == b"AlternateContent" => {
+                let mc = matches!(reader.resolver().resolve_element(tag.name()).0,
+                    ResolveResult::Bound(ns) if ns.as_ref() == litchi_ooxml_common::mce::NAMESPACE.as_bytes());
                 let content = reader.read_to_end(tag.name()).ok()?;
-                let end = position(&reader);
+                let end = origin.offset(reader.buffer_position())?;
                 if drawing.start < end {
-                    let block =
-                        xml.get(origin + content.start as usize..origin + content.end as usize)?;
-                    return single_frame(block, xml.get(drawing)?).then_some(start..end);
+                    let first = origin.offset(content.start)?;
+                    let block = xml.get(first..origin.offset(content.end)?)?;
+                    return (mc && single_frame(block, drawing, first)).then_some(start..end);
                 }
             },
             Event::Eof => return None,
@@ -39,23 +40,36 @@ pub fn removal(xml: &[u8], drawing: Range<usize>) -> Option<Range<usize>> {
     Some(drawing)
 }
 
-fn single_frame(block: &[u8], drawing: &[u8]) -> bool {
+fn next<'a>(reader: &mut Reader<&'a [u8]>) -> Option<Event<'a>> {
+    loop {
+        match reader.read_event().ok()? {
+            Event::Comment(_) => continue,
+            event => return Some(event),
+        }
+    }
+}
+
+fn single_frame(block: &[u8], drawing: Range<usize>, first: usize) -> bool {
     let mut branches = Reader::from_reader(block);
     branches.config_mut().trim_text(true);
-    let Ok(Event::Start(choice)) = branches.read_event() else {
+    let Some(Event::Start(choice)) = next(&mut branches) else {
         return false;
     };
-    let Ok(body) = branches.read_to_end(choice.name()) else {
+    let Some(Event::Start(frame)) = next(&mut branches) else {
         return false;
     };
-    let selected = &block[body.start as usize..body.end as usize];
-    if choice.local_name().as_ref() != b"Choice" || !std::ptr::eq(selected.trim_ascii(), drawing) {
+    if choice.local_name().as_ref() != b"Choice"
+        || first + branches.buffer_position() as usize != drawing.start + frame.len() + 2
+        || branches.read_to_end(frame.name()).is_err()
+        || first + branches.buffer_position() as usize != drawing.end
+        || !matches!(next(&mut branches), Some(Event::End(_)))
+    {
         return false;
     }
-    match branches.read_event() {
-        Ok(Event::Eof) => return true,
-        Ok(Event::Start(t)) if t.local_name().as_ref() == b"Fallback" => {
-            let Ok(Event::Start(picture)) = branches.read_event() else {
+    match next(&mut branches) {
+        Some(Event::Eof) => return true,
+        Some(Event::Start(t)) if t.local_name().as_ref() == b"Fallback" => {
+            let Some(Event::Start(picture)) = next(&mut branches) else {
                 return false;
             };
             let Ok(content) = branches.read_to_end(picture.name()) else {
@@ -64,15 +78,15 @@ fn single_frame(block: &[u8], drawing: &[u8]) -> bool {
             let bytes = &block[content.start as usize..content.end as usize];
             if !(picture.local_name().as_ref() == b"pic"
                 || (picture.local_name().as_ref() == b"drawing" && word_picture(bytes)))
-                || !matches!(branches.read_event(), Ok(Event::End(_)))
+                || !matches!(next(&mut branches), Some(Event::End(_)))
             {
                 return false;
             }
         },
-        Ok(Event::Empty(t)) if t.local_name().as_ref() == b"Fallback" => {},
+        Some(Event::Empty(t)) if t.local_name().as_ref() == b"Fallback" => {},
         _ => return false,
     }
-    matches!(branches.read_event(), Ok(Event::Eof))
+    matches!(next(&mut branches), Some(Event::Eof))
 }
 
 fn word_picture(xml: &[u8]) -> bool {
@@ -90,6 +104,30 @@ fn word_picture(xml: &[u8]) -> bool {
             Ok(Event::Eof) => return picture,
             Err(_) => return false,
             _ => {},
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_expand_a_whole_frame_in_a_real_compatibility_wrapper() {
+        for (uri, extra, accepted) in [
+            (litchi_ooxml_common::mce::NAMESPACE, "", true),
+            (litchi_ooxml_common::mce::NAMESPACE, "<sp/>", false),
+            ("urn:other", "", false),
+        ] {
+            let xml = format!(
+                "\u{feff}<root xmlns:m=\"{uri}\"><m:AlternateContent><m:Choice Requires=\"cx\"> <!--drawing--> <frame></frame>{extra}</m:Choice><m:Fallback><pic></pic></m:Fallback></m:AlternateContent></root>"
+            );
+            let start = xml.find("<frame>").unwrap();
+            let span = removal(xml.as_bytes(), start..start + "<frame></frame>".len());
+            assert_eq!(span.is_some(), accepted);
+            if let Some(block) = span {
+                assert!(xml[block].starts_with("<m:AlternateContent>"));
+            }
         }
     }
 }

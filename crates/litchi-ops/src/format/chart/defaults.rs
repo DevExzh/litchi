@@ -42,12 +42,13 @@ thread_local! {
     static UNUSED: Cell<Option<u16>> = const { Cell::new(None) };
 }
 
-const PREVIEW: u16 = 1 << DEFAULTS.len();
+const WORD_PREVIEW: u16 = 1 << DEFAULTS.len();
+const SLIDE_PREVIEW: u16 = WORD_PREVIEW << 1;
 
 /// Only warn for the edited chart's compatibility picture, never for
 /// unrelated pictures on the same slide or in the same paragraph.
 #[cfg(any(feature = "pptx", feature = "docx"))]
-pub(crate) fn preview(xml: &[u8], id: &str) {
+pub(crate) fn preview(xml: &[u8], id: &str, format: litchi_core::FileFormat) {
     use quick_xml::events::Event;
     let Some(mask) = UNUSED.get() else { return };
     if memchr::memmem::find(xml, b"Fallback").is_none() {
@@ -64,7 +65,12 @@ pub(crate) fn preview(xml: &[u8], id: &str) {
             Event::Start(t)
                 if t.local_name().as_ref() == b"Fallback" && stack.last() == Some(&true) =>
             {
-                UNUSED.set(Some(mask | PREVIEW));
+                let bit = if format == litchi_core::FileFormat::Docx {
+                    WORD_PREVIEW
+                } else {
+                    SLIDE_PREVIEW
+                };
+                UNUSED.set(Some(mask | bit));
                 return;
             },
             Event::Start(t) | Event::Empty(t) if t.local_name().as_ref() == b"chart" => {
@@ -126,9 +132,14 @@ impl Notices {
         let Some(mut mask) = UNUSED.get().filter(|m| *m != 0) else {
             return;
         };
-        if mask & PREVIEW != 0 {
+        if mask & (WORD_PREVIEW | SLIDE_PREVIEW) != 0 {
+            let format = if mask & WORD_PREVIEW != 0 {
+                litchi_core::FileFormat::Docx
+            } else {
+                litchi_core::FileFormat::Pptx
+            };
             warnings.push(crate::Error::new(crate::Code::StalePreview,
-                "the extended chart changed but its fallback picture is outdated. Open and save the file in Office to refresh it").with_item(index));
+                "the extended chart changed but its fallback picture is outdated. Open and save the file in Office to refresh it").with_format(format).with_item(index));
         }
         let Some(props) = props else { return };
         // Report each setting once, using its final spelling.
