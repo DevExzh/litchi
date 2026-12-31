@@ -5756,30 +5756,15 @@ fn changed_fill_replacement(
         (Some(element), Some(properties))
     };
 
-    if properties.is_some_and(|p| p.color_extensions) {
-        let Fill::Pattern(pattern) = replacement else {
-            return Err(fill_extensions::removed_color());
-        };
+    if properties.is_some_and(|p| p.color_extensions)
+        && let Fill::Pattern(pattern) = replacement
+    {
         let update = FillChange::new()
             .pattern(change.pattern_change().unwrap_or(pattern.pattern()))
             .foreground(change.foreground_change().unwrap_or(pattern.foreground()))
             .background(change.background_change().unwrap_or(pattern.background()));
         return change_pattern_fill(input, document, fill, &update, max_output);
     }
-    let retained_stops = state
-        .gradient
-        .filter(|gradient| gradient.stop_extensions)
-        .map(|gradient| {
-            fill_extensions::stops(
-                input,
-                document,
-                existing_child,
-                gradient,
-                replacement,
-                max_output.min(max_staged),
-            )
-        })
-        .transpose()?;
     let replacement_markup = match replacement {
         Fill::Pattern(pattern_fill) => {
             let pattern = change.pattern_change().unwrap_or(pattern_fill.pattern());
@@ -5815,6 +5800,21 @@ fn changed_fill_replacement(
     let properties = properties.ok_or_else(|| invalid("styles fill index is out of range"))?;
     let child = properties.pattern_fill.or(properties.gradient_fill);
     if let Some(child) = child {
+        // The original fill remains in the styles table. Carry extensions to
+        // the replacement only where their owning color or stop still exists.
+        let retained_stops = match (state.gradient, replacement) {
+            (Some(source), Fill::Gradient(gradient)) if source.stop_extensions => {
+                Some(fill_extensions::stops(
+                    input,
+                    document,
+                    child,
+                    source,
+                    gradient,
+                    max_output.min(max_staged),
+                )?)
+            },
+            _ => None,
+        };
         let replacement_markup = if retained_stops.is_some()
             || properties.pattern_opaque
             || properties

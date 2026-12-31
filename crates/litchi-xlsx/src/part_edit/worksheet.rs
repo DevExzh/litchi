@@ -1,6 +1,7 @@
 //! Worksheet XML layout and namespace-aware insertion.
 
 use crate::error::{Error, Result, invalid};
+use litchi_core::xml::ReaderOrigin;
 
 /// The direct children of `worksheet`, in ECMA-376 `CT_Worksheet` order.
 pub(crate) const WORKSHEET_CHILDREN: &[&[u8]] = &[
@@ -173,6 +174,7 @@ impl WorksheetLayout {
     fn scan_with_controls(xml: &[u8], allow_controls: bool) -> Result<Self> {
         let mut controls_branch = false;
         use quick_xml::events::Event;
+        let origin = ReaderOrigin::of(xml);
         let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
         let mut depth = 0usize;
@@ -181,11 +183,11 @@ impl WorksheetLayout {
         let mut children = Vec::new();
         let mut open: Option<(Vec<u8>, usize, Option<String>)> = None;
         loop {
-            let start = position(&reader)?;
+            let start = position(&reader, origin)?;
             let event = reader
                 .read_event()
                 .map_err(|error| invalid(format!("worksheet markup: {error}")))?;
-            let end = position(&reader)?;
+            let end = position(&reader, origin)?;
             let (element, empty) = match event {
                 Event::Start(element) => (Some(element), false),
                 Event::Empty(element) => (Some(element), true),
@@ -492,6 +494,8 @@ pub(crate) fn entity(name: &[u8]) -> Option<String> {
     })
 }
 
-fn position(reader: &quick_xml::Reader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position()).map_err(|_| invalid("XML offset overflow"))
+fn position(reader: &quick_xml::Reader<&[u8]>, origin: ReaderOrigin) -> Result<usize> {
+    origin
+        .offset(reader.buffer_position())
+        .ok_or_else(|| invalid("XML offset overflow"))
 }
