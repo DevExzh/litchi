@@ -129,6 +129,10 @@ impl Edit {
                 // even if its own corners are outside the shifted columns.
                 if let Some((0x19, id)) = object.obj {
                     if notes.remove(&id) {
+                        // Excel stops the box at the first row or column when
+                        // the cell moves closer to the edge than the box can.
+                        let dr = dr.max(-i32::from(u16_at(p, 6)));
+                        let dc = dc.max(-i32::from(u16_at(p, 2)));
                         for (offset, delta, max) in
                             [(2, dc, 255), (10, dc, 255), (6, dr, 65535), (14, dr, 65535)]
                         {
