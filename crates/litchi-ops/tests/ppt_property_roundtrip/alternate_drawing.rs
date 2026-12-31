@@ -60,8 +60,10 @@ fn table_frames_keep_the_grid_and_visible_cell_edits_use_native_formatting() {
         let mut expected = before.clone();
         if path == placeholder {
             expected[0].clear();
-        } else if path == cell {
-            expected[2].clear();
+        } else if path == cell || edit == "width=5in" {
+            if path == cell {
+                expected[2].clear();
+            }
             // Visible cells keep their formatted native content. PowerPoint
             // must not prefer a cached unformatted copy of the table.
             expected[1].clone_from(&table_props);
@@ -240,5 +242,17 @@ fn deletion_reveals_the_continuation_fill() {
             cell(&xml, 2, 2).split_once("<a:tcPr>").unwrap().1,
             original.split_once("<a:tcPr>").unwrap().1
         );
+    }
+}
+#[test]
+fn table_resize_keeps_margins_and_hidden_boundaries() {
+    let file = open(GRIDS);
+    for (key, dim) in [("width", "cx"), ("height", "cy")] {
+        let change = format!("{key}=300pt");
+        let hidden = set(&file, "/slide[4]/table[1]", &[&change]);
+        let xml = frame(&hidden, 4).unwrap();
+        assert!(xml.contains(&format!("{dim}=\"3810000\"")), "{key}");
+        let visible = set(&file, "/slide[1]/table[1]", &[&change]);
+        assert!(frame(&visible, 1).is_none(), "{key}");
     }
 }

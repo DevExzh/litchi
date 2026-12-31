@@ -462,21 +462,66 @@ pub(in crate::slide_order) fn rewrite_text(
         .next()
         .transpose()?
         .ok_or_else(invalid)?;
-    let new = patch(header, None, &|xml| {
-        let tr = *parts(xml, "a:tr")?.get(row.get())?;
-        let cell = *parts(tr, "a:tc")?.get(column.get())?;
-        let tx = parts(cell, "a:txBody")?;
-        let body = tx
-            .first()
-            .copied()
-            .unwrap_or(cell.get(cell.find('>')? + 1..)?.get(..0)?);
-        let start = body.as_ptr() as usize - xml.as_ptr() as usize;
-        let mut out = String::with_capacity(xml.len());
-        out.push_str(&xml[..start]);
-        text_body(&mut out, cell, text)?;
-        out.push_str(&xml[start + body.len()..]);
-        Some(out)
-    })?;
+    replace_header(bytes, group, &|_| {
+        patch(header, None, &|xml| {
+            let tr = *parts(xml, "a:tr")?.get(row.get())?;
+            let cell = *parts(tr, "a:tc")?.get(column.get())?;
+            let tx = parts(cell, "a:txBody")?;
+            let body = tx
+                .first()
+                .copied()
+                .unwrap_or(cell.get(cell.find('>')? + 1..)?.get(..0)?);
+            let start = body.as_ptr() as usize - xml.as_ptr() as usize;
+            let mut out = String::with_capacity(xml.len());
+            out.push_str(&xml[..start]);
+            text_body(&mut out, cell, text)?;
+            out.push_str(&xml[start + body.len()..]);
+            Some(out)
+        })
+    })
+    .map(Some)
+}
+
+// PowerPoint scales the margins when the alternate frame still has the
+// old extent. Only a hidden boundary requires keeping the alternate frame.
+pub(crate) fn resize(bytes: &[u8], table: &TableShape, after: crate::Anchor) -> Result<Vec<u8>> {
+    replace_header(bytes, table.id(), &|header| {
+        if !table.has_hidden_edges() {
+            let mut native = header.to_vec();
+            wire::drop_metro_blob(&mut native, 0)?;
+            return Ok(native);
+        }
+        let (xs, ys) = table.grid_edges();
+        let sizes = |axis: &[i32], len: i64| -> Result<Vec<i32>> {
+            let n = i32::try_from(len)
+                .ok()
+                .filter(|&n| n > 0)
+                .ok_or_else(invalid)?;
+            let scaled = crate::shapes::shape_enum::extents(axis, n);
+            if scaled.contains(&0) {
+                return Err(invalid());
+            }
+            Ok(scaled)
+        };
+        update(
+            header,
+            table,
+            Layout {
+                widths: &sizes(xs, after.width())?,
+                heights: &sizes(ys, after.height())?,
+                merges: &[],
+                change: None,
+                texts: &[],
+            },
+        )
+    })
+}
+
+fn replace_header(
+    bytes: &[u8],
+    group: u32,
+    change: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
     let drawing = unique(bytes, &[super::DRAWING])?;
     let dg = unique(drawing, &[super::DG])?;
     let parent = unique(dg, &[super::GROUP])?;
@@ -485,12 +530,13 @@ pub(in crate::slide_order) fn rewrite_text(
         .next()
         .transpose()?
         .ok_or_else(invalid)?;
+    let new = change(old)?;
     let at = old.as_ptr() as usize - bytes.as_ptr() as usize;
     let mut out = bytes[..at].to_vec();
     out.extend(new);
     out.extend_from_slice(&target[wire::HEADER_LEN + old.len()..]);
     super::finish_group(&mut out, [bytes, drawing, dg, parent, target])?;
-    Ok(Some(out))
+    Ok(out)
 }
 
 fn patch(
