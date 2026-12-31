@@ -1109,10 +1109,10 @@ references, missing cells and unsupported expressions such as OpenFormula
 under `formula`.
 
 Changing an input clears dependent stored results and their displayed text
-until Writer recalculates them. Inserting, deleting or moving rows can
-change which cells a formula reads. Litchi clears the affected results
-but leaves the addresses in the formula unchanged. Review those references
-in Writer after changing rows.
+until Writer recalculates them. Moving, adding or deleting cells, columns
+or rows can change which cells a formula reads. Litchi clears affected
+results and leaves the addresses in the formula unchanged. Review those
+references in Writer after changing the grid.
 
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
@@ -1123,19 +1123,35 @@ leaves no room for more cells, the dump warns about the omitted values.
 Word 2024 keeps the displayed text when it resaves an ODT table but drops
 the typed values and formulas.
 
-## ODT and FODT table rows
+## ODT and FODT table grids
 
-Add a `row` to `/body/tbl[1]` or remove a row such as
-`/body/tbl[1]/tr[2]`. A vertical merge grows when you insert a row
-inside it and shrinks when you remove one of its rows. If you remove
-its first row, the merged cell keeps its contents in the first surviving
-row. Unmerge the cells first if a covered cell has its own content
-or formatting that this would replace.
+Use `cell` under a row and `column` or `row` under a table. Paths count
+from one. An insertion index counts from zero.
 
-A row path refers to one stored row. Removing a repeated row removes
-all its copies. Rows with horizontal merges can move within their table.
-Unmerge vertical cells before moving a row through them. Dump replays the table as a rectangular grid and warns
-when it omits merges.
+```sh
+litchi add report.odt '/body/tbl[1]/tr[1]' --type cell --index 1 --prop text=Tea
+litchi add report.odt '/body/tbl[1]' --type column --index 0
+litchi move report.odt '/body/tbl[1]/col[1]' --index 2
+litchi remove report.odt '/body/tbl[1]/tr[1]/tc[2]'
+litchi add report.odt '/body/tbl[1]' --from '/body/tbl[1]/tr[1]'
+```
+
+A new cell shifts the rest of its row right. The other rows gain a blank
+at the right edge. Removing a cell shifts the row left and leaves a blank
+at the end. In a one-row table it removes the column. Move a cell within
+its row or a column within its table. Column paths count each copy of a
+repeated declaration. A row or cell path names a stored element. Split
+a repeated row or cell in Writer to edit an individual copy.
+
+Inserting a row or column inside a merge extends it. Removing the first
+row or column keeps the merged content in the first surviving slot.
+A move that separates parts of a merge splits it into rectangles, keeping
+the content once. Copy a row within its table with `--from`. The copy
+keeps horizontal merges. For rows with named objects, notes or tracked
+changes, copy in Writer so it can assign new identities. If a covered
+cell contains text or fields, unmerge it in Writer before replacing it.
+
+Dump replays a rectangular grid and warns when it omits merges.
 
 ## ODT list definitions
 
