@@ -250,14 +250,14 @@ fn covered_formats_follow_the_anchor_and_leave_hidden_text_alone() {
         let bytes = file.to_bytes().unwrap();
         assert_eq!(prop(&file, first, "fill"), prop(&file, last, "fill"));
         assert!(
-            file.apply(&set(last, "FF0000"))
+            file.apply(set(last, "FF0000"))
                 .unwrap()
                 .file()
                 .to_bytes()
                 .unwrap()
                 == bytes
         );
-        let blue = file.apply(&set(last, "0000FF")).unwrap();
+        let blue = file.apply(set(last, "0000FF")).unwrap();
         assert_eq!(prop(blue.file(), first, "fill").as_deref(), Some("#0000FF"));
         assert!(
             blue.patch()
