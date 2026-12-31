@@ -54,7 +54,7 @@ pub(crate) fn recover(
         .find(|p| p.raw_kind() == 0xf122 && p.instance() == 3)?;
     let xml = PhysPkgReader::new(payload(props.data())?, limits()?)
         .ok()?
-        .read_member(FRAME)
+        .read_member_shared(FRAME)
         .ok()?;
     let declared = u16::from_le_bytes(props.data().get(18..20)?.try_into().ok()?) as usize;
     let mut reader = Reader::from_reader(xml.as_slice());
