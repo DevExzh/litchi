@@ -4060,7 +4060,11 @@ impl Edit {
 
         // Exercise the retained model's dependency validation before staging.
         let mut candidate = table_cell(&self.source, &path)?.clone();
-        candidate.set_text(Cow::Owned(after.clone()))?;
+        candidate
+            .set_text(Cow::Owned(after.clone()))
+            .map_err(|error| {
+                destination_splice::cell_error(&self.source, &path, &candidate, &after, error)
+            })?;
         self.charge_replacement(after.len())?;
         self.operations.push(Operation::TableCellText {
             path,
@@ -8320,6 +8324,8 @@ fn ordinary_run_group_is_destination(
                 | crate::lexer::ControlWord::Footnote
                 | crate::lexer::ControlWord::Endnote
                 | crate::lexer::ControlWord::Annotation
+                | crate::lexer::ControlWord::MathZoneInline
+                | crate::lexer::ControlWord::MathZoneDisplay
                 | crate::lexer::ControlWord::Field
                 | crate::lexer::ControlWord::FieldInstruction
                 | crate::lexer::ControlWord::FieldResult

@@ -301,7 +301,11 @@ pub(crate) fn write_formula_with_metadata<W: Write>(
     writer.write_all(&col.to_le_bytes())?;
     writer.write_all(&xf_index.to_le_bytes())?;
     // FormulaValue special cached EMPTY: type, reserved, data, reserved[3], marker.
-    writer.write_all(&[3, 0, 0, 0, 0, 0, 0xff, 0xff])?;
+    writer.write_all(if metadata.always_calculate() {
+        &crate::records::PENDING_RESULT[..8]
+    } else {
+        &[3, 0, 0, 0, 0, 0, 0xff, 0xff]
+    })?;
     writer.write_all(&flags.to_le_bytes())?;
     writer.write_all(&metadata.calculation_cache().to_le_bytes())?;
     writer.write_all(&token_len.to_le_bytes())?;
@@ -429,8 +433,7 @@ mod tests {
                     ref metadata,
                     ref formula,
                 } if formula == &tokens
-                    && *metadata
-                        == FormulaMetadata::new().with_always_calculate(true)
+                    && metadata.always_calculate() && metadata.pending_result
             ),
             "{record:?}"
         );
@@ -490,7 +493,7 @@ mod tests {
         let mut anchor = Vec::new();
         super::write_formula_with_metadata(&mut anchor, 0, 0, 15, &[], metadata.clone()).unwrap();
         assert_eq!(&anchor[..4], &[0x06, 0x00, 27, 0]);
-        assert_eq!(&anchor[10..18], &[3, 0, 0, 0, 0, 0, 0xff, 0xff]);
+        assert!(crate::records::formula_is_pending(&anchor[4..]));
         assert_eq!(u16::from_le_bytes([anchor[18], anchor[19]]) & 0x0008, 0);
         assert_eq!(&anchor[26..31], &[0x01, 0, 0, 0, 0]);
         assert_eq!(
