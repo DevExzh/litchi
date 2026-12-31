@@ -177,24 +177,32 @@ impl Axis {
 }
 
 impl crate::PictureCrop {
-    /// Compute an RTF goal (twips), scale (percent), and near and far crop
-    /// distances (twips) for a displayed span and signed source fractions
-    /// in thousandths of one percent. Returns `None` if they do not fit.
+    /// Compute the RTF goal and edge distances in twips and the integer scale
+    /// in percent. Fractions are in thousandths of one percent. Prefer the
+    /// natural size as the goal so readers that interpret crops relative to
+    /// the image header show the same region. Returns `None` if no scale fits.
     #[must_use]
-    pub fn scaled_axis(span: i32, near: i32, far: i32) -> Option<[i32; 4]> {
+    pub fn scaled_axis(span: i32, natural: Option<i32>, near: i32, far: i32) -> Option<[i32; 4]> {
         if span <= 0 {
             return None;
         }
-        let original = Axis {
-            goal: Some(span),
-            scale: 100,
-            edges: [0, 0],
-        };
-        let axis = original
-            .resolve(Some(span), [Some(near), Some(far)])
-            .ok()?
-            .unwrap_or(original);
-        Some([axis.goal?, axis.scale, axis.edges[0], axis.edges[1]])
+        if near == 0 && far == 0 {
+            return Some([span, 100, 0, 0]);
+        }
+        for goal in [natural, Some(span)].into_iter().flatten() {
+            let original = Axis {
+                goal: Some(goal),
+                scale: 100,
+                edges: [0, 0],
+            };
+            if let Ok(Some(axis)) = original.resolve(Some(span), [Some(near), Some(far)])
+                && (near == 0 || axis.edges[0] != 0)
+                && (far == 0 || axis.edges[1] != 0)
+            {
+                return Some([axis.goal?, axis.scale, axis.edges[0], axis.edges[1]]);
+            }
+        }
+        None
     }
 }
 

@@ -93,14 +93,15 @@ fn one_metafile_can_have_several_different_crops() {
                     };
                     let (image, crop) = resources.picture_crops.resolve(picture.image);
                     assert_eq!(model.images[image].bytes, emf, "{first:?} via {second:?}");
+                    // RTF rounds each distance to a twip on the 1441 by 227 twip metafile.
                     let tolerance = if first == FileFormat::Rtf || second == FileFormat::Rtf {
-                        80
+                        [36, 222]
                     } else {
-                        1
+                        [1, 1]
                     };
-                    for (actual, want) in crop.into_iter().zip(crops[seen]) {
+                    for (i, (actual, want)) in crop.into_iter().zip(crops[seen]).enumerate() {
                         assert!(
-                            actual.abs_diff(want) <= tolerance,
+                            actual.abs_diff(want) <= tolerance[i % 2],
                             "{first:?} via {second:?}, picture {seen}: {crop:?}"
                         );
                     }

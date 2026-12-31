@@ -92,6 +92,25 @@ pub(super) fn extent(
     ))
 }
 
+pub(super) fn controls(
+    picture: &Picture,
+    [l, t, r, b]: [i32; 4],
+    bytes: &[u8],
+) -> Option<[[i32; 4]; 2]> {
+    let natural = crate::word::picture::natural(bytes);
+    let axis = |i: usize, size, a, b| {
+        let span = crate::shared::units::emu_to_twips(size).value;
+        let goal = natural
+            .map(|v| (v[i] / 635.).round() as i32)
+            .filter(|n| *n > 0);
+        r::PictureCrop::scaled_axis(i32::try_from(span).ok()?, goal, a, b)
+    };
+    Some([
+        axis(0, picture.width, l, r)?,
+        axis(1, picture.height, t, b)?,
+    ])
+}
+
 /// Keep the story queue small until the paragraph takes ownership.
 pub(super) struct Image {
     index: usize,

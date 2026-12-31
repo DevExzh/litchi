@@ -1169,17 +1169,9 @@ impl Writer<'_, '_, '_> {
                 .degraded(Category::Images, loc, Reason::NotYetSupported)?;
             self.raw("{\\*\\shppict ")?;
         }
-        let axis = |size, a, b| {
-            litchi_rtf::raw::PictureCrop::scaled_axis(
-                i32::try_from(crate::shared::units::emu_to_twips(size).value).ok()?,
-                a,
-                b,
-            )
-        };
-        let [l, t, r, b] = crop;
         if crop != [0; 4]
-            && let (Some([w, x, left, right]), Some([h, y, top, bottom])) =
-                (axis(p.width, l, r), axis(p.height, t, b))
+            && let Some([[w, x, left, right], [h, y, top, bottom]]) =
+                super::picture::controls(p, crop, &image.bytes)
         {
             put!(
                 self,
@@ -1187,9 +1179,10 @@ impl Writer<'_, '_, '_> {
             );
         } else {
             if crop != [0; 4] {
-                self.rec.degraded(Category::Images, loc, Reason::StoryPicture {
-                message: "The crop does not fit RTF picture dimensions. The picture was left uncropped."
-            })?;
+                let message =
+                    "The crop does not fit RTF picture dimensions. The picture was left uncropped.";
+                self.rec
+                    .degraded(Category::Images, loc, Reason::StoryPicture { message })?;
             }
             put!(
                 self,
