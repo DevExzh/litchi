@@ -288,3 +288,86 @@ fn cell_format_capacity_applies_even_without_a_checksum() {
     let same = file.set(path, props! {key.clone()=>45}).unwrap();
     assert_eq!(rendered(&same, path, key.as_str()).as_deref(), Some("45"));
 }
+
+#[test]
+fn active_fill_patterns_use_excel_palette_indices_in_either_order() {
+    use litchi_ops::Key;
+    let original = fixture();
+    let source = open_owner(&original, false);
+    let path = "/Data/A1";
+    let pattern = ("fillPattern", "lightGrid");
+    let red = ("fill", "#FF0000");
+    for (props, expected) in [
+        (Props::from_wire([pattern]), (64, 65)),
+        (Props::from_wire([pattern, ("fillBg", "#00FF00")]), (64, 11)),
+        (Props::from_wire([pattern, red]), (10, 65)),
+        (Props::from_wire([red, pattern]), (10, 65)),
+    ] {
+        let commit = source
+            .edit(|tx| tx.set(path, props.clone()).map(|_| ()))
+            .unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(&bytes)).unwrap();
+        let sheet = reader.xls_worksheet(0).unwrap();
+        let fill = sheet.format_for_cell(0, 0).unwrap().fill();
+        assert_eq!(fill.pattern(), litchi_xls::FillPattern::LightGrid);
+        assert_eq!(
+            (fill.foreground_color_index(), fill.background_color_index()),
+            expected
+        );
+        let reopened = open_owner(&bytes, true);
+        assert_eq!(
+            reopened.set(path, props).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        if expected.0 == 10 {
+            let same = reopened
+                .set(path, props! {Key::wire("fill") => "#FF0000"})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+            let solid = reopened
+                .set(
+                    path,
+                    props! {Key::wire("fill") => "#FF0000", Key::wire("fillPattern") => "solid"},
+                )
+                .unwrap();
+            assert_eq!(property(&solid, path, "fillPattern"), None);
+        }
+        let reset = reopened
+            .set(path, props! {Key::wire("fillPattern") => "none"})
+            .unwrap();
+        assert_eq!(property(&reset, path, "fillPattern"), None);
+        assert_eq!(property(&reset, path, "fill"), None);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn automatic_solid_fill_survives_dump_and_replay() {
+    use litchi_ops::{BatchMode, Key, create};
+    let path = "/Sheet1/A1";
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .set(path, props! {Key::wire("fillPattern") => "solid"})
+        .unwrap();
+    let items = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let restored = create(FileFormat::Xls)
+            .unwrap()
+            .batch(items.items(), mode)
+            .unwrap();
+        assert_eq!(
+            property(restored.file(), path, "fillPattern").as_deref(),
+            Some("solid")
+        );
+    }
+}

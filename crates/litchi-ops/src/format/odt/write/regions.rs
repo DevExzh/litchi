@@ -262,7 +262,11 @@ pub(super) fn add(
 
 impl Node<'_> {
     /// Only the first master page can be reconstructed on a new document.
-    pub(crate) fn dump_regions(&self, add: &mut dyn FnMut(bool, Props<'static>)) -> Result<bool> {
+    pub(crate) fn dump_regions(
+        &self,
+        sections: &mut Vec<String>,
+        add: &mut dyn FnMut(bool, Props<'static>),
+    ) -> Result<bool> {
         let body = self.odt.body()?;
         if !body.has_regions() {
             return Ok(false);
@@ -273,6 +277,13 @@ impl Node<'_> {
         let mut seen = 0u8;
         let mut omitted = false;
         for region in parts.view(body).regions() {
+            if region.xml().contains(":section") {
+                sections.extend(region.sections().into_iter().flatten().map(|n| {
+                    n.attribute(litchi_odt::body::Attribute::Name)
+                        .unwrap_or_default()
+                        .into_owned()
+                }));
+            }
             let bit = 1 << region.kind() as u8;
             if region.master_index() != 0
                 || !region.displayed()

@@ -245,7 +245,7 @@ fn undo_distinguishes_translated_and_shortened_ranges_at_the_last_row() {
 }
 
 #[test]
-fn long_formula_results_allow_undo_beyond_the_json_export_limit() {
+fn long_formula_results_allow_durable_undo_after_reopening() {
     let mut data = Sheet::new("Data");
     for row in 0..140 {
         let mut cell = formula(row, 0, r#"REPT("x",4000)&ROW()"#, 0.);
@@ -259,13 +259,10 @@ fn long_formula_results_allow_undo_beyond_the_json_export_limit() {
     edit.insert_rows(0, 0, 1).unwrap();
     let commit = edit.commit().unwrap();
     let inverse = commit.patch().inverse();
-    for patch in [commit.patch().semantic(), inverse.semantic()] {
-        let error = patch.to_deterministic_json().unwrap_err();
-        assert!(matches!(error, litchi_xls::Error::Refused(_)), "{error}");
-        assert!(error.to_string().contains("Apply it in memory"));
-        assert!(!error.to_string().contains("fewer lines"));
-    }
-    let restored = commit.package().apply_semantic(inverse.semantic()).unwrap();
+    let json = inverse.semantic().to_deterministic_json().unwrap();
+    let patch = litchi_xls::cell_values::SemanticPatch::from_deterministic_json(&json).unwrap();
+    let reopened = litchi_xls::Package::from_bytes(&commit.package().to_bytes().unwrap()).unwrap();
+    let restored = reopened.apply_semantic(&patch).unwrap();
     assert!(restored.package().to_bytes().unwrap() == bytes);
 }
 
@@ -281,7 +278,7 @@ fn check_results(file: &File, sheet: usize, expected: &[(u32, u32, f64)]) {
         if let CellValue::Float(actual) = cell.value() {
             assert_eq!(*actual, value, "{:?}", cell.formula());
         } else {
-            assert_eq!(cell.value(), &CellValue::String(String::new()));
+            assert_eq!(cell.value(), &CellValue::Empty);
             assert!(cell.formula_metadata().unwrap().always_calculate());
         }
     }
@@ -531,7 +528,7 @@ fn horizontal_intersection_distinguishes_columns_from_rows() {
 }
 
 #[test]
-fn a_single_line_can_exceed_the_result_history_limit() {
+fn a_single_line_can_clear_large_formula_results() {
     // Calc changes the suffix from 4 to 5 through 903 to 904 on insertion.
     let mut data = Sheet::new("Data");
     for row in 3..903 {
@@ -545,13 +542,20 @@ fn a_single_line_can_exceed_the_result_history_limit() {
     }
     let bytes = source(data, Sheet::new("Refs"), &[]);
     let file = open_owner(&bytes, true);
-    let err = file.apply(insert("row", 2)).unwrap_err();
-    assert_eq!(err.code(), Code::UnsupportedCapability);
-    assert!(err.message().contains("too many formula results"));
-    assert!(!err.message().contains("fewer lines"));
+    let moved = file.apply(insert("row", 2)).unwrap();
+    cell_moves::caches(moved.file(), &["/Data/A5", "/Data/A904"], &[]);
+    assert!(
+        moved
+            .patch()
+            .inverse()
+            .apply(moved.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
     assert_eq!(file.to_bytes().unwrap(), bytes);
 
-    // A cell shift has an exact inverse without the whole-line patch limit.
     let shifted = file.apply(cell_moves::shift("/Data/A3", "down")).unwrap();
     cell_moves::caches(shifted.file(), &["/Data/A5", "/Data/A904"], &[]);
     assert!(

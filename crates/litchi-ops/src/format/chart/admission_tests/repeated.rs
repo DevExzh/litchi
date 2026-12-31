@@ -164,7 +164,7 @@ fn repeated_chart_values_follow_the_property_contract() {
                         Options::new().unsupported(Unsupported::Warn),
                     ] {
                         let result = added.file.apply_with(&set, &options);
-                        if key == "preset"
+                        if matches!(key, "preset" | "referenceline")
                             || super::super::layout::is_layout_key(key)
                             || key.starts_with("point")
                             || key.ends_with(".marker")
