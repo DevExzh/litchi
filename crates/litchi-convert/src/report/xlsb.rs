@@ -36,7 +36,7 @@ impl Recorder<'_> {
 
 impl Report {
     /// One example of the most severe loss and the number of findings per
-    /// sheet and category for an XLSB export. Includes omitted findings.
+    /// sheet and category when converting to or from XLSB. Includes omitted findings.
     pub fn xlsb_warnings(&self) -> impl Iterator<Item = (&Finding, u64)> {
         self.xlsb
             .iter()

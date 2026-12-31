@@ -51,7 +51,7 @@ pub(super) fn plan(
                 {
                     return Err(unsupported(
                         key.as_str(),
-                        "ungroup the drawing in PowerPoint to change this property",
+                        "set ungroup=true on the enclosing group before changing this member",
                     ));
                 }
             }

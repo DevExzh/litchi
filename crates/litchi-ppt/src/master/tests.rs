@@ -221,3 +221,21 @@ fn notes_master_validation_follows_real_producers() {
         assert!(validation::notes(&notes(slide_id, flags)).is_err());
     }
 }
+
+#[test]
+fn drawing_defaults_share_the_master_inventory_across_slides() {
+    let package = crate::Package::from_bytes(include_bytes!(
+        "../../../../test-data/microsoft-office/powerpoint/powerpoint-visual-objects.ppt"
+    ))
+    .unwrap();
+    let reader = package.presentation().unwrap();
+    let slides = reader.slides().unwrap();
+    INVENTORIES.set(0);
+    for slide in slides {
+        let art = slide.officeart_drawing().unwrap().unwrap();
+        for shape in art.shapes() {
+            let _ = reader.drawing_defaults(&slide, shape.props());
+        }
+    }
+    assert_eq!(INVENTORIES.get(), 1);
+}

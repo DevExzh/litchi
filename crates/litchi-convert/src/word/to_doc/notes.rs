@@ -294,6 +294,7 @@ fn alternating_notes_defer_mark_formatting_regardless_of_cycle_length() {
         pictures: Vec::new(),
         reported: Vec::new(),
         pending_equations: Vec::new(),
+        text_box_paragraphs: 0,
         lost: Ledger::default(),
         comment_ranges: Default::default(),
     };

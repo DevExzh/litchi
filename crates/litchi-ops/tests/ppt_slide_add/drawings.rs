@@ -186,7 +186,7 @@ fn a_group_of_shapes_names_each_path_and_the_item_that_fails() {
 
 #[test]
 fn connections_to_drawings_that_a_dump_leaves_out_give_a_warning() {
-    // A connector between two shapes of a group, which a dump leaves out.
+    // A slide connector names the members before the replay groups them.
     let file = litchi_ops::open_bytes(fixture(
         "microsoft-office/powerpoint/powerpoint-visual-objects.ppt",
     ))
@@ -200,6 +200,28 @@ fn connections_to_drawings_that_a_dump_leaves_out_give_a_warning() {
         ],
     );
     let file = file.apply(&link).unwrap().into_file();
+    let copy = built(file.dump().unwrap().items());
+    let value = |path: &str, key: &str| {
+        copy.get(path)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == key)
+            .unwrap()
+            .to_string()
+    };
+    for (key, path) in [
+        ("startShape", "/slide[5]/group[1]/shape[1]"),
+        ("endShape", "/slide[5]/group[1]/shape[2]"),
+    ] {
+        assert_eq!(value("/slide[5]/connector[1]", key), value(path, "id"));
+    }
+    // A rotated group is still omitted. Its external connector keeps
+    // its position and the missing attachments must be reported.
+    let file = file
+        .set("/slide[5]/group[1]", Props::from_wire([("rotation", "90")]))
+        .unwrap();
     let dump = file.dump().unwrap();
     let warned = dump.warnings().iter().any(|warning| {
         warning.code() == Code::UnsupportedElement && warning.message().contains("connections")

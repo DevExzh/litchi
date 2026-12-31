@@ -812,3 +812,23 @@ fn ignored_collections_keep_known_record_kinds_opaque_and_do_not_create_connecti
         source.unknown_records
     );
 }
+
+#[test]
+fn excel_cell_parameter_can_follow_the_name_without_a_prompt() {
+    let mut records = odbc_connection_records();
+    let formula = [9, 0, 0, 0, 0x3a, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+    let mut data = param_payload(2, Some(0), "state", &[]);
+    data.truncate(data.len() - wide("Enter value").len());
+    data.extend_from_slice(&formula);
+    records[4] = record(rt::BEGIN_EC_PARAM, &data);
+    let part = full_part(&records);
+    let connections = parse_connections_part(&part, crate::raw::Limits::DEFAULT).unwrap();
+    let param = &connections.connections[0].parameters[0];
+    assert_eq!(param.prompt, None);
+    assert_eq!(
+        param.value,
+        Some(ParameterValue::CellFormula(formula.to_vec()))
+    );
+    records[4].1.pop();
+    assert!(parse_connections_part(&full_part(&records), crate::raw::Limits::DEFAULT).is_err());
+}
