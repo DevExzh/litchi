@@ -32,6 +32,7 @@ pub(crate) struct StoryRun {
     pub(crate) chars: usize,
     pub(crate) delimiter: bool,
     pub(crate) hidden: bool,
+    pub(crate) tracked: bool,
     pub(crate) line: bool,
     pub(crate) before_table: bool,
 }

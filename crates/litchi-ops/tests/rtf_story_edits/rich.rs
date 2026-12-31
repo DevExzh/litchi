@@ -7,7 +7,7 @@ const PIC: &str = r"{\pict\pngblip\picw1\pich1 89504e47}";
 const FIELD: &str = r"{\field{\*\fldinst PAGE}{\fldrslt 1}}";
 const ROW: &str = r"\trowd\cellx1600\cellx3200\pard\intbl Cell\cell Two\cell\row\pard ";
 
-fn story(kind: &str, content: &str) -> String {
+pub(super) fn story(kind: &str, content: &str) -> String {
     let group = match kind {
         "footnote" | "endnote" => {
             let alt = if kind == "endnote" { r"\ftnalt" } else { "" };

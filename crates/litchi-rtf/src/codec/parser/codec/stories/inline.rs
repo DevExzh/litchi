@@ -28,12 +28,16 @@ impl Parser<'_> {
                 })
         });
         let hidden = self.current_state().is_ok_and(|s| s.formatting.hidden);
+        let tracked = self
+            .current_state()
+            .is_ok_and(|s| s.revision_type.is_some());
         let runs = &mut self.text_provenance.story_runs;
         if !line
             && let Some(last) = runs.last_mut()
             && !last.line
             && last.range.end == range.start
             && last.hidden == hidden
+            && last.tracked == tracked
         {
             last.range.end = range.end;
             last.chars += chars;
@@ -43,6 +47,7 @@ impl Parser<'_> {
                 chars,
                 delimiter,
                 hidden,
+                tracked,
                 line,
                 before_table: false,
             });

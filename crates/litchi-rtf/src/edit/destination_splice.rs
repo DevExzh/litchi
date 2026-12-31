@@ -140,6 +140,15 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             story::replace(provenance, range.start..end, after, &mut splices)?;
             continue;
         }
+        if matches!(
+            operation,
+            Operation::HeaderFooterText { .. } | Operation::NoteText { .. }
+        ) && let Some(range) = &story.text
+            && story::tracked(provenance, range.clone())
+        {
+            story::replace(provenance, range.clone(), after, &mut splices)?;
+            continue;
+        }
         let located = locate(
             input.as_bytes(),
             &tokens,

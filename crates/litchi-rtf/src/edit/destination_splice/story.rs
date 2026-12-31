@@ -13,6 +13,11 @@ fn between(provenance: &TextProvenance, range: Range<usize>) -> &[StoryRun] {
     runs.get(first..end).unwrap_or_default()
 }
 
+/// A range can start inside a revision whose control precedes the range.
+pub(super) fn tracked(provenance: &TextProvenance, range: Range<usize>) -> bool {
+    between(provenance, range).iter().any(|run| run.tracked)
+}
+
 pub(super) fn replace(
     provenance: &TextProvenance,
     range: Range<usize>,
@@ -31,11 +36,15 @@ pub(super) fn replace(
         let line_end = mark.and_then(|_| text.split_once('\n'));
         let (mut line, next) = line_end.unwrap_or((text, ""));
         text = next;
-        let last = paragraph.iter().rposition(|r| !r.hidden).unwrap_or(0);
+        let last = paragraph
+            .iter()
+            .rposition(|r| !r.hidden && !r.tracked)
+            .or_else(|| paragraph.iter().position(|r| !r.hidden))
+            .unwrap_or(0);
         for (index, run) in paragraph.iter().enumerate() {
             let end = if index == last {
                 line.len()
-            } else if run.hidden {
+            } else if run.hidden || run.tracked {
                 0
             } else {
                 line.char_indices()
@@ -46,13 +55,17 @@ pub(super) fn replace(
             line = remaining;
             let mut bytes = Vec::new();
             if !part.is_empty() {
-                if run.hidden {
+                if run.tracked {
+                    // A paragraph made entirely of revised text has no
+                    // ordinary slot. Cancel both flags only inside this group.
+                    bytes.extend_from_slice(br"{\revised0\deleted0\v0 ");
+                } else if run.hidden {
                     bytes.extend_from_slice(br"{\v0 ");
                 } else if run.delimiter {
                     bytes.push(b' ');
                 }
                 encode_text(part, true, &mut bytes)?;
-                if run.hidden {
+                if run.hidden || run.tracked {
                     bytes.push(b'}');
                 }
             }
@@ -66,6 +79,9 @@ pub(super) fn replace(
             // own terminator, after any preceding table.
             let at = mark.map_or(range.end, |r| r.range.start);
             let mut bytes = vec![b'{'];
+            if mark.is_some_and(|r| r.tracked) {
+                bytes.extend_from_slice(br"\revised0\deleted0 ");
+            }
             encode_text(line, true, &mut bytes)?;
             bytes.push(b'}');
             edits.push(Splice {

@@ -690,3 +690,6 @@ fn replacing_mixed_text_keeps_the_next_run_at_its_returned_path() {
 mod replay;
 #[path = "rtf_story_edits/rich.rs"]
 mod rich;
+
+#[path = "rtf_story_edits/revisions.rs"]
+mod revisions;
