@@ -10,64 +10,13 @@ use features::PictureKey;
 use xlsb::drawing::edit::{Change, Edit, PictureFormat, PictureSpec, Placement};
 
 /// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str, staged: usize) -> Result<Vec<u8>> {
-    let maximum = staged.min(xlsb::drawing::edit::MAX_IMAGE_BYTES);
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| invalid("src", "a data URI needs a comma before its payload"))?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            )
-            .with_property_wire("src"));
-        }
-        let payload = payload.trim();
-        let padding = payload.len() - payload.trim_end_matches('=').len();
-        if (payload.len() / 4 * 3).saturating_sub(padding.min(2)) > maximum {
-            return Err(invalid("src", "the image is too large"));
-        }
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload)
-            .map_err(|_| invalid("src", "the data URI payload is not base64"));
-    }
-    crate::format::picture_bytes(src, maximum, |size| {
-        if size > maximum {
-            return Err(invalid("src", "the image is too large"));
-        }
-        Ok(())
-    })
-}
-
-/// The image content type and file extension of `data`, by signature.
-fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("image/png", "png"))
-    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if data.starts_with(b"BM") {
-        Some(("image/bmp", "bmp"))
-    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
-        Some(("image/tiff", "tiff"))
-    } else {
-        None
-    }
-}
-
 fn image_source(src: &str, staged: usize) -> Result<(Vec<u8>, &'static str, &'static str)> {
-    let image = read_source(src, staged)?;
-    let (content_type, extension) = classify(&image).ok_or_else(|| {
-        error(
-            Code::UnsupportedCapability,
-            "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-        )
-        .with_property_wire("src")
-    })?;
-    Ok((image, content_type, extension))
+    crate::format::ooxml_picture::source(
+        src,
+        staged.min(xlsb::drawing::edit::MAX_IMAGE_BYTES),
+        FileFormat::Xlsb,
+        "src",
+    )
 }
 
 fn flip(
@@ -571,7 +520,7 @@ impl Xlsb {
                     .id
                     .ok_or_else(|| invalid("src", "the picture has no drawing ID"))?;
                 edit.replace_image(sheet, id, bytes, content_type, extension)
-                    .map_err(|e| authored(e).with_property_wire("src"))?;
+                    .map_err(|e| effects::spelled(authored(e).with_property_wire("src"), props))?;
             }
             if change != Change::default() {
                 edit.set(sheet, kind, feature.index as usize, &change)

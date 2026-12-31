@@ -15,6 +15,8 @@
 
 mod binding_tracker;
 mod error;
+#[doc(hidden)]
+pub mod picture;
 mod signature;
 
 pub mod custom;

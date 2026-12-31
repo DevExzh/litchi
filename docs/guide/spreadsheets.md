@@ -167,6 +167,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+Use `/namedrange[Rate]` for a unique name or `/namedrange[2]` for the
+second definition when two sheets use the same name. Add a `namedrange`
+under `/` with `name=Rate` and a range such as `ref=Data!$B$2` or a formula
+such as `ref==1+2`. Set `scope` to a sheet name or `workbook`. For relative
+references, `baseCell` gives the address from which to measure the offset.
+New expressions default to A1 on their sheet or on the first sheet.
+In cell formulas intended for Excel and Calc, write `of:=$$Rate*2`.
+
+Set `freeze=B2`, `zoom=125` or `gridlines=false` on a sheet in ODS or
+FODS. Use `freeze=none` to unfreeze the panes. These are Calc view settings.
+
+You can format a range that contains several cell styles. Each cell keeps
+its other style properties. Examples of `numberformat` include `#,##0.000`,
+`0.0000%`, `mm/dd/yyyy`, `dd-mmm-yy`, `hh:mm` and `yyyy-mm-dd hh:mm`.
+Changing the code keeps the display text stored by the last application.
+
 In a packaged ODS workbook, set a sheet's `name` to update references in
 formulas, named ranges, validations and linked chart series, including
 charts on other sheets. Moving a sheet keeps these references. You can copy
@@ -183,10 +199,12 @@ If the last line contains data, clear or move that data first.
 Cell notes move with their cells. When a note has a saved position, litchi
 uses the visible row heights or column widths to shift its caption.
 Hidden and filtered lines take up no space when moved or removed.
+Showing or resizing a row also adjusts captions below it.
 If a size cannot be determined, set an explicit height or width first.
-Removing a row or column also removes pictures, shapes and groups anchored
-in it. The CLI and batch results identify the removed drawings by path or
-anchor cell in a warning.
+When a row or column is removed, its directly anchored pictures stay
+at the same cell address on the next line. Shapes and groups on the
+removed line are deleted with a warning. Charts keep their worksheet
+references through line edits as long as the anchor and data ranges survive.
 
 When a row or column removal deletes the entire input of a cell formula,
 litchi replaces that reference with `#REF!`. For example, deleting row 2
@@ -487,12 +505,16 @@ To change a what-if table’s inputs, set `formula` on its exact output
 range. For example, set `formula=TABLE(,H5)` on `/Sheet1/J4:J7` for a
 column input, or `formula=TABLE(H5,H4)` on `/Sheet1/M4:P7` for a row input
 and a column input. Keep the existing orientation and use cells on the same
-sheet outside the table and its headings. The stored results are blank
-until Excel recalculates. This changes an existing table only.
+sheet outside the table and its headings. This changes an existing table
+only. Changing an input, a heading or the formula under test clears the
+table’s stored results and the results of formulas that read them. Excel
+recalculates them when it opens the workbook.
 
 Inserting, moving or removing rows or columns can split a shared formula
 into individual formulas. Keep an array together and keep a what-if table
 with its headings. Change the table’s inputs before deleting their cells.
+When a worksheet table moves as a whole, references in calculated columns
+and totals follow the moved cells.
 If a row contains an unrecognized cell record, you can still remove cells
 in other rows when shared strings do not need to be renumbered.
 
@@ -515,9 +537,12 @@ you insert or reorder sheets.
 Removing a sheet also removes its own printer settings, notes, pictures
 and simple charts. Pictures and printer settings used by another sheet stay
 in the workbook. You can remove a sheet with an unreferenced table, including
-a table backed by a query. The workbook keeps its connections. Use Excel
-for standalone queries, connections with cell parameters and tables that
-other formulas still use.
+a table backed by a query. Both standalone queries and table queries go
+with their sheet. Excel import connections go with the last query that
+uses them. Power Query connections and connections used by other tables
+or XML maps stay in the workbook.
+Use Excel for connections with cell parameters and tables that other
+formulas still use.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
@@ -531,8 +556,10 @@ areas disappear with the sheet. A local name still needed by a formula
 becomes a workbook name if its spelling is available. If a workbook name
 already has that spelling, the formula uses the existing workbook definition.
 Internal hyperlinks keep their original destination text, so a link to a
-deleted sheet stops working. Redirect chart formulas before removing their
-target sheet.
+deleted sheet stops working. Calculated columns and totals in other tables
+follow the same rules as cell formulas. A chart range on the deleted sheet
+becomes `#REF!` and its cached data is cleared or replaced. Redirect complex
+chart formulas in Excel first.
 
 An XLSB dump warns when a formula needs sheet links or defined names that
 replay cannot create. It keeps the cached value when available.
@@ -556,7 +583,7 @@ You can set either band independently. Both keys are write-only.
 
 On `/Sheet1/picture[1]`, set `src` to an image file path or a base64
 data URI to replace an embedded image while keeping its anchor. The edit
-refuses linked images and shared image relationships.
+refuses linked images and shared raster-only image relationships.
 
 Use `set` with a single row or column path, such as `/Sheet1/row[3]` or
 `/Sheet1/col[B]`. Layout edits require an unprotected worksheet with full
@@ -1159,6 +1186,14 @@ Remove each `ole` node before deleting its worksheet to remove the stored
 files as well.
 
 ## XLS, XLSX and XLSB pictures
+
+In XLSX and XLSB, `src` accepts SVG files and base64 SVG data URIs.
+Setting `src` replaces the image Excel displays and keeps the anchor, crop,
+alt text and link. A raster source removes the old SVG from the picture.
+A new SVG includes a transparent PNG for readers without SVG support.
+Setting the same SVG again keeps its existing preview. Other pictures that
+use the old image keep it. When the images would exceed the replay limit,
+an XLSX dump keeps the PNG preview and warns that it omitted the SVG.
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical

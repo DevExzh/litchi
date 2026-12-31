@@ -189,3 +189,17 @@ fn rtf_date_components_must_form_a_valid_clock() {
     fields.second = Some(60);
     assert!(timestamp_to_naive(Some(fields)).is_none());
 }
+
+#[test]
+fn header_paragraph_property_excludes_separately_editable_cells() {
+    let bytes = br"{\rtf1\ansi{\header Top\par\trowd\cellx1600\pard\intbl Cell\cell\row\pard Last\par}\pard Body\par}";
+    let file = crate::open_bytes(bytes.as_slice()).unwrap();
+    let crate::node::Node::Rtf(paragraph) = file.get("/header[1]/p[2]").unwrap() else {
+        panic!("expected an RTF paragraph")
+    };
+    let plain = paragraph.text().unwrap().unwrap();
+    assert_eq!(plain, "Last");
+    assert!(
+        matches!(paragraph.format_props().get(0), Some(crate::node::Value::Text(text)) if text == plain)
+    );
+}

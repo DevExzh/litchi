@@ -1,8 +1,8 @@
-//! Combine contiguous row insertions on one XLS tab. Preserve the original
+//! Group XLS row insertions and independent scalar edits. Preserve the original
 //! commands for warning-mode retries and exact failure attribution.
 use super::{
-    Applied, BatchItem, BatchMode, Edit, FileFormat, ItemResult, Options, Result, Verb, apply_item,
-    fatal, fields,
+    Applied, BatchItem, Edit, FileFormat, ItemResult, Options, Result, Verb, best_effort, fields,
+    set_fields,
 };
 
 #[cfg(feature = "xlsx")]
@@ -102,22 +102,114 @@ fn apply(
         apply(a, edit, options, results)?;
         return apply(b, edit, options, results);
     }
-    let index = results.len();
-    results.push(
-        match apply_item(
-            Some(FileFormat::Xls),
-            edit,
-            Verb::Add,
-            &items[0],
-            options.unsupported,
-            index,
-        ) {
-            Ok(item) => ItemResult::Applied(item),
-            Err(e) if options.mode == BatchMode::BestEffort && !fatal(&e) => {
-                ItemResult::Failed(e.with_item(index))
-            },
-            Err(e) => return Err(e.with_item(index)),
-        },
-    );
-    Ok(())
+    single(&items[0], edit, options, results)
+}
+
+fn single(
+    item: &BatchItem<'_>,
+    edit: &mut Edit,
+    options: &Options,
+    results: &mut Vec<ItemResult>,
+) -> Result<()> {
+    best_effort::single(
+        FileFormat::Xls,
+        edit,
+        item,
+        options.mode,
+        options.unsupported,
+        results,
+    )
+}
+
+fn input<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, &'a crate::Props<'a>, usize)> {
+    use crate::PropValue;
+    if Verb::of(item) != Verb::Set {
+        return None;
+    }
+    let (path, props) = set_fields(item).ok()?;
+    let [(key, value @ (PropValue::Int(_) | PropValue::Number(_) | PropValue::Bool(_)))] =
+        props.as_slice()
+    else {
+        return None;
+    };
+    key.eq_ignore_ascii_case("value").then_some((
+        path,
+        props,
+        size_of_val(item) + size_of_val(value) + path.len() + key.as_str().len(),
+    ))
+}
+
+// Bound the number of live native patch operations as well as the wire
+// bytes. Each scalar has a forward and inverse even for a tiny command.
+const INPUT_WINDOW: usize = 64;
+
+// Stage only a compatible prefix. Retain each consumed item until the
+// native commit succeeds so a failed publication can run once as singles.
+pub(super) fn values<'i>(
+    items: &mut Input<'_, 'i>,
+    first: &BatchItem<'_>,
+    edit: &mut Edit,
+    options: &Options,
+    results: &mut Vec<ItemResult>,
+    history: &mut crate::transaction::ReadHistory,
+) -> Result<bool> {
+    let limits = options.edit.semantic_limits_value();
+    let Some((path, props, cost)) = input(first) else {
+        return Ok(false);
+    };
+    let mut budget = limits.max_staged_bytes().saturating_sub(cost);
+    if !items.peek().is_some_and(|(i, next)| {
+        *i < limits.max_operations() && input(next).is_some_and(|(_, _, n)| n <= budget)
+    }) {
+        return Ok(false);
+    }
+    let start = results.len();
+    if start > 1 {
+        edit.batch_revision(history)?;
+    }
+    let mut retry = Vec::new();
+    let applied = |changed| {
+        ItemResult::Applied(Applied {
+            changed,
+            path: None,
+            warnings: Box::default(),
+            found: 0,
+        })
+    };
+    let attempt = edit.isolated(|edit| {
+        let Some(changed) = edit.stage_xls_input(path, props, start) else {
+            return Ok(false);
+        };
+        results.push(applied(changed));
+        while retry.len() + 1 < INPUT_WINDOW
+            && let Some((index, next)) = items.peek()
+            && *index < limits.max_operations()
+            && let Some((path, props, cost)) = input(next)
+            && let Some(left) = budget.checked_sub(cost)
+            && retry.try_reserve(1).is_ok()
+            && results.try_reserve(1).is_ok()
+            && let Some(changed) = edit.stage_xls_input(path, props, *index)
+        {
+            budget = left;
+            results.push(applied(changed));
+            retry.push(items.next().expect("peeked input").1);
+        }
+        Ok(true)
+    });
+    if let Ok((used, changed)) = attempt {
+        if used && changed && (start != 0 || items.peek().is_some()) {
+            edit.finish_xls_inputs(history);
+        }
+        return Ok(used);
+    }
+    results.truncate(start);
+    for item in std::iter::once(first).chain(&retry) {
+        let index = results.len();
+        if index > 1 {
+            edit.batch_revision(history)?;
+        }
+        edit.wire_item = Some(index);
+        single(item, edit, options, results)?;
+    }
+    Ok(true)
 }

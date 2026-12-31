@@ -29,7 +29,7 @@ use super::{Docx, DocxEditor};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
 use crate::registry::{Access, Operation};
-use crate::transaction::{LimitKind, SemanticLimits};
+use crate::transaction::SemanticLimits;
 use crate::value::Scalar;
 
 fn error(code: Code, message: &'static str) -> Error {
@@ -38,46 +38,14 @@ fn error(code: Code, message: &'static str) -> Error {
         .with_property_wire("src")
 }
 
-fn bound(observed: usize, maximum: usize) -> Result<()> {
-    if observed > maximum {
-        return Err(crate::transaction::Error::Limit {
-            kind: LimitKind::StagedBytes,
-            observed,
-            maximum,
-        }
-        .into());
-    }
-    Ok(())
-}
-
-/// Read a picture source: a base64 `data:` URI or a local file path.
+/// Read a picture source: a base64 data URI or a local file path.
 pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest.split_once(',').ok_or_else(|| {
-            error(
-                Code::InvalidValue,
-                "a data URI needs a comma before its payload",
-            )
-        })?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            ));
-        }
-        // Base64 expands by 4/3; refuse before decoding.
-        bound(payload.len() / 4 * 3, maximum)?;
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
-            .map_err(|_| error(Code::InvalidValue, "the data URI payload is not base64"));
-    }
-    crate::format::picture_bytes(src, maximum, |size| bound(size, maximum))
+    crate::format::picture_source::image(src, maximum, FileFormat::Docx)
 }
 
 #[derive(Default)]
 struct PictureProps {
-    src: Option<String>,
+    src: Option<(String, String)>,
     width: Option<i64>,
     height: Option<i64>,
     alt: Option<String>,
@@ -231,7 +199,9 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
             .prepare(operation, value, |setter, value| {
                 let invalid = || Error::new(Code::InvalidValue, "invalid picture property value");
                 match (setter, value.ok_or_else(invalid)?) {
-                    (Setter::PictureSrc, Scalar::Text(s)) => p.src = Some(s.to_owned()),
+                    (Setter::PictureSrc, Scalar::Text(s)) => {
+                        p.src = Some((key.as_str().to_owned(), s.to_owned()))
+                    },
                     (Setter::PictureWidth, Scalar::Length(n)) => p.width = Some(n.emu()),
                     (Setter::PictureHeight, Scalar::Length(n)) => p.height = Some(n.emu()),
                     (Setter::PictureAlt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
@@ -371,14 +341,19 @@ fn not_an_image(key: &str) -> Error {
 /// A new picture from its add properties.
 pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
     let p = prepare(props, Operation::Add)?;
-    let src = p.src.ok_or_else(|| {
+    let (key, src) = p.src.ok_or_else(|| {
         error(
             Code::MissingProperty,
             "a new DOCX picture needs its image source",
         )
     })?;
-    let data = source("src", &src)?;
-    let raster = litchi_docx::ImageFormat::detect_from_bytes(&data).is_some();
+    let (data, mime, _) = crate::format::ooxml_picture::source(
+        &src,
+        SemanticLimits::default().max_staged_bytes(),
+        FileFormat::Docx,
+        &key,
+    )?;
+    let raster = mime != litchi_ooxml_common::picture::SVG;
     if let Some((key, _)) = p.fallback.as_ref().filter(|_| raster) {
         return Err(Error::new(
             Code::UnsupportedProperty,
@@ -386,13 +361,6 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
         )
         .with_format(FileFormat::Docx)
         .with_property_wire(key.as_str()));
-    }
-    if !raster && !NewPicture::is_svg(&data) {
-        return Err(error(
-            Code::InvalidValue,
-            "the picture source is neither a recognized image nor well-formed SVG without a DTD",
-        )
-        .with_property_wire("src"));
     }
     let mut picture = NewPicture::new(data)
         .with_size(p.width, p.height)
@@ -458,7 +426,17 @@ impl Docx {
         if let Some(decorative) = p.decorative {
             change = change.with_decorative(decorative);
         }
-        let replacement = p.src.map(|src| image("src", &src)).transpose()?;
+        let replacement = if let Some((key, src)) = p.src {
+            let (data, mime, _) = crate::format::ooxml_picture::source(
+                &src,
+                SemanticLimits::default().max_staged_bytes(),
+                FileFormat::Docx,
+                &key,
+            )?;
+            Some((key, data, mime == litchi_ooxml_common::picture::SVG))
+        } else {
+            None
+        };
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {
             let Value::Picture(picture) = &node.value else {
@@ -469,10 +447,11 @@ impl Docx {
             };
             let (paragraph, ordinal) = picture_target(self, node)?;
             let mut change = change.clone();
-            if let Some(data) = &replacement {
-                let id = picture.r_embed();
-                // A damaged image cannot be compared, so it is replaced.
-                if picture.original_embed() != id
+            if let Some((_, data, svg)) = &replacement {
+                let id = picture.original_embed();
+                // Compare the displayed image, never just its PNG preview.
+                // An unreadable image still needs replacement.
+                if (id != picture.r_embed()) != *svg
                     || !matches!(super::parts::source_or(
                         self,
                         |p| p.related_part_payload(None, id),
@@ -499,7 +478,21 @@ impl Docx {
             if !change.is_empty() {
                 eager
                     .set_picture_at(paragraph, *ordinal, change)
-                    .map_err(Error::from)?;
+                    .map_err(|e| {
+                        if let litchi_docx::document::Error::Refused {
+                            reason: litchi_docx::document::Refusal::UnmodelledProperty,
+                            ..
+                        } = e
+                            && let Some((key, _, _)) = &replacement
+                        {
+                            return error(
+                                Code::UnsupportedProperty,
+                                "cannot identify the embedded image, replace the picture instead",
+                            )
+                            .with_property_wire(key.as_str());
+                        }
+                        Error::from(e)
+                    })?;
             }
         }
         edit.commit(self).map(Ok)

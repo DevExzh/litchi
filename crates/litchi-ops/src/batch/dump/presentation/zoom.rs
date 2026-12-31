@@ -30,7 +30,7 @@ struct Frame {
 #[derive(Default)]
 pub(super) struct Zooms {
     slides: Vec<Slide>,
-    media: crate::format::pptx::Pictures,
+    media: crate::format::pptx::model3d::Resources,
     frames: Vec<Frame>,
     tables: usize,
 }

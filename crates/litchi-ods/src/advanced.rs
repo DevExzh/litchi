@@ -733,6 +733,7 @@ pub(crate) fn edit_logical_rows(
         || spans.iter().any(|s| {
             is_element(s, STYLE, "map")
                 || sheet_features::drawing::grid_object(s)
+                || is_element(s, DRAW, "object")
                 || is_element(s, CALCEXT, "conditional-formats")
                 || is_element(s, OFFICE, "annotation")
                 || is_element(s, TABLE, "table")
@@ -1150,7 +1151,7 @@ fn audit_structure_package(package: &Archive, scope: Structure) -> Result<()> {
         {
             continue;
         }
-        if matches!(scope, Structure::Sheet)
+        if !matches!(scope, Structure::Lines { wrapped: false })
             && sheet_features::layout::shift::charts::chart_member(package, &path)?
         {
             continue;

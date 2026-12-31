@@ -34,12 +34,23 @@ pub(super) fn fallback(tree: &Tree, drawing: usize, data: usize, w: &str) -> Res
     check(tree, run, w)?;
     check(tree, wrapper, MC)?;
     check(tree, choice, MC)?;
+    let mut content_end = 0;
     for (i, e) in el
         .iter()
         .enumerate()
         .skip(wrapper + 1)
         .take_while(|(_, e)| e.depth > el[wrapper].depth)
     {
+        // A picture in the text story is not another rendering of the
+        // surrounding shape. Its own drawing belongs to the copied block.
+        if e.start < content_end {
+            continue;
+        }
+        if e.is(b"txbxContent") {
+            check(tree, i, w)?;
+            content_end = e.end;
+            continue;
+        }
         if matches!(
             &*e.local,
             b"AlternateContent"

@@ -117,6 +117,40 @@ fn closing_quote(bytes: &[u8], at: usize) -> usize {
     bytes.len()
 }
 
+/// Check that the input has closed strings and matching delimiters and
+/// does not end in an unfinished operation. This accepts producer functions
+/// and missing function arguments without trying to evaluate the expression.
+#[must_use]
+pub fn complete(text: &str) -> bool {
+    let mut stack = Vec::new();
+    let mut quote = 0;
+    let mut last = 0;
+    for c in text.bytes() {
+        if quote != 0 {
+            // A doubled quote closes and immediately opens the same string.
+            if c == quote {
+                quote = 0;
+            }
+            continue;
+        }
+        match c {
+            b'"' | b'\'' => quote = c,
+            b'(' => stack.push(b')'),
+            b'{' => stack.push(b'}'),
+            b'[' => stack.push(b']'),
+            b')' | b'}' | b']' => {
+                if stack.pop() != Some(c) || b"+-*/^&<>=:~".contains(&last) {
+                    return false;
+                }
+            },
+            _ if c.is_ascii_whitespace() => continue,
+            _ => {},
+        }
+        last = c;
+    }
+    quote == 0 && stack.is_empty() && last != 0 && !b"+-*/^&<>=:~;,|".contains(&last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::pieces;

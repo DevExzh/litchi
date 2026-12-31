@@ -64,6 +64,8 @@ pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;
 pub use edit::toc::ContentsUpdate;
 pub use edit::value::CellValue;
+#[doc(hidden)]
+pub use edit::value::formula::{CellPlace, FormulaReads};
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
