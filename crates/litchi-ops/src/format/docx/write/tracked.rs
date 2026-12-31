@@ -123,16 +123,11 @@ impl Docx {
             let owner = match &target.selection {
                 Selection::Body(WriteSelection::Paragraph(p)) => {
                     let path = ElementPath::new([ElementStep::Paragraph(*p)]);
-                    // A previous tracked replacement can leave one visible
-                    // insertion beside deleted runs. The direct paragraph
-                    // editor deliberately refuses to flatten that boundary.
+                    // RunLocation checks the actual Word wrappers, including
+                    // insertions, smart tags and custom XML. A single visible
+                    // run can be replaced without flattening its owner.
                     if matches!(assignments, [a] if a.setter().is_text())
                         && let Some(paragraph) = source.paragraph(*p)
-                        && memchr::memmem::find(
-                            &source.xml_bytes()[source.element_range(&path)?],
-                            b"ins",
-                        )
-                        .is_some()
                     {
                         let runs = paragraph.addressable_runs()?;
                         let mut visible = runs.iter().enumerate().filter(|(_, r)| !r.is_removed());
