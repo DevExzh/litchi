@@ -104,7 +104,7 @@ impl Cut {
             false,
             Vec::new(),
             budget,
-            None,
+            (None, Some(&source)),
         )?;
         Ok(Some(Self {
             prepared,
@@ -169,7 +169,14 @@ impl Cut {
             }
         }
         let after = splice(&xml, edits, budget)?;
-        let result = doc.publish_parts((xml, after), 1, false, Vec::new(), budget, None)?;
+        let result = doc.publish_parts(
+            (xml, after),
+            1,
+            false,
+            Vec::new(),
+            budget,
+            (None, Some(&snapshot)),
+        )?;
         self.prepared.with_overrides(result)
     }
 

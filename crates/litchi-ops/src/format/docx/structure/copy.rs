@@ -203,7 +203,14 @@ impl Docx {
         )?;
         self.edit_policy()?;
         let commit = self
-            .publish_parts((xml, after), 1, false, Vec::new(), budget, plan.graph)?
+            .publish_parts(
+                (xml, after),
+                1,
+                false,
+                Vec::new(),
+                budget,
+                (plan.graph, Some(&snapshot)),
+            )?
             .with_related_bytes(plan.bytes);
         if let Some(ids) = plan.ids {
             let _ = commit.file().parts().copy_ids.set(ids);

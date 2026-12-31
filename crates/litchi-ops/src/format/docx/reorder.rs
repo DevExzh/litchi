@@ -15,6 +15,7 @@ pub(crate) struct Run {
     edit: WorkEdit,
     count: usize,
     changed: bool,
+    removals_only: bool,
     budget: usize,
 }
 
@@ -46,8 +47,27 @@ impl Run {
             }
             base.edit_policy()?;
             structure::resolve_path(base, path)?;
-            let Some(edit) = direct_body_edit(base, budget)? else {
-                return Ok(None);
+            let (edit, removals_only) = match direct_body_edit(base, budget)? {
+                Some(edit) => (edit, false),
+                None => {
+                    // Drawings often declare namespaces locally. Removing a
+                    // paragraph only needs its ordinal, not a portable scope
+                    // for insertion elsewhere. Reconcile all lost links once.
+                    let edit = WorkEdit::from(base.edit_with_snapshot_budget(budget)?)?;
+                    let source = match &edit {
+                        WorkEdit::Eager(edit) => edit.source()?,
+                        WorkEdit::Source(edit) => edit.source()?,
+                    };
+                    if source.table_count() != 0
+                        || !base
+                            .cached_body()
+                            .is_some_and(|b| b.has_native_paragraph_positions(&source))
+                        || memchr::memmem::find(source.xml_bytes(), b"drawing").is_none()
+                    {
+                        return Ok(None);
+                    }
+                    (edit, true)
+                },
             };
             let count = match &edit {
                 WorkEdit::Eager(edit) => edit.projected()?,
@@ -60,6 +80,7 @@ impl Run {
                 edit,
                 count,
                 changed: false,
+                removals_only,
                 budget,
             }))
         })())
@@ -77,7 +98,10 @@ impl Run {
                 WorkEdit::Eager(edit) => edit.remaining_operations(),
                 WorkEdit::Source(edit) => edit.remaining_operations(),
             };
-            if position.get() >= self.count || slots < if to.is_some() { 2 } else { 1 } {
+            if (self.removals_only && to.is_some())
+                || position.get() >= self.count
+                || slots < if to.is_some() { 2 } else { 1 }
+            {
                 return Ok(None);
             }
             let changed = if let Some(to) = to {

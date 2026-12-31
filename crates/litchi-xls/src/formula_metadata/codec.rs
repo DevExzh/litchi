@@ -156,6 +156,7 @@ fn parse_record_with(data: &[u8], preserve_defect: bool) -> Result<(Parsed, Opti
         decode_flags(framed.flags, &formula)?
     };
     metadata = metadata.with_calculation_cache(framed.calculation_cache);
+    metadata.pending_result = crate::records::formula_is_pending(data);
     if let Some(ancillary) = ancillary {
         metadata = metadata.with_ancillary(ancillary);
     }
