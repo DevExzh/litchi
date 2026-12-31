@@ -34,7 +34,11 @@ fn text_warns_once_with_the_first_location() {
 fn rtf_conversion_reports_omissions_in_field_results_and_notes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("source.rtf");
-    std::fs::write(&path,br#"{\rtf1 A{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt lead {\mmath{\mr x}} trail}}B{\footnote C{\mmath{\mr y}}}}"#).unwrap();
+    let input = concat!(
+        r#"{\rtf1\ftnbj A{\field{\*\fldinst HYPERLINK "https://example.org"}"#,
+        r"{\fldrslt lead {\mmath{\mr x}} trail}}B\chftn{\footnote\chftn C{\mmath{\mr y}}}}",
+    );
+    std::fs::write(&path, input).unwrap();
     for extension in ["docx", "doc", "odt"] {
         let target = dir.path().join(format!("converted.{extension}"));
         let result = Command::new(env!("CARGO_BIN_EXE_litchi"))
@@ -51,7 +55,10 @@ fn rtf_conversion_reports_omissions_in_field_results_and_notes() {
         );
         let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         let warning = &json["warnings"][0];
-        assert_eq!(warning["count"], 2, "{extension} {json}");
+        // DOC stores equations only in body paragraphs. DOCX and ODT
+        // also keep the note equation, leaving just the field result.
+        let omitted = if extension == "doc" { 2 } else { 1 };
+        assert_eq!(warning["count"], omitted, "{extension} {json}");
         assert!(warning.to_string().contains("field result"), "{json}");
     }
 }

@@ -331,11 +331,16 @@ Hiding the totals row leaves its cells in place. On a free row,
 `totalRow=true` restores the saved labels and functions. To change them
 when showing the row, include the new lists in the same edit.
 
-If you replace a total directly in its cell, repeating the same declaration
-keeps your replacement. To change or clear that column’s total through
-the table, clear the replacement first or restore the old total. The
-error identifies the occupied cell. With `--unsupported warn`, Litchi
-skips the conflicting list and applies the other supported properties.
+Editing a totals cell also updates its table column. A matching `SUBTOTAL`
+sets the corresponding function. Other formulas such as `SUM(B2:B5)` become
+`custom` totals. A number becomes a `custom` total without a formula.
+Text sets a label, and clearing the cell removes the declaration.
+To replace a custom formula, edit its cell directly.
+
+If an existing file has a different value in the cell than the table
+declares, changing the declaration can report the occupied cell. Clear
+the cell first or restore the declared total. With `--unsupported warn`,
+Litchi skips the conflicting list and applies the other supported properties.
 
 A query such as `row[Price>20]` returns the table name as `matchedTable`.
 When the query uses a detected header block, the row reports its range
