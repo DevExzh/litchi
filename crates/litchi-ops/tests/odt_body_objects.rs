@@ -100,6 +100,62 @@ fn charts(edit: impl Fn(&str, Vec<u8>) -> Vec<u8>) -> File {
 }
 
 #[test]
+fn a_paragraph_edit_preserves_the_embedded_documents() {
+    use litchi_ops::{NewNode, Props};
+
+    let doc = charts(|path, bytes| match path {
+        "META-INF/manifest.xml" => String::from_utf8(bytes)
+            .unwrap()
+            .replace(
+                r#"manifest:full-path="Object 1/""#,
+                r#"manifest:full-path="Object 1/" manifest:version="1.3""#,
+            )
+            .into_bytes(),
+        _ => bytes,
+    });
+    let before = doc.to_bytes().unwrap();
+    let original = OwnedPackage::from_bytes(before.clone()).unwrap();
+    let props = Props::from_wire([("text", "After the objects")]);
+    let saved = doc
+        .add(
+            "/body",
+            NewNode::wire("paragraph")
+                .with_props(props.clone())
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    assert!(saved.text().unwrap().contains("After the objects"));
+    let after = OwnedPackage::from_bytes(saved.to_bytes().unwrap()).unwrap();
+    for part in original
+        .files()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.starts_with("Object"))
+    {
+        assert_eq!(
+            after.get_file(&part).unwrap(),
+            original.get_file(&part).unwrap(),
+            "{part}"
+        );
+    }
+    let manifest = String::from_utf8(after.get_file("META-INF/manifest.xml").unwrap()).unwrap();
+    assert!(manifest.contains(r#"manifest:full-path="Object 1/" manifest:version="1.3""#));
+
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("paragraph".into());
+    item.props = Some(props);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let batch = doc.batch_with([&item], &options).unwrap();
+        assert_eq!(batch.file().to_bytes().unwrap(), after.as_bytes());
+        let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
 fn a_damaged_chart_does_not_stop_the_listing() {
     let doc = charts(|path, bytes| match path {
         "Object 1/content.xml" => b"<broken".to_vec(),
