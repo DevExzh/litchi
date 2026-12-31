@@ -46,6 +46,40 @@ fn tail(blocks: &Blocks) -> Result<Option<IndexedBlock>> {
     Ok(None)
 }
 
+/// Whether a block inserted before child `at` of `parent` becomes the last
+/// one of its cell, also inside controls and custom XML that end the cell.
+pub(super) fn closes_cell(
+    snapshot: &super::Snapshot,
+    parent: &ElementPath,
+    mut at: usize,
+) -> Result<bool> {
+    let Some(cell) = cell(parent) else {
+        return Ok(false);
+    };
+    let mut path = parent.clone();
+    loop {
+        let (children, _) = super::container_children(snapshot, &path)?;
+        if children.children[at..].iter().any(|entry| {
+            matches!(
+                entry.2.as_deref(),
+                Some(b"p" | b"tbl" | b"sdt" | b"customXml")
+            )
+        }) {
+            return Ok(false);
+        }
+        if path == cell {
+            return Ok(true);
+        }
+        let (owner, step) = path.split_last().ok_or_else(super::not_found)?;
+        let (outer, _) = super::container_children(snapshot, &owner)?;
+        at = outer
+            .index_of(step.local(), step.position())
+            .ok_or_else(super::not_found)?
+            + 1;
+        path = owner;
+    }
+}
+
 impl super::Children {
     // A later paragraph or table survives the removal. In particular, an
     // existing bad ending elsewhere in the cell is not a reason to fail it.

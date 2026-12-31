@@ -155,9 +155,14 @@ impl<'f> Children<'f> {
         kinds: KindSet<Kind>,
         inline_controls: bool,
     ) -> Result<Self> {
-        // Paths reach only the paragraphs of a text box, not its tables.
+        // Only these block kinds have paths under a text box.
         let kinds = if parent.kind == Kind::TextBox && kinds.contains(Kind::Paragraph) {
-            KindSet::of(Kind::Paragraph)
+            let paragraphs = KindSet::of(Kind::Paragraph);
+            if kinds.contains(Kind::Table) {
+                paragraphs.with(Kind::Table)
+            } else {
+                paragraphs
+            }
         } else {
             kinds
         };
@@ -181,7 +186,8 @@ impl<'f> Children<'f> {
                 parent.value,
                 Value::Body(_) | Value::Cell(_) | Value::Sdt(_)
             ) && wants_blocks(kinds))
-                || (parent.kind == Kind::TextBox && kinds.contains(Kind::Paragraph)) =>
+                || (parent.kind == Kind::TextBox
+                    && (kinds.contains(Kind::Paragraph) || kinds.contains(Kind::Table))) =>
             {
                 match container_of(parent)? {
                     Some(container) => Source::Blocks { container, next: 0 },
