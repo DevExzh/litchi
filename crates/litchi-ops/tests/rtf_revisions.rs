@@ -1,7 +1,7 @@
 #![cfg(feature = "rtf")]
 
 use litchi_ops::{
-    BatchItem, BatchMode, Code, File, Props,
+    BatchItem, BatchMode, Code, File, ItemResult, Props,
     batch::{Options, Unsupported},
     open_bytes,
 };
@@ -436,4 +436,131 @@ fn discarded_objects_and_rows_outside_the_body_are_refused_unchanged() {
                 .contains("deleted")
         );
     }
+}
+
+/// Accepting or rejecting everything names what it could not review.
+#[test]
+fn a_bulk_review_warns_once_about_changes_that_stay() {
+    const NEW: &str = r"\revised\revauth1\revdttm667323072";
+    const OLD: &str = r"\deleted\revauthdel2\revdttmdel667323072";
+    let open = |body: &str| {
+        let source = format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}{{Bob;}}}}\pard A{{{NEW} new}}{body}\par}}"
+        );
+        open_bytes(source.into_bytes()).unwrap()
+    };
+    let link = format!(
+        r#"{{\field{{\*\fldinst {{{NEW} HYPERLINK "https://example.org"}}}}{{\fldrslt {{{NEW} one}}{{\b{NEW} two}}}}}}"#
+    );
+    let field = format!(r"{{\field{{\*\fldinst PAGE}}{{\fldrslt {{{OLD} 7}}}}}}");
+    let equation = format!(r"{{\mmath{{\*\moMath{{\mr {{{NEW} x}}}}}}}}");
+    let text_box = format!(
+        r"{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt \pard t{{{NEW} in}}{{{OLD} out}}\par}}}}}}"
+    );
+    let paragraph = r"\par\pard\qr\prauth1\prdate667323072{\*\oldpprops \pard\ql}Right";
+    let row = concat!(
+        r"\par\trowd\clins\clinsauth1\cellx900\pard\intbl c\cell",
+        r"{\trowd\clins\clinsauth1\cellx900\row}\pard"
+    );
+    let all = [&link, &field, &equation, &text_box, paragraph, row].concat();
+
+    for (body, path, expected) in [
+        (
+            link.as_str(),
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in links."),
+        ),
+        (
+            &field,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in fields."),
+        ),
+        (
+            &equation,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in equations."),
+        ),
+        (
+            &text_box,
+            "/revision",
+            Some("2 tracked changes stay in the document: 2 in text boxes."),
+        ),
+        (
+            paragraph,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in paragraph formatting."),
+        ),
+        (
+            row,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in table formatting."),
+        ),
+        (
+            &all,
+            "/revision",
+            Some(
+                "7 tracked changes stay in the document: 1 in links, 1 in fields, 1 in equations, 2 in text boxes, 1 in paragraph formatting, 1 in table formatting.",
+            ),
+        ),
+        (
+            &all,
+            "/revision[@author=Ada][@type=ins]",
+            Some(
+                "4 tracked changes stay in the document: 1 in links, 1 in equations, 1 in text boxes, 1 in table formatting.",
+            ),
+        ),
+        // One path reviews what it names, and nothing stays here.
+        (&all, "/revision[1]", None),
+        (
+            r"\par{\listtext\deleted\revauthdel1 1.\tab}Listed",
+            "/revision",
+            None,
+        ),
+        (&field, "/revision[@author=Ada]", None),
+        (
+            r"{\field{\*\fldinst PAGE}{\fldrslt 7}} end",
+            "/revision",
+            None,
+        ),
+    ] {
+        let file = open(body);
+        for action in ["accept", "reject"] {
+            let command = item(path, action);
+            let single = file.apply(command.clone()).unwrap();
+            let check = |warnings: &[litchi_ops::Error]| match expected {
+                Some(expected) => {
+                    assert_eq!(warnings.len(), 1, "{path} {body}: {warnings:?}");
+                    assert_eq!(warnings[0].code(), Code::UnsupportedCapability);
+                    assert_eq!(
+                        warnings[0].message(),
+                        format!("{expected} Review the rest in Word.")
+                    );
+                },
+                None => assert!(warnings.is_empty(), "{path} {body}: {warnings:?}"),
+            };
+            check(&single.value().warnings);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let mut edit = BatchItem::new("set");
+                edit.path = Some("/".into());
+                edit.props = Some(Props::from_wire([("title", "Reviewed")]));
+                let batch = file.batch([command.clone(), edit], mode).unwrap();
+                for (i, result) in batch.value().iter().enumerate() {
+                    let ItemResult::Applied(done) = result else {
+                        panic!("{path} {body}: failed")
+                    };
+                    if i == 0 {
+                        check(&done.warnings);
+                    } else {
+                        assert!(done.warnings.is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    let source = format!(r"{{\rtf1\ansi\pard A{field}\par}}");
+    let file = open_bytes(source.into_bytes()).unwrap();
+    let error = file.apply(item("/revision", "accept")).unwrap_err();
+    assert_eq!(error.code(), Code::PathNotFound);
+    assert!(error.suggestion().unwrap().contains("1 in fields"));
 }

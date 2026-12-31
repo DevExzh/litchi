@@ -1687,8 +1687,9 @@ ends. Rejecting a character formatting change restores the saved
 properties. Discarding a tracked table row removes the row. Review
 overlapping changes and rows of inner tables in Word. Changes inside
 fields, links, equations and text boxes and changes of paragraph
-formatting are not listed and stay tracked. Run the query again
-after editing because the remaining changes are renumbered.
+formatting are not listed and stay tracked. Reviewing `/revision` or a
+filter warns how many of these changes stay and where they are. Run the
+query again after editing because the remaining changes are renumbered.
 
 ```sh
 litchi query draft.rtf revision
