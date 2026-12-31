@@ -2959,7 +2959,9 @@ fn rebuild_sheet(
         },
         Some(stored)
             if inclusive(computed)
-                && stored == (computed.0, computed.1 - 1, computed.2, computed.3 - 1) =>
+                && stored == (computed.0, computed.1 - 1, computed.2, computed.3 - 1)
+                // Array participants must lie inside the exclusive bounds.
+                && !raw_records(&new_rows)?.iter().any(|r| r.kind == ARRAY) =>
         {
             stored
         },

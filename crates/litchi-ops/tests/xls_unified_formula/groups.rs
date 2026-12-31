@@ -588,3 +588,34 @@ fn shifts_name_the_group_they_would_split() {
         assert!(err.message().contains("C4:D7"), "{err}");
     }
 }
+
+#[test]
+fn array_results_fit_the_regenerated_dimensions() {
+    for path in [
+        "poi/test-data/spreadsheet/SimpleWithColours.xls",
+        "govdocs1/xls/510875.xls",
+    ] {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data")
+                .join(path),
+        )
+        .unwrap();
+        let book = open_owner(&bytes, false);
+        let target = "/sheet[1]/A1";
+        let step = book
+            .edit(|tx| tx.set(target, props! {Key::wire("arrayformula")=>"B2+1"}))
+            .unwrap();
+        let saved = open_owner(&step.file().to_bytes().unwrap(), true);
+        assert_eq!(property(&saved, target, "formula").as_deref(), Some("B2+1"));
+        assert_eq!(
+            step.patch()
+                .inverse()
+                .apply(step.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

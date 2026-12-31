@@ -813,6 +813,10 @@ impl<R: Read + Seek> Reader<R> {
                             parsed_dimensions.last_col,
                         )?;
                         dimensions = Some(parsed_dimensions);
+                    } else if dimensions.is_none() && let Some(prefix) = record.payload().get(..14) {
+                        // Some exporters append private bytes. Use the checked
+                        // BIFF8 prefix for array bounds and leave the tail intact.
+                        dimensions = DimensionsRecord::parse(prefix).ok();
                     }
                 }
                 0x0201 | 0x0203 | 0x027E | 0x00FD => { // Blank, Number, RK, LabelSst
