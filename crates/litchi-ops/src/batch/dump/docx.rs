@@ -623,6 +623,10 @@ pub(super) fn document(
         Some(_) => Selection::All,
     };
     let format = out.format;
+    let styled = doc.has_styled_tables()?;
+    if styled && selection == Selection::All && packed(out, doc, root, Selection::Styled)? {
+        return Ok(());
+    }
     prepare(out, doc, selection)?;
     super::document(out, root, format)?;
     // If even the required cell commands cannot fit, try all tables in
@@ -631,17 +635,31 @@ pub(super) fn document(
         && !out.docx_tables.entries.is_empty()
         && history::tables_exceed(&out.items)
     {
-        let mut packed = Out::new(format);
-        packed.items.push(super::meta());
-        prepare(&mut packed, doc, Selection::Tables)?;
-        if packed.docx_stories.is_some() {
-            super::document(&mut packed, root, format)?;
-            if history::packed_fits(&packed) {
-                *out = packed;
-            }
-        }
+        packed(out, doc, root, Selection::Tables)?;
+    }
+    if styled {
+        warn(out, "dump skipped DOCX table style borders, shading, cell margins and conditional formatting that could not be imported together".into());
     }
     Ok(())
+}
+
+fn packed(
+    out: &mut Out,
+    doc: &crate::format::docx::Docx,
+    root: &Node<'_>,
+    selection: Selection,
+) -> Result<bool> {
+    let mut packed = Out::new(out.format);
+    packed.items.push(super::meta());
+    prepare(&mut packed, doc, selection)?;
+    if packed.docx_stories.is_some() {
+        super::document(&mut packed, root, out.format)?;
+        if history::packed_fits(&packed) && crate::batch::execute::permits_stories(&packed.items) {
+            *out = packed;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, mut selection: Selection) -> Result<()> {
@@ -808,6 +826,15 @@ pub(super) fn locale(
     doc: &crate::format::docx::Docx,
     stories: Option<usize>,
 ) -> Result<()> {
+    if stories.is_some()
+        && out
+            .items
+            .last()
+            .and_then(|i| i.props.as_ref())
+            .is_some_and(|p| p.get(Key::wire("styles")).is_some())
+    {
+        return Ok(());
+    }
     let locale = match doc.dump_locale() {
         Ok(None) => return Ok(()),
         Ok(Some(locale)) => locale,

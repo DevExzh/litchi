@@ -1313,6 +1313,13 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Styles {
+            #[cfg(feature = "docx")]
+            if let Node::Docx(node) = &child
+                && out.docx_stories.as_ref().is_some_and(|s| s.has_styles())
+            {
+                node.document().imported_style_ids(&mut doc.styles)?;
+                continue;
+            }
             styles(out, &child, &mut doc.styles)?;
             #[cfg(feature = "docx")]
             if let (Node::Docx(node), File::Docx(blank)) = (&child, &blank) {

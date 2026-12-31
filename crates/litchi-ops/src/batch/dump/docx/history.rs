@@ -219,10 +219,22 @@ pub(super) fn packed_fits(out: &super::Out) -> bool {
     };
     let limits = SemanticLimits::default();
     let imports = 1 + usize::from(stories.even);
+    if out.items.len() + imports > limits.max_operations() {
+        return false;
+    }
+    let fits = |main, spent: usize| {
+        spent.saturating_add(import(main, imports, stories.bytes())) <= limits.max_snapshot_bytes()
+    };
     let (main, spent) = charge((BLANK, 0), &out.items);
-    out.items.len() + imports <= limits.max_operations()
-        && spent.saturating_add(import(main, imports, stories.bytes()))
-            <= limits.max_snapshot_bytes()
+    if fits(main, spent) {
+        return true;
+    }
+    // A single styled table can follow a long run of grouped paragraphs.
+    // Require proof for both modes before displacing the ordinary commands.
+    let steps = steps(&out.items);
+    let (main, _) = ungrouped(&steps);
+    fits(main, grouped(&steps, BatchMode::Atomic))
+        && fits(main, grouped(&steps, BatchMode::BestEffort))
 }
 
 /// How the replay commits an item. `joins` means the best-effort buffer

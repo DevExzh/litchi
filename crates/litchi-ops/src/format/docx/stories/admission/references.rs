@@ -232,8 +232,9 @@ impl<'a> Graph<'a> {
             let uri = namespace(uri.as_ref())?;
             let name = std::str::from_utf8(local.as_ref()).ok()?;
             if depth == 0
-                && (uri != WORD
+                && (uri != if key == "theme" { ART } else { WORD }
                     || !match kind {
+                        "styles" | "theme" => key == name,
                         "block" => block_root(name),
                         "section" => key == "section" && name == "sectPr",
                         _ => PARTS.iter().any(|p| p.0 == kind && p.1 == name),
@@ -242,6 +243,7 @@ impl<'a> Graph<'a> {
                 return None;
             }
             if uri != WORD
+                && !(key == "theme" && uri == litchi_drawingml::theme::family::NAMESPACE)
                 && !NAMESPACES.contains(&uri)
                 && !PREFIXES.iter().any(|s| uri.starts_with(s))
             {
@@ -274,6 +276,9 @@ impl<'a> Graph<'a> {
                 let value = quick_xml::escape::unescape(written).ok()?;
                 let value = &*value;
                 let replacement = if ns == REL || ns == OFFICE && attr == "relid" {
+                    if matches!(key, "styles" | "theme") {
+                        return None;
+                    }
                     let &(_, _, expected, edge) = rule?;
                     if rid || !ncname(value) || !(attr == expected || attr == "relid" && uri == VML)
                     {

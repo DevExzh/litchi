@@ -1,7 +1,7 @@
 //! Word stories and the blocks that anchor them form one graph. Import
 //! them together, after the ordinary paragraph, table and list commands.
-//! Only the template's final section may be replaced. Every other block,
-//! part and relationship is an insertion.
+//! Only the template's final section and untouched style and theme parts
+//! may be replaced. Every other block, part and relationship is an insertion.
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -16,6 +16,7 @@ use crate::{Code, Error, Props, Result};
 mod admission;
 mod canvas;
 mod capture;
+mod styles;
 pub(crate) use capture::{Losses, Selection, Stories};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";

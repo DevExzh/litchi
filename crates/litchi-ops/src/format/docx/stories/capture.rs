@@ -19,6 +19,8 @@ pub(crate) enum Selection {
     All,
     /// Include the ordinary tables too when their cell commands cannot fit.
     Tables,
+    /// Keep style-dependent tables free of the table writer's direct borders.
+    Styled,
     Anchors,
     Independent,
     None,
@@ -61,7 +63,16 @@ impl Stories {
         losses: &mut Losses,
         selection: Selection,
     ) -> Result<Option<Box<Self>>> {
-        let stories = Self::collect(doc, number, losses, selection)?;
+        let mut stories = Self::collect(doc, number, losses, selection)?;
+        if selection == Selection::Styled
+            && let Some(stories) = &mut stories
+        {
+            let styles = super::super::parts::styles(doc)?.ok_or_else(invalid)?;
+            stories.xml("styles".into(), styles.xml(), number)?;
+            if let Some(theme) = doc.theme_xml()? {
+                stories.xml("theme".into(), &theme, number)?;
+            }
+        }
         // The dump numbers the blocks later, in the same order. Everything
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
@@ -80,6 +91,7 @@ impl Stories {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
         let enabled = selection != Selection::None;
+        let tables = matches!(selection, Selection::Tables | Selection::Styled);
         let mut index = 1;
         let mut selected = Vec::new();
         let mut has_anchors = false;
@@ -104,7 +116,9 @@ impl Stories {
             losses.independent |= independent;
             let selected_block = match selection {
                 Selection::All => present != 0,
-                Selection::Tables => present != 0 || block.kind() == BlockKind::Table,
+                Selection::Tables | Selection::Styled => {
+                    present != 0 || block.kind() == BlockKind::Table
+                },
                 Selection::Anchors => flags != 0,
                 Selection::Independent => independent,
                 Selection::None => false,
@@ -134,11 +148,7 @@ impl Stories {
                 stories.headers |= layout;
                 // The compact alternative must carry every table and all
                 // the original blocks, or the caller keeps the old plan.
-                let optional = if flags == 0 && selection != Selection::Tables {
-                    extra
-                } else {
-                    0
-                };
+                let optional = if flags == 0 && !tables { extra } else { 0 };
                 selected.push((block, key, skip, optional));
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
@@ -149,8 +159,10 @@ impl Stories {
         // the anchors. A separate import never includes the parts.
         stories.selection = match selection {
             Selection::All if !losses.additional => Selection::Anchors,
-            Selection::All | Selection::Tables if !has_anchors => Selection::Independent,
-            Selection::Tables => Selection::All,
+            Selection::All | Selection::Tables | Selection::Styled if !has_anchors => {
+                Selection::Independent
+            },
+            Selection::Tables | Selection::Styled => Selection::All,
             _ => selection,
         };
         if !selected.is_empty()
@@ -506,6 +518,10 @@ impl Stories {
     /// The bytes of all keys and values, with the payloads encoded.
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    pub(crate) fn has_styles(&self) -> bool {
+        self.props.get(Key::wire("styles")).is_some()
     }
 
     pub(crate) fn descriptor() -> BatchItem<'static> {
