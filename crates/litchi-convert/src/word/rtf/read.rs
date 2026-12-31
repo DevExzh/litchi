@@ -1,8 +1,11 @@
 //! Read the leaf's formatted runs and merge its UTF-8 positioned story events
 //! before projecting paragraphs into Word blocks.
 
+mod field;
+mod revisions;
 mod stories;
 
+use self::field::field;
 use super::format::{Styles, page_numbers, rgb};
 use super::{picture, table_props};
 use crate::error::Result;
@@ -13,7 +16,9 @@ use crate::word::{
     retained::{self, Budget},
 };
 use litchi_core::{FileFormat, Metadata};
+use litchi_rtf::review::DeletionStory;
 use litchi_rtf::{picture::Owner, raw as r};
+use revisions::StoryItem;
 use std::collections::{HashMap, VecDeque};
 
 pub(in crate::word) fn read(
@@ -45,6 +50,7 @@ pub(in crate::word) fn read_model(
 }
 
 enum Event {
+    Mark(Revision),
     Inline(Inline),
     Table(Table),
     Section(Option<usize>),
@@ -58,7 +64,7 @@ fn push_event<K>(
 ) -> Result<()> {
     let heap = match &entry.1 {
         Event::Inline(i) => retained::inline_heap(i),
-        Event::Revision(Some(r)) => r.author.capacity(),
+        Event::Mark(r) | Event::Revision(Some(r)) => r.author.capacity(),
         _ => 0,
     };
     budget.reserve(events, 1)?;
@@ -101,16 +107,16 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
 }
 
 /// The RTF reader keeps a note's first format and the changes to its font.
-/// Interleave links at their native note offsets, including at a font change.
+/// Interleave links and deletions at their story offsets, including at a font change.
 fn story_blocks(
     raw: &r::Tree<'_>,
-    changes: &[(u32, u16)],
+    fonts: &[(u32, u16)],
     text: &str,
     mut props: RunProps,
     links: Vec<(usize, Vec<Inline>)>,
     budget: &mut Budget,
 ) -> Result<Vec<Block>> {
-    let mut changes = changes.iter().peekable();
+    let mut changes = fonts.iter().peekable();
     if changes.peek().is_none() && links.is_empty() {
         return plain(text, &props, budget);
     }
@@ -145,141 +151,6 @@ fn story_blocks(
         start = end + 1;
     }
     Ok(blocks)
-}
-
-fn field(
-    index: usize,
-    source: &litchi_rtf::Package,
-    styles: &Styles,
-    rec: &mut Recorder<'_>,
-    depth: usize,
-    budget: &mut Budget,
-) -> Result<Vec<Inline>> {
-    let raw = source.raw();
-    let Some(f) = raw.fields().get(index) else {
-        unsupported(rec, Category::Fields)?;
-        return Ok(Vec::new());
-    };
-    let p = &if let Some(format) = raw.field_character_format(index) {
-        audit_run(format, raw, Location::Document, None, rec)?;
-        styles.run(format, raw)
-    } else {
-        RunProps::default()
-    };
-    let xml_character = |c: char| matches!(c,'\t'|'\r'|'\n'|' '..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}');
-    if f.status != Default::default() {
-        unsupported(rec, Category::Fields)?;
-    }
-    if f.shape_field().is_some() {
-        rec.degraded(
-            Category::Shapes,
-            Location::Document,
-            Reason::CachedValueOnly,
-        )?;
-    }
-    let valid_code = f.instruction.chars().all(xml_character);
-    let mut runs = source.hyperlink_visibility(index).peekable();
-    let mut override_props = None;
-    let mut cursor = 0;
-    // Both field events and visibility ranges use offsets into the same
-    // cache. A run can straddle a nested field or a drawing.
-    let mut append = |out: &mut Vec<Inline>,
-                      end: usize,
-                      budget: &mut Budget,
-                      rec: &mut Recorder<'_>|
-     -> Result<()> {
-        while cursor < end {
-            while runs.peek().is_some_and(|(range, _)| range.end <= cursor) {
-                runs.next();
-            }
-            let (stop, hide) = match runs.peek() {
-                Some((range, hidden)) if range.start <= cursor => {
-                    (end.min(range.end), Some(*hidden))
-                },
-                Some((range, _)) => (end.min(range.start), None),
-                None => (end, None),
-            };
-            let Some(chunk) = f.result.get(cursor..stop) else {
-                return unsupported(rec, Category::Fields);
-            };
-            let mut part = std::borrow::Cow::Borrowed(chunk);
-            if !valid_code {
-                part.to_mut().retain(xml_character);
-            }
-            let props = if hide.is_some() && hide != p.hidden {
-                let changed = override_props.get_or_insert_with(|| p.clone());
-                changed.hidden = hide;
-                &*changed
-            } else {
-                p
-            };
-            text_items(out, &part, props, budget)?;
-            cursor = stop;
-        }
-        Ok(())
-    };
-    if !valid_code {
-        // Removing characters from an address could select another
-        // destination. Keep only this field's cached display.
-        let category = if f.hyperlink().is_some() {
-            Category::Hyperlinks
-        } else {
-            Category::Fields
-        };
-        rec.degraded(category, Location::Document, Reason::CachedValueOnly)?;
-        let mut items = Vec::new();
-        append(&mut items, f.result.len(), budget, rec)?;
-        return Ok(items);
-    }
-    let mut items = Vec::new();
-    for item in [
-        Inline::FieldBegin(p.clone()),
-        Inline::FieldCode {
-            code: f.instruction.to_string(),
-            props: p.clone(),
-        },
-        Inline::FieldSeparator(p.clone()),
-    ] {
-        budget.push_inline(&mut items, item)?;
-    }
-    if depth >= 32 {
-        unsupported(rec, Category::Fields)?;
-        append(&mut items, f.result.len(), budget, rec)?;
-    } else {
-        for event in &f.result_events {
-            let (position, inlines) = match event {
-                r::StoryEvent::Field(nested) => (
-                    nested.position,
-                    field(nested.field_index, source, styles, rec, depth + 1, budget)?,
-                ),
-                r::StoryEvent::PageBreak(b) => {
-                    budget.charge(size_of::<Inline>() + retained::run_heap(p))?;
-                    (
-                        b.position,
-                        vec![Inline::Break {
-                            kind: BreakKind::Page,
-                            props: p.clone(),
-                        }],
-                    )
-                },
-                r::StoryEvent::Drawing(_) => {
-                    unsupported(rec, Category::Shapes)?;
-                    let Some((position, text)) = f.hyperlink_drawing(*event) else {
-                        continue;
-                    };
-                    let mut label = Vec::new();
-                    text_items(&mut label, text, p, budget)?;
-                    (position, label)
-                },
-            };
-            append(&mut items, position, budget, rec)?;
-            budget.reserve(&mut items, inlines.len())?;
-            items.extend(inlines);
-        }
-        append(&mut items, f.result.len(), budget, rec)?;
-    }
-    budget.push_inline(&mut items, Inline::FieldEnd(p.clone()))?;
-    Ok(items)
 }
 
 pub(super) fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
@@ -422,6 +293,19 @@ pub(super) fn lower(
             Category::TrackedChanges,
             Location::Document,
             Reason::UnresolvedDeletion { warning },
+        )?;
+    }
+    let count = source.flattened_story_insertions();
+    if count > 0 {
+        rec.degraded(Category::TrackedChanges, Location::Document, Reason::FormattingProperty {
+            name: "RTF insertion marks in field results or secondary stories kept as current text", count,
+        })?;
+    }
+    if source.has_deleted_drawing_text() {
+        rec.degraded(
+            Category::TrackedChanges,
+            Location::Document,
+            Reason::FlattenedToText,
         )?;
     }
     if source.has_formatted_cell_text() || source.has_flattened_story_formatting() {
@@ -633,13 +517,12 @@ pub(super) fn lower(
                     t,
                     source,
                     &styles,
-                    explicit_left,
+                    (explicit_left, target),
                     rec,
                     budget,
                     (
                         stories.has_cells().then_some((i, &mut stories)),
                         &mut doc.images,
-                        target,
                     ),
                 )?),
             ),
@@ -696,10 +579,15 @@ pub(super) fn lower(
     for (idx, a) in source.annotations().iter().enumerate() {
         budget.reserve(&mut doc.comments, 1)?;
         budget.charge(a.author.len() + a.initials.len())?;
+        let mut items = stories.story(Owner::Comment(idx));
         let mut additions = Vec::new();
-        stories
-            .story(Owner::Comment(idx))
-            .append(0, &mut additions, budget)?;
+        for run in source.story_deletions(DeletionStory::Comment(idx)) {
+            items.append(0, Some(run), &mut additions, budget)?;
+            budget.reserve(&mut additions, 1)?;
+            let (position, items) = revisions::removed(source, run, &styles, rec, budget)?;
+            additions.push((position.min(a.text.len()), items));
+        }
+        items.append(0, None, &mut additions, budget)?;
         doc.comments.push(Comment {
             author: a.author.to_string(),
             initials: a.initials.to_string(),
@@ -793,9 +681,18 @@ pub(super) fn lower(
         let mut links = Vec::new();
         let mut items = stories.story(Owner::Text(stories::Story::Note(note_index)));
         let mut unmapped = note.story_events.len();
-        for (n, event) in note.story_events.iter().enumerate() {
-            items.append(n, &mut links, budget)?;
-            if let r::StoryEvent::Field(f) = event
+        let mut n = 0;
+        for event in revisions::events(source, DeletionStory::Note(note_index), &note.story_events)
+        {
+            if let StoryItem::Deleted(run) = event {
+                items.append(n, Some(run), &mut links, budget)?;
+                budget.reserve(&mut links, 1)?;
+                links.push(revisions::removed(source, run, &styles, rec, budget)?);
+                continue;
+            }
+            items.append(n, None, &mut links, budget)?;
+            n += 1;
+            if let StoryItem::Event(r::StoryEvent::Field(f)) = event
                 && source
                     .fields()
                     .get(f.field_index)
@@ -810,7 +707,7 @@ pub(super) fn lower(
                 ));
             }
         }
-        items.append(note.story_events.len(), &mut links, budget)?;
+        items.append(n, None, &mut links, budget)?;
         if unmapped != 0 {
             unsupported(rec, Category::FootnotesEndnotes)?;
         }
@@ -925,89 +822,35 @@ pub(super) fn lower(
             budget,
         )?;
     }
-    let mut breaks = raw.deleted_breaks().iter().copied().peekable();
+    let mut breaks = raw.deleted_breaks();
     for (index, change) in source.revisions().iter().enumerate() {
-        let kind = match change.revision_type {
-            r::RevisionType::Insertion => RevisionKind::Inserted,
-            r::RevisionType::Deletion => RevisionKind::Deleted,
-            _ => {
-                unsupported(rec, Category::TrackedChanges)?;
-                continue;
+        // Cell offsets are local to their cell, including in nested tables.
+        if !orders.contains_key(&(Anchor::Deletion, index))
+            && !orders.contains_key(&(Anchor::RevisionStart, index))
+        {
+            continue;
+        }
+        revisions::project(
+            source,
+            index,
+            &styles,
+            Some(&doc.defaults.run),
+            &mut breaks,
+            rec,
+            &mut |event| {
+                let anchor = if matches!(event, Event::Revision(_)) {
+                    Anchor::RevisionStart
+                } else {
+                    Anchor::Deletion
+                };
+                push_event(
+                    &mut events,
+                    ((change.position, order(anchor, index)), event),
+                    budget,
+                )
             },
-        };
-        let revision = Revision {
-            kind,
-            author: change.author.to_string(),
-            date: packed_date(change.date.as_deref(), rec, Category::TrackedChanges)?,
-        };
-        if kind == RevisionKind::Deleted && change.position == change.range_end {
-            let mut start = 0;
-            let mut props = RunProps::default();
-            for (end, next) in source
-                .deleted_character_formats(index)
-                .map(|(at, f)| (at, Some(f)))
-                .chain(std::iter::once((change.content.len(), None)))
-            {
-                // A deletion occupies one main-story position. Merge its
-                // character runs and manual breaks in deletion coordinates.
-                loop {
-                    let boundary =
-                        breaks.next_if(|&(_, owner, offset)| owner == index && offset <= end);
-                    let stop = boundary.map_or(end, |(_, _, offset)| offset);
-                    if let Some(text) = change.content.get(start..stop).filter(|s| !s.is_empty()) {
-                        props.revision = Some(revision.clone());
-                        push_event(
-                            &mut events,
-                            (
-                                (change.position, order(Anchor::Deletion, index)),
-                                Event::Inline(Inline::Text {
-                                    text: text.to_owned(),
-                                    props: props.clone(),
-                                }),
-                            ),
-                            budget,
-                        )?;
-                    }
-                    let Some((ordinal, _, _)) = boundary else {
-                        break;
-                    };
-                    let kind = match raw.body_story_events().get(ordinal) {
-                        Some(E::PageBreak(_)) => BreakKind::Page,
-                        Some(E::ColumnBreak(_)) => BreakKind::Column,
-                        _ => {
-                            unsupported(rec, Category::TrackedChanges)?;
-                            continue;
-                        },
-                    };
-                    props.revision = Some(revision.clone());
-                    push_event(
-                        &mut events,
-                        (
-                            (change.position, order(Anchor::Deletion, index)),
-                            Event::Inline(Inline::Break {
-                                kind,
-                                props: props.clone(),
-                            }),
-                        ),
-                        budget,
-                    )?;
-                    start = stop;
-                }
-                if let Some(f) = next {
-                    audit_run(f, raw, Location::Document, None, rec)?;
-                    props = styles.run(f, raw).minus(&doc.defaults.run);
-                }
-                start = end;
-            }
-        } else {
-            push_event(
-                &mut events,
-                (
-                    (change.position, order(Anchor::RevisionStart, index)),
-                    Event::Revision(Some(revision)),
-                ),
-                budget,
-            )?;
+        )?;
+        if change.revision_type == r::RevisionType::Insertion {
             push_event(
                 &mut events,
                 (
@@ -1222,6 +1065,7 @@ pub(super) fn lower(
                         current_section = next.or(current_section);
                         separated = true;
                     },
+                    Event::Mark(change) => paragraph.mark.revision = Some(change),
                     Event::Revision(v) => revision = v,
                 }
             }
@@ -1265,6 +1109,7 @@ pub(super) fn lower(
 
                 current_section = next.or(current_section);
             },
+            Event::Mark(change) => tail.mark.revision = Some(change),
             Event::Revision(owner) => revision = owner,
         }
     }
@@ -1682,14 +1527,10 @@ fn table(
     t: &litchi_rtf::table::Table<'_>,
     source: &litchi_rtf::Package,
     styles: &Styles,
-    explicit_left: bool,
+    (explicit_left, target): (bool, FileFormat),
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    (mut items, images, target): (
-        Option<(usize, &mut stories::Stories)>,
-        &mut Vec<ImageData>,
-        FileFormat,
-    ),
+    (mut items, images): (Option<(usize, &mut stories::Stories)>, &mut Vec<ImageData>),
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
@@ -1829,6 +1670,27 @@ fn table(
                     break;
                 };
                 match *e {
+                    CellStoryEvent::RevisionStart(reference)
+                    | CellStoryEvent::RevisionDeletion(reference) => {
+                        revisions::project(
+                            source,
+                            reference.index,
+                            styles,
+                            None,
+                            &mut &[][..],
+                            rec,
+                            &mut |event| {
+                                push_event(&mut events, (reference.position, event), budget)
+                            },
+                        )?;
+                    },
+                    CellStoryEvent::RevisionEnd(reference) => {
+                        push_event(
+                            &mut events,
+                            (reference.position, Event::Revision(None)),
+                            budget,
+                        )?;
+                    },
                     CellStoryEvent::NestedTable(i) => {
                         if let Some(v) = c.nested_tables().get(i) {
                             push_event(
@@ -1839,10 +1701,10 @@ fn table(
                                         &v.table,
                                         source,
                                         styles,
-                                        explicit_left,
+                                        (explicit_left, target),
                                         rec,
                                         budget,
-                                        (None, images, target),
+                                        (None, images),
                                     )?),
                                 ),
                                 budget,
@@ -1883,6 +1745,7 @@ fn table(
                 }
             }
             let mut events = events.into_iter().peekable();
+            let mut run = RunProps::default();
             for index in 0..c.paragraphs().len().max(1) {
                 let source_para = c.paragraphs().get(index);
                 let range = source_para.map_or(0..c.text().len(), |p| p.text_range());
@@ -1904,11 +1767,30 @@ fn table(
                         break;
                     };
                     if let Some(s) = c.text().get(cursor..at) {
-                        text_items(&mut p.inlines, s, &RunProps::default(), budget)?;
+                        text_items(&mut p.inlines, s, &run, budget)?;
                         cursor = at;
                     }
                     match e {
-                        Event::Inline(i) => {
+                        Event::Revision(change) => run.revision = change,
+                        Event::Mark(_) if target == FileFormat::Odt => {
+                            unsupported(rec, Category::TrackedChanges)?
+                        },
+                        Event::Mark(change) => {
+                            budget.charge(retained::para_heap(&p.props))?;
+                            p.mark.revision = Some(change);
+                            let continuation = Paragraph {
+                                props: p.props.clone(),
+                                ..Default::default()
+                            };
+                            budget.reserve(&mut blocks, 1)?;
+                            blocks.push(Block::Paragraph(std::mem::replace(&mut p, continuation)));
+                        },
+                        Event::Inline(mut i) => {
+                            crate::word::revision::own_event(
+                                &mut i,
+                                run.revision.as_ref(),
+                                budget,
+                            )?;
                             budget.reserve(&mut p.inlines, 1)?;
                             p.inlines.push(i);
                         },
@@ -1931,7 +1813,7 @@ fn table(
                     }
                 }
                 if let Some(s) = c.text().get(cursor..range.end) {
-                    text_items(&mut p.inlines, s, &RunProps::default(), budget)?;
+                    text_items(&mut p.inlines, s, &run, budget)?;
                 }
                 budget.reserve(&mut blocks, 1)?;
                 blocks.push(Block::Paragraph(p));
@@ -2072,11 +1954,24 @@ fn section_props(
         let mut cursor = 0usize;
         let mut additions = Vec::new();
         let mut items = stories.story(Owner::Text(stories::Story::HeaderFooter(index, slot_index)));
-        for (n, e) in hf.story_events.iter().enumerate() {
-            items.append(n, &mut additions, budget)?;
+        let mut n = 0;
+        for e in revisions::events(
+            source,
+            DeletionStory::HeaderFooter(index, slot_index),
+            &hf.story_events,
+        ) {
+            if let StoryItem::Deleted(run) = e {
+                items.append(n, Some(run), &mut additions, budget)?;
+            } else {
+                items.append(n, None, &mut additions, budget)?;
+                n += 1;
+            }
             budget.reserve(&mut additions, 1)?;
-            match *e {
-                r::StoryEvent::Field(f) => {
+            match e {
+                StoryItem::Deleted(run) => {
+                    additions.push(revisions::removed(source, run, styles, rec, budget)?)
+                },
+                StoryItem::Event(r::StoryEvent::Field(f)) => {
                     if f.field_index < raw.fields().len() {
                         additions.push((
                             f.position,
@@ -2084,7 +1979,7 @@ fn section_props(
                         ));
                     }
                 },
-                r::StoryEvent::PageBreak(b) => {
+                StoryItem::Event(r::StoryEvent::PageBreak(b)) => {
                     budget.charge(size_of::<Inline>())?;
                     additions.push((
                         b.position,
@@ -2094,10 +1989,10 @@ fn section_props(
                         }],
                     ));
                 },
-                r::StoryEvent::Drawing(_) => unsupported(rec, Category::Shapes)?,
+                StoryItem::Event(r::StoryEvent::Drawing(_)) => unsupported(rec, Category::Shapes)?,
             }
         }
-        items.append(hf.story_events.len(), &mut additions, budget)?;
+        items.append(n, None, &mut additions, budget)?;
         let mut additions = additions.into_iter().peekable();
         for p in &hf.paragraphs {
             let props = styles.run(&p.formatting, raw);

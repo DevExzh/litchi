@@ -72,6 +72,7 @@ impl Changes {
                 }
                 self.accepted = self.accepted.saturating_add(1);
                 previous.inlines.append(&mut next.inlines);
+                previous.props = std::mem::take(&mut next.props);
                 previous.mark = std::mem::take(&mut next.mark);
                 true
             });

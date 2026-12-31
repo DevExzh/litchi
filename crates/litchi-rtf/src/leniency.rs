@@ -488,6 +488,8 @@ pub enum ReviewDefect {
     /// The read model holds revisions of text; the group's paragraph mark or
     /// break is read as ordinary content, without a revision.
     RevisionWithoutText,
+    /// Several markers or incompatible metadata apply to the same text.
+    CombinedRevision,
 }
 
 impl ReviewDefect {
@@ -497,6 +499,9 @@ impl ReviewDefect {
         match self {
             Self::UnattributedRevision => {
                 "kept the revision with author index 0 or an empty author name"
+            },
+            Self::CombinedRevision => {
+                "used the current text and retained the original revision controls"
             },
             Self::RevisionWithoutText => {
                 "read the revision's paragraph mark or break as ordinary content"
@@ -866,6 +871,7 @@ mod tests {
             Defect::from(DestinationDefect::UnplacedMarkup),
             Defect::from(ReviewDefect::UnattributedRevision),
             Defect::from(ReviewDefect::RevisionWithoutText),
+            Defect::from(ReviewDefect::CombinedRevision),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty());

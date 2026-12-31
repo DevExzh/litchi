@@ -2110,6 +2110,7 @@ pub fn formula_text(mathml: &str) -> Option<String> {
 }
 
 mod level_tags;
+mod objects;
 mod regions;
 
 impl Region<'_> {

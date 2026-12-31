@@ -47,6 +47,9 @@ mod run_fields;
 mod run_format;
 mod run_order;
 mod scripts;
+mod search;
+pub use crate::model::provenance::search::TextLocation;
+pub use search::DestinationText;
 mod table;
 mod transfer;
 pub use composition::{
@@ -4060,6 +4063,17 @@ impl Edit {
 
         // Exercise the retained model's dependency validation before staging.
         let mut candidate = table_cell(&self.source, &path)?.clone();
+        // Outer-cell splicing keeps deleted tokens in place. Their offsets
+        // are measured again in the edited cell when the source is reparsed.
+        if path.nested.is_empty()
+            && !candidate.story_events().is_empty()
+            && candidate
+                .story_events()
+                .iter()
+                .all(|event| matches!(event, crate::CellStoryEvent::RevisionDeletion(_)))
+        {
+            candidate.clear_revision_references();
+        }
         candidate
             .set_text(Cow::Owned(after.clone()))
             .map_err(|error| {
@@ -5938,7 +5952,7 @@ fn ordinary_run_insertion_source_offsets(
     let mut paragraph_boundaries = Vec::new();
     let source_runs =
         mapped_run_sources(source, Some(&mut paragraph_boundaries)).map_err(|e| match e {
-            Error::Refused(_) if !source.revisions().is_empty() => run_fields::tracked(),
+            Error::Refused(_) if run_fields::revises_runs(source) => run_fields::tracked(),
             _ => e,
         })?;
     let mut offsets = Vec::new();
@@ -7436,6 +7450,14 @@ fn commit_destinations(edit: Edit, operation_count: usize) -> Result<Commit, Err
     if !edit.source.opaque().is_empty() {
         return Err(Error::unsupported_source(
             "canonical destination edits refuse unknown RTF destinations",
+        ));
+    }
+
+    // The canonical writer has only the current text of secondary stories.
+    // Falling back here would accept every deletion, even in unrelated notes.
+    if edit.source.has_story_deletions() {
+        return Err(Error::unsupported_source(
+            "rewriting this RTF destination would erase tracked deletions. Edit it in Word to preserve those changes",
         ));
     }
 

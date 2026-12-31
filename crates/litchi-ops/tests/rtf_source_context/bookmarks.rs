@@ -75,3 +75,42 @@ fn a_bookmark_does_not_allow_flattening_a_custom_note_mark() {
     assert!(error.message().contains("note"));
     assert_eq!(file.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn paragraph_text_preserves_an_explicit_note_reference() {
+    use litchi_ops::BatchMode;
+    for (bytes, value) in [
+        (
+            include_bytes!("../../../../test-data/rtf/repeated-deftab.rtf").as_slice(),
+            "$New",
+        ),
+        (
+            br"{\rtf1\ansi\ftnbj\pard A{\*\bkmkstart p}{\*\bkmkend p}{\super *{\footnote * Note}}B\par}".as_slice(),
+            "Z*Rest",
+        ),
+    ] {
+        let f = open_bytes(bytes).unwrap();
+        let path = "/body/p[1]";
+        let mut cmd = litchi_ops::BatchItem::new("set");
+        cmd.path = Some(path.into());
+        cmd.props = Some(litchi_ops::Props::from_wire([("text", value)]));
+        let after = f.apply(&cmd).unwrap();
+        assert_eq!(text(after.file(), path), value);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = f.batch([&cmd, &cmd], mode).unwrap();
+            let output = result.file().to_bytes().unwrap();
+            assert_eq!(output, after.file().to_bytes().unwrap());
+            let reopened = open_bytes(output).unwrap();
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(&reopened)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+    }
+}
