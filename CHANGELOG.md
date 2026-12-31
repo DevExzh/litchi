@@ -1039,6 +1039,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
 - RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.
 - XLSB edits clear affected what-if table results and dependent formulas’ cached values until Excel recalculates them. Calculated columns now follow row and column shifts.
 - ODT dumps run faster on long documents with comments, preserve notes and text boxes in indexed headings where possible, and identify skipped sections, fields and marks.
