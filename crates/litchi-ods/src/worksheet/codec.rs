@@ -58,6 +58,7 @@ pub(crate) enum NamespaceKind {
 
 struct Attributes {
     hidden: bool,
+    validation: bool,
     name: Option<String>,
     style_name: Option<String>,
     template_name: Option<String>,
@@ -78,6 +79,7 @@ impl Default for Attributes {
     fn default() -> Self {
         Self {
             hidden: false,
+            validation: false,
             name: None,
             style_name: None,
             template_name: None,
@@ -148,6 +150,7 @@ impl Attributes {
             };
             if namespace == TABLE_NAMESPACE.as_bytes() {
                 match local {
+                    b"content-validation-name" => result.validation = !value.is_empty(),
                     b"visibility" => {
                         result.hidden = matches!(value.as_ref(), "collapse" | "filter")
                     },
@@ -1475,6 +1478,7 @@ struct SheetLayout {
     drawings: bool,
     pictures: u32,
     conditional: bool,
+    validation: bool,
 }
 
 impl LayoutIndex {
@@ -1546,6 +1550,7 @@ impl LayoutIndex {
             drawings: false,
             pictures: 0,
             conditional: false,
+            validation: false,
         });
     }
 }
@@ -1851,7 +1856,7 @@ impl WorksheetHandler {
                             ));
                         }
                         self.current_cell = Some(OpenCell {
-                            attributes: Attributes::from_resolved::<false>(
+                            attributes: self.cell_attributes(
                                 element,
                                 resolver,
                                 decoder,
@@ -1974,7 +1979,7 @@ impl WorksheetHandler {
                                 "empty table cell is outside a worksheet row".to_string(),
                             ));
                         }
-                        let attributes = Attributes::from_resolved::<false>(
+                        let attributes = self.cell_attributes(
                             element,
                             resolver,
                             decoder,
