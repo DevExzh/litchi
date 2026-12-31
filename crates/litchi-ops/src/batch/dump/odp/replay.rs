@@ -62,17 +62,39 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let header = out.items.len();
     let warnings = out.warnings.len();
-    let mut content = super::content::Content::default();
-    project(out, root, None, &mut content, true)?;
     let limits = SemanticLimits::default();
-    if content.retry {
-        // An incomplete extra group must not cost a slide its original
-        // label or placeholder commands. Keep pictures on the retry.
+    // Reserve the writable document properties appended by metadata.
+    let fits = |items: &[BatchItem<'static>]| {
+        items.len() + 7 < limits.max_operations() && bound(items) <= limits.max_snapshot_bytes() / 2
+    };
+    let mut content = super::content::Content::default();
+    let mut extend = !super::pictures::exceed_limits(root);
+    // Weigh the commands with the sizes of their pictures first. Pictures
+    // that have to give way are never loaded.
+    for only_sizes in [true, false] {
+        content.only_sizes = only_sizes;
+        project(out, root, None, &mut content, extend)?;
+        if content.retry {
+            // An incomplete extra group must not cost a slide its original
+            // label or placeholder commands. Keep pictures on the retry.
+            out.items.truncate(header);
+            out.warnings.truncate(warnings);
+            content = super::content::Content::default();
+            content.skip_wrappers = true;
+            content.only_sizes = only_sizes;
+            project(out, root, None, &mut content, true)?;
+        }
+        if !only_sizes || !content.pictures {
+            break;
+        }
+        out.items.append(&mut content.items);
+        out.items.append(&mut content.labels);
+        extend = fits(&out.items);
         out.items.truncate(header);
         out.warnings.truncate(warnings);
+        let skip_wrappers = content.skip_wrappers;
         content = super::content::Content::default();
-        content.skip_wrappers = true;
-        project(out, root, None, &mut content, true)?;
+        content.skip_wrappers = skip_wrappers;
     }
     if content.extended {
         // Pictures and group members change positional references. Admit
@@ -80,10 +102,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         // without these additions before settling the original commands.
         out.items.append(&mut content.items);
         out.items.append(&mut content.labels);
-        // Reserve the writable document properties appended by metadata.
-        if out.items.len() + 7 < limits.max_operations()
-            && bound(&out.items) <= limits.max_snapshot_bytes() / 2
-        {
+        if fits(&out.items) {
             return root.file().check_source();
         }
         out.items.truncate(header);
@@ -180,7 +199,7 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
             fields = props.len();
             for (key, v) in props.iter() {
                 let key = key.as_str();
-                picture &= !matches!(key, "flipH" | "flipV");
+                picture &= !matches!(key, "flipH" | "flipV" | "crop");
                 plain &= matches!(key, "x" | "y" | "width" | "height" | "text" | "name");
                 drawing &= matches!(
                     key,
@@ -209,7 +228,8 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
                     if kind == Some("picture") && key == "src" {
                         // Only the first use adds a ZIP member and manifest
                         // entry. Charge its base64 length plus both headers.
-                        size += text.len() + 512 * usize::from(text.starts_with("data:"));
+                        size += super::pictures::data_len(text).unwrap_or(text.len())
+                            + 512 * usize::from(text.starts_with("data:"));
                         continue;
                     }
                     // XML tokens and a single annotation's children have
@@ -247,7 +267,7 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
             320
         } else if picture {
             // Frame, image reference, geometry and optional description.
-            // A mirror also creates a style and takes the larger charge below.
+            // A mirror or crop also creates a style and takes the larger charge below.
             512
         } else if drawing {
             768 + 96 * fields.saturating_sub(5)

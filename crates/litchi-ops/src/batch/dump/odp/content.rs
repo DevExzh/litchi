@@ -14,6 +14,9 @@ pub(super) struct Content {
     pub(super) inherited: bool,
     pub(super) extended: bool,
     pub(super) retry: bool,
+    /// Stand-ins for pictures, to weigh the commands before loading any.
+    pub(super) only_sizes: bool,
+    pub(super) pictures: bool,
     pub(super) skip_wrappers: bool,
     pub(super) skip_inherited: bool,
     pub(super) labels: Vec<BatchItem<'static>>,

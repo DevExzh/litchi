@@ -150,3 +150,77 @@ fn nested_labels_follow_sibling_order_inside_extra_wrappers() {
         }
     }
 }
+
+#[test]
+fn crop_replays_or_is_named() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for deck in presentations(FLAT) {
+        let picture = NewNode::wire("picture")
+            .prop(Key::wire("src"), PNG)
+            .prop(Key::wire("width"), "3cm")
+            .prop(Key::wire("height"), "4cm")
+            .prop(Key::wire("crop"), "0.02cm,0.01cm,0cm,0.03cm");
+        let deck = deck
+            .edit(|tx| tx.add(FIRST, picture.clone()).map(|_| ()))
+            .unwrap();
+        let dump = deck.file().dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = blank.batch(dump.items(), mode).unwrap();
+            for (key, edge) in [
+                ("cropLeft", "0.02cm"),
+                ("cropTop", "0.01cm"),
+                ("cropBottom", "0.03cm"),
+            ] {
+                check(result.file(), "/slide[1]/picture[1]", key, edge);
+            }
+        }
+    }
+    // A crop that hides the entire picture cannot be replayed.
+    let data = PNG.split_once(',').unwrap().1;
+    let source = FLAT
+        .replace(
+            "<office:automatic-styles>",
+            r#"<office:automatic-styles><style:style style:name="hidden" style:family="graphic"><style:graphic-properties fo:clip="rect(0cm, 9cm, 0cm, 9cm)"/></style:style>"#,
+        )
+        .replace(
+            "<p:notes>",
+            &format!(r#"<d:frame d:style-name="hidden" svg:width="4cm" svg:height="1cm"><d:image><office:binary-data>{data}</office:binary-data></d:image></d:frame><p:notes>"#),
+        );
+    let deck = litchi_ops::open_bytes(source.into_bytes()).unwrap();
+    let dump = deck.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("picture crop"))
+    );
+    assert!(blank.batch(dump.items(), BatchMode::Atomic).is_ok());
+}
+
+#[test]
+fn pictures_give_way_to_text_beyond_the_replay_limits() {
+    let data = PNG.split_once(',').unwrap().1.trim_end_matches('=');
+    let frames: String = (0..10)
+        .map(|i| {
+            let filler = "A".repeat(1_400_000 + 400 * i);
+            format!(
+                r#"<d:frame svg:width="4cm" svg:height="1cm"><d:image><office:binary-data>{data}{filler}</office:binary-data></d:image></d:frame>"#
+            )
+        })
+        .collect();
+    let text = r#"<d:frame svg:width="4cm" svg:height="1cm"><d:text-box><text:p>Kept text</text:p></d:text-box></d:frame>"#;
+    let source = FLAT.replace("<p:notes>", &format!("{frames}{text}<p:notes>"));
+    let dump = litchi_ops::open_bytes(source.into_bytes())
+        .unwrap()
+        .dump()
+        .unwrap();
+    let json = serde_json::to_string(dump.items()).unwrap();
+    assert!(json.contains("Kept text"));
+    assert!(!json.contains("data:image"));
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("pictures"))
+            .count(),
+        1
+    );
+}

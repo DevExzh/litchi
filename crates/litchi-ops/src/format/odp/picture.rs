@@ -180,7 +180,68 @@ fn object_reference(xml: &str, object: &Object) -> Option<String> {
     }
 }
 
+/// The crop to replay, `None` for an uncropped picture. A rectangle that the
+/// write path would refuse is an error, so the dump can name it.
+pub(crate) fn dump_crop(
+    style: &litchi_odp::scene::parts::GraphicProperties<'_>,
+    extent: [i64; 2],
+) -> Result<Option<String>, ()> {
+    use crate::value::Length;
+    use litchi_odf_common::drawing::GraphicAttribute as Attr;
+    let Some(raw) = style.clip() else {
+        return Ok(None);
+    };
+    let edges = super::crop::rectangle(&raw).ok_or(())?;
+    let mut crop = String::new();
+    let mut cropped = false;
+    for edge in edges {
+        let length = if edge == "auto" {
+            Length::from_emu(0)
+        } else {
+            Length::parse(edge).map_err(|_| ())?
+        };
+        cropped |= length.emu() != 0;
+        if !crop.is_empty() {
+            crop.push(',');
+        }
+        crop.push_str(&crate::format::odf_units::odf_length(length));
+    }
+    if !cropped {
+        return Ok(None);
+    }
+    size::validate(&[(Attr::Clip, raw.into_owned())], extent).map_err(|_| ())?;
+    Ok(Some(crop))
+}
+
 impl Odp {
+    /// The declared size of an embedded PNG, JPEG or GIF.
+    pub(crate) fn raster_size(&self, path: &str, limit: usize) -> Option<usize> {
+        use super::OdpOwner;
+        let size = match &self.0.owner {
+            OdpOwner::Eager { presentation, .. } => presentation.member_size(path),
+            #[cfg(any(unix, windows))]
+            OdpOwner::Source { presentation, .. } => presentation.member_size(path),
+            OdpOwner::Flat(_) => return None,
+        };
+        let size = usize::try_from(size.ok()??).ok()?;
+        let extension = path.rsplit('.').next()?;
+        let named = |names: &[&str]| names.iter().any(|e| extension.eq_ignore_ascii_case(e));
+        if named(&["png", "jpg", "jpeg", "gif"]) {
+            return Some(size);
+        }
+        // Office suites name these formats. Only an unknown name is worth
+        // loading the member to look at its signature.
+        if named(&[
+            "svg", "emf", "wmf", "svm", "bmp", "tif", "tiff", "webp", "pdf",
+        ]) {
+            return None;
+        }
+        let bytes = self.picture_bytes(path, limit).ok()??;
+        litchi_odf_common::media::authoring::validate_payload(&bytes)
+            .ok()
+            .map(|_| size)
+    }
+
     pub(crate) fn picture_bytes(&self, path: &str, limit: usize) -> crate::Result<Option<Vec<u8>>> {
         use super::OdpOwner;
         let size = match &self.0.owner {

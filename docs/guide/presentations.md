@@ -865,7 +865,7 @@ base64 data URI. Without a size, the picture uses its pixel dimensions and
 resolution (96 dpi if unspecified). Supplying only `width` or `height` keeps
 its aspect ratio.
 
-A dump embeds supported pictures within the replay limits. Repeated uses
+A dump embeds supported pictures with their crop within the replay limits. Repeated uses
 share the first copy. For example, `src=odf:Pictures/image1.png` refers to
 an image already embedded in the destination ODP. Keep the picture commands
 in order when replaying the dump. Linked files are never fetched. A dump
@@ -948,8 +948,9 @@ and runs of the notes, such as `/slide[1]/notes/paragraph[1]`.
 Use `add` on a slide with `audio`, `video` or `media`. The last takes its kind
 from the file. Supply `src` (also `path`), an optional `poster` image and the
 usual `name`, `alt`, `x`, `y`, `width` and `height`. The poster defaults to
-4 by 3 inches, 1 inch from the top and left. An unnamed clip gets a name
-such as `Audio 1` or `Video 2`. PowerPoint can display the file name of a
+4 by 3 inches, 1 inch from the top and left. Omit `name` for a name such as
+`Audio 1` or `Video 2`. Pass `--prop name=` to keep the new clip unnamed.
+A dump preserves unnamed clips. PowerPoint can display the file name of a
 linked movie even when the frame has a different name. Use `set` on the
 same frame to change its source or poster. Keep the same kind of media when
 replacing a clip.
@@ -981,8 +982,9 @@ Use `/slide[1]/media[1]` for the first clip of either kind. Replacing the
 `src` of its `picture` instead converts the frame to an ordinary picture.
 
 When the last use of an embedded sound goes away, Litchi clears its
-samples from the saved presentation. Poster images can remain in the
-picture store. Removing a link leaves the external file alone.
+samples from the saved presentation. Adding or replacing clips also
+reclaims space used by samples in earlier saves. Poster images can remain
+in the picture store. Removing a link leaves the external file alone.
 
 ## Audio and video in PPTX
 
