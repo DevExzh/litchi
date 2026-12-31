@@ -31,7 +31,7 @@ pub(super) fn below_text(area: Anchor, boxes: &mut [Anchor]) -> Result<Anchor> {
             top = top.max(frame.bottom());
         }
     }
-    if top > area.top() && top < area.bottom() {
+    if top > area.top() && (i64::from(area.bottom()) - i64::from(top)) * 2 >= area.height() {
         rect(area.left(), top, area.right(), area.bottom())
     } else {
         Ok(area)
@@ -114,5 +114,19 @@ pub(super) fn centered(snapshot: &Snapshot, title_master: bool) -> Option<Docume
         None
     } else {
         DocumentDimensions::from_document(snapshot.document.record())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_an_extra_body_must_leave_at_least_half_its_height() {
+        let area = rect(30, 100, 780, 600).unwrap();
+        for (bottom, expected) in [(350, 350), (351, 100), (580, 100)] {
+            let mut boxes = [rect(60, 80, 490, bottom).unwrap()];
+            assert_eq!(below_text(area, &mut boxes).unwrap().top(), expected);
+        }
     }
 }

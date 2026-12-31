@@ -155,6 +155,8 @@ fn project(
         let mut omitted = page.style_name().is_some();
         let mut placeholders = false;
         let role_start = content.items.len();
+        let label_start = content.labels.len();
+        let mut lost_labels = false;
         let mut shapes = 0;
         let mut inherited = false;
         let mut props = Props::new();
@@ -526,6 +528,9 @@ fn project(
                 if !grouped {
                     shapes += 1;
                 }
+                if object.title().is_some() || object.description().is_some() {
+                    lost_labels |= grouped || base || !content.labels(&path, shapes, object);
+                }
                 if let Some(class) = object.class() {
                     placeholders |= grouped || !content.role(&path, shapes, class);
                 }
@@ -596,6 +601,8 @@ fn project(
         if incomplete && !base {
             placeholders |= content.items.len() != role_start;
             content.items.truncate(role_start);
+            lost_labels |= content.labels.len() != label_start;
+            content.labels.truncate(label_start);
         }
         content.page(out, root, page, index, &path, transitions);
         // One diagnostic per slide keeps styled decks from emitting a second
@@ -607,6 +614,7 @@ fn project(
             (lost_fill, "fills"),
             (inherited, "inherited placeholder geometry"),
             (placeholders, "placeholder roles"),
+            (lost_labels, "shape titles and descriptions"),
             (omitted, "other unsupported content"),
         ] {
             if lost {

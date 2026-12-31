@@ -47,15 +47,7 @@ fn serial(text: &str, system: DateSystem) -> Result<f64> {
     })
 }
 
-fn rank(at: Address, cell: &Cell, system: DateSystem) -> Result<Rank> {
-    let value = match cell {
-        Cell::Value(value) => value,
-        Cell::Formula(formula) => formula
-            .cached()
-            .ok_or(Error::UncalculatedSortKey(at))?
-            .value(),
-        _ => return Ok(Rank::Blank),
-    };
+fn rank(value: &Value, system: DateSystem) -> Result<Rank> {
     Ok(match value {
         Value::Number(n) => Rank::Number(n.as_f64().unwrap_or_default()),
         Value::Text(s) => Rank::Text(text_key(s.as_str())),
@@ -76,8 +68,11 @@ impl Order {
         sheet: &Worksheet,
         area: Rect,
         keys: &[Key],
-        system: DateSystem,
+        book: &crate::Workbook,
+        mut used: Option<&mut Option<Address>>,
     ) -> Result<Self> {
+        let system = book.date_system();
+        let saved = book.sort_keys();
         let start = area.start().row();
         let first = start.get();
         let index = |row: u32| (row - first) as usize;
@@ -100,7 +95,23 @@ impl Order {
             for (cell, value) in sheet.cells(range)? {
                 let i = index(cell.row().get());
                 if !hidden[i] {
-                    values[i] = rank(cell, value, system)?;
+                    let value = match value {
+                        Cell::Value(v) => v,
+                        Cell::Formula(f) => match f.cached() {
+                            Some(cache) => cache.value(),
+                            None => {
+                                let value = saved
+                                    .get(sheet.part_uri(), cell)
+                                    .ok_or(Error::UncalculatedSortKey(cell))?;
+                                used.as_deref_mut()
+                                    .ok_or(Error::UncalculatedSortKey(cell))?
+                                    .get_or_insert(cell);
+                                value
+                            },
+                        },
+                        _ => continue,
+                    };
+                    values[i] = rank(value, system)?;
                 }
             }
             // A bottom-up merge uses the inverse map as scratch. Taking
@@ -166,7 +177,7 @@ impl Order {
             .ne(self.area.start().row().get()..self.area.end().0)
     }
 
-    pub(super) fn destination(&self, row: u32) -> u32 {
+    pub(crate) fn destination(&self, row: u32) -> u32 {
         self.destinations[(row - self.area.start().row().get()) as usize]
     }
 }

@@ -5,9 +5,9 @@ use super::super::{
     DrawingShapeKind, Effect, EffectDirection, Element, EnhancedGeometry, EnhancedGeometryChild,
     EnhancedGeometryChildKind, Error, Event, EventListener, Kind, Node, NsClass, NsReader,
     PRESENTATION_NAMESPACE, ParagraphText, Parser, Result, SCRIPT_NAMESPACE, STYLE_NAMESPACE,
-    ScriptEventListener, Shape, ShapeBuilder, ShapeContainerScope, ShapeEventListener, ShapeType,
-    Slide, Speed, Transition, TransitionStyleDefinition, TransitionStyles, XLINK_NAMESPACE,
-    XmlNamespace, XmlVersion, validate_legacy_animation_root,
+    ScriptEventListener, Shape, ShapeBuilder, ShapeContainerScope, ShapeElement,
+    ShapeEventListener, ShapeType, Slide, Speed, Transition, TransitionStyleDefinition,
+    TransitionStyles, XLINK_NAMESPACE, XmlNamespace, XmlVersion, validate_legacy_animation_root,
 };
 use super::validation::ElementAttrs;
 use litchi_core::{SequentialTextWriter, TextObjectKind, TextOutputError};
@@ -1117,6 +1117,9 @@ impl Parser {
         let mut current_notes_text = String::new();
         let mut current_notes_has_paragraph = false;
         let mut in_notes = false;
+        // Notes drawings do not enter the slide's shape stack. PowerPoint
+        // can draw the thumbnail as a custom shape with geometry of its own.
+        let mut notes_custom_shape = None;
         let mut current_slide_has_segment = false;
         let mut current_page_style: Option<String> = None;
         let mut current_animations = Vec::new();
@@ -1203,6 +1206,16 @@ impl Parser {
                             in_slide = true;
                         },
                         Element::Notes if in_slide => in_notes = true,
+                        Element::Shape(ShapeElement::CustomShape) if in_notes => {
+                            notes_custom_shape = Some(element_depth);
+                        },
+                        Element::EnhancedGeometry
+                            if notes_custom_shape == Some(element_depth - 1) =>
+                        {
+                            notes_custom_shape = None;
+                            Self::parse_enhanced_geometry(reader, collector, element)?;
+                            element_depth = Self::rewind_consumed_subtree(element_depth);
+                        },
                         Element::EnhancedGeometry if !shape_stack.is_empty() => {
                             if let Some(builder) = shape_stack.last() {
                                 if builder.drawing_kind != Some(DrawingShapeKind::CustomShape) {
@@ -1686,6 +1699,10 @@ impl Parser {
                             }
                             slide_index += 1;
                         },
+                        Element::EnhancedGeometry if notes_custom_shape == Some(element_depth) => {
+                            notes_custom_shape = None;
+                            Self::exact_geometry_attributes(reader, element)?;
+                        },
                         Element::EnhancedGeometry if !shape_stack.is_empty() => {
                             if let Some(builder) = shape_stack.last_mut() {
                                 if builder.drawing_kind != Some(DrawingShapeKind::CustomShape) {
@@ -2060,6 +2077,9 @@ impl Parser {
                         return Ok(());
                     }
                     if in_notes {
+                        if notes_custom_shape == Some(element_depth + 1) {
+                            notes_custom_shape = None;
+                        }
                         return Ok(());
                     }
                     match element_type {
