@@ -163,3 +163,145 @@ fn a_simple_equation_needs_no_text_fallback_in_strict_mode() {
     let package = litchi_rtf::Package::from_bytes(&rtf).unwrap();
     assert!(package.equation_omml(0, 1024).unwrap().contains(">x<"));
 }
+
+/// The body paragraphs of a DOC file, each equation written as `EQ`.
+fn doc_paragraphs(bytes: &[u8]) -> Vec<String> {
+    let file = litchi_doc::Package::from_bytes(bytes).unwrap();
+    let document = file.document();
+    let blocks = document.body_blocks().unwrap();
+    blocks
+        .elements()
+        .unwrap()
+        .into_iter()
+        .filter_map(|element| match element {
+            litchi_doc::Element::Paragraph(paragraph) => Some(
+                paragraph
+                    .runs()
+                    .unwrap()
+                    .iter()
+                    .map(|run| {
+                        if run.has_mtef_equation() {
+                            "EQ".to_owned()
+                        } else {
+                            run.text().unwrap().to_string()
+                        }
+                    })
+                    .collect::<String>()
+                    .replace(" EMBED Equation.DSMT4  ", "")
+                    .replace(|c: char| c.is_control(), ""),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn doc_equations_keep_their_place_beside_text_boxes_and_tracked_text() {
+    const EQ: &str = r"{\mmath{\mr x}}";
+    const BOX: &str = r"{\shp{\*\shpinst\shpleft0\shptop0\shpright2000\shpbottom900{\sp{\sn shapeType}{\sv 202}}{\shptxt \pard box\par}}}";
+    for (name, body, expected) in [
+        (
+            "box before",
+            format!(r"One{BOX} more\par Two {EQ} end\par Three {EQ}\par"),
+            &["Two EQ end", "Three EQ"][..],
+        ),
+        (
+            "box and equation in one paragraph",
+            format!(r"One {EQ} a{BOX} b {EQ} c\par Two {EQ}\par"),
+            &["One EQ a b EQ c", "Two EQ"],
+        ),
+        (
+            "two boxes",
+            format!(r"A{BOX}\par B{BOX}\par{EQ}\par C {EQ} d\par"),
+            &["EQ", "C EQ d"],
+        ),
+        (
+            "box after",
+            format!(r"One {EQ} a\par Two{BOX}\par"),
+            &["One EQ a"],
+        ),
+        (
+            "deleted text behind",
+            format!(r"A {EQ}{{\deleted gone}} z\par"),
+            &["A EQ"],
+        ),
+        (
+            "inserted text behind",
+            format!(r"A {EQ}{{\revised new}} z\par"),
+            &["A EQnew z"],
+        ),
+        (
+            "inside inserted text",
+            format!(r"{{\revised n1 {EQ} n2}}\par"),
+            &["n1 EQ n2"],
+        ),
+    ] {
+        let input = format!(r"{{\rtf1\ansi {body}}}");
+        let out = convert(input.as_bytes(), FileFormat::Doc, &Options::new())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let found = doc_paragraphs(&out.output);
+        for part in expected {
+            assert!(
+                found.iter().any(|text| text.contains(part)),
+                "{name}: {part:?} missing in {found:?}"
+            );
+        }
+        assert_eq!(
+            found.concat().matches("EQ").count(),
+            body.matches(EQ).count(),
+            "{name}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_equation_that_a_doc_cannot_take_is_left_out_with_a_warning() {
+    use litchi_docx::compose::{self, Block, Document, Inline, Paragraph};
+    let equation = |latex: &str| Inline::Equation {
+        latex: latex.into(),
+        props: Default::default(),
+    };
+    let text = |text: &str| Inline::Text {
+        text: text.into(),
+        props: Default::default(),
+    };
+    let docx = compose::write(&Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: vec![
+                text("A "),
+                Inline::FieldBegin(Default::default()),
+                Inline::FieldCode {
+                    code: " HYPERLINK \"https://example.org/\" ".into(),
+                    props: Default::default(),
+                },
+                Inline::FieldSeparator(Default::default()),
+                text("link"),
+                equation("x"),
+                text("text"),
+                Inline::FieldEnd(Default::default()),
+                text(" B "),
+                equation("y"),
+                text(" C"),
+            ],
+            ..Default::default()
+        })],
+        ..Default::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let out = convert(&docx, FileFormat::Doc, &Options::new()).unwrap();
+    let found = doc_paragraphs(&out.output).concat();
+    assert!(found.contains("linktext"), "{found}");
+    assert!(found.contains("B EQ C"), "{found}");
+    assert_eq!(
+        out.report
+            .findings_in(Category::Equations)
+            .filter(|f| matches!(f.reason, Reason::NotRepresentable))
+            .count(),
+        1,
+        "{:?}",
+        out.report
+    );
+}
