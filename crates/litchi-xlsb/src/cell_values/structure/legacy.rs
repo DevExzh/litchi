@@ -86,7 +86,7 @@ impl Sheet {
             Self::Remove(positions) => {
                 let (_, removed) =
                     validate_sheet_removal_positions(positions, book.sheets().len())?;
-                let (candidate, _) = removal_candidate(book, positions)?;
+                let (candidate, _) = removal_candidate(book, positions, false)?;
                 check_dependencies(book, &removed, &candidate)?;
                 candidate
             },
@@ -177,4 +177,31 @@ fn unsupported(message: &'static str) -> Error {
         "edit",
         message,
     )
+}
+
+/// Older patches cleaned up queries linked directly from the worksheet,
+/// while retaining connections belonging to deleted tables.
+pub(super) fn prune_direct_queries(
+    book: &Workbook,
+    package: &mut litchi_opc::OpcPackage,
+    workbook: &super::PackURI,
+    roots: &[super::PackURI],
+) -> Result<()> {
+    let mut removed = super::HashSet::new();
+    for root in roots {
+        for edge in book.package.get_part(root)?.rels().iter() {
+            if !edge.is_external()
+                && matches!(
+                    edge.reltype(),
+                    super::children::QUERY | super::children::STRICT_QUERY
+                )
+            {
+                let uri = super::canonical_sheet_removal_target(&book.package, edge)?;
+                if package.part_metadata(&uri).is_none() {
+                    removed.insert(uri);
+                }
+            }
+        }
+    }
+    super::queries::prune(book, package, workbook, &removed)
 }
