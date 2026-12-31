@@ -75,6 +75,18 @@ enum Images {
     Inspect,
 }
 
+/// Read the extended composition, including picture titles and crops,
+/// using the default limits. Pass the document and its resources together
+/// to [`super::write_with_resources`].
+///
+/// # Errors
+/// Returns the same document errors as [`read`].
+pub fn read_extended(
+    package: &crate::Package,
+) -> Result<(Document, CompositionResources, Vec<Notice>)> {
+    extended(package, default_equation_limits())
+}
+
 /// Reads a document with picture titles and per-placement crops.
 ///
 /// A shared image with inconsistent placement titles produces a notice.
@@ -86,13 +98,15 @@ pub fn read_with_resources(
     package: &crate::Package,
     equation_limits: &litchi_equation::Limits,
 ) -> Result<(Document, CompositionResources, Vec<Notice>)> {
+    extended(package, *equation_limits)
+}
+
+fn extended(
+    package: &crate::Package,
+    limits: EquationLimits,
+) -> Result<(Document, CompositionResources, Vec<Notice>)> {
     let mut resources = CompositionResources::default();
-    let (document, notices) = read_document(
-        package,
-        *equation_limits,
-        Images::Owned,
-        Some(&mut resources),
-    )?;
+    let (document, notices) = read_document(package, limits, Images::Owned, Some(&mut resources))?;
     Ok((document, resources, notices))
 }
 
@@ -1358,22 +1372,25 @@ impl<'p> Reader<'p, '_> {
                     .dropped(Aspect::Images, location, Cause::NotSupported)?;
             }
             let mut placement = image;
+            let crop = match drawing.and_then(|(_, rect)| rect).map(Node::crop) {
+                None => [0; 4],
+                Some(Some(edges)) => edges,
+                Some(None) => {
+                    self.recorder
+                        .degraded(Aspect::Images, location, Cause::Unreadable)?;
+                    [0; 4]
+                },
+            };
             if let Some(resources) = self.resources.as_deref_mut() {
-                let crop = match drawing.and_then(|(_, rect)| rect).map(Node::crop) {
-                    None => [0; 4],
-                    Some(Some(edges)) => edges,
-                    Some(None) => {
-                        self.recorder
-                            .degraded(Aspect::Images, location, Cause::Unreadable)?;
-                        [0; 4]
-                    },
-                };
                 placement = resources.picture_crops.place(
                     &mut self.model.images,
                     image,
                     previous_images,
                     crop,
                 );
+            } else if crop != [0; 4] {
+                self.recorder
+                    .degraded(Aspect::Images, location, Cause::NotSupported)?;
             }
             let floating = anchored.then(|| anchor(frame));
             inlines.push(Inline::Picture(Picture {

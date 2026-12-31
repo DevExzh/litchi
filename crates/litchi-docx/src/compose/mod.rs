@@ -46,7 +46,7 @@ mod tests;
 pub use lang::{language_id, language_tag};
 pub use model::*;
 pub use notice::{Aspect, Cause, Notice, Place, Severity, StoryKind};
-pub use read::read;
+pub use read::{read, read_extended};
 #[cfg(feature = "equation")]
 pub use read::{read_for_verification, read_with_limits, read_with_resources};
 pub use write::{

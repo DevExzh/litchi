@@ -67,6 +67,16 @@ fn one_metafile_can_have_several_different_crops() {
         .package
         .to_bytes()
         .unwrap();
+    // Discarding the resources cannot publish an empty image part.
+    let basic = compose::write(&doc).unwrap();
+    assert_eq!(
+        basic
+            .notices
+            .iter()
+            .filter(|n| n.aspect == compose::Aspect::Images)
+            .count(),
+        2
+    );
     let formats = [FileFormat::Doc, FileFormat::Odt, FileFormat::Rtf];
     for first in formats {
         let middle = to(&source, first);
@@ -82,8 +92,7 @@ fn one_metafile_can_have_several_different_crops() {
                 to(&output, FileFormat::Docx)
             };
             let pkg = litchi_docx::Package::from_bytes(&bytes).unwrap();
-            let (model, resources, _) =
-                compose::read_with_resources(&pkg, &Default::default()).unwrap();
+            let (model, resources, _) = compose::read_extended(&pkg).unwrap();
             let mut seen = 0;
             for block in &model.body {
                 let Block::Paragraph(p) = block else { continue };

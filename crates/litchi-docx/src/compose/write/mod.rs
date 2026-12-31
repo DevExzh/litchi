@@ -90,7 +90,7 @@ pub fn write_with_options(model: &Document, options: Options) -> Result<Written>
     write_with_resources(model, options, &CompositionResources::default())
 }
 
-/// Builds a package with optional font definitions, latent styles and picture titles.
+/// Builds a package with optional font definitions, latent styles, picture titles and crops.
 ///
 /// # Errors
 /// Returns the same serialization and resource errors as [write_with_options].

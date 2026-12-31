@@ -16,6 +16,10 @@ pub use crops::PictureCrops;
 ///
 /// The basic document and picture literals remain independent of these
 /// resources. Use a distinct image index for each distinct accessible title.
+/// When placements of one picture have different crops, additional image
+/// slots reference the original data through [`PictureCrops::resolve`].
+/// Keep these resources with the document and pass them to
+/// [`write_with_resources`](super::write_with_resources) to retain those placements.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct CompositionResources {

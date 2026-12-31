@@ -1,6 +1,6 @@
 //! Source rectangles in the extended Word composition model.
 
-use super::ImageData;
+use super::{ImageData, ImageKind};
 use std::collections::HashMap;
 
 /// Signed distances from the left, top, right and bottom source edges,
@@ -26,22 +26,23 @@ impl PictureCrops {
         previous_len: usize,
         crop: [i32; 4],
     ) -> usize {
-        if self.resolve(source).1 == crop {
+        let (original, previous) = self.resolve(source);
+        if previous == crop {
             return source;
         }
-        let index = if source < previous_len
-            && let Some(image) = images.get(source)
-        {
+        let index = if source < previous_len {
             let index = images.len();
             images.push(ImageData {
-                kind: image.kind,
+                // Without resources the writer must report this placement
+                // as unsupported instead of publishing an empty media part.
+                kind: ImageKind::Other,
                 bytes: Vec::new(),
             });
             index
         } else {
             source
         };
-        self.0.insert(index, (source, crop));
+        self.0.insert(index, (original, crop));
         index
     }
 }
