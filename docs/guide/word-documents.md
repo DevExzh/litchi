@@ -1411,7 +1411,10 @@ new watermark. A DOC dump skips header drawings, including watermarks.
 
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find an object in a paragraph.
+Use `query ole` or `view annotated` to find objects in paragraphs and text
+boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
+its paragraphs, starting at one. You can save an object from a text box
+with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`
 when available. `display` distinguishes an icon from a content preview.
@@ -1428,8 +1431,9 @@ litchi remove report.doc '/body/p[7]/ole[1]'
 Extraction never follows links. Removing an inline body object deletes
 its field and preview, including in a table cell such as
 `/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
-removed. A dump warns about omitted objects. Save attachments separately
-before replaying the document.
+removed. If a tracked change overlaps the object, accept or reject that
+change before removing the object. A dump warns about omitted objects.
+Save attachments separately before replaying the document.
 
 ## DOCX pictures
 
