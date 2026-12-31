@@ -84,6 +84,7 @@ fn step_of(kind: Kind, position: Position, doc: &Doc) -> PathStep<'_> {
         Kind::Document => PathStep::new("document"),
         Kind::Body => PathStep::new("body"),
         Kind::Comments => PathStep::new("comments"),
+        Kind::Watermark => PathStep::new("watermark"),
         Kind::Styles => PathStep::new("styles"),
         Kind::Numbering => PathStep::new("numbering"),
         Kind::Style => match u16::try_from(position.get())
@@ -119,6 +120,7 @@ impl Story {
 pub(crate) enum Item<'f> {
     Picture(Arc<super::objects::Picture>),
     Ole(Arc<super::ole::Object>),
+    Watermark(Arc<[litchi_doc::shape::Watermark]>),
     Revision(Arc<litchi_doc::Revision>),
     FormField(Arc<litchi_doc::LegacyFormField>),
     /// The root, the body or the comment collection.
@@ -413,6 +415,7 @@ impl<'f> Node<'f> {
             Item::Revision(rev) => Ok(Some(display_text_breaks(
                 self.doc.reader()?.revision_text(rev),
             ))),
+            Item::Watermark(marks) => Ok(marks[0].text.as_deref().map(Cow::Borrowed)),
             Item::Hyperlink(link) => Ok(Some(link.text())),
             Item::Field(field) | Item::Toc(field) => {
                 Ok(field.result.as_deref().map(super::marks::result_text))
@@ -605,6 +608,12 @@ impl<'f> Node<'f> {
             Item::Hyperlink(link) => (spec::HYPERLINK_PROPS, NodeProps::Hyperlink { doc, link }),
             Item::Bookmark(bookmark) => (spec::BOOKMARK_PROPS, NodeProps::Bookmark(bookmark)),
             Item::Ole(obj) => (super::ole::PROPS, NodeProps::Ole(obj)),
+            Item::Watermark(marks) => {
+                return Ok(Format::new(
+                    spec::WATERMARK_PROPS,
+                    Source::Doc(NodeProps::Watermark(&marks[0])),
+                ));
+            },
             Item::Picture(pic) => (spec::PICTURE_PROPS, NodeProps::Picture(pic)),
             Item::FormField(form) => (spec::FORM_PROPS, NodeProps::FormField(form)),
             Item::Revision(rev) => {
@@ -643,6 +652,7 @@ pub(crate) enum NodeProps<'a> {
     Document(&'a Doc),
     Picture(&'a super::objects::Picture),
     Ole(&'a super::ole::Object),
+    Watermark(&'a litchi_doc::shape::Watermark),
     Revision(&'a Doc, &'a litchi_doc::Revision),
     FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
@@ -869,6 +879,7 @@ impl<'a> NodeProps<'a> {
             Self::Break(mark) => super::marks::break_value(mark, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
             Self::Ole(obj) => obj.value(index),
+            Self::Watermark(mark) => super::watermark::value(mark, index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),
             Self::FormField(form) => super::objects::form_value(form, index),
             Self::Revision(doc, rev) => super::objects::revision_value(doc, rev, index),
@@ -954,6 +965,7 @@ impl<'f> Project<'f> for Node<'f> {
             | Item::TextBox(_)
             | Item::Shape(_)
             | Item::Ole(_)
+            | Item::Watermark(_)
             | Item::Picture(_)
             | Item::Revision(..)
             | Item::FormField(_)

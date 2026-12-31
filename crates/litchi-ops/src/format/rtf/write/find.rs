@@ -2,8 +2,12 @@
 //! search includes headers, footers and notes. A body search includes its
 //! tables and text boxes. Only the matching runs change.
 
+use std::iter::Peekable;
+
 use litchi_core::{FileFormat, Position};
+use litchi_rtf::BodyStoryEvent;
 use litchi_rtf::edit::{DestinationText, RunTextReplacement, StoryId, TableTarget, TextLocation};
+use litchi_rtf::text::Inline;
 
 use super::super::{Kind, Nav, Node, Rtf, node::Item, parts};
 use super::{Commit, native_edit, publish_format};
@@ -45,6 +49,23 @@ impl Scope {
             TextLocation::Drawing => false,
         }
     }
+}
+
+/// Body positions of deleted text. A deleted paragraph mark has no text.
+fn body_deletions(package: &litchi_rtf::Package) -> Peekable<std::vec::IntoIter<usize>> {
+    let raw = package.raw();
+    let mut positions: Vec<_> = raw
+        .body_story_events()
+        .iter()
+        .filter_map(|event| match event {
+            BodyStoryEvent::RevisionDeletion(index) => raw.revisions().get(*index),
+            _ => None,
+        })
+        .filter(|deletion| deletion.content.bytes().any(|b| b != b'\n'))
+        .map(|deletion| deletion.position)
+        .collect();
+    positions.sort_unstable();
+    positions.into_iter().peekable()
 }
 
 // A nested cell includes the runs of any tables below it. For a table
@@ -158,9 +179,27 @@ impl Rtf {
         let mut keys = Vec::new();
         let mut group = 0;
         if root || body || matches!(scopes.first(), Some(Scope::Body(..))) {
+            // Word finds no match across deleted text.
+            let mut deletions = body_deletions(package);
             for (p, paragraph) in package.body().paragraphs().enumerate() {
                 let all = root || body || scopes.binary_search(&Scope::Body(p, None)).is_ok();
-                for (i, run) in paragraph.runs().enumerate() {
+                let mut at = paragraph.text_range().start;
+                let body_runs = paragraph.inlines().filter_map(|inline| match inline {
+                    Inline::Text(run) => {
+                        let start = at;
+                        at += run.text().len();
+                        Some((start, run))
+                    },
+                    Inline::Break(_) => {
+                        at += 1;
+                        None
+                    },
+                    _ => None,
+                });
+                for (i, (start, run)) in body_runs.enumerate() {
+                    while deletions.next_if(|position| *position <= start).is_some() {
+                        group += 1;
+                    }
                     let selected = all || scopes.binary_search(&Scope::Body(p, Some(i))).is_ok();
                     runs.push(Run::new(run.text(), group).scoped(selected));
                     keys.push((Position::new(p), Position::new(i)));

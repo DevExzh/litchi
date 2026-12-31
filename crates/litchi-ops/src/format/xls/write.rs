@@ -26,6 +26,7 @@ pub(crate) use sheet::dump_sheet_settings;
 use sheet::{is_sheet_property, set_sheet_with_limits};
 
 mod cell_add;
+pub(crate) mod groups;
 mod shift;
 pub(super) mod table_cells;
 mod typed;
@@ -185,7 +186,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         })
     {
         file.set_workbook(&props, limits)
-    } else if merges::has_merge(&props) {
+    } else if merges::has_merge(&props) && !groups::requested(&props) {
         merges::set(file, target, &props, limits)
     } else if let Some(commit) = file.try_set_name(&target, &props, limits)? {
         Ok(commit)

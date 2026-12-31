@@ -16,6 +16,7 @@ mod paragraph;
 pub(crate) use paragraph::ALIASES as PARAGRAPH_ALIASES;
 mod parts;
 mod properties;
+mod revision;
 mod scripts;
 mod spec;
 mod stories;
@@ -86,7 +87,7 @@ pub struct Rtf(Arc<RtfState>);
 
 #[derive(Clone)]
 struct RtfState {
-    bookmark_warning: Option<Arc<crate::Error>>,
+    edit_warning: Option<Arc<crate::Error>>,
     origin: Option<Arc<Path>>,
     /// The native immutable owner, including retained open policies.
     package: Package,
@@ -107,8 +108,8 @@ const _: () = {
 };
 
 impl Rtf {
-    pub(crate) fn bookmark_warning(&self) -> Option<&crate::Error> {
-        self.0.bookmark_warning.as_deref()
+    pub(crate) fn edit_warning(&self) -> Option<&crate::Error> {
+        self.0.edit_warning.as_deref()
     }
 
     /// Stream native RTF text through the leaf's bounded writer.
@@ -138,7 +139,7 @@ impl Rtf {
     /// A header or footer that shares the tables of this file.
     fn with_view(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
-            bookmark_warning: None,
+            edit_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Arc::clone(&self.0.style_names),
@@ -157,7 +158,7 @@ impl Rtf {
     /// keeps saving to the same origin as its input.
     pub(crate) fn with_package(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
-            bookmark_warning: None,
+            edit_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Default::default(),
@@ -335,7 +336,7 @@ impl Rtf {
         }
         let package = Package::new()?;
         let file = Self(Arc::new(RtfState {
-            bookmark_warning: None,
+            edit_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Default::default(),
@@ -361,7 +362,7 @@ impl Rtf {
         let package =
             Package::from_owned_bytes_with_options(bytes, options.rtf_options.unwrap_or_default())?;
         Ok(Self(Arc::new(RtfState {
-            bookmark_warning: None,
+            edit_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Default::default(),

@@ -5,6 +5,8 @@
 //! input handle publishable byte-for-byte.
 #![cfg(feature = "xls")]
 
+#[path = "xls_unified_structure/axis_links.rs"]
+mod axis_links;
 #[path = "xls_unified_structure/cell_moves.rs"]
 mod cell_moves;
 #[path = "xls_unified_structure/copy.rs"]
@@ -431,9 +433,8 @@ fn rows_and_columns_are_inserted_and_empty_ones_deleted() {
             .unwrap();
         assert_eq!(text(&restored, "/Data/A1"), "seed");
         assert_eq!(text(&restored, "/Data/B2"), "2.5");
-        // Deleting a row that holds cells is refused by the native owner.
-        let error = owner.remove("/Data/row[1]").unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        let deleted = owner.remove("/Data/row[1]").unwrap();
+        assert_eq!(text(&reopen(&deleted), "/Data/B1"), "2.5");
         let appended = owner.add("/Data", NewNode::wire("row")).unwrap();
         assert_eq!(appended.path.to_string(), "/sheet[1]/row[3]");
         assert_eq!(owner.to_bytes().unwrap(), bytes);

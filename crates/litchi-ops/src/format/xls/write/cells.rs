@@ -43,6 +43,13 @@ pub(super) fn set_cells_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    if super::groups::requested(props) {
+        let path = target
+            .path()
+            .ok_or_else(|| Error::new(Code::InvalidArgument, "select one XLS result rectangle"))?;
+        let node = crate::path::resolve::get(&super::Nav::coordinates(file), path)?;
+        return super::groups::write(file, &node, props, false, limits).map(|(commit, _)| commit);
+    }
     if let Some((link_key, _)) = props
         .iter()
         .find(|(k, _)| spec::LINK_TABLE.lookup(k.as_str()).is_some())

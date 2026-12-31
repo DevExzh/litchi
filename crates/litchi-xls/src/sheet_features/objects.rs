@@ -764,14 +764,32 @@ impl Edit {
         if object.shares_header {
             payload.truncate(object.span.0);
         }
-        let header_bytes = stream::record(MSO_DRAWING, &payload)?;
         // Records after the header that the object owns go first.
         let (first, end) = object.records;
         if end > first {
             self.replace(&layout, first, end, &[])?;
         }
         let (_, layout) = self.sheet(sheet)?;
-        self.replace(&layout, block.first, block.first + 1, &header_bytes)?;
+        // Excel cannot open a drawing whose header record stands alone in
+        // front of a chart, so the next shape joins the header.
+        let mut header_end = block.first + 1;
+        let alone = block
+            .objects
+            .iter()
+            .enumerate()
+            .all(|(at, object)| at == position || !object.shares_header);
+        if alone
+            && let Some(next) = layout.records.get(header_end)
+            && next.kind == MSO_DRAWING
+        {
+            let shape = next.payload(&self.stream);
+            if payload.len() + shape.len() <= 8224 {
+                payload.extend_from_slice(shape);
+                header_end += 1;
+            }
+        }
+        let header_bytes = stream::record(MSO_DRAWING, &payload)?;
+        self.replace(&layout, block.first, header_end, &header_bytes)?;
         self.update_group(|fdgg| {
             fdgg.shapes_saved = fdgg.shapes_saved.saturating_sub(1);
             Ok(())

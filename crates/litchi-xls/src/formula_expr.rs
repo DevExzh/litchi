@@ -289,6 +289,23 @@ pub(crate) mod rule;
 pub(crate) mod same_sheet;
 
 /// Decode the scalar grammar of a PivotParsedFormula ([MS-XLS] 2.5.198.24).
+/// One PtgArray consumes one constant matrix from the trailing data.
+pub(crate) fn take_array(extra: &mut &[u8]) -> Option<String> {
+    let mut decoder = Decoder {
+        data: &[],
+        position: 0,
+        extra,
+        extra_position: 0,
+        stack: Vec::new(),
+        origin: (0, 0),
+        context: None,
+        rule_offsets: false,
+    };
+    let matrix = decoder.array_constant().ok()?;
+    *extra = &extra[decoder.extra_position..];
+    Some(litchi_sheet::formula::text::print(&matrix))
+}
+
 /// PtgSxName addresses the following SxName records, not workbook NAMEs.
 pub(crate) fn decode_pivot(tokens: &[u8], names: &[Option<&str>]) -> Result<Expr, DecodeError> {
     let mut decoder = Decoder {
