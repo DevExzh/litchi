@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod layout_master;
+mod objects;
 pub mod presentation;
 pub mod source;
 pub mod source_append;

@@ -111,13 +111,14 @@ impl History {
         self.rewrite(&slides, text)
     }
 
-    /// Sound data goes into the document, which subsequent additions
-    /// rewrite. Allow space on the slide for both versions of the timing.
-    pub(super) fn media(&mut self, slide: usize, source: usize) {
+    /// The object charge already includes each WAV once. Further clips
+    /// reclaim superseded samples, but repeat the document's link paths
+    /// and the slide's legacy and extended timing.
+    pub(super) fn media(&mut self, slide: usize, link: usize) {
         if self.slides > 0 {
             self.close()
         }
-        self.list += source;
+        self.list += link;
         self.sizes[slide - 1] += 2048;
     }
 

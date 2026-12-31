@@ -62,9 +62,54 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let header = out.items.len();
     let warnings = out.warnings.len();
-    let mut content = super::content::Content::default();
-    project(out, root, None, &mut content)?;
     let limits = SemanticLimits::default();
+    // Reserve the writable document properties appended by metadata.
+    let fits = |items: &[BatchItem<'static>]| {
+        items.len() + 7 < limits.max_operations() && bound(items) <= limits.max_snapshot_bytes() / 2
+    };
+    let mut content = super::content::Content::default();
+    let mut extend = !super::pictures::exceed_limits(root);
+    // Weigh the commands with the sizes of their pictures first. Pictures
+    // that have to give way are never loaded.
+    for only_sizes in [true, false] {
+        content.only_sizes = only_sizes;
+        project(out, root, None, &mut content, extend)?;
+        if content.retry {
+            // An incomplete extra group must not cost a slide its original
+            // label or placeholder commands. Keep pictures on the retry.
+            out.items.truncate(header);
+            out.warnings.truncate(warnings);
+            content = super::content::Content::default();
+            content.skip_wrappers = true;
+            content.only_sizes = only_sizes;
+            project(out, root, None, &mut content, true)?;
+        }
+        if !only_sizes || !content.pictures {
+            break;
+        }
+        out.items.append(&mut content.items);
+        out.items.append(&mut content.labels);
+        extend = fits(&out.items);
+        out.items.truncate(header);
+        out.warnings.truncate(warnings);
+        let skip_wrappers = content.skip_wrappers;
+        content = super::content::Content::default();
+        content.skip_wrappers = skip_wrappers;
+    }
+    if content.extended {
+        // Pictures and group members change positional references. Admit
+        // the entire projection, including the old tail, or rebuild it
+        // without these additions before settling the original commands.
+        out.items.append(&mut content.items);
+        out.items.append(&mut content.labels);
+        if fits(&out.items) {
+            return root.file().check_source();
+        }
+        out.items.truncate(header);
+        out.warnings.truncate(warnings);
+        content = super::content::Content::default();
+        project(out, root, None, &mut content, false)?;
+    }
     let near = out.items.len() >= limits.max_operations()
         || history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4
         || out
@@ -88,7 +133,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         out.warnings.truncate(warnings);
         content = super::content::Content::default();
         content.skip_inherited = true;
-        project(out, root, None, &mut content)?;
+        project(out, root, None, &mut content, false)?;
     }
     let count = out.items.len();
     if !near {
@@ -107,7 +152,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let before = out.warnings.len();
             let mut drawings = super::content::Content::default();
             drawings.skip_inherited = true;
-            project(out, root, None, &mut drawings)?;
+            project(out, root, None, &mut drawings, false)?;
             out.warnings.truncate(before);
             if super::content::Content::default().settle(out, weigh, header, true) {
                 return root.file().check_source();
@@ -118,7 +163,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     out.warnings.truncate(warnings);
     let mut fallback = Fallback::default();
     content = super::content::Content::default();
-    project(out, root, Some(&mut fallback), &mut content)?;
+    project(out, root, Some(&mut fallback), &mut content, false)?;
     fallback.settle(out, weigh);
     content.settle(out, weigh, out.items.len(), true);
     root.file().check_source()
@@ -146,6 +191,7 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
         let kind = item.kind.as_deref();
         let mut drawing = matches!(kind, Some("shape" | "connector"));
         let mut plain = kind == Some("shape");
+        let mut picture = kind == Some("picture");
         let mut size = 0;
         let mut fields = 0;
         let mut simple = false;
@@ -153,6 +199,7 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
             fields = props.len();
             for (key, v) in props.iter() {
                 let key = key.as_str();
+                picture &= !matches!(key, "flipH" | "flipV" | "crop");
                 plain &= matches!(key, "x" | "y" | "width" | "height" | "text" | "name");
                 drawing &= matches!(
                     key,
@@ -178,6 +225,13 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
                     "layout" | "transition" | "placeholderType" | "title" | "description"
                 );
                 if let Some(text) = v.as_text() {
+                    if kind == Some("picture") && key == "src" {
+                        // Only the first use adds a ZIP member and manifest
+                        // entry. Charge its base64 length plus both headers.
+                        size += super::pictures::data_len(text).unwrap_or(text.len())
+                            + 512 * usize::from(text.starts_with("data:"));
+                        continue;
+                    }
                     // XML tokens and a single annotation's children have
                     // independent limits in addition to the package size.
                     if text.len() >= 1_000_000 || kind == Some("comment") && text.len() >= 65_000 {
@@ -211,6 +265,10 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
         size += if plain {
             // The frame tag with four dimensions and a plain text box.
             320
+        } else if picture {
+            // Frame, image reference, geometry and optional description.
+            // A mirror or crop also creates a style and takes the larger charge below.
+            512
         } else if drawing {
             768 + 96 * fields.saturating_sub(5)
         } else if kind == Some("slide") {
@@ -239,7 +297,14 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
             {
                 Some(("paragraph", None))
             },
-            None if simple => Some(("settings", None)),
+            None if simple
+                && !item
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.contains("/picture[")) =>
+            {
+                Some(("settings", None))
+            },
             _ => None,
         };
         if previous.is_some() && previous != run {
@@ -263,7 +328,13 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
     use crate::{BatchMode, create, open_bytes};
     let blank = create(litchi_core::FileFormat::Odp).unwrap();
     let frame = r#"<draw:frame svg:x="1cm" svg:y="1cm" svg:width="6cm" svg:height="4cm"><draw:text-box><text:p>Story</text:p></draw:text-box></draw:frame>"#;
+    let picture = r#"<draw:frame svg:width="3cm" svg:height="1cm"><draw:image><office:binary-data>R0lGODdhBAADAIEAAO4iEQAAAAAAAAAAACwAAAAABAADAAAICAABCBxIUGBAADs=</office:binary-data></draw:image></draw:frame>"#;
+    let labelled = picture
+        .replace("</draw:frame>", "<svg:title>Plot</svg:title></draw:frame>")
+        .repeat(180);
     for (n, paint, extra) in [
+        (700, true, picture),
+        (1, false, labelled.as_str()),
         (
             700,
             false,
@@ -304,9 +375,17 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
         let file = open_bytes(source.into_bytes()).unwrap();
         trial::REPLAYS.set(0);
         let dump = file.dump().unwrap();
+        let pictures = extra.matches("<draw:image>").count();
         assert_eq!(
             dump.items().len(),
-            n + 2 + usize::from(extra.contains("<svg:title>"))
+            n + 1 + pictures.max(1) + extra.matches("<svg:title>").count()
+        );
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("picture"))
+                .count(),
+            pictures
         );
         assert_eq!(trial::REPLAYS.get(), 0);
         if paint {
