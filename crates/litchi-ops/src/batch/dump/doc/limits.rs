@@ -426,5 +426,51 @@ pub(super) fn text(item: &BatchItem<'_>) -> usize {
     2 * values.sum::<usize>() + item.doc_fonts.as_deref().map_or(0, str::len)
 }
 
+/// The watermark comes after all existing commands have settled. Charge
+/// every possible header copy and the two full endpoints of the final edit.
+pub(in crate::batch::dump) fn watermark(dump: &mut Dump, source: &crate::format::doc::Doc) {
+    let drawing = "dump skipped DOC drawings in the text";
+    let warning = match crate::format::doc::replay_watermark(source) {
+        Ok(None) if dump.doc_header_drawings => drawing,
+        Ok(None) => return,
+        Ok(Some((props, count))) => {
+            if dump.doc_header_drawings && source.parsed().header_shape_positions().len() > count {
+                dump.warnings.push(
+                    Error::new(Code::UnsupportedProperty, drawing).with_format(FileFormat::Doc),
+                );
+            }
+            let history = history(&mut dump.items.iter());
+            let copies = 3 * (1 + breaks(&dump.items));
+            super::marks::add(&mut dump.items, "/", "watermark", props);
+            let limits = SemanticLimits::default();
+            let bytes = text(dump.items.last().expect("just added the watermark"));
+            let added = copies
+                .saturating_mul(bytes + 4096)
+                .saturating_add(32 * 1024);
+            // Rewriting the story can append another copy of the original
+            // paragraph, character and position tables.
+            let total = history
+                .total
+                .saturating_add(history.file.saturating_mul(4))
+                .saturating_add(added.saturating_mul(2));
+            if within_limits(&dump.items, limits)
+                && total <= limits.max_snapshot_bytes()
+                && added <= limits.max_staged_bytes()
+            {
+                return;
+            }
+            dump.items.pop();
+            "dump skipped the DOC watermark to keep the replay within its limits"
+        },
+        Err(_) => "dump skipped a DOC watermark that cannot be recreated as one text watermark",
+    };
+    let error = Error::new(Code::UnsupportedProperty, warning).with_format(FileFormat::Doc);
+    dump.warnings.push(if warning == drawing {
+        error
+    } else {
+        error.with_property_wire("watermark")
+    });
+}
+
 #[cfg(test)]
 mod tests;

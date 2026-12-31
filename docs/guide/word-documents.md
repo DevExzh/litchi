@@ -1403,15 +1403,18 @@ percentage such as `25%`. The frame's `width` and `height` are lengths
 before rotation.
 
 ```sh
+litchi add report.doc / --type watermark --prop text=Draft
 litchi get report.doc /watermark
 litchi set report.doc /watermark --prop text=Draft --prop color=#446688 --prop font=Arial --prop rotation=315
 litchi set report.doc /watermark --prop size=24pt --prop opacity=0.25 --prop width=350pt --prop height=121pt
 litchi remove report.doc /watermark
 ```
 
-A picture watermark supports resizing, rotation and removal. Use Word to insert a
-new watermark. DOC-to-DOCX conversion keeps text and picture watermarks
-in their owning headers. A DOC dump skips header drawings, including watermarks.
+Adding a text watermark covers default, first and even pages. Later
+sections keep their links to earlier headers. A picture watermark supports
+resizing, rotation and removal. DOC-to-DOCX conversion keeps text and
+picture watermarks in their owning headers. A DOC dump can restore one
+uniform text watermark. It warns when it skips picture or mixed watermarks.
 
 ## DOC embedded objects
 

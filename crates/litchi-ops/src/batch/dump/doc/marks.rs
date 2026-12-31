@@ -90,6 +90,7 @@ pub(in crate::batch::dump) struct Marks {
     /// The end of the table of contents being skipped.
     until: u32,
     lost: u8,
+    pub(in crate::batch::dump) header_drawings: bool,
 }
 
 enum Piece {
@@ -446,6 +447,7 @@ fn pieces(
                     }
                 },
                 '\u{5}' => {},
+                '\u{8}' if path.starts_with("/header[") => out.doc_marks.header_drawings = true,
                 '\u{1}' | '\u{8}' => out.doc_marks.lost |= OBJECT,
                 _ => {
                     let Some(c) = plain(c) else { continue };
@@ -776,6 +778,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
     let mut marks = std::mem::take(&mut out.doc_marks);
     out.doc_marks.tables.locations = std::mem::take(&mut marks.tables.locations);
     out.doc_marks.tables.plan = marks.tables.plan;
+    out.doc_marks.header_drawings = marks.header_drawings && marks.lost & OBJECT == 0;
     if marks.skip {
         if doc.parsed().comment_count() != 0 {
             super::comments::skipped(

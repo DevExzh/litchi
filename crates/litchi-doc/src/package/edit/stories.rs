@@ -8,6 +8,16 @@ use litchi_core::Position;
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Place a text watermark in the first section's three header slots
+    /// and in each later header that does not inherit its contents.
+    ///
+    /// # Errors
+    /// Returns an error for missing text, invalid properties or a drawing
+    /// or story that cannot be changed independently.
+    pub fn add_watermark(&mut self, mark: &crate::shape::WatermarkUpdate) -> Result<()> {
+        self.inner_mut()?.add_watermark(mark).map_err(Error::from)
+    }
+
     /// Apply an update to all named watermarks in the staged document.
     /// Passing `None` removes the watermarks and their anchor characters.
     ///

@@ -182,3 +182,53 @@ pub(super) fn set(
         .map_err(|e| story_text::named(e.into(), key))?;
     doc.publish(edit, props.len(), limits)
 }
+
+pub(super) fn add(doc: &Doc, props: &Props<'_>, limits: &SemanticLimits) -> Result<WriteCommit> {
+    let mut update = parse(props, false)?;
+    if !doc.reader()?.watermarks()?.is_empty() {
+        return Err(crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            "this DOC already has a watermark. Use set /watermark to change it",
+        ));
+    }
+    update.text.get_or_insert_with(|| "DRAFT".into());
+    let mut edit = doc.native_edit(limits)?;
+    edit.add_watermark(&update)?;
+    doc.publish(edit, props.len().max(1), limits)
+}
+
+/// A single add can reproduce only a uniform text watermark. In particular
+/// never copy the first section's wording into a different section.
+pub(crate) fn replay_watermark(doc: &Doc) -> Result<Option<(Props<'static>, usize)>> {
+    let marks = doc.parsed().watermarks()?;
+    let Some(mark) = marks.first() else {
+        return Ok(None);
+    };
+    let copies = doc
+        .parsed()
+        .header_footer_slots()
+        .into_iter()
+        .filter(|s| s.kind().is_header() && !s.is_empty())
+        .count();
+    let unsupported = || {
+        unsupported_property(
+            "watermark",
+            "save picture or differing DOC header watermarks separately",
+        )
+    };
+    if mark.text.is_none() || copies != marks.len() {
+        return Err(unsupported());
+    }
+    let mut props = Props::new();
+    for (i, spec) in WATERMARK_PROPS.iter().enumerate() {
+        let v = value(mark, i);
+        if marks.iter().skip(1).any(|other| value(other, i) != v) {
+            return Err(unsupported());
+        }
+        if let Some(v) = v {
+            props.push(crate::Key::wire(spec.name), v.to_string());
+        }
+    }
+    parse(&props, false)?;
+    Ok(Some((props, marks.len())))
+}

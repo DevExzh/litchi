@@ -98,3 +98,38 @@ fn validate(update: &WatermarkUpdate, picture: bool) -> Result<usize> {
     }
     Ok(units)
 }
+
+impl Edit {
+    pub(crate) fn add_watermark(&mut self, mark: &WatermarkUpdate) -> Result<()> {
+        use crate::tracked_revision::RevisionEditor;
+        self.ensure_operation_capacity()?;
+        self.refuse_tracked(0, 0)?;
+        if mark.text.is_none() {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let units = validate(mark, false)?;
+        let sections = self.editor.sections().map_err(Error::Invalid)?.len().max(1);
+        let (bounds, exists) = self.header_bounds(sections)?;
+        let slots: Vec<_> = (super::SEPARATORS..bounds.len() - 2)
+            .filter(|&i| {
+                matches!(i % super::SECTION_STORIES, 0 | 1 | 4)
+                    && (i < super::SEPARATORS + super::SECTION_STORIES || bounds[i] < bounds[i + 1])
+            })
+            .collect();
+        let added = (units + 3).saturating_mul(slots.len());
+        self.ensure_replacement_capacity(added)?;
+        let mut work = Splices::default();
+        let mut candidate = self.editor.clone();
+        let n = bounds.len();
+        RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, bounds);
+        if !exists {
+            candidate
+                .create_story(&mut work, StorySlot::Header, n)
+                .map_err(anchored)?;
+        }
+        candidate
+            .insert_watermark(&mut work, &slots, mark)
+            .map_err(anchored)?;
+        self.adopt_stories(candidate, work, added)
+    }
+}

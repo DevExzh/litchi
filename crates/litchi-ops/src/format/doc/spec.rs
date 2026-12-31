@@ -1247,6 +1247,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "watermark",
     "picture",
     "comment",
     "tbl",

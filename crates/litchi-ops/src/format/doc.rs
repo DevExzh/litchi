@@ -60,6 +60,7 @@ pub use node::Node;
 pub(crate) use node::NodeProps;
 pub(crate) use spec::run_effect_key;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC};
+pub(crate) use watermark::replay_watermark;
 
 /// An opened legacy Word (`.doc`) document.
 ///

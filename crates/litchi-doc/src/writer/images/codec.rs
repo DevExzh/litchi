@@ -698,3 +698,8 @@ fn patch_record_len(out: &mut [u8], record_start: usize) {
     let payload_len = (out.len() - record_start - RECORD_HEADER_LEN) as u32;
     out[record_start + 4..record_start + 8].copy_from_slice(&payload_len.to_le_bytes());
 }
+
+/// A new header drawing with its own group in the next shape ID cluster.
+pub(crate) fn empty_header_drawing(out: &mut Vec<u8>, drawing: u16, group: u32) {
+    write_dg_container(out, DGGLBL_HEADER_DOCUMENT, drawing, group, group, &[], 1);
+}

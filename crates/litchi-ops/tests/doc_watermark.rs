@@ -310,3 +310,74 @@ fn frame_only_edits_keep_the_other_dimension_and_the_image() {
         }
     }
 }
+
+#[test]
+fn create_replay_and_undo_text_watermarks() {
+    use litchi_ops::{NewNode, create};
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    for file in [
+        blank.clone(),
+        open_bytes(include_bytes!("../../../test-data/ole/doc/DiffFirstPageHeadFoot.doc").to_vec())
+            .unwrap(),
+        open_bytes(include_bytes!("../../../test-data/ole/doc/objects/graph.doc").to_vec())
+            .unwrap(),
+        open_bytes(
+            include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.doc")
+                .to_vec(),
+        )
+        .unwrap(),
+    ] {
+        let props = Props::from_wire([
+            ("text", "Report"),
+            ("color", "#A1B2C3"),
+            ("font", "Arial"),
+            ("rotation", "90"),
+            ("opacity", "25%"),
+            ("size", "24pt"),
+            ("width", "350pt"),
+            ("height", "121pt"),
+        ]);
+        let single = file
+            .add(
+                "/",
+                NewNode::wire("watermark")
+                    .with_props(props.clone())
+                    .unwrap(),
+            )
+            .unwrap();
+        let mut add = BatchItem::new("add");
+        add.kind = Some("watermark".into());
+        add.parent = Some("/".into());
+        add.props = Some(props.clone());
+        let after = batch(&file, &[add, set(props)]);
+        assert!(single.file.to_bytes().unwrap() == after.to_bytes().unwrap());
+        let owner = litchi_doc::Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+        let copies = owner.document().watermarks().unwrap();
+        assert!(copies.len() >= 3);
+        for mark in copies {
+            assert_eq!(mark.text.as_deref(), Some("Report"));
+            assert_eq!(mark.extent(), Some((7000, 2420)));
+            assert_eq!(mark.opacity, Some(16384));
+        }
+        assert_eq!(
+            file.query("ole").unwrap().count(),
+            after.query("ole").unwrap().count()
+        );
+        let dump = after.dump().unwrap();
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("watermark"))
+                .count(),
+            1,
+            "{:?}",
+            dump.warnings()
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = blank.batch(dump.items(), mode).unwrap();
+            assert_eq!(read(replay.file(), "text").as_deref(), Some("Report"));
+        }
+        let removed = after.remove(PATH).unwrap();
+        assert_eq!(removed.query("watermark").unwrap().count(), 0);
+    }
+}
