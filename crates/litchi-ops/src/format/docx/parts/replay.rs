@@ -269,6 +269,9 @@ impl Level {
                 lost.push(key);
             }
         };
+        if level.paragraph_style().is_some() {
+            lose("pStyle");
+        }
         let mut format = level.format().unwrap_or("decimal").to_owned();
         for other in catalog.other_level_content(level) {
             lose(other);

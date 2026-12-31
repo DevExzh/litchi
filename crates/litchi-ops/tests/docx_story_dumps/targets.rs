@@ -318,3 +318,14 @@ fn plain_text_in_a_long_styled_report_fits_the_batch_limit() {
         assert_eq!(xml(&copy, MAIN).matches("</w:tbl>").count(), 2);
     }
 }
+
+#[test]
+fn list_levels_name_omitted_paragraph_style_links() {
+    let file = sample("libreoffice-core/sw/qa/extras/ooxmlexport/data/NumberedList.docx");
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("pStyle"))
+    );
+}
