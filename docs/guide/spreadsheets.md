@@ -283,7 +283,8 @@ give a position. An ordinary table receives a new name. Copy sheets
 with linked tables, pivot reports or embedded OLE objects in Excel.
 
 You can set `name`, `hidden` and `visibility` on chart and macro tabs.
-Removing a macro sheet requires a workbook without a VBA project.
+In a workbook without a VBA project you can remove a macro sheet or a
+worksheet beside it.
 
 A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
 endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
