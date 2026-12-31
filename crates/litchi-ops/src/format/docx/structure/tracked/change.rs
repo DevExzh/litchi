@@ -563,27 +563,6 @@ impl Writer<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{children, property};
-
-    #[test]
-    fn foreign_text_and_properties_never_acquire_word_ownership() {
-        let xml = br#"<w:r xmlns:x="urn:foreign"><x:rPr/><w:rPr/><x:t>private</x:t><w:t>ok</w:t><w:t xmlns:w="urn:foreign">private</w:t></w:r>"#;
-        let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-        assert_eq!(&xml[property(ns, xml, b"rPr").unwrap()], b"<w:rPr/>");
-        let mut texts = Vec::new();
-        children(ns, xml, &mut |name, span| {
-            if name == b"t" {
-                texts.push(&xml[span]);
-            }
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(texts, [b"<w:t>ok</w:t>"]);
-    }
-}
-
 impl Writer<'_> {
     pub(in crate::format::docx) fn replace(
         &mut self,
@@ -679,5 +658,26 @@ impl Metadata {
             Ok((updated, parts))
         })
         .map_err(|e| self.refusal(e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{children, property};
+
+    #[test]
+    fn foreign_text_and_properties_never_acquire_word_ownership() {
+        let xml = br#"<w:r xmlns:x="urn:foreign"><x:rPr/><w:rPr/><x:t>private</x:t><w:t>ok</w:t><w:t xmlns:w="urn:foreign">private</w:t></w:r>"#;
+        let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        assert_eq!(&xml[property(ns, xml, b"rPr").unwrap()], b"<w:rPr/>");
+        let mut texts = Vec::new();
+        children(ns, xml, &mut |name, span| {
+            if name == b"t" {
+                texts.push(&xml[span]);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(texts, [b"<w:t>ok</w:t>"]);
     }
 }
