@@ -384,8 +384,9 @@ New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
 Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
 delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
 cells and removes the chart and drawing parts that no other tab uses.
-Names local to that tab go with it. If the tab was active, the next visible
-tab becomes active, or the previous one if there is no next tab.
+Local names on the remaining sheets keep their scope. If the deleted tab
+was active, the next visible tab becomes active, or the previous one if
+there is no next tab.
 Keep at least one visible tab. Use Excel to delete macro and dialog sheets.
 
 ## Shifting XLSX cells

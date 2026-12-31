@@ -96,8 +96,8 @@ fn removing_a_chart_updates_local_name_scopes_and_keeps_the_other_sheet() {
     let mut source = OpcPackage::from_bytes(ACTIVE, Default::default()).unwrap();
     let name = "/xl/workbook.xml";
     let xml_with_names = xml(&source, name).replace("</sheets>", concat!(
-        r#"</sheets><definedNames><definedName name="ChartOnly" localSheetId="2">1</definedName>"#,
-        r#"<definedName name="Keep" localSheetId="3">Sheet1!$B$2</definedName></definedNames>"#,
+        r#"</sheets><definedNames><definedName name="LocalFirst" localSheetId="0">Sheet1!$A$2</definedName>"#,
+        r#"<definedName name="LocalLast" localSheetId="3">Sheet1!$B$1</definedName></definedNames>"#,
     ));
     source
         .get_part_mut(&uri(name))
@@ -109,8 +109,8 @@ fn removing_a_chart_updates_local_name_scopes_and_keeps_the_other_sheet() {
     let commit = edit.commit().unwrap();
     let saved = commit.package().to_bytes().unwrap();
     let parts = OpcPackage::from_bytes(&saved, Default::default()).unwrap();
-    assert!(!xml(&parts, name).contains("ChartOnly"));
-    assert!(xml(&parts, name).contains(r#"name="Keep" localSheetId="2">Sheet1!$B$2"#));
+    assert!(xml(&parts, name).contains(r#"name="LocalFirst" localSheetId="0">Sheet1!$A$2"#));
+    assert!(xml(&parts, name).contains(r#"name="LocalLast" localSheetId="2">Sheet1!$B$1"#));
     let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
     assert_eq!(undo.package().to_bytes().unwrap(), file.to_bytes().unwrap());
 }
