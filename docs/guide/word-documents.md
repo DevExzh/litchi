@@ -1706,6 +1706,33 @@ Litchi converts offsets to UTC, treats zone-less times as UTC and returns
 times with a `Z` suffix. Changing a property leaves `modified` alone unless
 you set it. Dumps warn when a value cannot be replayed.
 
+## Tracked changes in RTF documents
+
+Use `query revision` to list tracked runs in source order across body
+paragraphs, table cells, headers, footers, footnotes and endnotes.
+`get /revision[1]` shows the first change, including deleted text and
+the author and local date and time when available. The `type` is
+`ins`, `del`, `moveFrom`, `moveTo` or `format`.
+
+Set `action=accept` or `action=reject` on one path or on `/revision`
+to review all runs. Selecting either end of a named move reviews both
+ends. Rejecting a character formatting change restores the saved
+properties. Discarding a tracked table row removes the row. Review
+overlapping changes and rows of inner tables in Word. Changes inside
+fields, links, equations and text boxes and changes of paragraph
+formatting are not listed and stay tracked. Reviewing `/revision` or a
+filter warns how many of these changes stay and where they are. Run the
+query again after editing because the remaining changes are renumbered.
+
+```sh
+litchi query draft.rtf revision
+litchi set draft.rtf '/revision[@author=Ada][@type=del]' --prop action=reject
+```
+
+Use `query permStart` to read the text covered by each editing permission
+and its `id` when present. These ranges are read-only. Dumps omit
+permissions and revision marks with a warning.
+
 ## Bookmarks in RTF documents
 
 Add a bookmark under a body paragraph. With just a name it marks a

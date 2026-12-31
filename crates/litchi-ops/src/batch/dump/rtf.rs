@@ -427,6 +427,22 @@ pub(super) fn properties(
     let mut omitted = crate::format::rtf::write::metadata::filter_replay(file, &mut props);
     let limits = SemanticLimits::default();
     let package = file.package();
+    if !package.raw().protection_ranges().is_empty() || !package.raw().editable_regions().is_empty()
+    {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedElement,
+                "dump omits RTF editing permissions",
+            )
+            .with_format(FileFormat::Rtf),
+        );
+    }
+    if !package
+        .tracked_changes()
+        .is_ok_and(|changes| changes.is_empty())
+    {
+        out.warnings.push(Error::new(Code::UnsupportedElement,"dump omits RTF revision marks. Accept or reject tracked changes before dumping to choose which text to keep").with_format(FileFormat::Rtf));
+    }
     let steps = out.items.len();
     let endpoints = package
         .body()

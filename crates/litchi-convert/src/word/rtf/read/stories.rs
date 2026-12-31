@@ -94,6 +94,9 @@ pub(super) fn collect(
                 )?;
                 continue;
             }
+            let Some(picture) = picture::collect(pic, images, target, rec, budget)? else {
+                continue;
+            };
             let entries = stories.list(item.owner);
             budget.reserve(entries, 1)?;
             entries.push(Entry {
@@ -101,9 +104,7 @@ pub(super) fn collect(
                 index,
                 at: item.position,
                 before: item.before,
-                content: Some(Content::Picture(picture::collect(
-                    pic, images, rec, budget,
-                )?)),
+                content: Some(Content::Picture(picture)),
             });
         }
         if i == source.equation_count() {

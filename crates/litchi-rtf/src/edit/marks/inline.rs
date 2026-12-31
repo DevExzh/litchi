@@ -185,7 +185,7 @@ fn undelimited(input: &[u8]) -> bool {
 
 /// The removed groups that leave a space behind: a control word that a group
 /// delimited would run into the text that follows. `removed` is in source order.
-pub(super) fn delimiters(input: &[u8], removed: &[Range<usize>]) -> Vec<usize> {
+pub(in crate::edit) fn delimiters(input: &[u8], removed: &[Range<usize>]) -> Vec<usize> {
     let mut spaces = Vec::new();
     let mut run = 0;
     for (i, range) in removed.iter().enumerate() {

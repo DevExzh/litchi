@@ -873,3 +873,25 @@ fn formulas_compile_with_the_built_in_functions_only() {
         assert!(compile_formula(refused).is_err(), "{refused}");
     }
 }
+
+#[test]
+fn removing_the_first_row_keeps_comment_boxes_on_the_sheet() {
+    use litchi_xls::sheet_features::edit::CellShift;
+    let source = fixture("SimpleWithComments.xls");
+    let notes = |package: &Package| package.sheet_features(0, FeatureSet::NOTES).unwrap().notes;
+    let before = notes(&source);
+    let edit = source.edit_sheet_features().unwrap();
+    let removed = edit.shift_lines(0, 0, 1, CellShift::Up).unwrap();
+    let after = notes(&reopen(&removed.into_package()));
+    let expected: Vec<_> = before
+        .iter()
+        .filter(|note| note.row > 0)
+        .map(|note| (note.row - 1, note.column, note.text.as_str()))
+        .collect();
+    assert!(!expected.is_empty());
+    let kept: Vec<_> = after
+        .iter()
+        .map(|note| (note.row, note.column, note.text.as_str()))
+        .collect();
+    assert_eq!(kept, expected);
+}

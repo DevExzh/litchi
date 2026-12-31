@@ -278,6 +278,8 @@ const SPECS: &[Spec] = &[
             // Sections, bookmarks, fields, a table of contents,
             // tab stops, a shape and a text box (hand-written).
             "unified-ops/acceptance-fixtures/parts.rtf",
+            "microsoft-office/word/word-review-controls.rtf",
+            "rtf/review/permissions.rtf",
             "equations/word/forms.rtf",
             "libreoffice-core/sw/qa/extras/rtfimport/data/ole-inline.rtf",
         ],

@@ -77,6 +77,10 @@ pub enum Kind {
     Equation,
     /// The same physical cell index in each row of a table.
     Column,
+    /// A tracked change in source order across stories.
+    Revision,
+    /// The start of an editable range in the main story.
+    PermStart,
     /// An embedded or linked object in any story.
     Ole,
 }
@@ -122,6 +126,8 @@ impl Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Revision => "revision",
+            Self::PermStart => "permStart",
             Self::Ole => "ole",
         }
     }
@@ -157,6 +163,8 @@ impl ElementKind for Kind {
             "num" => Some(Self::Num),
             "level" => Some(Self::Level),
             "section" => Some(Self::Section),
+            "revision" => Some(Self::Revision),
+            "permStart" => Some(Self::PermStart),
             "bookmark" => Some(Self::Bookmark),
             "field" => Some(Self::Field),
             "toc" => Some(Self::Toc),
@@ -202,8 +210,14 @@ impl ElementKind for Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Revision => "revision",
+            Self::PermStart => "permStart",
             Self::Ole => "ole",
         }
+    }
+
+    fn public_identity(self, key: &str) -> bool {
+        self == Self::PermStart && key.eq_ignore_ascii_case("id")
     }
 
     fn ordinal(self) -> u8 {
@@ -230,6 +244,8 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Field,
         Kind::Toc,
         Kind::Equation,
+        Kind::Revision,
+        Kind::PermStart,
         Kind::Ole,
     ],
     identities: &[],
@@ -1551,6 +1567,30 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/tbl[N]/col[N]"],
                 COLUMN_PROPS,
             ),
+            identities(
+                element(
+                    K::Revision,
+                    "revision",
+                    &["revision"],
+                    &[K::Document],
+                    &[],
+                    &["/revision[N]", "/revision", "/revision[@type=X]"],
+                    super::revision::PROPS,
+                ),
+                &["id", "type"],
+            ),
+            identities(
+                element(
+                    K::PermStart,
+                    "permStart",
+                    &["permstart"],
+                    &[K::Document],
+                    &[],
+                    &["/permStart[N]", "/permStart[@id=X]"],
+                    super::parts::PERMISSIONS,
+                ),
+                &["id"],
+            ),
             element(
                 K::Ole,
                 "ole",
@@ -1576,12 +1616,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 code: crate::Code::UnsupportedCapability,
                 follow_up: "List legacy EQ fields as equations.",
                 reason: "Read legacy RTF equations stored in EQ fields with /field[N].",
-            },
-            GapSpec {
-                subject: Subject::ElementWire("revision"),
-                code: crate::Code::UnsupportedCapability,
-                follow_up: "follow-up: RTF revision nodes and accept/reject",
-                reason: "RTF revision marks are read by the native model but not yet projected",
             },
             GapSpec {
                 subject: Subject::ElementWire("sdt"),
@@ -1615,11 +1649,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "bookmarkEnd",
                 "not supported yet",
                 "a bookmark is one node over its start and end; a standalone end marker is not addressed on its own",
-            ),
-            word_family_gap(
-                "permStart",
-                "not supported yet",
-                "RTF editing-permission ranges are not projected as nodes",
             ),
             word_family_gap(
                 "ptab",
@@ -1670,6 +1699,7 @@ const fn word_family_gap(
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
+    "revision",
     "abstractNum",
     "num",
     "level",

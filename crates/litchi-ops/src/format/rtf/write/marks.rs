@@ -486,7 +486,7 @@ pub(super) fn set(
                     )
                     .with_property_wire(key)
                     .with_format(FileFormat::Rtf);
-                    std::sync::Arc::make_mut(&mut commit.after.0).bookmark_warning =
+                    std::sync::Arc::make_mut(&mut commit.after.0).edit_warning =
                         Some(std::sync::Arc::new(warning));
                 }
             }

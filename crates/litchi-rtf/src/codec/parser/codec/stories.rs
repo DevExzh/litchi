@@ -347,7 +347,6 @@ impl<'a> Parser<'a> {
         deletions: &mut Vec<DeletedRun>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
-        self.story_object(self.pos);
         if self.is_story_math() {
             return self.parse_story_math(
                 self.current_hf_story_offset + usize::from(*pending_paragraph_break),
@@ -579,6 +578,15 @@ impl<'a> Parser<'a> {
     /// Consume a text run in a formatted story. The bytes following the
     /// \uc fallback still belong to the same font as the Unicode character.
     pub(super) fn parse_story_text_run(&mut self) -> crate::Result<String> {
+        let origin = self.pos;
+        let text = self.decode_story_run()?;
+        if self.text_provenance.tracking.is_some() {
+            self.story_text(origin, self.pos, &text);
+        }
+        Ok(text)
+    }
+
+    fn decode_story_run(&mut self) -> crate::Result<String> {
         let first_code = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::Unicode(code))) => *code,
             Some(Token::Text(text)) => {
@@ -866,7 +874,6 @@ impl<'a> Parser<'a> {
         fonts: &mut Vec<(u32, u16)>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
-        self.story_object(self.pos);
         if self.is_story_math() {
             return self.parse_story_math(self.current_note_buffer.len(), "note");
         }

@@ -47,6 +47,11 @@ impl Parser<'_> {
         let Some(kind @ (C::Picture | C::ShapePicture(_) | C::NonShapePicture(_))) =
             self.nested_control_word()
         else {
+            // An object owns its preview. Keep the containing group's range
+            // while the story continues reading its result as usual.
+            if matches!(owner, Owner::Text(_)) {
+                self.story_object(self.pos);
+            }
             return Ok(false);
         };
         let start = self.pos;
@@ -75,12 +80,12 @@ impl Parser<'_> {
         if let Some(placements) = self.text_provenance.placements.as_deref_mut() {
             placements.shape_end = matches!(kind, C::ShapePicture(_)).then_some(end);
             if paired && let Some(previous) = placements.stories.last_mut() {
-                use crate::picture_compatibility::readable;
-                if previous.picture.is_none()
-                    || previous.picture.as_ref().is_some_and(|p| !readable(p))
-                        && picture.as_ref().is_some_and(readable)
+                if let Some(fallback) = picture
+                    && previous.picture.as_ref().is_none_or(|shape| {
+                        !crate::picture_compatibility::prefer_for_conversion(shape, &fallback)
+                    })
                 {
-                    previous.picture = picture;
+                    previous.picture = Some(fallback);
                 }
             } else {
                 placements.stories.push(Placement {

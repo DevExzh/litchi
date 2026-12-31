@@ -72,7 +72,16 @@ impl<'a> CellProps<'a> {
 
     pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>, Option<&'static str>) {
         let kind = self.get(CellKey::Type).map(|v| v.to_string());
-        let formula = self.get(CellKey::Formula).map(|v| v.to_string());
+        // Keep calculated results for groups that Excel alone can recreate.
+        // Pending members retain their scalar fallback until the range fits.
+        let formula = match self.state {
+            CellState::Stored(cell)
+                if cell.usage == FormulaUse::Array && !matches!(cell.value, CellValue::Empty) =>
+            {
+                None
+            },
+            _ => self.get(CellKey::Formula).map(|v| v.to_string()),
+        };
         let builtin = match self.get(CellKey::NumFmtId) {
             Some(Value::Int(id)) if self.get(CellKey::NumberFormat).is_none() => {
                 litchi_sheet::number_format::builtin(id as u32)

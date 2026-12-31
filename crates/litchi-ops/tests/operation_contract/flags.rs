@@ -134,6 +134,8 @@ impl Checks {
             self.check("comments", &annotated, "/comments", &[], "");
         }
         if fmt == Rtf {
+            let revisions = fixture("microsoft-office/word/word-review-controls.rtf");
+            self.check("revision", &revisions, "/revision[1]", &[], "action=accept");
             let objects = fixture("microsoft-office/word/word-visual-objects.rtf");
             self.check("ole", &objects, "/ole[1]", &[], "");
             self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
