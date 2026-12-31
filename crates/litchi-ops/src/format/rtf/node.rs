@@ -1261,7 +1261,16 @@ impl<'f> Project<'f> for Node<'f> {
         Ok(self.format_props())
     }
 
-    fn children(&self, _: &ViewOptions) -> ViewChildren<'_, 'f> {
+    fn children(&self, options: &ViewOptions) -> ViewChildren<'_, 'f> {
+        // A single paragraph would repeat the note text in shallow views.
+        // Only expand the isolated document for a deeper view or a table.
+        if options.depth == 1
+            && let Item::Note { index, value, .. } = self.item
+            && !value.content.contains('\n')
+            && self.doc.package().note_paragraph_text(index) == Some(value.content.as_ref())
+        {
+            return ViewChildren::empty();
+        }
         self.children()
     }
 }

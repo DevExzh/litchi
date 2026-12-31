@@ -119,3 +119,10 @@ fn conversions_include_each_header_and_footer_cell_in_order() {
         }
     }
 }
+#[test]
+fn shallow_note_views_do_not_repeat_the_single_paragraph() {
+    let file = open(br"{\rtf1\ansi Body{\footnote {\super\chftn} note {\b bold} end}\par}");
+    let note = file.query("footnote").unwrap().next().unwrap().unwrap();
+    assert_eq!(note.view().children().count(), 0);
+    assert_eq!(text(&file, "/footnote[1]/p[1]"), " note bold end");
+}
