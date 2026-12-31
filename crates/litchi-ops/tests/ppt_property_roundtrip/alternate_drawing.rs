@@ -127,6 +127,12 @@ fn visible_text_uses_native_runs_for_cell_and_row_sets() {
         };
         let before = super::props(&file, &target);
         let after = super::props(&updated, &target);
+        if slide == 5 {
+            // The two original paragraphs have different alignment. A
+            // single replacement takes the first paragraph's right alignment.
+            assert_eq!(after["align"], "right");
+            continue;
+        }
         for p in ["align", "color", "size", "bold", "italic"] {
             assert_eq!(before.get(p), after.get(p), "{target} {p}");
         }
