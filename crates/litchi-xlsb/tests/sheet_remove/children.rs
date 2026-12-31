@@ -65,33 +65,36 @@ fn connections_without_sheet_parameters_stay_byte_identical() {
     );
 }
 
+fn wide_xml(source: &Package, part: &str, little: bool) -> Package {
+    use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
+    let bytes = source.to_bytes().unwrap();
+    let archive = ArchiveReader::new(&bytes, Default::default()).unwrap();
+    let mut writer = StreamingArchiveWriter::new(Default::default());
+    for name in archive.file_names() {
+        let mut bytes = archive.read(name).unwrap();
+        if name == part {
+            let xml = std::str::from_utf8(&bytes)
+                .unwrap()
+                .replace("UTF-8", "UTF-16");
+            bytes = std::iter::once(0xfeff)
+                .chain(xml.encode_utf16())
+                .flat_map(if little {
+                    u16::to_le_bytes
+                } else {
+                    u16::to_be_bytes
+                })
+                .collect();
+        }
+        writer.write_stored(name, &bytes).unwrap();
+    }
+    Package::from_bytes(&writer.finish_to_bytes().unwrap()).unwrap()
+}
+
 #[test]
 fn utf16_xml_still_blocks_deleting_a_referenced_sheet() {
-    use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
-    // The package writer accepts only UTF-8 for authored XML. Exercise a
-    // source member, as in Excel's native DataMashup.
-    let source = super::package_with_retained_xml_reference()
-        .to_bytes()
-        .unwrap();
-    let archive = ArchiveReader::new(&source, Default::default()).unwrap();
+    let source = super::package_with_retained_xml_reference();
     for little_endian in [true, false] {
-        let mut writer = StreamingArchiveWriter::new(Default::default());
-        for name in archive.file_names() {
-            let mut bytes = archive.read(name).unwrap();
-            if name == "custom/retained.xml" {
-                let xml = std::str::from_utf8(&bytes).unwrap();
-                bytes = std::iter::once(0xfeff)
-                    .chain(xml.encode_utf16())
-                    .flat_map(if little_endian {
-                        u16::to_le_bytes
-                    } else {
-                        u16::to_be_bytes
-                    })
-                    .collect();
-            }
-            writer.write_stored(name, &bytes).unwrap();
-        }
-        let source = Package::from_bytes(&writer.finish_to_bytes().unwrap()).unwrap();
+        let source = wide_xml(&source, "custom/retained.xml", little_endian);
         let mut edit = source.edit().unwrap();
         let result = edit.remove_sheet("A");
         assert!(
@@ -212,7 +215,7 @@ fn xml_map_bindings_keep_and_follow_connections() {
     for (id, count) in [(2, 1), (1, 2)] {
         let mut opc = imports().opc_package().clone();
         let xml = format!(
-            r#"<m:MapInfo xmlns:m="{}" SelectionNamespaces=""><m:Schema ID="s"><other ConnectionID="2"/></m:Schema><m:Map ID="7" Name="Orders" RootElement="a" SchemaID="s" ShowImportExportValidationErrors="false" AutoFit="true" Append="false" PreserveSortAFLayout="true" PreserveFormat="true"><m:DataBinding FileBinding="true" ConnectionID = '{id}' DataBindingLoadMode="1"/></m:Map></m:MapInfo>"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?><m:MapInfo xmlns:m="{}" SelectionNamespaces=""><m:Schema ID="s"><other ConnectionID="2"/></m:Schema><m:Map ID="7" Name="Orders" RootElement="a" SchemaID="s" ShowImportExportValidationErrors="false" AutoFit="true" Append="false" PreserveSortAFLayout="true" PreserveFormat="true"><m:DataBinding FileBinding="true" ConnectionID = '{id}' DataBindingLoadMode="1"/></m:Map></m:MapInfo>"#,
             maps::NS_TEXT
         );
         opc.try_add_part(Box::new(BlobPart::new(
@@ -233,6 +236,36 @@ fn xml_map_bindings_keep_and_follow_connections() {
             )
             .unwrap();
         let source = Package::from_opc(opc).unwrap();
+        for little in [true, false] {
+            let wide = wide_xml(&source, "xl/custom-map.xml", little);
+            let mut edit = wide.edit().unwrap();
+            edit.remove_sheet("Sheet1").unwrap();
+            let commit = edit.commit().unwrap();
+            let expected = if id == 1 {
+                wide.opc_package().get_part(&uri).unwrap().blob().to_vec()
+            } else {
+                xml.replace("= '2'", "= '1'").into_bytes()
+            };
+            assert_eq!(
+                commit
+                    .package()
+                    .opc_package()
+                    .get_part(&uri)
+                    .unwrap()
+                    .blob(),
+                expected
+            );
+            assert_eq!(
+                commit
+                    .package()
+                    .apply(&commit.patch().inverse())
+                    .unwrap()
+                    .package()
+                    .to_bytes()
+                    .unwrap(),
+                wide.to_bytes().unwrap()
+            );
+        }
         let mut edit = source.edit().unwrap();
         edit.remove_sheet("Sheet1").unwrap();
         let commit = edit.commit().unwrap();
@@ -530,5 +563,96 @@ fn multiple_blocking_formulas_report_the_same_worksheet_on_reopen() {
         let mut edit = book.edit().unwrap();
         let message = edit.remove_sheet("Drop").unwrap_err().to_string();
         assert!(message.contains("/sheet[1]"), "{message}");
+    }
+}
+
+#[test]
+fn deleting_a_mapped_sheet_keeps_the_xml_map_in_its_source_encoding() {
+    use litchi_xlsb::xml_maps::{self, CellReference, SingleCellBinding, XPath, XmlDataType};
+    let info = xml_maps::parse_xml_map_info(
+        br#"<MapInfo xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" SelectionNamespaces=""><Schema ID="s"/><Map ID="7" Name="Orders" RootElement="a" SchemaID="s" ShowImportExportValidationErrors="false" AutoFit="true" Append="false" PreserveSortAFLayout="true" PreserveFormat="true"/></MapInfo>"#,
+        &xml_maps::XmlMapLimits::DEFAULT,
+    ).unwrap();
+    let mut builder = super::Builder::new();
+    builder.set_xml_maps(info).unwrap();
+    let mut mapped = super::builder::Worksheet::new("Mapped");
+    mapped
+        .set_single_cell_mapping(
+            SingleCellBinding::new(
+                1,
+                1,
+                CellReference::new(0, 0).unwrap(),
+                7,
+                XmlDataType::new(1).unwrap(),
+                XPath::new("/a").unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    builder.add_worksheet(mapped);
+    builder.add_worksheet(super::builder::Worksheet::new("Keep"));
+    let book = builder.build().unwrap();
+    let uri = PackURI::new("/xl/xmlMaps.xml").unwrap();
+    for little in [true, false] {
+        let source = wide_xml(&book, "xl/xmlMaps.xml", little);
+        assert_eq!(source.xml_maps().unwrap().single_cell_tables().len(), 1);
+        let mut edit = source.edit().unwrap();
+        edit.remove_sheet("Mapped").unwrap();
+        let result = edit.commit().unwrap();
+        let saved = Package::from_bytes(&result.package().to_bytes().unwrap()).unwrap();
+        let maps = saved.xml_maps().unwrap();
+        assert_eq!(maps.maps().len(), 1);
+        assert!(maps.single_cell_tables().is_empty());
+        assert_eq!(
+            saved.opc_package().get_part(&uri).unwrap().blob(),
+            source.opc_package().get_part(&uri).unwrap().blob()
+        );
+        assert_eq!(
+            result
+                .package()
+                .apply(&result.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_chart_inside_a_three_dimensional_range_never_becomes_its_endpoint() {
+    use super::{Position, extern_sheet_entries, kind, replace_workbook, rewrite_records};
+    let source = super::chart_first_package();
+    let mut edit = source.edit().unwrap();
+    edit.move_sheet(Position::new(0), Position::new(1)).unwrap();
+    let source = replace_workbook(edit.commit().unwrap().package(), |source, output| {
+        *output = rewrite_records(source, |k, payload, writer| {
+            let mut bytes = payload.to_vec();
+            if k == kind::EXTERN_SHEET {
+                let count = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+                bytes[..4].copy_from_slice(&(count + 1).to_le_bytes());
+                bytes.extend([0i32, 0, 2].into_iter().flat_map(i32::to_le_bytes));
+            }
+            writer.write_record(k, &bytes).unwrap();
+        });
+    });
+    for (from, to, expected) in [
+        (0, None, (0, 1, 1)),
+        (2, None, (0, 0, 0)),
+        (0, Some(2), (0, 1, 1)),
+        (2, Some(0), (0, 1, 1)),
+    ] {
+        let mut edit = source.edit().unwrap();
+        if let Some(to) = to {
+            edit.move_sheet(Position::new(from), Position::new(to))
+                .unwrap();
+        } else {
+            edit.remove_sheet(from).unwrap();
+        }
+        assert_eq!(
+            extern_sheet_entries(edit.commit().unwrap().package()).last(),
+            Some(&expected)
+        );
     }
 }

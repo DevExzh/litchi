@@ -52,6 +52,7 @@ mod legacy;
 mod merges;
 mod order;
 mod queries;
+mod titles;
 
 use super::names::Target as NameTarget;
 use order::Order;
@@ -3139,11 +3140,6 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
     )?;
 
     let tabs = workbook.sheets().collect::<Vec<_>>();
-    let old_titles = tabs
-        .iter()
-        .map(|tab| tab.name().to_owned())
-        .collect::<Vec<_>>();
-    let title_refs = old_titles.iter().map(String::as_str).collect::<Vec<_>>();
     let mut replacements = Vec::new();
     replacements
         .try_reserve(package.part_count().saturating_add(2))
@@ -3157,10 +3153,12 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
+            let xml = package.get_part(part.partname())?.blob();
+            let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::insert_title(
-                package.get_part(part.partname())?.blob(),
-                &title_refs,
-                position,
+                &titles.xml,
+                &titles.names,
+                titles.insertion(position),
                 name,
                 excel_name_eq,
             )
@@ -3911,7 +3909,7 @@ fn removal_candidate(
 
     let workbook_output = rewrite_workbook_remove(
         &workbook_source,
-        positions,
+        &catalog::unavailable_grids(workbook, &removed),
         &removed,
         &remaining,
         &mut names,
@@ -3921,11 +3919,6 @@ fn removal_candidate(
     )?;
     names.resolve(workbook)?;
     let tabs = workbook.sheets().collect::<Vec<_>>();
-    let titles = tabs
-        .iter()
-        .map(|tab| tab.name().to_owned())
-        .collect::<Vec<_>>();
-    let title_refs = titles.iter().map(String::as_str).collect::<Vec<_>>();
     let volatile = crate::volatile_dependencies::reorder_owner(&workbook.package, catalog_len)?;
     replacements
         .try_reserve(workbook.package.part_count().saturating_add(2))
@@ -3939,10 +3932,12 @@ fn removal_candidate(
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
+            let xml = workbook.package.get_part(part.partname())?.blob();
+            let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::remove_titles_with_names(
-                workbook.package.get_part(part.partname())?.blob(),
-                &title_refs,
-                positions,
+                &titles.xml,
+                &titles.names,
+                &titles.positions(positions),
                 &excel_name_eq,
                 &|title| names.title(title),
             )
@@ -4503,7 +4498,7 @@ fn sheet_xml_replacements(
 
 fn rewrite_workbook_remove(
     source: &[u8],
-    positions: &[usize],
+    unavailable_grids: &[bool],
     removed: &[bool],
     remaining: &[usize],
     names: &mut super::names::Scoped<'_>,
@@ -4568,9 +4563,7 @@ fn rewrite_workbook_remove(
             "Workbook BrtBundleSh count differs from catalog size",
         ));
     }
-    if bundle_records.len() != catalog_len
-        || positions.iter().any(|position| *position >= catalog_len)
-    {
+    if bundle_records.len() != catalog_len || unavailable_grids.len() != catalog_len {
         return Err(Error::InvalidFormat(
             "sheet-removal catalog metadata is inconsistent",
         ));
@@ -4611,7 +4604,7 @@ fn rewrite_workbook_remove(
                     raw,
                     removed,
                     remaining,
-                    catalog_len,
+                    unavailable_grids,
                     context,
                     bundle_records,
                     raw_limits,
@@ -4627,11 +4620,12 @@ fn rewrite_workbook_record_remove(
     raw: &[u8],
     removed: &[bool],
     remaining: &[usize],
-    catalog_len: usize,
+    unavailable_grids: &[bool],
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
+    let catalog_len = removed.len();
     let (header, header_len) = Header::parse(raw, raw_limits)?;
     let payload = raw.get(header_len..).ok_or(Error::InvalidLength {
         expected: header_len,
@@ -4723,7 +4717,7 @@ fn rewrite_workbook_record_remove(
                 payload,
                 removed,
                 remaining,
-                catalog_len,
+                unavailable_grids,
                 context,
             )?;
             if rewritten != payload {
@@ -5104,7 +5098,7 @@ fn rewrite_extern_sheet_payload_remove(
     payload: &[u8],
     removed: &[bool],
     remaining: &[usize],
-    catalog_len: usize,
+    unavailable_grids: &[bool],
     context: &crate::package::formula::Context,
 ) -> Result<Vec<u8>> {
     if payload.len() < 4 {
@@ -5187,11 +5181,18 @@ fn rewrite_extern_sheet_payload_remove(
         let last = usize::try_from(last).map_err(|_error| {
             Error::InvalidFormula("internal BrtExternSheet last endpoint overflow")
         })?;
-        if last >= catalog_len || last >= removed.len() {
+        if last >= unavailable_grids.len() || last >= removed.len() {
             return Err(Error::InvalidFormula(
                 "internal BrtExternSheet range exceeds the sheet catalog",
             ));
         }
+        // Individual chart entries in the workbook's XTI table still
+        // identify that tab. Only a shrinking range needs a grid endpoint.
+        let removed = if first != last && (removed[first] || removed[last]) {
+            unavailable_grids
+        } else {
+            removed
+        };
         let first_remaining = (first..=last).find(|position| !removed[*position]);
         let Some(first_remaining) = first_remaining else {
             output[offset + 4..offset + 8].copy_from_slice(&(-1_i32).to_le_bytes());
@@ -5301,8 +5302,9 @@ fn apply_sheet_order(
         return Ok(false);
     }
     let moved = moved.or_else(|| catalog::moved_tab(&inverse));
+    let neighbor = catalog::move_neighbor(workbook, &inverse, moved);
     let package = order_candidate(workbook, order, &inverse, &|first, last| {
-        Ok(catalog::endpoints(&inverse, moved, first, last))
+        Ok(catalog::endpoints(&inverse, moved, neighbor, first, last))
     })?;
     let recalculate = catalog::any_internal_range(workbook, &|first, last| first != last);
     catalog::publish(workbook, package, recalculate)?;
@@ -5335,11 +5337,6 @@ fn order_candidate(
     )?;
 
     let tabs = workbook.sheets().collect::<Vec<_>>();
-    let titles = tabs
-        .iter()
-        .map(|tab| tab.name().to_owned())
-        .collect::<Vec<_>>();
-    let title_refs = titles.iter().map(String::as_str).collect::<Vec<_>>();
     let mut replacements = Vec::new();
     replacements
         .try_reserve(workbook.package.part_count().saturating_add(2))
@@ -5354,10 +5351,12 @@ fn order_candidate(
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
+            let xml = workbook.package.get_part(part.partname())?.blob();
+            let titles = titles::Titles::from_tabs(xml, &tabs)?;
             if let Some(output) = litchi_ooxml_common::xml::sheet_name::reorder_titles(
-                workbook.package.get_part(part.partname())?.blob(),
-                &title_refs,
-                order,
+                xml,
+                &titles.names,
+                &titles.positions(order),
                 excel_name_eq,
             )
             .map_err(catalog::title_error)?
@@ -5993,19 +5992,12 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
         return Ok((false, false));
     }
     let kinds = tabs.iter().map(|tab| tab.kind()).collect::<Vec<_>>();
-    let old_sheet_titles = if dependency_positions.is_empty() {
-        Vec::new()
-    } else {
-        tabs.iter()
-            .map(|tab| tab.name().to_owned())
-            .collect::<Vec<_>>()
-    };
     let dependency_renames = dependency_positions
         .iter()
         .filter_map(|catalog_position| {
             names.get(catalog_position).map(|name| {
                 (
-                    old_sheet_titles[*catalog_position].clone(),
+                    tabs[*catalog_position].name().to_owned(),
                     (*name).to_owned(),
                 )
             })
@@ -6018,7 +6010,6 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
             .ok_or(Error::WorksheetNotFound(Some(*catalog_position)))?;
         *final_state = *state;
     }
-    drop(tabs);
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
     let uri = workbook.package.main_document_part()?.partname().clone();
     let source = workbook.package.get_part(&uri)?.blob().to_vec();
@@ -6112,7 +6103,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
         collect_sheet_name_dependency_replacements(
             &package,
             &dependency_renames,
-            &old_sheet_titles,
+            &tabs,
             raw_limits,
         )?
     };
@@ -6136,7 +6127,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
 fn collect_sheet_name_dependency_replacements(
     package: &litchi_opc::OpcPackage,
     dependency_renames: &[(String, String)],
-    old_sheet_titles: &[String],
+    tabs: &[crate::sheet::Tab<'_>],
     raw_limits: RawLimits,
 ) -> Result<Vec<(PackURI, Vec<u8>)>> {
     if dependency_renames.is_empty() {
@@ -6145,10 +6136,6 @@ fn collect_sheet_name_dependency_replacements(
     let renames = dependency_renames
         .iter()
         .map(|(before, after)| litchi_ooxml_common::xml::sheet_name::Rename { before, after })
-        .collect::<Vec<_>>();
-    let sheet_titles = old_sheet_titles
-        .iter()
-        .map(String::as_str)
         .collect::<Vec<_>>();
     let mut parts = Vec::new();
     parts
@@ -6189,23 +6176,22 @@ fn collect_sheet_name_dependency_replacements(
             }
             continue;
         }
-        let Some(payload) = litchi_ooxml_common::xml::sheet_name::rewrite(
-            part.blob(),
-            &renames,
-            if part
-                .content_type()
-                .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
-            {
-                &sheet_titles
-            } else {
-                &[]
-            },
-            excel_name_eq,
-        )?
-        else {
-            continue;
+        let payload = if part
+            .content_type()
+            .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
+        {
+            titles::Titles::rename(part.blob(), tabs, &renames)?
+        } else {
+            litchi_ooxml_common::xml::sheet_name::rewrite(
+                part.blob(),
+                &renames,
+                &[],
+                excel_name_eq,
+            )?
         };
-        replacements.push((partname, payload));
+        if let Some(payload) = payload {
+            replacements.push((partname, payload));
+        }
     }
     Ok(replacements)
 }
@@ -7603,7 +7589,11 @@ mod bundle_collection_order_tests {
             &source,
             &reversed,
             &reversed,
-            &|first, last| Ok(super::catalog::endpoints(&reversed, None, first, last)),
+            &|first, last| {
+                Ok(super::catalog::endpoints(
+                    &reversed, None, None, first, last,
+                ))
+            },
             &context,
             Limits::DEFAULT,
         ));
@@ -7614,15 +7604,13 @@ mod bundle_collection_order_tests {
             .collect();
         let mut removed = vec![false; catalog_len];
         let mut remaining: Vec<usize> = (0..catalog_len).collect();
-        let mut positions = Vec::new();
         if let Some(last) = catalog_len.checked_sub(1) {
             removed[last] = true;
             remaining[last] = usize::MAX;
-            positions.push(last);
         }
         let remove = show(rewrite_workbook_remove(
             &source,
-            &positions,
+            &removed,
             &removed,
             &remaining,
             &mut crate::cell_values::names::Scoped::default(),
