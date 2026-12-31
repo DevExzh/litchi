@@ -461,3 +461,57 @@ fn inner_cell_paths_select_their_own_runs() {
         }
     }
 }
+
+#[test]
+fn shape_text_follows_changes_of_the_unicode_fallback_length() {
+    let run = r"{\uc2\u20013\'d6\'d0 x}\u8364? draft";
+    let start = r"{\rtf1\ansi\ansicpg936\deff0{\fonttbl{\f0 Arial;}}\uc1\pard Body";
+    for shape in [
+        format!(
+            r"{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt\pard {run}\par}}}}}}"
+        ),
+        format!(
+            r"{{\*\do\dobxcolumn\dobypara\dodhgt1\dptxbx{{\dptxbxtext\pard {run}\par}}\dpx0\dpy0\dpxsize900\dpysize900}}"
+        ),
+        format!(
+            r"{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt\pard {run}\par}}}}{{\shprslt{{\*\do\dobxcolumn\dobypara\dodhgt1\dptxbx{{\dptxbxtext\pard {run}\par}}\dpx0\dpy0\dpxsize900\dpysize900}}}}}}"
+        ),
+    ] {
+        let file = open_bytes(format!(r"{start}{shape}\par}}").into_bytes()).unwrap();
+        assert_eq!(text(&file, "/body/textbox[1]").trim_end(), "中 x€ draft");
+        let props = Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "final");
+        let (after, matched) = find(&file, "/", props).unwrap();
+        assert_eq!(matched, Some(1));
+        assert_eq!(text(&after, "/body/textbox[1]").trim_end(), "中 x€ final");
+        let bytes = after.to_bytes().unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("draft"));
+    }
+}
+
+#[test]
+fn deleted_text_of_stories_and_shapes_is_not_searched() {
+    let content = r"draft dr{\deleted DEL}aft {\deleted draft} end";
+    let file = open_bytes(
+        format!(
+            concat!(
+                r"{{\rtf1\ansi{{\header\pard {0}\par}}\pard Body{{\footnote\pard {0}}}",
+                r"{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt\pard {0}\par}}}}}}\par",
+                r"\trowd\cellx3000\pard\intbl {0}\cell\row}}"
+            ),
+            content
+        )
+        .into_bytes(),
+    )
+    .unwrap();
+    let props = Props::new()
+        .with(litchi_ops::Key::wire("find"), "draft")
+        .with(litchi_ops::Key::wire("replace"), "final");
+    let (after, matched) = find(&file, "/", props).unwrap();
+    assert_eq!(matched, Some(4));
+    let bytes = String::from_utf8(after.to_bytes().unwrap()).unwrap();
+    assert_eq!(bytes.matches(r"{\deleted DEL}aft").count(), 4);
+    assert_eq!(bytes.matches(r"{\deleted draft}").count(), 4);
+    assert_eq!(bytes.matches("final").count(), 4);
+}

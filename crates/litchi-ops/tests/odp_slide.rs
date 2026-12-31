@@ -19,6 +19,8 @@ mod links;
 mod losses;
 #[path = "odp_slide/note_groups.rs"]
 mod note_groups;
+#[path = "odp_slide/objects.rs"]
+mod objects;
 #[path = "odp_slide/outline.rs"]
 mod outline;
 #[path = "odp_slide/paint.rs"]

@@ -890,6 +890,31 @@ fn an_object_before_a_deleted_mark_never_leaves_its_visible_paragraph() {
     }
 }
 
+#[cfg(all(feature = "conversion", feature = "docx"))]
+#[test]
+fn a_deleted_field_and_a_deleted_mark_before_a_table_survive_paragraph_moves() {
+    let field =
+        r"{\field{\*\fldinst {\deleted\revauthdel1 PAGE}}{\fldrslt {\deleted\revauthdel1 77}}}";
+    let mark = r"{\deleted\revauthdel1\par}";
+    let input = format!(
+        r"{{\rtf1\ansi{{\*\revtbl{{Unknown;}}{{Ada;}}}}\pard First{field}\par\pard{mark}\trowd\cellx1800\pard\intbl Cell\cell\row\pard Second\par\pard Third\par}}"
+    );
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let mut edit = BatchItem::new("move");
+    edit.path = Some("/body/p[3]".into());
+    edit.before = Some("/body/p[2]".into());
+    check(&file, edit.clone(), "First\nCell\nThird\nSecond\n");
+    let moved = file.apply(edit).unwrap();
+    let bytes = moved.file().to_bytes().unwrap();
+    let source = String::from_utf8_lossy(&bytes);
+    assert!(source.contains(field) && source.contains(mark));
+    let output = moved.file().convert_to(FileFormat::Docx).unwrap().output;
+    let converted = litchi_docx::Package::from_bytes(&output).unwrap();
+    let part = converted.part_xml("/word/document.xml").unwrap().unwrap();
+    let xml = std::str::from_utf8(&part).unwrap();
+    assert!(!xml.contains("instrText") && xml.contains("<w:delText>77</w:delText>"));
+}
+
 #[test]
 fn consecutive_deleted_marks_keep_the_first_object_with_its_text() {
     let mark = r"{\deleted\par}";

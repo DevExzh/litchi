@@ -139,7 +139,7 @@ pub(in crate::edit) fn holds_no_text(after: Option<&[u8]>) -> bool {
 
 /// The source and its text, if inline objects can be edited in it.
 fn source_text(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
-    if !package.revisions().is_empty() {
+    if package.revisions().len() != package.model().text_provenance().detached_revisions.len() {
         return Err(Error::unsupported_source(
             "RTF inline editing requires resolved revisions",
         ));
