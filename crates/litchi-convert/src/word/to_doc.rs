@@ -893,10 +893,12 @@ impl Writer<'_, '_, '_> {
                     };
                     let twips =
                         |emu: i64| u32::try_from((emu / 635).clamp(1, 31_680)).unwrap_or(1440);
-                    let doc = doc
+                    let mut doc = doc
                         .with_dimensions_twips(twips(picture.width), twips(picture.height))
-                        .map_err(write_error)?
-                        .with_crop(bridge::doc_crop(crop));
+                        .map_err(write_error)?;
+                    if self.crops.has_cropped_placement(image) {
+                        doc = doc.with_crop(bridge::doc_crop(crop));
+                    }
                     let formatting =
                         self.character_formatting(paragraph.props.style, &picture.props, location)?;
                     if main {

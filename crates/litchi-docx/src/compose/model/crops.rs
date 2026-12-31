@@ -15,6 +15,13 @@ impl PictureCrops {
         self.0.get(&image).copied().unwrap_or((image, [0; 4]))
     }
 
+    /// Does any placement of this image use a crop? Word reuses the original
+    /// dimensions of the first copy even if a later placement is cropped.
+    #[must_use]
+    pub fn has_cropped_placement(&self, source: usize) -> bool {
+        self.0.contains_key(&source)
+    }
+
     /// Record a placement and return its picture index. Pass the number
     /// of images before looking up or adding the source. A second crop of
     /// shared media gets an empty slot pointing back to the original bytes.
@@ -31,6 +38,7 @@ impl PictureCrops {
             return source;
         }
         let index = if source < previous_len {
+            self.0.entry(original).or_insert((original, [0; 4]));
             let index = images.len();
             images.push(ImageData {
                 // Without resources the writer must report this placement

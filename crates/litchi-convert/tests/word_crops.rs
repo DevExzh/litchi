@@ -151,3 +151,27 @@ fn an_inherited_clip_uses_the_svg_view_box_instead_of_the_frame() {
     let content = String::from_utf8(package.get_file("content.xml").unwrap()).unwrap();
     assert!(content.contains(r#"fo:clip="rect(0cm, 1.27cm, 0.254cm, -0.635cm)""#));
 }
+
+#[test]
+fn wmf_keeps_its_drawing_records_when_the_container_changes() {
+    let file = include_bytes!("../../../test-data/metafiles/wmf/govdocs1-946494-wp-e451fb24cf.wmf");
+    let records = &file[22..];
+    let mut source = format!(
+        r"{{\rtf1 {{\pict\wmetafile8\picw11089\pich8448\picwgoal6287\pichgoal4789\piccropl600\bin{} ",
+        records.len()
+    ).into_bytes();
+    source.extend_from_slice(records);
+    source.extend_from_slice(b"}}");
+    let odt = to(&source, FileFormat::Odt);
+    let pkg = litchi_odf_common::core::OwnedPackage::from_bytes(odt.clone()).unwrap();
+    let wmf = pkg.get_file("Pictures/Image1.wmf").unwrap();
+    assert_eq!(&wmf[22..], records);
+    let xml = String::from_utf8(pkg.get_file("content.xml").unwrap()).unwrap();
+    assert!(xml.contains("fo:clip="));
+    let rtf = to(&odt, FileFormat::Rtf);
+    let package = litchi_rtf::Package::from_bytes(&rtf).unwrap();
+    let picture = &package.pictures()[0];
+    assert_eq!(picture.data(), records);
+    assert!(picture.width.is_some() && picture.height.is_some());
+    assert!(picture.crop_percentages().unwrap()[0].abs_diff(9544) <= 10);
+}

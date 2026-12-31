@@ -22,7 +22,8 @@ impl Writer<'_, '_, '_> {
             return Ok(());
         };
         let mut data = image.bytes.as_ref();
-        let ty = match crate::word::bridge::model_kind(image.kind) {
+        let kind = crate::word::bridge::model_kind(image.kind);
+        let ty = match kind {
             ImageKind::Png => "pngblip",
             ImageKind::Jpeg => "jpegblip",
             ImageKind::Wmf => "wmetafile8",
@@ -54,13 +55,34 @@ impl Writer<'_, '_, '_> {
                 .degraded(Category::Images, loc, Reason::NotYetSupported)?;
             self.raw("{\\*\\shppict ")?;
         }
+        put!(self, "{{\\pict\\{ty}");
+        let natural = self
+            .extra
+            .picture_crops
+            .has_cropped_placement(index)
+            .then(|| crate::word::picture::natural(&image.bytes))
+            .flatten();
+        if matches!(kind, ImageKind::Emf | ImageKind::Wmf)
+            && let Some(size) = natural
+        {
+            // RTF stores the frame in hundredths of a millimetre and
+            // expects the WMF records without the placeable file header.
+            let [w, h] = size.map(|v| (v / 360.).round() as i32);
+            put!(self, "\\picw{w}\\pich{h}");
+            if kind == ImageKind::Wmf
+                && data.starts_with(&[0xd7, 0xcd, 0xc6, 0x9a])
+                && let Some(body) = data.get(22..)
+            {
+                data = body;
+            }
+        }
         if crop != [0; 4]
             && let Some([[w, x, left, right], [h, y, top, bottom]]) =
-                super::super::picture::controls(p, crop, &image.bytes)
+                super::super::picture::controls(p, crop, natural)
         {
             put!(
                 self,
-                "{{\\pict\\{ty}\\picwgoal{w}\\pichgoal{h}\\picscalex{x}\\picscaley{y}\\piccropl{left}\\piccropt{top}\\piccropr{right}\\piccropb{bottom} "
+                "\\picwgoal{w}\\pichgoal{h}\\picscalex{x}\\picscaley{y}\\piccropl{left}\\piccropt{top}\\piccropr{right}\\piccropb{bottom} "
             );
         } else {
             if crop != [0; 4] {
@@ -71,7 +93,7 @@ impl Writer<'_, '_, '_> {
             }
             put!(
                 self,
-                "{{\\pict\\{ty}\\picwgoal{}\\pichgoal{} ",
+                "\\picwgoal{}\\pichgoal{} ",
                 p.width / 635,
                 p.height / 635
             );

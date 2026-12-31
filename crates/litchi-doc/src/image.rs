@@ -4,6 +4,7 @@ use std::mem::size_of;
 mod drawing;
 mod metafile;
 pub(crate) use drawing::DrawingSource;
+pub use metafile::placeable_wmf;
 
 const BLOCK_TYPE_OFFSET: usize = 0xE;
 const MM_MODE_TYPE_OFFSET: usize = 0x6;

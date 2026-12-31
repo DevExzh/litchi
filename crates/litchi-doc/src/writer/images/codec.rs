@@ -91,13 +91,20 @@ pub(super) const MAX_PICF_DIMENSION_TWIPS: u32 = i16::MAX as u32;
 
 pub(super) fn picture_blip(picture: &Picture) -> Result<BlipBuilder<'_>, WriteError> {
     if picture.kind.is_meta() {
-        let width = i32::try_from(picture.width_twips)
+        // The PICF or anchor gives the displayed size. Word measures
+        // editable crops on the original metafile frame in the BLIP.
+        let (w, h) = picture
+            .crop
+            .and_then(|_| Picture::metafile_dimensions(picture.data()))
+            .filter(|&(w, h)| w.max(h) <= i32::MAX as u32 / 635)
+            .unwrap_or((picture.width_twips, picture.height_twips));
+        let width = i32::try_from(w)
             .ok()
             .and_then(|value| value.checked_mul(635))
             .ok_or_else(|| {
                 WriteError::InvalidData("metafile width extent exceeds i32".to_string())
             })?;
-        let height = i32::try_from(picture.height_twips)
+        let height = i32::try_from(h)
             .ok()
             .and_then(|value| value.checked_mul(635))
             .ok_or_else(|| {
@@ -340,7 +347,14 @@ pub(crate) fn write_picture_block(
     out: &mut Vec<u8>,
     limits: ImageLimits,
 ) -> Result<(), WriteError> {
-    write_inline_block(picture, shape_id, "", picture.crop, out, limits)
+    write_inline_block(
+        picture,
+        shape_id,
+        "",
+        picture.crop.unwrap_or_default(),
+        out,
+        limits,
+    )
 }
 
 /// Crop edges are signed 16.16 fractions in left, top, right, bottom order.
@@ -498,8 +512,9 @@ fn write_dg_container(
         match &shape.content {
             // OfficeArtOPT: pib referencing this picture's BSE.
             FloatingShapeContent::Picture(picture) => {
-                let extra = 6 * picture.crop.iter().filter(|v| **v != 0).count() as u32;
-                write_picture_properties(out, picture.crop, bse_index, "", extra);
+                let crop = picture.crop.unwrap_or_default();
+                let extra = 6 * crop.iter().filter(|v| **v != 0).count() as u32;
+                write_picture_properties(out, crop, bse_index, "", extra);
                 bse_index += 1;
             },
             // OfficeArtOPT: fill/line colors and boolean style properties.

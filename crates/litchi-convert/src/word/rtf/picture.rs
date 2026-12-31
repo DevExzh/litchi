@@ -95,9 +95,8 @@ pub(super) fn extent(
 pub(super) fn controls(
     picture: &Picture,
     [l, t, r, b]: [i32; 4],
-    bytes: &[u8],
+    natural: Option<[f64; 2]>,
 ) -> Option<[[i32; 4]; 2]> {
-    let natural = crate::word::picture::natural(bytes);
     let axis = |i: usize, size, a, b| {
         let span = crate::shared::units::emu_to_twips(size).value;
         let goal = natural
@@ -152,10 +151,21 @@ pub(super) fn collect(
     } else {
         kind
     };
+    let cropped = [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
+        .into_iter()
+        .flatten()
+        .any(|edge| edge != 0);
     let mut image = ImageData {
         kind: k,
         bytes: if k == ImageKind::Bmp && !pic.data.starts_with(b"BM") {
             bridge::bitmap_file(&pic.data)
+        } else if cropped
+            && k == ImageKind::Wmf
+            && matches!(pic.metafile_mode, Some(3 | 7 | 8))
+            && let (Some(w), Some(h)) = (pic.width, pic.height)
+            && let Some(file) = litchi_doc::image::placeable_wmf(&pic.data, w, h)
+        {
+            file
         } else {
             pic.data.to_vec()
         },
@@ -172,11 +182,7 @@ pub(super) fn collect(
         )?;
         return Ok(None);
     }
-    if [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
-        .into_iter()
-        .flatten()
-        .any(|edge| edge != 0)
-    {
+    if cropped {
         if let (Some(crop), [Some(w), Some(h)]) = (pic.crop_percentages(), pic.display_twips())
             && w > 0
             && h > 0
