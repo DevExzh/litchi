@@ -12,7 +12,7 @@ use crate::{
     value::{Length, compare::DIMENSION_TOLERANCE},
 };
 use fallback::Fallback;
-use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
+use litchi_odp::scene::{FrameContent, Object, ObjectKind, parts::ConnectorRouting};
 use std::collections::HashMap;
 
 #[inline(never)]
@@ -154,6 +154,9 @@ fn project(
         let mut paint = Props::new();
         let mut omitted = page.style_name().is_some();
         let mut placeholders = false;
+        let mut charts = false;
+        let mut embedded = false;
+        let mut media = false;
         let role_start = content.items.len();
         let label_start = content.labels.len();
         let mut lost_labels = false;
@@ -253,6 +256,14 @@ fn project(
                         })
                     });
 
+            match object.content() {
+                FrameContent::Object => match file.chart_frame(xml, object) {
+                    Some(true) => charts = true,
+                    _ => embedded = true,
+                },
+                FrameContent::Plugin => media = true,
+                _ => {},
+            }
             let line = is_connector(object);
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
@@ -625,6 +636,9 @@ fn project(
         // generic warning for every page that also carries a drawing style.
         let mut what = String::new();
         for (lost, label) in [
+            (charts, "chart type, data, titles, colours and position"),
+            (embedded, "embedded objects"),
+            (media, "audio and video data and position"),
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
             (lost_fill, "fills"),

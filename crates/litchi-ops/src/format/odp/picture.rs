@@ -162,3 +162,23 @@ fn object_reference(xml: &str, object: &Object) -> Option<String> {
         }
     }
 }
+
+impl Odp {
+    // PowerPoint leaves presentation:class off chart frames. Their displayed
+    // image can own the frame href, so consult the object itself.
+    pub(crate) fn chart_frame(&self, xml: &str, object: &Object) -> Option<bool> {
+        use super::OdpOwner;
+        if object.class() == Some("chart") {
+            return Some(true);
+        }
+        let href = object_reference(xml, object)?;
+        let path =
+            litchi_odf_common::package::resolve_package_path(href.trim_end_matches('/')).ok()?;
+        match &self.0.owner {
+            OdpOwner::Eager { presentation, .. } => presentation.is_chart(&path).ok(),
+            #[cfg(any(unix, windows))]
+            OdpOwner::Source { presentation, .. } => presentation.is_chart(&path).ok(),
+            OdpOwner::Flat(_) => None,
+        }
+    }
+}
