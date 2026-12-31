@@ -1,6 +1,6 @@
 //! Named floating header shapes in binary Word documents.
 use crate::parts::spa::ShapeAnchor;
-use litchi_odraw::{prop::Id, shape::Shape};
+use litchi_odraw::prop::{Id, Props};
 
 /// One copy of a WordArt or picture watermark in a header.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,8 +33,7 @@ impl Watermark {
         })
     }
 
-    pub(crate) fn read(shape: &Shape<'_>, anchor: ShapeAnchor) -> Option<Self> {
-        let props = shape.props();
+    pub(crate) fn read(props: &Props<'_>, native: u16, anchor: ShapeAnchor) -> Option<Self> {
         let string = |id| {
             let (bytes, rest) = props.get_binary(id)?.as_chunks::<2>();
             if !rest.is_empty() {
@@ -51,7 +50,7 @@ impl Watermark {
             .ok()
         };
         let name = string(Id::GroupName)?;
-        let picture = shape.native_kind() == litchi_odraw::shape::Native::PICTURE;
+        let picture = native == litchi_odraw::shape::Native::PICTURE.raw();
         let named = |prefix: &str| {
             name.get(..prefix.len())
                 .is_some_and(|n| n.eq_ignore_ascii_case(prefix))

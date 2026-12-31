@@ -312,6 +312,13 @@ fn main_drawing(dgg_info: &[u8]) -> Result<Drawing<'_>> {
 }
 
 fn story_drawing(dgg_info: &[u8], header: bool) -> Result<Drawing<'_>> {
+    let bytes = drawing_bytes(dgg_info, header)?;
+    let shapes = litchi_odraw::shape::parse(bytes, Default::default())
+        .map_err(|error| corrupted(format!("OfficeArt shapes are invalid: {error}")))?;
+    Ok(Drawing { bytes, shapes })
+}
+
+fn drawing_bytes(dgg_info: &[u8], header: bool) -> Result<&[u8]> {
     let (first, first_size) =
         litchi_odraw::Record::parse(dgg_info, 0, litchi_odraw::Limits::default())
             .map_err(|error| corrupted(format!("drawing-group root is invalid: {error}")))?;
@@ -352,15 +359,12 @@ fn story_drawing(dgg_info: &[u8], header: bool) -> Result<Drawing<'_>> {
         if std::mem::replace(&mut seen[usize::from(label)], true) {
             return Err(corrupted("duplicate OfficeArt drawing for a story"));
         }
-        if !header || label == 1 {
-            let shapes = litchi_odraw::shape::parse(drawing_bytes, Default::default())
+        if label == u8::from(header) {
+            selected = Some(drawing_bytes);
+        } else if !header {
+            // Main-story picture edits also validate the shared store's header drawing.
+            litchi_odraw::shape::parse(drawing_bytes, Default::default())
                 .map_err(|error| corrupted(format!("OfficeArt shapes are invalid: {error}")))?;
-            if label == u8::from(header) {
-                selected = Some(Drawing {
-                    bytes: drawing_bytes,
-                    shapes,
-                });
-            }
         }
         offset = drawing_end;
     }

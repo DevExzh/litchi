@@ -277,7 +277,9 @@ impl Index {
 }
 
 /// The `spid` and FSP atom of one shape container.
-fn shape_identity<'data>(record: &Record<'data>) -> Result<(u32, Record<'data>), String> {
+pub(crate) fn shape_identity<'data>(
+    record: &Record<'data>,
+) -> Result<(u32, Record<'data>), String> {
     let container = Container::try_new(record.clone()).map_err(|e| e.to_string())?;
     let atom = container
         .find(RecordKind::Sp)

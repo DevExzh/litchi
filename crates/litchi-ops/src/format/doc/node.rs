@@ -608,7 +608,12 @@ impl<'f> Node<'f> {
             Item::Hyperlink(link) => (spec::HYPERLINK_PROPS, NodeProps::Hyperlink { doc, link }),
             Item::Bookmark(bookmark) => (spec::BOOKMARK_PROPS, NodeProps::Bookmark(bookmark)),
             Item::Ole(obj) => (super::ole::PROPS, NodeProps::Ole(obj)),
-            Item::Watermark(marks) => (spec::WATERMARK_PROPS, NodeProps::Watermark(&marks[0])),
+            Item::Watermark(marks) => {
+                return Ok(Format::new(
+                    spec::WATERMARK_PROPS,
+                    Source::Doc(NodeProps::Watermark(&marks[0])),
+                ));
+            },
             Item::Picture(pic) => (spec::PICTURE_PROPS, NodeProps::Picture(pic)),
             Item::FormField(form) => (spec::FORM_PROPS, NodeProps::FormField(form)),
             Item::Revision(rev) => {

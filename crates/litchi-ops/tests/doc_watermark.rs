@@ -79,7 +79,10 @@ fn remove_every_copy_and_undo_exactly() {
         let after = batch(&file, &[remove]);
         assert_eq!(after.query("watermark").unwrap().count(), 0);
         assert_eq!(after.query("picture").unwrap().count(), 0);
-        assert_eq!(file.text().unwrap(), after.text().unwrap());
+        assert_eq!(
+            file.text().unwrap().replace('\x08', ""),
+            after.text().unwrap()
+        );
         assert!(file.remove(PATH).unwrap().to_bytes().unwrap() == after.to_bytes().unwrap());
     }
 }

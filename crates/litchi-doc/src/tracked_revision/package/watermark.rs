@@ -1,5 +1,5 @@
 //! Join the header drawing to the SPA by shape ID. Drawing order is z-order.
-use super::{Result, RevisionEditor, corrupted, put_u32, story_drawing, u32_at};
+use super::{Result, RevisionEditor, corrupted, drawing_bytes, put_u32, u32_at};
 use crate::parts::spa::ShapeAnchor;
 use crate::shape::{FIB_INDEX_DGG_INFO, Watermark, WatermarkUpdate};
 use litchi_odraw::{
@@ -9,15 +9,32 @@ use litchi_odraw::{
 };
 use std::collections::HashMap;
 
+// Some producers supply only a SPA, omitting the redundant ClientAnchor
+// ordinal even when fHaveAnchor is set. Use the SPA's shape ID in both forms.
+fn header_group(wire: &[u8]) -> Result<(Record<'_>, Container<'_>)> {
+    let bytes = drawing_bytes(wire, true)?;
+    let (dg, _) = Record::parse(bytes, 0, Default::default()).map_err(|_| invalid())?;
+    let group = Container::try_new(dg.clone())
+        .and_then(|c| c.find(K::SpgrContainer))
+        .map_err(|_| invalid())?
+        .ok_or_else(invalid)?;
+    Ok((dg, Container::try_new(group).map_err(|_| invalid())?))
+}
+
 pub(crate) fn header_watermarks(
     wire: &[u8],
     anchors: &[ShapeAnchor],
     header: &dyn Fn(u32) -> bool,
 ) -> Result<Vec<Watermark>> {
-    let drawing = story_drawing(wire, true)?;
+    let (_, group) = header_group(wire)?;
     let mut shapes = HashMap::new();
-    for shape in &drawing.shapes {
-        if shapes.insert(shape.id(), shape).is_some() {
+    for record in group.children() {
+        let record = record.map_err(|_| invalid())?;
+        if record.kind() != K::SpContainer {
+            continue;
+        }
+        let (id, atom) = crate::image::shape_identity(&record).map_err(corrupted)?;
+        if shapes.insert(id, (record, atom.instance())).is_some() {
             return Err(corrupted("duplicate header shape ID"));
         }
     }
@@ -26,10 +43,12 @@ pub(crate) fn header_watermarks(
         if !header(a.cp) {
             continue;
         }
-        let shape = shapes
-            .remove(&a.spa.shape_id)
-            .ok_or_else(|| corrupted("missing or repeated header shape ID"))?;
-        if let Some(mark) = Watermark::read(shape, *a) {
+        let Some((record, native)) = shapes.remove(&a.spa.shape_id) else {
+            continue;
+        };
+        let shape = Container::try_new(record).map_err(|_| invalid())?;
+        let props = Props::from_container(&shape, Default::default()).map_err(|_| invalid())?;
+        if let Some(mark) = Watermark::read(&props, native, *a) {
             marks.push(mark);
         }
     }
@@ -47,37 +66,32 @@ impl RevisionEditor {
         update: &WatermarkUpdate,
     ) -> Result<bool> {
         let wire = self.table_slice(FIB_INDEX_DGG_INFO)?.ok_or_else(invalid)?;
-        let drawing = story_drawing(wire, true)?;
-        let (dg, _) = Record::parse(drawing.bytes, 0, Default::default()).map_err(|_| invalid())?;
-        let group = Container::try_new(dg.clone())
-            .and_then(|c| c.find(K::SpgrContainer))
-            .map_err(|_| invalid())?
-            .ok_or_else(invalid)?;
+        let (dg, group) = header_group(wire)?;
         let mut selected: HashMap<_, _> =
             marks.iter().map(|m| (m.anchor.spa.shape_id, m)).collect();
         let mut bytes = Vec::new();
         let mut cursor = 0;
         let offset = |rec: &Record<'_>| rec.data_offset(wire).ok_or_else(invalid);
-        for shape in &drawing.shapes {
-            let Some(mark) = selected.remove(&shape.id()) else {
+        for record in group.children() {
+            let record = record.map_err(|_| invalid())?;
+            if record.kind() != K::SpContainer {
+                continue;
+            }
+            let (id, _) = crate::image::shape_identity(&record).map_err(corrupted)?;
+            let Some(mark) = selected.remove(&id) else {
                 continue;
             };
-            let props = shape.props();
-            let shape = shape.container();
+            let shape = Container::try_new(record).map_err(|_| invalid())?;
             let opts = shape.find_all(K::Opt).map_err(|_| invalid())?;
             let [opt] = opts.as_slice() else {
                 return Err(invalid());
             };
-            let Some(builder) = merge(props, opt, mark, update)? else {
+            let props = Props::parse(opt, Default::default()).map_err(|_| invalid())?;
+            let Some(builder) = merge(&props, opt, mark, update)? else {
                 continue;
             };
             let at = offset(opt)? - 8;
             let start = offset(shape.record())?;
-            if start < offset(&group)?
-                || start + shape.record().len() as usize > offset(&group)? + group.len() as usize
-            {
-                return Err(invalid());
-            }
             bytes.extend_from_slice(wire.get(cursor..at).ok_or_else(invalid)?);
             let len_at = bytes.len() - (at - start) - 4;
             let before = bytes.len();
@@ -101,8 +115,8 @@ impl RevisionEditor {
         }
         bytes.extend_from_slice(&wire[cursor..]);
         let delta = i32::try_from(bytes.len() as i64 - wire.len() as i64).map_err(|_| invalid())?;
-        for parent in [group, dg] {
-            let slot = offset(&parent)? - 4;
+        for parent in [group.record(), &dg] {
+            let slot = offset(parent)? - 4;
             put_u32(
                 &mut bytes,
                 slot,
