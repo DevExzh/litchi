@@ -5234,15 +5234,6 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "slide",
-      "context": "native-visibility-record",
-      "code": "unsupported_capability",
-      "followUp": "Use one valid timing record per slide",
-      "reason": "A transition speed needs an effect, so set the effect before or alongside the speed."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "shape",
       "context": "native-shape-preservation",
       "code": "unsupported_capability",

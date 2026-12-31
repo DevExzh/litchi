@@ -320,16 +320,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
             verb: "set",
-            element: "slide",
-            context: "native-visibility-record",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Use one valid timing record per slide",
-        reason: "A transition speed needs an effect, so set the effect before or alongside the speed.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
             element: "shape",
             context: "native-shape-preservation",
         },

@@ -657,7 +657,7 @@ impl<'a> Props<'a> {
                     .reader()?
                     .slide_at(slide.position)?
                     .ok_or_else(|| missing_slide(slide.position))?;
-                let effect = selected.transition()?.filter(|t| t.has_effect());
+                let effect = selected.transition()?;
                 PropKind::Slide {
                     number: selected.slide_number(),
                     slide_id: selected.slide_id(),
@@ -677,7 +677,10 @@ impl<'a> Props<'a> {
                     name: selected.name(),
                     reader: node.file.reader()?,
                     background: Default::default(),
-                    transition: effect.as_ref().map(|t| transition(t.transition_type)),
+                    transition: effect
+                        .as_ref()
+                        .filter(|t| t.has_effect())
+                        .map(|t| transition(t.transition_type)),
                     speed: effect.map(|t| match t.speed {
                         litchi_ppt::TransitionSpeed::Slow => "slow",
                         litchi_ppt::TransitionSpeed::Medium => "medium",
