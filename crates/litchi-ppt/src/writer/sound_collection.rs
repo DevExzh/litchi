@@ -295,7 +295,7 @@ fn write_cstring(instance: u16, text: &str) -> Result<Vec<u8>, Error> {
 ///   - `CString` (instance 1): extension (".wav")
 ///   - `CString` (instance 2): reference ID string — matched by `AnimationInfoAtom.nSoundRef`
 ///   - `SoundData` (type 0x07E7): actual WAV binary data
-fn build_sound_container(
+pub(crate) fn build_sound_container(
     name: &str,
     extension: &str,
     ref_id: u32,

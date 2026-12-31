@@ -1667,9 +1667,19 @@ impl Patch {
                 conflicts,
             });
         }
+        // Reusing the same operations must preserve the endpoint of an
+        // already verified patch, including its original cache policy.
+        let saved = if merged == self.operations {
+            Some(self.after())
+        } else if merged == other.operations {
+            Some(other.after())
+        } else {
+            None
+        };
         let after = Arc::new(replay(
             self.before.as_slice(),
             &merged,
+            saved,
             self.external_link_limits,
             self.drawing_load_policy,
             self.raw_limits,
@@ -1914,6 +1924,7 @@ impl Patch {
             && replay(
                 &before,
                 &operations,
+                Some(&after),
                 external_link_limits,
                 drawing_load_policy,
                 raw_limits,
@@ -2183,6 +2194,7 @@ impl History {
 fn replay(
     before: &[u8],
     operations: &[Operation],
+    saved: Option<&[u8]>,
     external_link_limits: ExternalLinkLimits,
     drawing_load_policy: DrawingLoadPolicy,
     raw_limits: RawLimits,
@@ -2193,7 +2205,7 @@ fn replay(
         drawing_load_policy,
         raw_limits,
     )?;
-    replay_workbook(workbook, before, operations).map(|(bytes, _)| bytes)
+    replay_workbook(workbook, before, operations, saved).map(|(bytes, _)| bytes)
 }
 
 fn replay_package(
@@ -2207,7 +2219,7 @@ fn replay_package(
     let graph = litchi_opc::OpcPackage::from_bytes(before, limits)?;
     let workbook = base.project_candidate(graph)?;
     validate_all_worksheets(&workbook)?;
-    let (bytes, mut workbook) = replay_workbook(workbook, before.as_slice(), operations)?;
+    let (bytes, mut workbook) = replay_workbook(workbook, before.as_slice(), operations, None)?;
     let bytes = if bytes == before.as_slice() {
         return Ok((Arc::clone(before), base.clone()));
     } else {
@@ -2421,6 +2433,7 @@ fn replay_workbook(
     mut workbook: Workbook,
     before: &[u8],
     operations: &[Operation],
+    saved: Option<&[u8]>,
 ) -> Result<(Vec<u8>, Workbook)> {
     if operations.is_empty() {
         return Ok((before.to_vec(), workbook));
@@ -2428,6 +2441,19 @@ fn replay_workbook(
     validate_reorder_operations(operations)?;
     let mut changed = false;
     let mut state_changed = false;
+    let mut tabs = false;
+    let mut definitions = Vec::new();
+    let links = operations
+        .iter()
+        .any(|op| {
+            matches!(
+                op,
+                Operation::ReorderSheets { .. }
+                    | Operation::InsertSheet { .. }
+                    | Operation::RemoveSheets { .. }
+            )
+        })
+        .then(|| catalog::linked_tabs(&workbook));
     let mut index = 0usize;
     while index < operations.len() {
         if matches!(
@@ -2450,6 +2476,13 @@ fn replay_workbook(
             }
             let (metadata_changed, metadata_state_changed) =
                 apply_sheet_metadata(&mut workbook, &operations[start..index])?;
+            tabs |= metadata_changed
+                && operations[start..index].iter().any(|op| {
+                    matches!(
+                        op,
+                        Operation::SetSheetName { .. } | Operation::RenameSheet { .. }
+                    )
+                });
             changed |= metadata_changed;
             state_changed |= metadata_state_changed;
             continue;
@@ -2477,7 +2510,9 @@ fn replay_workbook(
                 state_changed |= !matches!(sheet, legacy::Sheet::Order(_));
             },
             Operation::ReorderSheets { order } => {
-                changed |= order.apply(&mut workbook)?;
+                let moved = order.apply(&mut workbook)?;
+                tabs |= moved;
+                changed |= moved;
             },
             Operation::InsertSheet {
                 catalog_position,
@@ -2485,6 +2520,7 @@ fn replay_workbook(
                 state,
             } => {
                 insert_sheet(&mut workbook, *catalog_position, name, *state)?;
+                tabs = true;
                 changed = true;
                 // Insertion itself does not relocate the active view, but it
                 // still must leave the resulting catalog with a valid visible
@@ -2492,7 +2528,9 @@ fn replay_workbook(
                 state_changed = true;
             },
             Operation::RemoveSheets { positions, cleanup } => {
-                changed |= apply_sheet_removal(&mut workbook, positions, *cleanup)?;
+                let removed = apply_sheet_removal(&mut workbook, positions, *cleanup)?;
+                tabs |= removed;
+                changed |= removed;
                 state_changed = true;
             },
             Operation::AddImage { sheet, image } => {
@@ -2504,7 +2542,10 @@ fn replay_workbook(
                 scope,
                 target,
             } => {
-                changed |= super::names::apply(&mut workbook, name, *scope, *target)?;
+                if super::names::apply(&mut workbook, name, *scope, *target)? {
+                    definitions.push((*scope, name.as_str()));
+                    changed = true;
+                }
             },
             Operation::SetMergedRanges {
                 catalog_position,
@@ -2552,6 +2593,21 @@ fn replay_workbook(
     }
     if state_changed {
         validate_sheet_state_invariants(&workbook)?;
+    }
+    if tabs || !definitions.is_empty() {
+        // Older patches stopped just before result invalidation. Accept
+        // their after image only if the operations reproduce every byte.
+        if let Some(saved) = saved {
+            let prior = workbook_bytes(&workbook)?;
+            if saved == prior {
+                validate_all_worksheets(&workbook)?;
+                return Ok((prior, workbook));
+            }
+        }
+        let links = links.map_or_else(Vec::new, |before| {
+            catalog::changed_links(&before, &catalog::linked_tabs(&workbook))
+        });
+        workbook.invalidate_catalog(tabs, &definitions, &links)?;
     }
     validate_all_worksheets(&workbook)?;
     let bytes = if changed {

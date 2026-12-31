@@ -31,10 +31,20 @@ pub(super) fn sources(
     script_edit: bool,
     boundaries: Option<&mut Vec<usize>>,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
-    if !script_edit && !source.revisions().is_empty() {
+    if !script_edit && !source.revisions().is_empty() && !only_table_marks(source) {
         return Err(tracked());
     }
     mapped_run_sources(source, boundaries)
+}
+
+fn only_table_marks(package: &Package) -> bool {
+    let marks = &package.model().text_provenance().deleted_table_marks;
+    !marks.is_empty()
+        && marks.len() == package.revisions().len()
+        && package
+            .revisions()
+            .iter()
+            .all(|r| r.revision_type == crate::RevisionType::Deletion && r.content == "\n")
 }
 
 pub(super) const fn tracked() -> Error {
@@ -103,6 +113,9 @@ pub(super) fn positions(
 }
 
 pub(super) fn verify(before: &Package, after: &Package) -> Result<(), Error> {
+    if only_table_marks(before) {
+        verify_revisions(before, after)?;
+    }
     // Replacing earlier text can move a field. Its instruction, cached
     // result (including nested fields), status and owner must be unchanged.
     if before.fields().len() != after.fields().len()

@@ -182,6 +182,18 @@ fn a_saved_plain_name_deletion_keeps_its_original_encoding() {
     round_trip(&original);
 }
 
+previous!(rename_with_formula_readers, "rename-with-readers");
+previous!(retarget_with_formula_readers, "retarget-with-readers");
+
+#[test]
+fn a_saved_result_does_not_authorize_different_operations() {
+    let mut wire =
+        include_bytes!("../../../test-data/ooxml/xlsb/patches/rename-with-readers.patch").to_vec();
+    assert!(wire.ends_with(b"Two"));
+    *wire.last_mut().unwrap() = b'x';
+    assert!(Patch::from_bytes(&wire, TransferLimits::DEFAULT, Limits::DEFAULT).is_err());
+}
+
 #[test]
 fn an_earlier_query_removal_replays_with_the_original_string_table() {
     let source = Package::from_bytes(include_bytes!(

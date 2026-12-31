@@ -6820,7 +6820,7 @@
       "context": "unmodeled-cell-records",
       "code": "unsupported_capability",
       "followUp": "XLSB additional native cell-record families",
-      "reason": "Unrecognized cell records make removal unsafe, so resave the workbook in Excel first."
+      "reason": "Resave the workbook in Excel before removing cells in a row with reserved records or renumbering shared strings in their presence."
     },
     {
       "subject": "operation",

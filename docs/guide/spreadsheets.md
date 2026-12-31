@@ -400,9 +400,17 @@ accents. Punctuation and locale-specific ordering can differ from Excel.
 Blanks come last in either direction. If a formula used as a key has no
 cached result, recalculate and save the workbook before sorting.
 
-Values, styles, cached results, notes, comment threads, hyperlinks and
+If an earlier command in the same batch cleared a key's result, the sort
+can use the last saved result for that formula. It follows the cell through
+row and column edits, shifts, sheet renames and earlier sorts. Replacing the
+formula or its cell discards the key. Litchi warns when it uses a saved key.
+The result stays cleared.
+To order rows by the updated values, recalculate before sorting.
+
+Values, styles, notes, comment threads, hyperlinks and
 validation rules follow their cells. Relative references in moved formulas
-adjust to the new location. Row heights move only when the selection covers
+adjust to the new location. Formulas that may give a different result lose
+their saved value. Row heights move only when the selection covers
 all stored cells in those rows. Cell-bound pictures, shapes and charts that
 fit in one row follow it. The command warns once if a drawing spans rows or
 its anchor cannot move safely.
@@ -469,6 +477,23 @@ all four cells. Use `clear=true` to keep cell formats or `remove` to delete
 the selected cells. An ordinary `formula` or `value` replaces the group
 with individual cells. The same rule applies to the output of a what-if
 table. Each batch command and each import must cover the whole output.
+
+To change a what-if table’s inputs, set `formula` on its exact output
+range. For example, set `formula=TABLE(,H5)` on `/Sheet1/J4:J7` for a
+column input, or `formula=TABLE(H5,H4)` on `/Sheet1/M4:P7` for a row input
+and a column input. Keep the existing orientation and use cells on the same
+sheet outside the table and its headings. The stored results are blank
+until Excel recalculates. This changes an existing table only.
+
+Inserting, moving or removing rows or columns can split a shared formula
+into individual formulas. Keep an array together and keep a what-if table
+with its headings. Change the table’s inputs before deleting their cells.
+If a row contains an unrecognized cell record, you can still remove cells
+in other rows when shared strings do not need to be renumbered.
+
+Removing a defined name or clearing a print area updates references in
+calculated columns and totals. If a formula could refer to a name whose
+index changes and its references cannot be read, make the edit in Excel.
 
 Changing formulas or removing a group discards Excel’s optional calculation
 chain. Excel recalculates on opening the workbook. Removing a plain value
@@ -1249,6 +1274,14 @@ fn main() -> litchi::Result<()> {
 
 ## Formulas
 
+When a cell value changes in XLSX or XLSB, Litchi clears saved results
+that may depend on it and asks Excel to recalculate on open. This includes
+formulas on other worksheets and formulas whose inputs cannot be determined,
+such as an unresolved name. In XLSX, inserting or deleting rows and columns
+also clears results that depend on a changed position or range. For example,
+a moved `ROW()` needs a new result, while `=A1*2` can keep its result when the
+reference follows the same input.
+
 With the `eval` feature, `File::evaluate` returns one cell's value: its
 cached formula result, or a computed result when there is no cache or
 `recalculate(true)` is set. `File::recalculate` evaluates every formula and
@@ -1284,8 +1317,8 @@ A formula the engine cannot evaluate, or a volatile formula (`NOW`, `RAND`,
 cached values (see [Editing](editing.md#refreshing-derived-content)).
 Spreadsheet errors such as `#DIV/0!` are valid results. If a calculation
 needs an unresolved name, an unavailable function or an unsupported array
-operation, refresh preserves the saved results for that cell and its
-dependents. To include a newly calculated value in Markdown, export the
+operation, refresh skips that calculation. In XLSX a changed input can
+clear a dependent result even when refresh cannot calculate it. To include a newly calculated value in Markdown, export the
 file returned by the refresh.
 
 Numbers can export simple arithmetic such as `B2*C2` as an XLSX array
@@ -1305,7 +1338,7 @@ exactly its own cell and the inputs can be evaluated as follows.
   followed by two rates.
 
 Arrays covering multiple output cells and expressions that combine two
-ranges element by element keep their saved results. In XLSX, recalculation
+ranges element by element need Excel to calculate new results. In XLSX, recalculation
 also skips formulas that read a secondary result of an array or what-if
 table. For example, if an array in `A4` fills `A4:B6`, refresh preserves the
 cached result of `SUM(B4:B6)`. Refresh also preserves the date attached to

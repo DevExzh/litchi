@@ -79,17 +79,21 @@ fn referenced_local_names_survive_unused_names_and_later_operands_shift_once() {
     let mut operands = Vec::new();
     for record in Records::new(stream, litchi_xlsb::raw::Limits::DEFAULT) {
         let record = record.unwrap();
-        if matches!(record.kind(), kind::FMLA_NUM | kind::D_VAL) {
-            let p = record.payload();
-            let offset = if record.kind() == kind::FMLA_NUM {
-                22
-            } else {
-                44
-            };
-            operands.push(u32::from_le_bytes(
-                p[offset + 1..offset + 5].try_into().unwrap(),
-            ));
-        }
+        let p = record.payload();
+        let offset = match record.kind() {
+            kind::FMLA_NUM => 22,
+            kind::FMLA_STRING => {
+                // Later now refers to the deleted tab. Only its result is empty.
+                assert_eq!(&p[8..12], &[0; 4]);
+                assert_ne!(p[12] & 2, 0);
+                18
+            },
+            kind::D_VAL => 44,
+            _ => continue,
+        };
+        operands.push(u32::from_le_bytes(
+            p[offset + 1..offset + 5].try_into().unwrap(),
+        ));
     }
     assert_eq!(operands, [1, 2, 2]);
     let undo = after.apply(&commit.patch().inverse()).unwrap();
