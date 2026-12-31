@@ -384,6 +384,37 @@ pub(super) fn stage(
     staged.map(|_| ()).map_err(Error::from)
 }
 
+pub(super) fn insertion_error(key: &str) -> Error {
+    super::appearance::unsupported(
+        key,
+        "review the tracked insertion in Word before replacing the cell text",
+    )
+}
+
+pub(super) fn has_cell_insertion(file: &Rtf, target: Target) -> bool {
+    let inserted = |cell: &litchi_rtf::Cell<'_>| {
+        cell.revision_events()
+            .any(|e| matches!(e, litchi_rtf::CellStoryEvent::RevisionStart(_)))
+    };
+    match target {
+        Target::Grid(TableTarget::Cell(table, row, cell)) => file
+            .package()
+            .tables()
+            .get(table)
+            .and_then(|t| t.rows().get(row))
+            .and_then(|r| r.cells().get(cell))
+            .is_some_and(inserted),
+        Target::Column(table, column) => file.package().tables().get(table).is_some_and(|t| {
+            t.rows()
+                .iter()
+                .filter_map(|r| r.cells().get(column))
+                .any(inserted)
+        }),
+        Target::Inner(id) => inserted(file.nested_cell(id)),
+        _ => false,
+    }
+}
+
 /// Replace the text of every selected destination story in one native edit.
 pub(super) fn publish_texts(
     file: &Rtf,
@@ -426,8 +457,18 @@ pub(super) fn publish_texts(
             .iter()
             .any(|(key, _)| !key.eq_ignore_ascii_case("text"))
     {
-        return super::table::set(file, targets, props, limits)
-            .map_err(|err| err.with_format(FileFormat::Rtf));
+        return super::table::set(file, targets, props, limits).map_err(|err| {
+            if let Some(key) = err
+                .property_wire()
+                .filter(|k| k.eq_ignore_ascii_case("text"))
+                && targets
+                    .iter()
+                    .any(|target| has_cell_insertion(file, *target))
+            {
+                return insertion_error(key);
+            }
+            err.with_format(FileFormat::Rtf)
+        });
     }
     let text = replacement_text(props)?;
     bound(
@@ -458,13 +499,20 @@ pub(super) fn publish_texts(
             err
         })?;
     }
-    let native = edit.commit().map_err(|error| {
-        let key = targets
-            .iter()
-            .any(|t| matches!(t, Target::Inner(_)))
-            .then(|| props.iter().next().map(|(key, _)| key.as_str()))
-            .flatten();
-        super::scripts::named_refusal(key, error.into())
+    let native = edit.commit().map_err(|err| {
+        let key = props.iter().next().map(|(key, _)| key.as_str());
+        let err = Error::from(err);
+        if err.code() == Code::UnsupportedCapability
+            && targets.iter().any(|t| has_cell_insertion(file, *t))
+        {
+            insertion_error(key.unwrap_or("text"))
+        } else if file.package().has_story_deletions()
+            || targets.iter().any(|t| matches!(t, Target::Inner(_)))
+        {
+            super::scripts::named_refusal(key, err)
+        } else {
+            err
+        }
     })?;
     finish(file, native, limits)
 }
