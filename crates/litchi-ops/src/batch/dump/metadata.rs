@@ -178,7 +178,7 @@ pub(super) fn emit(out: &mut Out, file: &File, _bytes: usize) {
         _ => return,
     };
     #[cfg(feature = "docx")]
-    if near && out.docx_prefix_full {
+    if near && out.docx_prefix_full == Some(crate::BatchMode::Atomic) {
         skipped(out, &props);
         return;
     }
@@ -200,8 +200,10 @@ pub(super) fn emit(out: &mut Out, file: &File, _bytes: usize) {
             &mut |_, _, item| omitted = item.props,
         );
         #[cfg(feature = "docx")]
-        if format == FileFormat::Docx && _trial.is_none() {
-            out.docx_prefix_full = true;
+        if format == FileFormat::Docx
+            && let Err(mode) = _trial
+        {
+            out.docx_prefix_full = Some(mode);
         }
         if let Some(props) = omitted {
             skipped(out, &props);

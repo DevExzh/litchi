@@ -701,7 +701,7 @@ fn a_chart_after_a_large_atomic_append_does_not_retry_the_failed_prefix() {
         json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"data":"A:3,6"}}),
     );
     let items = parse(&commands);
-    let near = tail_near(&items, items.len() - 1, 256 * 1024);
+    let (_, near) = tail_near(&items[..items.len() - 1], &[256 * 1024], 0, false);
     assert!(!near.atomic && !near.best_effort);
 }
 
@@ -718,7 +718,7 @@ fn chart_budget_measures_text_before_replaying_a_report() {
     commands.push(json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"data":"Sales:1,2,3"}}));
     let mut items = parse(&commands);
     let start = items.len() - 1;
-    let near = tail_near(&items, start, 256 * 1024);
+    let (_, near) = tail_near(&items[..start], &[256 * 1024], 0, false);
     assert!(!near.atomic && !near.best_effort);
     let mut ranks = vec![0; items.len()];
     ranks[start] = 1;
@@ -738,7 +738,7 @@ fn chart_budget_measures_text_before_replaying_a_report() {
 fn chart_budget_does_not_retry_a_full_prefix() {
     use crate::batch::dump::{Out, embedded};
     let mut out = Out::new(FileFormat::Docx);
-    out.docx_prefix_full = true;
+    out.docx_prefix_full = Some(BatchMode::Atomic);
     out.embedded.record(
         "/body/p[1]",
         crate::format::chart::dump::Embedded {
@@ -748,8 +748,30 @@ fn chart_budget_does_not_retry_a_full_prefix() {
         },
     );
     REPLAYS.set(0);
-    embedded::finish(&mut out);
+    embedded::finish(&mut out, 0);
     assert_eq!(REPLAYS.get(), 0);
     assert!(out.items.is_empty());
     assert!(out.warnings.iter().any(|w| w.message().contains("chart")));
+}
+
+#[test]
+fn chart_budget_keeps_story_and_series_payloads_out_of_append_groups() {
+    let mut commands = vec![json!({"command":"meta","dumpVersion":2})];
+    for i in 1..=900 {
+        commands.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
+        commands.push(json!({"command":"add","parent":format!("/body/p[{i}]"),"type":"run","props":{"text":"X".repeat(400)}}));
+    }
+    commands.push(json!({"command":"import","path":"/","type":"wordStories","props":{"block/1":"x".repeat(200_000)}}));
+    let required = commands.len();
+    for _ in 0..30 {
+        commands.push(json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"series1.values":"10,".repeat(1000)+"20"}}));
+    }
+    let items = parse(&commands);
+    let (keep, near) = tail_near(&items[..required], &[20 * 1024 * 1024; 30], 200_000, false);
+    assert_eq!(keep, 30);
+    assert!(!near.atomic && !near.best_effort);
+
+    let (keep, near) = tail_near(&items[..required], &[1024, usize::MAX], 200_000, false);
+    assert_eq!(keep, 1);
+    assert!(!near.atomic && !near.best_effort);
 }

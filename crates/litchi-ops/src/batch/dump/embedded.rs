@@ -53,7 +53,7 @@ pub(super) fn paragraph(out: &mut Out, node: &super::Node<'_>, path: &str) {
     }
 }
 
-pub(super) fn finish(out: &mut Out) {
+pub(super) fn finish(out: &mut Out, _stories: usize) {
     let charts = std::mem::take(&mut out.embedded);
     #[cfg(feature = "docx")]
     if let Some(&(_, unit, index)) = charts.unseen.iter().find(|c| c.0 != 0) {
@@ -67,7 +67,7 @@ pub(super) fn finish(out: &mut Out) {
         return;
     }
     #[cfg(feature = "docx")]
-    if out.format == FileFormat::Docx && out.docx_prefix_full {
+    if out.format == FileFormat::Docx && out.docx_prefix_full == Some(crate::BatchMode::Atomic) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped charts because the document already exceeds the replay history limit",
@@ -76,7 +76,12 @@ pub(super) fn finish(out: &mut Out) {
     }
     let start = out.items.len();
     let mut ranks = vec![0; start];
+    let total = start + charts.pending.len();
     let mut extra = 0usize;
+    #[cfg(feature = "docx")]
+    let mut reserves = Vec::new();
+    #[cfg(feature = "docx")]
+    let mut frames = 0usize;
     let mut large = false;
     for (i, (path, chart)) in charts.pending.into_iter().enumerate() {
         if let Some(omitted) = chart.omitted {
@@ -90,21 +95,49 @@ pub(super) fn finish(out: &mut Out) {
         // chart and embedded sheet, style parts, relationships, repeated
         // content types and the frame carried by later parent snapshots.
         extra = extra.saturating_add(128 * 1024 + 8 * chart.bytes + 1024 * i);
+        #[cfg(feature = "docx")]
+        if out.format == FileFormat::Docx {
+            // Names and descriptions become escaped attributes. In the
+            // absence of a name the Word writer uses the chart title.
+            let mut bytes = 1024;
+            for (key, value) in chart.props.iter() {
+                if matches!(key.as_str(), "name" | "alt" | "title") {
+                    bytes += 6 * value.as_text().map_or(0, str::len);
+                }
+            }
+            frames += bytes;
+            extra = extra.saturating_add(2 * frames);
+            reserves.push(extra);
+        }
         large |= chart.bytes > 512 * 1024;
         out.add(&path, ElementKind::Chart, chart.props);
         ranks.push((i + 1) as u32);
     }
     let near: trial::Uncertain = match out.format {
+        #[cfg(feature = "docx")]
+        FileFormat::Docx if large => trial::Uncertain {
+            atomic: true,
+            best_effort: out.docx_prefix_full.is_none(),
+        },
         _ if large => true.into(),
         #[cfg(feature = "docx")]
-        FileFormat::Docx => super::docx::tail_near(&out.items, start, extra),
+        FileFormat::Docx => {
+            let (keep, near) = super::docx::tail_near(
+                &out.items[..start],
+                &reserves,
+                _stories,
+                out.docx_prefix_full.is_some(),
+            );
+            ranks.truncate(start + keep);
+            out.items.truncate(start + keep);
+            near
+        },
         #[cfg(feature = "pptx")]
         FileFormat::Pptx => {
             super::presentation::near(&out.items, extra, out.items.len() - start).into()
         },
         _ => return,
     };
-    let total = out.items.len();
     trial::settle(
         out.format,
         &mut out.items,
@@ -150,7 +183,7 @@ fn chart_budget_counts_slide_parts_not_text_commands() {
         },
     );
     trial::REPLAYS.set(0);
-    finish(&mut out);
+    finish(&mut out, 0);
     assert_eq!(trial::REPLAYS.get(), 0);
     assert_eq!(out.items.last().unwrap().kind.as_deref(), Some("chart"));
 }

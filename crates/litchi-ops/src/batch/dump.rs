@@ -411,9 +411,9 @@ impl File {
             #[cfg(not(feature = "docx"))]
             let stories = 0;
             metadata::emit(&mut out, self, stories);
+            #[cfg(any(feature = "docx", feature = "pptx"))]
+            embedded::finish(&mut out, stories);
         }
-        #[cfg(any(feature = "docx", feature = "pptx"))]
-        embedded::finish(&mut out);
         Ok(Dump {
             #[cfg(feature = "doc")]
             doc_pictures: out.doc_marks.tables.plan,
@@ -539,9 +539,9 @@ struct Out {
     /// Whether footnotes and endnotes travel or are in a warning already.
     #[cfg(feature = "docx")]
     docx_notes: [bool; 2],
-    /// An atomic story trial exhausted history before its final settings.
+    /// A story or metadata trial exhausted history in the required prefix.
     #[cfg(feature = "docx")]
-    docx_prefix_full: bool,
+    docx_prefix_full: Option<crate::BatchMode>,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -649,7 +649,7 @@ impl Out {
             #[cfg(feature = "docx")]
             docx_notes: [false; 2],
             #[cfg(feature = "docx")]
-            docx_prefix_full: false,
+            docx_prefix_full: None,
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
