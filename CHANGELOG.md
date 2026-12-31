@@ -1021,6 +1021,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX and XLSB edits clear outdated formula results, including those from changed sheet ranges, and ask Excel to recalculate on open. XLSX batches warn when a sort uses a cell’s last saved result.
 - DOCX uses less memory when removing pictures or accepting their tracked deletion. Atomic batches group consecutive picture paragraph removals. Replacing a picture removes the old image after its last use.
 - ODT dumps preserve styled runs around fields, keep sections, headings and indexes in document order, and check document defaults faster on large files. Warnings identify skipped content and hidden text that replay can expose.
 - XLS edits clear outdated formula results, including after date system and row visibility changes. `get` reports `evaluated=false` until a result is saved. Excel recalculates affected formulas on open in automatic mode.
