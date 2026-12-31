@@ -157,3 +157,52 @@ fn template_edits_preserve_kind_and_undo_exactly() {
         }
     }
 }
+
+#[test]
+fn macro_documents_require_their_own_suffix_even_without_a_vba_project() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, ext, plain, template) in [
+        ("word/word-recorded-macro", "docm", "docx", "dotm"),
+        ("excel/excel-recorded-macro", "xlsm", "xlsx", "xltm"),
+        (
+            "powerpoint/powerpoint-passive-macro",
+            "pptm",
+            "pptx",
+            "potm",
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/microsoft-office")
+            .join(name)
+            .with_extension(ext);
+        let source = open(&path).unwrap();
+        let blank = dir.path().join(format!("blank.{template}"));
+        create_with(
+            source.format().unwrap(),
+            &CreateOptions::new().flavor(Flavor::MacroTemplate),
+        )
+        .unwrap()
+        .save_as(&blank)
+        .unwrap();
+        let (empty, _) = litchi_ops::File::from_template(&blank).unwrap();
+        let edited = source
+            .set(
+                "/metadata",
+                litchi_ops::props! { Key::wire("title") => "Edited" },
+            )
+            .unwrap();
+        for file in [&source, &edited, &empty] {
+            let wrong = dir.path().join(format!("bad.{plain}"));
+            let error = file.save_as(&wrong).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidArgument);
+            assert!(error.to_string().contains(ext));
+            assert!(!wrong.exists());
+            let copy = dir.path().join(format!("copy.{}", ext.to_uppercase()));
+            file.save_as(&copy).unwrap();
+            assert_eq!(
+                main_type(&std::fs::read(&copy).unwrap()),
+                main_type(&file.to_bytes().unwrap())
+            );
+        }
+    }
+}
