@@ -130,3 +130,106 @@ fn ordinary_tables_get_independent_names_and_column_records() {
             .starts_with("New item,")
     );
 }
+
+fn defined(book: &File, name: &str, formula: &str) -> File {
+    book.add(
+        "/",
+        NewNode::wire("namedrange")
+            .prop(Key::wire("name"), name)
+            .prop(Key::wire("ref"), formula),
+    )
+    .unwrap()
+    .file
+}
+
+#[test]
+fn copy_localizes_only_workbook_names_bound_to_the_source() {
+    let book = defined(&open_owner(&fixture(), true), "Rate", "Data!$B$2");
+    let book = defined(&book, "Both", "Data!$B$2+Archive!$A$1");
+    let book = defined(&book, "Constant", "12");
+    let book = book
+        .set("/Data/C1", Props::from_wire([("formula", "Rate+Constant")]))
+        .unwrap();
+    let bytes = book.to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let items = litchi_ops::batch::from_bytes(
+            br#"[
+            {"command":"add","parent":"/","from":"/Data","props":{"name":"Budget"},"index":0},
+            {"command":"set","path":"/Budget/B2","props":{"value":1000}},
+            {"command":"remove","path":"/Data"}
+        ]"#,
+            &Default::default(),
+        )
+        .unwrap();
+        let commit = book.batch(items, mode).unwrap();
+        let result = reopen(commit.file());
+        assert_eq!(result.query("namedrange").unwrap().count(), 4);
+        assert_eq!(
+            property(&result, "/namedrange[4]", "scope").as_deref(),
+            Some("Budget")
+        );
+        assert_eq!(
+            property(&result, "/namedrange[4]", "ref").as_deref(),
+            Some("'Budget'!$B$2")
+        );
+        assert_eq!(text(&result, "/Budget/B2"), "1000");
+        assert_eq!(
+            property(&result, "/Budget/C1", "formula").as_deref(),
+            Some("Rate+Constant")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&result)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn copy_rebinds_names_in_rules_and_validations_and_respects_shadowing() {
+    let original = open_owner(&test_data("../../biff8/unordered-rule-ranges.xls"), true)
+        .set("/namedrange[1]", Props::from_wire([("ref", "Data!$A$1")]))
+        .unwrap();
+    let copy = original.add("/", NewNode::copy_from("/Data")).unwrap().file;
+    let source = litchi_xls::Package::from_bytes(&copy.to_bytes().unwrap())
+        .unwrap()
+        .cell_values()
+        .unwrap();
+    let mut owners = Vec::new();
+    for r in litchi_biff::Records::new(source.workbook_stream(), Default::default())
+        .unwrap()
+        .flatten()
+    {
+        if matches!(r.kind().get(), 0x1b1 | 0x1be)
+            && let Some(name) = r
+                .payload()
+                .windows(5)
+                .find(|w| w[0] == 0x43 && w[2..] == [0; 3])
+        {
+            owners.push(name[1]);
+        }
+    }
+    assert_eq!(owners, [1, 1, 2, 2]);
+
+    let shadowed = original
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "RATE")
+                .prop(Key::wire("ref"), "99")
+                .prop(Key::wire("scope"), "Data"),
+        )
+        .unwrap()
+        .file;
+    let duplicate = shadowed.add("/", NewNode::copy_from("/Data")).unwrap().file;
+    assert_eq!(duplicate.query("namedrange").unwrap().count(), 3);
+    assert_eq!(
+        property(&duplicate, "/namedrange[3]", "ref").as_deref(),
+        Some("99")
+    );
+}

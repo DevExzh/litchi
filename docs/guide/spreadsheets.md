@@ -236,8 +236,10 @@ Use `none` to clear a group list or a print title range.
 
 Use `litchi add book.xls / --from /Data --prop name=Budget` to copy a sheet within
 the workbook. The copy retains cell formatting, formulas, local names,
-notes and drawings. Its local references point to the copy. References
-to other sheets keep their targets. The copy goes at the end unless you
+notes and drawings. A workbook name that refers only to the source sheet
+becomes a local name on the copy unless a local definition already takes
+precedence. Names that refer to several sheets or none stay shared.
+References to other sheets keep their targets. The copy goes at the end unless you
 give a position. An ordinary table receives a new name. Copy sheets
 with linked tables, pivot reports or embedded OLE objects in Excel.
 

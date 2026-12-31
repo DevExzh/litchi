@@ -7,7 +7,12 @@ use super::{
     record_bytes, window_offsets,
 };
 use crate::cell_values::structural::name_refs::{self, Link};
-use crate::sheet_features::{self, edit::name_companion, splice};
+use crate::sheet_features::{
+    self,
+    edit::{defined_name, name_companion},
+    splice,
+};
+use std::collections::BTreeSet;
 
 fn unsupported(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedTarget, "copy sheet", reason)
@@ -161,11 +166,33 @@ fn bindings(
     let base = globals.last().ok_or_else(uncertain)?.end;
     let mut data = book[..base].to_vec();
     data.extend_from_slice(&book[sheet.clone()]);
+    // A global name follows the copy only if all its references lead to
+    // the source. Track both kinds of target through chains of names.
+    const HERE: u8 = 1;
+    const ELSEWHERE: u8 = 2;
+    let mut scope = vec![0_u8; names.len()];
+    let mut readers = vec![Vec::new(); names.len()];
     let mut refs = Vec::new();
     if name_refs::visit_links(&data, 0..0, &mut |owner, link, at| {
         match link {
-            Link::Sheet(i) if slots.get(i as usize).is_none_or(Option::is_none) => return false,
-            Link::Name(i) if names.get(i as usize) == Some(&0) => return false,
+            Link::Sheet(i) => {
+                let here = slots.get(i as usize).is_some_and(Option::is_some);
+                if owner != 0 {
+                    let Some(bits) = scope.get_mut(owner) else {
+                        return true;
+                    };
+                    *bits |= if here { HERE } else { ELSEWHERE };
+                }
+                if !here {
+                    return false;
+                }
+            },
+            Link::Name(n) if owner != 0 => {
+                let Some(uses) = readers.get_mut(n as usize) else {
+                    return true;
+                };
+                uses.push(owner);
+            },
             _ => {},
         }
         refs.push((owner, link, at));
@@ -173,6 +200,40 @@ fn bindings(
     }) != Some(false)
     {
         return Err(uncertain());
+    }
+    // Each of the two bits can be propagated at most once per edge,
+    // even when names form a cycle or refer to a later declaration.
+    let mut pending: Vec<_> = (1..scope.len()).filter(|&n| scope[n] != 0).collect();
+    while let Some(n) = pending.pop() {
+        for &reader in &readers[n] {
+            let targets = scope[n];
+            let bits = scope.get_mut(reader).ok_or_else(uncertain)?;
+            if *bits | targets != *bits {
+                *bits |= targets;
+                pending.push(reader);
+            }
+        }
+    }
+    let mut locals = BTreeSet::new();
+    for (i, r) in labels.iter().enumerate() {
+        let p = &data[r.start + 4..r.end];
+        if names[i + 1] != 0 && p[0] & 0x20 == 0 {
+            locals.insert(crate::sheet_name::key(
+                &defined_name(p).ok_or_else(uncertain)?,
+            ));
+        }
+    }
+    for (i, r) in labels.iter().enumerate() {
+        let p = &data[r.start + 4..r.end];
+        if scope[i + 1] == HERE
+            && p[0] & 0x2e == 0
+            && binary::read_u16_le_at(p, 8)? == 0
+            && !locals.contains(&crate::sheet_name::key(
+                &defined_name(p).ok_or_else(uncertain)?,
+            ))
+        {
+            names[i + 1] = 1;
+        }
     }
     let mut next = labels.len() as u32;
     for n in &mut names {
@@ -186,13 +247,17 @@ fn bindings(
         if owner != 0 && *names.get(owner).ok_or_else(uncertain)? == 0 {
             continue;
         }
-        let at = at.ok_or_else(uncertain)?;
         match link {
             Link::Name(n) => {
                 let ordinal = names.get(n as usize).ok_or_else(uncertain)?;
+                if *ordinal == 0 {
+                    continue;
+                }
+                let at = at.ok_or_else(uncertain)?;
                 data[at..at + 4].copy_from_slice(&ordinal.to_le_bytes());
             },
             Link::Sheet(slot) => {
+                let at = at.ok_or_else(uncertain)?;
                 let index = u16::try_from(slots.len()).map_err(|_| uncertain())?;
                 data[at..at + 2].copy_from_slice(&index.to_le_bytes());
                 new_link = slots[usize::from(slot)];

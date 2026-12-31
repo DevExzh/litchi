@@ -97,7 +97,15 @@ pub(in crate::cell_values) fn visit_links(
                     if let Some(ordinal) = ordinal {
                         used |= accept(owner, Link::Name(ordinal), at);
                     }
-                    if let Some(xti) = xti {
+                    // A workbook-level XTI on PtgNameX selects the name's
+                    // book and does not add a sheet to its dependencies.
+                    if let Some(xti) = xti
+                        && !(ordinal.is_some()
+                            && links
+                                .entries
+                                .get(usize::from(xti))
+                                .is_some_and(|&(_, a, b)| a == -2 && b == -2))
+                    {
                         let at = if ordinal.is_some() {
                             at.and_then(|a| a.checked_sub(2))
                         } else {
@@ -105,6 +113,10 @@ pub(in crate::cell_values) fn visit_links(
                         };
                         used |= accept(owner, Link::Sheet(xti), at);
                     }
+                } else if owner != 0
+                    && let Some(slot) = xti
+                {
+                    used |= accept(owner, Link::Sheet(slot), None);
                 }
             })
             .ok()
