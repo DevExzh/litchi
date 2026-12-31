@@ -175,6 +175,12 @@ impl Compiler {
                         )
                     })?;
                     let prefix = context.sheet_prefix(*sheet_index)?;
+                    // Excel exports a deleted sheet operand as the error
+                    // alone. Native reads still expose its saved coordinates.
+                    if prefix == "#REF" && context.projecting_names() {
+                        stack.push("#REF!".to_owned());
+                        continue;
+                    }
                     let reference =
                         Self::format_reference(*row, *col, *row_relative, *col_relative)?;
                     stack.push(format!("{prefix}!{reference}"));
@@ -196,6 +202,10 @@ impl Compiler {
                         )
                     })?;
                     let prefix = context.sheet_prefix(*sheet_index)?;
+                    if prefix == "#REF" && context.projecting_names() {
+                        stack.push("#REF!".to_owned());
+                        continue;
+                    }
                     let first = Self::format_reference(
                         *row_first,
                         *col_first,
