@@ -510,7 +510,10 @@ fn namespace_kind(value: &ResolveResult<'_>) -> Result<NamespaceKind> {
         ResolveResult::Bound(Namespace(uri)) if *uri == PRESENTATION_NS => {
             NamespaceKind::Presentation
         },
-        ResolveResult::Bound(Namespace(uri)) if *uri == SVG_NS => NamespaceKind::Svg,
+        // Early OpenOffice layouts use the SVG namespace for the rectangle.
+        ResolveResult::Bound(Namespace(SVG_NS | b"http://www.w3.org/2000/svg")) => {
+            NamespaceKind::Svg
+        },
         ResolveResult::Bound(_) => NamespaceKind::Other,
         ResolveResult::Unknown(prefix) => {
             return invalid(format!(
@@ -823,6 +826,11 @@ mod tests {
         );
         assert_eq!(layouts.layouts[0].placeholders[0].x.unit(), Unit::Percent);
         assert_eq!(layouts.layouts[0].placeholders[1].y.value(), -0.5);
+        let early = xml.replace(
+            "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+            "http://www.w3.org/2000/svg",
+        );
+        assert_eq!(parse(&early).unwrap(), layouts);
 
         let serialized = layouts.to_xml().unwrap();
         assert_eq!(parse(&serialized).unwrap(), layouts);
