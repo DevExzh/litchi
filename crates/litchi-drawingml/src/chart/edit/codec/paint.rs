@@ -199,6 +199,12 @@ impl Patch {
                     self.doc.matches_namespace(n, A) && matches!(n.local.as_slice(), b"r" | b"fld")
                 })
                 .collect();
+            // Office takes the tick label font of an extended chart from the
+            // end of the paragraph and ignores the default run properties.
+            if self.doc.extended && !title && runs.is_empty() {
+                let end = self.child(p, "endParaRPr")?;
+                self.run(end, font, title)?;
+            }
             for r in runs.into_iter().rev() {
                 if let Some(i) = self.doc.child(r, b"rPr", A)? {
                     self.run(i, font, title)?;
