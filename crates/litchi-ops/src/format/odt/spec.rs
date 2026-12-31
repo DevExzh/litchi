@@ -398,26 +398,26 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &[
 ];
 
 pub(crate) static CELL_PROPS: &[PropSpec] = &[
-    write("text", ValueType::Text),
+    create("text", ValueType::Text),
     read("colspan", ValueType::Int),
     read("rowspan", ValueType::Int),
     read("covered", ValueType::Bool),
     read("valueType", ValueType::Text),
-    write("shading", COLOR),
-    write("valign", ValueType::Text),
-    write("fill", COLOR),
-    write("padding", TABLE_LENGTH),
-    write("padding.top", TABLE_LENGTH),
-    write("padding.bottom", TABLE_LENGTH),
-    write("padding.left", TABLE_LENGTH),
-    write("padding.right", TABLE_LENGTH),
-    write("border.all", ValueType::Text),
-    write("border.top", ValueType::Text),
-    write("border.bottom", ValueType::Text),
-    write("border.left", ValueType::Text),
-    write("border.right", ValueType::Text),
-    write("border.tl2br", ValueType::Text),
-    write("border.tr2bl", ValueType::Text),
+    create("shading", COLOR),
+    create("valign", ValueType::Text),
+    create("fill", COLOR),
+    create("padding", TABLE_LENGTH),
+    create("padding.top", TABLE_LENGTH),
+    create("padding.bottom", TABLE_LENGTH),
+    create("padding.left", TABLE_LENGTH),
+    create("padding.right", TABLE_LENGTH),
+    create("border.all", ValueType::Text),
+    create("border.top", ValueType::Text),
+    create("border.bottom", ValueType::Text),
+    create("border.left", ValueType::Text),
+    create("border.right", ValueType::Text),
+    create("border.tl2br", ValueType::Text),
+    create("border.tr2bl", ValueType::Text),
     cell_text(PARAGRAPH_PROPS[2]),
     cell_text(RUN_PROPS[2]),
     cell_text(RUN_PROPS[3]),
@@ -427,13 +427,13 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     cell_text(RUN_PROPS[7]),
     cell_text(RUN_PROPS[8]),
     cell_text(RUN_PROPS[9]),
-    write("value", ValueType::Scalar),
-    write("formula", ValueType::Text),
-    prop("type", ValueType::Text, false, true, false),
+    create("value", ValueType::Scalar),
+    create("formula", ValueType::Text),
+    prop("type", ValueType::Text, false, true, true),
 ];
 
 const fn cell_text(mut spec: PropSpec) -> PropSpec {
-    spec.access.add = false;
+    spec.access.add = true;
     spec
 }
 
@@ -1410,6 +1410,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "abstractNum",
     "bookmark",
     "break",
+    "col",
     "comment",
     "endnote",
     "footer",
@@ -1426,6 +1427,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "style",
     "tab",
     "tbl",
+    "tc",
     "textbox",
     "toc",
     "tr",
@@ -1435,6 +1437,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 pub(crate) const REMOVABLE: &[&str] = &[
     "bookmark",
     "chart",
+    "col",
     "comment",
     "endnote",
     "footnote",
@@ -1451,6 +1454,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "style",
     "tab",
     "tbl",
+    "tc",
     "textbox",
     "toc",
     "tr",
@@ -1476,28 +1480,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 8] = [
-    operation_gap(
-        "remove",
-        "cell",
-        "table-grid",
-        "ODT table grid edits",
-        "remove the row to change the grid, or clear a cell by setting its text to an empty string",
-    ),
-    operation_gap(
-        "add",
-        "cell",
-        "table-grid",
-        "ODT table grid edits",
-        "add a table or a row to create cells across the table grid",
-    ),
-    operation_gap(
-        "move",
-        "cell",
-        "table-grid",
-        "ODT table grid edits",
-        "move the row to move all its cells together",
-    ),
+pub(crate) static WRITE_GAPS: [GapSpec; 5] = [
     operation_gap(
         "add",
         "frame",

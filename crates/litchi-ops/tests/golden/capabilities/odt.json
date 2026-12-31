@@ -2270,11 +2270,11 @@
         "tc"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2310,7 +2310,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2340,91 +2340,91 @@
         },
         "shading": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "valign": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "fill": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.top": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.all": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.top": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.bottom": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.left": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.right": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.tl2br": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.tr2bl": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2436,73 +2436,73 @@
             "right",
             "justify"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "underline": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "highlight": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "value": {
           "type": "scalar",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "formula": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "type": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -5549,11 +5549,11 @@
         "col"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -5954,33 +5954,6 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "cell",
-      "context": "table-grid",
-      "code": "unsupported_capability",
-      "followUp": "ODT table grid edits",
-      "reason": "remove the row to change the grid, or clear a cell by setting its text to an empty string"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "cell",
-      "context": "table-grid",
-      "code": "unsupported_capability",
-      "followUp": "ODT table grid edits",
-      "reason": "add a table or a row to create cells across the table grid"
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "cell",
-      "context": "table-grid",
-      "code": "unsupported_capability",
-      "followUp": "ODT table grid edits",
-      "reason": "move the row to move all its cells together"
     },
     {
       "subject": "operation",

@@ -55,6 +55,7 @@ pub(crate) use edges::missing_border;
 mod definitions;
 pub(crate) mod find;
 mod formatting;
+mod grid;
 mod levels;
 pub(crate) mod link;
 pub(super) mod lists;
@@ -461,7 +462,8 @@ fn translate(
             staged
                 .table
                 .get_or_insert_with(Box::default)
-                .push(kind, index, key, coerced)?;
+                .push(kind, index, key, coerced)
+                .map_err(|err| err.with_property_wire(supplied))?;
             continue;
         }
         if let Some(slot) = formatting::slot(kind, index) {
@@ -1471,12 +1473,18 @@ pub(crate) fn add_with_limits<'p, 'n>(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     file.check_source()?;
+    if node.copy_source().is_some() {
+        return grid::add(file, &parent, Kind::Row, &node, limits);
+    }
     let kind = add_kind(node.kind_name()).ok_or_else(|| {
         refusal(
             Code::UnsupportedElement,
             "the element type is not an ODT element",
         )
     })?;
+    if matches!(kind, Kind::Column | Kind::Cell) {
+        return grid::add(file, &parent, kind, &node, limits);
+    }
     if kind == Kind::AbstractNum {
         let prepared = levels::prepare(file, node.props())?;
         let source = prepared.as_ref().unwrap_or(file);
@@ -1617,6 +1625,15 @@ pub(crate) fn add_with_limits<'p, 'n>(
     if formatting.is_empty() {
         formatting = paragraph_formatting(kind, node.props());
     }
+    format_added(commit, path, formatting, limits)
+}
+
+fn format_added(
+    commit: Commit,
+    path: Path<'static>,
+    formatting: Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<(Commit, Path<'static>)> {
     if formatting.is_empty() {
         return Ok((commit, path));
     }
@@ -1671,6 +1688,11 @@ pub(crate) fn remove_with_limits<'p>(
 ) -> Result<Commit> {
     file.check_source()?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if let [target] = nodes.as_slice()
+        && matches!(target.kind, Kind::Column | Kind::Cell)
+    {
+        return grid::remove(file, target, limits);
+    }
     if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
         return styles::modify(file, &nodes, None, limits);
     }
@@ -1754,7 +1776,18 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.check_source()?;
-    let node = body_node(file, &path)?;
+    let node = crate::path::resolve::get(&Nav::writing(file), &path)?;
+    if matches!(node.kind, Kind::Cell | Kind::Column | Kind::Row)
+        && let Some(commit) = grid::relocate(file, &node, &placement, limits)?
+    {
+        return Ok(commit);
+    }
+    if node.id().is_none() {
+        return Err(refusal(
+            Code::UnsupportedType,
+            "the ODT element is not part of the text body",
+        ));
+    }
     let id = node.id().unwrap_or(NodeId::BODY);
     let parent = match &placement {
         Placement::Before(anchor) | Placement::After(anchor) => {
