@@ -1259,7 +1259,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 K::Table,
                 "table",
                 &["table", "tbl"],
-                &[K::Body, K::Cell, K::Header, K::Footer, K::Footnote, K::Endnote],
+                &[
+                    K::Body,
+                    K::Cell,
+                    K::Header,
+                    K::Footer,
+                    K::Footnote,
+                    K::Endnote,
+                ],
                 &[K::Row, K::Column],
                 &[
                     "/body/tbl[N]",
