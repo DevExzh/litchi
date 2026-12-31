@@ -219,6 +219,31 @@ struct Step {
     most: AppendSize,
     /// What it adds, never too much.
     least: usize,
+    /// The most it can take away; `None` if it may replace text.
+    takes: Option<usize>,
+}
+
+/// The most that a step of its own can take away from the main part. A new
+/// table only adds. A dump gives each table setting once, and a setting
+/// replaces at most one short element that states the same property.
+fn taken(item: &BatchItem<'_>) -> Option<usize> {
+    const ELEMENT: usize = 64;
+    if is(item, &["table"]) {
+        return Some(0);
+    }
+    let path = item.path.as_deref()?;
+    let props = item.props.as_ref()?;
+    let last = path.rsplit('/').next()?;
+    let short = |key: &str| match key {
+        "align" => last.starts_with("p[") || last.starts_with("tbl["),
+        "valign" | "shd" => last.starts_with("tc["),
+        "header" => last.starts_with("tr["),
+        _ => false,
+    };
+    (item.command == "set"
+        && path.starts_with("/body/tbl[")
+        && props.iter().all(|(key, _)| short(key.as_str())))
+    .then(|| ELEMENT * props.len())
 }
 
 /// The table writer creates a grid and an empty paragraph in every cell.
@@ -244,8 +269,13 @@ fn table_markup(item: &BatchItem<'_>) -> Option<(usize, usize)> {
             .checked_add(grid.len().checked_mul(cols)?)?
             .checked_add(row.checked_mul(rows)?)?;
         // The 9360-twip grid has four-digit widths through nine columns.
-        let exact = (1..=9).contains(&cols) && item.parent.as_deref() == Some("/body");
-        return Some((if exact { most } else { 0 }, most));
+        // Narrower columns have at least one digit.
+        let least = match cols {
+            _ if item.parent.as_deref() != Some("/body") => 0,
+            1..=9 => most,
+            _ => most.saturating_sub(3 * cols * (rows + 1)),
+        };
+        return Some((least, most));
     }
     if item.command == "set" && props.len() == 1 && item.path.as_deref()?.contains("/tc[") {
         if let Some(value) = props.get(Key::wire("valign"))
@@ -305,6 +335,7 @@ impl Step {
             paragraphs: Some(0),
             most: AppendSize::default(),
             least: 0,
+            takes: taken(item),
         };
         if !is(item, &["paragraph", "run"]) {
             if let Some((least, most)) = table_markup(item) {
@@ -441,16 +472,17 @@ fn least_best(steps: &[Step]) -> usize {
     let (mut main, mut spent) = (0_usize, 0_usize);
     let mut open = false;
     for step in steps {
-        // A later edit may replace earlier markup. Use only the known
-        // additions before it when proving that a prefix cannot fit.
+        let before = main;
         if main != 0
             && matches!(step.kind, Kind::Whole)
             && step.least == 0
             && step.most.bytes() != 0
         {
-            break;
+            // A later edit may replace earlier text. Use only the known
+            // additions before it when proving that a prefix cannot fit.
+            let Some(takes) = step.takes else { break };
+            main = main.saturating_sub(takes);
         }
-        let before = main;
         main += step.least;
         // A buffer boundary definitely ends the preceding group.
         // A run at an unknown position may leave the group open.

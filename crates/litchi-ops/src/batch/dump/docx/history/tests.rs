@@ -99,7 +99,20 @@ impl Random {
                 let cell = format!("/body/tbl[{tables}]/tr[{rows}]/tc[{cols}]");
                 items.push(json!({"command": "add", "parent": "/body", "type": "table",
                     "props": {"rows": rows, "cols": cols, "align": "center"}}));
-                items.push(json!({"command": "set", "path": cell, "props": {"width": "821dxa"}}));
+                for (path, props) in [
+                    (cell.clone(), json!({"width": "821dxa"})),
+                    (cell.clone(), json!({"valign": "center"})),
+                    (cell.clone(), json!({"shd": "#FF0000"})),
+                    (format!("{cell}/p[1]"), json!({"align": "center"})),
+                    (
+                        format!("/body/tbl[{tables}]/tr[1]"),
+                        json!({"header": true}),
+                    ),
+                ] {
+                    if self.below(3) != 0 {
+                        items.push(json!({"command": "set", "path": path, "props": props}));
+                    }
+                }
                 for _ in 0..self.below(4) {
                     let props = self.props(true, large);
                     items.push(json!({"command": "add", "parent": format!("{cell}/p[1]"),
@@ -189,7 +202,7 @@ fn a_new_document_is_not_larger_than_assumed() {
     let [spent, ..] = check(&items, "one paragraph");
     let blank = (spent - EMPTY.len()) / 2;
     assert!(blank <= APPEND_BLANK, "{spent}");
-    for cols in [1, 5, 9, 10] {
+    for cols in [1, 5, 9, 10, 14, 40] {
         let items = parse(&[
             json!({"command":"meta","dumpVersion":2}),
             json!({"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":cols}}),
@@ -545,4 +558,60 @@ fn run_at_a_window_boundary_only_retains_its_inserted_bytes() {
     };
     assert_eq!(charge(3) - charge(2), steps[2].most.bytes());
     assert!(charge(4) <= grouped(&steps, mode));
+}
+
+#[test]
+fn a_formatted_early_table_does_not_cause_a_trial() {
+    let list = [
+        json!({"command":"meta","dumpVersion":2}),
+        json!({"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":100,"format":"decimal"}}),
+        json!({"command":"add","parent":"/numbering","type":"num","props":{"id":100,"abstractNumId":100}}),
+    ];
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    let set = |path: &str, props: Value| json!({"command":"set","path":path,"props":props});
+    let table = |cols: usize| json!({"command":"add","parent":"/body","type":"table","props":{"rows":4,"cols":cols}});
+    for (what, table) in [
+        ("plain", vec![table(4)]),
+        ("ten columns", vec![table(10)]),
+        ("fourteen columns", vec![table(14)]),
+        (
+            "centred table",
+            vec![table(4), set("/body/tbl[1]", json!({"align":"center"}))],
+        ),
+        (
+            "centred cell",
+            vec![
+                table(4),
+                set(&format!("{cell}/p[1]"), json!({"align":"center"})),
+            ],
+        ),
+        (
+            "cell in the middle",
+            vec![table(4), set(cell, json!({"valign":"center"}))],
+        ),
+    ] {
+        let mut items = list.to_vec();
+        items.extend(table);
+        for _ in 0..300 {
+            items.push(json!({"command":"add","parent":"/body","type":"paragraph",
+                "props":{"text":"word ".repeat(600)}}));
+            items.push(json!({"command":"add","parent":"/body","type":"paragraph",
+                "props":{"numId":100,"numLevel":"0","text":"List"}}));
+        }
+        items.push(json!({"command":"add","parent":"/","type":"header","props":{"text":"Report"}}));
+        let file = crate::create(FileFormat::Docx)
+            .unwrap()
+            .batch(&parse(&items), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let titled = file
+            .set("/", crate::Props::from_wire([("title", "Report")]))
+            .unwrap();
+        for source in [&file, &titled] {
+            REPLAYS.set(0);
+            let dump = source.dump().unwrap();
+            assert!(dump.items().len() > 600, "{what}");
+            assert_eq!(REPLAYS.get(), 0, "{what}");
+        }
+    }
 }
