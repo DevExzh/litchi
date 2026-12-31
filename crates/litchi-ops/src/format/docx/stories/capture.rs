@@ -89,7 +89,12 @@ impl Stories {
             let xml = block.xml_bytes();
             let unit = unit(block.kind());
             let ordinal = block.ordinal().get() + 1;
+            let before = losses.kinds[CHART.trailing_zeros() as usize].0;
             let mut flags = anchors(xml, losses, unit, ordinal);
+            if flags & CHART != 0 {
+                let n = losses.kinds[CHART.trailing_zeros() as usize].0 - before;
+                losses.charts.push((n, unit, ordinal));
+            }
             let skip = flags & OTHER != 0;
             let extra = flags & EXTRA;
             flags &= !(OTHER | EXTRA);
@@ -713,6 +718,7 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
+    pub(crate) charts: Vec<(usize, &'static str, usize)>,
     pub(crate) spans: bool,
     kinds: [(usize, &'static str, usize); 16],
     pub(crate) additional: bool,
@@ -762,7 +768,6 @@ impl Losses {
             (BOOKMARK, "bookmarks"),
             (LINK, "hyperlinks"),
             (FIELD, "fields"),
-            (CHART, "charts"),
             (DIAGRAM, "SmartArt diagrams"),
             (SMART_TAG, "blocks with smart tags"),
             (REVISION, "blocks with tracked changes"),

@@ -54,6 +54,11 @@ pub enum SeriesFormat {
     SliceColor(u32, crate::color::Argb),
     /// Fill of a data point, or its marker on a line, radar or scatter plot.
     PointColor(u32, crate::color::Argb),
+    /// Color columns and bars below the threshold with the first fill, and the rest with the second.
+    ColorRule(f64, crate::color::Argb, crate::color::Argb),
+    /// Remove a stored threshold and matching point fills.
+    #[doc(hidden)]
+    ClearColorRule(f64, crate::color::Argb, crate::color::Argb),
     /// Outline of a data point or its marker.
     PointLine(u32, crate::color::Argb),
     /// Offset of a pie or doughnut slice in percent.
@@ -102,6 +107,8 @@ impl SeriesFormat {
         matches!(
             self,
             Self::PointColor(..)
+                | Self::ColorRule(..)
+                | Self::ClearColorRule(..)
                 | Self::PointLine(..)
                 | Self::PointExplosion(..)
                 | Self::PointMarker(..)
