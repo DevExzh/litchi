@@ -3,7 +3,8 @@
 use super::super::structure::tracked::{Action, Insertion, Metadata};
 use super::{
     Assignment, Code, Commit, Docx, DocxEditor, Error, Kind, Node, Props, Result, Selection,
-    Setter, Target, TargetKind, WorkEdit, WriteSelection, element, text_box, wrapped,
+    Setter, Target, TargetKind, WorkEdit, WriteSelection, admit_assignments, apply_story, element,
+    property_error, wrapped,
 };
 use litchi_core::Position;
 use litchi_docx::document::{ElementPath, ElementStep};
@@ -20,15 +21,18 @@ pub(super) fn request<'a>(
     if let Some(meta) = &parsed.metadata {
         if nodes.iter().any(|n| {
             !matches!(n.kind, Kind::Paragraph | Kind::Run)
-                || text_box::inside(n)
-                || !n
-                    .address
-                    .steps()
-                    .first()
-                    .is_some_and(|s| s.kind == Kind::Body)
+                && !matches!(
+                    n.kind,
+                    Kind::Header
+                        | Kind::Footer
+                        | Kind::Footnote
+                        | Kind::Endnote
+                        | Kind::Comment
+                        | Kind::TextBox
+                )
         }) {
             return Err(meta.refusal(element::refusal(
-                "track changes on main-body paragraphs or runs",
+                "track changes on paragraphs or runs in a Word story",
             )));
         }
         if parsed.props.is_empty() {
@@ -177,48 +181,169 @@ impl Docx {
             targets.len(),
             &mut |writer, source, edit| {
                 let projected = both!(edit, |e| e.projected())?;
-                let xml = source.xml_bytes();
-                let mut edits = Vec::new();
-                for (target, path) in targets.iter().zip(&paths) {
-                    let changed;
-                    let (range, new) = match path {
-                        Owner::Element(path) => (
-                            source.element_range(path)?,
-                            &projected.xml_bytes()[projected.element_range(path)?],
-                        ),
-                        Owner::Wrapped(range) => {
-                            let scope =
-                                InScopeNamespaces::at_offset(xml, range.start, &Default::default())
-                                    .map_err(litchi_docx::Error::from)?;
-                            let Some(bytes) = wrapped::edit_run(
-                                &xml[range.clone()],
-                                &scope,
-                                assignments,
-                                command && target.kind == TargetKind::Run,
-                            )?
-                            else {
-                                continue;
-                            };
-                            changed = bytes;
-                            (range.clone(), changed.as_slice())
-                        },
-                    };
-                    let old = &xml[range.clone()];
-                    if old != new {
-                        let bytes = if target.kind == TargetKind::Paragraph
-                            && matches!(path, Owner::Element(_))
-                        {
-                            writer.paragraph(range.start, old, new)?
-                        } else {
-                            let mut out = Vec::new();
-                            writer.run(range.start, old, new, &mut out)?;
-                            out
-                        };
-                        edits.push((range, bytes));
-                    }
-                }
-                Ok(edits)
+                render(
+                    writer,
+                    source,
+                    &projected,
+                    &paths,
+                    assignments,
+                    targets[0].kind,
+                    command,
+                )
             },
         )
+    }
+}
+
+fn render(
+    writer: &mut super::super::structure::tracked::change::Writer<'_>,
+    source: &litchi_docx::document::Snapshot,
+    projected: &litchi_docx::document::Snapshot,
+    paths: &[Owner],
+    assignments: &[Assignment<'_>],
+    kind: TargetKind,
+    command: bool,
+) -> Result<Vec<(Range<usize>, Vec<u8>)>> {
+    let xml = source.xml_bytes();
+    let mut edits = Vec::new();
+    for path in paths {
+        let changed;
+        let (range, new) = match path {
+            Owner::Element(path) => (
+                source.element_range(path)?,
+                &projected.xml_bytes()[projected.element_range(path)?],
+            ),
+            Owner::Wrapped(range) => {
+                let scope = InScopeNamespaces::at_offset(xml, range.start, &Default::default())
+                    .map_err(litchi_docx::Error::from)?;
+                let Some(bytes) = wrapped::edit_run(
+                    &xml[range.clone()],
+                    &scope,
+                    assignments,
+                    command && kind == TargetKind::Run,
+                )?
+                else {
+                    continue;
+                };
+                changed = bytes;
+                (range.clone(), changed.as_slice())
+            },
+        };
+        let old = &xml[range.clone()];
+        if old != new {
+            let bytes = if kind == TargetKind::Paragraph && matches!(path, Owner::Element(_)) {
+                writer.paragraph(range.start, old, new)?
+            } else {
+                let mut out = Vec::new();
+                writer.run(range.start, old, new, &mut out)?;
+                out
+            };
+            edits.push((range, bytes));
+        }
+    }
+    Ok(edits)
+}
+impl Docx {
+    pub(super) fn set_tracked_story(
+        &self,
+        editor: DocxEditor,
+        nodes: &[Node<'_>],
+        props: &Props<'_>,
+        budget: usize,
+        meta: &Metadata,
+    ) -> Result<Commit> {
+        let kind = if nodes[0].kind == Kind::Run {
+            TargetKind::Run
+        } else {
+            TargetKind::Paragraph
+        };
+        let mut assignments = admit_assignments(kind, props)?;
+        validate(&assignments, meta)?;
+        self.resolve_effects(nodes, &mut assignments, None)?;
+        self.resolve_style_names(&mut assignments)?;
+        meta.in_story(self, editor, nodes, budget, &mut |tree, context| {
+            let mut paths = Vec::new();
+            for n in nodes {
+                let p = match n.kind {
+                    Kind::Run | Kind::Paragraph => context.position(n)?,
+                    _ if context.blocks.len() == 1 => Position::new(0),
+                    _ => {
+                        return Err(element::refusal(
+                            "select a paragraph to track changes in a story with several blocks",
+                        ));
+                    },
+                };
+                let mut path = ElementPath::new([ElementStep::Paragraph(p)]);
+                let paragraph = tree.source().paragraph(p).ok_or_else(|| {
+                    element::refusal("the story paragraph has no editable position")
+                })?;
+                let run = if kind == TargetKind::Run {
+                    n.address
+                        .steps()
+                        .last()
+                        .map(|s| Position::new(s.ordinal as usize))
+                } else if matches!(&assignments[..],[a] if a.setter().is_text()) {
+                    let runs = paragraph.addressable_runs()?;
+                    let mut visible = runs.iter().enumerate().filter(|(_, r)| {
+                        !r.is_removed() && !r.text().is_ok_and(|text| text.is_empty())
+                    });
+                    match (visible.next(), visible.next()) {
+                        (Some((i, r)), None)
+                            if r.text()? == paragraph.text()?
+                                && matches!(
+                                    paragraph.run_location(Position::new(i))?,
+                                    Some(litchi_docx::paragraph::RunLocation::Wrapped(_))
+                                ) =>
+                        {
+                            Some(Position::new(i))
+                        },
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(r) = run {
+                    if matches!(
+                        paragraph.run_location(r)?,
+                        Some(litchi_docx::paragraph::RunLocation::Wrapped(_))
+                    ) {
+                        let story = tree.story_within(std::slice::from_ref(&path))?;
+                        paths.push(Owner::Wrapped(story.wrapped_run_xml(0, r)?.ok_or_else(
+                            || element::refusal("the wrapped run is inside a field"),
+                        )?));
+                        continue;
+                    }
+                    for step in element::run_location(self, &paragraph, r.get())? {
+                        path = path.child(step);
+                    }
+                }
+                for assignment in &assignments {
+                    apply_story(tree, &path, kind, assignment)
+                        .map_err(|e| property_error(e, &assignment.key))?;
+                }
+                paths.push(Owner::Element(path));
+            }
+            let records = litchi_docx::revision::Reader::new(context.limits.revisions_value())
+                .main_xml(tree.source().xml_bytes())?;
+            meta.record(
+                &tree.source().shared_xml()?,
+                tree.source().word_namespace(),
+                context.limits,
+                budget,
+                &records,
+                context.allocate,
+                &mut |writer| {
+                    render(
+                        writer,
+                        tree.source(),
+                        tree.projected(),
+                        &paths,
+                        &assignments,
+                        kind,
+                        false,
+                    )
+                },
+            )
+        })
     }
 }
