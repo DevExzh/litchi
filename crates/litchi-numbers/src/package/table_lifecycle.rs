@@ -97,8 +97,10 @@ pub enum Refusal {
         columns: u32,
     },
     /// The workbook has no table whose structure a new table can copy, and
-    /// its theme no table style preset to build one from.
-    #[error("the workbook has no table to copy and its theme no table style preset")]
+    /// its theme has no unambiguous table style preset to build one from.
+    #[error(
+        "the first table needs a consistent table style preset. Choose a theme with a table style in Numbers"
+    )]
     NoTemplate,
     /// This edit already holds its single operation.
     #[error("a table-lifecycle operation is already staged")]
@@ -209,7 +211,7 @@ impl Edit<'_> {
     /// Stage a new empty table named `name` with `rows` rows and `columns`
     /// columns, appended after the sheet's drawables. Its structure (styles,
     /// header rows and columns, sizes) is copied from the workbook's first
-    /// table.
+    /// table. With no tables left, the first table uses the workbook theme.
     ///
     /// # Errors
     ///

@@ -334,7 +334,7 @@ const THEME_TABLE_PRESETS: [u32; 3] = [1, 200, 1];
 
 /// The first table preset of the theme object `theme` and the styles its
 /// network names (the host's `theme_table_style`), or `None` when the theme
-/// has no table preset.
+/// has no preset or its saved versions disagree on the selected styles.
 ///
 /// # Errors
 ///
@@ -365,10 +365,24 @@ pub fn theme_styles<P: TableLeaf>(
     };
     let preset_data = payload(preset, Some(graph::PRESET_MESSAGE_TYPE))?;
     let network = graph::preset_network(&preset_data).map_err(write_fault)?;
-    let network_data = payload(network, Some(graph::STYLE_NETWORK_MESSAGE_TYPE))?;
     let position = u32::try_from(position).map_err(|_error| Fault::Invalid)?;
-    let styles =
-        graph::preset_styles(preset, position, &preset_data, &network_data).map_err(write_fault)?;
+    // Numbers stores a current and a compatibility network on the same
+    // object. Their extended style slots differ. Only use the preset if
+    // every version agrees on the styles the new model will reference.
+    let mut styles = None;
+    for message in &working.object(network)?.messages {
+        if message.type_ == graph::STYLE_NETWORK_MESSAGE_TYPE {
+            let candidate = graph::preset_styles(preset, position, &preset_data, &message.data)
+                .map_err(write_fault)?;
+            if styles
+                .replace(candidate)
+                .is_some_and(|old| old != candidate)
+            {
+                return Ok(None);
+            }
+        }
+    }
+    let styles = styles.ok_or(Fault::Invalid)?;
     for identifier in styles.objects() {
         working.locate(identifier)?.ok_or(Fault::Invalid)?;
     }

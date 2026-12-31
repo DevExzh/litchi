@@ -115,3 +115,45 @@ fn crossing_a_tile_boundary_in_either_batch_mode() {
         );
     }
 }
+
+#[test]
+fn first_table_uses_the_theme_after_the_last_table_is_removed() {
+    for file in [
+        create(FileFormat::Numbers).unwrap(),
+        open_bytes(BASIC.to_vec()).unwrap(),
+    ] {
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/sheet[1]/table[1]".into());
+        let path = "/sheet[1]/table[1]/B257";
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file
+                .batch(
+                    [
+                        remove.clone(),
+                        table(257),
+                        set(path, "value", "replacement"),
+                    ],
+                    mode,
+                )
+                .unwrap();
+            assert!(
+                batch
+                    .value()
+                    .iter()
+                    .all(|r| matches!(r, ItemResult::Applied(_)))
+            );
+            let reopened = open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+            check(&reopened, path, "value", "replacement");
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}

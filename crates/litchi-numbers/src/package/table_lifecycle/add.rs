@@ -84,6 +84,9 @@ fn theme_styles(working: &Working<'_>) -> Result<fresh::Styles, Error> {
     let document = working.object(1)?;
     let index = structure::document_message(document)?;
     let theme = references::identifiers(&document.messages[index].data, &[DOCUMENT_THEME_FIELD])?;
+    if theme.is_empty() {
+        return Err(Error::Refused(super::Refusal::NoTemplate));
+    }
     let [theme] = theme.as_slice() else {
         return Err(Error::InvalidSource);
     };

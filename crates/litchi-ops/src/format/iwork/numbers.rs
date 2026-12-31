@@ -186,11 +186,11 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         subject: Subject::OperationWire {
             verb: "add",
             element: "table",
-            context: "a workbook without a table or a usable table style preset",
+            context: "a workbook with no tables and no usable first table style preset",
         },
         code: Code::UnsupportedCapability,
         follow_up: "use a workbook with a table or a compatible theme",
-        reason: "The first table needs a table style preset from the workbook theme. Other tables can copy an existing table.",
+        reason: "The first table uses the first table style preset in the workbook theme. Its style references must agree across versions.",
     },
     GapSpec {
         subject: Subject::OperationWire {
