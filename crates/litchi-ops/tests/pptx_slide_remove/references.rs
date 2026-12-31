@@ -338,3 +338,26 @@ fn linked_removals_use_one_commit_and_keep_each_warning_in_order() {
     assert_eq!(texts(partial.file()), ["C"]);
     assert!(matches!(&partial.value()[1],litchi_ops::ItemResult::Failed(e) if e.item()==Some(1)));
 }
+
+#[test]
+fn linked_batches_preserve_relationship_spellings_and_refuse_unresolved_targets() {
+    let items = [batch_remove("/slide[2]"), batch_remove("/slide[1]")];
+    for jump in ["./slide2.xml", "SLIDE2.xml"] {
+        let file = with_paths(linked(), jump, "Slides/Slide2.xml");
+        let changes = file.batch(items.clone(), BatchMode::Atomic).unwrap();
+        assert!(
+            changes
+                .patch()
+                .inverse()
+                .apply(changes.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+    }
+    let file = with_paths(linked(), "slid%652.xml", "slides/slide2.xml");
+    let error = file.batch(items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(0));
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+}

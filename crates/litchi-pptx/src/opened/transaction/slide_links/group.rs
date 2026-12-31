@@ -38,7 +38,21 @@ impl Edit {
         let mut steps = Vec::with_capacity(positions.len());
         let mut ids = HashSet::new();
         let mut deleted = Vec::with_capacity(positions.len());
-        let mut layouts = HashSet::new();
+        let presentation = crate::Presentation::new(
+            crate::parts::PresentationPart::from_part(main).ok()?,
+            package,
+        );
+        let registered = presentation.slide_layouts().ok()?;
+        let layouts: HashSet<_> = registered
+            .iter()
+            .map(|layout| layout.part().part().partname())
+            .collect();
+        // Check source payloads before cloning the working graph. Commit
+        // admits the exact patch, including relationship and metadata bytes.
+        let mut room = source
+            .limits
+            .max_patch_bytes()
+            .checked_sub(main.blob().len())?;
         let mut dependents = false;
         for &at in positions {
             let index = order.remove(at)?;
@@ -46,17 +60,16 @@ impl Edit {
             steps.push((index, order.get(at)));
             let slide = &self.slides[index];
             let part = package.get_part(&slide.part_name).ok()?;
+            room = room.checked_sub(part.blob().len())?;
             crate::parts::validate_content_type(part, super::ct::PML_SLIDE).ok()?;
             remove_plan::validate_removal_slide_surface(part.blob()).ok()?;
             let layout = remove_plan::dependency_free_layout(package, part).ok()?;
             if !layouts.contains(&layout) {
-                crate::opened::copy_plan::validate_registered_layout(package, main, &layout)
-                    .ok()?;
-                layouts.insert(layout);
+                return None;
             }
             dependents |= owned_parts::may_own(part.rels());
             deleted.push(slide.part_name.clone());
-            ids.insert(slide.relationship_id.as_str());
+            ids.insert(source.slides[index].relationship_id.as_str());
         }
         remove_plan::validate_presentation_bindings(
             main.blob(),
@@ -75,6 +88,9 @@ impl Edit {
         } else {
             owned_parts::Owned::none()
         };
+        for part in owned.parts() {
+            room = room.checked_sub(package.get_part(part).ok()?.blob().len())?;
+        }
         let index: HashMap<_, _> = self
             .slides
             .iter()
@@ -86,12 +102,17 @@ impl Edit {
         for part in std::iter::once(None).chain(package.iter_parts().map(Some)) {
             let rels = part.map_or(package.rels(), |p| p.rels());
             budget = budget.checked_sub(rels.len())?;
+            let mut charged = false;
             for rel in rels.iter().filter(|r| !r.is_external()) {
                 if rel.target_query().is_some() || rel.target_fragment().is_some() {
                     return None;
                 }
                 let target = rel.target_partname().ok()?;
                 let Some(&to) = index.get(&PartNameKey::from(&target)) else {
+                    // Never lose a jump whose destination could not be resolved.
+                    if crate::parts::is_relationship_type(rel.reltype(), rt::SLIDE, "slide") {
+                        return None;
+                    }
                     continue;
                 };
                 if !selected[to] {
@@ -104,8 +125,13 @@ impl Edit {
                 if from == root && rel.r_id() == self.slides[to].relationship_id {
                     owners += 1;
                 } else if let Some(&sender) = index.get(&PartNameKey::from(from)) {
+                    if !selected[sender] && !charged {
+                        room = room.checked_sub(package.get_part(from).ok()?.blob().len())?;
+                        charged = true;
+                    }
                     incoming[to].push(sender);
-                } else if !owned.contains(from)
+                } else if part?.content_type() != super::ct::PML_NOTES_SLIDE
+                    || !owned.contains(from)
                     || !package.get_part(&target).ok()?.rels().iter().any(|r| {
                         !r.is_external()
                             && r.reltype() == rt::NOTES_SLIDE
@@ -168,7 +194,7 @@ impl Edit {
             order.remove(at)?;
         }
         let part = self.working.get_part_mut(root).ok()?;
-        for id in ids {
+        for id in &ids {
             part.rels_mut().remove(id)?;
         }
         part.set_blob(updated);
@@ -176,8 +202,8 @@ impl Edit {
         if self.working.remove_parts(&deleted) != deleted.len() {
             return None;
         }
-        let mut remove = selected.into_iter();
-        self.slides.retain(|_| !remove.next().unwrap_or(false));
+        self.slides
+            .retain(|s| !ids.contains(s.relationship_id.as_str()));
         Some((self.commit().ok()?, warnings))
     }
 }
