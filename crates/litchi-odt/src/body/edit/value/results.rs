@@ -1,57 +1,7 @@
-//! Invalidate Writer formula results in dependency order. The ODS index
-//! uses the same range bucketing rule. Writer references are relative to
-//! a table identity and span stored Writer cells, not worksheet addresses.
+//! Invalidate Writer formula results in dependency order.
 
 use super::super::{Fragment, Replacement};
-use super::{
-    Body, BodyEdits, Kind, Node, NodeId, Ns, Result,
-    formula::{Address, Area, Grid},
-};
-use std::collections::{BTreeSet, HashMap, HashSet};
-
-type Bucket = (NodeId, [u32; 2], [usize; 2]);
-
-#[derive(Default)]
-struct Readers {
-    scales: Vec<[u32; 2]>,
-    blocks: HashMap<Bucket, Vec<(Area, NodeId)>>,
-}
-
-impl Readers {
-    fn add(&mut self, area: Area, id: NodeId) {
-        let lo = area.first;
-        let hi = area.last;
-        let scale = [hi.row - lo.row, hi.col - lo.col].map(|n| usize::BITS - n.leading_zeros());
-        if !self.scales.contains(&scale) {
-            self.scales.push(scale);
-        }
-        for row in lo.row >> scale[0]..=hi.row >> scale[0] {
-            for col in lo.col >> scale[1]..=hi.col >> scale[1] {
-                self.blocks
-                    .entry((lo.table, scale, [row, col]))
-                    .or_default()
-                    .push((area, id));
-            }
-        }
-    }
-
-    fn visit(&mut self, at: Address, hit: &mut dyn FnMut(NodeId)) {
-        for &scale in &self.scales {
-            let key = (at.table, scale, [at.row >> scale[0], at.col >> scale[1]]);
-            if let Some(block) = self.blocks.get_mut(&key) {
-                block.retain(|&(range, id)| {
-                    if range.contains(at) {
-                        hit(id);
-                        false
-                    } else {
-                        true
-                    }
-                });
-            }
-        }
-    }
-}
-
+use super::{Body, BodyEdits, Kind, Node, NodeId, Ns, Result, formula::Grid};
 fn owner(mut node: Node<'_>) -> Option<Node<'_>> {
     loop {
         match node.kind() {
@@ -96,9 +46,10 @@ impl BodyEdits {
 
     // Compare the original row order with the order the splice writer
     // will publish. A move stops shifting addresses at its second edge.
-    fn shifted(&self, body: Body<'_>) -> BTreeSet<(NodeId, usize)> {
-        let mut changed = BTreeSet::new();
-        for table in body.nodes().filter(|n| n.kind() == Kind::Table) {
+    fn shifted(&self, body: Body<'_>) -> Vec<(usize, usize)> {
+        let mut changed = Vec::new();
+        let tables = body.nodes().filter(|n| n.kind() == Kind::Table);
+        for (place, table) in tables.enumerate() {
             let renamed = self.nodes.get(&table.id().0).is_some_and(|edit| {
                 matches!(edit.replacement, Some(Replacement::Remove))
                     || edit.attributes.iter().any(|(ns, key, v)| {
@@ -125,7 +76,7 @@ impl BodyEdits {
                     .get(&row.id().0)
                     .and_then(|edit| edit.replacement.as_ref());
                 if renamed || replacement.is_some() || offset != 0 {
-                    changed.insert((table.id(), index));
+                    changed.push((place, index));
                 }
                 if matches!(replacement, Some(Replacement::Remove)) {
                     offset -= 1;
@@ -173,11 +124,21 @@ impl BodyEdits {
         let shifted = if structure {
             self.shifted(body)
         } else {
-            BTreeSet::new()
+            Vec::new()
         };
         let grid = Grid::of(body);
-        let mut readers = Readers::default();
-        let mut stale = HashSet::new();
+        // The ranges that formulas with a kept result read. Each is dropped
+        // when a cell in it changes.
+        let mut readers = Vec::new();
+        let mut stale = Vec::new();
+        let mut marked = vec![false; body.tree().len()];
+        let mut mark = |id: NodeId| {
+            let new = !std::mem::replace(&mut marked[id.0 as usize], true);
+            if new {
+                stale.push(id);
+            }
+            new
+        };
         let mut pending = Vec::new();
         let mut changes = Vec::new();
         for cell in body.nodes().filter(|c| c.kind() == Kind::Cell) {
@@ -201,18 +162,17 @@ impl BodyEdits {
                 if let Some((reference, _)) = token.split_once('>')
                     && let Some(area) = grid.area(at.table, reference)
                 {
+                    let next =
+                        shifted.partition_point(|&row| row < (area.first.table, area.first.row));
                     if shifted
-                        .range(
-                            (area.first.table, area.first.row)..=(area.last.table, area.last.row),
-                        )
-                        .next()
-                        .is_some()
+                        .get(next)
+                        .is_some_and(|&row| row <= (area.last.table, area.last.row))
                     {
-                        if stale.insert(id) {
+                        if mark(id) {
                             changes.push((usize::MAX, id));
                         }
                     } else if grid.cell(area.first).is_some() && grid.cell(area.last).is_some() {
-                        readers.add(area, id);
+                        readers.push((area, id));
                     }
                 }
             }
@@ -230,12 +190,13 @@ impl BodyEdits {
             pending.push(id);
             while let Some(id) = pending.pop() {
                 if let Some(at) = grid.address(id) {
-                    readers.visit(at, &mut |next| {
-                        if self.inputs.get(&next).copied().unwrap_or(0) < order
-                            && stale.insert(next)
+                    readers.retain(|&(area, next)| {
+                        let hit = area.contains(at);
+                        if hit && self.inputs.get(&next).copied().unwrap_or(0) < order && mark(next)
                         {
                             pending.push(next);
                         }
+                        !hit
                     });
                 }
             }

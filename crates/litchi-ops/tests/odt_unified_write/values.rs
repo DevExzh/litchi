@@ -789,3 +789,6 @@ fn a_large_typed_table_can_share_the_replay_budget_with_body_paragraphs() {
         assert_eq!(text(copy.file(), "/body/p[801]"), "word");
     }
 }
+
+#[path = "values/references.rs"]
+mod references;

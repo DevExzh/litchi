@@ -167,13 +167,24 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         metadata::limits::settle_tail(out, before);
     }
     if !out.values.levels.is_empty() {
-        out.items[start..].sort_by_key(|item| {
-            item.path
-                .as_deref()
-                .and_then(|path| out.values.levels.get(path))
-                .copied()
-                .unwrap_or(0)
-        });
+        let mut order: Vec<_> = out.items[start..]
+            .iter()
+            .enumerate()
+            .map(|(place, item)| {
+                let level = item
+                    .path
+                    .as_deref()
+                    .and_then(|path| out.values.levels.get(path));
+                (level.copied().unwrap_or(0), place)
+            })
+            .collect();
+        order.sort_unstable();
+        let mut items: Vec<_> = out.items.drain(start..).map(Some).collect();
+        out.items.extend(
+            order
+                .into_iter()
+                .filter_map(|(_, place)| items[place].take()),
+        );
     }
     if omitted || out.items.len() - before < count {
         metadata::warn(

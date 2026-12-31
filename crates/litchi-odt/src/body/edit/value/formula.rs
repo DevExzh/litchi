@@ -2,19 +2,27 @@
 //! Resolve both endpoints against the original table, once per document.
 
 use super::{Body, Kind, Node, NodeId, Ns};
-use std::collections::HashMap;
-
 #[derive(Debug, Default)]
-pub(in crate::body) struct Grid {
-    names: HashMap<String, Option<NodeId>>,
-    rows: HashMap<NodeId, Vec<Vec<NodeId>>>,
-    positions: HashMap<NodeId, Address>,
-    levels: std::sync::OnceLock<HashMap<NodeId, usize>>,
+struct Table {
+    name: String,
+    rows: Vec<Vec<NodeId>>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+/// The cells of all tables under the addresses that Writer gives them.
+#[derive(Debug, Default)]
+pub(in crate::body) struct Grid {
+    tables: Vec<Table>,
+    /// In the order of the addresses.
+    cells: Vec<(Address, NodeId)>,
+    /// One more than the place in `cells` for each node, or zero.
+    places: Vec<u32>,
+    levels: std::sync::OnceLock<Vec<u32>>,
+}
+
+/// The table is its place among all tables of the document.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub(super) struct Address {
-    pub table: NodeId,
+    pub table: usize,
     pub row: usize,
     pub col: usize,
 }
@@ -33,35 +41,76 @@ impl Area {
     }
 }
 
+fn span(cell: Node<'_>, name: &str) -> usize {
+    if !cell.start_tag().contains("spanned") {
+        return 1;
+    }
+    cell.raw_attribute(Ns::Table, name)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1)
+        .max(1)
+}
+
 impl Grid {
     fn build(body: Body<'_>) -> Self {
-        let mut grid = Self::default();
-        for table in body.nodes().filter(|n| n.kind() == Kind::Table) {
-            let id = table.id();
-            if let Some(name) = table.raw_attribute(Ns::Table, "name") {
-                grid.names
-                    .entry(name.into_owned())
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(id));
-            }
-            let mut rows = Vec::new();
-            for row in table.children().filter(|r| r.kind() == Kind::Row) {
+        let mut grid = Self {
+            places: vec![0; body.tree().len()],
+            ..Self::default()
+        };
+        for node in body.nodes().filter(|n| n.kind() == Kind::Table) {
+            let mut table = Table {
+                name: node
+                    .raw_attribute(Ns::Table, "name")
+                    .map_or_else(String::new, |name| name.into_owned()),
+                rows: Vec::new(),
+            };
+            // Column, width and last row of the cells that reach further down.
+            let mut tall = Vec::<(usize, usize, usize)>::new();
+            for (row, node) in node
+                .children()
+                .filter(|r| r.kind() == Kind::Row)
+                .enumerate()
+            {
+                tall.retain(|&(_, _, last)| last >= row);
                 let mut cells = Vec::new();
-                for cell in row
+                let mut skip = 0;
+                for (stored, cell) in node
                     .children()
                     .filter(|c| matches!(c.kind(), Kind::Cell | Kind::CoveredCell))
+                    .enumerate()
                 {
-                    let pos = Address {
-                        table: id,
-                        row: rows.len(),
+                    let covered = cell.kind() == Kind::CoveredCell;
+                    // Writer joins cells side by side and does not count the
+                    // covered ones, but it counts those below a tall cell.
+                    if covered && skip != 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    let width = if covered {
+                        tall.iter()
+                            .find(|(col, _, _)| *col == stored)
+                            .map_or(1, |(_, width, _)| *width)
+                    } else {
+                        let width = span(cell, "number-columns-spanned");
+                        let height = span(cell, "number-rows-spanned");
+                        if height > 1 {
+                            tall.push((stored, width, row.saturating_add(height - 1)));
+                        }
+                        width
+                    };
+                    skip = width - 1;
+                    let at = Address {
+                        table: grid.tables.len(),
+                        row,
                         col: cells.len(),
                     };
-                    grid.positions.insert(cell.id(), pos);
+                    grid.cells.push((at, cell.id()));
+                    grid.places[cell.id().0 as usize] = grid.cells.len() as u32;
                     cells.push(cell.id());
                 }
-                rows.push(cells);
+                table.rows.push(cells);
             }
-            grid.rows.insert(id, rows);
+            grid.tables.push(table);
         }
         grid
     }
@@ -72,15 +121,30 @@ impl Grid {
             .get_or_init(|| Box::new(Self::build(body)))
     }
     pub(super) fn address(&self, id: NodeId) -> Option<Address> {
-        self.positions.get(&id).copied()
+        self.place(id).map(|place| self.cells[place].0)
+    }
+    fn place(&self, id: NodeId) -> Option<usize> {
+        (*self.places.get(id.0 as usize)? as usize).checked_sub(1)
     }
     pub(super) fn cell(&self, at: Address) -> Option<NodeId> {
-        self.rows.get(&at.table)?.get(at.row)?.get(at.col).copied()
+        self.tables
+            .get(at.table)?
+            .rows
+            .get(at.row)?
+            .get(at.col)
+            .copied()
     }
 
-    fn point(&self, table: NodeId, s: &str) -> Option<Address> {
+    fn point(&self, table: usize, s: &str) -> Option<Address> {
         let (table, local) = if let Some((name, local)) = s.rsplit_once('.') {
-            (self.names.get(name).copied().flatten()?, local)
+            {
+                let mut named = (0..self.tables.len()).filter(|&i| self.tables[i].name == name);
+                let table = named.next()?;
+                if named.next().is_some() {
+                    return None;
+                }
+                (table, local)
+            }
         } else {
             (table, s)
         };
@@ -98,7 +162,7 @@ impl Grid {
             col: col - 1,
         })
     }
-    pub(super) fn area(&self, table: NodeId, text: &str) -> Option<Area> {
+    pub(super) fn area(&self, table: usize, text: &str) -> Option<Area> {
         let (from, to) = text
             .split_once(':')
             .map_or((text, None), |(a, b)| (a, Some(b)));
@@ -108,8 +172,19 @@ impl Grid {
         } else {
             first
         };
-        (first.table == last.table && first.row <= last.row && first.col <= last.col)
-            .then_some(Area { first, last })
+        // Writer also reads a range from its other corners.
+        (first.table == last.table).then(|| Area {
+            first: Address {
+                table: first.table,
+                row: first.row.min(last.row),
+                col: first.col.min(last.col),
+            },
+            last: Address {
+                table: first.table,
+                row: first.row.max(last.row),
+                col: first.col.max(last.col),
+            },
+        })
     }
 }
 
@@ -226,61 +301,58 @@ impl Node<'_> {
 // A later formula can be an input of an earlier one. Compute levels only
 // for dumps that need them. A cycle has no valid cache publication order.
 impl Grid {
-    fn levels(&self, body: Body<'_>) -> HashMap<NodeId, usize> {
-        let formulas = body
-            .nodes()
-            .filter(|n| {
-                n.kind() == Kind::Cell && n.start_tag().contains(":formula") && n.has_cell_formula()
-            })
-            .filter_map(|n| {
-                let at = self.address(n.id())?;
-                Some(((at.table, at.row, at.col), n.id()))
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let mut readers = HashMap::<NodeId, Vec<NodeId>>::new();
-        let mut counts = HashMap::new();
+    /// The level of each entry of `cells`, or zero.
+    fn levels(&self, body: Body<'_>) -> Vec<u32> {
+        let formula = |place: usize| {
+            body.node(self.cells[place].1)
+                .filter(|n| n.start_tag().contains(":formula") && n.has_cell_formula())
+        };
+        let formulas: Vec<usize> = (0..self.cells.len())
+            .filter(|&place| formula(place).is_some())
+            .collect();
+        let mut levels = vec![0; self.cells.len()];
+        let mut readers = vec![Vec::<usize>::new(); formulas.len()];
+        let mut counts = vec![0usize; formulas.len()];
         let mut ready = Vec::new();
         let mut budget = 1_000_000_usize;
-        for (&(table, _, _), &id) in &formulas {
-            let mut count = 0usize;
-            let Some(expr) = body.node(id).and_then(Node::cell_formula) else {
+        for (index, &place) in formulas.iter().enumerate() {
+            let Some(expr) = formula(place).and_then(Node::cell_formula) else {
+                counts[index] = 1;
                 continue;
             };
+            let table = self.cells[place].0.table;
             for reference in expr.split('<').skip(1).filter_map(|s| s.split_once('>')) {
                 let Some(area) = self.area(table, reference.0) else {
                     continue;
                 };
-                let a = area.first;
-                let b = area.last;
-                for (&(_, _, c), &input) in
-                    formulas.range((a.table, a.row, a.col)..=(b.table, b.row, b.col))
-                {
+                let from = formulas.partition_point(|&p| self.cells[p].0 < area.first);
+                for (input, &place) in formulas.iter().enumerate().skip(from) {
+                    let at = self.cells[place].0;
+                    if at > area.last {
+                        break;
+                    }
                     if budget == 0 {
-                        return HashMap::new();
+                        return Vec::new();
                     }
                     budget -= 1;
-                    if c >= a.col && c <= b.col {
-                        readers.entry(input).or_default().push(id);
-                        count += 1;
+                    if area.contains(at) {
+                        readers[input].push(index);
+                        counts[index] += 1;
                     }
                 }
             }
-            if count == 0 {
-                ready.push(id);
+            if counts[index] == 0 {
+                ready.push(index);
             }
-            counts.insert(id, count);
         }
-        let mut levels = HashMap::new();
         let mut depth = 1;
         while !ready.is_empty() {
-            for id in std::mem::take(&mut ready) {
-                levels.insert(id, depth);
-                for input in readers.remove(&id).unwrap_or_default() {
-                    if let Some(n) = counts.get_mut(&input) {
-                        *n -= 1;
-                        if *n == 0 {
-                            ready.push(input);
-                        }
+            for index in std::mem::take(&mut ready) {
+                levels[formulas[index]] = depth;
+                for reader in std::mem::take(&mut readers[index]) {
+                    counts[reader] -= 1;
+                    if counts[reader] == 0 {
+                        ready.push(reader);
                     }
                 }
             }
@@ -299,8 +371,10 @@ impl Node<'_> {
         let grid = Grid::of(self.body());
         grid.levels
             .get_or_init(|| grid.levels(self.body()))
-            .get(&self.id())
+            .get(grid.place(self.id())?)
             .copied()
+            .filter(|level| *level != 0)
+            .map(|level| level as usize)
     }
 }
 
