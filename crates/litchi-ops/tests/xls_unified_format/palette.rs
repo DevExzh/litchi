@@ -1,0 +1,127 @@
+//! Palette allocation on fresh and Excel-authored worksheets.
+use super::{FileFormat, Props, appearance_book, fixture, open_owner, property};
+use litchi_ops::{BatchItem, BatchMode, ItemResult, Key, create};
+use litchi_xls::writer::book::{Color, Font, write};
+
+fn colors(path: &str, font: &str, fill: &str) -> BatchItem<'static> {
+    let mut set = BatchItem::new("set");
+    set.path = Some(path.to_owned().into());
+    set.props = Some(
+        Props::new()
+            .with(Key::wire("font.color"), font.to_owned())
+            .with(Key::wire("fill"), fill.to_owned()),
+    );
+    set
+}
+
+#[test]
+fn new_entries_are_private_and_reused_on_replay() {
+    let excel =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    for (bytes, sheet) in [(fixture(), "Data"), (excel.to_vec(), "Sheet1")] {
+        let book = open_owner(&bytes, false);
+        let path = format!("/{sheet}/A1");
+        let other = format!("/{sheet}/A2");
+        let props = colors(&path, "#123456", "#432165").props.unwrap();
+        let first = book.set(&path, props.clone()).unwrap();
+        let saved = first.to_bytes().unwrap();
+        assert_eq!(first.set(&path, props).unwrap().to_bytes().unwrap(), saved);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let change = book
+                .batch(
+                    [
+                        colors(&path, "#123456", "#432165"),
+                        colors(&other, "#432165", "#123456"),
+                        colors(&path, "#654321", "#ACACAC"),
+                        colors(&path, "#123456", "#432165"),
+                    ],
+                    mode,
+                )
+                .unwrap();
+            let dump = change.file().dump().unwrap();
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            for file in [change.file(), replay.file()] {
+                assert_eq!(
+                    property(file, &path, "font.color").as_deref(),
+                    Some("#123456")
+                );
+                assert_eq!(property(file, &path, "fill").as_deref(), Some("#432165"));
+                assert_eq!(
+                    property(file, &other, "font.color").as_deref(),
+                    Some("#432165")
+                );
+                assert_eq!(property(file, &other, "fill").as_deref(), Some("#123456"));
+            }
+            assert_eq!(
+                change
+                    .patch()
+                    .inverse()
+                    .apply(change.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn a_full_palette_reports_both_colors_and_preserves_the_font_table() {
+    let mut source = appearance_book();
+    for slot in 8..64 {
+        source.styles.fonts.push(Font {
+            color: Color::Indexed(slot),
+            ..Font::default()
+        });
+    }
+    let bytes = write(&source).unwrap().package.to_bytes().unwrap();
+    let book = open_owner(&bytes, true);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let change = book
+            .batch(
+                [
+                    colors("/Data/A1", "#FE0100", "#00FD00"),
+                    colors("/Data/A1", "#FE0100", "#00FD00"),
+                ],
+                mode,
+            )
+            .unwrap();
+        for result in change.value() {
+            let ItemResult::Applied(applied) = result else {
+                panic!("{result:?}")
+            };
+            for (from, to) in [("#FE0100", "#FF0000"), ("#00FD00", "#00FF00")] {
+                assert!(
+                    applied
+                        .warnings
+                        .iter()
+                        .any(|w| w.message().contains(from) && w.message().contains(to)),
+                    "{:?}",
+                    applied.warnings
+                );
+            }
+        }
+        assert_eq!(
+            property(change.file(), "/Data/A1", "font.color").as_deref(),
+            Some("#FF0000")
+        );
+        assert_eq!(
+            property(change.file(), "/Data/A1", "fill").as_deref(),
+            Some("#00FF00")
+        );
+        assert_eq!(
+            change
+                .patch()
+                .inverse()
+                .apply(change.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
