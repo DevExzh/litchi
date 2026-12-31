@@ -242,16 +242,184 @@ fn a_blocked_merge_preserves_headings_and_allows_an_independent_tab_rename() {
             .with(Key::wire("mErGe"), "A1:B1")
             .with(Key::wire("name"), "Data"),
     );
-    for file in [
-        book.set(SHEET, props! {Key::wire("protect") => true})
-            .unwrap(),
-        book.apply(table).unwrap().into_file(),
+    let file = book.apply(table).unwrap().into_file();
+    let protected = file
+        .set(SHEET, props! {Key::wire("protect") => true})
+        .unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    assert_eq!(
+        protected.apply_with(&command, &options).unwrap_err().code(),
+        Code::DocumentProtected
+    );
+
+    let result = file
+        .apply_with(&command, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(result.value().warnings[0].property_wire(), Some("mErGe"));
+    assert_eq!(text(result.file(), "/Data/B1"), "follower");
+}
+
+#[test]
+fn protected_merge_and_unmerge_fail_even_in_warning_mode() {
+    let book = open_owner(&follower_fixture(), false)
+        .apply(merge(RANGE_D1_E2, true))
+        .unwrap()
+        .into_file()
+        .set(SHEET, props! {Key::wire("protect") => true})
+        .unwrap();
+    let before = book.to_bytes().unwrap();
+    for item in [
+        merge(RANGE_A1_B2, true),
+        merge(RANGE_D1_E2, false),
+        merge("/Sheet1/D1:D2", false),
+        set(
+            RANGE_F1_G2,
+            Props::new()
+                .with(Key::wire("font.bold"), true)
+                .with(Key::wire("merge"), true),
+        ),
+        set(
+            SHEET,
+            Props::new()
+                .with(Key::wire("merge"), "A1:B1")
+                .with(Key::wire("name"), "Data"),
+        ),
     ] {
-        let result = file
-            .apply_with(&command, &Options::new().unsupported(Unsupported::Warn))
-            .unwrap();
-        assert_eq!(result.value().warnings.len(), 1);
-        assert_eq!(result.value().warnings[0].property_wire(), Some("mErGe"));
-        assert_eq!(text(result.file(), "/Data/B1"), "follower");
+        assert_eq!(
+            book.apply(&item).unwrap_err().code(),
+            Code::DocumentProtected
+        );
+        let options = Options::new().unsupported(Unsupported::Warn);
+        assert_eq!(
+            book.apply_with(&item, &options).unwrap_err().code(),
+            Code::DocumentProtected
+        );
+        assert_eq!(
+            book.batch_with([&item], &options).unwrap_err().code(),
+            Code::DocumentProtected
+        );
+        assert_eq!(
+            book.batch_with([&item], &options.mode(BatchMode::BestEffort))
+                .unwrap_err()
+                .code(),
+            Code::DocumentProtected
+        );
+        assert_eq!(book.to_bytes().unwrap(), before);
     }
+}
+
+#[test]
+fn empty_anchor_preserves_the_first_filled_cell_in_row_order() {
+    let sparse = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/C2", props! {Key::wire("value") => "only"})
+        .unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let item = set(
+        "/Sheet1/A1:C2",
+        Props::new()
+            .with(Key::wire("MeRgE"), true)
+            .with(Key::wire("font.bold"), true),
+    );
+    let result = sparse.apply_with(item, &options).unwrap();
+    let [warning] = &*result.value().warnings else {
+        panic!("expected a merge refusal")
+    };
+    assert_eq!(warning.property_wire(), Some("MeRgE"));
+    assert!(warning.message().contains("C2"));
+    assert_eq!(text(result.file(), "/Sheet1/C2"), "only");
+    assert_eq!(
+        cell_property(result.file(), CELL_A1, "font.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(cell_property(result.file(), CELL_A1, "merge"), None);
+    let book = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set(CELL_A1, props! {Key::wire("font.bold") => true})
+        .unwrap()
+        .set("/Sheet1/A2", props! {Key::wire("value") => "later"})
+        .unwrap()
+        .set(CELL_B1, props! {Key::wire("formula") => "D1*2"})
+        .unwrap()
+        .set(CELL_D1, props! {Key::wire("value") => 4})
+        .unwrap();
+    let before = book.to_bytes().unwrap();
+    for item in [
+        merge(RANGE_A1_B2, true),
+        set(SHEET, Props::new().with(Key::wire("MeRgE"), "D1:E1,A1:B2")),
+        set(
+            CELL_D1,
+            Props::new()
+                .with(Key::wire("merge"), "A1:B2")
+                .with(Key::wire("value"), "other"),
+        ),
+    ] {
+        let error = book.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(
+            error.message().contains("B1") && error.message().contains("A1"),
+            "{error}"
+        );
+    }
+    assert_eq!(book.to_bytes().unwrap(), before);
+    for props in [
+        Props::new()
+            .with(Key::wire("merge"), "A1:B2")
+            .with(Key::wire("value"), "title"),
+        Props::new()
+            .with(Key::wire("value"), "title")
+            .with(Key::wire("merge"), "A1:B2"),
+    ] {
+        let changed = book.apply(set(CELL_A1, props)).unwrap();
+        assert_eq!(text(changed.file(), CELL_A1), "title");
+        assert_eq!(
+            cell_property(changed.file(), CELL_A1, "merge").as_deref(),
+            Some("A1:B2")
+        );
+    }
+    let filled = book
+        .set(CELL_A1, props! {Key::wire("value") => "title"})
+        .unwrap();
+    let clear = set(
+        CELL_A1,
+        Props::new()
+            .with(Key::wire("merge"), "A1:B2")
+            .with(Key::wire("clear"), true),
+    );
+    assert_eq!(
+        filled.apply(clear).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+}
+
+#[test]
+fn merge_loss_notice_has_one_budget_for_all_ranges() {
+    let book = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/A1:B100", props! {Key::wire("value") => 1})
+        .unwrap();
+    let ranges = (1..=100)
+        .map(|r| format!("A{r}:B{r}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let changed = book
+        .apply(set(SHEET, Props::new().with(Key::wire("merge"), ranges)))
+        .unwrap();
+    let [warning] = &*changed.value().warnings else {
+        panic!("expected one warning")
+    };
+    let message = warning.message();
+    assert!(message.len() < 1024, "{message}");
+    assert!(
+        message.contains("100 cells")
+            && message.contains("96 more")
+            && message.contains("B1")
+            && !message.contains("B100"),
+        "{message}"
+    );
+    assert_eq!(
+        cell_property(changed.file(), "/Sheet1/A100", "merge").as_deref(),
+        Some("A100:B100")
+    );
 }
