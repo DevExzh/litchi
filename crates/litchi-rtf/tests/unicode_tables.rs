@@ -63,3 +63,27 @@ fn removal_leaves_the_fallback_table_untouched() {
         .replace(r"{\list{\listlevel\levelnfc0}\listid7}", "");
     assert_eq!(doc.to_bytes().unwrap(), expected.as_bytes());
 }
+
+#[test]
+fn alternate_font_name_resumes_after_nested_unicode() {
+    for suffix in ["", "xy"] {
+        let input = format!(
+            r"{{\rtf1\ansi{{\fonttbl{{\f0\fnil{{\*\falt {{\uc1\u23435 ?}}{suffix}}}Arial;}}}}Body}}"
+        );
+        let doc = Tree::parse(&input, Default::default()).unwrap();
+        let font = doc.font_table().get(0).unwrap();
+        assert_eq!(
+            font.alternate_name.as_deref(),
+            Some(format!("宋{suffix}").as_str())
+        );
+        assert_eq!(font.name, "Arial");
+    }
+}
+
+#[test]
+fn an_escaped_semicolon_is_part_of_the_style_name() {
+    let input = r"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1 A\'3bB;}{\s2 A\'3b\'43;}}Body}";
+    let doc = Tree::parse(input, Default::default()).unwrap();
+    assert_eq!(doc.stylesheet().styles()[1].name, "A;B");
+    assert_eq!(doc.stylesheet().styles()[2].name, "A;C");
+}

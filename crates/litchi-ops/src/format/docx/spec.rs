@@ -762,6 +762,36 @@ macro_rules! mark {
     }};
 }
 
+static INSERTION: Tokens = Tokens::new("revision type on add", &["ins"], &[]);
+static TABLE_INSERTION: [crate::registry::Entry<Setter>; 4] = [
+    add_only(
+        "revision.author",
+        ValueType::Text,
+        Setter::Insertion(0),
+        Constraint::Chars { max: 255 },
+    ),
+    add_only(
+        "revision.date",
+        ValueType::Text,
+        Setter::Insertion(1),
+        Constraint::None,
+    ),
+    add_only(
+        "revision.id",
+        ValueType::Int,
+        Setter::Insertion(2),
+        Constraint::Int {
+            min: 0,
+            max: i32::MAX as i64,
+        },
+    ),
+    add_only(
+        "revision.type",
+        ValueType::Token(&INSERTION),
+        Setter::Insertion(3),
+        Constraint::None,
+    ),
+];
 static REVISION: Tokens = Tokens::new("revision type on add or set", &["ins", "format"], &[]);
 
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
@@ -1097,7 +1127,7 @@ pub(crate) static TABLE_PROPS: &[PropSpec] = &TABLE_REGISTRY.readable();
 // `ReadRowProps`, in its order. Heights and widths are strings with a
 // `dxa` unit there, grid counts strings.
 #[rustfmt::skip]
-pub(crate) static ROW_REGISTRY: crate::registry::Table<Setter, 15, 0> = crate::registry::Table::new([
+pub(crate) static ROW_REGISTRY: crate::registry::Table<Setter, 19, 0> = crate::registry::Table::new([
     writable("height", ValueType::Text, Setter::RowHeight, Constraint::NotEmpty, true),
     crate::registry::Entry::read(PropSpec::new("height.rule", ValueType::Token(&HEIGHT_RULE))),
     writable("header", ValueType::Bool, Setter::RowHeader, Constraint::None, true),
@@ -1113,6 +1143,7 @@ pub(crate) static ROW_REGISTRY: crate::registry::Table<Setter, 15, 0> = crate::r
     add_only("cols", ValueType::Int, Setter::RowColumns, Constraint::Int { min: 1, max: 4096 }),
     write_set_add("height.exact", ValueType::Text, Setter::RowHeightExact, Constraint::NotEmpty),
     write_set_add("height.atLeast", ValueType::Text, Setter::RowHeightAtLeast, Constraint::NotEmpty),
+    TABLE_INSERTION[0], TABLE_INSERTION[1], TABLE_INSERTION[2], TABLE_INSERTION[3],
 ], []);
 pub(crate) static ROW_PROPS: &[PropSpec] = &ROW_REGISTRY.readable();
 
@@ -1139,7 +1170,7 @@ const fn clearable_set(
 }
 
 #[rustfmt::skip]
-pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 41, { aliases::CELL.len() }> = aliases::registry([
+pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 45, { aliases::CELL.len() }> = aliases::registry([
     writable("width", ValueType::Text, Setter::TableLayout(LayoutKey::CellWidth), Constraint::NotEmpty, true),
     read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
     clearable_set("vmerge", ValueType::Token(&MERGE),Setter::CellVerticalMerge,Constraint::None),
@@ -1181,6 +1212,7 @@ pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 41, { aliases::C
     write_set("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     write_only("text", ValueType::Text, Setter::CellText),
+    TABLE_INSERTION[0], TABLE_INSERTION[1], TABLE_INSERTION[2], TABLE_INSERTION[3],
 ], &[], aliases::CELL);
 
 pub(crate) static CELL_PROPS: &[PropSpec] = &CELL_REGISTRY.readable();

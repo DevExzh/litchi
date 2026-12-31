@@ -20,6 +20,7 @@ use super::nav::{Nav, container_of};
 use super::node::{Node, Value};
 use super::setters::LayoutKey;
 use super::spec::{Kind, ROW_REGISTRY, TABLE_REGISTRY};
+use super::structure::tracked;
 use super::structure::{NewKind, new_paragraph_with_list, new_run, resolve_path};
 use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxEditor};
@@ -103,11 +104,12 @@ impl Docx {
                 Ok((commit, path_with(parent, Some((Kind::Table, ordinal)))))
             },
             (NewKind::Row, Kind::Table) => {
-                let table = element_path(parent)?;
+                let (table, request) = tracked::table::prepare(parent, node.props())?;
+                let input = request.as_ref().map_or(node.props(), |i| &i.props);
                 let rows = Nav::rows(parent)?.len();
                 let at = sibling_position(self, parent, Kind::Row, rows, placement)?;
                 let mut props = litchi_docx::properties::Row::default();
-                let mut cells = row_cells(node.props(), &mut props)?;
+                let mut cells = row_cells(input, &mut props)?;
                 if props.grid_before.is_some() || props.grid_after.is_some() {
                     let Value::Table(block) = &parent.value else {
                         return Err(refusal("expected a table"));
@@ -117,31 +119,46 @@ impl Docx {
                         .checked_sub(props.grid_before.unwrap_or(0) as usize)
                         .and_then(|n| n.checked_sub(props.grid_after.unwrap_or(0) as usize));
                     if count.is_none_or(|n| n == 0 || cells.is_some_and(|c| c != n)) {
-                        return Err(super::write::grid_error(node.props()));
+                        return Err(super::write::grid_error(input));
                     }
                     cells = count;
                 }
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;
                 let raw = edit.insert_row_at(&table, at.map(Position::new), cells, props)?;
-                let commit = edit.commit(self)?;
+                let commit = tracked::table::add(
+                    self,
+                    edit,
+                    budget,
+                    request.and_then(|i| i.metadata),
+                    &table,
+                    ElementStep::Row(raw),
+                )?;
                 Ok((commit, path_with(parent, Some((Kind::Row, raw)))))
             },
             // A single cell, after OfficeCLI's `AddCell`.
             (NewKind::Cell, Kind::Row) => {
-                let row = element_path(parent)?;
+                let (row, request) = tracked::table::prepare(parent, node.props())?;
+                let input = request.as_ref().map_or(node.props(), |i| &i.props);
                 let Value::Row(value) = &parent.value else {
                     return Err(refusal("the cell parent holds no row"));
                 };
                 let cells = value.cell_count().map_err(Error::from)?;
                 let at = sibling_position(self, parent, Kind::Cell, cells, placement)?;
                 let mut format = Props::new();
-                let cell = new_cell(node.props(), &mut format)?;
+                let cell = new_cell(input, &mut format)?;
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;
                 let position = edit.insert_cell_at(&row, at.map(Position::new), &cell)?;
                 edit.seed_cell(&row.child(ElementStep::Cell(position)), &format)?;
-                let commit = edit.commit(self)?;
+                let commit = tracked::table::add(
+                    self,
+                    edit,
+                    budget,
+                    request.and_then(|i| i.metadata),
+                    &row,
+                    ElementStep::Cell(position),
+                )?;
                 Ok((commit, path_with(parent, Some((Kind::Cell, position)))))
             },
             (NewKind::Column, Kind::Table) => self.add_column(editor, parent, node),

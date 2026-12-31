@@ -1621,6 +1621,20 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "pptx",
+        element: "model3d",
+        fixture: "create() + add slide",
+        parent: "/slide[1]",
+        props: &[(
+            "src",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/microsoft-office/assets/colored-triangle-007.glb"
+            ),
+        )],
+        start: false,
+    },
+    Recipe {
+        format: "pptx",
         element: "media",
         fixture: "create() + add slide",
         parent: "/slide[1]",

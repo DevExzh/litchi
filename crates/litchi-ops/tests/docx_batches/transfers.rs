@@ -393,6 +393,6 @@ fn a_tracked_run_replacement_cannot_move_only_one_side_of_the_revision() {
         assert_eq!(warnings.len(), 2);
         assert_eq!(warnings[0].property_wire(), Some("Revision.Author"));
         assert_eq!(warnings[1].property_wire(), Some("revision.id"));
-        assert_eq!(content(commit.file(), "/body/p[1]"), "tailnew");
+        assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 }

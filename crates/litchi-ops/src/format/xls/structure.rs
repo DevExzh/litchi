@@ -426,10 +426,16 @@ pub(crate) fn move_sheet(
             "the XLS sheet move position is outside the workbook",
         ));
     }
-    let mut order: Vec<usize> = (0..count).collect();
-    let tab = order.remove(source);
-    order.insert(destination, tab);
-    reorder(file, &order, 1, limits)
+    admit(1, order_charge(count), limits)?;
+    file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), order_charge(count))?;
+    let mut edit = file
+        .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
+        .edit()
+        .map_err(native_edit_error)?;
+    edit.move_sheet(Position::new(source), Position::new(destination))
+        .map_err(native_edit_error)?;
+    let native = edit.commit().map_err(native_edit_error)?;
+    finish_commit(file, native, 1, limits)
 }
 
 /// Exchange two tabs in one native edit.

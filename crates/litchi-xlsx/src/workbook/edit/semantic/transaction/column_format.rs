@@ -7,6 +7,20 @@ pub(super) struct Formats<'a> {
 }
 
 impl Edit {
+    /// Commit individual column commands without combining adjacent records.
+    ///
+    /// # Errors
+    /// As for [`Self::commit`].
+    #[doc(hidden)]
+    pub fn commit_individual_columns(mut self) -> Result<Commit> {
+        for sheet in self.sheets.values_mut() {
+            for column in sheet.columns.values_mut() {
+                column.separate = true;
+            }
+        }
+        self.commit()
+    }
+
     /// Commit a layout edit with one number format for the selected columns.
     /// A distinct cell number format overrides the column. Other facets stay local.
     ///
@@ -31,7 +45,7 @@ impl Edit {
         let code = code
             .map(crate::style::validate_number_format_code)
             .transpose()?;
-        self.finish(Some(Formats { targets, code }))
+        self.finish(Some(Formats { targets, code }), None)
     }
 }
 
