@@ -1411,16 +1411,25 @@ changes retain their authors, dates and deleted text. The import also
 carries headers, footers, notes and comments with their formatting and
 references. Several references to the same media part share one payload.
 
+A styled table can travel as one block with its original grid and table
+look. Word applies borders, cell margins, shading and conditional formats
+such as first-row and banded-row styles from the shared definitions.
+The dump also keeps the final page size, margins, default typography and
+Word compatibility mode when they fit. If the ordinary cell commands would
+exhaust replay history, tables and numbered paragraphs can travel together.
+
 Schema and capabilities reports identify this batch-only item as
 `batchReplay`. The separate `import` verb describes worksheet import.
 Treat the item as part of the dump. It expects a blank DOCX, the version
-declaration and only the ordinary style, numbering, body and header-mode
-commands that the dump writes first.
+declaration and only the ordinary style, numbering, body and document
+settings commands that the dump writes first.
 
 The item targets `/`. Its `props` keys can appear in any order.
 
 - `block/N` holds a Word block at its one-based position in the rebuilt
   body. `section` holds the final section properties.
+- `styles` and `theme` hold the shared Word style and DrawingML theme
+  definitions. Replay can replace only the unmodified template parts.
 - `header/ID`, `footer/ID`, `footnotes/ID`, `endnotes/ID` and `comments/ID`
   hold the related XML parts. For a simple text watermark, edit `text` to
   change the shared label.
