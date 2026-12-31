@@ -56,10 +56,12 @@ enum Segment {
 
 /// Something the projection places between the characters of a paragraph.
 enum Insert {
+    #[cfg(feature = "markdown-equations")]
+    Math(std::rc::Rc<str>, bool, usize),
     /// What a field shows.
-    Result(Vec<Segment>),
+    Result(Vec<Segment>, usize),
     /// A note reference.
-    Note(NoteKey),
+    Note(NoteKey, usize),
     Image(EmbeddedImage),
 }
 
@@ -168,7 +170,12 @@ impl RtfContext {
                         }
                         trailing.extend(segments);
                     } else {
-                        place(&mut inserts, field.position, Insert::Result(segments), what)?;
+                        place(
+                            &mut inserts,
+                            field.position,
+                            Insert::Result(segments, field_index),
+                            what,
+                        )?;
                     }
                 },
                 // Blank space, such as a placeholder, where the body
@@ -207,7 +214,7 @@ impl RtfContext {
             place(
                 &mut inserts,
                 note.position,
-                Insert::Note(key),
+                Insert::Note(key, index),
                 "note reference",
             )?;
             let mut results = Vec::new();
@@ -294,8 +301,63 @@ impl RtfContext {
                 }
             }
         }
+        // Other stories use their own offsets. Never guess a body
+        // position for their equations, even when the offsets coincide.
+        let package = rtf.package();
+        for i in 0..package.equation_count() {
+            #[cfg(feature = "markdown-equations")]
+            if let Some((at, id)) = package.equation_body_anchor(i)
+                && let Some((index, offset)) = locate(&ranges, at)
+                && let Some(latex) = crate::format::rtf::equation::latex(package, i)
+                && let Some(zone) = package.equation(i)
+            {
+                inserts.entry(index).or_default().push((
+                    offset,
+                    Insert::Math(
+                        latex.into(),
+                        zone.kind == litchi_rtf::MathZoneKind::Inline,
+                        id,
+                    ),
+                ));
+                continue;
+            }
+            let (n, first) = images.warnings.omitted_math.get().unwrap_or((0, i));
+            images.warnings.omitted_math.set(Some((n + 1, first)));
+        }
+        // A field, note and equation can all stand at the same byte.
+        // Use the recorded story events to order these zero-width items.
+        let mut fields: Vec<usize> = Vec::new();
+        let mut notes_order = Vec::new();
+        let mut zones = Vec::new();
+        if cfg!(feature = "markdown-equations")
+            && !document.math_zones().is_empty()
+            && (!document.fields().is_empty() || !notes.is_empty())
+        {
+            use litchi_rtf::BodyStoryEvent as Event;
+            fields.resize(document.fields().len(), 0);
+            notes_order.resize(document.notes().len(), 0);
+            zones.resize(document.math_zones().len(), 0);
+            for (order, event) in document.body_story_events().iter().enumerate() {
+                let slot = match *event {
+                    Event::Field(i) => fields.get_mut(i),
+                    Event::Note(i) => notes_order.get_mut(i),
+                    Event::MathZone(i) => zones.get_mut(i),
+                    _ => continue,
+                };
+                *slot.ok_or_else(|| super::invariant("missing RTF story item"))? = order;
+            }
+        }
         for paragraph in inserts.values_mut() {
-            paragraph.sort_by_key(|(offset, _)| *offset);
+            paragraph.sort_by_key(|(offset, item)| {
+                let order = match item {
+                    Insert::Note(_, i) => notes_order.get(*i),
+                    Insert::Result(_, i) => fields.get(*i),
+                    #[cfg(feature = "markdown-equations")]
+                    Insert::Math(_, _, i) => zones.get(*i),
+                    Insert::Image(_) => None,
+                };
+                (*offset, order.copied().unwrap_or_default())
+            });
         }
         Ok(Self {
             inserts,
@@ -335,10 +397,9 @@ impl RtfContext {
         let Some(inserts) = self.inserts.get(&index) else {
             return Ok(None);
         };
-        if inserts
-            .iter()
-            .any(|(offset, item)| *offset < skip && !matches!(item, Insert::Image(_)))
-        {
+        if inserts.iter().any(|(offset, item)| {
+            *offset < skip && matches!(item, Insert::Note(..) | Insert::Result(..))
+        }) {
             return Err(unrepresentable(
                 "Markdown export cannot keep an RTF hyperlink or note reference inside a list marker",
             ));
@@ -787,7 +848,7 @@ fn push_text(
 
 fn push_insert(pieces: &mut Vec<(usize, Piece)>, run: usize, insert: &Insert) {
     match insert {
-        Insert::Result(segments) => {
+        Insert::Result(segments, _) => {
             for segment in segments {
                 match segment {
                     Segment::Text(text) => pieces.push((run, Piece::Plain(text.clone()))),
@@ -810,7 +871,9 @@ fn push_insert(pieces: &mut Vec<(usize, Piece)>, run: usize, insert: &Insert) {
                 }
             }
         },
-        Insert::Note(key) => pieces.push((run, Piece::Note(*key))),
+        #[cfg(feature = "markdown-equations")]
+        Insert::Math(text, inline, _) => pieces.push((run, Piece::Math(text.clone(), *inline))),
+        Insert::Note(key, _) => pieces.push((run, Piece::Note(*key))),
         Insert::Image(image) => pieces.push((run, Piece::Image(image.clone()))),
     }
 }

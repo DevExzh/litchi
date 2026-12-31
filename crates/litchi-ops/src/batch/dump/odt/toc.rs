@@ -113,6 +113,11 @@ impl Plan {
         Some(Box::new(plan))
     }
 
+    /// Body headings and indexes preceding the next deferred block.
+    pub(super) fn position(&self) -> (usize, usize) {
+        (self.headings, self.pending.len() - self.headings)
+    }
+
     /// Whether leaving out the lines of an index is still to be tried.
     pub(super) fn can_omit(&self) -> bool {
         self.cached && self.cache == Cache::Keep
@@ -317,6 +322,7 @@ pub(super) fn finish(out: &mut Out) {
     let large = out.items.iter().any(large_comment);
     let whole = all && fitting >= before && complete && !large;
     out.items.truncate(before + kept);
+    out.marks.blocks.outline = before..before + kept.min(outline);
     if !whole {
         out.marks.retry = match cache {
             // The text with the lines has at least as many commands without
