@@ -259,6 +259,25 @@ pub(super) fn settle_prefix(
     .max(required)
 }
 
+/// Without an outline, ODT best effort publishes each command on its
+/// own. The first failure in an independent suffix identifies the exact
+/// prefix to keep. A failure before the suffix leaves atomic mode to check.
+#[cfg(feature = "odt")]
+pub(super) fn odt_prefix(items: &[BatchItem<'static>], required: usize) -> Option<usize> {
+    let blank = create(FileFormat::Odt).ok()?;
+    // Without the suffix the same commands stop at the same place.
+    if let Err(Some(at)) = replay(&blank, &mut items.iter(), BatchMode::Atomic)
+        && at < required
+    {
+        return Some(required);
+    }
+    let end = match replay(&blank, &mut items.iter(), BatchMode::BestEffort) {
+        Ok(failed) => failed.first().copied().unwrap_or(items.len()),
+        Err(at) => at?,
+    };
+    (end >= required).then_some(end)
+}
+
 /// Keep the optional items of the first `kept` ranks.
 pub(super) fn cut(
     items: &mut Items,
@@ -340,8 +359,10 @@ impl Trials<'_> {
             // Where even these stop, a replay of all items would be in vain.
             // DOC uses a worst-case bound for independent paragraph
             // edits. Even a large multiple can fit as an append run.
+            // ODT has already tested the compressed estimate and groups
+            // comments in atomic mode even when they were priced separately.
             if self.required[slot].is_none()
-                && self.blank.format() != Some(FileFormat::Doc)
+                && !matches!(self.blank.format(), Some(FileFormat::Doc | FileFormat::Odt))
                 && far(
                     (self.weigh)(&mut required(), Replay { mode, stopped }),
                     limit,
@@ -359,12 +380,14 @@ impl Trials<'_> {
                         }
                     },
                     Err(at) => {
-                        // The DOCX import follows a completed prefix. When
-                        // an item there stops replay, omitting the import
-                        // cannot change the result. Publication has no index.
-                        #[cfg(feature = "docx")]
-                        if matches!(self.blank, File::Docx(_))
-                            && at.is_some_and(|i| ranks[..=i].iter().all(|&r| r == 0))
+                        // The DOCX import and the optional ODT commands
+                        // follow a completed prefix. When an item there stops
+                        // replay, omitting them cannot change the result.
+                        // Publication has no index.
+                        if matches!(
+                            self.blank.format(),
+                            Some(FileFormat::Docx | FileFormat::Odt)
+                        ) && at.is_some_and(|i| ranks[..=i].iter().all(|&r| r == 0))
                         {
                             self.required[slot] = Some(false);
                         }
