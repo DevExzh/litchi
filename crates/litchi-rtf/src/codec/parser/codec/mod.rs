@@ -905,6 +905,7 @@ struct State {
     /// Packed RTF revision timestamp
     revision_date: Option<i32>,
     revision_event_id: Option<usize>,
+    revision_overlap: bool,
     paragraph_content_started: bool,
     paragraph_numbering_declared: bool,
 }
@@ -1746,6 +1747,7 @@ impl Default for State {
             revision_author_id: None,
             revision_date: None,
             revision_event_id: None,
+            revision_overlap: false,
             paragraph_content_started: false,
             paragraph_numbering_declared: false,
         }

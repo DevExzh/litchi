@@ -138,9 +138,6 @@ fn malformed_revision_grammar_is_rejected() {
     let cases = [
         r"{\rtf1{\*\revtbl{A;}}{\*\revtbl{B;}}}",
         r"{\rtf1{\*\revtbl{A{\field x};}}}",
-        r"{\rtf1{\*\revtbl{A;}}{\revised\deleted\revauth0\revdttm1 x}}",
-        r"{\rtf1{\*\revtbl{A;}}\revauth0 x}",
-        r"{\rtf1{\*\revtbl{A;}}{\revised\revauthdel0\revdttm1 x}}",
         r"{\rtf1{\*\revtbl{A;}}{\revised\revauth0\revdttm1{\field x}}}",
         r"{\rtf1{\*\revtbl{A;}}{\deleted\revauthdel0\revdttmdel1\bin3 abc}}",
     ];

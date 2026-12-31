@@ -361,12 +361,6 @@ impl<'a> Parser<'a> {
                 if !text_buffer.is_empty() {
                     self.flush_text_buffer(text_buffer)?;
                 }
-                if matches!(control, ControlWord::Deleted(true))
-                    && self.current_state()?.revision_type == Some(crate::RevisionType::Deletion)
-                {
-                    self.pos += 1;
-                    return Ok(());
-                }
                 let starting = match control {
                     ControlWord::Revised(true) => {
                         Some(super::super::super::annotation::RevisionType::Insertion)
@@ -376,10 +370,27 @@ impl<'a> Parser<'a> {
                     },
                     _ => None,
                 };
-                if matches!(control, ControlWord::Revised(false))
-                    && let Some(id) = self.current_state()?.revision_event_id
+                let state = self.current_state()?;
+                let repeated = starting.is_some() && state.revision_type.is_some();
+                if state.revision_type == Some(crate::RevisionType::Insertion)
+                    && matches!(
+                        control,
+                        ControlWord::Revised(false) | ControlWord::Deleted(true)
+                    )
+                    && let Some(id) = state.revision_event_id
+                    && self
+                        .states
+                        .iter()
+                        .rev()
+                        .nth(1)
+                        .and_then(|s| s.revision_event_id)
+                        != Some(id)
                 {
                     self.record_revision_end(id)?;
+                }
+                if repeated {
+                    self.pos += 1;
+                    return self.apply_control_word(control);
                 }
                 let in_table = self.current_state()?.in_table
                     || self.current_state()?.table_nesting_level >= 2;
@@ -937,6 +948,9 @@ impl<'a> Parser<'a> {
         start: usize,
         end: usize,
     ) -> crate::Result<()> {
+        if state.revision_overlap {
+            return Ok(());
+        }
         let Some(revision_type) = state.revision_type else {
             return Ok(());
         };

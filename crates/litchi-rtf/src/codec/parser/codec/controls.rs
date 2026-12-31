@@ -2672,82 +2672,18 @@ impl Parser<'_> {
             },
 
             // Tracked revisions
-            ControlWord::Revised(value) => {
-                if *value {
-                    if state.revision_type.is_some() {
-                        return Err(crate::Error::MalformedDocument(
-                            "conflicting or duplicate RTF revision marker".to_string(),
-                        ));
-                    }
-                    state.revision_type =
-                        Some(super::super::super::annotation::RevisionType::Insertion);
-                } else if state.revision_type
-                    == Some(super::super::super::annotation::RevisionType::Insertion)
-                {
-                    state.revision_type = None;
-                    state.revision_author_id = None;
-                    state.revision_date = None;
-                    state.revision_event_id = None;
+            ControlWord::Revised(_)
+            | ControlWord::Deleted(_)
+            | ControlWord::RevisionAuthor(_)
+            | ControlWord::DeletedRevisionAuthor(_)
+            | ControlWord::RevisionDate(_)
+            | ControlWord::DeletedRevisionDate(_) => {
+                if state.review_control(control) {
+                    self.tolerance.record(
+                        crate::leniency::ReviewDefect::CombinedRevision,
+                        control_offset,
+                    );
                 }
-            },
-            ControlWord::Deleted(value) => {
-                if *value {
-                    if state.revision_type == Some(crate::RevisionType::Deletion) {
-                        return Ok(());
-                    }
-                    if state.revision_type.is_some() {
-                        return Err(crate::Error::MalformedDocument(
-                            "conflicting or duplicate RTF revision marker".to_string(),
-                        ));
-                    }
-                    state.revision_type =
-                        Some(super::super::super::annotation::RevisionType::Deletion);
-                } else if state.revision_type
-                    == Some(super::super::super::annotation::RevisionType::Deletion)
-                {
-                    state.revision_type = None;
-                    state.revision_author_id = None;
-                    state.revision_date = None;
-                    state.revision_event_id = None;
-                }
-            },
-            ControlWord::RevisionAuthor(value) => {
-                if state.revision_type.is_none() || state.revision_author_id.is_some() {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revauth requires one active revision marker".to_string(),
-                    ));
-                }
-                state.revision_author_id = Some(*value);
-            },
-            ControlWord::DeletedRevisionAuthor(value) => {
-                if state.revision_type
-                    != Some(super::super::super::annotation::RevisionType::Deletion)
-                    || state.revision_author_id.is_some()
-                {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revauthdel requires one active deletion marker".to_string(),
-                    ));
-                }
-                state.revision_author_id = Some(*value);
-            },
-            ControlWord::RevisionDate(value) => {
-                if state.revision_type.is_none() || state.revision_date.is_some() {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revdttm requires one active revision marker".to_string(),
-                    ));
-                }
-                state.revision_date = Some(*value);
-            },
-            ControlWord::DeletedRevisionDate(value) => {
-                if state.revision_type
-                    != Some(super::super::super::annotation::RevisionType::Deletion)
-                    || state.revision_date.is_some()
-                {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revdttmdel requires one active deletion marker".to_string(),
-                    ));
-                }
-                state.revision_date = Some(*value);
             },
 
             // Unicode

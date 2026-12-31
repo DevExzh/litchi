@@ -94,6 +94,7 @@ impl Parser<'_> {
             return Ok(false);
         };
         let deletion = Deletion::inherited(state);
+        let overlap = state.revision_overlap;
         let (position, events) = match state.destination {
             super::Destination::Header | super::Destination::Footer => (
                 self.current_hf_story_offset + usize::from(pending_break),
@@ -124,7 +125,9 @@ impl Parser<'_> {
             },
             _ => return Ok(false),
         };
-        deletion.record(runs, position, events, text);
+        if !overlap {
+            deletion.record(runs, position, events, text);
+        }
         Ok(true)
     }
 }
@@ -162,5 +165,59 @@ impl Scope {
             },
             _ => {},
         }
+    }
+}
+
+impl State {
+    /// Return whether the original markup needs reporting. Word removes a
+    /// run marked both inserted and deleted on either review decision.
+    pub(super) fn review_control(&mut self, word: &C<'_>) -> bool {
+        use crate::RevisionType::{Deletion, Insertion};
+        match *word {
+            C::Revised(true) | C::Deleted(true) => {
+                let kind = if matches!(word, C::Deleted(_)) {
+                    Deletion
+                } else {
+                    Insertion
+                };
+                if let Some(old) = self.revision_type {
+                    if old != kind {
+                        self.revision_overlap = true;
+                        self.revision_type = Some(Deletion);
+                    }
+                    return true;
+                }
+                self.revision_type = Some(kind);
+            },
+            C::Revised(false) | C::Deleted(false) => {
+                if self.revision_overlap {
+                    self.revision_overlap = false;
+                } else if self.revision_type == Some(Insertion) {
+                    self.revision_type = None;
+                    self.revision_author_id = None;
+                    self.revision_date = None;
+                    self.revision_event_id = None;
+                }
+            },
+            C::RevisionAuthor(id) | C::DeletedRevisionAuthor(id)
+                if id >= 0
+                    && self.revision_author_id.is_none()
+                    && self.revision_type.is_some()
+                    && (!matches!(word, C::DeletedRevisionAuthor(_))
+                        || self.revision_type == Some(Deletion)) =>
+            {
+                self.revision_author_id = Some(id);
+            },
+            C::RevisionDate(date) | C::DeletedRevisionDate(date)
+                if self.revision_date.is_none()
+                    && self.revision_type.is_some()
+                    && (!matches!(word, C::DeletedRevisionDate(_))
+                        || self.revision_type == Some(Deletion)) =>
+            {
+                self.revision_date = Some(date);
+            },
+            _ => return true,
+        }
+        false
     }
 }

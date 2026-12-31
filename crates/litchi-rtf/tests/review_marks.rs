@@ -1,0 +1,33 @@
+//! Overlapping marks and references as stored by Word.
+use litchi_rtf::Package;
+
+#[test]
+fn insertion_deleted_by_another_author_is_current_on_neither_decision() {
+    for changes in [
+        r"\deleted\revised\revauth1\revdttm100\revauthdel2\revdttmdel200",
+        r"\revised\revauth1\deleted\revauthdel2",
+        r"\deleted\deleted\revauthdel1\revauthdel2",
+    ] {
+        let s = format!(r"{{\rtf1\ansi A{{{changes} Old}}B}}");
+        let file = Package::from_bytes(s.as_bytes()).unwrap();
+        assert_eq!(file.text(), "AB");
+        assert!(!file.tolerance_report().is_clean());
+        assert_eq!(file.to_bytes().unwrap(), s.as_bytes());
+    }
+}
+
+#[test]
+fn unusual_metadata_and_overlapping_cell_marks_remain_readable() {
+    for s in [
+        r"{\rtf1{\*\revtbl{A;}}\revauth0 x}",
+        r"{\rtf1{\*\revtbl{A;}}{\revised\revauthdel0\revdttm1 x}}",
+    ] {
+        let file = Package::from_bytes(s.as_bytes()).unwrap();
+        assert_eq!(file.text(), "x");
+        assert!(!file.tolerance_report().is_clean());
+    }
+    let s = br"{\rtf1\trowd\cellx1000{\intbl A{\revised\deleted\revauth0 x}B\cell}\row}";
+    let file = Package::from_bytes(s).unwrap();
+    assert_eq!(file.tables()[0].rows()[0].cells()[0].text(), "AB");
+    assert_eq!(file.to_bytes().unwrap(), s);
+}
