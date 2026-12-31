@@ -232,7 +232,7 @@ fn changed_utf16_worksheets_publish_as_utf8_and_undo_exactly() {
         let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..input.len() {
             let mut part = input.by_index(i).unwrap();
-            if part.name().unwrap() != &CALC[1..] {
+            if part.name().unwrap() != CALC[1..] {
                 out.raw_copy_file(part).unwrap();
                 continue;
             }
