@@ -343,6 +343,10 @@ impl<'a> Parser<'a> {
                 {
                     self.record_revision_end(id)?;
                 }
+                if starting == Some(crate::RevisionType::Deletion) && self.current_state()?.in_table
+                {
+                    self.leave_row_for_deleted_mark()?;
+                }
                 let in_table = self.current_state()?.in_table
                     || self.current_state()?.table_nesting_level >= 2;
                 let event_id = if let Some(kind) = starting {

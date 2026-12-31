@@ -136,6 +136,7 @@ impl Checks {
         if fmt == Rtf {
             let revisions = fixture("microsoft-office/word/word-review-controls.rtf");
             self.check("revision", &revisions, "/revision[1]", &[], "action=accept");
+            self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             self.check("style", f, "/styles", &["name=Custom"], "bold=true");
             let list = self.check("abstractNum", f, "/numbering", &["id=7"], "indent=900");
             self.check(

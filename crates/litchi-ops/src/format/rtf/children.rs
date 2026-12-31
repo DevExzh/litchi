@@ -224,6 +224,7 @@ impl<'f> Children<'f> {
                 Kind::Revision,
                 Kind::PermStart,
             ],
+            Kind::Table if self.view => &[Kind::Row],
             Kind::Body if self.view => &[Kind::Paragraph, Kind::Table],
             Kind::Paragraph if self.view => {
                 &[Kind::Run, Kind::Hyperlink, Kind::Picture, Kind::Break]
@@ -238,6 +239,9 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
+            (State::Other(parent), _) if matches!(parent.item, Item::Nested(..)) => {
+                return parent.inner_child(kind, self.ordinal);
+            },
             (State::Story { doc, steps, body }, _) => {
                 let (i, kind, item) = match body.next()? {
                     Block::Paragraph(i, p) => (i, Kind::Paragraph, Item::Paragraph(p)),
@@ -401,6 +405,16 @@ impl<'f> Children<'f> {
             (Kind::Document, Kind::Numbering) => (self.ordinal == 0
                 && !(package.lists().is_empty() && package.list_overrides().is_empty()))
             .then(|| Node::collection(doc, Kind::Numbering)),
+            (Kind::Table, Kind::Column) => {
+                let Item::Table { table, value } = parent.item else {
+                    return None;
+                };
+                if self.ordinal == 0 {
+                    self.raw = super::cell::columns(value);
+                }
+                (self.ordinal < self.raw)
+                    .then(|| parent.child(kind, Item::Column(table, self.ordinal), position))
+            },
             (Kind::Table, Kind::Row) => {
                 let Item::Table { table, value } = parent.item else {
                     return None;
@@ -556,6 +570,11 @@ impl<'f> Iterator for Children<'f> {
                 Kind::Run
             };
             if self.ordinal >= *count || !self.filter.contains(kind) {
+                if !self.view && self.kind == Kind::Cell && self.filter.contains(Kind::Table) {
+                    let item = parent.inner_child(Kind::Table, self.raw)?;
+                    self.raw += 1;
+                    return Some(Ok(item));
+                }
                 return None;
             }
             let i = self.ordinal;

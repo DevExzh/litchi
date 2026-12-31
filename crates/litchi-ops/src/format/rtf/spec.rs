@@ -75,6 +75,8 @@ pub enum Kind {
     Break,
     /// A native math destination in source order across all stories.
     Equation,
+    /// The same physical cell index in each row of a table.
+    Column,
     /// A tracked change in source order across stories.
     Revision,
     /// The start of an editable range in the main story.
@@ -98,6 +100,7 @@ impl Kind {
             Self::Table => "table",
             Self::Row => "row",
             Self::Cell => "cell",
+            Self::Column => "column",
             Self::Header => "header",
             Self::Footer => "footer",
             Self::Footnote => "footnote",
@@ -140,6 +143,7 @@ impl ElementKind for Kind {
             "tbl" | "table" => Some(Self::Table),
             "tr" | "row" => Some(Self::Row),
             "tc" | "cell" => Some(Self::Cell),
+            "col" | "column" => Some(Self::Column),
             "header" => Some(Self::Header),
             "footer" => Some(Self::Footer),
             "footnote" => Some(Self::Footnote),
@@ -178,6 +182,7 @@ impl ElementKind for Kind {
             Self::Table => "tbl",
             Self::Row => "tr",
             Self::Cell => "tc",
+            Self::Column => "col",
             Self::Header => "header",
             Self::Footer => "footer",
             Self::Footnote => "footnote",
@@ -829,6 +834,11 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &[
     prop("cols", ValueType::Int, ADD_ONLY),
 ];
 
+pub(super) static COLUMN_PROPS: &[PropSpec] = &[
+    prop("width", ValueType::Length(SIGNED_POINTS), READ_ADD),
+    prop("text", ValueType::Text, ADD_ONLY),
+];
+
 /// Cell properties, in node property-table order.
 pub(crate) static CELL_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET_ADD),
@@ -1265,8 +1275,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 K::Table,
                 "table",
                 &["table", "tbl"],
-                &[K::Body, K::Header, K::Footer, K::Footnote, K::Endnote],
-                &[K::Row],
+                &[
+                    K::Body,
+                    K::Cell,
+                    K::Header,
+                    K::Footer,
+                    K::Footnote,
+                    K::Endnote,
+                ],
+                &[K::Row, K::Column],
                 &[
                     "/body/tbl[N]",
                     "/header[N]/tbl[M]",
@@ -1290,8 +1307,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "cell",
                 &["cell", "tc"],
                 &[K::Row],
-                &[K::Paragraph],
-                &["/body/tbl[N]/tr[M]/tc[K]"],
+                &[K::Paragraph, K::Table],
+                &[
+                    "/body/tbl[N]/tr[M]/tc[K]",
+                    "/body/tbl[N]/tr[M]/tc[K]/tbl[I]/tr[J]/tc[L]",
+                ],
                 CELL_PROPS,
             ),
             identities(
@@ -1532,6 +1552,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/equation[N]"],
                 super::equation::PROPS,
             ),
+            element(
+                K::Column,
+                "column",
+                &["col", "column"],
+                &[K::Table],
+                &[],
+                &["/body/tbl[N]/col[N]"],
+                COLUMN_PROPS,
+            ),
             identities(
                 element(
                     K::Revision,
@@ -1611,11 +1640,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "ptab",
                 "not supported yet",
                 "positional tabs are not projected as nodes",
-            ),
-            word_family_gap(
-                "col",
-                "not supported yet",
-                "table columns are not nodes; cell widths are read on each cell",
             ),
             word_family_gap(
                 "fieldChar",
@@ -1705,6 +1729,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "tbl",
     "tr",
     "tc",
+    "col",
     "picture",
     "hyperlink",
     "bookmark",
@@ -1729,6 +1754,8 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "tab",
     "tbl",
     "tr",
+    "tc",
+    "col",
     "field",
     "hyperlink",
     "header",
@@ -1759,13 +1786,12 @@ const fn operation_gap(
 }
 
 const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
-const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
 const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 3] = [
     operation_gap(
         crate::Code::UnsupportedProperty,
         "set",
@@ -1786,16 +1812,8 @@ pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
         crate::Code::UnsupportedType,
         "set",
         "cell",
-        "table-cell-find-replace",
-        TABLE_EDITOR,
-        "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedPath,
-        "set",
-        "cell",
-        "nested-table-cells",
-        TABLE_EDITOR,
-        "Nested table cells have no editable paths, so edit the inner table in Word.",
+        "nested-table-find-replace",
+        "Search within an inner table.",
+        "Find and replace needs an exact outer cell, paragraph or run path, so set inner cell text directly.",
     ),
 ];
