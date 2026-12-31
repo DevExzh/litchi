@@ -121,6 +121,7 @@ impl<'a> Parser<'a> {
         let level = if raw_level >= 2 { raw_level } else { 1 };
         if level == 1 {
             self.observe_cell_text();
+            self.record_cell_run(text);
         }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
@@ -193,7 +194,6 @@ impl<'a> Parser<'a> {
 
     pub(super) fn record_table_paragraph_break(&mut self, raw_level: u8) -> crate::Result<()> {
         let level = if raw_level >= 2 { raw_level } else { 1 };
-        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self.effective_cell_paragraph_frame()?.or(if level == 1 {
             self.current_cell_paragraph_frame
         } else {
@@ -209,6 +209,7 @@ impl<'a> Parser<'a> {
                 &mut self.current_cell_paragraphs,
                 "table-cell paragraphs",
             )?;
+            let format = self.record_cell_mark()?;
             self.current_cell_paragraphs
                 .push(crate::CellParagraph::new(start, end, frame, true, format));
             self.current_cell_paragraph_start = end
@@ -216,6 +217,7 @@ impl<'a> Parser<'a> {
                 .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
             self.current_cell_paragraph_frame = None;
         } else {
+            let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
             let builder = self.ensure_nested_builder(level)?;
             let end = builder.cell_text.len();
             let start = builder.cell_paragraph_start;
@@ -235,13 +237,13 @@ impl<'a> Parser<'a> {
     }
 
     fn finish_table_cell_paragraphs(&mut self) -> crate::Result<Vec<crate::CellParagraph>> {
-        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self
             .effective_cell_paragraph_frame()?
             .or(self.current_cell_paragraph_frame);
         let end = self.current_cell_text.len();
         if self.current_cell_paragraphs.is_empty() || self.current_cell_paragraph_start <= end {
             reserve_final_paragraph(&mut self.current_cell_paragraphs, "table-cell paragraphs")?;
+            let format = self.record_cell_mark()?;
             self.current_cell_paragraphs.push(crate::CellParagraph::new(
                 self.current_cell_paragraph_start,
                 end,
@@ -603,6 +605,7 @@ impl<'a> Parser<'a> {
                         .as_ref()
                         .map_or(0, crate::content::table::Table::row_count);
                     self.record_cell_source(table, row, index);
+                    self.text_provenance.grid_mut().finish();
                     // Text between the row definition and the first cell
                     // stands in front of the table.
                     if (row, index) == (0, 0) {
