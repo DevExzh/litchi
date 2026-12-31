@@ -97,11 +97,17 @@ fn detach_either_link_to_the_same_page() {
     for (removed, kept) in [(PAGE, second), (second, PAGE)] {
         let mut remove = BatchItem::new("remove");
         remove.path = Some(removed.into());
+        use litchi_core::selector::{Path, Query, Scope};
+        let slide = removed.strip_suffix("/notes").unwrap();
+        let target = Query::parse("notes")
+            .unwrap()
+            .with_scope(Scope::Path(Box::new(Path::parse(slide).unwrap())));
         let single = file.remove(removed).unwrap();
+        assert!(single.to_bytes().unwrap() == file.remove(target).unwrap().to_bytes().unwrap());
         assert_eq!(body(&single, kept), original);
         let added = single
             .add(
-                removed.strip_suffix("/notes").unwrap(),
+                slide,
                 NewNode::wire("notes").prop(Key::wire("text"), "Separate"),
             )
             .unwrap();

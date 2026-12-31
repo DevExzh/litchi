@@ -97,13 +97,17 @@ pub(super) fn parse(
 }
 
 impl Ppt {
-    /// Only explicit removal can address the other end of a shared
+    /// Only removal can address the other end of a shared
     /// reference. The usual read and text-edit paths remain strict.
-    pub(in crate::format::ppt) fn shared_notes(
+    pub(in crate::format::ppt) fn target_notes(
         &self,
         index: usize,
-        error: Error,
+        removing: bool,
     ) -> Result<Option<std::sync::Arc<str>>> {
+        let error = match super::super::nav::slide_notes(self, index) {
+            Err(error) if removing => error,
+            result => return result,
+        };
         let slides = self.reader()?.slides()?;
         let id = |slide: &litchi_ppt::Slide<'_>| {
             let atom = slide

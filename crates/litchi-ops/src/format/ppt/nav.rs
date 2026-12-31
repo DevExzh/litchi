@@ -329,13 +329,7 @@ impl<'f> Nav<'f> {
             Select::Ordinal(_) => return Ok(Lookup::Missing),
             _ => return Ok(Lookup::NotApplicable),
         }
-        let notes = slide_notes(self.file, slide).or_else(|error| {
-            if self.removing {
-                self.file.shared_notes(slide, error)
-            } else {
-                Err(error)
-            }
-        })?;
+        let notes = self.file.target_notes(slide, self.removing)?;
         Ok(match notes {
             Some(text) => Lookup::Found(Node::notes_node(self.file, slide, text)),
             None => Lookup::Missing,
@@ -702,7 +696,15 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self::Children> {
-        self.finish(|| Ok(Children::walk(parent, kinds, self.charts, self.links)))
+        self.finish(|| {
+            Ok(Children::walk(
+                parent,
+                kinds,
+                self.charts,
+                self.links,
+                self.removing,
+            ))
+        })
     }
 
     fn available(

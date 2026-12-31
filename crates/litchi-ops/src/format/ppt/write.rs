@@ -1071,7 +1071,7 @@ fn resolve_remove_nodes<'f>(
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     let mut nav = Nav::for_edit(file, target.path().is_some(), pending);
-    nav.removing = target.path().is_some();
+    nav.removing = true;
     let mut push = |node: Node<'f>| -> Result<()> {
         let count = nodes
             .len()

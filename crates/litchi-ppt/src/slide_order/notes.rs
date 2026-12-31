@@ -391,9 +391,9 @@ impl Transaction {
                     });
                 },
                 Err(error) => {
-                    if !other
+                    if other
                         .speaker_notes()?
-                        .is_some_and(|page| page.notes_id() == id)
+                        .is_none_or(|page| page.notes_id() != id)
                     {
                         return Err(error.into());
                     }
