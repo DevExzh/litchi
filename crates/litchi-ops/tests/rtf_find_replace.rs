@@ -425,6 +425,12 @@ fn inner_cell_paths_select_their_own_runs() {
         let source = open_bytes(bytes).unwrap();
         let first = format!("{outer}/tbl[1]/tr[1]/tc[1]");
         let second = format!("{outer}/tbl[1]/tr[1]/tc[2]");
+        // A missing inner run must never select the enclosing cell's run.
+        let run = format!("{second}/p[1]/r[1]");
+        let unavailable = source.get(&run).err().unwrap();
+        let error = source.apply(replace(&run, "N2", "Changed")).unwrap_err();
+        assert_eq!(error.code(), unavailable.code());
+        assert!(source.to_bytes().unwrap() == bytes);
         for (suffix, n) in [
             ("/tbl[1]", count),
             ("/tbl[1]/tr[1]", count),

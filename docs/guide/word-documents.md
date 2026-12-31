@@ -298,9 +298,11 @@ outside the merge to add visible text.
 
 Query `tc > tbl > tr > tc` for inner cells. Set their text and formatting
 by continuing the outer cell path, for example
-`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. Use Word to change the
-structure of a row containing an inner table. A dump keeps paragraph
-breaks in outer cell text and warns about omitted formatting and inner tables.
+`/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]`. A search in that cell can
+span runs, but the inner paragraphs and runs have no separate paths.
+Use Word to change the structure of a row containing an inner table.
+A dump keeps paragraph breaks in outer cell text and warns about omitted
+formatting and inner tables.
 
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
