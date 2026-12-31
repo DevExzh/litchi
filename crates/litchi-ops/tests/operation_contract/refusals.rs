@@ -84,7 +84,7 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         )
     };
     match (verb, element, context) {
-        ("set", _, "mixed-paragraph-run-fanout") => change(&b, "/body/p, r", &["align=center"]),
+        ("set", _, "overlapping-paragraph-run-text") => change(&b, "/body/p, r", &["text=Other"]),
         ("set", _, "complex-leaf-content") => {
             let file =
                 fixture("libreoffice-core/sw/qa/extras/layout/data/inline-textbox-position.docx");

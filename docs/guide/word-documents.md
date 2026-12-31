@@ -180,7 +180,11 @@ Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
-position in the paragraph. When the parent is the paragraph, adding
+position in the paragraph. Adding a run immediately before or after a run
+in a tracked insertion keeps it in that insertion, with the same author.
+Rejecting the insertion removes the added run too.
+
+When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
 To make the new text clickable, use the hyperlink as the parent, for
 example `/body/p[1]/hyperlink[1]`. You can append or specify a run in
@@ -193,6 +197,18 @@ Setting `bold`, `italic`, `underline`, `strike`, `size`, `font`, `color` or
 when the mark has formatting of its own. An empty paragraph keeps the
 formatting on its mark. Reading the paragraph does not return these keys: read
 its runs instead.
+
+One DOCX `set` can format paragraphs and runs together. For example,
+`litchi set report.docx "/body/p[2], r[text='Total']" --prop bold=true`
+formats the second paragraph and each run containing exactly “Total”.
+A run selected with its paragraph receives the same character formatting
+once. A key such as `direction` sets the paragraph direction on selected
+paragraphs and the text direction on selected runs.
+
+Use keys that both kinds of target accept. For paragraph-only keys such
+as `align`, select paragraphs alone. When replacing text, select a paragraph
+or its runs separately because a replacement can remove the original runs.
+A `find` with formatting changes only the matching text.
 
 To see where DOCX text gets its formatting, use `get` or `find` on the
 paragraph or run at the default depth. Child listings and depth-zero views
