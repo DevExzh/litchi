@@ -63,6 +63,7 @@ impl Results<'_> {
             .before
             .zip(new)
             .filter(|(a, b)| a.name() != b.name() || a.scope() != b.scope());
+        let mut changed_expressions = false;
         for i in 0..self.formulas.len() {
             let f = &self.formulas[i];
             if Some(i) == was {
@@ -136,12 +137,8 @@ impl Results<'_> {
             }
             out.push_str(&f.text[start..]);
             if f.named {
-                if let Some(Definition::Expression(expr)) = change.catalog.iter_mut().find(|d| {
-                    sheet(d) == f.at.sheet
-                        && self.names.get(&(f.at.sheet, d.name().to_lowercase())) == Some(&i)
-                }) {
-                    expr.expression = out;
-                }
+                self.formulas[i].text = out.into();
+                changed_expressions = true;
             } else {
                 let s = &grid.spans[f.span];
                 let key = crate::advanced::attribute_field(
@@ -157,6 +154,18 @@ impl Results<'_> {
                     super::super::database::replace(&grid.xml[s.start..s.tag_end], &key, &out)?;
                 self.formulas[i].edit = edits.len();
                 super::put(edits, s.start..s.tag_end, tag);
+            }
+        }
+        if changed_expressions {
+            for def in change.catalog {
+                let Some(&index) = self.names.get(&(sheet(def), def.name().to_lowercase())) else {
+                    continue;
+                };
+                if Some(index) != was
+                    && let Definition::Expression(expr) = def
+                {
+                    expr.expression = self.formulas[index].text.to_string();
+                }
             }
         }
         self.moved = true;

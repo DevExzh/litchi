@@ -159,7 +159,7 @@ pub(super) fn refresh_with(
     binding: Option<super::bindings::Binding<'_>>,
 ) -> Result<Option<Vec<u8>>> {
     let xml = package.content_xml();
-    if !xml.contains(":formula") && !(binding.is_some() && xml.contains(":named-expression ")) {
+    if !(xml.contains(":formula") || binding.is_some() && xml.contains(":expression")) {
         return Ok(None);
     }
     #[cfg(test)]

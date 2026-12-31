@@ -374,7 +374,10 @@ pub(super) fn extras(out: &mut Out, book: &crate::format::ods::Ods) {
         },
     };
     for def in definitions {
-        if def.name().eq_ignore_ascii_case("Print_Titles") && def.scope().sheet_name().is_some() {
+        if def.name().eq_ignore_ascii_case("Print_Titles")
+            && let Some(sheet) = def.scope().sheet_name()
+            && book.has_print_titles(sheet)
+        {
             // The layout edit creates this local name together with the header bands.
             continue;
         }
@@ -413,8 +416,17 @@ pub(super) fn extras(out: &mut Out, book: &crate::format::ods::Ods) {
             );
         }
         if let Some(base) = base {
-            if !matches!(litchi_ods::advanced::sheet_features::parse_address(base),Some((Some(_),(r,c,y,x))) if r==y && c==x)
-            {
+            let valid = litchi_ods::advanced::sheet_features::parse_address(base).is_some_and(
+                |(owner, (r, c, y, x))| {
+                    (r, c) == (y, x)
+                        && owner.is_some_and(|name| {
+                            book.worksheets().is_ok_and(|sheets| {
+                                sheets.iter().any(|s| s.name.eq_ignore_ascii_case(&name))
+                            })
+                        })
+                },
+            );
+            if !valid {
                 skipped = true;
                 continue;
             }

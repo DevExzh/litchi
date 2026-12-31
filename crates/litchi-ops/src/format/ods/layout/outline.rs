@@ -258,3 +258,22 @@ impl super::super::node::Node<'_> {
         Some(props)
     }
 }
+
+impl Ods {
+    pub(crate) fn has_print_titles(&self, name: &str) -> bool {
+        let Some(index) = self
+            .worksheets()
+            .ok()
+            .and_then(|sheets| sheets.iter().position(|s| s.name == name))
+        else {
+            return false;
+        };
+        self.layout_index().is_some_and(|layout| {
+            [true, false].iter().any(|&rows| {
+                layout
+                    .bands(index, rows)
+                    .is_some_and(|bands| bands.titles.is_some())
+            })
+        })
+    }
+}
