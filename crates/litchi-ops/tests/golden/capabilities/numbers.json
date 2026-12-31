@@ -627,10 +627,10 @@
       "subject": "operation",
       "verb": "add",
       "element": "table",
-      "context": "a workbook without a table",
+      "context": "a workbook without a table or a usable table style preset",
       "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "a new table copies the structure (styles, sizes, storage layout) of the workbook's first table; a workbook with no table has no template yet"
+      "followUp": "use a workbook with a table or a compatible theme",
+      "reason": "The first table needs a table style preset from the workbook theme. Other tables can copy an existing table."
     },
     {
       "subject": "operation",
