@@ -319,6 +319,7 @@ pub struct Patch {
     /// Built by a durable replay: exact bytes, no semantic operations.
     replayed: bool,
     animation_warnings: Box<[String]>,
+    attachment_notice: Option<&'static str>,
 }
 
 impl fmt::Debug for Patch {
@@ -340,7 +341,14 @@ impl Patch {
             operation_count,
             replayed: false,
             animation_warnings: Box::default(),
+            attachment_notice: None,
         }
+    }
+
+    /// A note about an unchanged preview after replacing an attachment.
+    #[must_use]
+    pub fn attachment_notice(&self) -> Option<&'static str> {
+        self.attachment_notice
     }
 
     /// Warnings for deleted animation targets and changes to slide
@@ -382,6 +390,7 @@ impl Patch {
             operation_count: self.operation_count,
             replayed: self.replayed,
             animation_warnings: Box::default(),
+            attachment_notice: None,
         }
     }
 
@@ -1382,6 +1391,7 @@ impl Edit {
         let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();
         let warnings = std::mem::take(&mut inner.animation_warnings);
+        let notice = inner.attachment_notice;
         let native_commit = native(inner);
         ensure_source_version(&self.package, self.expected_source)?;
         let native_commit = native_commit?;
@@ -1390,6 +1400,7 @@ impl Edit {
         let mut patch = Patch::from_native(native_patch, operation_count);
         if !patch.is_noop() {
             patch.animation_warnings = warnings.into_boxed_slice();
+            patch.attachment_notice = notice;
         }
         let source = self.package.clone();
         let package = if patch.is_noop() {

@@ -7,7 +7,13 @@ use crate::cell_values::{Format, format, worksheet::MAX_CELL_STRING_UNITS};
 
 impl Edit {
     fn run_source(&mut self, reference: Reference) -> Result<(SharedString, u32)> {
-        self.raw_mut()?.scalar_assignment_guard(reference)?;
+        if self.raw_mut()?.group_at(reference)?.is_some() {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "edit_cell_values",
+                "a formula result has no editable text runs",
+            ));
+        }
         let cell = self
             .raw_mut()?
             .current_cell(reference)?

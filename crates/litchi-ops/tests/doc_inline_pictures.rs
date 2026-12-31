@@ -683,3 +683,54 @@ fn text_after_a_leading_picture_keeps_its_font_on_replay() {
         );
     }
 }
+
+#[test]
+fn copied_pictures_replay_as_often_as_they_stand_in_the_text() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let mut plan = batch::from_bytes(
+        br#"[
+        {"command":"set","path":"/body/p[1]","props":{"text":"First"}},
+        {"command":"add","parent":"/body","type":"table","props":{"data":"Cell,Next;Low,End"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Last"}}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    plan.push(add("/body/p[1]", Props::from_wire([("src", PNG)])));
+    // Replay converts this bitmap to PNG.
+    plan.push(add(
+        "/body/tbl[1]/tr[1]/tc[1]/p[1]",
+        Props::from_wire([("src", monochrome_bmp(64, 64))]),
+    ));
+    let doc = apply(&blank, &plan, BatchMode::Atomic);
+    let copies = batch::from_bytes(
+        br#"[
+        {"command":"add","parent":"/body/tbl[1]","from":"/body/tbl[1]/tr[1]"},
+        {"command":"add","parent":"/body","from":"/body/tbl[1]"},
+        {"command":"add","parent":"/body","from":"/body/p[1]"}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    let doc = apply(&doc, &copies, BatchMode::Atomic);
+    let places = |file: &File| {
+        file.query("picture")
+            .unwrap()
+            .map(|node| node.unwrap().path().to_string())
+            .collect::<Vec<_>>()
+    };
+    let expected = places(&doc);
+    assert_eq!(expected.len(), 6);
+    let dump = doc.dump().unwrap();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("picture")),
+        "{:?}",
+        dump.warnings()
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        assert_eq!(places(&apply(&blank, dump.items(), mode)), expected);
+    }
+}

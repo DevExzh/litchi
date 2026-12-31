@@ -199,19 +199,24 @@ impl Removal<'_> {
         Ok(())
     }
 
-    fn sheet(&self, stream: &[u8]) -> Result<Vec<Splice>> {
+    fn references(&self, stream: &[u8], table: bool) -> Result<Vec<Splice>> {
         let mut edits = Vec::new();
         let mut row = None;
         for record in Records::new(stream, self.limits) {
             let record = record?;
             let kind = record.kind();
             let payload = record.payload();
-            if kind == kind::ROW_HDR {
+            if !table && kind == kind::ROW_HDR {
                 row = Some(read_u32(payload, 0)?);
                 continue;
             }
             if !may_contain_name(payload, self.removed, self.count) {
                 continue;
+            }
+            // Only calculated columns and totals have a known formula
+            // layout here. Never interpret an unknown table record as a cell.
+            if table != matches!(kind, kind::LIST_CC_FMLA | kind::LIST_TR_FMLA) {
+                return Err(self.opaque(kind));
             }
             let base = record.offset() + Header::parse(&stream[record.offset()..], self.limits)?.1;
             let offset = match kind {
@@ -226,13 +231,18 @@ impl Removal<'_> {
                     .ok_or(Error::InvalidFormat("formula string length overflow"))?,
                 kind::ARR_FMLA => 17,
                 kind::SHR_FMLA => 16,
-                kind::D_VAL
+                kind::LIST_CC_FMLA
+                | kind::LIST_TR_FMLA
+                | kind::D_VAL
                 | kind::BEGIN_CF_RULE
                 | kind::CFVO
                 | kind::D_VAL14
                 | kind::BEGIN_CF_RULE14
                 | kind::CFVO14 => {
                     for [tokens, extra] in self.grammar.rules(self, kind, payload)? {
+                        if table && extra.end != payload.len() {
+                            return Err(self.opaque(kind));
+                        }
                         let at = base + tokens.start;
                         self.operands(
                             &payload[tokens],
@@ -334,7 +344,9 @@ impl<'a> Removal<'a> {
                 continue;
             }
             let ty = part.content_type();
-            if ty == "application/vnd.ms-excel.worksheet"
+            let table = ty == "application/vnd.ms-excel.table";
+            if table
+                || ty == "application/vnd.ms-excel.worksheet"
                 || ty == "application/vnd.ms-excel.macrosheet"
                 || ty == "application/vnd.ms-excel.intlmacrosheet"
             {
@@ -343,7 +355,7 @@ impl<'a> Removal<'a> {
                     part: part.partname(),
                     ..*removal
                 };
-                let edits = removal.sheet(bytes)?;
+                let edits = removal.references(bytes, table)?;
                 if !edits.is_empty() {
                     result.push((part.partname().clone(), super::apply_splices(bytes, edits)?));
                 }
@@ -359,7 +371,7 @@ impl<'a> Removal<'a> {
                         | "application/vnd.ms-excel.chartsheet"
                 )
             {
-                // A table, pivot cache, validation extension or other BIFF12 part
+                // A pivot cache, validation extension or other BIFF12 part
                 // can own a formula outside the cell/name grammar. Never patch an
                 // unproven offset in one of those records.
                 let bytes = package.get_part(part.partname())?.blob();

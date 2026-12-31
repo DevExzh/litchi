@@ -118,6 +118,16 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "odp")]
+impl super::Edit {
+    pub(crate) fn odp_repairs(&self) -> &[&'static str] {
+        match &self.current {
+            File::Odp(handle) => handle.repairs(),
+            _ => &[],
+        }
+    }
+}
+
 #[cfg(feature = "pptx")]
 impl super::Edit {
     pub(crate) fn drawing_warnings(&self) -> &[String] {
@@ -155,6 +165,21 @@ impl super::Edit {
         &[]
     }
 
+    pub(crate) fn attachment_notice(&self) -> Option<&'static str> {
+        use crate::format::ppt::write::StepPatch;
+        let step = self.steps.last.as_ref()?;
+        let leaf = match &step.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        if let Leaf::Ppt(patch) = leaf
+            && let StepPatch::Primary(patch) = patch.as_ref()
+        {
+            return patch.attachment_notice();
+        }
+        None
+    }
+
     /// Warning about a stale slide picture after the latest native edit.
     /// A deferred operation only replaces this result once it runs.
     #[must_use]
@@ -167,6 +192,20 @@ impl super::Edit {
         };
         matches!(leaf, Leaf::Ppt(patch) if matches!(patch.as_ref(), StepPatch::Metadata(SidePatch::Chart{..})))
             .then_some("The embedded chart changed. The slide still shows its old preview. Open and save the chart in Microsoft Graph to refresh it.")
+    }
+}
+
+#[cfg(feature = "doc")]
+impl super::Edit {
+    pub(crate) fn retained_doc_object(&self) -> bool {
+        let Some(step) = &self.steps.last else {
+            return false;
+        };
+        let leaf = match &step.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            other => other,
+        };
+        matches!(leaf,Leaf::Doc(patch) if matches!(patch.as_ref(),crate::format::doc::StepPatch::Primary(p) if p.retained_object()))
     }
 }
 

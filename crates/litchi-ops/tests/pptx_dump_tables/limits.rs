@@ -53,6 +53,9 @@ fn budget_decoded_grid_strings_before_the_next_drawing() {
     for (rows, trailing_box, omitted) in [
         (&[1000, 2][..], false, Some(1)),
         (&[300, 300, 300], true, Some(1)),
+        (&[300, 300, 300, 1], false, Some(1)),
+        (&[450, 450], false, None),
+        (&[450, 450], true, Some(1)),
     ] {
         let source = grids(rows, trailing_box);
         let (result, warnings) = replay_with_warnings(&source);

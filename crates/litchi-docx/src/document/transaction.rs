@@ -7329,6 +7329,12 @@ pub struct Changes {
 }
 
 impl Changes {
+    /// A new part or relationship survives cancellation of main XML edits.
+    pub fn record_graph_change(&mut self) {
+        self.structural = true;
+        self.parts.clear();
+    }
+
     /// Include one story replacement made alongside the main XML edit.
     pub fn record_part(&mut self, name: String, before: Arc<Vec<u8>>, after: Arc<Vec<u8>>) {
         self.parts.insert(name, (before, after));

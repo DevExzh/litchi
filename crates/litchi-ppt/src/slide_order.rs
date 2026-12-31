@@ -923,18 +923,16 @@ impl Snapshot {
         // that MS-PPT 2.4.20 does not describe exactly: a `DiffTree10` record
         // the strict codec cannot read still proves that review history
         // exists. Other damage to the review payload keeps its own error.
-        let has_review_history = match presentation
-            .document_comparison()
-            .and_then(|comparison| comparison.review())
-        {
-            Ok(review) => review.diff_tree_count() != 0,
-            Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
-                if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
-            {
-                true
-            },
-            Err(error) => return Err(error.into()),
-        };
+        let has_review_history =
+            match crate::document_comparison::package::slide_review(document.record()) {
+                Ok(review) => review.diff_tree_count() != 0,
+                Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
+                    if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
+                {
+                    true
+                },
+                Err(error) => return Err(error.into()),
+            };
         let has_slide_grid = document.slides().iter().any(|slide| {
             let offset = presentation
                 .inner
@@ -1294,6 +1292,7 @@ impl Snapshot {
             dual_text_only,
             edit_report: Default::default(),
             animation_warnings: Vec::new(),
+            attachment_notice: None,
             source: self.clone(),
             allocation_base: self.clone(),
             working: self.clone(),
@@ -2048,6 +2047,7 @@ pub(crate) struct Transaction {
     pub(crate) dual_text_only: bool,
     pub(crate) edit_report: crate::leniency::ToleranceReport,
     pub(crate) animation_warnings: Vec<String>,
+    pub(crate) attachment_notice: Option<&'static str>,
     source: Snapshot,
     /// New persist identifiers follow those of this presentation, also after
     /// the edit released records. A stored patch replays in several

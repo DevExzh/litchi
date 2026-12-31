@@ -67,7 +67,7 @@ pub struct TableFormat {
 
 fn ambiguous() -> Error {
     Error::unsupported_source(
-        "RTF formatting needs an unmerged, non-nested row with explicit cell definitions",
+        "RTF formatting needs explicit row and cell boundaries. Save the table in Word first",
     )
 }
 
@@ -653,9 +653,6 @@ impl Rewrite<'_> {
                     remaining -= 1;
                     if count == 0
                         || cells.last().is_some_and(|&c| c >= count)
-                        || row.cells().iter().any(|c| {
-                            !c.nested_tables().is_empty() || c.merge() != Default::default()
-                        })
                         || (!self.patch.columns.is_empty() && self.patch.columns.len() != count)
                     {
                         return Err(ambiguous());
@@ -778,6 +775,7 @@ fn same_row(a: &Row<'_>, b: &Row<'_>, selected: Option<&Vec<usize>>, rows: &Sele
     for (i, (x, y)) in a.cells().iter().zip(b.cells()).enumerate() {
         if x.text() != y.text()
             || x.paragraphs() != y.paragraphs()
+            || x.merge() != y.merge()
             || x.nested_tables().len() != y.nested_tables().len()
         {
             return false;
@@ -795,7 +793,6 @@ fn same_row(a: &Row<'_>, b: &Row<'_>, selected: Option<&Vec<usize>>, rows: &Sele
             || x.spacing() != y.spacing()
             || x.shading() != y.shading()
             || x.borders() != y.borders()
-            || x.merge() != y.merge()
             || x.revision() != y.revision()
             || x.preferred_width() != y.preferred_width()
             || (selected.is_none() && x.right_boundary() != y.right_boundary())
@@ -809,7 +806,7 @@ impl Edit {
     /// Apply one patch to a selection of tables, rows or cells in a fresh edit.
     ///
     /// # Errors
-    /// Refuses mixed targets, merged or nested rows, missing source boundaries,
+    /// Refuses mixed targets, missing source boundaries,
     /// invalid controls, protection and edits exceeding the configured limits.
     pub fn commit_table_format(
         self,
