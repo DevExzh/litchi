@@ -98,12 +98,28 @@ impl Random {
                 let (rows, cols) = (1 + self.below(4), 1 + self.below(4));
                 let cell = format!("/body/tbl[{tables}]/tr[{rows}]/tc[{cols}]");
                 items.push(json!({"command": "add", "parent": "/body", "type": "table",
-                    "props": {"rows": rows, "cols": cols, "align": "center"}}));
+                    "props": {"rows": rows, "cols": cols + 1, "align": "center"}}));
+                if self.below(2) == 0 {
+                    let last = format!("/body/tbl[{tables}]/tr[{rows}]/tc[{}]", cols + 1);
+                    items.push(json!({"command": "remove", "path": last}));
+                }
                 for (path, props) in [
                     (cell.clone(), json!({"width": "821dxa"})),
                     (cell.clone(), json!({"valign": "center"})),
                     (cell.clone(), json!({"shd": "#FF0000"})),
+                    (
+                        cell.clone(),
+                        json!({"padding.top": "100", "textDirection": "btLr"}),
+                    ),
                     (format!("{cell}/p[1]"), json!({"align": "center"})),
+                    (
+                        format!("{cell}/p[1]"),
+                        json!({"spaceAfter": "3.75pt", "tabs": "720:left,1440:right,9070:center"}),
+                    ),
+                    (
+                        format!("{cell}/p[1]"),
+                        json!({"shd": "clear;auto;C0C0C0", "indent": "28.8pt"}),
+                    ),
                     (
                         format!("/body/tbl[{tables}]/tr[1]"),
                         json!({"header": true}),
@@ -588,6 +604,35 @@ fn a_formatted_early_table_does_not_cause_a_trial() {
         (
             "cell in the middle",
             vec![table(4), set(cell, json!({"valign":"center"}))],
+        ),
+        (
+            "space after",
+            vec![
+                table(4),
+                set(&format!("{cell}/p[1]"), json!({"spaceAfter":"0pt"})),
+            ],
+        ),
+        (
+            "two settings",
+            vec![
+                table(4),
+                set(
+                    &format!("{cell}/p[1]"),
+                    json!({"align":"center","spaceAfter":"0pt"}),
+                ),
+            ],
+        ),
+        (
+            "padding",
+            vec![table(4), set(cell, json!({"padding.top":"100"}))],
+        ),
+        (
+            "merged cell",
+            vec![
+                table(4),
+                json!({"command":"remove","path":"/body/tbl[1]/tr[1]/tc[4]"}),
+                set("/body/tbl[1]/tr[1]/tc[3]", json!({"width":"4680dxa"})),
+            ],
         ),
     ] {
         let mut items = list.to_vec();

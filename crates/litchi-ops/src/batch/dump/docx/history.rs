@@ -224,25 +224,38 @@ struct Step {
 }
 
 /// The most that a step of its own can take away from the main part. A new
-/// table only adds. A dump gives each table setting once, and a setting
-/// replaces at most one short element that states the same property.
+/// table only adds, and a cell removed for a merge is still empty. A
+/// setting replaces at most the element that states the same property.
 fn taken(item: &BatchItem<'_>) -> Option<usize> {
-    const ELEMENT: usize = 64;
+    const ELEMENT: usize = 256;
     if is(item, &["table"]) {
         return Some(0);
     }
     let path = item.path.as_deref()?;
-    let props = item.props.as_ref()?;
     let last = path.rsplit('/').next()?;
-    let short = |key: &str| match key {
-        "align" => last.starts_with("p[") || last.starts_with("tbl["),
-        "valign" | "shd" => last.starts_with("tc["),
-        "header" => last.starts_with("tr["),
+    if !path.starts_with("/body/tbl[") {
+        return None;
+    }
+    if item.command == "remove" {
+        return last.starts_with("tc[").then_some(ELEMENT);
+    }
+    let props = item.props.as_ref()?;
+    let setting = |key: &str| match last.split('[').next() {
+        // Every other key of a paragraph in a dump is a format.
+        Some("p") => key != "text",
+        Some("tbl") => key == "align",
+        Some("tr") => key == "header",
+        Some("tc") => {
+            matches!(
+                key,
+                "valign" | "width" | "shd" | "fill" | "textDirection" | "snapToGrid"
+            ) || key.starts_with("padding.")
+        },
         _ => false,
     };
     (item.command == "set"
-        && path.starts_with("/body/tbl[")
-        && props.iter().all(|(key, _)| short(key.as_str())))
+        && !crate::find::requested(props)
+        && props.iter().all(|(key, _)| setting(key.as_str())))
     .then(|| ELEMENT * props.len())
 }
 
