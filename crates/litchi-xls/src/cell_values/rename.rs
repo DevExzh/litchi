@@ -68,7 +68,7 @@ impl Edit {
         if catalog[position].name == name {
             return Ok(());
         }
-        self.require_tab_edit(false)?;
+        self.require_tab_edit(None)?;
         structural::validate_sheet_name(name)?;
         if catalog
             .iter()

@@ -118,6 +118,47 @@ pub struct DataTable {
 }
 
 impl DataTable {
+    /// Check that a new table can substitute both input cells without
+    /// overwriting any of its own trial values, model or results.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for repeated, deleted or overlapping inputs.
+    pub fn validate_inputs(&self) -> Result<()> {
+        let r = self.range;
+        let valid = |input| {
+            matches!(input, DataTableInputCell::Present {row, col}
+            if !(r.first_row - 1..=r.last_row).contains(&row)
+                || !(r.first_col - 1..=r.last_col).contains(&col))
+        };
+        let ok = match self.kind {
+            DataTableKind::OneVariable { input, .. } => valid(input),
+            DataTableKind::TwoVariable {
+                row_input,
+                column_input,
+            } => {
+                if row_input == column_input {
+                    return Err(Error::InvalidFormula(
+                        "use distinct data table input cells".into(),
+                    ));
+                }
+                valid(row_input) && valid(column_input)
+            },
+        };
+        if !ok {
+            return Err(Error::UnsupportedFeature(
+                "select input cells outside the data table and its headings".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether this cell stores a pointer to the table's top-left result.
+    #[must_use]
+    pub fn owns_formula(&self, cell: &crate::Cell) -> bool {
+        cell.formula_bytes() == Some(self.ptg_tbl_tokens().as_slice())
+    }
+
     /// A one-variable data table.
     #[must_use]
     pub fn one_variable(
