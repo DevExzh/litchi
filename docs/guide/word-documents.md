@@ -13,6 +13,11 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 The document view lists paragraphs and tables through `elements()`.
 DOC, DOCX, RTF and ODT keep them in body order. RTF numbers paragraphs and
 tables independently, so the first table is always `/body/tbl[1]`.
+When you add, move, copy or swap an RTF paragraph or table, positions
+count both kinds in reading order. For example, if a table follows
+`/body/p[1]`, placing a paragraph after that path puts it before the table.
+Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
+its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
 Runs carry their direct formatting.
 
@@ -199,10 +204,11 @@ that several elements share is refused.
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
-In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
-cell, a field result and a line break do not take run numbers. You can
-change text or formatting, insert or remove a run, and move or swap runs
-within or between body paragraphs. The runs must stay within the same
+In RTF, a body run such as `/body/p[2]/r[1]` counts only text in that
+body paragraph. Table cells, field results and line breaks take no body
+run numbers. Each cell numbers its own runs within each paragraph.
+You can change text or formatting, insert or remove a run, and move or
+swap runs within or between body paragraphs. The runs must stay within the same
 bookmark and comment ranges. Choose paragraphs with the same style so the
 run keeps its inherited formatting.
 
@@ -223,6 +229,23 @@ Body edits preserve the transport of compressed RTF documents.
 Cell, header and note text can span several character formatting groups.
 Replacement text takes the first group's formatting.
 
+In an RTF table, each cell numbers its own paragraphs and runs. Use
+`tc > p > r` to query cell runs. A bare `r` still searches the body.
+You can read, edit, add and remove paragraphs and runs by path.
+Find and replace searches only the body, so use `text` to change cell
+contents. Removing the last paragraph clears its text and keeps the cell mark.
+
+```sh
+litchi query report.rtf 'tc > p > r[bold=true]'
+litchi set report.rtf '/body/tbl[1]/tr[1]/tc[2]/p[1]/r[1]' --prop text=Total
+litchi add report.rtf '/body/tbl[1]/tr[1]/tc[2]' --type paragraph --prop text=Tax
+```
+
+You can replace cell text across paragraph resets and format merged cells
+and the outer rows of a table that contains another table. Use Word to
+edit the contents of a cell that holds a nested table. A dump keeps
+paragraph breaks in cell text and warns when it omits formatting.
+
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
 as on a paragraph or run. For example, `fill` sets paragraph shading on
@@ -234,7 +257,7 @@ Removing an unlocked non-default style
 leaves the direct formatting in place. Detach dependent styles in Word
 before removing their parent.
 
-On a body run, `rStyle` selects a character style by name. Set `rStyle` to
+On a body or cell run, `rStyle` selects a character style by name. Set `rStyle` to
 an empty string to clear it. Explicit run settings in the same command
 take precedence.
 

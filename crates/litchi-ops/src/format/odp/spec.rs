@@ -291,6 +291,8 @@ pub(super) static SHAPE_PLAIN: &[PropSpec] = &[
     PropSpec::new("alt", ValueType::Text),
     PropSpec::new("link", ValueType::Text),
     PropSpec::new("shapeType", ValueType::Text),
+    PropSpec::new("title", ValueType::Text),
+    PropSpec::new("description", ValueType::Text),
     PropSpec::new("placeholderType", ValueType::Text),
     PropSpec::new("isTitle", ValueType::Bool),
     length("x", LengthSpec::POSITION),

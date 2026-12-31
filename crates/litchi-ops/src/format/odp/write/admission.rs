@@ -160,6 +160,23 @@ pub(super) fn admit(
                             litchi_odf_common::drawing::GraphicAttribute::WritingMode
                         )
                 );
+                let label = match setter {
+                    Setter::Label(index) => Some(index),
+                    Setter::Alt => Some(1),
+                    Setter::Table(litchi_odp::scene::TableAttribute::Title) => Some(0),
+                    _ => None,
+                };
+                if let Some(index) = label
+                    && let Some(shape) = target.and_then(Node::object)
+                    && !shape.editable_labels()[index]
+                    && let Some(Scalar::Text(text)) = &value
+                    && [shape.title(), shape.description()][index] != Some(*text)
+                {
+                    return Err(Error::new(
+                        Code::UnsupportedProperty,
+                        "use a single SVG label without child markup",
+                    ));
+                }
                 let mut same_position = false;
                 if let Some(node) = target
                     && !matches!(kind, Kind::Cell | Kind::Notes)
@@ -356,6 +373,19 @@ pub(super) fn admit(
                             unreachable!("picture source")
                         };
                         values.src = Some(src.to_owned());
+                    },
+                    Setter::Label(index) => {
+                        let Some(Scalar::Text(s)) = value else {
+                            unreachable!("drawing label")
+                        };
+                        bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
+                        if s.trim() != s {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "shape labels cannot have outer whitespace",
+                            ));
+                        }
+                        values.labels[index] = Some(s.to_owned());
                     },
                     Setter::Alt | Setter::Link => {
                         let Some(Scalar::Text(s)) = value else {

@@ -153,8 +153,18 @@ fn inverse_patch_restores_exact_source_bytes() {
 
 #[test]
 fn state_changing_controls_inside_the_story_are_refused() {
-    // A paragraph reset inside the cell would be dropped by a splice and
-    // change the formatting of the content after it.
+    let source =
+        Package::parse(r"{\rtf1\ansi\trowd\cellx1000\pard\intbl A\unknown42 B\cell\row}").unwrap();
+    let mut edit = source.edit();
+    edit.set_table_cell_text(TableCellPath::outer(0, 0, 0), "X")
+        .unwrap();
+    assert!(
+        matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
+    );
+}
+
+#[test]
+fn paragraph_resets_stay_with_the_cell_mark() {
     let source = Package::parse(
         r"{\rtf1\ansi\pard Body\par\trowd\cellx1000\cellx2000\pard\intbl A\par\pard\intbl\qc B\cell C\cell\row\pard Tail\par}",
     )
@@ -163,9 +173,11 @@ fn state_changing_controls_inside_the_story_are_refused() {
     let mut edit = source.edit();
     edit.set_table_cell_text(TableCellPath::outer(0, 0, 0), "X")
         .unwrap();
-    assert!(
-        matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
-    );
+    let changed = edit.commit().unwrap();
+    let expected = String::from_utf8(exact.clone())
+        .unwrap()
+        .replace(r"A\par\pard\intbl\qc B", r"X\pard\intbl\qc ");
+    assert_eq!(changed.package().to_bytes().unwrap(), expected.as_bytes());
     assert_eq!(source.to_bytes().unwrap(), exact);
 
     // The neighbouring plain cell still splices exactly.

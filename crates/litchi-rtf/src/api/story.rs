@@ -1,5 +1,6 @@
 //! Borrowed semantic text-story views.
 
+pub(crate) mod cell;
 mod index;
 pub(super) use index::Index;
 
