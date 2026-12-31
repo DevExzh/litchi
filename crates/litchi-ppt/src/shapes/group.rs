@@ -10,6 +10,7 @@ pub struct GroupTransform {
     scale: [f64; 2],
     turn: i32,
     flips: Flags,
+    oriented: bool,
 }
 
 impl GroupTransform {
@@ -19,11 +20,12 @@ impl GroupTransform {
         scale: [1.; 2],
         turn: 0,
         flips: Flags::empty(),
+        oriented: false,
     };
 
     /// Compose the groups at zero-based sibling indices, starting at the slide.
     #[must_use]
-    pub fn enclosing(mut level: &[ShapeEnum<'_>], groups: &[usize]) -> Option<Self> {
+    pub fn enclosing(mut level: &[ShapeEnum<'static>], groups: &[usize]) -> Option<Self> {
         let mut map = Self::IDENTITY;
         for &index in groups {
             let group = level.get(index)?.as_group()?;
@@ -53,14 +55,21 @@ impl GroupTransform {
             scale: [w / (r - l), h / (d - t)],
             turn: (turn % (360 << 16) + if odd { -self.turn } else { self.turn }) % (360 << 16),
             flips: self.flips ^ flips,
+            oriented: self.oriented || turn != 0 || !flips.is_empty(),
         })
     }
 
     fn orient(self, mut p: [f64; 2], inverse: bool) -> [f64; 2] {
-        for (i, flag) in [Flags::FLIP_H, Flags::FLIP_V].into_iter().enumerate() {
-            if self.flips.contains(flag) && inverse {
-                p[i] = -p[i];
+        let mirror = |p: &mut [f64; 2]| {
+            if self.flips.contains(Flags::FLIP_H) {
+                p[0] = -p[0];
             }
+            if self.flips.contains(Flags::FLIP_V) {
+                p[1] = -p[1];
+            }
+        };
+        if inverse {
+            mirror(&mut p);
         }
         if self.turn != 0 {
             let (sin, cos) = (f64::from(self.turn) / 65536.).to_radians().sin_cos();
@@ -68,12 +77,7 @@ impl GroupTransform {
             p = [p[0] * cos - p[1] * sin, p[1] * cos + p[0] * sin];
         }
         if !inverse {
-            if self.flips.contains(Flags::FLIP_H) {
-                p[0] = -p[0];
-            }
-            if self.flips.contains(Flags::FLIP_V) {
-                p[1] = -p[1];
-            }
+            mirror(&mut p);
         }
         p
     }
@@ -120,6 +124,6 @@ impl GroupTransform {
     /// Whether positions depend on the orientations of enclosing groups.
     #[must_use]
     pub fn oriented(self) -> bool {
-        self.turn != 0 || !self.flips.is_empty()
+        self.oriented
     }
 }
