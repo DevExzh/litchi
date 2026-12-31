@@ -212,3 +212,69 @@ fn refusal_identifies_the_change_that_blocked_all() {
         assert!(err.message().contains(word), "{}", err.message());
     }
 }
+
+fn formatted(style: &str, old: &str, run: &str) -> super::File {
+    let current = document(
+        BOLD,
+        &format!(
+            r#"<text:tracked-changes><text:changed-region text:id="f"><text:format-change {old}><office:change-info/></text:format-change></text:changed-region></text:tracked-changes><text:p text:style-name="P"><text:change-start text:change-id="f"/>{run}<text:change-end text:change-id="f"/></text:p><text:p text:style-name="P">neighbour</text:p>"#
+        ),
+    );
+    let xml = String::from_utf8(current.to_bytes().unwrap())
+        .unwrap()
+        .replace(
+            "<office:automatic-styles/>",
+            &format!("<office:automatic-styles>{style}</office:automatic-styles>"),
+        );
+    super::super::open_bytes(xml.into_bytes()).unwrap()
+}
+
+#[test]
+fn reject_restores_the_paragraph_without_changing_a_shared_style() {
+    let f = formatted(
+        r#"<style:style style:name="P" style:family="paragraph"><style:text-properties fo:font-style="italic"/></style:style>"#,
+        "",
+        "entire",
+    );
+    assert_eq!(prop(&f, "/body/p[1]", "italic").as_deref(), Some("true"));
+    let result = review(&f, "/revision", "reject");
+    assert_eq!(prop(&result, "/body/p[1]", "italic"), None);
+    assert_eq!(
+        prop(&result, "/body/p[2]", "italic").as_deref(),
+        Some("true")
+    );
+}
+
+#[test]
+fn reject_replaces_nested_character_styles_instead_of_leaving_the_inner_override() {
+    let f = formatted(
+        r#"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-size="36pt"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties fo:font-size="24pt"/></style:style>"#,
+        r#"text:style-name="T2""#,
+        r#"<text:span text:style-name="B"><text:span text:style-name="T1">word</text:span></text:span>"#,
+    );
+    let result = review(&f, "/revision", "reject");
+    let xml = String::from_utf8(result.to_bytes().unwrap()).unwrap();
+    assert!(!xml.contains(r#"text:style-name="T1""#));
+    assert_eq!(
+        prop(&result, "/body/p[1]/r[1]", "size").as_deref(),
+        Some("24pt")
+    );
+}
+
+#[test]
+fn reject_refuses_ambiguous_paragraph_properties_before_dropping_marks() {
+    let f = formatted(
+        r#"<style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:text-align="justify"/></style:style>"#,
+        "",
+        "marked",
+    );
+    let err = f
+        .set(
+            "/revision",
+            litchi_ops::Props::from_wire([("action", "reject")]),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert!(err.message().contains("/revision[1]"));
+    assert_eq!(text(&f, "/revision[1]"), "marked");
+}

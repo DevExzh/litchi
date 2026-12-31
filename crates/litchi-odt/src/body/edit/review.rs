@@ -1,4 +1,5 @@
 //! Review selected declarations and their live markers together.
+mod formatting;
 mod lists;
 mod spaces;
 
@@ -146,7 +147,7 @@ fn restore(deletion: &str, parent: Node<'_>) -> Result<String> {
     Ok(out)
 }
 
-fn unformat(parent: Node<'_>, range: &str, declaration: &str) -> Result<String> {
+fn unformat(parent: Node<'_>, range: &str, declaration: &str, reset: bool) -> Result<String> {
     let p = parent.body().prefixes();
     let (tag, _) = split(declaration);
     let prior = xml::attribute(tag, p, Ns::Loext, "style-name")
@@ -159,6 +160,7 @@ fn unformat(parent: Node<'_>, range: &str, declaration: &str) -> Result<String> 
         }
         out.push_str(&range[at..child.start]);
         let (tag, text) = split(&range[child.clone()]);
+        let text = formatting::without_override(parent, text)?;
         let mut tag = tag.to_owned();
         apply_attribute(&mut tag, p, Ns::Text, "style-name", prior.as_deref());
         if xml::attributes(&tag).next().is_none() {
@@ -173,6 +175,9 @@ fn unformat(parent: Node<'_>, range: &str, declaration: &str) -> Result<String> 
         at = child.end;
     }
     out.push_str(&range[at..]);
+    if at == 0 && prior.is_none() && !reset && parent.kind() != Kind::Span {
+        return Err(unsupported());
+    }
     if at == 0
         && let Some(style) = prior
     {
@@ -403,7 +408,7 @@ impl BodyEdits {
                 let parent = body.node(*parent).ok_or_else(unsupported)?;
                 let mut restored = restore(deletion, parent)?;
                 if reject {
-                    restored = unformat(parent, &restored, change.declaration)?;
+                    restored = unformat(parent, &restored, change.declaration, false)?;
                 }
                 self.changed_input(parent);
                 self.replace_revision(body, span, &restored)?;
@@ -475,7 +480,9 @@ impl BodyEdits {
                     if kind == ChangeType::Insertion {
                         String::new()
                     } else {
-                        unformat(parent, inner, change.declaration)?
+                        let full = span == parent.content_range();
+                        let reset = formatting::paragraph(self, parent, full)?;
+                        unformat(parent, inner, change.declaration, reset)?
                     }
                 },
                 _ => return Err(unsupported()),
