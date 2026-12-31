@@ -2,7 +2,7 @@
 //! DrawingML frame or PowerPoint imports it as a group of ordinary shapes.
 use super::{TableShape, emu, text_body};
 
-use litchi_opc::{OpcPackage, PackURI, XmlPart};
+use litchi_opc::{OpcPackage, PackURI};
 
 pub(super) fn package(frame: String) -> Option<OpcPackage> {
     let mut package = OpcPackage::new();
@@ -10,7 +10,7 @@ pub(super) fn package(frame: String) -> Option<OpcPackage> {
         ("/drs/e2oDoc.xml","application/vnd.ms-office.DrsE2oDoc+xml","http://schemas.microsoft.com/office/2006/relationships/graphicFrameDoc",frame.into_bytes()),
         ("/drs/downrev.xml","application/vnd.ms-office.DrsDownRev+xml","http://schemas.microsoft.com/office/2006/relationships/downRev",br#"<a:downRevStg xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" shapeCheckSum="" textCheckSum="" shapeId="0" ver="1"/>"#.to_vec()),
     ] {
-        package.add_part(Box::new(XmlPart::new(PackURI::new(part).ok()?,kind.to_owned(),data)));
+        package.try_add_owned_xml_part_bytes(PackURI::new(part).ok()?,kind.to_owned(),data.into()).ok()?;
         package.relate_to(part,rel);
     }
     Some(package)

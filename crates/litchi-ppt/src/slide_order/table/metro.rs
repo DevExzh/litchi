@@ -403,24 +403,17 @@ fn text_body(out: &mut String, cell: &str, text: &str) -> Option<()> {
             let tail = run
                 .strip_prefix("<a:rPr")
                 .or_else(|| run.strip_prefix("<a:endParaRPr"))?;
-            out.push('<');
-            out.push_str(tag);
             if tail.ends_with("/>") {
-                out.push_str(tail);
+                write!(out, "<{tag}{tail}").ok()?;
             } else {
-                out.push_str(
-                    tail.strip_suffix("</a:rPr>")
-                        .or_else(|| tail.strip_suffix("</a:endParaRPr>"))?,
-                );
-                out.push_str("</");
-                out.push_str(tag);
-                out.push('>');
+                let content = tail
+                    .strip_suffix("</a:rPr>")
+                    .or_else(|| tail.strip_suffix("</a:endParaRPr>"))?;
+                write!(out, "<{tag}{content}</{tag}>").ok()?;
             }
         }
         if !p.is_empty() {
-            out.push_str("<a:t>");
-            out.push_str(&quick_xml::escape::escape(p));
-            out.push_str("</a:t></a:r>");
+            write!(out, "<a:t>{}</a:t></a:r>", quick_xml::escape::escape(p)).ok()?;
         }
         out.push_str("</a:p>");
     }

@@ -2,6 +2,7 @@
 use std::ops::Range;
 
 /// Read the next key and value, keeping offsets into the original tag.
+#[inline(never)]
 fn next(tag: &[u8], at: &mut usize) -> Option<(Range<usize>, Range<usize>)> {
     let spaces = |i: &mut usize| {
         while tag.get(*i).is_some_and(u8::is_ascii_whitespace) {
@@ -54,7 +55,11 @@ pub fn attribute_value(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
 /// Set or remove numeric attributes in source order. New attributes follow
 /// in request order. The scratch entries are consumed as they are applied.
 pub fn set_numbers(tag: &[u8], changes: &mut [(&[u8], Option<u32>)]) -> Vec<u8> {
-    use std::io::Write as _;
+    #[inline(never)]
+    fn number(out: &mut Vec<u8>, value: u32) {
+        use std::io::Write as _;
+        write!(out, "=\"{value}\"").expect("writing to a Vec");
+    }
     let mut out = Vec::with_capacity(tag.len() + 32);
     let mut start = 0;
     let close = tag
@@ -78,7 +83,7 @@ pub fn set_numbers(tag: &[u8], changes: &mut [(&[u8], Option<u32>)]) -> Vec<u8> 
                 .position(|&b| b == b'=')
                 .unwrap_or(0);
             out.extend_from_slice(&tag[start..key.end + equals]);
-            write!(&mut out, "=\"{n}\"").expect("writing to a Vec");
+            number(&mut out, n);
         } else {
             out.extend_from_slice(&tag[start..whitespace]);
         }
@@ -88,11 +93,11 @@ pub fn set_numbers(tag: &[u8], changes: &mut [(&[u8], Option<u32>)]) -> Vec<u8> 
         return tag.to_vec();
     }
     out.extend_from_slice(&tag[start..close]);
-    for (name, number) in changes {
-        if let Some(n) = number {
+    for (name, value) in changes {
+        if let Some(n) = *value {
             out.push(b' ');
             out.extend_from_slice(name);
-            write!(&mut out, "=\"{n}\"").expect("writing to a Vec");
+            number(&mut out, n);
         }
     }
     out.extend_from_slice(&tag[close..]);
