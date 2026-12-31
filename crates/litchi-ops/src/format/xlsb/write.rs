@@ -2229,9 +2229,15 @@ fn admit_sheet_properties(
                 },
             })
             .map_err(|error| {
-                error
-                    .with_format(FileFormat::Xlsb)
-                    .with_property_wire(key.as_str())
+                let error = error.with_format(FileFormat::Xlsb);
+                if matches!(
+                    entry.access,
+                    crate::registry::Access::Add(SheetSetter::DuplicateFrom)
+                ) {
+                    error.with_property_wire(key.as_str())
+                } else {
+                    error
+                }
             })?;
     }
     Ok(assignments)
