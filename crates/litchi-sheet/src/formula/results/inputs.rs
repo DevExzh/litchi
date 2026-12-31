@@ -121,14 +121,10 @@ impl Scan<'_> {
         }
         self.names_left -= 1;
         let cache = depth == 0 && formula.contains('[');
-        let mut spelling = String::new();
-        if cache && let Some((previous, expr)) = self.graph.structured.take() {
-            if previous == formula {
-                let changed = self.visit(&expr, scope, usage, depth, named);
-                self.graph.structured = Some((previous, expr));
-                return changed;
-            }
-            spelling = previous;
+        if cache && let Some(parsed) = self.graph.structured.take_if(|e| e.0 == formula) {
+            let changed = self.visit(&parsed.1, scope, usage, depth, named);
+            self.graph.structured = Some(parsed);
+            return changed;
         }
         let Ok(expr) = text::parse(formula) else {
             // For a directly invoked lambda the body and actual arguments
@@ -147,9 +143,13 @@ impl Scan<'_> {
         };
         let changed = self.visit(&expr, scope, usage, depth, named);
         if cache {
-            spelling.clear();
-            spelling.push_str(formula);
-            self.graph.structured = Some((spelling, expr));
+            match &mut self.graph.structured {
+                Some(entry) => {
+                    formula.clone_into(&mut entry.0);
+                    entry.1 = expr;
+                },
+                slot => *slot = Some(Box::new((formula.to_owned(), expr))),
+            }
         }
         changed
     }

@@ -18,7 +18,7 @@ pub struct Dependencies {
     pending: Vec<Key>,
     // Calculated table columns repeat the same formula text in each row.
     // Only the syntax can be shared. Resolve selectors at each caller.
-    structured: Option<(String, super::Expr)>,
+    structured: Option<Box<(String, super::Expr)>>,
 }
 
 impl Dependencies {

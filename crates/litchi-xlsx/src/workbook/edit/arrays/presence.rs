@@ -93,6 +93,10 @@ impl<'a> Pattern<'a> {
     fn bind(&mut self, raw: &'a [u8], stable: &dyn Fn(&str, Binding) -> bool) -> bool {
         // Only simple expressions are candidates. Shared/array formulas,
         // external books and ambiguous tokens use the worksheet reader.
+        static ARGUMENT_FUNCTIONS: &[&str] = &[
+            "LEN", "LEFT", "RIGHT", "MID", "TEXT", "INT", "INDEX", "MATCH", "COUNTIF",
+        ];
+        let mut range = false;
         let mut variable = 0..raw.len();
         let mut start = 0;
         let mut p = 0;
@@ -119,7 +123,8 @@ impl<'a> Pattern<'a> {
                     };
                     p += len + 1;
                     if raw.get(p) != Some(&b'!')
-                        || raw[..p].contains(&b':')
+                        || range
+                        || name.contains(':')
                         || name.contains(['&', '[', ']', '\r'])
                         || !stable(name, Binding::Sheet)
                     {
@@ -151,7 +156,14 @@ impl<'a> Pattern<'a> {
                 | b' '
                 | b'>' => {},
                 // A range with a computed endpoint needs the full binder.
-                b':' if at > 0 && raw[at - 1].is_ascii_digit() && raw.get(p) != Some(&b' ') => {},
+                b':' if at > 0
+                    && raw[at - 1].is_ascii_digit()
+                    && raw
+                        .get(p)
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'$') =>
+                {
+                    range = true;
+                },
                 b'$' | b'A'..=b'Z' | b'a'..=b'z' => {
                     while p < raw.len()
                         && (raw[p].is_ascii_alphanumeric() || matches!(raw[p], b'$' | b'_' | b'.'))
@@ -170,18 +182,7 @@ impl<'a> Pattern<'a> {
                                 return false;
                             };
                             variable = p + criterion.start..p + criterion.end;
-                        } else if matches!(
-                            word,
-                            "LEN"
-                                | "LEFT"
-                                | "RIGHT"
-                                | "MID"
-                                | "TEXT"
-                                | "INT"
-                                | "INDEX"
-                                | "MATCH"
-                                | "COUNTIF"
-                        ) {
+                        } else if ARGUMENT_FUNCTIONS.contains(&word) {
                             if !stable(word, Binding::Function) || raw[..at].ends_with(b":") {
                                 return false;
                             }
@@ -193,7 +194,7 @@ impl<'a> Pattern<'a> {
                     } else if raw.get(p) == Some(&b'!') {
                         // A colon before a sheet qualifier can introduce a
                         // span, whose intermediate sheets matter too.
-                        if raw[..at].contains(&b':') || !stable(word, Binding::Sheet) {
+                        if range || !stable(word, Binding::Sheet) {
                             return false;
                         }
                         p += 1;
@@ -344,6 +345,7 @@ mod tests {
             "'My Par:Notes'!A1",
             "SUMIF(A1:A3,B2,'My Par'!A1:A3)",
             "INDEX(A1:A3,1):B4",
+            "B4:(INDEX(A1:A3,1))",
             "A1&amp;NOW()",
         ] {
             assert!(!independent(&format!("{xml}<f>{last}</f>")), "{last}");
