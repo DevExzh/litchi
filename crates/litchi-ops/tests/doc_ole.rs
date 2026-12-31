@@ -189,3 +189,29 @@ fn a_zero_padded_storage_is_identified_by_the_separator() {
     let ole = litchi_cfb::OleFile::open_slice(&gone, Default::default()).unwrap();
     assert!(!ole.directory_exists(&["ObjectPool", "_0000000042"]));
 }
+
+#[test]
+fn a_read_only_property_warns_without_hiding_the_next_removal() {
+    use litchi_ops::{
+        Code, Props,
+        batch::{Options, Unsupported},
+    };
+    let file = open_bytes(WORD.to_vec()).unwrap();
+    let mut set = BatchItem::new("set");
+    set.path = Some(BOOK.into());
+    set.props = Some(Props::from_wire([("PrOgId", "Excel.Chart.8")]));
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some(CHART.into());
+    let items = [set, remove];
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let commit = file.batch_with(&items, &options).unwrap();
+        let ItemResult::Applied(item) = &commit.value()[0] else {
+            panic!("expected a warning");
+        };
+        assert_eq!(item.warnings[0].code(), Code::UnsupportedProperty);
+        assert_eq!(item.warnings[0].property_wire(), Some("PrOgId"));
+        assert_eq!(property(commit.file(), BOOK, "progId"), "Excel.Sheet.12");
+        assert_eq!(commit.file().query("ole").unwrap().count(), 1);
+    }
+}
