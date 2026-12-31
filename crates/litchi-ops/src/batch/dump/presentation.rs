@@ -429,22 +429,10 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                     #[cfg(feature = "pptx")]
                     out.items[start..].rotate_left(edits);
                 },
-                #[cfg(feature = "pptx")]
-                ElementKind::Chart if shape.as_pptx().is_some() => {
-                    if let Some(shape) = omitted.visible(shape)? {
-                        if let Some(chart) = shape
-                            .as_pptx()
-                            .and_then(crate::format::pptx::Node::dump_chart)
-                        {
-                            out.embedded.record(&path, chart);
-                        } else {
-                            skip(&mut skipped, &shape);
-                        }
-                    }
-                },
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
-                ElementKind::Connector
+                ElementKind::Chart
+                | ElementKind::Connector
                 | ElementKind::Group
                 | ElementKind::Picture
                 | ElementKind::Table
@@ -478,6 +466,10 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
         let mut picture_count = 0;
         #[cfg(feature = "pptx")]
         let mut table_count = 0;
+        #[cfg(feature = "pptx")]
+        let mut chart_count = 0;
+        #[cfg(feature = "pptx")]
+        let mut has_zoom = false;
         #[cfg(not(feature = "pptx"))]
         let added = added
             .into_iter()
@@ -493,12 +485,41 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                     count - placeholders_kept + picture_count + table_count + layer.drawings(),
                 )
             {
+                has_zoom = true;
                 continue;
             }
             #[cfg(feature = "pptx")]
             let Some(shape) = omitted.visible(shape)? else {
                 continue;
             };
+            #[cfg(feature = "pptx")]
+            if shape.kind() == ElementKind::Chart {
+                if let Some(mut chart) = shape
+                    .as_pptx()
+                    .and_then(crate::format::pptx::Node::dump_chart)
+                {
+                    // Chart commands follow all other drawings. Count only
+                    // predecessors already admitted on this slide. Optional
+                    // tables and zooms may still be dropped independently.
+                    if table_count == 0 && !has_zoom {
+                        let before = count - placeholders_kept
+                            + _before
+                            + picture_count
+                            + layer.drawings()
+                            + chart_count;
+                        chart
+                            .props
+                            .push(crate::Key::wire("zorder"), (before + 1) as i64);
+                    } else {
+                        omitted.note(&shape, "drawing order");
+                    }
+                    out.embedded.record(&path, chart);
+                    chart_count += 1;
+                } else {
+                    skip(&mut skipped, &shape);
+                }
+                continue;
+            }
             #[cfg(feature = "pptx")]
             if shape.kind() != ElementKind::Table
                 && shape.as_pptx().is_some()

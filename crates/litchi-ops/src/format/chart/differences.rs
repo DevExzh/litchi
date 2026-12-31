@@ -14,7 +14,51 @@ impl Summary {
         }
     }
 
+    fn axis_styles(&self, props: &mut Props<'static>) {
+        use litchi_drawingml::chart::edit::formatting::Font;
+        let Some(chart) = &self.chart else {
+            return;
+        };
+        let axis = |role| {
+            let id = self.axis(role)?.id;
+            chart
+                .plot_area
+                .axes
+                .iter()
+                .find(|a| a.axis_id() == id)
+                .map(|a| a.common())
+        };
+        let Some(value) = axis(super::Role::Value) else {
+            return;
+        };
+        for (name, style) in [
+            ("gridlines", &value.major_gridlines),
+            ("minorGridlines", &value.minor_gridlines),
+        ] {
+            if let Some(stroke) = style.as_ref().and_then(|s| s.stroke()) {
+                let text = super::plot::line(Some(Some(stroke))).to_string();
+                if super::gridline(&text, name).is_ok() {
+                    props.push(Key::wire(name), text);
+                }
+            }
+        }
+        if let Some(font) = value.text_properties.as_ref().and_then(Font::read)
+            && axis(super::Role::Category)
+                .and_then(|a| a.text_properties.as_ref())
+                .and_then(Font::read)
+                .as_ref()
+                == Some(&font)
+            && let Some(text) = super::formatting::font_value(&font)
+            && let Some(name) = text.as_str()
+            && super::axis::parse(super::axis::Key::AxisFont, Some(super::Scalar::Text(name)))
+                .is_ok()
+        {
+            props.push(Key::wire("axisFont"), text.to_string());
+        }
+    }
+
     pub(crate) fn differences(&self, plain: &Self, xml: &[u8], props: &mut Props<'static>) {
+        self.axis_styles(props);
         let separate_fill =
             memchr::memmem::find(xml, b"<c:dPt>").is_some() && self.dump_point_style(props);
         let numbered = self.series.len() <= 3

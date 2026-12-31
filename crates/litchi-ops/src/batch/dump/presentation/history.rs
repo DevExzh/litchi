@@ -422,7 +422,7 @@ fn shares(
                 slide.placed = slide.placed.saturating_add(2 * slide.size.xml + PATCH);
             }
             let moved = kind == Some("group")
-                || matches!(kind, Some("shape" | "picture" | "connector"))
+                || matches!(kind, Some("shape" | "picture" | "connector" | "chart"))
                     && property(item, "zorder").is_some();
             if moved {
                 retained = retained.saturating_add(2 * slide.size.xml + PATCH);

@@ -87,6 +87,16 @@ pub(crate) fn embedded(
         }
     };
     let mut built = build(&props)?;
+    if built != xml
+        && let Some(name) = super::preset::candidate(&source)
+    {
+        props.push(Key::wire("preset"), name);
+        if let Some(candidate) = build(&props).filter(|chart| chart == xml) {
+            built = candidate;
+        } else {
+            props.retain(&mut |k, _| k != "preset");
+        }
+    }
     if built != xml {
         let plain = Summary::read(&built).ok()?;
         source.differences(&plain, xml, &mut props);
