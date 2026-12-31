@@ -97,12 +97,33 @@ pub(crate) fn finish_drawing_edit(before: &[u8], out: &mut Vec<u8>, start: usize
     Ok(())
 }
 
+const METRO: u16 = 0x03a9;
+
+fn metro_index(data: &[u8], count: u16) -> Option<usize> {
+    data.chunks_exact(6)
+        .take(usize::from(count))
+        .position(|h| u16::from_le_bytes([h[0], h[1]]) & 0x3fff == METRO)
+}
+
+/// PowerPoint can put the alternate DrawingML copy in any of the three
+/// property tables. Check their descriptors without copying the drawing.
+pub(crate) fn has_metro_blob(shape: &crate::odraw::Shape<'_>) -> Result<bool> {
+    for field in shape.meta().children() {
+        let field = field?;
+        if matches!(field.raw_kind(), 0xf00b | 0xf121 | 0xf122)
+            && metro_index(field.data(), field.instance()).is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) fn drop_metro_blob(out: &mut Vec<u8>, shape: usize) -> Result<()> {
     use crate::odraw::{
         Limits, Record,
         prop::{Id, Props},
     };
-    const METRO: u16 = 0x03a9;
     let mut at = shape + HEADER_LEN;
     let mut end = at + payload(&out[shape..])?.len();
     while at < end {
@@ -114,10 +135,7 @@ pub(crate) fn drop_metro_blob(out: &mut Vec<u8>, shape: usize) -> Result<()> {
             continue;
         }
         let count = record_instance(child)?;
-        let index = data
-            .chunks_exact(6)
-            .take(usize::from(count))
-            .position(|h| u16::from_le_bytes([h[0], h[1]]) & 0x3fff == METRO);
+        let index = metro_index(data, count);
         let Some(index) = index else {
             at += len;
             continue;

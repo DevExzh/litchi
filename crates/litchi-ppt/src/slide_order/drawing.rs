@@ -684,6 +684,7 @@ impl Fields<'_> {
                     | Id::BlipCropFromTop
                     | Id::BlipCropFromBottom => -65536..=65535,
                     Id::Rotation => -23_592_960..=23_592_960,
+                    id if (327..=336).contains(&id.raw()) => i32::MIN..=i32::MAX,
                     Id::PictureBrightness => -32768..=32768,
                     Id::PictureContrast => 0..=i32::MAX,
                     _ => {
@@ -726,7 +727,7 @@ impl Fields<'_> {
     }
 }
 
-fn rewrite(
+pub(super) fn rewrite(
     shape: &[u8],
     changes: &[DrawingChange],
     limits: Limits,
@@ -876,7 +877,8 @@ fn rewrite_fill(
                 continue;
             }
             if !matches!(preset,1..=13|15|16|21..=23)
-                || !matches!(kind,1..=13|15|16|21..=23)
+                || !(matches!(kind,1..=13|15|16|21..=23)
+                    || preset == 1 && DrawingChange::restorable_preset(*kind))
                 || fields.0.range(320..=382).next().is_some()
             {
                 return Err(unsupported(

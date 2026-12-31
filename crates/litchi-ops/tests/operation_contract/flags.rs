@@ -453,9 +453,14 @@ impl Checks {
         );
         self.check("theme", &deck, "/theme", &[], "accent1=123456");
         let grid = self.check("table", &deck, S, &["rows=2", "cols=2"], "width=4in");
+        self.check(
+            "group",
+            &add(&shape, S, "shape", rect),
+            S,
+            &["shapes=1,2"],
+            "name=Group",
+        );
         if self.format == Ppt {
-            let other = fixture("poi/test-data/slideshow/bug61881.ppt");
-            self.check("group", &other, "/slide[3]/group[1]", &[], "name=Group");
             self.check(
                 "ole",
                 &deck,
@@ -567,13 +572,6 @@ impl Checks {
             "/slide[1]/table[1]/tr[1]/tc[1]",
             &[],
             "text=New",
-        );
-        self.check(
-            "group",
-            &add(&shape, S, "shape", rect),
-            S,
-            &["shapes=1,2"],
-            "name=Group",
         );
         self.check("placeholder", &deck, S, &["type=title"], "text=New");
         self.check("slideLayout", &deck, "/slideLayout[1]", &[], "name=Layout");

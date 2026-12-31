@@ -301,6 +301,10 @@ pub enum Refusal {
     UncommittedSlideDependency,
     /// One semantic shape target appeared more than once in one batch.
     DuplicateShapeTextTarget { target: crate::text_edit::Target },
+    /// A stretched member has no lossless adjustment conversion.
+    GroupAdjustment { shape: u32, kind: u16 },
+    /// The drawing's fallback outline cannot reproduce a stretched preset.
+    NewerPreset { name: String },
     /// An element edit would need records whose layout it does not model
     /// losslessly.
     UnsupportedElement {
@@ -416,6 +420,14 @@ impl fmt::Display for Refusal {
                 target.slide().get(),
                 target.shape().get()
             ),
+            Self::NewerPreset { name } => write!(
+                formatter,
+                "Drawing {name} uses a newer preset that would change shape when this stretched group is dissolved. Ungroup it in PowerPoint first"
+            ),
+            Self::GroupAdjustment { shape, kind } => write!(
+                formatter,
+                "Cannot preserve adjustment handles of PPT drawing {shape} (OfficeArt type {kind}). Ungroup it in PowerPoint first"
+            ),
             Self::UnsupportedElement { element, reason } => {
                 write!(formatter, "PPT {element} edit is not supported: {reason}")
             },
@@ -465,6 +477,8 @@ impl Refusal {
             | Self::SlideRange { .. }
             | Self::DanglingOrdinal { .. }
             | Self::UnsupportedSlideDependency { .. }
+            | Self::GroupAdjustment { .. }
+            | Self::NewerPreset { .. }
             | Self::UnsupportedElement { .. } => RefusalKind::UnsupportedContent,
         }
     }

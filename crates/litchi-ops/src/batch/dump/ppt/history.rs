@@ -60,6 +60,11 @@ impl History {
         self.past + 2 * (self.file + self.list)
     }
 
+    /// The bytes that this many further revisions of the whole file write.
+    pub(super) fn rewrites(&self, count: usize) -> usize {
+        self.file.saturating_mul(count)
+    }
+
     fn close(&mut self) {
         self.past = self.total();
         self.file += self.list;
@@ -139,6 +144,18 @@ impl History {
             self.retained()
         };
         retained <= SemanticLimits::default().max_snapshot_bytes()
+    }
+
+    /// The preceding group revision stays live until this one succeeds.
+    /// All groups follow the slide and drawing commands, so the first
+    /// group can already replace its predecessor on the next addition.
+    pub(super) fn group(&mut self, slide: usize, extra: usize, prior: &mut usize) -> bool {
+        if !self.revision(&[slide], extra, Some(128)) {
+            return false;
+        }
+        self.past -= *prior;
+        *prior = 2 * self.file;
+        true
     }
 
     /// A new picture extends the delayed stream once. Its frame, optional
