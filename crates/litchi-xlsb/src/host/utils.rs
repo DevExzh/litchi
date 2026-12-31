@@ -169,8 +169,8 @@ mod tests {
     }
 }
 
-/// Excel can store a Power Query DataMashup as UTF-16 custom XML. Only
-/// the dependency scan needs UTF-8. The package keeps the original bytes.
+/// Excel stores some maps and Power Query data as UTF-16. Decode for
+/// scanning while retaining the source bytes in the package.
 pub(crate) fn xml_for_scan(data: &[u8]) -> Result<Cow<'_, [u8]>> {
     let units = match data {
         [0xff, 0xfe, rest @ ..] | [0xfe, 0xff, rest @ ..] => rest,

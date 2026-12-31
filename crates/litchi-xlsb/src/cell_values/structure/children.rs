@@ -34,6 +34,7 @@ pub(super) fn collect(
         },
         rt::DRAWING | rt::STRICT_DRAWING => ct::OFC_DRAWING,
         rt::TABLE | rt::STRICT_TABLE => TABLE,
+        crate::xml_maps::SINGLE_CELLS_REL => crate::xml_maps::SINGLE_CELLS_CONTENT_TYPE,
         QUERY | STRICT_QUERY => super::queries::QUERY_TYPE,
         _ => return Ok(false),
     };

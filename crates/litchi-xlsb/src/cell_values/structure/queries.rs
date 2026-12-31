@@ -125,7 +125,7 @@ pub(super) fn prune(
             )?;
         }
         let table = ty.eq_ignore_ascii_case(children::TABLE);
-        if ty.eq_ignore_ascii_case(maps::SINGLE_CELLS) {
+        if ty.eq_ignore_ascii_case(crate::xml_maps::SINGLE_CELLS_CONTENT_TYPE) {
             maps::single_cells(
                 package.get_part(part.partname())?.blob(),
                 limits,

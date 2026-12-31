@@ -8,6 +8,7 @@ use quick_xml::{
     events::Event,
     name::{Namespace, ResolveResult},
 };
+use std::borrow::Cow;
 use std::ops::Range;
 
 #[cold]
@@ -17,14 +18,18 @@ fn unresolved() -> super::Error {
     )
 }
 
-pub(super) struct Bindings {
+pub(super) struct Bindings<'a> {
+    xml: Cow<'a, [u8]>,
     uri: PackURI,
     fields: Vec<(u32, Range<usize>)>,
 }
 
-impl Bindings {
+impl<'a> Bindings<'a> {
     #[cold]
-    pub(super) fn read(package: &OpcPackage, ids: &mut HashMap<u32, u32>) -> Result<Option<Self>> {
+    pub(super) fn read(
+        package: &'a OpcPackage,
+        ids: &mut HashMap<u32, u32>,
+    ) -> Result<Option<Self>> {
         let mut links = package
             .main_document_part()?
             .rels()
@@ -37,7 +42,8 @@ impl Bindings {
             return Err(unresolved());
         }
         let uri = link.target_partname()?;
-        let source = package.get_part(&uri)?.blob();
+        let xml = crate::package::utils::xml_for_scan(package.get_part(&uri)?.blob())?;
+        let source = xml.as_ref();
         if !source.contains(&0)
             && !source
                 .windows(b"ConnectionID".len())
@@ -118,7 +124,7 @@ impl Bindings {
                 | Event::Comment(_) => {},
             }
         }
-        Ok(Some(Self { uri, fields }))
+        Ok(Some(Self { uri, xml, fields }))
     }
 
     pub(super) fn rebase(
@@ -127,7 +133,7 @@ impl Bindings {
         ids: &HashMap<u32, u32>,
         replacements: &mut Vec<(PackURI, Vec<u8>)>,
     ) -> Result<()> {
-        let source = package.get_part(&self.uri)?.blob();
+        let source = self.xml.as_ref();
         let mut output = Vec::new();
         let mut from = 0;
         for (old, span) in self.fields {
@@ -140,13 +146,25 @@ impl Bindings {
         }
         if from != 0 {
             output.extend_from_slice(&source[from..]);
+            // Spans refer to the decoded XML. Keep the source byte order,
+            // BOM and declaration when a connection actually changes.
+            if matches!(self.xml, Cow::Owned(_)) {
+                let little = package.get_part(&self.uri)?.blob()[0] == 0xff;
+                let text = std::str::from_utf8(&output).map_err(|_error| unresolved())?;
+                output = std::iter::once(0xfeff)
+                    .chain(text.encode_utf16())
+                    .flat_map(if little {
+                        u16::to_le_bytes
+                    } else {
+                        u16::to_be_bytes
+                    })
+                    .collect();
+            }
             replacements.push((self.uri, output));
         }
         Ok(())
     }
 }
-
-pub(super) const SINGLE_CELLS: &str = "application/vnd.ms-excel.tableSingleCells";
 
 pub(super) fn single_cells<'a>(
     data: &[u8],
