@@ -2255,7 +2255,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A move cannot separate the ends of a range, so close or remove the range first.",
+                reason: "Before a move, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2265,7 +2265,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A swap cannot separate the ends of a range, so close or remove the range first.",
+                reason: "Before a swap, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::ViewWire("html"),

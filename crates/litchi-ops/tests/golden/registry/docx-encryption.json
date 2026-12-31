@@ -15367,7 +15367,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "A move cannot separate the ends of a range, so close or remove the range first."
+      "reason": "Before a move, repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
     },
     {
       "subject": "operation",
@@ -15376,7 +15376,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "A swap cannot separate the ends of a range, so close or remove the range first."
+      "reason": "Before a swap, repair unmatched markers and keep table column ranges, tracked moves and complex fields together."
     },
     {
       "subject": "operation",
@@ -15412,7 +15412,7 @@
       "context": "add-from-related-content",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges."
+      "reason": "Copy blocks to the body, runs and objects to paragraphs and rows within their table, using Word for partial comments, other range markers, tracked changes, complex fields, section breaks, bound controls and vertically merged rows."
     },
     {
       "subject": "view",

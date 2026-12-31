@@ -713,6 +713,7 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
     }
     #[cfg(feature = "pptx")]
     {
+        tables.clear_cache();
         let more = have_drawings
             || !links.is_empty()
             || omitted.rich

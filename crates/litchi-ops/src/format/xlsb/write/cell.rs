@@ -601,3 +601,40 @@ pub(super) fn assignment_error(error: litchi_xlsb::package::PackageError, key: &
         super::value_error(error)
     }
 }
+
+/// Excel displays the two input addresses as TABLE(row, column). This
+/// expression belongs to one output range, even for a single result.
+pub(crate) fn table_arguments(text: &str) -> Option<&str> {
+    let text = text.strip_prefix('=').unwrap_or(text).trim();
+    if !text.get(..5)?.eq_ignore_ascii_case("TABLE") {
+        return None;
+    }
+    text[5..].trim_start().strip_prefix('(')
+}
+
+pub(super) fn table_inputs(arguments: &str) -> Result<[Option<super::Reference>; 2]> {
+    let invalid = || {
+        invalid_cell_value(
+            "formula",
+            "use TABLE(row input,column input) with local cell addresses and leave the unused input empty",
+        )
+    };
+    let (row, column) = arguments
+        .strip_suffix(')')
+        .and_then(|s| s.split_once(','))
+        .ok_or_else(invalid)?;
+    let input = |s: &str| {
+        if s.trim().is_empty() {
+            return Ok(None);
+        }
+        let cell = litchi_sheet::Cell::from_a1(s.trim()).map_err(|_| invalid())?;
+        super::Reference::new(cell.row().get(), cell.column().get())
+            .map(Some)
+            .map_err(super::native_error)
+    };
+    let inputs = [input(row)?, input(column)?];
+    if inputs[0] == inputs[1] {
+        return Err(invalid());
+    }
+    Ok(inputs)
+}

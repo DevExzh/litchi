@@ -273,6 +273,8 @@ fn validate(kind: SourceLimitKind, value: usize) -> Result<(), crate::Error> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
 pub struct OpenOptions {
+    // Internal candidate parses inherit this after the first cell edit.
+    pub(crate) cell_edits: bool,
     source_limits: SourceLimits,
     leniency: Leniency,
 }
@@ -283,6 +285,7 @@ impl OpenOptions {
         Self {
             source_limits: SourceLimits::DEFAULT,
             leniency: Leniency::Strict,
+            cell_edits: false,
         }
     }
 

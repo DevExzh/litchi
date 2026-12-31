@@ -107,15 +107,22 @@ title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
 manual line break (a vertical tab).
 
-Use `duplicateFrom=1` to copy the first slide. You can also supply a
-compatible `layout`, `title` and `text` to change the copy’s layout, title
+Use `duplicateFrom=1` to copy the first slide. You can also supply
+`layout`, `title` and `text` to change the copy’s layout, title
 and first body or subtitle. On a Blank or Title Only copy without a body
 slot, `text` adds a separate placeholder below existing text when space
 allows. Set the name, timing, visibility or background separately on the copy.
 
-Litchi cannot yet duplicate PPT slides saved by PowerPoint 2007 or later,
-or slides with notes, pictures or embedded objects. Duplicate those slides
-in PowerPoint. If a copy fails, `--unsupported warn` adds no slide.
+Copies keep notes, transitions, sounds, animations, links, pictures,
+tables and groups, including in PPT files saved by newer PowerPoint versions.
+The copy has its own notes page, embedded charts and OLE objects.
+Use PowerPoint for slides with review comments, linked OLE objects or
+unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
+
+Changing the layout keeps existing shapes and text at their current positions.
+Placeholders without a matching slot become unpositioned. Changing the
+layout replaces any saved PowerPoint 2007 or later layout binding. To
+switch masters while the slide has such a binding, use PowerPoint.
 
 Removing a slide also removes its entries from custom shows. A jump to a
 deleted slide goes to the next surviving slide. If there is no next slide,
@@ -256,8 +263,9 @@ Use `query` with `ole` to find frames and see their programs. A dump can
 refer to an earlier object with `ppt:/slide[1]/ole[1]` to reuse its file
 or preview. It warns about objects and previews it cannot restore.
 
-Removing or replacing an embedded file does not erase it: the old bytes
-stay in the PPT file until PowerPoint saves it again.
+Removing or replacing the last reference to an attachment clears its file
+data from earlier saves. A preview can still show the old contents.
+Supply a new `preview` when you change the file.
 
 ## Embedded files in PPTX
 
@@ -574,6 +582,41 @@ Moving or resizing a target updates the attached end. Set `from=none` or
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection
 rule and leaves the line in place.
 
+## Editing text and tables in ODP and FODP
+
+Use `add`, `move`, `swap` and `remove` on paragraphs and runs. To copy a
+paragraph with its formatting, fields and links, use its path as the source
+and the shape as the parent. For example, this inserts a copy at the start.
+
+```sh
+litchi add deck.odp '/slide[1]/shape[1]' --from '/slide[1]/shape[1]/paragraph[2]' --index 0
+```
+
+For a run, use its paragraph as the parent. Use `--before` or `--after` with
+a sibling path for relative placement. Moving, swapping or copying a
+paragraph keeps its list level, bullet style and numbering restart.
+The surrounding paragraphs keep their own levels. ID references stay
+with the original when copying. If moved text changes slides, the
+command removes its effects from the old slide and reports the change.
+
+In an existing table such as `/slide[1]/table[1]`, add a blank `tr` or
+`col`, then set the cells. Add a `tc` with optional `text` under a row
+such as `/slide[1]/table[1]/tr[1]`. Cell insertion shifts the following
+cells right and adds a blank cell at the end of every other row. Removing
+a cell shifts its neighbours left and pads the row with a blank cell.
+Move or swap rows and columns within the table and cells within a row.
+
+Inserting a row or column through a merge extends it. Removing a line
+shrinks the merge and keeps its content when the next covered cell can
+take it. Choose another position if a move would split a merge. Expand
+repeated rows and cells before editing the grid.
+
+Internal links and custom shows follow renamed slides. When you remove
+a target, the command reports links it clears, connector ends it detaches,
+animations it removes and changes to the slide show. Check the result in
+your presentation program. Dumps still omit tables and other unsupported
+slide content.
+
 ## Replaying ODP and FODP slides
 
 `File::dump` keeps the slide layout name, supported transition preset,
@@ -592,6 +635,15 @@ writable paragraph and run formatting. A comment needs an author. Replay
 keeps its text, author, initials, valid date and position. PowerPoint 2024
 ignores ODP comments and drops them on save. Check the dump warnings for
 omitted formatting, unsupported roles and content beyond replay limits.
+
+## Accessible text in ODP and FODP
+
+Set `title` and `description` on an existing shape such as
+`/slide[1]/shape[1]` to edit its accessible text. The visible text uses
+`text`. For example, a button can display “Next” and have the description
+“Go to the sales forecast”. The read-only `alt` property of a shape shows
+its title, falling back to its description when the title is absent.
+Replay restores these labels on top-level shapes that it can recreate.
 
 ## Shape fills in ODP and FODP
 
@@ -800,6 +852,47 @@ the position. On all but a run they apply to every run inside.
 Speaker notes at `/slide[1]/notes` take `text`, `direction` (`ltr` or `rtl`)
 and `lang`, which apply to all of the notes. Read them back on the paragraphs
 and runs of the notes, such as `/slide[1]/notes/paragraph[1]`.
+
+## Audio and video in PPT
+
+Use `add` on a slide with `audio`, `video` or `media`. The last takes its kind
+from the file. Supply `src` (also `path`), an optional `poster` image and the
+usual `name`, `alt`, `x`, `y`, `width` and `height`. The poster defaults to
+4 by 3 inches, 1 inch from the top and left. An unnamed clip gets a name
+such as `Audio 1` or `Video 2`. PowerPoint can display the file name of a
+linked movie even when the frame has a different name. Use `set` on the
+same frame to change its source or poster. Keep the same kind of media when
+replacing a clip.
+
+A local WAV file or a base64 `data:audio/wav` URI embeds the samples.
+PPT stores movies and other sounds such as MP3 and MIDI as links. To link
+a WAV too, prefix its path with `link:`. Use a path that PowerPoint can
+open on the playback computer. Keep the linked files with the presentation.
+Litchi stores the path without opening it. A dump also keeps these links.
+Read `mediaType`, `linked` and, for a link, `target` on the media frame.
+
+```sh
+litchi add talk.ppt '/slide[1]' --type audio --prop src=intro.wav --prop autoPlay=true
+litchi add talk.ppt '/slide[1]' --type video --prop 'src=C:\Movies\tour.mp4' --prop poster=tour.png
+litchi set talk.ppt '/slide[1]/audio[1]' --prop volume=60 --prop loop=true --prop stopAfterSlides=3
+litchi remove talk.ppt '/slide[1]/video[1]'
+```
+
+Set `autoPlay` (also `autoStart`) to start on slide entry or leave it false
+to play on click. `loop` repeats the clip, `rewind` returns it to the start
+and `hide` requests that the frame be hidden while stopped. With click
+playback, PowerPoint keeps the hide setting in the file and reports
+the poster as visible through automation. `volume` uses the PPTX scale below.
+If PowerPoint is using the slide’s legacy animations, resave the slide in
+PowerPoint before setting its volume.
+Use `playAcrossSlides=true` to continue across slides, or `stopAfterSlides`
+for an explicit count up to 999. Zero stops playback on slide advance.
+Use `/slide[1]/media[1]` for the first clip of either kind. Replacing the
+`src` of its `picture` instead converts the frame to an ordinary picture.
+
+When the last use of an embedded sound goes away, Litchi clears its
+samples from the saved presentation. Poster images can remain in the
+picture store. Removing a link leaves the external file alone.
 
 ## Audio and video in PPTX
 

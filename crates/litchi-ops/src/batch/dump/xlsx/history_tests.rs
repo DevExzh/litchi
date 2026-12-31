@@ -459,6 +459,64 @@ fn typed_dates_in_a_pivot_source_fit_beside_the_amounts() {
 }
 
 #[test]
+fn two_slicers_beside_a_validated_date_grid_need_no_trial() {
+    let mut cells = Props::new();
+    for (col, label) in [
+        ("A", "Region"),
+        ("B", "Kind"),
+        ("C", "Date"),
+        ("D", "Units"),
+        ("E", "Amount"),
+    ] {
+        cells.push(Key::wire(format!("{col}1.value")), label);
+    }
+    for row in 2..=421 {
+        let field = |col, key| Key::wire(format!("{col}{row}.{key}"));
+        cells.push(field("A", "value"), "X");
+        cells.push(field("B", "value"), format!("G{}", row % 9));
+        cells.push(field("C", "numberformat"), "yyyy-mm-dd");
+        cells.push(field("C", "type"), "date");
+        cells.push(field("C", "value"), "2024-01-02");
+        cells.push(field("D", "value"), 1);
+        cells.push(field("E", "value"), f64::from(row) * 1.5);
+    }
+    let mut block = BatchItem::new("import");
+    block.kind = Some("cells".into());
+    block.path = Some("/sheet[1]".into());
+    block.props = Some(cells);
+    let reports = br#"[
+        {"command":"add","parent":"/sheet[1]","type":"dataValidation","props":{"ref":"A2","type":"whole","operator":"between","formula1":"1","formula2":"9"}},
+        {"command":"add","parent":"/sheet[1]","type":"dataValidation","props":{"ref":"A3","type":"whole","operator":"between","formula1":"1","formula2":"9"}},
+        {"command":"add","parent":"/sheet[1]","type":"dataValidation","props":{"ref":"A4","type":"whole","operator":"between","formula1":"1","formula2":"9"}},
+        {"command":"add","parent":"/","type":"sheet","props":{"name":"Sales"}},
+        {"command":"add","parent":"/sheet[2]","type":"pivottable","props":{"source":"Sheet1!A1:E421","rows":"Region","columns":"Kind","values":"Amount:sum","position":"A3","name":"PT"}},
+        {"command":"add","parent":"/sheet[2]","type":"slicer","props":{"field":"Region","pivotTable":"PT"}},
+        {"command":"add","parent":"/sheet[2]","type":"slicer","props":{"field":"Kind","pivotTable":"PT"}}
+    ]"#;
+    let mut commands = crate::batch::from_bytes(reports, &Default::default()).unwrap();
+    commands.insert(0, block);
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(&commands, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    trial::REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    let count = |kind: &str| {
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some(kind))
+            .count()
+    };
+    assert_eq!(
+        (count("slicer"), count("dataValidation"), count("cells")),
+        (2, 3, 0)
+    );
+    check_charge(dump.items(), false);
+}
+
+#[test]
 fn multiple_series_and_their_drawing_fit_the_chart_estimate() {
     let mut out = Out::new(FileFormat::Xlsx);
     for n in 0..12 {
@@ -522,6 +580,21 @@ fn attachment_cannot_displace_large_import_formats() {
                 .iter()
                 .any(|w| w.message().contains("embedded objects"))
     );
+}
+
+#[test]
+fn only_a_fully_packed_grid_shares_the_two_history_checks() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    out.set("/sheet[1]/A1", Props::from_wire([("value", "one")]));
+    super::blocks::pack(&mut out);
+    out.set("/sheet[1]/col[B]", Props::from_wire([("width", "13")]));
+    for trials in [1, 2] {
+        trial::REPLAYS.set(0);
+        assert!(trial::Modes::of(out.format, &out.items) == Some(trial::Modes::Both));
+        assert_eq!(trial::REPLAYS.get(), trials);
+        check_charge(&out.items, false);
+        out.set("/sheet[1]/B1", Props::from_wire([("value", "two")]));
+    }
 }
 
 #[test]

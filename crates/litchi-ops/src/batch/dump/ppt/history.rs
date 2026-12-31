@@ -98,6 +98,16 @@ impl History {
         self.rewrite(&slides, text)
     }
 
+    /// Sound data goes into the document, which subsequent additions
+    /// rewrite. Allow space on the slide for both versions of the timing.
+    pub(super) fn media(&mut self, slide: usize, source: usize) {
+        if self.slides > 0 {
+            self.close()
+        }
+        self.list += source;
+        self.sizes[slide - 1] += 2048;
+    }
+
     /// Merges remove the covered cells from this and every later copy
     /// of the slide. The containing document still changes its shape count.
     pub(super) fn merge(&mut self, slide: usize, removed_bytes: usize) -> bool {
