@@ -286,6 +286,7 @@ impl<'a> Parser<'a> {
             current_hf_text_tokens: None,
             current_hf_paragraph_sources: Vec::new(),
             current_note_text_tokens: None,
+            cell_edits: false,
             text_provenance: crate::model::provenance::TextProvenance::default(),
         }
     }

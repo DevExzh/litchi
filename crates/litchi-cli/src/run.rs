@@ -483,18 +483,19 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     })
 }
 
-// Worksheet effects and ODT labels add several lines per node.
+// RTF cell paragraphs, worksheet effects and ODT labels add several lines per node.
 // Keep their properties together when writing to line-buffered stdout.
 fn node_output<'a, W: Write>(
     out: &'a mut W,
     node: Option<&litchi_ops::node::Node<'_>>,
 ) -> std::io::BufWriter<&'a mut W> {
     let buffered = node.is_some_and(|n| {
-        n.as_odt().is_some()
-            && matches!(
-                n.kind(),
-                litchi_ops::ElementKind::Paragraph | litchi_ops::ElementKind::Heading
-            )
+        n.as_rtf().is_some() && n.kind() == litchi_ops::ElementKind::Cell
+            || n.as_odt().is_some()
+                && matches!(
+                    n.kind(),
+                    litchi_ops::ElementKind::Paragraph | litchi_ops::ElementKind::Heading
+                )
             || n.as_xlsx().is_some()
                 && matches!(
                     n.kind(),
@@ -1034,4 +1035,18 @@ fn odt_label_properties_share_the_paragraph_output_buffer() {
             .unwrap()
             .contains("listStyle=ordered")
     );
+}
+
+#[test]
+fn rtf_cell_properties_share_the_output_buffer_with_their_paragraph() {
+    let doc =
+        litchi_ops::open_bytes(br"{\rtf1\trowd\cellx1234\intbl A\cell\row}".as_slice()).unwrap();
+    let cell = doc.get("/body/tbl[1]/tr[1]/tc[1]").unwrap();
+    let mut bytes = Vec::new();
+    let mut out = node_output(&mut bytes, Some(&cell));
+    render::node_text(&mut out, &cell.view(), 0).unwrap();
+    assert!(out.get_ref().is_empty());
+    out.flush().unwrap();
+    drop(out);
+    assert!(String::from_utf8(bytes).unwrap().contains("align=left"));
 }

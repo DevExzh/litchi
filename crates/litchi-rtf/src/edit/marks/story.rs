@@ -5,6 +5,7 @@
 //! the result replaces the bytes between the braces of the story. Fonts and
 //! colors that the edit adds go to the tables of the whole document.
 
+mod cell;
 use super::{Bump, Error, Group, Package, Source, control_name, inline, section};
 use crate::HeaderFooterType;
 use crate::edit::{
@@ -72,6 +73,7 @@ pub struct StoryPlaces {
     resets: Vec<(usize, usize)>,
     /// The header controls that a story is read with, without the tables.
     controls: Vec<u8>,
+    cells: Vec<(crate::model::provenance::CellKey, cell::Place)>,
 }
 
 type Splice = (Range<usize>, Vec<u8>);
@@ -155,6 +157,18 @@ impl StoryPlaces {
     /// # Errors
     /// Refuses a package without an uncompressed source.
     pub fn new(package: &Package) -> Result<Self, Error> {
+        Self::locate(package, false)
+    }
+
+    /// Locate the top-level table cells for paragraph and run access.
+    ///
+    /// # Errors
+    /// Returns an error if the RTF source cannot be indexed.
+    pub fn for_cells(package: &Package) -> Result<Self, Error> {
+        Self::locate(package, true)
+    }
+
+    fn locate(package: &Package, include_cells: bool) -> Result<Self, Error> {
         let bytes = source_bytes(package)?;
         let layout = header::layout(bytes)?;
         let head = layout.insertion;
@@ -242,6 +256,11 @@ impl StoryPlaces {
             }
         }
         let controls = controls(&source, layout.insertion);
+        let mut cells = if include_cells {
+            cell::locate(package, &source)?
+        } else {
+            Vec::new()
+        };
         if owned.is_some() {
             let mut offsets: Vec<&mut usize> = Vec::new();
             for list in &mut lists {
@@ -254,6 +273,11 @@ impl StoryPlaces {
             }
             for at in &mut sections {
                 offsets.extend(at);
+            }
+            for (_, p) in &mut cells {
+                for range in [&mut p.range, &mut p.mark] {
+                    offsets.extend([&mut range.start, &mut range.end]);
+                }
             }
             offsets.extend(&mut facing);
             offsets.extend(resets.iter_mut().map(|(_, at)| at));
@@ -271,6 +295,7 @@ impl StoryPlaces {
             sections,
             resets,
             controls,
+            cells,
         })
     }
 
