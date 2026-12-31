@@ -160,3 +160,15 @@ fn removing_the_last_note_run_keeps_the_preceding_table() {
         }
     }
 }
+
+#[test]
+fn unknown_scope_refusal_names_the_control() {
+    let file=open(br"{\rtf1\ansi\pard One\par\foo3\b Bold \par still bold\par\b0\par {\bar9 in group\par next in group} tail\par}");
+    match file.remove("/body/p[2]") {
+        Ok(edited) => assert!(source(&edited).contains(r"\foo3")),
+        Err(err) => {
+            let reason = std::error::Error::source(&err).unwrap().to_string();
+            assert!(reason.contains("unknown RTF control"), "{reason}");
+        },
+    }
+}

@@ -3238,6 +3238,13 @@ fn verify_with_copies(
             "a section of the body does not read back unchanged",
         ));
     }
+    if source.opaque().len().checked_add_signed(copied_unknown) != Some(candidate.opaque().len())
+        || model.unknown_syntax_markers() != candidate_model.unknown_syntax_markers()
+    {
+        return Err(Error::unsupported_source(
+            "the paragraph edit would duplicate or drop an unknown RTF control or destination, edit the text in place instead",
+        ));
+    }
     let same_collections = source.tables().len() == candidate.tables().len()
         && kept(source.fields().len(), candidate.fields().len())
         && kept(source.objects().len(), candidate.objects().len())
@@ -3246,17 +3253,15 @@ fn verify_with_copies(
         && kept(source.revisions().len(), candidate.revisions().len())
         && kept(source.annotations().len(), candidate.annotations().len())
         && kept(source.notes().len(), candidate.notes().len())
-        // Content the reader does not model is never dropped with a
-        // paragraph.
-        && source.opaque().len().checked_add_signed(copied_unknown)
-            == Some(candidate.opaque().len())
         && kept(
             model.bookmarks().bookmarks().len(),
             candidate_model.bookmarks().bookmarks().len(),
         )
-        && kept(model.form_fields().len(), candidate_model.form_fields().len())
-        && kept(model.math_zones().len(), candidate_model.math_zones().len())
-        && model.unknown_syntax_markers() == candidate_model.unknown_syntax_markers();
+        && kept(
+            model.form_fields().len(),
+            candidate_model.form_fields().len(),
+        )
+        && kept(model.math_zones().len(), candidate_model.math_zones().len());
     if !same_collections {
         return Err(Error::unsupported_source(
             "the paragraph anchors fields, pictures, bookmarks, notes or other content that the splice would drop or split",
