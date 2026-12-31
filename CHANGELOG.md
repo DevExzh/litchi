@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PPT users can group drawings, preserve supported shape adjustments when ungrouping, replay simple groups and add more pictures in a batch. `get` now reports the correct position and size of rotated group members.
+- PPT users can group drawings, ungroup them with supported adjustments intact and add more pictures in a batch. `get` reports the correct position and size of rotated members. `dump` replays simple groups and gives tables priority near the replay limit.
 - In XLSX, XLSB, DOCX and PPTX, `referenceline` draws a target across all categories on 2D column, line and area charts, and outlined negative columns keep their alternate fill.
 - In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
 - ODS row and column edits use blank space at the grid edge, keep notes aligned across hidden and filtered lines, resize merged ranges, keep formulas with `#REF!` for deleted inputs and warn when drawings or groups lose their anchors.
