@@ -65,9 +65,9 @@ pub(super) mod grouping;
 pub(super) mod inheritance;
 mod merge;
 mod new_body;
-pub(super) mod placeholder;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
+pub(super) mod placeholder;
 mod table_edges;
 pub use character_format::CharacterFormat;
 pub use paragraph_format::{ListStyle, ParagraphFormat};
@@ -2189,13 +2189,7 @@ fn rewrite_scoped_properties(
                 b"defRPr" => b"rPr",
                 name => name,
             };
-            guard::change(
-                element,
-                owner,
-                existing,
-                change.bytes.as_deref(),
-                scope,
-            )?;
+            guard::change(element, owner, existing, change.bytes.as_deref(), scope)?;
             pending.push(change);
         }
     }
