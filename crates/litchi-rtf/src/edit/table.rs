@@ -730,13 +730,16 @@ impl Rewrite<'_> {
         if remaining != 0 {
             return Err(ambiguous());
         }
-        // With no existing controls between trowd and cellx, both insertions
-        // have the same offset. Order the row before the first cell.
-        self.edits.sort_unstable_by_key(|(span, insert)| {
-            (span.start, span.end, insert.starts_with(br"\cl"))
-        });
+        order_edits(&mut self.edits);
         Ok(())
     }
+}
+
+fn order_edits(edits: &mut Splices) {
+    // With no existing controls between trowd and cellx, both insertions
+    // have the same offset. Order the row before the first cell.
+    edits
+        .sort_unstable_by_key(|(span, insert)| (span.start, span.end, insert.starts_with(br"\cl")));
 }
 
 fn same_format(a: &Row<'_>, b: &Row<'_>) -> bool {
@@ -867,7 +870,11 @@ impl Edit {
                 return Err(ambiguous());
             }
             match target {
-                TableTarget::Cell(t, r, c) => rows.entry((t, r)).or_default().push(c),
+                TableTarget::Cell(t, r, c) => {
+                    if inner.is_none() {
+                        rows.entry((t, r)).or_default().push(c);
+                    }
+                },
                 TableTarget::Row(t, r) => {
                     rows.entry((t, r)).or_default();
                 },

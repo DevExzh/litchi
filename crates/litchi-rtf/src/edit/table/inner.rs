@@ -100,8 +100,11 @@ impl Rewrite<'_> {
             input,
         )
         .collect();
-        rows.clear();
-        rows.insert((usize::MAX, mark), vec![cell.cell_index]);
+        // Row ordinals repeat under different parents. The closing mark
+        // identifies this row throughout verification on the source.
+        rows.entry((usize::MAX, mark))
+            .or_default()
+            .push(cell.cell_index);
         self.definition(
             &words,
             &[cell.cell_index],
@@ -110,7 +113,7 @@ impl Rewrite<'_> {
             table.row_count(),
             input,
         )?;
-        self.edits.sort_unstable_by_key(|(s, _)| (s.start, s.end));
+        super::order_edits(&mut self.edits);
         Ok(())
     }
 }

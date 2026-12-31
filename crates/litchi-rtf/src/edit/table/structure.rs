@@ -467,7 +467,7 @@ impl TableChange<'_> {
             }
         }
         if places.is_some() {
-            edits.sort_unstable_by_key(|(span, _)| (span.start, span.end));
+            super::order_edits(&mut edits);
         } else if !matches!(self, Self::Remove(targets) if removed == targets.len()) {
             return Err(unsafe_row());
         }
