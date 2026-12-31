@@ -219,3 +219,47 @@ fn punctuation_in_a_spaced_sheet_name_is_not_a_selector_operator() {
         assert!(removed.find(&path).unwrap().is_none());
     }
 }
+
+#[test]
+fn changed_utf16_worksheets_publish_as_utf8_and_undo_exactly() {
+    use std::io::{Cursor, Read as _, Write as _};
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsx/sheet-tab-color.xlsx");
+    for (encoding, encode) in [
+        ("UTF-16LE", u16::to_le_bytes as fn(u16) -> [u8; 2]),
+        ("UTF-16BE", u16::to_be_bytes),
+    ] {
+        let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..input.len() {
+            let mut part = input.by_index(i).unwrap();
+            if part.name().unwrap() != &CALC[1..] {
+                out.raw_copy_file(part).unwrap();
+                continue;
+            }
+            let mut sheet = String::new();
+            part.read_to_string(&mut sheet).unwrap();
+            let sheet = sheet.replace("UTF-8",encoding).replace("<sheetData/>",r#"<sheetData><!--前📈--><row r="1"><c r="A1"><f>SUM(Red:Blue!A1)</f></c></row></sheetData>"#);
+            out.start_file(&CALC[1..], zip::write::SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(&sheet.encode_utf16().flat_map(encode).collect::<Vec<_>>())
+                .unwrap();
+        }
+        let before = out.finish().unwrap().into_inner();
+        for (verb, expected) in [("remove", "SUM(Blue!A1)"), ("set", "SUM(First:Blue!A1)")] {
+            let mut item = BatchItem::new(verb);
+            item.path = Some("/Red".into());
+            if verb == "set" {
+                item.props = Some(litchi_ops::Props::new().with(Key::wire("name"), "First"));
+            }
+            let after = apply_with_undo(before.clone(), item);
+            let sheet = xml(
+                &OpcPackage::from_bytes(&after, Default::default()).unwrap(),
+                CALC,
+            );
+            assert!(
+                sheet.contains(expected) && sheet.contains("UTF-8") && sheet.contains("前📈"),
+                "{sheet}"
+            );
+        }
+    }
+}

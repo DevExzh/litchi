@@ -398,6 +398,8 @@ impl Package {
             let source = staged.blob(uri)?;
             // A cross-sheet A1 reference has a sheet separator, possibly escaped.
             if selected || band.is_none() || memchr::memchr2(b'!', b'&', source).is_some() {
+                let decoded = raw::worksheet::encoding::utf8(source)?;
+                let source = decoded.as_ref();
                 let expanded = groups::expand(
                     source,
                     shift,
@@ -424,7 +426,7 @@ impl Package {
                 &mut staged,
                 owner,
                 name,
-                self.opc().get_part(owner)?.blob(),
+                &raw::worksheet::encoding::utf8(self.opc().get_part(owner)?.blob())?,
                 drawing.as_ref(),
                 &|anchor| shift.move_attachment(anchor),
                 &|bytes| shift.sibling_anchor(bytes, name),
