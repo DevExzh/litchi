@@ -214,3 +214,56 @@ fn an_expanded_shared_member_still_tracks_edits_in_the_same_transaction() {
         }
     }
 }
+
+#[test]
+fn qualified_local_name_keeps_its_result_until_the_source_changes() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    use litchi_xlsb::named_ranges::Definition;
+
+    let mut book = Builder::new();
+    let mut data = Worksheet::new("Data");
+    data.set_cell(0, 0, 42.0);
+    book.add_worksheet(data);
+    book.add_named_range(
+        Definition::new("Sales".into(), Some(0)).with_formula(vec![0x3a, 2, 0, 0, 0, 0, 0, 0, 0]),
+    );
+    let mut calc = Worksheet::new("Calc");
+    calc.set_cell_formula_binary(
+        0,
+        0,
+        CellValue::Float(42.0),
+        litchi_xlsb::ParsedFormula {
+            rgce: vec![0x59, 0, 0, 1, 0, 0, 0],
+            rgcb: Vec::new(),
+        },
+        false,
+        0,
+    );
+    book.add_worksheet(calc);
+    let source = book.build().unwrap();
+    for (row, col, expected) in [(98, 25, Some(CellValue::Float(42.0))), (0, 0, None)] {
+        let mut edit = source
+            .edit_cell_values("Data")
+            .unwrap()
+            .resolve()
+            .unwrap()
+            .unwrap();
+        edit.set_scalar(Reference::new(row, col).unwrap(), Scalar::Number(1.0))
+            .unwrap();
+        let commit = edit.commit().unwrap();
+        let book = commit.package().workbook().unwrap();
+        let sheet = book.worksheet_by_name("Calc").unwrap();
+        assert_eq!(
+            sheet.get_cell(0, 0).unwrap().cached_value(),
+            expected.as_ref()
+        );
+        let restored = commit
+            .package()
+            .apply_cell_values(&commit.patch().inverse())
+            .unwrap();
+        assert_eq!(
+            restored.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
+}
