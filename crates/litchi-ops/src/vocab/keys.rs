@@ -150,7 +150,7 @@ pub const AXIS_ORIENTATION: PropKey<Text> = PropKey::new("axisOrientation");
 /// `axisPosition` (string): chart, conditionalFormatting in docx, ods, pptx, xls, xlsb, xlsx.
 pub const AXIS_POSITION: PropKey<Text> = PropKey::new("axisPosition");
 
-/// `axisTitle` (string): axis, chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `axisTitle` (string): axis, chart in docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
 
 /// `axisVisible` (bool): chart in docx, ods, pptx, xls, xlsb, xlsx.
@@ -339,7 +339,7 @@ pub const CAT_AXIS_LINE: PropKey<Text> = PropKey::new("catAxisLine");
 /// `catAxisVisible` (bool): chart in docx, pptx, xls, xlsb, xlsx.
 pub const CAT_AXIS_VISIBLE: PropKey<bool> = PropKey::new("catAxisVisible");
 
-/// `catTitle` (string): chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `catTitle` (string): chart in docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const CAT_TITLE: PropKey<Text> = PropKey::new("catTitle");
 
 /// `categories` (string): axis, chart, series in docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -372,7 +372,7 @@ pub const CHART_BUILD: PropKey<Text> = PropKey::new("chartBuild");
 /// `chartFill` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const CHART_FILL: PropKey<Text> = PropKey::new("chartFill");
 
-/// `chartType` (string): chart, series in docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `chartType` (string): chart, series in docx, odc, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
 
 /// `chartareafill` (string): chart in docx, pptx, xlsb, xlsx.
@@ -474,7 +474,7 @@ pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 /// `contentStatus` (string): metadata in doc, docx, keynote, numbers, ppt, pptx, xls, xlsb, xlsx.
 pub const CONTENT_STATUS: PropKey<Text> = PropKey::new("contentStatus");
 
-/// `contentType` (string): audio, media, metadata, ole, picture, video in doc, docx, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `contentType` (string): audio, media, metadata, ole, picture, video in doc, docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
 /// `contextualSpacing` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -759,7 +759,7 @@ pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 /// `fieldType` (string): field in doc, docx, odm, odt, oth, rtf.
 pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-/// `fileSize` (int, read only): audio, media, ole, picture, video in docx, ods, pptx, xls, xlsb, xlsx.
+/// `fileSize` (int, read only): audio, media, ole, picture, video in docx, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
 /// `fill` (color | string): cell, conditionalFormatting, heading, paragraph, placeholder, range, run, shape, style, tc, textbox in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -1119,7 +1119,7 @@ pub const LEFT_CHARS: PropKey<i64> = PropKey::new("leftChars");
 /// `leftIndent` (length): style in doc, docx.
 pub const LEFT_INDENT: PropKey<Length> = PropKey::new("leftIndent");
 
-/// `legend` (string): chart in docx, ods, pptx, xls, xlsb, xlsx.
+/// `legend` (string): chart in docx, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
 pub const LEGEND: PropKey<Text> = PropKey::new("legend");
 
 /// `legendFont` (string): chart in docx, pptx, xlsb, xlsx.
@@ -1425,7 +1425,7 @@ pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
 /// `objectId` (int, read only): chart in ppt.
 pub const OBJECT_ID: PropKey<i64> = PropKey::new("objectId");
 
-/// `objectType` (string, read only): ole in docx, pptx, xlsx.
+/// `objectType` (string, read only): ole in docx, odm, odt, oth, pptx, xlsx.
 pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
 /// `objects` (int, read only): paragraph in pages.
@@ -1878,7 +1878,7 @@ pub const SERIES8: PropKey<Text> = PropKey::new("series8");
 /// `series9` (string): chart in docx, ods, pptx, xlsb, xlsx.
 pub const SERIES9: PropKey<Text> = PropKey::new("series9");
 
-/// `seriesCount` (int, read only): chart in docx, odc, ppt, xls, xlsb, xlsx.
+/// `seriesCount` (int, read only): chart in docx, odc, odm, odt, oth, ppt, xls, xlsb, xlsx.
 pub const SERIES_COUNT: PropKey<i64> = PropKey::new("seriesCount");
 
 /// `seriesOutline` (string): chart in docx, pptx, xlsb, xlsx.
@@ -3395,7 +3395,7 @@ pub mod chart {
     use super::*;
 
     /// `alt` (string), scoped to the `chart` element.
-    /// Declared by docx, odp, ppt, pptx.
+    /// Declared by docx, odm, odp, odt, oth, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `anchor` (string), scoped to the `chart` element.
@@ -3443,7 +3443,7 @@ pub mod chart {
     pub const AXIS_POSITION: PropKey<Text> = PropKey::new("axisPosition");
 
     /// `axisTitle` (string), scoped to the `chart` element.
-    /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
 
     /// `axisVisible` (bool), scoped to the `chart` element.
@@ -3471,7 +3471,7 @@ pub mod chart {
     pub const CAT_AXIS_VISIBLE: PropKey<bool> = PropKey::new("catAxisVisible");
 
     /// `catTitle` (string), scoped to the `chart` element.
-    /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const CAT_TITLE: PropKey<Text> = PropKey::new("catTitle");
 
     /// `categories` (string), scoped to the `chart` element.
@@ -3483,7 +3483,7 @@ pub mod chart {
     pub const CHART_FILL: PropKey<Text> = PropKey::new("chartFill");
 
     /// `chartType` (string), scoped to the `chart` element.
-    /// Declared by docx, odc, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odc, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
 
     /// `chartareafill` (string), scoped to the `chart` element.
@@ -3595,7 +3595,7 @@ pub mod chart {
     pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
 
     /// `height` (int | length), scoped to the `chart` element.
-    /// Declared by docx, keynote, odc, odp, ods, ppt, pptx, xlsb, xlsx.
+    /// Declared by docx, keynote, odc, odm, odp, ods, odt, oth, ppt, pptx, xlsb, xlsx.
     pub const HEIGHT: PropKey<AnyValue> = PropKey::new("height");
 
     /// `hilowlines` (string), scoped to the `chart` element.
@@ -3643,7 +3643,7 @@ pub mod chart {
     pub const LEADERLINES: PropKey<bool> = PropKey::new("leaderlines");
 
     /// `legend` (string), scoped to the `chart` element.
-    /// Declared by docx, ods, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
     pub const LEGEND: PropKey<Text> = PropKey::new("legend");
 
     /// `legendFont` (string), scoped to the `chart` element.
@@ -3699,7 +3699,7 @@ pub mod chart {
     pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 
     /// `name` (string), scoped to the `chart` element.
-    /// Declared by docx, keynote, odp, ods, ppt, pptx, xlsb, xlsx.
+    /// Declared by docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `objectId` (int, read only), scoped to the `chart` element.
@@ -3855,7 +3855,7 @@ pub mod chart {
     pub const SERIES9: PropKey<Text> = PropKey::new("series9");
 
     /// `seriesCount` (int, read only), scoped to the `chart` element.
-    /// Declared by docx, odc, ppt, xls, xlsb, xlsx.
+    /// Declared by docx, odc, odm, odt, oth, ppt, xls, xlsb, xlsx.
     pub const SERIES_COUNT: PropKey<i64> = PropKey::new("seriesCount");
 
     /// `seriesOutline` (string), scoped to the `chart` element.
@@ -3915,7 +3915,7 @@ pub mod chart {
     pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
     /// `title` (string), scoped to the `chart` element.
-    /// Declared by docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odc, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `titleLayout` (string), scoped to the `chart` element.
@@ -3959,7 +3959,7 @@ pub mod chart {
     pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
 
     /// `width` (int | length), scoped to the `chart` element.
-    /// Declared by docx, keynote, odc, odp, ods, ppt, pptx, xlsb, xlsx.
+    /// Declared by docx, keynote, odc, odm, odp, ods, odt, oth, ppt, pptx, xlsb, xlsx.
     pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
 
     /// `x` (int | length), scoped to the `chart` element.
@@ -8003,7 +8003,7 @@ pub mod ole {
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `contentType` (string), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, odm, odt, oth, pptx, xlsx.
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
     /// `description` (string), scoped to the `ole` element.
@@ -8019,7 +8019,7 @@ pub mod ole {
     pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
 
     /// `fileSize` (int, read only), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, odm, odt, oth, pptx, xlsx.
     pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
     /// `flipH` (bool, read only), scoped to the `ole` element.
@@ -8031,7 +8031,7 @@ pub mod ole {
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `height` (int | length), scoped to the `ole` element.
-    /// Declared by docx, odp, ppt, pptx, xlsx.
+    /// Declared by docx, odm, odp, odt, oth, ppt, pptx, xlsx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `linked` (bool, read only), scoped to the `ole` element.
@@ -8039,11 +8039,11 @@ pub mod ole {
     pub const LINKED: PropKey<bool> = PropKey::new("linked");
 
     /// `name` (string), scoped to the `ole` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by odm, odp, odt, oth, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `objectType` (string, read only), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, odm, odt, oth, pptx, xlsx.
     pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
     /// `oleKind` (enum), scoped to the `ole` element.
@@ -8091,7 +8091,7 @@ pub mod ole {
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `width` (int | length), scoped to the `ole` element.
-    /// Declared by docx, odp, ppt, pptx, xlsx.
+    /// Declared by docx, odm, odp, odt, oth, ppt, pptx, xlsx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `x` (int | length), scoped to the `ole` element.
@@ -15690,6 +15690,15 @@ pub mod odm {
         /// Declared by the format-qualified schema domain.
         pub const VALIGN: PropKey<Text> = PropKey::new("valign");
     }
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `odm`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `odm`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
     pub mod column {
         use super::super::*;
         /// `width` in `odm`'s `column` element.
@@ -15987,6 +15996,15 @@ pub mod odt {
         /// Declared by the format-qualified schema domain.
         pub const VALIGN: PropKey<Text> = PropKey::new("valign");
     }
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `odt`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `odt`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
     pub mod column {
         use super::super::*;
         /// `width` in `odt`'s `column` element.
@@ -16103,6 +16121,15 @@ pub mod oth {
         /// `valign` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const VALIGN: PropKey<Text> = PropKey::new("valign");
+    }
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `oth`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `oth`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
     }
     pub mod column {
         use super::super::*;
