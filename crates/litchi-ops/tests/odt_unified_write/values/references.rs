@@ -93,3 +93,23 @@ fn a_range_crossing_a_merged_row_uses_the_actual_endpoint_cells() {
         assert_eq!(prop(&edited, TOTAL, "value").as_deref(), expected);
     }
 }
+
+#[test]
+fn renaming_a_table_only_invalidates_named_references() {
+    let src = super::linked();
+    let total = "/body/tbl[1]/tr[2]/tc[1]";
+    let other = "/body/tbl[2]/tr[1]/tc[1]";
+    for mode in MODES {
+        let rename = set("/body/tbl[1]", &[("name", "Renamed")]);
+        let changed = src.batch([rename.clone()], mode).unwrap();
+        check(changed.file(), total, &[("value", "30")]);
+        assert!(prop(changed.file(), other, "value").is_none());
+        let cache = set(other, &[("value", "20"), ("formula", "<Renamed.A1>*2")]);
+        let next = src.batch([rename, cache], mode).unwrap();
+        check(
+            next.file(),
+            other,
+            &[("value", "20"), ("formula", "<Renamed.A1>*2")],
+        );
+    }
+}

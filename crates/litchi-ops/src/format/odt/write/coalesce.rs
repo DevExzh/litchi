@@ -57,6 +57,7 @@ pub(crate) struct Run {
     formatting: Option<NodeId>,
     operations: usize,
     staged_bytes: usize,
+    renamed: bool,
     /// Upper bound of the markup the appends and their formatting author.
     authored: usize,
     /// Source ranges of nodes the run edits, by start offset: `(end, node)`.
@@ -96,6 +97,7 @@ impl Run {
             formatting: None,
             operations: 0,
             staged_bytes: 0,
+            renamed: false,
             authored: 0,
             touched: BTreeMap::new(),
             replaced: BTreeMap::new(),
@@ -546,8 +548,10 @@ impl Run {
             return true;
         }
         let BodyPlan { id, range, staged } = plan;
+        // Resolve a formula against the table names published by earlier sets.
         if staged.value.is_some()
-            && (self.operations >= VALUE_GROUP
+            && (self.renamed
+                || self.operations >= VALUE_GROUP
                 || self.staged_bytes.saturating_add(plan.staged_bytes())
                     > self.limits.max_staged_bytes())
         {
@@ -697,6 +701,11 @@ impl Run {
             self.limits.max_staged_bytes(),
         )?;
         plan.stage(&mut self.edit)?;
+        self.renamed |= plan
+            .staged
+            .attributes
+            .iter()
+            .any(|(key, _)| *key == super::Attribute::Name);
         if self.has_appends() {
             self.authored = self.authored.saturating_add(self.formatting_size(&plan));
             self.formatting = Some(plan.id);

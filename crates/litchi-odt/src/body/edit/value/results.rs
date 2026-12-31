@@ -2,6 +2,7 @@
 
 use super::super::{Fragment, Replacement};
 use super::{Body, BodyEdits, Kind, Node, NodeId, Ns, Result, formula::Grid};
+
 fn owner(mut node: Node<'_>) -> Option<Node<'_>> {
     loop {
         match node.kind() {
@@ -46,18 +47,20 @@ impl BodyEdits {
 
     // Compare the original row order with the order the splice writer
     // will publish. A move stops shifting addresses at its second edge.
-    fn shifted(&self, body: Body<'_>) -> Vec<(usize, usize)> {
+    fn shifted(&self, body: Body<'_>, renamed: &mut Vec<bool>) -> Vec<(usize, usize)> {
         let mut changed = Vec::new();
         let tables = body.nodes().filter(|n| n.kind() == Kind::Table);
         for (place, table) in tables.enumerate() {
-            let renamed = self.nodes.get(&table.id().0).is_some_and(|edit| {
-                matches!(edit.replacement, Some(Replacement::Remove))
-                    || edit.attributes.iter().any(|(ns, key, v)| {
-                        *ns == Ns::Table
-                            && *key == "name"
-                            && v.as_deref() != table.raw_attribute(*ns, key).as_deref()
-                    })
-            });
+            let edit = self.nodes.get(&table.id().0);
+            let removed = edit.is_some_and(|e| matches!(e.replacement, Some(Replacement::Remove)));
+            // A local reference still names the same row after a table rename.
+            renamed.push(edit.is_some_and(|e| {
+                e.attributes.iter().any(|(ns, key, v)| {
+                    *ns == Ns::Table
+                        && *key == "name"
+                        && v.as_deref() != table.raw_attribute(*ns, key).as_deref()
+                })
+            }));
             let mut before = table.content_range().start;
             let mut offset = 0isize;
             for (index, row) in table
@@ -75,7 +78,7 @@ impl BodyEdits {
                     .nodes
                     .get(&row.id().0)
                     .and_then(|edit| edit.replacement.as_ref());
-                if renamed || replacement.is_some() || offset != 0 {
+                if removed || replacement.is_some() || offset != 0 {
                     changed.push((place, index));
                 }
                 if matches!(replacement, Some(Replacement::Remove)) {
@@ -121,8 +124,9 @@ impl BodyEdits {
         {
             return Ok(());
         }
+        let mut renamed = Vec::new();
         let shifted = if structure {
-            self.shifted(body)
+            self.shifted(body, &mut renamed)
         } else {
             Vec::new()
         };
@@ -164,9 +168,10 @@ impl BodyEdits {
                 {
                     let next =
                         shifted.partition_point(|&row| row < (area.first.table, area.first.row));
-                    if shifted
-                        .get(next)
-                        .is_some_and(|&row| row <= (area.last.table, area.last.row))
+                    if renamed.get(area.first.table) == Some(&true) && reference.contains('.')
+                        || shifted
+                            .get(next)
+                            .is_some_and(|&row| row <= (area.last.table, area.last.row))
                     {
                         if mark(id) {
                             changes.push((usize::MAX, id));

@@ -628,37 +628,34 @@ fn writer_refuses_indirect_cycles_and_invalid_unary_operators() {
 }
 
 #[test]
-fn a_writer_table_inside_a_section_cannot_lose_its_values_silently() {
-    let xml = flat_xml(&super::flat_table(
+fn typed_section_tables_replay_at_their_final_paths() {
+    let source = super::flat_table(
         "",
-        "<table:table-column/>",
-        r#"<table:table-row><table:table-cell office:value-type="float" office:value="23"><text:p>23</text:p></table:table-cell></table:table-row>"#,
-    ));
-    let xml = xml
-        .replace(
-            "<table:table table:name=",
-            r#"<text:section text:name="S"><table:table table:name="#,
-        )
-        .replace("</table:table>", "</table:table></text:section>");
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell table:formula="ooow:&lt;B1&gt;*2" office:value-type="float" office:value="46"><text:p>46</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="23"><text:p>23</text:p></table:table-cell></table:table-row>"#,
+    );
+    let xml = flat_xml(&source)
+        .replace("<table:table table:name=", r#"<text:section text:name="S"><table:table table:name="#)
+        .replace("</table:table>", r#"</table:table></text:section>
+        <table:table table:name="Other"><table:table-column/><table:table-row><table:table-cell office:value-type="float" office:value="71"><text:p>71</text:p></table:table-cell></table:table-row></table:table>"#);
     let file = super::open_bytes(xml.into_bytes()).unwrap();
     let dump = file.dump().unwrap();
-    let section = dump
-        .items()
-        .iter()
-        .any(|i| i.kind.as_deref() == Some("section"));
-    if !section {
-        assert!(
-            dump.warnings()
-                .iter()
-                .any(|w| w.message().contains("section"))
-        );
-        return;
-    }
-    let path = "/body/section[1]/tbl[1]/tr[1]/tc[1]";
+    let path = "/body/section[1]/tbl[1]/tr[1]";
     for mode in MODES {
         let blank = create(FileFormat::Odt).unwrap();
         let result = blank.batch(dump.items(), mode).unwrap();
-        check(result.file(), path, &[("text", "23"), ("value", "23")]);
+        let copy = reopen(result.file());
+        check(
+            &copy,
+            &format!("{path}/tc[1]"),
+            &[("text", "46"), ("value", "46"), ("formula", "<B1>*2")],
+        );
+        check(
+            &copy,
+            &format!("{path}/tc[2]"),
+            &[("text", "23"), ("value", "23")],
+        );
+        check(&copy, CELL, &[("text", "71"), ("value", "71")]);
     }
 }
 
