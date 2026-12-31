@@ -9019,20 +9019,11 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "shape",
-      "context": "native-shape-text-preservation",
-      "code": "unsupported_type",
-      "followUp": "PPTX master and layout text-frame editing",
-      "reason": "A shape without an editable text body cannot accept text formatting, so add a text box instead."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "tc",
-      "context": "merged-cell-formatting",
-      "code": "unsupported_type",
-      "followUp": "PPTX merged cell formatting",
-      "reason": "A covered cell cannot be formatted separately, so edit the first cell of the merged range."
+      "context": "covered-cell-text",
+      "code": "unsupported_property",
+      "followUp": "PPTX covered cell text",
+      "reason": "Edit the first cell of the merged range to replace visible text. Split the range to edit hidden text."
     },
     {
       "subject": "view",

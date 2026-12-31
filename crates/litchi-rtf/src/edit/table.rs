@@ -1,5 +1,6 @@
 //! Exact-source formatting of top-level table definitions.
 
+pub(super) mod inner;
 mod replay;
 mod structure;
 pub use replay::BodyTables;
@@ -729,13 +730,16 @@ impl Rewrite<'_> {
         if remaining != 0 {
             return Err(ambiguous());
         }
-        // With no existing controls between trowd and cellx, both insertions
-        // have the same offset. Order the row before the first cell.
-        self.edits.sort_unstable_by_key(|(span, insert)| {
-            (span.start, span.end, insert.starts_with(br"\cl"))
-        });
+        order_edits(&mut self.edits);
         Ok(())
     }
+}
+
+fn order_edits(edits: &mut Splices) {
+    // With no existing controls between trowd and cellx, both insertions
+    // have the same offset. Order the row before the first cell.
+    edits
+        .sort_unstable_by_key(|(span, insert)| (span.start, span.end, insert.starts_with(br"\cl")));
 }
 
 fn same_format(a: &Row<'_>, b: &Row<'_>) -> bool {
@@ -760,7 +764,14 @@ fn unchanged(left: &Table<'_>, right: &Table<'_>, t: usize, rows: &Selection) ->
         return false;
     }
     for (r, (a, b)) in left.rows().iter().zip(right.rows()).enumerate() {
-        let selected = rows.get(&(t, r));
+        let key = if t == usize::MAX {
+            left.inner_rows
+                .get(r)
+                .map_or(usize::MAX, |source| source.definition.end)
+        } else {
+            r
+        };
+        let selected = rows.get(&(t, key));
         if a.cell_count() != b.cell_count() || !same_row(a, b, selected, rows) {
             return false;
         }
@@ -813,6 +824,15 @@ impl Edit {
         targets: &[TableTarget],
         patch: &TableFormat,
     ) -> Result<Commit, Error> {
+        self.format_cells(targets, patch, None)
+    }
+
+    fn format_cells(
+        self,
+        targets: &[TableTarget],
+        patch: &TableFormat,
+        inner: Option<crate::TableCellPath>,
+    ) -> Result<Commit, Error> {
         if self.operation_count() != 0 || targets.is_empty() {
             return Err(Error::unsupported_operation(
                 "table formatting requires a fresh edit and a selection",
@@ -850,7 +870,11 @@ impl Edit {
                 return Err(ambiguous());
             }
             match target {
-                TableTarget::Cell(t, r, c) => rows.entry((t, r)).or_default().push(c),
+                TableTarget::Cell(t, r, c) => {
+                    if inner.is_none() {
+                        rows.entry((t, r)).or_default().push(c);
+                    }
+                },
                 TableTarget::Row(t, r) => {
                     rows.entry((t, r)).or_default();
                 },
@@ -870,7 +894,11 @@ impl Edit {
             edits: Vec::new(),
             added: 0,
         };
-        rewrite.plan(input, &rows)?;
+        if let Some(path) = inner {
+            rewrite.inner(input, path, &mut rows)?;
+        } else {
+            rewrite.plan(input, &rows)?;
+        }
         let output = if rewrite.edits.is_empty() {
             None
         } else {

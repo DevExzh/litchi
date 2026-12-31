@@ -1,7 +1,11 @@
 #![cfg(feature = "rtf")]
 
+#[path = "rtf_table_structure/columns.rs"]
+mod columns;
 #[path = "rtf_table_structure/inheritance.rs"]
 mod inheritance;
+#[path = "rtf_table_structure/inner.rs"]
+mod inner;
 #[path = "rtf_table_structure/replay.rs"]
 mod replay;
 use litchi_core::FileFormat;

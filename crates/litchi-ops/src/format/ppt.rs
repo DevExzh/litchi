@@ -90,6 +90,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "paragraph",
     "comment",
     "tr",
+    "col",
     "tc",
     "hyperlink",
     "run",
@@ -264,7 +265,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
+        follow_up: "Use an ungrouped table without rotation or flips",
         reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
@@ -274,7 +275,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
+        follow_up: "Use an ungrouped table without rotation or flips",
         reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
@@ -284,8 +285,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
-        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
+        follow_up: "Use an ungrouped table without rotation or flips",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -294,18 +295,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a top-level table with a visible grid",
-        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "tc",
-            context: "table-merge",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Set rowspan and colspan on one top-left cell",
-        reason: "Merging would discard covered cell contents, so clear those cells before merging.",
+        follow_up: "Use an ungrouped table without rotation or flips",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -315,7 +306,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
-        reason: "A covered cell cannot hold independent text, so edit the first cell of the merged range.",
+        reason: "Edit text in the first cell of a merge and split it before formatting if it hides a whole row or column boundary.",
     },
     GapSpec {
         subject: Subject::OperationWire {

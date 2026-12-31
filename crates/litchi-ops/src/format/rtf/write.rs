@@ -690,6 +690,9 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     }
     file.admit_edit()?;
     let selected = resolve_exact(file, &path)?;
+    if let super::node::Item::Column(t, c) = selected.item {
+        return table::structure::move_column(file, t, c, &placement, limits);
+    }
     if let Some(run) = selected.run_position() {
         return run_order::reorder(
             file,

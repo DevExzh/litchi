@@ -143,6 +143,8 @@ fn wildcard_results_on_tracked_presentations() {
         ("govdocs1/ppt/435894.ppt", 18, 18),
         ("govdocs1/ppt/758901.ppt", 21, 0),
         ("ole/ppt/media/movie-timing.ppt", 18, 6),
+        ("ole/ppt/powerpoint-grids.ppt", 18, 6),
+        ("ole/ppt/scaled-tables.ppt", 18, 6),
         ("poi/test-data/slideshow/44770.ppt", 83, 48),
         ("unified-ops/ppt-groups/preset-groups.ppt", 6, 2),
     ] {

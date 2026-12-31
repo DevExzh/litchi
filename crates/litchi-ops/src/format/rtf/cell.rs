@@ -7,6 +7,15 @@ use crate::{Code, Error, Result};
 use litchi_core::Position;
 use std::sync::{Arc, OnceLock};
 
+pub(super) fn columns(table: &litchi_rtf::Table<'_>) -> usize {
+    table
+        .rows()
+        .iter()
+        .map(litchi_rtf::Row::cell_count)
+        .max()
+        .unwrap_or_default()
+}
+
 type Address = [PathStep<'static>; 6];
 type Slots = Vec<OnceLock<Box<Address>>>;
 

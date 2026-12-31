@@ -607,6 +607,7 @@ impl Builder {
         let footnote_plcfs = Self::build_note_story(
             &self.footnotes,
             &footnotes,
+            &mut data_stream,
             text_length,
             text_fc_start,
             &mut text_stream,
@@ -665,6 +666,7 @@ impl Builder {
         let endnote_plcfs = Self::build_note_story(
             &self.endnotes,
             &endnotes,
+            &mut data_stream,
             text_length,
             text_fc_start,
             &mut text_stream,
