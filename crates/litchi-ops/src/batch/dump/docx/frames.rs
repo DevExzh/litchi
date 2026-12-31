@@ -31,6 +31,8 @@ impl Frames {
         if frames.adds.is_empty() && frames.cells.is_empty() {
             return;
         }
+        // Deferred frames can change the prefix tested by the story trial.
+        out.docx_prefix_full = false;
         let mut adds = out.items[..ordinary]
             .iter_mut()
             .filter(|item| item.command == "add" && item.kind.as_deref() == Some("paragraph"))
