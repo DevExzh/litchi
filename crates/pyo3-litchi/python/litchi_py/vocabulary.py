@@ -2449,6 +2449,7 @@ __all__ = [
     "PptxRunProps",
     "RtfParagraphProps",
     "RtfRunProps",
+    "OdfCellProps",
     "OdfParagraphProps",
     "OdfRunProps",
     "OdfStyleProps",
@@ -5803,6 +5804,42 @@ RtfRunProps = TypedDict(
     total=False,
 )
 """The properties ``add`` takes for ``ElementKind.Run in RTF``."""
+
+OdfCellProps = TypedDict(
+    "OdfCellProps",
+    {
+        "align": Literal["center", "justify", "left", "right"],
+        "bold": bool,
+        "border.all": str,
+        "border.bottom": str,
+        "border.left": str,
+        "border.right": str,
+        "border.tl2br": str,
+        "border.top": str,
+        "border.tr2bl": str,
+        "color": Union[str, RGBColor],
+        "fill": Union[str, RGBColor],
+        "font": str,
+        "formula": str,
+        "highlight": Union[str, RGBColor],
+        "italic": bool,
+        "padding": Union[int, float, str, Length],
+        "padding.bottom": Union[int, float, str, Length],
+        "padding.left": Union[int, float, str, Length],
+        "padding.right": Union[int, float, str, Length],
+        "padding.top": Union[int, float, str, Length],
+        "shading": Union[str, RGBColor],
+        "size": Union[int, float, str, Length],
+        "strike": bool,
+        "text": str,
+        "type": str,
+        "underline": bool,
+        "valign": str,
+        "value": Union[bool, int, float, str],
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Cell in ODT, ODM and OTH``."""
 
 OdfParagraphProps = TypedDict(
     "OdfParagraphProps",
