@@ -48,6 +48,7 @@
 mod catalog;
 mod charts;
 mod children;
+mod copy;
 mod legacy;
 mod links;
 mod merges;
@@ -159,11 +160,12 @@ enum Operation {
     ReorderSheets {
         order: Order,
     },
-    /// Author one blank worksheet at a position in the currently staged
+    /// Author one worksheet at a position in the currently staged
     /// complete tab catalog.  The position is replayed sequentially, so a
     /// patch containing several insertions remains deterministic even when
     /// later insertions are staged after earlier ones.
     InsertSheet {
+        source: Option<usize>,
         catalog_position: usize,
         name: String,
         state: State,
@@ -572,7 +574,7 @@ impl Edit {
         self.stage_order(Order::Permutation(order.into()))
     }
 
-    /// Author one blank worksheet at a checked complete-catalog position.
+    /// Author one worksheet at a checked complete-catalog position.
     ///
     /// The position is interpreted against the catalog produced by earlier
     /// insertions in this edit, so `Position::new(current_len)` appends and a
@@ -620,6 +622,16 @@ impl Edit {
         name: String,
         state: State,
     ) -> Result<()> {
+        self.stage_insertion(None, position, name, state)
+    }
+
+    fn stage_insertion(
+        &mut self,
+        source: Option<usize>,
+        position: litchi_core::Position,
+        name: String,
+        state: State,
+    ) -> Result<()> {
         self.ensure_prepared()?;
         if self
             .operations
@@ -658,6 +670,7 @@ impl Edit {
         validate_sheet_name_value(&name)?;
         validate_staged_insert_sheet_name(self.catalog()?, &self.operations, &name)?;
         let operation = Operation::InsertSheet {
+            source,
             catalog_position,
             name,
             state,
@@ -1976,7 +1989,9 @@ impl Patch {
                 },
                 Operation::LegacySheet(sheet) => sheet.wire_len(),
                 Operation::ReorderSheets { order } => order.wire_len(),
-                Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
+                Operation::InsertSheet { source, name, .. } => name
+                    .len()
+                    .checked_add(if source.is_some() { 26 } else { 18 }),
                 Operation::RemoveSheets { positions, .. } => {
                     9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
                         Error::CapacityOverflow {
@@ -2517,11 +2532,12 @@ fn replay_workbook(
                 changed |= moved;
             },
             Operation::InsertSheet {
+                source,
                 catalog_position,
                 name,
                 state,
             } => {
-                insert_sheet(&mut workbook, *catalog_position, name, *state)?;
+                insert_sheet(&mut workbook, *catalog_position, name, *state, *source)?;
                 tabs = true;
                 changed = true;
                 // Insertion itself does not relocate the active view, but it
@@ -3066,13 +3082,19 @@ fn worksheet_limits_with_raw(workbook: &Workbook) -> super::Limits {
     )
 }
 
-/// Author one blank worksheet and insert its complete-catalog entry.
+/// Author one worksheet and insert its complete-catalog entry.
 ///
 /// The package is edited on a clone and reparsed before the caller adopts it,
 /// so a refusal from any dependency leaves the source image untouched. Existing
 /// relationship identifiers, tab identifiers, worksheet payloads, and all
 /// unrelated package members remain byte-for-byte unchanged.
-fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: State) -> Result<()> {
+fn insert_sheet(
+    workbook: &mut Workbook,
+    position: usize,
+    name: &str,
+    state: State,
+    source: Option<usize>,
+) -> Result<()> {
     let catalog_len = workbook.sheets().len();
     if position > catalog_len {
         return Err(Error::InvalidFormat(
@@ -3114,7 +3136,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         &binary_index_target,
     );
     let binary_index_part = BlobPart::new(
-        binary_index_uri,
+        binary_index_uri.clone(),
         crate::binary_index::BINARY_INDEX_CONTENT_TYPE.to_string(),
         binary_index_bytes,
     );
@@ -3179,6 +3201,17 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         }
     }
     package.replace_part_payloads(replacements)?;
+    if let Some(source) = source {
+        copy::populate(
+            workbook,
+            &mut package,
+            source,
+            position,
+            name,
+            &worksheet_uri,
+            &binary_index_uri,
+        )?;
+    }
     let recalculate = catalog::any_internal_range(workbook, &|first, last| {
         first < position && position <= last
     });
@@ -6842,7 +6875,9 @@ fn encoded_operation_length(operation: &Operation) -> Result<usize> {
         },
         Operation::LegacySheet(sheet) => sheet.wire_len(),
         Operation::ReorderSheets { order } => order.wire_len(),
-        Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
+        Operation::InsertSheet { source, name, .. } => name
+            .len()
+            .checked_add(if source.is_some() { 26 } else { 18 }),
         Operation::RemoveSheets { positions, .. } => {
             9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
                 Error::CapacityOverflow {
@@ -6919,11 +6954,21 @@ fn encode_operation(
         Operation::LegacySheet(sheet) => sheet.encode(output)?,
         Operation::ReorderSheets { order } => order.encode(output)?,
         Operation::InsertSheet {
+            source,
             catalog_position,
             name,
             state,
         } => {
-            encode_insert(output, 15, *catalog_position, name, *state)?;
+            encode_insert(
+                output,
+                if source.is_some() { 19 } else { 15 },
+                *catalog_position,
+                name,
+                *state,
+            )?;
+            if let Some(index) = source {
+                push_usize(output, *index)?;
+            }
         },
         Operation::RemoveSheets { positions, cleanup } => {
             encode_positions(output, if *cleanup { 18 } else { 16 }, positions)?
@@ -7116,7 +7161,7 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 to: read_next_usize(data, offset)?,
             },
         }),
-        9 | 15 => {
+        9 | 15 | 19 => {
             let catalog_position = read_next_usize(data, offset)?;
             let state = state_from_wire(read_slice(data, offset, 1)?[0])?;
             let length = read_next_usize(data, offset)?;
@@ -7131,6 +7176,11 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 )));
             }
             Ok(Operation::InsertSheet {
+                source: if tag == 19 {
+                    Some(read_next_usize(data, offset)?)
+                } else {
+                    None
+                },
                 catalog_position,
                 name,
                 state,

@@ -1726,7 +1726,7 @@ fn xml_space(element: &BytesStart<'_>) -> Result<Option<bool>> {
     Ok(None)
 }
 
-fn allocate_graph_uri(
+pub(super) fn allocate_graph_uri(
     source: &PackURI,
     reserved: &mut BTreeSet<String>,
     package: &litchi_opc::OpcPackage,

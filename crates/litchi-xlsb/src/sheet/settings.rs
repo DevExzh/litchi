@@ -14,7 +14,7 @@ mod dimensions;
 mod table;
 pub use dimensions::{FormulaResult, Layout, Line, OutdatedResult, Resize, ResultCell};
 pub(crate) use table::references::{formulas, invalidate_tables, is_named as names_table};
-pub(crate) use table::write_totals;
+pub(crate) use table::{relabel, write_totals};
 mod page;
 mod pivot;
 pub(crate) mod print;
