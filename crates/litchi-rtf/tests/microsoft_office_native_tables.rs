@@ -143,8 +143,11 @@ fn native_outer_cell_edit_preserves_nested_merge_geometry_and_rejected_staging()
     // Shortening the parent text past the nested-table anchor is invalid.
     assert!(
         matches!(edit.set_table_cell_text(TableCellPath::outer(0, 3, 3), "short"),
-        Err(Error::Rtf(litchi_rtf::Error::MalformedDocument(reason)))
-        if reason == "RTF table-cell story event is outside a UTF-8 boundary")
+        Err(Error::Refused(refusal))
+        if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedProperty
+            && refusal.operation() == "text"
+            && refusal.reason().contains("displace a nested table")
+            && !refusal.reason().contains("equation"))
     );
     let commit = edit.commit().unwrap();
     let file = tempfile::NamedTempFile::with_suffix(".rtf")

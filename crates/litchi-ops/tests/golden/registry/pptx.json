@@ -4780,6 +4780,16 @@
           "set": true,
           "get": false
         },
+        "referenceline": {
+          "type": "string",
+          "aliases": [
+            "refline",
+            "targetline"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "catAxisVisible": {
           "type": "bool",
           "add": true,
@@ -8720,25 +8730,134 @@
       "element": "model3d",
       "parent": "slide",
       "elementAliases": [
-        "3dmodel"
+        "3dmodel",
+        "glb",
+        "model"
       ],
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "positional": [
           "/slide[N]/model3d[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+      "properties": {
+        "x": {
+          "type": "length",
+          "aliases": [
+            "left"
+          ],
+          "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "aliases": [
+            "top"
+          ],
+          "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "string",
+          "aliases": [
+            "rotx",
+            "roty",
+            "rotz"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "alt": {
+          "type": "string",
+          "aliases": [
+            "altText",
+            "description"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "viewportSz": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {

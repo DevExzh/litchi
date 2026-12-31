@@ -1243,7 +1243,7 @@ impl Package {
     /// Returns an error when the source changed, for an external chart
     /// relationship, or for a target that is not a chart part.
     pub fn chart_xml(&self, relationship_id: &str) -> Result<Option<Vec<u8>>> {
-        let package = self.source_backed_package()?;
+        let package = self.document_topology()?;
         let main = package.main_document_part()?;
         let Some(relationship) = main.rels().get(relationship_id) else {
             return Ok(None);
@@ -1282,7 +1282,10 @@ impl Package {
     ) -> Result<Option<Arc<Vec<u8>>>> {
         let source = match source_part {
             Some(name) => PackURI::new(name.to_owned()).map_err(Error::Uri)?,
-            None => self.main_part_name()?,
+            None => match &self.effective {
+                Some(graph) => graph.main_document_part()?.partname().clone(),
+                None => self.main_part_name()?,
+            },
         };
         let target = {
             let read = |relationships: &litchi_opc::Relationships| -> Option<PackURI> {

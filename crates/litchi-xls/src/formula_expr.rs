@@ -713,7 +713,13 @@ impl Decoder<'_> {
                         Target::Error
                     },
                 };
-                self.push_reference(scope, target)
+                // A deleted sheet consumes the entire operand, including
+                // any stale coordinates or reference error in the token.
+                if scope == SheetScope::Deleted {
+                    self.push(Expr::Error(ErrorValue::Ref))
+                } else {
+                    self.push_reference(scope, target)
+                }
             },
             _ => Err(DecodeError::Invalid),
         }

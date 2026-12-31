@@ -350,9 +350,8 @@ impl PictureChange {
         self
     }
 
-    /// The new image (PNG, JPEG, GIF, BMP, TIFF, EMF or WMF), staged as a
-    /// new media part the picture then names. An SVG image of the picture is
-    /// no longer named.
+    /// Replace the displayed image with a raster, a metafile or an SVG.
+    /// An unchanged SVG keeps its existing raster preview.
     #[must_use]
     pub fn with_image(mut self, data: Vec<u8>) -> Self {
         self.image = Some(data);
@@ -395,8 +394,8 @@ impl Edit<Package> {
     /// whether anything changed.
     ///
     /// A new image is staged as a new part under `media/` with an `image`
-    /// relationship, and the picture's `a:blip` names it; the previous
-    /// image part stays in the package, as a removed picture's does.
+    /// relationship. The previous media leaves the package when its
+    /// last reference goes away.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -521,11 +520,7 @@ impl Edit<Package> {
                 return Ok(changed);
             }
             let strict = self.is_strict()?;
-            // Raster-only replacements retain their previous media. A change
-            // involving an SVG releases the old picture and its preview together.
-            let old = (source.svg().is_some() || format.is_none())
-                .then(|| self.referenced_main_relationships())
-                .transpose()?;
+            let old = self.referenced_main_relationships()?;
             let (id, svg) = self.picture_parts(
                 raster,
                 format.unwrap_or(ImageFormat::Png),
@@ -534,9 +529,7 @@ impl Edit<Package> {
             let after = source.replace(&before, &id, svg.as_deref(), strict);
             self.inner_mut()?
                 .replace_element(paragraph, &before, &std::sync::Arc::new(after))?;
-            if let Some(old) = old {
-                self.drop_released_relationships(&old)?;
-            }
+            self.drop_released_relationships(&old)?;
             changed = true;
         }
         Ok(changed)
@@ -593,6 +586,21 @@ impl Edit<Package> {
         self.inner_mut()?
             .rewrite_picture_at(paragraph, picture, None)?;
         self.drop_released_relationships(&before)
+    }
+}
+
+impl Edit<crate::source_backed::Package> {
+    /// Stage just the drawing removal. The caller reconciles relationships
+    /// against the complete main part after all selections have been edited.
+    #[doc(hidden)]
+    pub fn remove_picture_markup(
+        &mut self,
+        paragraph: &ElementPath,
+        picture: Position,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .rewrite_picture_at(paragraph, picture, None)?;
+        Ok(())
     }
 }
 

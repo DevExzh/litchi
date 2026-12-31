@@ -2,7 +2,7 @@
 //! moving one endpoint past the other. In that case the neighbour left
 //! inside the old span supplies the new endpoint.
 
-use super::{EOF, EXTERN_SHEET, Error, Result, TabChangeKind, binary};
+use super::{EOF, EXTERN_SHEET, Error, LBL, Result, TabChangeKind, binary};
 use litchi_core::patch::PatchOperation;
 
 impl TabChangeKind {
@@ -31,9 +31,6 @@ impl TabChangeKind {
     /// Ordinary formulas can depend on the order or membership of a
     /// multi-sheet range even without a formula-observing function.
     pub(in crate::cell_values) fn affects_inputs(&self, stream: &[u8]) -> Result<bool> {
-        if self.legacy_reorder() {
-            return Ok(false);
-        }
         if matches!(self, Self::Remove { .. })
             || matches!(self, Self::Reorder { movement, .. } if !movement.restore.is_empty())
         {
@@ -43,6 +40,13 @@ impl TabChangeKind {
             let record = record?;
             match record.kind().get() {
                 EOF => break,
+                // SHEET observes the tab order even without a multi-sheet range.
+                LBL if record.payload().get(3) == Some(&11)
+                    && crate::sheet_features::edit::defined_name(record.payload())
+                        .is_some_and(|name| name.eq_ignore_ascii_case("_xlfn.SHEET")) =>
+                {
+                    return Ok(true);
+                },
                 EXTERN_SHEET
                     if record.payload().get(2..).is_some_and(|p| {
                         p.chunks_exact(6).any(|entry| entry[2..4] != entry[4..])

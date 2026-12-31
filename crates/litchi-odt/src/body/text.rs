@@ -33,6 +33,53 @@ pub(super) fn text<'a>(node: Node<'a>) -> Result<Cow<'a, str>> {
     Ok(Cow::Owned(out))
 }
 
+impl Node<'_> {
+    /// Visible results between direct runs, with the number of preceding runs.
+    /// Check the decoded gaps against the paragraph's complete text so a
+    /// repeated label cannot be mistaken for its neighbouring field.
+    #[doc(hidden)]
+    pub fn field_results(self, mut visible: &str) -> Option<Vec<(usize, String)>> {
+        let mut gaps = Vec::new();
+        let range = self.content_range();
+        let mut at = range.start;
+        let mut runs = 0;
+        for next in self.children().map(Some).chain([None]) {
+            if let Some(child) = next {
+                if child.kind() == Kind::Frame {
+                    continue;
+                }
+                if !child.kind().is_run() {
+                    return None;
+                }
+            }
+            let end = next.map_or(range.end, |child| child.range().start);
+            if at != end {
+                let xml = self.body.content().get(at..end)?;
+                let mut result = String::new();
+                walk(
+                    self.body.prefixes(),
+                    self.kind(),
+                    xml,
+                    &mut result,
+                    runs == 0,
+                    Some(self),
+                )
+                .ok()?;
+                if !result.is_empty() {
+                    visible = visible.strip_prefix(&result)?;
+                    gaps.push((runs, result));
+                }
+            }
+            if let Some(child) = next {
+                visible = visible.strip_prefix(child.text().ok()?.as_ref())?;
+                runs += 1;
+                at = child.range().end;
+            }
+        }
+        (visible.is_empty() && !gaps.is_empty()).then_some(gaps)
+    }
+}
+
 pub(super) fn preceding_space(node: Node<'_>) -> bool {
     !matches!(node.kind(), Kind::Text | Kind::Span | Kind::Hyperlink)
         || node.body.data(node.id).preceding_space

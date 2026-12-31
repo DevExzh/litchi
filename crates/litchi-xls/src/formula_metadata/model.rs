@@ -111,6 +111,7 @@ impl Defect {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Metadata {
     always_calculate: bool,
+    pub(crate) pending_result: bool,
     fill_alignment: bool,
     shared_formula: bool,
     clear_errors: bool,
@@ -127,6 +128,7 @@ impl Metadata {
     pub const fn new() -> Self {
         Self {
             always_calculate: false,
+            pending_result: false,
             fill_alignment: false,
             shared_formula: false,
             clear_errors: false,
@@ -262,6 +264,7 @@ impl Metadata {
     pub(crate) const fn from_wire(flags: u16, calculation_cache: u32) -> Self {
         Self {
             always_calculate: flags & 0x0001 != 0,
+            pending_result: false,
             fill_alignment: flags & 0x0004 != 0,
             shared_formula: flags & 0x0008 != 0,
             clear_errors: flags & 0x0020 != 0,

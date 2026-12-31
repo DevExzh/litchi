@@ -399,7 +399,7 @@ impl super::Node<'_> {
             .target(self.file().picture_relationships(tree.container)?)
     }
 
-    fn picture_parts(&self) -> Option<Parts<'_>> {
+    pub(super) fn picture_parts(&self) -> Option<Parts<'_>> {
         Some(match &self.file().0.owner {
             super::PptxOwner::Eager(package) => Parts::Eager(package.opc().ok()?),
             super::PptxOwner::Source(presentation) => {

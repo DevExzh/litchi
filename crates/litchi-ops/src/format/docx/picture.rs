@@ -426,15 +426,14 @@ impl Docx {
         if let Some(decorative) = p.decorative {
             change = change.with_decorative(decorative);
         }
-        let source_key = if let Some((key, src)) = p.src {
-            let (data, _, _) = crate::format::ooxml_picture::source(
+        let replacement = if let Some((key, src)) = p.src {
+            let (data, mime, _) = crate::format::ooxml_picture::source(
                 &src,
                 SemanticLimits::default().max_staged_bytes(),
                 FileFormat::Docx,
                 &key,
             )?;
-            change = change.with_image(data);
-            Some(key)
+            Some((key, data, mime == litchi_ooxml_common::picture::SVG))
         } else {
             None
         };
@@ -448,6 +447,20 @@ impl Docx {
             };
             let (paragraph, ordinal) = picture_target(self, node)?;
             let mut change = change.clone();
+            if let Some((_, data, svg)) = &replacement {
+                let id = picture.original_embed();
+                // Compare the displayed image, never just its PNG preview.
+                // An unreadable image still needs replacement.
+                if (id != picture.r_embed()) != *svg
+                    || !matches!(super::parts::source_or(
+                        self,
+                        |p| p.related_part_payload(None, id),
+                        |p| p.related_part_payload(None, id),
+                    ), Ok(Some(bytes)) if bytes.as_slice() == data)
+                {
+                    change = change.with_image(data.clone());
+                }
+            }
             if p.width.is_some() || p.height.is_some() {
                 change = change.with_size(
                     p.width.unwrap_or(picture.width_emu()),
@@ -470,7 +483,7 @@ impl Docx {
                             reason: litchi_docx::document::Refusal::UnmodelledProperty,
                             ..
                         } = e
-                            && let Some(key) = &source_key
+                            && let Some((key, _, _)) = &replacement
                         {
                             return error(
                                 Code::UnsupportedProperty,
@@ -499,14 +512,12 @@ impl Docx {
         });
         targets.dedup();
         self.owner().check_source()?;
-        let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
-        let WorkEdit::Eager(eager) = &mut edit else {
-            return Err(refusal("pictures need the owning package editor"));
-        };
+        let mut edit = WorkEdit::from(editor)?;
         for (paragraph, ordinal) in &targets {
-            eager
-                .remove_picture_at(paragraph, *ordinal)
-                .map_err(Error::from)?;
+            match &mut edit {
+                WorkEdit::Eager(edit) => edit.remove_picture_at(paragraph, *ordinal)?,
+                WorkEdit::Source(edit) => edit.remove_picture_markup(paragraph, *ordinal)?,
+            }
         }
         edit.commit(self)
     }
