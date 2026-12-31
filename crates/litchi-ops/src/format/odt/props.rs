@@ -183,11 +183,18 @@ impl<'a> Props<'a> {
             },
             Target::Revision(change) => Self::Revision(change),
             Target::Style(style) => Self::Style(StyleRef(style)),
-            Target::Part(part) => Self::Part(PartRef {
-                odt: node.odt,
-                kind: node.kind,
-                part,
-            }),
+            Target::Part(part) => {
+                if let super::node::Part::Object(i) = part
+                    && node.kind == Kind::Chart
+                {
+                    node.odt.parts()?.objects.load(node.odt, i)?;
+                }
+                Self::Part(PartRef {
+                    odt: node.odt,
+                    kind: node.kind,
+                    part,
+                })
+            },
             Target::Synthetic if node.kind == Kind::Document => {
                 // Damaged optional metadata must not make the root unreadable.
                 let meta = match node.odt.metadata() {
@@ -363,9 +370,7 @@ impl<'a> Props<'a> {
             },
             Self::Settings(odt, start) => setting(odt, *start + index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
-            Self::Revision(change) => {
-                super::revision::property(change, index).map(|s| Value::Text(s.into()))
-            },
+            Self::Revision(c) => super::revision::property(c, index).map(Value::from),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
             Self::Empty => None,
         }

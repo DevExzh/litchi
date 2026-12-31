@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - In ODT and FODT, inspect tracked insertions, deletions and formatting changes, then accept or reject them individually, by author or type, or all at once.
 - In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
+- In ODT, list, inspect, extract and remove packaged charts and embedded files with `/body/chart[N]` and `/body/ole[N]`.
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
 - In ODS, deleting the first row or column of a merged range unmerges the remaining cells. Moving a covered row or column out of the range shortens the merge.
 - In PPT, edit text and formatting inside nested groups. Group frames follow as you move, resize, add or remove drawings. Setting a slide or its copy to Blank now clears an overriding PowerPoint layout.

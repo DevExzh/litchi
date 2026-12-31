@@ -132,6 +132,7 @@ pub(crate) enum Part {
     Shape(u32),
     /// An equation (index among the handle's equations).
     Equation(u32),
+    Object(u32),
     /// A table column (table, column ordinal).
     Column(NodeId, u32),
 }
@@ -457,6 +458,8 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Break => spec::BREAK_PROPS,
             Kind::Shape => spec::SHAPE_PROPS,
             Kind::Equation => spec::EQUATION_PROPS,
+            Kind::Chart => spec::CHART,
+            Kind::Ole => spec::OLE,
             Kind::Column => spec::COLUMN_PROPS,
             Kind::Body | Kind::Styles => return Ok(Format::empty()),
         };

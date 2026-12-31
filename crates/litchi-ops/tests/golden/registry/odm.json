@@ -431,6 +431,14 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "chart",
+          "pathSegment": "chart"
+        },
+        {
+          "element": "ole",
+          "pathSegment": "ole"
         }
       ],
       "properties": {},
@@ -5964,6 +5972,163 @@
     },
     {
       "format": "odm",
+      "element": "chart",
+      "parent": "body",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/chart[N]"
+        ]
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "chartType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "legend": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "catTitle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "seriesCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "alt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "odm",
+      "element": "ole",
+      "parent": "body",
+      "elementAliases": [
+        "embed",
+        "object",
+        "oleobject"
+      ],
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/ole[N]"
+        ]
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "objectType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "odm",
       "element": "revision",
       "parent": "document",
       "operations": {
@@ -6034,20 +6199,6 @@
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "chart",
-      "code": "unsupported_capability",
-      "followUp": "ODT body index",
-      "reason": "the ODT body index does not model this element yet"
-    },
-    {
-      "subject": "element",
-      "element": "ole",
-      "code": "unsupported_capability",
-      "followUp": "ODT body index",
-      "reason": "the ODT body index does not model this element yet"
-    },
     {
       "subject": "element",
       "element": "group",
@@ -6122,15 +6273,15 @@
       "subject": "element",
       "element": "series",
       "code": "unsupported_path",
-      "followUp": "ODT body index, with the chart gap",
-      "reason": "chart series are not nodes: embedded charts are a gap of the ODT body index"
+      "followUp": "ODT chart children",
+      "reason": "extract the chart to inspect its series"
     },
     {
       "subject": "element",
       "element": "axis",
       "code": "unsupported_path",
-      "followUp": "ODT body index, with the chart gap",
-      "reason": "chart axes are not nodes: embedded charts are a gap of the ODT body index"
+      "followUp": "ODT chart children",
+      "reason": "extract the chart to inspect its axes"
     },
     {
       "subject": "element",
@@ -6146,7 +6297,7 @@
       "context": "drawing-resources",
       "code": "unsupported_capability",
       "followUp": "ODT drawing and media edits",
-      "reason": "add a picture or text box to a paragraph to create its enclosing frame"
+      "reason": "add a picture or text box to a paragraph to create a frame, then set the frame properties"
     },
     {
       "subject": "operation",

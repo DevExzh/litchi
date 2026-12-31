@@ -12,6 +12,7 @@ pub(crate) mod children;
 mod document;
 mod nav;
 mod node;
+mod objects;
 mod parts;
 mod props;
 mod revision;

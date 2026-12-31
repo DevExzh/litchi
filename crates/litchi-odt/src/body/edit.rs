@@ -2274,11 +2274,14 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             && edits.named_splices.is_empty()
             && edits.regions.is_empty()
             && edits.metadata.is_empty()
-            && edits.pictures.is_none()
-            && (edits.grid.is_some()
-                || !edits.reviews.is_empty()
-                || node_edits.values().any(layout::changes_layout))
-        {
+            && match &edits.pictures {
+                Some(media) => !media.objects.is_empty(),
+                None => {
+                    !edits.reviews.is_empty()
+                        || edits.grid.is_some()
+                        || node_edits.values().any(layout::changes_layout)
+                },
+            } {
             review::candidate(content, &splices, &edits.reviews)
         } else {
             None
@@ -2291,7 +2294,8 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                     .reviews
                     .push((splice.range.clone(), copies.fragment(splice)?));
             }
-            return review::publish(package, part, xml, &edits.reviews).map(Some);
+            let bytes = review::publish(package, part, xml, &edits.reviews)?;
+            return drawing::publish(edits.pictures, bytes).map(Some);
         }
         for splice in splices {
             let source = &content.as_bytes()[splice.range.clone()];
@@ -2311,7 +2315,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             if bytes.len() > MAX_PACKAGE_BYTES {
                 return Err(invalid("edited ODT exceeds the package limit"));
             }
-            return Ok(Some(bytes));
+            return drawing::publish(edits.pictures, bytes).map(Some);
         }
         publications.push(publication);
     }

@@ -30,6 +30,7 @@ pub(crate) struct Index {
     rubies: std::sync::OnceLock<Box<litchi_odt::body::Rubies>>,
     fields: Vec<Range<usize>>,
     equations: Vec<Equation>,
+    pub(super) objects: super::objects::Objects,
 }
 
 /// One equation (a formula object): its index among the leaf objects, its
@@ -55,7 +56,15 @@ impl Index {
             .map(TextField::range)
             .collect();
         let mut equations = Vec::new();
+        let mut objects = super::objects::Objects::default();
+        let mut known = std::collections::HashMap::new();
         for (object, embedded) in parts.view(body).objects().enumerate() {
+            if embedded.inline_math().is_none()
+                && let Some(href) = embedded.href()
+                && objects.record(odt, &mut known, object, &href)?
+            {
+                continue;
+            }
             let subdocument_xml;
             let mathml = match embedded.inline_math() {
                 Some(math) => Some(math),
@@ -84,10 +93,11 @@ impl Index {
             rubies: Default::default(),
             fields,
             equations,
+            objects,
         })
     }
 
-    fn view<'a>(&'a self, body: Body<'a>) -> PartsView<'a> {
+    pub(super) fn view<'a>(&'a self, body: Body<'a>) -> PartsView<'a> {
         self.parts.view(body)
     }
 }
@@ -323,6 +333,13 @@ pub(super) fn children<'f>(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Ve
                     ));
                 }
             }
+            for kind in [Kind::Chart, Kind::Ole] {
+                if wants(kind) {
+                    for ordinal in 0..odt.parts()?.objects.count(kind) {
+                        out.push(node(parent, kind, Part::Object(count(ordinal)), ordinal));
+                    }
+                }
+            }
             if wants(Kind::Equation) {
                 for ordinal in 0..equation_count(odt)? {
                     out.push(node(
@@ -406,7 +423,12 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
         ]
         .iter()
         .any(|kind| kinds.contains(*kind)),
-        Kind::Body => kinds.contains(Kind::Shape) || kinds.contains(Kind::Equation),
+        Kind::Body => {
+            kinds.contains(Kind::Shape)
+                || kinds.contains(Kind::Equation)
+                || kinds.contains(Kind::Chart)
+                || kinds.contains(Kind::Ole)
+        },
         Kind::Paragraph | Kind::Heading => kinds.contains(Kind::Tab) || kinds.contains(Kind::Break),
         Kind::Table => kinds.contains(Kind::Column),
         Kind::Numbering => kinds.contains(Kind::AbstractNum) || kinds.contains(Kind::Num),
@@ -420,7 +442,7 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
 pub(super) fn text<'f>(odt: &'f Odt, part: Part) -> Result<Option<Cow<'f, str>>> {
     let (body, view, index) = view(odt)?;
     Ok(match part {
-        Part::Break(..) => None,
+        Part::Break(..) | Part::Object(_) => None,
         Part::Region(region) => match view.regions().nth(region as usize) {
             Some(region) => Some(Cow::Owned(region.text().map_err(core_error)?)),
             None => None,
@@ -461,7 +483,7 @@ fn int(value: usize) -> Value<'static> {
 }
 
 /// An ODF length as a unified length.
-fn length(raw: Option<&str>) -> Option<Value<'static>> {
+pub(super) fn length(raw: Option<&str>) -> Option<Value<'static>> {
     Length::parse(raw?).ok().map(Value::Length)
 }
 
@@ -563,6 +585,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             tab_value(stops.get(tab as usize)?, index)
         },
         (Kind::Shape, Part::Shape(shape)) => shape_value(view.shapes().nth(shape as usize)?, index),
+        (_, Part::Object(i)) => parts.objects.value(view, kind, i, index),
         (Kind::Equation, Part::Equation(equation)) => {
             let equation = parts.equations.get(equation as usize)?;
             let object = view.objects().nth(equation.object)?;

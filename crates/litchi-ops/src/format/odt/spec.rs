@@ -102,6 +102,10 @@ pub enum Kind {
     Ruby,
     /// A hard page or column break of a paragraph.
     Break,
+    /// A packaged chart in a body frame.
+    Chart,
+    /// A packaged object in a body frame.
+    Ole,
     /// A tracked change in declaration order (`/revision[N]`).
     Revision,
 }
@@ -153,6 +157,8 @@ impl Kind {
             Self::Revision => "revision",
             Self::Ruby => "ruby",
             Self::Break => "break",
+            Self::Chart => "chart",
+            Self::Ole => "ole",
         }
     }
 
@@ -241,6 +247,8 @@ impl ElementKind for Kind {
             "revision" => Self::Revision,
             "ruby" => Self::Ruby,
             "break" => Self::Break,
+            "chart" => Self::Chart,
+            "ole" => Self::Ole,
             _ => return None,
         })
     }
@@ -284,6 +292,8 @@ impl ElementKind for Kind {
             Self::Revision => "revision",
             Self::Ruby => "ruby",
             Self::Break => "break",
+            Self::Chart => "chart",
+            Self::Ole => "ole",
         }
     }
 
@@ -483,7 +493,7 @@ pub(crate) const FRAME_PROPS: &[PropSpec] = &[
 ];
 
 mod drawing;
-pub(crate) use drawing::{PICTURE_PROPS, TEXT_BOX_PROPS};
+pub(crate) use drawing::{CHART, OLE, PICTURE_PROPS, TEXT_BOX_PROPS};
 
 pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
@@ -823,6 +833,8 @@ const BODY_CHILDREN: &[Kind] = &[
     K::Frame,
     K::Shape,
     K::Equation,
+    K::Chart,
+    K::Ole,
 ];
 /// A paragraph's inline content and its tab stops.
 const PARAGRAPH_CHILDREN: &[Kind] = &[
@@ -1255,6 +1267,24 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/body/p[N]/break[M]"],
             BREAK_PROPS,
         ),
+        element(
+            K::Chart,
+            "chart",
+            &["chart"],
+            &[K::Body],
+            &[],
+            &["/body/chart[N]"],
+            CHART,
+        ),
+        element(
+            K::Ole,
+            "ole",
+            &["embed", "object", "ole", "oleobject"],
+            &[K::Body],
+            &[],
+            &["/body/ole[N]"],
+            OLE,
+        ),
         ElementSpec {
             identities: &["id", "type"],
             ..element(
@@ -1269,8 +1299,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
     ],
     gaps: &[
-        read_gap("chart"),
-        read_gap("ole"),
         read_gap("group"),
         GapSpec {
             subject: Subject::ElementWire("formfield"),
@@ -1326,14 +1354,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         GapSpec {
             subject: Subject::ElementWire("series"),
             code: crate::Code::UnsupportedPath,
-            follow_up: "ODT body index, with the chart gap",
-            reason: "chart series are not nodes: embedded charts are a gap of the ODT body index",
+            follow_up: "ODT chart children",
+            reason: "extract the chart to inspect its series",
         },
         GapSpec {
             subject: Subject::ElementWire("axis"),
             code: crate::Code::UnsupportedPath,
-            follow_up: "ODT body index, with the chart gap",
-            reason: "chart axes are not nodes: embedded charts are a gap of the ODT body index",
+            follow_up: "ODT chart children",
+            reason: "extract the chart to inspect its axes",
         },
         GapSpec {
             subject: Subject::ElementWire("diagram"),
@@ -1442,6 +1470,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 /// Canonical element names `remove` deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
     "bookmark",
+    "chart",
     "col",
     "comment",
     "endnote",
@@ -1451,6 +1480,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "hyperlink",
     "list",
     "listItem",
+    "ole",
     "p",
     "picture",
     "r",
@@ -1490,7 +1520,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 5] = [
         "frame",
         "drawing-resources",
         "ODT drawing and media edits",
-        "add a picture or text box to a paragraph to create its enclosing frame",
+        "add a picture or text box to a paragraph to create a frame, then set the frame properties",
     ),
     operation_gap(
         "set",
