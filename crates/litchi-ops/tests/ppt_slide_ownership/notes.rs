@@ -1,5 +1,5 @@
 //! Notes links in binary PowerPoint presentations.
-use super::PATH as SLIDE;
+use super::{PATH as SLIDE, patched};
 use litchi_core::FileFormat;
 use litchi_ops::{BatchItem, BatchMode, Code, File, Key, NewNode, Props, create, open_bytes};
 
@@ -79,6 +79,51 @@ fn first_page_creates_one_master_and_undo_restores_the_original() {
             let removed = other.file.remove(PAGE).unwrap();
             assert_eq!(removed.get(PAGE).unwrap_err().code(), Code::PathNotFound);
             assert_eq!(body(&removed, &other.path.to_string()), "Other");
+        }
+    }
+}
+
+#[test]
+fn detach_either_link_to_the_same_page() {
+    // Give the unnoted second slide the first slide's NotesId. The page
+    // still has its original back-reference and native drawing.
+    let input = include_bytes!(
+        "../../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt"
+    );
+    let bytes = patched(input, &[(58001, 0, 256)]);
+    let file = open_bytes(bytes.clone()).unwrap();
+    let original = body(&file, PAGE);
+    let second = "/slide[2]/notes";
+    for (removed, kept) in [(PAGE, second), (second, PAGE)] {
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(removed.into());
+        let single = file.remove(removed).unwrap();
+        assert_eq!(body(&single, kept), original);
+        let added = single
+            .add(
+                removed.strip_suffix("/notes").unwrap(),
+                NewNode::wire("notes").prop(Key::wire("text"), "Separate"),
+            )
+            .unwrap();
+        assert_eq!(body(&added.file, kept), original);
+        assert_eq!(body(&added.file, removed), "Separate");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch([&remove], mode).unwrap();
+            let before = single.to_bytes().unwrap();
+            assert!(commit.file().to_bytes().unwrap() == before);
+            let result = open_bytes(before).unwrap();
+            assert_eq!(result.get(removed).unwrap_err().code(), Code::PathNotFound);
+            assert_eq!(body(&result, kept), original);
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(&result)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
         }
     }
 }

@@ -749,7 +749,7 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses a missing or shared notes reference and a signed source.
+    /// Refuses a missing page, ambiguous remaining ownership or a signed source.
     pub fn remove_notes_page(&mut self, position: Position) -> Result<()> {
         self.stage(1, |inner| inner.change_notes_page(position, None))
     }
