@@ -24,11 +24,13 @@ pub(super) fn rename(
     renames: &[Rename<'_>],
 ) -> Result<Option<Vec<u8>>> {
     let xml = crate::package::utils::xml_for_scan(data)?;
-    let mut changed =
-        sheet_name::rewrite(&xml, renames, &[], excel_name_eq).map_err(|e| match e {
-            sheet_name::Error::Blocked(_) => blocked(uri),
-            other => other.into(),
-        })?;
+    let mut changed = sheet_name::rewrite(&xml, renames, &[], excel_name_eq).map_err(|error| {
+        if matches!(error, sheet_name::Error::Blocked(_)) {
+            blocked(uri)
+        } else {
+            error.into()
+        }
+    })?;
     if let Some(updated) = text_links(uri, changed.as_deref().unwrap_or(&xml), renames)? {
         changed = Some(updated);
     }
