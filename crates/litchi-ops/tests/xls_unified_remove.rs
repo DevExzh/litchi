@@ -323,7 +323,13 @@ fn ranges_remove_existing_cells_and_include_virtual_holes() {
             assert_eq!(cell_text(&removed, path).as_deref(), Some(""), "{path}");
         }
         assert!(cell_property(&removed, A1, "empty").is_none());
-        assert_eq!(cell_text(&removed, D1).as_deref(), Some("6"));
+        assert_eq!(cell_text(&original, D1).as_deref(), Some("6"));
+        assert_eq!(
+            cell_property(&removed, D1, "formula").as_deref(),
+            Some("A1*2")
+        );
+        assert_eq!(cell_property(&removed, D1, "cachedValue"), None);
+        assert_eq!(cell_text(&removed, D1).as_deref(), Some(""));
         assert_eq!(
             cell_text(&removed, ARCHIVE_A1).as_deref(),
             Some("untouched")

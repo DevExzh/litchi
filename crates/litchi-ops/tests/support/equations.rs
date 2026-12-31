@@ -1,9 +1,9 @@
 //! Differences from the complete Office capability tables without the
 //! optional equation editors. Keep unrelated keys and flags under test.
-use litchi_core::FileFormat::{self, Doc, Docx, Ppt, Pptx, Xls, Xlsx};
+use litchi_core::FileFormat::{self, Doc, Docx, Ppt, Pptx, Rtf, Xls, Xlsx};
 
 pub(super) fn project(expected: &mut serde_json::Value, format: FileFormat) {
-    if !matches!(format, Doc | Docx | Ppt | Pptx | Xls | Xlsx) {
+    if !matches!(format, Doc | Docx | Ppt | Pptx | Rtf | Xls | Xlsx) {
         return;
     }
     let equation = expected["elements"]
@@ -12,6 +12,15 @@ pub(super) fn project(expected: &mut serde_json::Value, format: FileFormat) {
         .iter_mut()
         .find(|element| element["element"] == "equation")
         .unwrap();
+    if format == Rtf {
+        if !cfg!(feature = "markdown-equations") {
+            equation["properties"]
+                .as_object_mut()
+                .unwrap()
+                .remove("latex");
+        }
+        return;
+    }
     let native = format == Pptx && cfg!(feature = "pptx-math");
     let word = format == Docx;
     let latex = native || word && cfg!(feature = "markdown-equations");
