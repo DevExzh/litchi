@@ -263,6 +263,58 @@ impl Snapshot {
         Ok(())
     }
 
+    /// Check that all matched runs are consecutive direct children of one
+    /// paragraph. Count the preceding controls at that same insertion point.
+    ///
+    /// # Errors
+    /// Refuses fields and non-text children that a new control could hide.
+    #[doc(hidden)]
+    pub fn inline_control_position(
+        &self,
+        paragraph: &ElementPath,
+        runs: &[(Range<usize>, Vec<u8>)],
+    ) -> Result<Position> {
+        let Some(&ElementStep::Paragraph(position)) = paragraph.steps().last() else {
+            return Err(not_found());
+        };
+        let first = runs.first().ok_or_else(not_found)?.0.start;
+        self.check_field_boundary(position, first)?;
+        let xml = self.xml_bytes();
+        let p = self.element_range(paragraph)?;
+        let scope = bindings_at(xml, p.start)?;
+        if scope.iter().any(|(name, uri)| {
+            name.as_deref() == Some(b"w") && uri != self.word_namespace().as_bytes()
+        }) {
+            return Err(refused(position)(Refusal::NamespaceBinding));
+        }
+        let layout = super::element_children(&xml[p.clone()], b"p", &scope)?;
+        let index = layout
+            .children
+            .partition_point(|child| p.start + child.0 < first);
+        for (offset, (range, _)) in runs.iter().enumerate() {
+            let Some((start, end, Some(local))) = layout.children.get(index + offset) else {
+                return Err(refused(position)(Refusal::ComplexContent));
+            };
+            if local != b"r" || *range != (p.start + start..p.start + end) {
+                return Err(refused(position)(Refusal::ComplexContent));
+            }
+            let run = &xml[range.clone()];
+            let contents = super::element_children(run, b"r", &scope)?;
+            for (i, (_, _, name)) in contents.children.iter().enumerate() {
+                match name.as_deref() {
+                    Some(b"rPr") if i == 0 => {
+                        if run.windows(9).any(|s| s == b"rPrChange") {
+                            return Err(refused(position)(Refusal::TrackedChange));
+                        }
+                    },
+                    Some(b"t") => {},
+                    _ => return Err(refused(position)(Refusal::ComplexContent)),
+                }
+            }
+        }
+        Ok(Position::new(layout.count_before(b"sdt", index)))
+    }
+
     /// Resolve a hyperlink insertion to a direct child slot and its paragraph
     /// run ordinal. A wrapper counts as one child and retains all its runs.
     ///
