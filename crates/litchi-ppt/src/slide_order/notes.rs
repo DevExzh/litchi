@@ -18,38 +18,6 @@ fn unsupported() -> Error {
     })
 }
 
-fn page_record(slide_id: u32, text: &str, allocation: blank::Allocation) -> Result<Vec<u8>> {
-    use crate::writer::notes::{NotesContainerBuilder, NotesPage};
-    let page = NotesPage::simple(slide_id, text);
-    let record = NotesContainerBuilder::new(page, allocation.drawing_id)
-        .build()
-        .map_err(|_| unsupported())?;
-    // The writer numbers a fresh drawing by its drawing ID. In a saved
-    // presentation the next free cluster need not equal that ID.
-    let drawing = blank::find_nested(&record, &[T::PPDrawing.as_u16()])?.ok_or_else(unsupported)?;
-    let mut data = wire::payload(drawing)?.to_vec();
-    let mut count = 0;
-    let mut ids = BTreeMap::new();
-    for offset in 0..3 {
-        ids.insert(
-            (allocation.drawing_id << 10) + offset,
-            allocation.spid_base + offset,
-        );
-    }
-    super::rewrite_officeart_dg_records(
-        &mut data,
-        allocation.drawing_id as u16,
-        allocation.spid_base + 2,
-        &mut count,
-    )?;
-    if count != 1 {
-        return Err(unsupported());
-    }
-    let empty = BTreeMap::new();
-    super::rewrite_officeart_records(&mut data, &empty, &empty, &empty, Some(&empty), &ids)?;
-    blank::replace_nested(&record, &[T::PPDrawing.as_u16()], &data)
-}
-
 /// Copy the notes list without changing unrelated entries. If absent, its
 /// slot follows the presentation slide list ([MS-PPT] 2.4.1).
 pub(super) fn update_list(document: &[u8], id: u32, persist: u32, insert: bool) -> Result<Vec<u8>> {
@@ -407,45 +375,39 @@ impl Transaction {
         };
         if let (Some(value), Some(persist)) = (text, persist) {
             let masters = reader.masters()?;
-            let inserted = if masters.notes().is_some() {
-                let allocation = blank::allocate(&self.working, &self.inserted_records)?;
-                BTreeMap::from([(
-                    persist,
-                    page_record(projected.slide_id(), value, allocation)?,
-                )])
-            } else {
-                let main = masters.main().first().ok_or_else(unsupported)?;
-                let dimensions = reader.document_atom()?.ok_or_else(unsupported)?;
-                let scheme = main
-                    .record()
-                    .children
-                    .iter()
-                    .find(|r| {
-                        r.record_type_raw == crate::writer::notes::record_type::COLOR_SCHEME_ATOM
-                            && r.instance == 1
-                            && r.data.len() == 32
-                    })
-                    .ok_or_else(unsupported)?;
-                let mut allocations = blank::Allocator::new(&self.working, &self.inserted_records)?;
-                let mut build = |reference: u32, flags: u32, body| -> Result<Vec<u8>> {
-                    let a = allocations.next()?;
-                    let fields = [reference, flags].map(u32::to_le_bytes).concat();
-                    let atom = wire::encode(T::NotesAtom as u16, 1, 0, &fields)?;
-                    let drawing = crate::writer::master_drawing::notes::drawing(
-                        &dimensions,
-                        a.drawing_id,
-                        a.spid_base,
-                        body,
-                    )?;
-                    let colors = wire::encode(scheme.record_type_raw, 0, 1, &scheme.data)?;
-                    Ok(wire::container(
-                        T::Notes as u16,
-                        0,
-                        &[atom, drawing, colors],
-                    )?)
-                };
-                let page = build(projected.slide_id(), 7, Some(value))?;
-                let mut records = BTreeMap::from([(persist, page)]);
+            let main = masters.main().first().ok_or_else(unsupported)?;
+            let dimensions = reader.document_atom()?.ok_or_else(unsupported)?;
+            let scheme = main
+                .record()
+                .children
+                .iter()
+                .find(|r| {
+                    r.record_type_raw == crate::writer::notes::record_type::COLOR_SCHEME_ATOM
+                        && r.instance == 1
+                        && r.data.len() == 32
+                })
+                .ok_or_else(unsupported)?;
+            let mut allocations = blank::Allocator::new(&self.working, &self.inserted_records)?;
+            let mut build = |reference: u32, flags: u32, body| -> Result<Vec<u8>> {
+                let a = allocations.next()?;
+                let fields = [reference, flags].map(u32::to_le_bytes).concat();
+                let atom = wire::encode(T::NotesAtom as u16, 1, 0, &fields)?;
+                let drawing = crate::writer::master_drawing::notes::drawing(
+                    &dimensions,
+                    a.drawing_id,
+                    a.spid_base,
+                    body,
+                )?;
+                let colors = wire::encode(scheme.record_type_raw, 0, 1, &scheme.data)?;
+                Ok(wire::container(
+                    T::Notes as u16,
+                    0,
+                    &[atom, drawing, colors],
+                )?)
+            };
+            let page = build(projected.slide_id(), 7, Some(value))?;
+            let mut records = BTreeMap::from([(persist, page)]);
+            if masters.notes().is_none() {
                 let master =
                     super::next_persist_id(&self.allocation_base, &self.working, &records)?;
                 records.insert(master, build(main.identity().master_id(), 2, None)?);
@@ -454,8 +416,8 @@ impl Transaction {
                 let mut data = wire::payload(atom)?.to_vec();
                 data[24..28].copy_from_slice(&master.to_le_bytes());
                 updated = blank::replace_nested(&updated, path, &data)?;
-                records
-            };
+            }
+            let inserted = records;
             updated = blank::register_inserted_drawings(&updated, &inserted)?;
             for (pid, record) in inserted {
                 changes.push(Rewrite {
