@@ -298,10 +298,9 @@ impl StoryWriter<'_, '_, '_> {
     }
 
     fn picture(&mut self, xml: &mut Xml, picture: &Picture) -> Result<()> {
-        let location = Place::Image {
-            index: picture.image,
-        };
-        let Some(target) = self.writer.media(picture.image, location)? else {
+        let (index, crop) = self.writer.resources.picture_crops.resolve(picture.image);
+        let location = Place::Image { index };
+        let Some(target) = self.writer.media(index, location)? else {
             return Ok(());
         };
         let relationship = self.rels.add(
@@ -341,7 +340,7 @@ impl StoryWriter<'_, '_, '_> {
             }
         }
         let description = picture.description.as_deref().unwrap_or("");
-        if let Some(title) = self.writer.resources.picture_titles.get(&picture.image) {
+        if let Some(title) = self.writer.resources.picture_titles.get(&index) {
             xml.empty(
                 "wp:docPr",
                 &[
@@ -375,6 +374,10 @@ impl StoryWriter<'_, '_, '_> {
         xml.close("pic:nvPicPr");
         xml.open("pic:blipFill", &[]);
         xml.empty("a:blip", &[("r:embed", &relationship)]);
+        if crop != [0; 4] {
+            let [l, t, r, b] = crop.map(|v| v.to_string());
+            xml.empty("a:srcRect", &[("l", &l), ("t", &t), ("r", &r), ("b", &b)]);
+        }
         xml.open("a:stretch", &[]);
         xml.empty("a:fillRect", &[]);
         xml.close("a:stretch");

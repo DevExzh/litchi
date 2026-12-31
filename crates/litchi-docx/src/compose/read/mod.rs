@@ -75,7 +75,7 @@ enum Images {
     Inspect,
 }
 
-/// Reads a document and collects accessible picture titles by image index.
+/// Reads a document with picture titles and per-placement crops.
 ///
 /// A shared image with inconsistent placement titles produces a notice.
 ///
@@ -1320,8 +1320,8 @@ impl<'p> Reader<'p, '_> {
                 });
                 continue;
             }
-            let blip = data.and_then(|data| data.find("blip"));
-            let Some(embed) = blip.and_then(|blip| blip.attr("r:embed")) else {
+            let drawing = data.and_then(Node::picture_blip);
+            let Some(embed) = drawing.and_then(|(blip, _)| blip.attr("r:embed")) else {
                 let uri = data.and_then(|data| data.attr("uri")).unwrap_or_default();
                 let category = if uri.ends_with("/chart") {
                     Aspect::Charts
@@ -1357,9 +1357,27 @@ impl<'p> Reader<'p, '_> {
                 self.recorder
                     .dropped(Aspect::Images, location, Cause::NotSupported)?;
             }
+            let mut placement = image;
+            if let Some(resources) = self.resources.as_deref_mut() {
+                let crop = match drawing.and_then(|(_, rect)| rect).map(Node::crop) {
+                    None => [0; 4],
+                    Some(Some(edges)) => edges,
+                    Some(None) => {
+                        self.recorder
+                            .degraded(Aspect::Images, location, Cause::Unreadable)?;
+                        [0; 4]
+                    },
+                };
+                placement = resources.picture_crops.place(
+                    &mut self.model.images,
+                    image,
+                    previous_images,
+                    crop,
+                );
+            }
             let floating = anchored.then(|| anchor(frame));
             inlines.push(Inline::Picture(Picture {
-                image,
+                image: placement,
                 width: size("cx"),
                 height: size("cy"),
                 floating,
@@ -1395,11 +1413,17 @@ impl<'p> Reader<'p, '_> {
                 .dropped(Aspect::Shapes, location, Cause::NotSupported)?;
             return Ok(());
         };
-        let Some(image) = self.image(context.part, id) else {
+        let previous = self.model.images.len();
+        let Some(mut image) = self.image(context.part, id) else {
             self.recorder
                 .dropped(Aspect::Images, location, Cause::Unreadable)?;
             return Ok(());
         };
+        if let Some(resources) = self.resources.as_deref_mut() {
+            image = resources
+                .picture_crops
+                .place(&mut self.model.images, image, previous, [0; 4]);
+        }
         let (width, height) = node
             .find("shape")
             .and_then(|shape| shape.attr("style"))

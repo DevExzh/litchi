@@ -159,6 +159,34 @@ impl<'a> Node<'a> {
         })
     }
 
+    /// Associate the chosen blip with its own fill, even in a group.
+    pub(super) fn picture_blip(self) -> Option<(Self, Option<Self>)> {
+        let mut fill = None;
+        for index in self.descendants() {
+            let entry = &self.tree.entries[index];
+            if entry.end == 0 {
+                continue;
+            }
+            let node = Self { index, ..self };
+            match node.name() {
+                "blipFill" => fill = Some(node),
+                "blip" => {
+                    let rect = fill
+                        .filter(|f| f.tree.entries[f.index].end > index)
+                        .and_then(|f| f.child("srcRect"));
+                    return Some((node, rect));
+                },
+                _ => {},
+            }
+        }
+        None
+    }
+
+    pub(super) fn crop(self) -> Option<[i32; 4]> {
+        let edge = |key| litchi_drawingml::lexical::percentage(self.attr(key).unwrap_or("0")).ok();
+        Some([edge("l")?, edge("t")?, edge("r")?, edge("b")?])
+    }
+
     /// Serialize this bounded subtree as an OMML fragment.
     ///
     /// The document walker intentionally keeps only local names. Math

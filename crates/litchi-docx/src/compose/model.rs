@@ -9,6 +9,9 @@
 
 use litchi_core::{Metadata, RGBColor};
 
+mod crops;
+pub use crops::PictureCrops;
+
 /// Optional Word resources for the extended composition entry points.
 ///
 /// The basic document and picture literals remain independent of these
@@ -22,6 +25,8 @@ pub struct CompositionResources {
     pub latent_styles: Option<Box<LatentStyles>>,
     /// Accessible titles keyed by index into the document image collection.
     pub picture_titles: std::collections::HashMap<usize, String>,
+    /// Source rectangles for individual picture placements.
+    pub picture_crops: PictureCrops,
 }
 
 /// A whole document.
@@ -334,7 +339,8 @@ pub enum NoteKind {
 /// A picture placed in a story.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
-    /// Index into [`Document::images`].
+    /// Index into [`Document::images`]. With extended resources, resolve
+    /// shared picture data through [`PictureCrops::resolve`].
     pub image: usize,
     /// Displayed width and height in EMUs.
     pub width: i64,
