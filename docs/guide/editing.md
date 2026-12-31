@@ -319,6 +319,26 @@ Removing a worksheet also removes its pivot slicers. Views on other
 sheets keep their shared cache. Table slicers are read-only. A dump
 warns when it cannot recreate a slicer, including one resized in Excel.
 
+## Extended chart axes
+
+On a waterfall, box-and-whisker, histogram or Pareto chart in XLSX, DOCX
+or PPTX, use `catTitle` and `axisTitle` for the category and value axis
+titles. `axisFont` sets the size in points, color and typeface for the
+tick labels and axis titles. For example, to show a scale from 0 to 100
+with labels in increments of 20 and minor gridlines every 5 units, use
+
+```sh
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop axisTitle=Units \
+  --prop axisFont=11:334455:Arial --prop axisNumFmt=0.00 \
+  --prop axisMin=0 --prop axisMax=100 --prop majorUnit=20 --prop minorUnit=5 \
+  --prop gridlines=true --prop minorGridlines=DDDDDD:0.5
+```
+
+Use `catAxisVisible=false` or `valAxisVisible=false` to hide one axis.
+Use `axisVisible=false` on its own to hide both. On a Pareto chart the
+value settings apply to the primary scale. A funnel has only a category
+axis. Treemaps and sunbursts have no axes.
+
 ## Chart layout
 
 On ordinary DOCX, PPTX, XLSX and XLSB charts, give positions and sizes as
