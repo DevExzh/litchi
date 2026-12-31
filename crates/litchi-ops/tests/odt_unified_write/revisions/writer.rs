@@ -517,3 +517,31 @@ fn the_warning_uses_the_smallest_unclosed_id_and_its_own_declaration_path() {
         error.message()
     );
 }
+
+#[test]
+fn indentation_between_deleted_inline_runs_supplies_one_space() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes><text:changed-region text:id="a"><text:deletion><office:change-info/><text:p>
+            <text:span>one</text:span>
+            <text:span>two</text:span>
+        </text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>before<text:change text:change-id="a"/>after</text:p>"#,
+    );
+    assert_eq!(
+        text(&review(&file, "/revision", "reject"), "/body/p[1]"),
+        "beforeone two after"
+    );
+}
+
+#[test]
+fn restoring_text_in_an_empty_paragraph_keeps_indentation_out_of_the_text() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes><text:changed-region text:id="a"><text:deletion><office:change-info/><text:p>restored</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>
+            <text:change text:change-id="a"/>
+        </text:p>"#,
+    );
+    let reviewed = review(&file, "/revision", "reject");
+    let xml = String::from_utf8(reviewed.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains("restored</text:p>"));
+}

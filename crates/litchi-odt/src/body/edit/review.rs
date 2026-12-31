@@ -220,10 +220,16 @@ fn fragment(edits: &mut BodyEdits, body: Body<'_>, value: &str) -> Result<Author
     reader.config_mut().allow_unmatched_ends = true;
     reader.config_mut().check_end_names = false;
     let mut start = 0;
+    let mut inline_end = false;
     loop {
         let event = reader.read_event().map_err(|_| unsupported())?;
         let end = reader.buffer_position() as usize;
         let token = &value[start..end];
+        let after_inline = inline_end;
+        inline_end = matches!(&event, Event::End(tag) if matches!(
+            body.prefixes().resolve(tag.name().as_ref()),
+            Some((Ns::Text, b"span" | b"a") | (Ns::Draw, b"frame"))
+        ));
         let part = match event {
             Event::Eof => break,
             Event::Start(tag) if body.prefixes().is(tag.name().as_ref(), Ns::Text, "note") => {
@@ -233,7 +239,11 @@ fn fragment(edits: &mut BodyEdits, body: Body<'_>, value: &str) -> Result<Author
             },
             Event::Start(_) => AuthoredXmlFragment::start_tag(token),
             Event::End(_) => AuthoredXmlFragment::end_tag(token),
-            // Flat Writer documents indent block children of deleted notes.
+            // Writer folds indentation after a run into one text space.
+            // Between blocks (including deleted notes) it has no text value.
+            Event::Text(_) if after_inline && token.trim_ascii().is_empty() => {
+                AuthoredXmlFragment::text("&#32;")
+            },
             Event::Text(_) if token.trim().is_empty() && token.contains('\n') => {
                 start = end;
                 continue;
@@ -520,6 +530,9 @@ impl BodyEdits {
             let replacement = match (kind, local) {
                 (ChangeType::Deletion, b"change") if *direct => {
                     let restored = restore(change.declaration, parent)?;
+                    if !restored.is_empty() {
+                        spaces::empty_suffix(parent, &mut span);
+                    }
                     if let Some((_, style, _)) = inherited
                         && !restored.is_empty()
                         && !restored.contains('<')

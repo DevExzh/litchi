@@ -101,3 +101,34 @@ pub(super) fn protect(edits: &mut BodyEdits, body: Body<'_>, first: usize) -> Re
     }
     Ok(())
 }
+
+/// Indentation after the last mark in a paragraph with no visible text is
+/// ignored on input. After restoration it would become a trailing space.
+pub(super) fn empty_suffix(parent: super::Node<'_>, span: &mut super::Range<usize>) {
+    if !matches!(parent.kind(), super::Kind::Paragraph | super::Kind::Heading) {
+        return;
+    }
+    let xml = parent.body().content();
+    let range = parent.content_range();
+    let Some(tail) = xml.get(span.end..range.end) else {
+        return;
+    };
+    if !tail.bytes().all(|b| b.is_ascii_whitespace()) || !tail.contains('\n') {
+        return;
+    }
+    let mut start = range.start;
+    for child in parent.children() {
+        if child.kind() != super::Kind::Frame
+            || !xml[start..child.range().start].trim_ascii().is_empty()
+        {
+            return;
+        }
+        start = child.range().end;
+    }
+    if xml
+        .get(start..span.start)
+        .is_some_and(|s| s.trim_ascii().is_empty())
+    {
+        span.end = range.end;
+    }
+}
