@@ -132,6 +132,10 @@ template requires `.docm`, `.xlsm` or `.pptm` so any VBA project stays
 in the file. To replay a dump into a template, create a blank template of
 the same kind before running `batch`. Dump does not copy a VBA project.
 
+When using `save --out` or writing an edit to another file, keep the
+macro-enabled extension even if the document has no VBA project.
+For example, save a copy of `report.docm` as `copy.docm`.
+
 `convert` accepts a template as input and selects the output document
 kind from its extension. It refuses template destinations by name.
 To make a document in the same XML format, use `create --from`.

@@ -7,7 +7,8 @@ use crate::formula::Token;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
-pub(in crate::cell_values) struct Scoped {
+pub(in crate::cell_values) struct Scoped<'a> {
+    context: Option<&'a crate::package::formula::Context>,
     dependencies: Vec<Vec<usize>>,
     deleted: Vec<bool>,
     redirects: Vec<(usize, usize)>,
@@ -16,8 +17,8 @@ pub(in crate::cell_values) struct Scoped {
     live: Vec<bool>,
 }
 
-impl Scoped {
-    pub(in crate::cell_values) fn new(book: &Workbook, removed: &[bool]) -> Self {
+impl<'a> Scoped<'a> {
+    pub(in crate::cell_values) fn new(book: &'a Workbook, removed: &[bool]) -> Self {
         let entries = book.formula_context.name_bindings.entries();
         let owned = |i: usize| matches!(entries[i].scope, NameScope::Sheet(tab) if removed[tab]);
         if !(0..entries.len()).any(owned) {
@@ -26,17 +27,29 @@ impl Scoped {
         let owned: Vec<_> = (0..entries.len()).map(owned).collect();
         let live = owned.iter().map(|removed| !removed).collect();
         Self {
+            context: Some(&book.formula_context),
             owned,
             live,
             ..Self::default()
         }
     }
 
+    fn references<'b>(&self, tokens: &'b [Token]) -> impl Iterator<Item = usize> + use<'a, 'b> {
+        let context = self.context;
+        tokens.iter().filter_map(move |token| {
+            token.name_ordinal().or_else(|| {
+                index::qualified_name(context, token)
+                    .and_then(|i| i.checked_sub(1))
+                    .map(|i| i as usize)
+            })
+        })
+    }
+
     pub(in crate::cell_values) fn retain_references(&mut self, tokens: &[Token]) {
         if self.live.is_empty() {
             return;
         }
-        for index in tokens.iter().filter_map(Token::name_ordinal) {
+        for index in self.references(tokens) {
             if let Some(live) = self.live.get_mut(index) {
                 *live = true;
             }
@@ -83,8 +96,7 @@ impl Scoped {
     pub(in crate::cell_values) fn declaration(&mut self, tokens: &[Token], deleted: bool) {
         self.deleted.push(deleted);
         if !self.live.is_empty() {
-            self.dependencies
-                .push(tokens.iter().filter_map(Token::name_ordinal).collect());
+            self.dependencies.push(self.references(tokens).collect());
         }
     }
 
@@ -143,7 +155,7 @@ impl Scoped {
 
     /// Excel omits broken ranges from the extended properties, and lists
     /// promoted ranges without the sheet qualifier.
-    pub(in crate::cell_values) fn title<'a>(&self, text: &'a str) -> Option<&'a str> {
+    pub(in crate::cell_values) fn title<'b>(&self, text: &'b str) -> Option<&'b str> {
         if self.titles.is_empty() {
             return Some(text);
         }
@@ -251,6 +263,7 @@ impl Scoped {
                 limits,
             );
             removal.remap = Some(&map);
+            removal.context = self.context;
             changes = removal.dependencies(package, stream, &records, None, &mut edits)?;
         }
         changes.push((part.partname().clone(), apply_splices(stream, edits)?));

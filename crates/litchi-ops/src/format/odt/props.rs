@@ -673,6 +673,15 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             2 => int(leaf.attribute(Attribute::RowsSpanned)),
             3 => Some(Value::Bool(leaf.kind() == LeafKind::CoveredCell)),
             4 => text(leaf.attribute(Attribute::ValueType)),
+            29 => {
+                let value = leaf.cell_value()?;
+                if let Ok(n) = value.parse::<f64>() {
+                    Value::number(n)
+                } else {
+                    text(Some(value))
+                }
+            },
+            30 => text(leaf.cell_formula()),
             _ => table_value(leaf, kind, index),
         },
         Kind::Section => match index {

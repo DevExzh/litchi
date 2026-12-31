@@ -1,4 +1,4 @@
-//! Keep the column names of worksheet tables equal to their heading cells.
+//! Keep worksheet tables in sync with their heading and totals cells.
 
 use super::{Action, Address, BTreeMap, Content, PartChange, Payload, SheetActions, Workbook, raw};
 use crate::Result;
@@ -25,13 +25,15 @@ fn formula() -> Error {
     refused(litchi_sheet::table_heading::FORMULA)
 }
 
-/// The visible heading row of one table.
+/// The rows of one table that supply column properties.
 #[derive(Debug, Clone)]
 struct Heading {
     uri: PackURI,
     table: String,
     id: u32,
     area: Rect,
+    header: bool,
+    totals: Vec<crate::TableColumn>,
     source: Vec<String>,
     names: Vec<String>,
     /// The folded `names`, for finding equal headings.
@@ -40,10 +42,10 @@ struct Heading {
     used: Vec<bool>,
 }
 
-/// The tables with a visible heading row, by worksheet position. A worksheet
+/// The tables with visible headings or totals, by worksheet position. A worksheet
 /// is `None` until an edit first needs it.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Headings(Vec<Option<Vec<Heading>>>);
+pub(in super::super) struct Headings(Vec<Option<Vec<Heading>>>);
 
 #[inline(never)]
 fn load(base: &Workbook, position: usize) -> Vec<Heading> {
@@ -59,8 +61,9 @@ fn load(base: &Workbook, position: usize) -> Vec<Heading> {
     for uri in uris {
         // A cell edit does not depend on a table that cannot be read.
         if let Ok(part) = package.get_part(&uri)
-            && let Ok(Some(table)) = crate::parse_table_xml(part.blob())
-            && let Ok(Some(_)) = table.header_range()
+            && let Ok(Some(mut table)) = crate::parse_table_xml(part.blob())
+            && let Ok(header) = table.header_range()
+            && (header.is_some() || table.totals_row_count == Some(1))
             && let Ok(area) = table.range()
         {
             let source: Vec<_> = table.columns.iter().map(|c| c.heading()).collect();
@@ -69,6 +72,16 @@ fn load(base: &Workbook, position: usize) -> Vec<Heading> {
                 table: table.display_name,
                 id: table.id,
                 area,
+                header: header.is_some(),
+                totals: if table.totals_row_count == Some(1) {
+                    for column in &mut table.columns {
+                        column.calculated_column_formula = None;
+                        column.unique_name = None;
+                    }
+                    table.columns
+                } else {
+                    Vec::new()
+                },
                 keys: source.iter().map(|name| key(name)).collect(),
                 names: source.clone(),
                 source,
@@ -86,6 +99,74 @@ impl Headings {
             self.0.resize_with(position + 1, || None);
         }
         self.0[position].get_or_insert_with(|| load(base, position))
+    }
+
+    /// A cell can already hold the requested content while its table still
+    /// declares a different total. Keep that write until the part is fixed.
+    pub(in super::super) fn unchanged(
+        &mut self,
+        base: &Workbook,
+        position: usize,
+        at: Address,
+        cell: Option<&crate::Cell>,
+        content: Option<&Content>,
+        exact: bool,
+    ) -> bool {
+        // The result cache belongs to the existing formula. Retain it
+        // when both the expression and the table agree with the request.
+        if !exact
+            && !matches!((content, cell), (Some(Content::Formula(f)), Some(crate::Cell::Formula(old))) if old.kind() == f.kind() && old.text() == f.text())
+        {
+            return false;
+        }
+        for h in self.on(base, position) {
+            if at.row().get() + 1 != h.area.end().0 {
+                continue;
+            }
+            let col = at.column().get();
+            let Some(c) = col
+                .checked_sub(h.area.start().column().get())
+                .and_then(|i| h.totals.get(i as usize))
+            else {
+                continue;
+            };
+            let label = match cell {
+                Some(crate::Cell::Formula(f)) => {
+                    let first = h.area.start().row().get() + u32::from(h.header);
+                    if c.totals_row_label.is_some() {
+                        return false;
+                    }
+                    if c.totals_row_function == Some(crate::TotalsRowFunction::Custom) {
+                        return c
+                            .totals_row_formula
+                            .as_ref()
+                            .is_some_and(|t| t.text == f.text());
+                    }
+                    return c.totals_row_formula.is_none()
+                        && !f
+                            .text()
+                            .as_bytes()
+                            .windows(9)
+                            .any(|w| w.eq_ignore_ascii_case(b"[[#Data],"))
+                        && Rect::at(first, col, at.row().get(), col + 1).is_ok_and(|data| {
+                            c.holds_total(cell, data, &base.inner.sheets[position].name, &h.table)
+                        });
+                },
+                Some(crate::Cell::Value(Value::Text(t))) => {
+                    Some(t.as_str()).filter(|s| !s.is_empty() && s.encode_utf16().count() <= 255)
+                },
+                Some(crate::Cell::Value(_)) => {
+                    return c.totals_row_function == Some(crate::TotalsRowFunction::Custom)
+                        && c.totals_row_formula.is_none()
+                        && c.totals_row_label.is_none();
+                },
+                _ => None,
+            };
+            return c.totals_row_function.is_none()
+                && c.totals_row_formula.is_none()
+                && c.total_label().is_ok_and(|old| old.as_deref() == label);
+        }
+        exact
     }
 
     /// Check one heading before it is staged, given the headings that this
@@ -188,9 +269,21 @@ impl Headings {
             for n in 0..self.on(base, position).len() {
                 let heading = &mut self.on(base, position)[n];
                 let mut changed = Vec::new();
+                let mut totals = false;
+                let start = heading.area.start();
                 for i in 0..heading.names.len() {
-                    let start = heading.area.start();
-                    let at = Address::at(start.row().get(), start.column().get() + i as u32)?;
+                    let col = start.column().get() + i as u32;
+                    if !heading.totals.is_empty() && !totals {
+                        let total = Address::at(heading.area.end().0 - 1, col)?;
+                        totals = actions
+                            .cells
+                            .get(&total)
+                            .is_some_and(crate::workbook::edit::arrays::writes);
+                    }
+                    if !heading.header {
+                        continue;
+                    }
+                    let at = Address::at(start.row().get(), col)?;
                     // The earlier check of an item saw only the items before it.
                     let mut name = heading.source[i].clone();
                     if let Some(action) = actions.cells.get_mut(&at)
@@ -208,11 +301,27 @@ impl Headings {
                 for &i in &changed {
                     self.validate(base, position, n, i)?;
                 }
-                if !changed.is_empty() {
-                    let heading = &self.on(base, position)[n];
+                let heading = &self.on(base, position)[n];
+                if !changed.is_empty() || totals {
                     let before = base.inner.package.get_part(&heading.uri)?.blob_arc();
+                    let mut after = if changed.is_empty() {
+                        None
+                    } else {
+                        Some(heading.rewrite(&before)?)
+                    };
+                    if totals {
+                        let xml = after.as_deref().unwrap_or(&before);
+                        if let Some(updated) = crate::sheet::settings::sync_totals(
+                            xml,
+                            &base.inner.sheets[position].name,
+                            &mut actions.cells,
+                        )? {
+                            after = Some(updated);
+                        }
+                    }
+                    let Some(after) = after else { continue };
                     parts.push(PartChange {
-                        after: Arc::new(heading.rewrite(&before)?),
+                        after: Arc::new(after),
                         before,
                         uri: heading.uri.clone(),
                         before_source: None,
@@ -242,7 +351,7 @@ pub(crate) fn renamed(
     let tables = headings.on(base, position);
     let Some(n) = tables
         .iter()
-        .position(|h| h.uri == *uri && h.names.len() == names.len())
+        .position(|h| h.header && h.uri == *uri && h.names.len() == names.len())
     else {
         return Ok(None);
     };
@@ -268,7 +377,7 @@ impl Heading {
     fn column(&self, at: Address) -> Option<usize> {
         let start = self.area.start();
         let i = at.column().get().checked_sub(start.column().get())? as usize;
-        (at.row() == start.row() && i < self.names.len()).then_some(i)
+        (self.header && at.row() == start.row() && i < self.names.len()).then_some(i)
     }
 
     fn rename(&mut self, i: usize, name: String) {
