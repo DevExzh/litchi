@@ -99,6 +99,23 @@ impl LeadingText {
     }
 }
 
+/// A deleted mark has no visible paragraph path. A mark after an inline
+/// object stays inside its paragraph, while an empty separator stays put.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DeletedMark {
+    pub(crate) token: usize,
+    pub(crate) joins_object: bool,
+}
+
+/// How a deleted mark inherited the preceding row's table membership.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RowMark {
+    /// Byte offset in the transport that needs an explicit paragraph reset.
+    Body(usize),
+    /// Token of the paragraph mark at the start of the next row.
+    Cell(usize),
+}
+
 /// Source provenance for every retained destination text story.
 ///
 /// Entries are appended in parse order, which is also ascending key order, so
@@ -145,7 +162,8 @@ pub(crate) struct TextProvenance {
     pub(crate) table_starts: Vec<TableSource>,
     /// Deleted paragraph marks beside grids take no visible space. Unlike
     /// hidden separators, they must survive a change to the adjacent table.
-    pub(crate) deleted_table_marks: Vec<usize>,
+    pub(crate) deleted_table_marks: Vec<DeletedMark>,
+    pub(crate) row_marks: Vec<RowMark>,
     pub(crate) cell_marks: bool,
     pub(crate) cell_annotations: Vec<usize>,
     pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
