@@ -191,9 +191,14 @@ that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
 
 Inserting a blank row or column inside a merged range extends the merge.
-Removing a covered line shortens it. Unmerge the cells first if the edit
-would separate the top-left cell from the rest of the merge. Sheets padded
-to the grid limit use the trailing blank rows or columns to make room.
+Deleting the row or column containing the top-left cell removes that cell
+and unmerges the remaining cells. Removing another line or moving it out
+of the range shortens the merge. For example, deleting row 3 from B2:D4
+leaves B2:D3 merged. Deleting row 2 from B2:D4 leaves B2:D3 unmerged.
+In XLSX workbooks the remaining cells stay merged, as in Excel.
+Unmerge first to move the top-left cell away or move another line into
+the merge. Sheets padded to the grid limit use the trailing blank rows
+or columns to make room.
 If the last line contains data, clear or move that data first.
 
 Cell notes move with their cells. When a note has a saved position, litchi
@@ -493,6 +498,25 @@ When you switch between a pattern and a gradient, the new fill keeps
 extension attributes and children on the pattern or gradient. If a color
 or stop itself carries extension data, keep the same fill kind and stop
 positions so the extension stays attached to its owner.
+
+## XLSX merged cells
+
+Set `merge=true` on a range such as `/Sheet1/A1:C2` to keep the top-left
+cell and clear the other values and formulas. The CLI and batch commands
+name up to four cleared cells in a warning and give the total for longer
+lists. When cells are cleared, the CLI saves the workbook and exits 9.
+Cell formatting stays in place.
+In Rust, use `File::apply` to receive the warning. Direct `File::set` and
+`Edit::set` calls require the other cells to be empty.
+
+If the top-left cell is empty and another cell holds data, the command
+names the first filled cell in row order. Move that cell to the top left
+in Excel first, or set a value on the top-left cell in the merge command.
+
+Set `merge=false` on the exact range to unmerge it. A command can also
+select any single cell in the merge. A partially overlapping range fails
+with the address to select. Use `merge=sweep` to unmerge all ranges fully
+inside a larger selection. Unmerging leaves cleared cells blank.
 
 ## XLSX column widths
 

@@ -2132,7 +2132,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX dependency-aware and compatibility-aware merge edits",
-        reason: "A merge cannot discard data or overlap protected ranges, so clear the other cells and choose a free rectangle.",
+        reason: "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges.",
     },
     GapSpec {
         subject: Subject::Operation {
