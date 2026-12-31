@@ -367,3 +367,105 @@ fn keeping_a_tracked_box_does_not_claim_its_moves_controls_or_fields() {
     assert!(done.value().warnings.is_empty());
     assert_eq!(xml(done.file(), "document").matches(extra).count(), 2);
 }
+
+#[test]
+fn edits_follow_the_selected_group_member_and_review_both_copies() {
+    use litchi_ops::BatchMode;
+    let file = fixture("group")
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let mut item = BatchItem::new("set");
+    item.path = Some("/body/textbox[1]/p[2]/r[2]".into());
+    item.props = Some(Props::from_wire([
+        ("text", " New value "),
+        ("revision.author", "Lee"),
+        ("revision.id", "30"),
+        ("revision.date", "2026-01-01T00:00:00Z"),
+    ]));
+    let pending = file.apply(&item).unwrap();
+    let before = xml(&file, "document");
+    let tracked = xml(pending.file(), "document");
+    assert_eq!(tracked.matches("> New value <").count(), 2);
+    assert_eq!(tracked.matches(r#"w:author="Lee""#).count(), 4);
+    assert_eq!(tracked.matches(r#"w:id="30""#).count(), 1);
+    let ids = tracked
+        .split(r#"w:author="Lee""#)
+        .skip(1)
+        .map(|s| {
+            s.split_once("w:id=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+        })
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(
+        pending
+            .patch()
+            .inverse()
+            .apply(pending.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for verb in ["accept", "reject"] {
+            let review = action("/revision", verb);
+            let reviewed = file.batch([&item, &review], mode).unwrap();
+            let result = xml(reviewed.file(), "document");
+            assert!(!result.contains("Lee"));
+            if verb == "reject" {
+                let restored = result.replace(r#"<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,"<w:r>");
+                assert_eq!(restored, before);
+            } else {
+                assert_eq!(result.matches("> New value <").count(), 2);
+                assert_eq!(result.matches(">NEW<").count(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn different_copies_block_a_tracked_edit_even_with_warnings() {
+    use litchi_ops::{
+        BatchMode, Code,
+        batch::{Options, Unsupported},
+    };
+    let file = fixture("group")
+        .apply(action("/revision", "accept"))
+        .unwrap()
+        .into_file();
+    let before = xml(&file, "document");
+    let fallback = before.split_once("<mc:Fallback>").unwrap().1;
+    let file = replace(&file, fallback, &fallback.replace(">G2<", ">other<"));
+    let mut item = BatchItem::new("set");
+    item.path = Some("/body/textbox[1]/p[2]".into());
+    item.props = Some(Props::from_wire([
+        ("text", "overwrite"),
+        ("ReVision.Author", "Lee"),
+    ]));
+    let error = file.apply(&item).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.message().contains("/body/textbox[1]"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let single = file.apply_with(&item, &options).unwrap();
+        assert_eq!(
+            single.value().warnings[0].property_wire(),
+            Some("ReVision.Author")
+        );
+        assert_eq!(single.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+        assert_eq!(
+            file.batch_with([&item], &options)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}

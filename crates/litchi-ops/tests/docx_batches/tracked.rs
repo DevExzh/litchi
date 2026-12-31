@@ -1,3 +1,6 @@
+#[path = "tracked/stories.rs"]
+mod stories;
+
 #[path = "tracked/warnings.rs"]
 mod warnings;
 
