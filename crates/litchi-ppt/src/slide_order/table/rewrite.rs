@@ -59,6 +59,7 @@ fn inherit_style(neighbor: &[u8], style: &mut Vec<u8>) {
 // paragraph mark, including when the new cell has no text. Do not copy
 // the source's hyperlinks, fields or other ranges.
 fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
+    use super::join::atom;
     let source = unique(template, &[TEXT])?;
     let header = blank::find_nested(source, &[RecordType::TextHeaderAtom as u16])?;
     let kind = header
@@ -68,18 +69,15 @@ fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
     let mut body =
         crate::writer::escher::build_client_textbox(text, kind).map_err(|_| unsupported())?;
     let style = RecordType::StyleTextPropAtom as u16;
-    if let Some(record) = blank::find_nested(source, &[style])? {
-        let coverage = if let Some(chars) =
-            blank::find_nested(source, &[RecordType::TextCharsAtom as u16])?
-        {
-            wire::payload(chars)?.len() / 2 + 1
-        } else if let Some(bytes) = blank::find_nested(source, &[RecordType::TextBytesAtom as u16])?
-        {
-            wire::payload(bytes)?.len() + 1
+    if let Some(bytes) = atom(source, RecordType::StyleTextPropAtom)? {
+        let coverage = if let Some(chars) = atom(source, RecordType::TextCharsAtom)? {
+            chars.len() / 2 + 1
         } else {
-            1
+            atom(source, RecordType::TextBytesAtom)?
+                .unwrap_or_default()
+                .len()
+                + 1
         };
-        let bytes = wire::payload(record)?;
         if let Some((pf, cf, _)) = crate::StyleTextPropAtom::frame_runs(bytes, coverage)
             && let (Some((_, p)), Some((_, c))) = (pf.last(), cf.last())
         {
@@ -97,7 +95,7 @@ fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
 }
 
 /// Reject dependencies on a disappearing cell.
-pub(super) fn removable(cell: &[u8]) -> Result<()> {
+pub(super) fn removable(cell: &[u8]) -> Result<&[u8]> {
     let body = unique(cell, &[TEXT])?;
     for record in wire::children(body)? {
         let record = record?;
@@ -118,7 +116,7 @@ pub(super) fn removable(cell: &[u8]) -> Result<()> {
             _ => return Err(unsupported()),
         }
     }
-    Ok(())
+    Ok(body)
 }
 
 pub(super) fn rewrite(
@@ -538,7 +536,16 @@ pub(super) fn rewrite(
                 texts: texts.unwrap_or_default(),
             },
         )?;
-        payload.splice(start + wire::HEADER_LEN..children_start, header);
+        let at = start + wire::HEADER_LEN;
+        let to = at + header.len();
+        let end = payload.len();
+        let len = to + (end - children_start);
+        if len > end {
+            payload.resize(len, 0);
+        }
+        payload.copy_within(children_start..end, to);
+        payload.truncate(len);
+        payload[at..to].copy_from_slice(&header);
     }
     let new_end = finish_group(&mut payload, [slide, drawing, dg, group, original])?;
     let at = offset(fdg) + wire::HEADER_LEN;

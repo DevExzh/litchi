@@ -576,12 +576,14 @@ fn patch(
         PackageWriter::to_bytes(&package).ok()
     };
     let bytes = edit().ok_or_else(invalid)?;
-    let mut new = props[..props.len() - old.len()].to_vec();
-    if create {
-        new.splice(12..12, [0xa9, 0xc3, 0, 0, 0, 0]);
-    }
-    new[14..18].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
-    new.extend(bytes);
+    // Insert or replace the third descriptor, preserving the row array.
+    let mut new = Vec::with_capacity(props.len() - old.len() + bytes.len() + 6);
+    new.extend_from_slice(&props[..12]);
+    new.extend_from_slice(&[0xa9, 0xc3]);
+    new.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    let rows = if create { 12 } else { 18 };
+    new.extend_from_slice(&props[rows..props.len() - old.len()]);
+    new.extend_from_slice(&bytes);
     let at = opt.as_ptr() as usize - header.as_ptr() as usize;
     let mut result = blank::replace_nested(header, &[0xf122], &new)?;
     result[at..at + 2].copy_from_slice(&0x33u16.to_le_bytes());

@@ -1,7 +1,16 @@
 //! Joining text uses the native paragraph terminators as separators. Their
 //! formatting runs already include the trailing mark in each textbox.
-use super::{Grid, MAX_SLOTS, Result, TEXT, TableShape, blank, unique, unsupported, wire};
+use super::{Grid, MAX_SLOTS, Result, TableShape, blank, unique, unsupported, wire};
 use crate::RecordType as T;
+
+// Return only the payload. The record reader validates the entire
+// textbox and rejects duplicate atoms, including empty ones.
+#[inline(never)]
+pub(super) fn atom(body: &[u8], kind: T) -> Result<Option<&[u8]>> {
+    Ok(blank::find_nested(body, &[kind as u16])?
+        .map(wire::payload)
+        .transpose()?)
+}
 
 pub(super) fn join(
     group: &[u8],
@@ -21,8 +30,7 @@ pub(super) fn join(
         let part = Grid::part(xs, ys, child?, table, &mut visited)?;
         let [c, r, ..] = part.rect;
         if !part.line() && (x..right).contains(&c) && (y..bottom).contains(&r) {
-            super::rewrite::removable(part.shape)?;
-            boxes[(r - y) * (right - x) + c - x] = Some(unique(part.shape, &[TEXT])?);
+            boxes[(r - y) * (right - x) + c - x] = Some(super::rewrite::removable(part.shape)?);
         }
     }
     let first = boxes[0].ok_or_else(unsupported)?;
@@ -33,12 +41,11 @@ pub(super) fn join(
     // the zero high bytes. Offsets and counts stay in UTF-16 units.
     let mut text = Vec::new();
     for body in boxes.into_iter().flatten() {
-        let bytes = blank::find_nested(body, &[T::TextBytesAtom as u16])?;
-        let chars = blank::find_nested(body, &[T::TextCharsAtom as u16])?;
-        let Some(atom) = bytes.or(chars) else {
+        let bytes = atom(body, T::TextBytesAtom)?;
+        let chars = atom(body, T::TextCharsAtom)?;
+        let Some(value) = bytes.or(chars) else {
             continue;
         };
-        let value = wire::payload(atom)?;
         if value.is_empty() {
             continue;
         }
@@ -58,8 +65,7 @@ pub(super) fn join(
         }
         crate::text_edit::check_slide_text_bytes(text.len())?;
         let len = (text.len() - start) / 2 + 1;
-        if let Some(style) = blank::find_nested(body, &[T::StyleTextPropAtom as u16])? {
-            let bytes = wire::payload(style)?;
+        if let Some(bytes) = atom(body, T::StyleTextPropAtom)? {
             let (p, c, end) =
                 crate::StyleTextPropAtom::frame_runs(bytes, len).ok_or_else(unsupported)?;
             if end != bytes.len() {
@@ -82,8 +88,8 @@ pub(super) fn join(
             cf.extend((len as u32).to_le_bytes());
             cf.extend([0; 4]);
         }
-        if let Some(info) = blank::find_nested(body, &[T::TextSpecInfoAtom as u16])? {
-            specs.extend(wire::payload(info)?);
+        if let Some(info) = atom(body, T::TextSpecInfoAtom)? {
+            specs.extend_from_slice(info);
         } else {
             specs.extend((len as u32).to_le_bytes());
             specs.extend([0; 4]);
