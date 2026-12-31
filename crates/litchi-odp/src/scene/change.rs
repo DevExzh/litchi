@@ -525,7 +525,14 @@ impl<'a> Planner<'a> {
         } else {
             None
         };
-        let markup = self.story_markup(story, text, None, run_style)?;
+        let markup = if reference.cell.is_none()
+            && reference.object.scope == Scope::Page
+            && story.paragraphs.iter().any(|p| p.level > 0)
+        {
+            self.list_text(story, text)?
+        } else {
+            self.story_markup(story, text, None, run_style)?
+        };
         if let Some(empty) = &story.empty {
             return self.expand(empty.clone(), &markup);
         }

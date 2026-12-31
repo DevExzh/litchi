@@ -49,14 +49,13 @@ pub(crate) fn plan_set(
             // The mirror of a picture belongs to its style.
             values.reads_style |= values.placement.is_some() && *kind == Kind::Picture;
         }
-        // A second whole-shape replacement takes the first span from the
+        // A second whole-shape replacement takes list levels and styles from the
         // staged story, even if it restores the original wording.
         if values.text.is_some()
             && node.element() == Kind::Shape
-            && node
-                .object()
-                .and_then(|o| o.story())
-                .is_some_and(|s| s.first_run_style().is_some())
+            && node.object().and_then(|o| o.story()).is_some_and(|s| {
+                s.first_run_style().is_some() || s.paragraphs().iter().any(|p| p.level() > 0)
+            })
         {
             values.reads_style = true;
         }

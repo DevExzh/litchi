@@ -170,3 +170,71 @@ fn paragraphs_without_a_bullet_stay_without_one() {
         }
     }
 }
+
+fn replace<'a>(path: &'a str, text: &'a str) -> BatchItem<'a> {
+    let mut set = BatchItem::new("set");
+    set.path = Some(path.into());
+    set.props = Some(litchi_ops::Props::from_wire([("text", text)]));
+    set
+}
+
+#[test]
+fn replacement_keeps_each_list_slot_and_extends_the_last_one() {
+    let raw = source()
+        .replace(
+            r#"text:start-value="7""#,
+            r#"text:start-value="7" xml:id="restart""#,
+        )
+        .replace(
+            "<text:list-item><text:p>M</text:p></text:list-item>",
+            "<!--end-->",
+        );
+    for file in presentations(&raw) {
+        let text = "First\nTop\nSub\nBack\nOne\nTwo\n";
+        let after = exercise(&file, &[replace(BOX, text)]);
+        let levels_of = |f| levels(f, 0).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
+        assert_eq!(levels_of(&after), [0, 1, 2, 1, 1, 1, 1]);
+        let saved = xml(&after);
+        assert_eq!(saved.matches("text:start-value").count(), 1);
+        assert_eq!(saved.matches("xml:id=\"restart\"").count(), 1);
+        assert!(saved.contains("<!--end-->"));
+        assert_eq!(
+            exercise(&after, &[replace(BOX, text)]).to_bytes().unwrap(),
+            after.to_bytes().unwrap()
+        );
+
+        // Growth after truncation follows the new last item, including in a batch.
+        let again = exercise(
+            &file,
+            &[replace(BOX, "First\nTop\nSub"), replace(BOX, text)],
+        );
+        assert_eq!(levels_of(&again), [0, 1, 2, 2, 2, 2, 2]);
+        assert!(!xml(&again).contains("text:start-value"));
+    }
+}
+
+#[test]
+fn replacement_and_formatting_keep_the_impress_outline() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/odf/corpus/impress-basic.odp").to_vec(),
+    )
+    .unwrap();
+    let shape = "/slide[1]/shape[2]";
+    let text = "A\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM\nN\nO";
+    let mut props = [("text", text), ("bold", "true")];
+    for _ in 0..2 {
+        let mut set = replace(shape, text);
+        set.props = Some(litchi_ops::Props::from_wire(props));
+        let after = exercise(&file, &[set]);
+        let raw = xml(&after);
+        let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+        let p = scene.pages()[0].objects()[1].story().unwrap().paragraphs();
+        assert_eq!(
+            p.iter().map(|p| p.level()).collect::<Vec<_>>(),
+            [1, 1, 2, 2, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5]
+        );
+        super::super::check(&after, shape, "bold", "true");
+        super::super::check(&after, "/slide[1]/shape[2]/p[15]/r[1]", "size", "16pt");
+        props.reverse();
+    }
+}

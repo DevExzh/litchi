@@ -44,10 +44,10 @@ pub(super) fn format_story(
         } else {
             text.split('\n').count()
         };
-        let styled = only.is_none()
-            && node.element() == super::Kind::Shape
-            && source.first_run_style().is_some()
-            && !character.is_empty();
+        let styled =
+            only.is_none() && node.element() == super::Kind::Shape && !character.is_empty();
+        let list = styled && paragraphs.iter().any(|p| p.level() > 0);
+        let first = source.first_run_style();
         for i in 0..count {
             plan.changes.push(Change::SetTextProperties {
                 story: story.clone(),
@@ -55,7 +55,16 @@ pub(super) fn format_story(
                 run: None,
                 properties: format.clone(),
             });
-            if styled {
+            let span = if list {
+                paragraphs
+                    .get(i)
+                    .or_else(|| paragraphs.last())
+                    .and_then(|p| p.runs().first())
+                    .and_then(|r| r.style_name())
+            } else {
+                first
+            };
+            if styled && span.is_some() {
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: i,
