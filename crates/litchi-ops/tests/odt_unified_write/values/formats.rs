@@ -79,3 +79,23 @@ fn swiss_german_never_uses_germanys_separators() {
     let edit = file.set(CELL, cli([("value", "-1234567.005")])).unwrap();
     check(&edit, CELL, &[("text", "-1'234'567.01")]);
 }
+
+#[test]
+fn writer_default_currency_uses_its_sign_once() {
+    let file = styled(
+        "1.4",
+        r##"<number:currency-style style:name="NP0" style:volatile="true" number:language="en" number:country="US"><number:currency-symbol>$</number:currency-symbol><number:number number:decimal-places="2" number:grouping="true"/></number:currency-style>
+    <number:currency-style style:name="N" number:language="en" number:country="US"><style:text-properties fo:color="#ff0000"/><number:text>-</number:text><number:currency-symbol>$</number:currency-symbol><number:number number:decimal-places="2" number:grouping="true"/><style:map style:condition="value()&gt;=0" style:apply-style-name="NP0"/></number:currency-style>
+    <style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"##,
+        r#"office:value-type="currency" office:currency="USD" office:value="1""#,
+    );
+    for (value, expected) in [
+        ("USD 1234.5", "$1,234.50"),
+        ("USD -1234.5", "-$1,234.50"),
+        ("USD -0.001", "-$0.00"),
+        ("USD 0", "$0.00"),
+    ] {
+        let edit = file.set(CELL, cli([("value", value)])).unwrap();
+        check(&edit, CELL, &[("text", expected)]);
+    }
+}

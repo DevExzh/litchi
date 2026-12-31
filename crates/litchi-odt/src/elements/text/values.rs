@@ -166,6 +166,7 @@ fn is_separator(ch: char) -> bool {
 #[derive(Debug)]
 enum Part {
     Literal(String),
+    Nonnegative(String),
     Decimal {
         places: usize,
         required: usize,
@@ -305,9 +306,21 @@ impl ValueStyles {
                         self.cells.insert(style, name);
                     }
                     if !is_bound(&ns, NUMBER_NAMESPACE) {
-                        if !(self.edited && local.as_ref() == b"text-properties") {
-                            current = None;
+                        if self.edited && current.is_some() && is_bound(&ns, STYLE_NAMESPACE) {
+                            match local.as_ref() {
+                                b"text-properties" => continue,
+                                b"map"
+                                    if st(b"condition").as_deref() == Some("value()>=0")
+                                        && let Some(style) = st(b"apply-style-name")
+                                        && parts.len() < 32 =>
+                                {
+                                    parts.push(Part::Nonnegative(style));
+                                    continue;
+                                },
+                                _ => {},
+                            }
                         }
+                        current = None;
                         continue;
                     }
                     let long = || num(b"style").as_deref() == Some("long");
@@ -476,7 +489,17 @@ impl ValueStyles {
     }
 
     fn render(&self, style: &str, raw: &str, date: bool) -> Option<String> {
-        let parts = self.formats.get(style)?;
+        let parts = self.formats.get(style)?.as_slice();
+        // Writer's default currency has a separate style for nonnegative
+        // amounts. The negative branch contains the sign as literal text,
+        // even when the displayed magnitude rounds to zero.
+        let (parts, raw) = match parts {
+            [negative @ .., Part::Nonnegative(other)] => match raw.strip_prefix('-') {
+                Some(amount) => (negative, amount),
+                None => (self.formats.get(other)?.as_slice(), raw),
+            },
+            _ => (parts, raw),
+        };
         let day = date
             .then(|| WallTime::date(raw.split('T').next()?))
             .flatten();
