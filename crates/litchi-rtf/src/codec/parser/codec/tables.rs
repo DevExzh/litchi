@@ -7,13 +7,21 @@ use super::{
 impl<'a> Parser<'a> {
     /// Only the hidden separator disappears. A deletion still goes
     /// through revision capture, even when its formatting is also hidden.
-    pub(super) fn table_mark(&mut self) -> crate::Result<bool> {
+    pub(super) fn table_mark(&mut self, closed: bool) -> crate::Result<bool> {
         let state = self.current_state()?;
-        if state.revision_type == Some(crate::RevisionType::Deletion) {
+        // A deleted mark on its own before a row has no body path either.
+        // Word can defer the row definition until after the last cell.
+        if state.revision_type == Some(crate::RevisionType::Deletion)
+            && (closed
+                || (state.destination == Destination::DocumentBody
+                    && !state.in_table
+                    && state.table_nesting_level < 2
+                    && self.body_text_len <= self.body_after_last_paragraph_break))
+        {
             let marks = &mut self.text_provenance.deleted_table_marks;
-            crate::error::try_reserve_one(marks, "deleted paragraph marks after tables")?;
+            crate::error::try_reserve_one(marks, "deleted body paragraph marks")?;
             marks.push(self.pos);
-        } else if state.formatting.hidden {
+        } else if closed && state.formatting.hidden {
             if let Some(table) = self.text_provenance.table_starts.last_mut() {
                 table.separator = Some(self.pos);
             }

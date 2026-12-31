@@ -56,7 +56,7 @@ impl<'a> Parser<'a> {
                 // A visible paragraph mark after a row is an empty paragraph.
                 let closed = self.finalize_table_before_non_table_body_content(true)?;
                 let structural_table_boundary =
-                    closed && matches!(control, ControlWord::Par) && self.table_mark()?;
+                    matches!(control, ControlWord::Par) && self.table_mark(closed)?;
                 self.pos += 1;
                 // Paragraph break - flush current text
                 if !text_buffer.is_empty() {

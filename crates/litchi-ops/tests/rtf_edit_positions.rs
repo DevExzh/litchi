@@ -376,6 +376,33 @@ fn a_paragraph_moved_away_from_a_word_row_can_be_edited_again() {
 }
 
 #[test]
+fn a_deleted_mark_before_a_late_row_definition_is_not_a_body_paragraph() {
+    let mark = r"{\deleted\revauthdel1\revdttmdel666961920 \par \ltrrow}";
+    let src = format!(
+        r"{{\rtf1\ansi\pard First\par\pard Second\par\pard\plain{mark}\pard\intbl Cell\cell\pard\plain\intbl {{\trowd\cellx2000\row}}\pard Last\par}}"
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let mut insert = BatchItem::new("add");
+    insert.parent = Some("/body".into());
+    insert.from = Some("/body/p[1]".into());
+    insert.before = Some("/body/tbl[1]".into());
+    let mut take = BatchItem::new("remove");
+    take.path = Some("/body/p[2]".into());
+    let mut change = BatchItem::new("set");
+    change.path = Some("/body/p[3]/r[1]".into());
+    change.props = Some(Props::new().with(Key::wire("text"), "Changed"));
+    for (item, want) in [
+        (insert, "First\nSecond\nFirst\nCell\nLast\n"),
+        (take, "First\nCell\nLast\n"),
+        (change, "First\nSecond\nCell\nChanged\n"),
+    ] {
+        check(&file, item.clone(), want);
+        let bytes = file.apply(item).unwrap().file().to_bytes().unwrap();
+        assert_eq!(String::from_utf8_lossy(&bytes).matches(mark).count(), 1);
+    }
+}
+
+#[test]
 fn word_row_direction_after_a_paragraph_mark_keeps_the_tracked_break() {
     for direction in [r"\ltrrow", r"\rtlrow"] {
         let mark = format!(
