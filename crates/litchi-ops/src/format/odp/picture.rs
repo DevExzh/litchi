@@ -97,6 +97,24 @@ impl<'a> Style<'a> {
 }
 
 impl super::Node<'_> {
+    pub(crate) fn inline_picture_bytes(
+        &self,
+        object: &Object,
+        limit: usize,
+    ) -> crate::Result<Option<Vec<u8>>> {
+        let Some(raw) = self
+            .scene()
+            .inline_picture(self.file().content_xml()?, object)
+        else {
+            return Ok(None);
+        };
+        let encoded = raw.split(|&b| b == b'<').next().unwrap_or_default();
+        if encoded.len() > limit {
+            return Ok(None);
+        }
+        crate::format::odf_picture::decode_inline(encoded).map(Some)
+    }
+
     pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
         let Some(object) = self.object() else {
             return Ok(None);
@@ -115,13 +133,8 @@ impl super::Node<'_> {
                 return Ok(None);
             };
             self.file().member(&path)?
-        } else if self.element() == super::spec::Kind::Picture
-            && let Some(raw) = self
-                .scene()
-                .inline_picture(self.file().content_xml()?, object)
-        {
-            let encoded = raw.split(|&b| b == b'<').next().unwrap_or_default();
-            Some(crate::format::odf_picture::decode_inline(encoded)?)
+        } else if self.element() == super::spec::Kind::Picture {
+            self.inline_picture_bytes(object, usize::MAX)?
         } else {
             None
         };

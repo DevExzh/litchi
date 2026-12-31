@@ -80,16 +80,9 @@ impl Pictures {
             if limit == MAX_SOURCE {
                 self.paths.insert(path.clone(), None);
             }
-            file.picture_bytes(path, MAX_SOURCE).ok()??
+            file.picture_bytes(path, limit).ok()??
         } else {
-            let raw = root
-                .scene()
-                .inline_picture(file.content_xml().ok()?, object)?;
-            let encoded = raw.split(|&b| b == b'<').next()?;
-            if encoded.len() > 4 * 1024 * 1024 {
-                return None;
-            }
-            odf_picture::decode_inline(encoded).ok()?
+            root.inline_picture_bytes(object, 4 * 1024 * 1024).ok()??
         };
         // Two distinct members can have identical bytes. The package writer
         // deduplicates by contents, independently for each raster format.

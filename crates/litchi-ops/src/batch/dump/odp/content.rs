@@ -13,6 +13,8 @@ pub(super) struct Content {
     pub(super) items: Vec<BatchItem<'static>>,
     pub(super) inherited: bool,
     pub(super) extended: bool,
+    pub(super) retry: bool,
+    pub(super) skip_wrappers: bool,
     pub(super) skip_inherited: bool,
     pub(super) labels: Vec<BatchItem<'static>>,
     notes: Vec<BatchItem<'static>>,

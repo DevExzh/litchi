@@ -65,6 +65,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let mut content = super::content::Content::default();
     project(out, root, None, &mut content, true)?;
     let limits = SemanticLimits::default();
+    if content.retry {
+        // An incomplete extra group must not cost a slide its original
+        // label or placeholder commands. Keep pictures on the retry.
+        out.items.truncate(header);
+        out.warnings.truncate(warnings);
+        content = super::content::Content::default();
+        content.skip_wrappers = true;
+        project(out, root, None, &mut content, true)?;
+    }
     if content.extended {
         // Pictures and group members change positional references. Admit
         // the entire projection, including the old tail, or rebuild it

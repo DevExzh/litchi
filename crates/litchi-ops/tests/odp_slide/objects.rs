@@ -68,7 +68,8 @@ fn unreadable_picture_and_link_do_not_hide_the_next_inline_image() {
     let data = PNG.split_once(',').unwrap().1;
     let images = format!(
         r#"<d:frame svg:width="4cm" svg:height="1cm"><d:image xlink:href="https://example.org/link.png" xlink:type="simple"/></d:frame>
-        <d:frame svg:width="2cm" svg:height="1cm"><d:image><office:binary-data>AA==</office:binary-data></d:image></d:frame>
+        <d:g><d:frame svg:width="2cm" svg:height="1cm"><d:image><office:binary-data>AA==</office:binary-data></d:image></d:frame>
+        <d:frame svg:width="1cm" svg:height="1cm"><d:text-box/><svg:title>After broken image</svg:title></d:frame></d:g>
         <d:frame svg:width="3cm" svg:height="1cm"><d:image><office:binary-data>{data}</office:binary-data></d:image></d:frame>"#
     );
     let source = FLAT.replace("<p:notes>", &format!("{images}<p:notes>"));
@@ -90,6 +91,12 @@ fn unreadable_picture_and_link_do_not_hide_the_next_inline_image() {
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let result = blank.batch(dump.items(), mode).unwrap();
         check(result.file(), "/slide[1]/picture[1]", "width", "3cm");
+        check(
+            result.file(),
+            "/slide[1]/group[1]/shape[2]",
+            "title",
+            "After broken image",
+        );
     }
 }
 
@@ -110,6 +117,11 @@ fn nested_labels_follow_sibling_order_inside_extra_wrappers() {
     let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
     for deck in presentations(&source) {
         let dump = deck.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("explicit stacking indices"))
+        );
         assert!(
             dump.warnings()
                 .iter()

@@ -163,11 +163,10 @@ fn project(
         let mut embedded = false;
         let mut media = false;
         let mut lost_pictures = false;
-        let mut picture_count = 0;
+        let mut picture_text = false;
         let role_start = content.items.len();
         let label_start = content.labels.len();
         let mut lost_labels = false;
-        let mut shapes = 0;
         let mut inherited = false;
         let mut props = Props::new();
         if let Some(name) = page
@@ -198,6 +197,7 @@ fn project(
         }
         let mut targets = Targets::default();
         let mut stack = stack::Stack::new(scene, xml, page.objects(), base, extend, &path, content);
+        let group_labels = content.labels.len() - label_start;
         if let Some(plan) = &fallback
             && stack.fit_groups(limit.saturating_sub(out.items.len() + plan.additions.len()))
         {
@@ -236,7 +236,8 @@ fn project(
             } else {
                 break;
             };
-            let (object, grouped) = stack.leaves[i];
+            let (object, owner) = stack.leaves[i];
+            let grouped = owner != 0;
             let required = base && !grouped;
             if base && grouped {
                 group_start.get_or_insert(out.items.len());
@@ -376,6 +377,10 @@ fn project(
                 continue;
             }
             if picture {
+                // Impress can draw a paragraph over the raster. Check the
+                // indexed frame only, including paragraphs inside draw:image.
+                picture_text |= object.story().is_some_and(|s| !s.paragraphs().is_empty())
+                    || xml[object.range()].contains(":p>");
                 if extend && let Some(props) = pictures.props(root, object, bounds) {
                     number += 1;
                     prefix[i + 1] = 1;
@@ -384,10 +389,7 @@ fn project(
                     }
                     out.add(&path, ElementKind::Picture, props);
                     content.extended = true;
-                    picture_count += usize::from(!grouped);
-                    if !grouped && (object.title().is_some() || object.description().is_some()) {
-                        lost_labels |= !content.labels(&path, "picture", picture_count, object);
-                    }
+                    stack.record(owner, stack::PICTURE, object, content);
                     styled_shape |= shape_style;
                     continue;
                 }
@@ -395,12 +397,6 @@ fn project(
                 // Preserve the old text-box projection of inline frames.
                 if object.href().is_some() {
                     continue;
-                }
-                if grouped && extend {
-                    // This inline image will be a shape. Member paths based
-                    // on picture slots no longer describe this group.
-                    lost_labels |= content.labels.len() != label_start;
-                    content.labels.truncate(label_start);
                 }
             }
             let direct = if object.style_name().or(object.text_style_name()).is_some()
@@ -576,28 +572,21 @@ fn project(
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
                 out.add(&path, ElementKind::Shape, props);
-                if !grouped {
-                    shapes += 1;
-                }
-                if !grouped && (object.title().is_some() || object.description().is_some()) {
-                    lost_labels |= base || !content.labels(&path, "shape", shapes, object);
-                }
+                let shapes = stack.record(owner, stack::SHAPE, object, content);
                 if let Some(class) = object.class() {
                     placeholders |= grouped || !content.role(&path, shapes, class);
                 }
             }
         }
         // A deferred connector regains its original position before
-        // grouping. Count only emitted lines that stay at slide level.
-        let mut lines = 0;
+        // grouping. Count lines in their final sibling order.
         for i in 0..len {
-            let (object, grouped) = stack.leaves[i];
+            let (object, owner) = stack.leaves[i];
             if is_connector(object) {
-                let emitted = prefix[i + 1] != 0;
-                lines += usize::from(emitted && !grouped);
-                if !grouped && (object.title().is_some() || object.description().is_some()) {
-                    lost_labels |=
-                        base || !emitted || !content.labels(&path, "connector", lines, object);
+                if prefix[i + 1] != 0 {
+                    stack.record(owner, stack::CONNECTOR, object, content);
+                } else {
+                    lost_labels |= object.title().is_some() || object.description().is_some();
                 }
             }
             prefix[i + 1] += prefix[i];
@@ -616,10 +605,10 @@ fn project(
         }
         // Picture indices are read-only. Reapplying only their neighbours'
         // indices could reorder a mixed slide in Impress.
-        if picture_count != 0 && page.objects().iter().any(|o| o.z_index().is_some()) {
+        if stack.has_pictures() && stack.indexed {
             warn(out, "explicit stacking indices", &path);
         }
-        if !base && picture_count == 0 && stack.keep_indices(&prefix) {
+        if !base && !stack.has_pictures() && stack.keep_indices(&prefix) {
             // Publish explicit indices only after every insertion and move.
             // An index on an earlier add could change later member positions.
             let mut counts = [0; 2];
@@ -645,6 +634,8 @@ fn project(
                 );
             }
         }
+        // Keep the established priority of top-level labels at a limit.
+        content.labels[label_start..].rotate_left(group_labels);
         lost_labels |= stack.lost_labels;
         let wrapper = stack.wrapper;
         let incomplete = stack.close(&path, &prefix, out, limit);
@@ -669,6 +660,10 @@ fn project(
         // An incomplete group leaves its children among the top-level
         // shapes. Its later siblings no longer have their projected slots.
         if incomplete && !base {
+            content.retry |= !content.skip_wrappers
+                && wrapper
+                && extend
+                && (content.items.len() != role_start || content.labels.len() != label_start);
             placeholders |= content.items.len() != role_start;
             content.items.truncate(role_start);
             lost_labels |= content.labels.len() != label_start;
@@ -683,6 +678,7 @@ fn project(
             (embedded, "embedded objects"),
             (media, "audio and video data and position"),
             (lost_pictures, "pictures"),
+            (picture_text, "picture text"),
             (wrapper, "extra group wrapper content"),
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
