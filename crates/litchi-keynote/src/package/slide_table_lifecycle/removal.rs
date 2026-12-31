@@ -1,8 +1,9 @@
 //! Delete a slide table and the storage and calculation objects it owns.
 
 use super::{
-    Error, Package, Published, Refusal, SLIDE_MESSAGE_TYPE, Transition, Working, core, metadata,
-    references, unique_message, wire_limits,
+    Commit, Error, Package, Published, Refusal, SLIDE_MESSAGE_TYPE, SlideSelector, TableSelector,
+    Transition, Working, core, metadata, references, select, slide_table_names, unique_message,
+    wire_limits,
 };
 use crate::package::structure::detach;
 use litchi_iwa_table::structure::budget::WireBudget;
@@ -14,9 +15,42 @@ use litchi_iwa_table::structure::{formula, reserve};
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
+impl Package {
+    /// Remove one slide table and its private storage as a reversible edit.
+    ///
+    /// Table positions follow the stacking order from back to front.
+    ///
+    /// # Errors
+    ///
+    /// Returns a selection error for a missing or ambiguous target and
+    /// refuses the edit if another object still needs the table.
+    pub fn remove_slide_table(
+        &self,
+        slide: SlideSelector<'_>,
+        table: TableSelector,
+    ) -> Result<Commit, Error> {
+        commit(self, &select(self, slide, table)?)
+    }
+}
+
+pub(super) fn commit(source: &Package, target: &core::Target) -> Result<Commit, Error> {
+    let slide = target.slide.identifier;
+    let mut expected = slide_table_names(source, slide)?;
+    let position = target.table_position.get();
+    if position >= expected.len() {
+        return Err(Error::InvalidSource);
+    }
+    expected.remove(position);
+    let published = remove(source, target)?;
+    if slide_table_names(&published.package, slide)? != expected {
+        return Err(Error::Verification);
+    }
+    Commit::new(source, published)
+}
+
 /// Remove the selected table's private graph and formula owners and detach
 /// it from its slide.
-pub(super) fn remove(source: &Package, target: &core::Target) -> Result<Published<Package>, Error> {
+fn remove(source: &Package, target: &core::Target) -> Result<Published<Package>, Error> {
     let slide = target.slide.identifier;
     let info = target.table_info.identifier;
     let mut working = Working::new(source)?;

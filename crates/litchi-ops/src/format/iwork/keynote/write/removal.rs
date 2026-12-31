@@ -15,9 +15,7 @@ pub(super) fn table(
 ) -> Result<()> {
     let commit = chain
         .package
-        .edit_slide_table_lifecycle()
-        .remove(SlideSelector::index(slide), TableSelector::index(table))
-        .and_then(|edit| edit.commit())
+        .remove_slide_table(SlideSelector::index(slide), TableSelector::index(table))
         .map_err(|error| {
             let code = match error {
                 Error::Refused(reason) => crate::error::refusal_code(reason.kind()),

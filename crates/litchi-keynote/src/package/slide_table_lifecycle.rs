@@ -388,6 +388,15 @@ impl fmt::Debug for Edit<'_> {
     }
 }
 
+fn select(
+    source: &Package,
+    slide: SlideSelector<'_>,
+    table: TableSelector,
+) -> Result<core::Target, Error> {
+    let mut budget = core::Budget::new(source).map_err(select_error)?;
+    core::select_table(source, slide, table, &mut budget).map_err(select_error)
+}
+
 impl<'a> Edit<'a> {
     fn stage(
         mut self,
@@ -398,9 +407,7 @@ impl<'a> Edit<'a> {
         if self.staged.is_some() {
             return Err(Error::Refused(Refusal::OperationAlreadyStaged));
         }
-        let mut budget = core::Budget::new(self.source).map_err(select_error)?;
-        let target =
-            core::select_table(self.source, slide, table, &mut budget).map_err(select_error)?;
+        let target = select(self.source, slide, table)?;
         if matches!(action, Action::Duplicate) {
             reject_merged_duplicate(self.source, slide, table)?;
         }
@@ -506,8 +513,19 @@ impl<'a> Edit<'a> {
         let staged = self
             .staged
             .ok_or(Error::Refused(Refusal::NoStagedOperation))?;
-        let (action, target) = match staged {
-            Staged::Existing { action, target } => (action, target),
+        let target = match staged {
+            Staged::Existing {
+                action: Action::Remove,
+                target,
+            } => return removal::commit(self.source, &target),
+            Staged::Existing {
+                action: Action::Duplicate,
+                target,
+            } => target,
+            Staged::Existing {
+                action: Action::Add,
+                ..
+            } => return Err(Error::InvalidSource),
             Staged::Add(request) => {
                 let mut expected = slide_table_names(self.source, request.slide)?;
                 let (published, info) = add::add(self.source, &request)?;
@@ -531,35 +549,22 @@ impl<'a> Edit<'a> {
         let slide = target.slide.identifier;
         let mut expected = slide_table_names(self.source, slide)?;
         let position = target.table_position.get();
-        let published = match action {
-            Action::Duplicate => {
-                let current = expected.get(position).ok_or(Error::InvalidSource)?;
-                let existing = expected.iter().map(String::as_str).collect::<Vec<_>>();
-                let name = engine::copy_name(current, &existing)
-                    .ok_or(Error::Refused(Refusal::NoCopyName))?;
-                let (published, copy) = duplicate(self.source, &target, &name)?;
-                expected
-                    .try_reserve(1)
-                    .map_err(|_| Error::Allocation { amount: 1 })?;
-                expected.push(name);
-                verify_table(
-                    &published.package,
-                    target.slide_position.get(),
-                    copy,
-                    expected.len() - 1,
-                    (target.rows, target.columns),
-                )?;
-                published
-            },
-            Action::Add => return Err(Error::InvalidSource),
-            Action::Remove => {
-                if position >= expected.len() {
-                    return Err(Error::InvalidSource);
-                }
-                expected.remove(position);
-                removal::remove(self.source, &target)?
-            },
-        };
+        let current = expected.get(position).ok_or(Error::InvalidSource)?;
+        let existing = expected.iter().map(String::as_str).collect::<Vec<_>>();
+        let name =
+            engine::copy_name(current, &existing).ok_or(Error::Refused(Refusal::NoCopyName))?;
+        let (published, copy) = duplicate(self.source, &target, &name)?;
+        expected
+            .try_reserve(1)
+            .map_err(|_| Error::Allocation { amount: 1 })?;
+        expected.push(name);
+        verify_table(
+            &published.package,
+            target.slide_position.get(),
+            copy,
+            expected.len() - 1,
+            (target.rows, target.columns),
+        )?;
         if slide_table_names(&published.package, slide)? != expected {
             return Err(Error::Verification);
         }
