@@ -48,17 +48,16 @@ pub(super) fn finish(out: &mut Out) {
         out.add(&path, ElementKind::Chart, chart.props);
         ranks.push((i + 1) as u32);
     }
-    let near = large
-        || match out.format {
-            #[cfg(feature = "docx")]
-            FileFormat::Docx => super::docx::metadata_near(&out.items, extra),
-            #[cfg(feature = "pptx")]
-            FileFormat::Pptx => {
-                super::presentation::metadata_near(&out.items, extra)
-                    || 8 + 6 * out.items.len() > litchi_pptx::opened::Limits::DEFAULT.max_parts()
-            },
-            _ => return,
-        };
+    let near: trial::Uncertain = match out.format {
+        _ if large => true.into(),
+        #[cfg(feature = "docx")]
+        FileFormat::Docx => super::docx::tail_near(&out.items, start, extra),
+        #[cfg(feature = "pptx")]
+        FileFormat::Pptx => (super::presentation::metadata_near(&out.items, extra)
+            || 8 + 6 * out.items.len() > litchi_pptx::opened::Limits::DEFAULT.max_parts())
+        .into(),
+        _ => return,
+    };
     let total = out.items.len();
     trial::settle(
         out.format,

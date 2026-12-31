@@ -142,17 +142,31 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
 
 /// A final property edit also retains a pair of main parts.
 pub(in crate::batch::dump) fn metadata_near(items: &[BatchItem<'static>], reserve: usize) -> bool {
+    let near = tail_near(items, 0, reserve);
+    near.atomic || near.best_effort
+}
+
+/// A required prefix that already exceeds the best-effort budget cannot
+/// be displaced by a chart. Its atomic replay can still fit in one append.
+pub(in crate::batch::dump) fn tail_near(
+    items: &[BatchItem<'static>],
+    required: usize,
+    reserve: usize,
+) -> trial::Uncertain {
     let (main, spent) = charge((BLANK, 0), items);
     let overhead = reserve
         .saturating_add(main.saturating_mul(2))
         .saturating_add(REFERENCES);
     let limit = SemanticLimits::default().max_snapshot_bytes();
     if spent.saturating_add(overhead) <= limit {
-        return false;
+        return false.into();
     }
     let steps = steps(items);
-    let (_, separate) = separate(&steps);
-    separate.max(atomic(&steps)).saturating_add(overhead) > limit
+    trial::Uncertain {
+        atomic: atomic(&steps).saturating_add(overhead) > limit,
+        best_effort: separate(&steps).1.saturating_add(overhead) > limit
+            && least_separate(&steps[..required]) <= limit,
+    }
 }
 
 /// Charge the ordinary commands once. Commit each optional table only if

@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 mod breaks;
 mod frames;
 mod history;
-pub(super) use history::metadata_near;
+pub(super) use history::{metadata_near, tail_near};
 mod lists;
 mod shading;
 pub(super) use breaks::Breaks;

@@ -358,3 +358,20 @@ fn one_chart_beside_plain_paragraphs_needs_no_trial() {
         replay.file().get("/body/p[420]/chart[1]").unwrap();
     }
 }
+
+#[test]
+fn a_chart_after_a_large_atomic_append_does_not_retry_the_failed_prefix() {
+    let paragraph = json!({"command":"add","parent":"/body","type":"paragraph"});
+    let text = "x".repeat(10_000);
+    let mut commands = Vec::new();
+    for i in 1..=500 {
+        commands.push(paragraph.clone());
+        commands.push(json!({"command":"add","parent":format!("/body/p[{i}]"),"type":"run","props":{"text":text}}));
+    }
+    commands.push(
+        json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"data":"A:3,6"}}),
+    );
+    let items = parse(&commands);
+    let near = tail_near(&items, items.len() - 1, 256 * 1024);
+    assert!(!near.atomic && !near.best_effort);
+}
