@@ -130,3 +130,19 @@ fn visible_text_uses_native_runs_for_cell_and_row_sets() {
         }
     }
 }
+#[test]
+fn populated_merge_discards_stale_child_copy() {
+    let file = open(GRIDS);
+    for (slide, r, c, h, w, index) in [(1, 1, 2, 3, 2, 1), (3, 2, 2, 2, 2, 2)] {
+        let path = format!("/slide[{slide}]/table[1]/tr[{r}]/tc[{c}]");
+        let next = set(
+            &file,
+            &path,
+            &[&format!("rowspan={h}"), &format!("colspan={w}")],
+        );
+        assert!(!properties(&file, slide, Some(index)).is_empty());
+        assert!(properties(&next, slide, Some(index)).is_empty(), "{path}");
+        let xml = frame(&next, slide).unwrap();
+        assert!(cell(&xml, r, c).contains("r3c3"));
+    }
+}

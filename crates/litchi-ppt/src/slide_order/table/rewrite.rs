@@ -313,11 +313,16 @@ pub(super) fn rewrite(
                     template = part.shape;
                     part.rect = [c, r, c + columns, r + rows];
                     if let Some(body) = &joined {
-                        let shape = blank::replace_nested(part.shape, &[TEXT], body)?;
+                        let mut shape = blank::replace_nested(part.shape, &[TEXT], body)?;
+                        // A stale copy of the cell makes PowerPoint
+                        // reject the copy of the whole table.
+                        wire::drop_metro_blob(&mut shape, 0)?;
+                        let anchor = wire::payload(unique(&shape, &[super::ANCHOR])?)?;
                         emit(
                             Part {
                                 shape: &shape,
-                                ..part
+                                rect: part.rect,
+                                anchor: anchor.as_ptr() as usize - shape.as_ptr() as usize,
                             },
                             false,
                         );
