@@ -19,7 +19,7 @@ pub(crate) use keys::BatchKeys;
 pub(super) use undo::Cleared;
 mod presence;
 pub(crate) use litchi_sheet::formula::results::Event;
-pub(crate) use presence::has_formula;
+pub(crate) use presence::{candidate, has_formula};
 
 type Edits = BTreeMap<usize, SheetActions>;
 

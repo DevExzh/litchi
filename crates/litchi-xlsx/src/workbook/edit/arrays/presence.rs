@@ -4,7 +4,7 @@ use crate::raw::namespace::is_spreadsheetml_name;
 use litchi_ooxml_common::mce::process_ooxml;
 use quick_xml::{events::Event, reader::NsReader};
 
-fn candidate(mut xml: &[u8]) -> bool {
+pub(crate) fn candidate(mut xml: &[u8]) -> bool {
     while let Some(i) = memchr::memchr(b'f', xml) {
         let start = matches!(xml[..i].last(), Some(b'<' | b':'));
         xml = &xml[i + 1..];

@@ -140,7 +140,7 @@ fn scan_with(
     // Excel uses UTF-16 for Power Query parts. Keep offsets in the decoded
     // buffer throughout the walk and preserve the source byte order on edit.
     let little = content[0] == 0xff;
-    let decoded = decode_utf16(content)?;
+    let decoded = decode_utf16(&content[2..], little)?;
     let mut utf8 = Rewrites::new(decoded.as_bytes(), edits.order);
     let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded), visit)?;
     if hit.is_none()
@@ -160,14 +160,13 @@ fn scan_with(
     Ok(hit)
 }
 
-/// Decode a worksheet or dependency part with a UTF-16 byte order mark.
-pub(crate) fn decode_utf16(content: &[u8]) -> Result<String> {
-    let (pairs, tail) = content[2..].as_chunks::<2>();
+/// Decode a worksheet or dependency part after its byte order mark.
+pub(crate) fn decode_utf16(content: &[u8], little: bool) -> Result<String> {
+    let (pairs, tail) = content.as_chunks::<2>();
     let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
     if !tail.is_empty() {
         return Err(malformed());
     }
-    let little = content[0] == 0xff;
     let units = pairs.iter().map(|&pair| {
         if little {
             u16::from_le_bytes(pair)

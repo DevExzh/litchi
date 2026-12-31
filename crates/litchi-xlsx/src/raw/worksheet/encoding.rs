@@ -16,14 +16,30 @@ fn declared(xml: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn unsupported(xml: &[u8]) -> bool {
-    declared(xml).is_some_and(|name| !name.eq_ignore_ascii_case(b"UTF-8"))
+    if let Some(name) = declared(xml) {
+        return !name.eq_ignore_ascii_case(b"UTF-8");
+    }
+    !xml.starts_with(b"<?xml") && !wide(xml) && std::str::from_utf8(xml).is_err()
+}
+
+fn wide(xml: &[u8]) -> bool {
+    matches!(
+        xml,
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] | [b'<', 0, b'?', 0, ..] | [0, b'<', 0, b'?', ..]
+    )
 }
 
 pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
-    if !matches!(xml, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+    if !wide(xml) {
         return Ok(Cow::Borrowed(xml));
     }
-    let mut text = crate::raw::reference_scan::decode_utf16(xml)?;
+    let little = matches!(xml[0], 0xff | b'<');
+    let content = if matches!(xml[0], 0xff | 0xfe) {
+        &xml[2..]
+    } else {
+        xml
+    };
+    let mut text = crate::raw::reference_scan::decode_utf16(content, little)?;
     if let Some(name) = declared(text.as_bytes())
         && [b"UTF-16".as_slice(), b"UTF-16LE", b"UTF-16BE"]
             .iter()

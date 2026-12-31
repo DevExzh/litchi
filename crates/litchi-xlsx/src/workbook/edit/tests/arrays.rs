@@ -167,7 +167,12 @@ fn two_input_table_tracks_corner_and_trial_values_across_catalog_changes() {
 
 #[test]
 fn encoded_parts_clear_only_readers_and_restore_original_bytes() {
-    for encoding in ["UTF-16LE", "UTF-16BE", "ISO-8859-1"] {
+    for (encoding, bom) in [
+        ("UTF-16LE", true),
+        ("UTF-16BE", true),
+        ("UTF-16LE", false),
+        ("ISO-8859-1", false),
+    ] {
         let source = with_cell("><f>Sheet1!A3</f><v>5</v>");
         let mut opc = source.inner.package.clone();
         let uri = &source.inner.sheets[1].part_uri;
@@ -182,7 +187,8 @@ fn encoded_parts_clear_only_readers_and_restore_original_bytes() {
             } else {
                 u16::to_be_bytes
             };
-            std::iter::once(0xfeff)
+            bom.then_some(0xfeff)
+                .into_iter()
                 .chain(text.encode_utf16())
                 .flat_map(encode)
                 .collect()
