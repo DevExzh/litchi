@@ -40,7 +40,7 @@ impl Edit {
             .tracking
             .as_deref()
             .ok_or(Error::DestinationOutOfRange("revision"))?;
-        let changes = &tracking.changes;
+        let changes = package.tracked_changes()?;
         let mut selected = vec![false; changes.len()];
         let mut moves = std::collections::HashSet::new();
         for &index in indices {
@@ -69,6 +69,14 @@ impl Edit {
                 ));
             }
             count += 1;
+        }
+        if tracking
+            .open_move
+            .is_some_and(|i| selected.get(i) == Some(&true))
+        {
+            return Err(Error::unsupported_source(
+                "the RTF move has no matching end marker. Review it in Word",
+            ));
         }
         self.ensure_operation_room_for(count)?;
         let bytes = package.source_bytes().ok_or(Error::PatchConflict)?;
@@ -119,7 +127,7 @@ impl Edit {
             .iter()
             .zip(selected)
             .filter_map(|(c, selected)| (!selected).then_some(c));
-        if !remaining.eq(next.tracked_changes()) {
+        if !remaining.eq(next.tracked_changes()?) {
             return Err(Error::unsupported_source(
                 "the edit would change another RTF revision. Review these changes in Word",
             ));

@@ -4185,9 +4185,6 @@
         "remove": false
       },
       "paths": {
-        "stable": [
-          "/permStart[@id=X]"
-        ],
         "positional": [
           "/permStart[N]"
         ]

@@ -20,13 +20,18 @@ pub struct TrackedChange {
 
 impl crate::Package {
     /// Tracked text and character-format changes in source order.
-    #[must_use]
-    pub fn tracked_changes(&self) -> &[TrackedChange] {
-        self.model()
-            .text_provenance()
-            .tracking
-            .as_deref()
-            .map_or(&[], |t| &t.changes)
+    ///
+    /// # Errors
+    /// Returns the revision limit error if the combined stories exceed
+    /// the revision count or text budget. Other reads remain available.
+    pub fn tracked_changes(&self) -> crate::Result<&[TrackedChange]> {
+        let Some(tracking) = &self.model().text_provenance().tracking else {
+            return Ok(&[]);
+        };
+        if let Some(error) = &tracking.error {
+            return Err(error.clone());
+        }
+        Ok(&tracking.changes)
     }
 }
 
@@ -34,6 +39,9 @@ impl crate::Package {
 pub(crate) struct Tracking {
     pub changes: Vec<TrackedChange>,
     pub parts: Vec<Part>,
+    pub open_move: Option<usize>,
+    pub text_bytes: usize,
+    pub error: Option<crate::Error>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

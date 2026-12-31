@@ -572,7 +572,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 })))
             },
             (Kind::Document, Kind::Revision) => {
-                let changes = package.tracked_changes();
+                let changes = package.tracked_changes()?;
                 let index = match select {
                     Select::Identity(ids) => {
                         ids.pick(changes.iter().enumerate().filter_map(|(i, change)| {
@@ -721,7 +721,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 out.kind("footnote", stories::notes(self.doc, true).count());
                 out.kind("endnote", stories::notes(self.doc, false).count());
                 out.kind("comments", usize::from(!package.annotations().is_empty()));
-                out.kind("revision", package.tracked_changes().len());
+                if let Ok(changes) = package.tracked_changes() {
+                    out.kind("revision", changes.len());
+                }
             },
             Kind::Body => {
                 out.kind("p", package.paragraph_count());

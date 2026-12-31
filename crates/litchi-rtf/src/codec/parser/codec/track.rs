@@ -1,6 +1,6 @@
 //! Attach exact byte ranges to the active run while the parser still
 //! knows which tokens are text and which belong to another destination.
-use super::{ControlWord as C, Parser, Token, control_symbol_text};
+use super::{ControlWord as C, Parser, Token, ceiling, control_symbol_text};
 use crate::review::{
     RevisionKind as Kind, TrackedChange,
     changes::{Part, Role},
@@ -25,6 +25,9 @@ impl Parser<'_> {
         ) else {
             return;
         };
+        if tracking.error.is_some() {
+            return;
+        }
         if let Some(last) = tracking.parts.last_mut()
             && role != Role::Previous
             && last.owner == owner
@@ -82,6 +85,13 @@ impl Parser<'_> {
                 .text_provenance
                 .tracking
                 .get_or_insert_with(Default::default);
+            if tracking.error.is_some() {
+                return;
+            }
+            if let Err(error) = ceiling::REVISION_COUNT.check(tracking.changes.len() + 1) {
+                tracking.error = Some(error);
+                return;
+            }
             tracking.changes.push(TrackedChange {
                 kind,
                 author: None,
@@ -107,8 +117,9 @@ impl Parser<'_> {
             C::Unknown("mvt", _) => change.kind = Kind::MovedTo,
             C::Unknown("mvauth", n) => change.author = *n,
             C::Unknown("mvdate", n) => change.date = *n,
-            C::Revised(false) | C::Deleted(false) => change.overlap = true,
-            C::Revised(true) | C::Deleted(true) => {},
+            // Word keeps the run tracked through a zero toggle, including
+            // text in nested groups. The closing brace restores the owner.
+            C::Revised(_) | C::Deleted(_) => {},
             _ => return,
         }
         self.change_part(
@@ -116,21 +127,20 @@ impl Parser<'_> {
             self.pos.saturating_sub(1)..self.pos,
             Role::Mark,
         );
-        if matches!(control, C::Revised(false) | C::Deleted(false))
-            && let Some(s) = self.states.last_mut()
-            && s.revision_type.is_none()
-        {
-            s.change = None;
-        }
     }
 
-    pub(super) fn previous_format(&mut self, start: usize) {
-        if !matches!(
-            self.tokens.get(start + 2),
-            Some(Token::Control(C::Unknown("oldcprops", _)))
-        ) || self.owner().is_none()
-        {
+    pub(super) fn tracked_destination(&mut self, start: usize) {
+        let Some(Token::Control(c)) = self.tokens.get(start + 2) else {
             return;
+        };
+        match c {
+            C::MoveFromStart | C::MoveToStart | C::MoveFromEnd | C::MoveToEnd => {
+                self.story_move(start, matches!(c, C::MoveFromStart | C::MoveToStart));
+                return;
+            },
+            C::Unknown("oldcprops", _)
+                if self.change().is_some_and(|c| c.kind == Kind::FormatChange) => {},
+            _ => return,
         }
         self.change_part(self.owner(), start..self.pos, Role::Previous);
         let mut old = Vec::new();
@@ -152,8 +162,45 @@ impl Parser<'_> {
                 _ => return,
             }
         }
-        if let Some(change) = self.change() {
+        if !old.is_empty()
+            && let Some(change) = self.change()
+        {
             change.previous = Some(old);
+        }
+    }
+
+    // Headers, notes and cells keep their move bookmarks as opaque
+    // destinations. Bind the closing marker only when the tag matches.
+    fn story_move(&mut self, start: usize, opening: bool) {
+        let Some(Token::Text(value)) = self.tokens.get(start + 3) else {
+            return;
+        };
+        let Some(tag) = value.split_ascii_whitespace().next() else {
+            return;
+        };
+        if tag.len() > crate::move_bookmark::MAX_MOVE_BOOKMARK_TAG_BYTES
+            || !tag.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return;
+        }
+        if opening {
+            let owner = self.move_start(start, tag);
+            if let Some(tracking) = &mut self.text_provenance.tracking {
+                if let Some(i) = tracking.open_move
+                    && let Some(open) = tracking.changes.get_mut(i)
+                {
+                    open.overlap = true;
+                }
+                tracking.open_move = owner;
+            }
+        } else if let Some(t) = &mut self.text_provenance.tracking
+            && let Some(i) = t.open_move
+            && t.changes
+                .get(i)
+                .is_some_and(|c| c.tag.as_deref() == Some(tag))
+        {
+            t.open_move = None;
+            self.change_part(Some(i), start..self.pos, Role::Mark);
         }
     }
 
@@ -165,7 +212,23 @@ impl Parser<'_> {
     }
 
     pub(super) fn change_text(&mut self, text: &str) {
-        if let Some(change) = self.change() {
+        let (Some(i), Some(tracking)) = (self.owner(), &mut self.text_provenance.tracking) else {
+            return;
+        };
+        if tracking.error.is_some() {
+            return;
+        }
+        let Some(change) = tracking.changes.get_mut(i) else {
+            return;
+        };
+        tracking.text_bytes = tracking.text_bytes.saturating_add(text.len());
+        tracking.error = ceiling::AGGREGATE_REVISION_TEXT_BYTES
+            .check(tracking.text_bytes)
+            .and_then(|()| {
+                ceiling::REVISION_TEXT_BYTES.check(change.text.len().saturating_add(text.len()))
+            })
+            .err();
+        if tracking.error.is_none() {
             change.text.push_str(text);
         }
     }
@@ -173,6 +236,14 @@ impl Parser<'_> {
     pub(super) fn body_change(&mut self, start: usize) {
         let Some(owner) = self.owner() else { return };
         match self.tokens.get(start) {
+            Some(Token::Control(C::Par | C::Line))
+                if self.states.last().is_some_and(|s| {
+                    (s.in_table || s.table_nesting_level >= 2)
+                        && s.revision_type == Some(Kind::Deletion)
+                }) =>
+            {
+                self.change_text("\n")
+            },
             Some(Token::Text(t)) if !t.is_empty() => {},
             Some(Token::Control(
                 C::Unicode(_) | C::Par | C::Line | C::Page(_) | C::Column(_) | C::Tab,

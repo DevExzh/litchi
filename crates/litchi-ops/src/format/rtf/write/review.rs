@@ -52,11 +52,12 @@ pub(super) fn set(
         })
     {
         let package = file.package();
-        selected.extend(0..package.tracked_changes().len());
+        let changes = package.tracked_changes()?;
+        selected.extend(0..changes.len());
         for (key, value) in predicates.iter().filter_map(|p| p.identity()) {
             let test = Test::with_text(crate::path::CompareOp::Eq, value, Some(ValueType::Text));
             selected.retain(|&i| {
-                let change = &package.tracked_changes()[i];
+                let change = &changes[i];
                 if key.eq_ignore_ascii_case("author") {
                     test.eval(revision::author(package, change).map(Scalar::Text))
                 } else {

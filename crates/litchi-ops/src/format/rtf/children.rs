@@ -135,16 +135,18 @@ impl<'f> Children<'f> {
         }
     }
 
-    pub(super) fn document_count(parent: &Node<'f>) -> usize {
+    pub(super) fn document_count(parent: &Node<'f>) -> Option<usize> {
         let mut iter = Self::of(parent);
         iter.filter = KindSet::from_bits(
             !((1u128 << Kind::Revision as u8) | (1u128 << Kind::PermStart as u8)),
         );
         let tree = parent.doc.document();
-        iter.count()
-            + parent.doc.package().tracked_changes().len()
-            + tree.protection_ranges().len()
-            + tree.editable_regions().len()
+        Some(
+            iter.count()
+                + parent.doc.package().tracked_changes().ok()?.len()
+                + tree.protection_ranges().len()
+                + tree.editable_regions().len(),
+        )
     }
 
     /// Every child of `parent`.
@@ -521,10 +523,6 @@ impl<'f> Children<'f> {
                 }),
             (Kind::Document, Kind::PermStart) => super::parts::permission(doc, &mut self.raw)
                 .map(|(id, text)| Node::top(doc, kind, Item::Permission(id, text), position)),
-            (Kind::Document, Kind::Revision) => package
-                .tracked_changes()
-                .get(self.ordinal)
-                .map(|change| Node::top(doc, kind, Item::Revision(self.ordinal, change), position)),
             (Kind::Document, Kind::Equation) => (self.ordinal < package.equation_count())
                 .then(|| Node::top(doc, kind, Item::Equation(self.ordinal), position)),
             (Kind::Document, kind @ (Kind::Field | Kind::Toc)) => {
@@ -565,11 +563,33 @@ impl<'f> Iterator for Children<'f> {
             return Some(parent.cell_child(i));
         }
         while let Some(kind) = self.kinds().get(usize::from(self.phase)).copied() {
-            if self.filter.contains(kind)
-                && let Some(node) = self.produce(kind)
-            {
-                self.ordinal = self.ordinal.saturating_add(1);
-                return Some(Ok(node));
+            if self.filter.contains(kind) {
+                if kind == Kind::Revision
+                    && let State::Other(parent) = &self.state
+                {
+                    let doc = parent.doc;
+                    match doc.package().tracked_changes() {
+                        Err(e) => {
+                            self.phase += 1;
+                            return Some(Err(e.into()));
+                        },
+                        Ok(changes) => {
+                            if let Some(change) = changes.get(self.ordinal) {
+                                let i = self.ordinal;
+                                self.ordinal += 1;
+                                return Some(Ok(Node::top(
+                                    doc,
+                                    kind,
+                                    Item::Revision(i, change),
+                                    Position::new(i),
+                                )));
+                            }
+                        },
+                    }
+                } else if let Some(node) = self.produce(kind) {
+                    self.ordinal = self.ordinal.saturating_add(1);
+                    return Some(Ok(node));
+                }
             }
             self.phase = self.phase.saturating_add(1);
             self.ordinal = 0;

@@ -431,7 +431,10 @@ pub(super) fn properties(
             .with_format(FileFormat::Rtf),
         );
     }
-    if !package.tracked_changes().is_empty() {
+    if !package
+        .tracked_changes()
+        .is_ok_and(|changes| changes.is_empty())
+    {
         out.warnings.push(Error::new(Code::UnsupportedElement,"dump omits RTF revision marks. Accept or reject tracked changes before dumping to choose which text to keep").with_format(FileFormat::Rtf));
     }
     let steps = out.items.len();

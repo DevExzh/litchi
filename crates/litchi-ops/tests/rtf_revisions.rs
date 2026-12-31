@@ -255,3 +255,65 @@ fn permissions_keep_source_order_and_only_explicit_ids() {
     );
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn word_tracks_through_zero_toggles_to_the_group_end() {
+    let bytes=br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\revised\revauth1 ins{\revised0 kept}more}B\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    let node = file.get("/revision[@author=Ada]").unwrap();
+    assert_eq!(
+        node.view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "text")
+            .unwrap()
+            .to_string(),
+        "inskeptmore"
+    );
+    let edit = file.apply(item("/revision", "reject")).unwrap();
+    assert_eq!(edit.file().text().unwrap().trim(), "AB");
+}
+
+#[test]
+fn previous_properties_apply_only_in_their_run() {
+    let bytes=br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\b\crauth1\crdate667323072 {\*\oldcprops \b0\crauth1\crdate667323072 }mark} B{\i\crauth1\crdate667323072 unchanged}\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 1);
+    for (action, expected) in [("accept", r"{\b mark}"), ("reject", r"{\b \b0 mark}")] {
+        let result = file.apply(item("/revision", action)).unwrap();
+        let data = result.file().to_bytes().unwrap();
+        let text = String::from_utf8(data).unwrap();
+        assert!(text.contains(expected), "{text}");
+        assert!(text.ends_with(r" B{\i\crauth1\crdate667323072 unchanged}\par}"));
+    }
+}
+
+#[test]
+fn endnote_and_story_formatting_changes_keep_their_text() {
+    let bytes=br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}{\header H{\i\crauth1\crdate667323072 {\*\oldcprops \i0 }before}\par}\pard A{\footnote\ftnalt \chftn {\deleted\revauthdel1 \u233?nd}}\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    assert_eq!(prop(&file, "/revision[1]", "text"), "before");
+    assert_eq!(prop(&file, "/revision[2]", "text"), "énd");
+    let restored = file.apply(item("/revision", "reject")).unwrap();
+    assert_eq!(restored.file().query("revision").unwrap().count(), 0);
+    assert!(prop(restored.file(), "/endnote[1]", "text").contains("énd"));
+}
+
+#[test]
+fn paired_moves_in_cells_and_headers() {
+    let moved = r"{\deleted\mvauth1\mvdate-2014675705\mvf\revauthdel1\revdttmdel-2014675705 {\*\mvfmf move242987239 0100077dea87}source}{\*\mvfml move242987239}anchor{\revised\revauth1\revdttm-2014675705\mvauth1\mvdate-2014675705\mvt {\*\mvtof move242987239 0100077dea87}source}{\*\mvtol move242987239}";
+    for story in [
+        format!(r"{{\header {moved}\par}}"),
+        format!(r"\trowd\cellx3000\pard\intbl {moved}\cell\row"),
+    ] {
+        let src = format!(r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{story}\pard Body\par}}");
+        let file = open_bytes(src.as_bytes()).unwrap();
+        assert_eq!(prop(&file, "/revision[1]", "type"), "moveFrom");
+        assert_eq!(prop(&file, "/revision[2]", "type"), "moveTo");
+        let out = file.apply(item("/revision[1]", "accept")).unwrap();
+        let text = String::from_utf8(out.file().to_bytes().unwrap()).unwrap();
+        assert!(!text.contains("move242987239"), "{text}");
+        assert_eq!(text.matches("source").count(), 1);
+        assert!(text.find("anchor").unwrap() < text.find("source").unwrap());
+    }
+}

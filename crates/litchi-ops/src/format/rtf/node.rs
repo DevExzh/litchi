@@ -596,7 +596,12 @@ impl<'f> Node<'f> {
             ),
             Item::Bare => return Format::empty(),
         };
-        Format::new(props, crate::node::Source::Rtf(source)).without(&["text"])
+        let format = Format::new(props, crate::node::Source::Rtf(source));
+        if self.kind == Kind::Revision {
+            format
+        } else {
+            format.without(&["text"])
+        }
     }
 }
 
@@ -685,7 +690,9 @@ impl<'f> Project<'f> for Node<'f> {
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
         let package = &self.doc.0.package;
         let count = match (self.kind, self.body_paragraph()) {
-            (Kind::Document, _) => Children::document_count(self),
+            (Kind::Document, _) => {
+                return Ok(Children::document_count(self).and_then(|n| u32::try_from(n).ok()));
+            },
             (Kind::Cell, _) | (Kind::Paragraph, None) => {
                 return Ok(self.cell_text_count().map(|n| n as u32));
             },

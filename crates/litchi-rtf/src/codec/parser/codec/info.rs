@@ -377,7 +377,7 @@ impl<'a> Parser<'a> {
             crate::Error::ParserError("RTF destination has no opening group".to_string())
         })?;
         self.skip_until_close_brace()?;
-        self.previous_format(start);
+        self.tracked_destination(start);
         self.preserve_opaque_tokens(start, self.pos, crate::opaque::Kind::Destination, None)
     }
 

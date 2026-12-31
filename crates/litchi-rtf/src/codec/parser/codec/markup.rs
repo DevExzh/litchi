@@ -539,6 +539,11 @@ impl Parser<'_> {
 
     /// Parse one starred main-body move-bookmark start or end destination.
     pub(super) fn parse_move_bookmark_destination(&mut self) -> crate::Result<()> {
+        // A cell has no position in the main text. Keep the marker in
+        // its story and attach it to its revision at the original bytes.
+        if self.current_state()?.in_table || self.current_state()?.table_nesting_level >= 2 {
+            return self.preserve_unknown_destination();
+        }
         require_body_markup(self, "move-bookmark")?;
         let start = self.pos.saturating_sub(1);
         let kind = match self.tokens.get(self.pos + 1) {
