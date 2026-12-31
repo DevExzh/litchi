@@ -31,6 +31,16 @@ pub(super) fn field(
             Location::Document,
             Reason::CachedValueOnly,
         )?;
+        // Word stores text boxes in the drawing of a SHAPE field. A new
+        // field without that drawing could erase the text on recalculation.
+        if f.result_events
+            .iter()
+            .any(|&e| f.hyperlink_drawing(e).is_some())
+        {
+            let mut items = Vec::new();
+            text_items(&mut items, &f.hyperlink_text(), p, budget)?;
+            return Ok(items);
+        }
     }
     let valid_code = f.instruction.chars().all(xml_character);
     let mut runs = source.hyperlink_visibility(index).peekable();

@@ -94,6 +94,16 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             "RTF dump uses current text and omits tracked changes",
         ));
     }
+    if package
+        .fields()
+        .iter()
+        .any(|f| f.field_type == litchi_rtf::FieldType::Shape && !f.shapes.is_empty())
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "RTF dump omits text boxes embedded in SHAPE fields",
+        ));
+    }
     if package.fields().is_empty()
         && package.pictures().is_empty()
         && raw.bookmarks().bookmarks().is_empty()
@@ -394,6 +404,9 @@ fn bookmark(mark: &litchi_rtf::Bookmark<'_>) -> Item {
 
 fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
     let field = package.fields().get(i)?;
+    if field.field_type == litchi_rtf::FieldType::Shape && !field.shapes.is_empty() {
+        return None;
+    }
     let code = field.instruction.trim();
     let text = if field.field_type == litchi_rtf::field::FieldType::Hyperlink {
         package.hyperlink_replay_text(i)?

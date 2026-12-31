@@ -30,3 +30,14 @@ fn a_deleted_date_and_footer_page_cannot_be_recalculated() {
         );
     }
 }
+
+#[test]
+fn word_shape_field_keeps_only_current_text_and_warns_for_flattening() {
+    let input=br"{\rtf1 A{\field{\*\fldinst SHAPE}{\fldrslt{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Left{\deleted Old}Right\par}}}}}}B}";
+    let out = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let doc = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    let bytes = doc.part_xml("/word/document.xml").unwrap().unwrap();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    assert!(xml.contains("LeftRight") && !xml.contains("Old"), "{xml}");
+    assert!(out.report.findings_in(Category::Shapes).next().is_some());
+}

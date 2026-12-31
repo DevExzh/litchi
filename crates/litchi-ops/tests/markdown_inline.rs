@@ -274,3 +274,23 @@ fn markdown_shows_current_rtf_notes_links_and_fields() {
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn word_shape_fields_show_current_text_and_report_missing_dump_objects() {
+    use litchi_markdown::ToMarkdown;
+    let input=br"{\rtf1 A{\field{\*\fldinst SHAPE}{\fldrslt{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Left{\deleted Old}Right\par}}}}}}B}";
+    let file = litchi_ops::open_bytes(input).unwrap();
+    let markdown = file.to_markdown().unwrap();
+    assert!(
+        markdown.contains("LeftRight") && !markdown.contains("Old"),
+        "{markdown}"
+    );
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("text boxes"))
+    );
+}
