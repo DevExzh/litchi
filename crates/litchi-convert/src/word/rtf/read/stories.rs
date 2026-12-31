@@ -1,19 +1,26 @@
-//! Lower native math through the same LaTeX representation as DOCX.
+//! Interleave pictures and equations at their original story offsets.
 use super::{
     Budget, Category, Event, FileFormat, Inline, Location, Reason, Recorder, Result, RunProps,
     push_event,
 };
-use litchi_rtf::Package;
+use super::{ImageData, picture};
+use crate::report::ShapeContainer;
 pub(super) use litchi_rtf::math::Story;
+use litchi_rtf::{Package, picture::Owner};
 
 type Events = Vec<((usize, (usize, usize)), Event)>;
 
+enum Content {
+    Equation(String),
+    Picture(picture::Image),
+}
+
 struct Entry {
-    story: Story,
+    story: Owner,
     index: usize,
     at: usize,
     before: usize,
-    latex: Option<String>,
+    content: Option<Content>,
 }
 
 #[derive(Default)]
@@ -21,6 +28,8 @@ pub(super) struct Stories {
     cells: Vec<Entry>,
     notes: Vec<Entry>,
     headers: Vec<Entry>,
+    boxes: Vec<Entry>,
+    comments: Vec<Entry>,
     count: usize,
     first: Option<usize>,
 }
@@ -37,12 +46,73 @@ pub(super) fn collect(
     target: FileFormat,
     events: &mut Events,
     order: &dyn Fn(usize) -> (usize, usize),
-    rec: &Recorder<'_>,
+    images: &mut Vec<ImageData>,
+    rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<Stories> {
-    let limits = &rec.options().equation_limits;
+    let limits = rec.options().equation_limits;
     let mut stories = Stories::default();
-    for i in 0..source.equation_count() {
+    if source.story_pictures_truncated() {
+        rec.dropped(
+            Category::Images,
+            Location::Document,
+            Reason::StoryPicture {
+                message: "The RTF picture limit prevented conversion of further pictures.",
+            },
+        )?;
+    }
+    let mut pictures = source.story_pictures().iter().peekable();
+    for i in 0..=source.equation_count() {
+        while let Some(item) = pictures.next_if(|p| p.equations <= i) {
+            let Some(pic) = &item.picture else {
+                rec.dropped(
+                    Category::Images,
+                    Location::Document,
+                    Reason::StoryPicture {
+                        message: "An unreadable inline picture was left out.",
+                    },
+                )?;
+                continue;
+            };
+            // The binary writer has text-only runs for notes and comments.
+            if target == FileFormat::Doc {
+                let message = match item.owner {
+                    Owner::Text(Story::Note(i)) => source.notes().get(i).map(|note| {
+                        if note.is_footnote {
+                            "The DOC writer left out a picture in a footnote. It can only write text in notes."
+                        } else {
+                            "The DOC writer left out a picture in an endnote. It can only write text in notes."
+                        }
+                    }),
+                    Owner::Comment(_) => Some(
+                        "The DOC writer left out a picture in a comment. It can only write text in comments.",
+                    ),
+                    _ => None,
+                };
+                if let Some(message) = message {
+                    rec.dropped(
+                        Category::Images,
+                        Location::Document,
+                        Reason::StoryPicture { message },
+                    )?;
+                    continue;
+                }
+            }
+            let entries = stories.list(item.owner);
+            budget.reserve(entries, 1)?;
+            entries.push(Entry {
+                story: item.owner,
+                index: i,
+                at: item.position,
+                before: item.before,
+                content: Some(Content::Picture(picture::collect(
+                    pic, images, rec, budget,
+                )?)),
+            });
+        }
+        if i == source.equation_count() {
+            break;
+        }
         let body = source.equation_body_anchor(i);
         // The DOC writer inserts MTEF objects only in main paragraphs.
         // Include all other locations in the single omission warning.
@@ -53,7 +123,7 @@ pub(super) fn collect(
         };
         if (body.is_some() || other.is_some())
             && let Some(xml) = source.equation_omml(i, limits.max_input_bytes())
-            && let Ok(latex) = litchi_equation::omml_to_latex(&xml, limits)
+            && let Ok(latex) = litchi_equation::omml_to_latex(&xml, &limits)
             && !latex.is_empty()
         {
             if let Some((at, zone)) = body {
@@ -63,6 +133,7 @@ pub(super) fn collect(
                     budget,
                 )?;
             } else if let Some((story, at, before)) = other {
+                let story = Owner::Text(story);
                 let entries = stories.list(story);
                 budget.reserve(entries, 1)?;
                 budget.charge(latex.capacity())?;
@@ -71,7 +142,7 @@ pub(super) fn collect(
                     at,
                     index: i,
                     before,
-                    latex: Some(latex),
+                    content: Some(Content::Equation(latex)),
                 });
             }
         } else {
@@ -88,15 +159,17 @@ impl Stories {
     }
 
     // A note can occur inside a cell. Keep each list in its own source order.
-    fn list(&mut self, owner: Story) -> &mut Vec<Entry> {
+    fn list(&mut self, owner: Owner) -> &mut Vec<Entry> {
         match owner {
-            Story::Cell(..) => &mut self.cells,
-            Story::Note(_) => &mut self.notes,
-            Story::HeaderFooter(..) => &mut self.headers,
+            Owner::Text(Story::Cell(..)) => &mut self.cells,
+            Owner::Text(Story::Note(_)) => &mut self.notes,
+            Owner::Text(Story::HeaderFooter(..)) => &mut self.headers,
+            Owner::TextBox(_) => &mut self.boxes,
+            Owner::Comment(_) => &mut self.comments,
         }
     }
 
-    pub(super) fn story(&mut self, owner: Story) -> Cursor<'_> {
+    pub(super) fn story(&mut self, owner: Owner) -> Cursor<'_> {
         let entries = self.list(owner);
         let start = entries.partition_point(|e| e.story < owner);
         Cursor {
@@ -106,8 +179,22 @@ impl Stories {
     }
 
     pub(super) fn finish(mut self, source: &Package, rec: &mut Recorder<'_>) -> Result<()> {
-        for e in self.cells.into_iter().chain(self.notes).chain(self.headers) {
-            if e.latex.is_some() {
+        for e in self
+            .cells
+            .into_iter()
+            .chain(self.notes)
+            .chain(self.headers)
+            .chain(self.boxes)
+            .chain(self.comments)
+        {
+            if matches!(e.content, Some(Content::Picture(_))) {
+                rec.dropped(
+Category::Images, Location::Document,
+Reason::StoryPicture {message:
+"An inline picture was left out because its story could not be converted.",
+},
+)?;
+            } else if e.content.is_some() {
                 self.count += 1;
                 self.first = Some(self.first.map_or(e.index, |first| first.min(e.index)));
             }
@@ -128,7 +215,7 @@ impl Stories {
 
 pub(super) struct Cursor<'a> {
     entries: std::iter::Peekable<std::slice::IterMut<'a, Entry>>,
-    owner: Story,
+    owner: Owner,
 }
 
 impl Cursor<'_> {
@@ -136,7 +223,52 @@ impl Cursor<'_> {
         let entry = self
             .entries
             .next_if(|e| e.story == self.owner && e.before == n)?;
-        Some((entry.at, equation(entry.latex.take()?)))
+        let item = match entry.content.take()? {
+            Content::Equation(latex) => equation(latex),
+            Content::Picture(p) => p.inline(),
+        };
+        Some((entry.at, item))
+    }
+
+    pub(super) fn has_items(&mut self) -> bool {
+        self.entries.peek().is_some_and(|e| e.story == self.owner)
+    }
+
+    pub(super) fn text_box(
+        &mut self,
+        text: &str,
+        key: (usize, (usize, usize)),
+        events: &mut Events,
+        rec: &mut Recorder<'_>,
+        budget: &mut Budget,
+    ) -> Result<()> {
+        // The composition text box carries plain text only. Keep its contents
+        // together at the shape anchor, including picture-only boxes.
+        let Owner::TextBox(index) = self.owner else {
+            return Ok(());
+        };
+        rec.degraded(
+            Category::Images,
+            Location::Shape {container: ShapeContainer::Document,index},
+            Reason::StoryPicture {
+                message:"The converter moved a text box’s contents into the body to keep its pictures in order.",
+            },
+        )?;
+        let mut content = Vec::new();
+        let mut cursor = 0;
+        while let Some((at, picture)) = self.next(0) {
+            if let Some(part) = text.get(cursor..at) {
+                super::text_items(&mut content, part, &RunProps::default(), budget)?;
+                cursor = at;
+            }
+            budget.push_inline(&mut content, picture)?;
+        }
+        super::text_items(&mut content, &text[cursor..], &RunProps::default(), budget)?;
+        budget.reserve(events, content.len())?;
+        for inline in content {
+            events.push((key, Event::Inline(inline)));
+        }
+        Ok(())
     }
 
     pub(super) fn append(

@@ -25,3 +25,102 @@ fn one_picture_per_pair_in_source_order() {
         assert_eq!(paras[0].text().unwrap(), "A\u{1}B");
     }
 }
+
+fn picture(width: usize) -> String {
+    format!(r"{{\pict\pngblip\picwgoal{width}\pichgoal200 {PNG}}}")
+}
+
+fn pair() -> String {
+    format!(
+        r"{{\*\shppict{}}}{{\nonshppict{}}}",
+        picture(100),
+        picture(200)
+    )
+}
+
+fn assert_order(xml: &str, parts: &[&str]) {
+    let mut rest = xml;
+    for part in parts {
+        rest = rest
+            .split_once(part)
+            .unwrap_or_else(|| panic!("missing {part} in {xml}"))
+            .1;
+    }
+}
+
+fn xml(source: &str, part: &str) -> String {
+    let out = convert(source.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    let pkg = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    let data = pkg.part_xml(&format!("/word/{part}.xml")).unwrap().unwrap();
+    String::from_utf8(data.to_vec()).unwrap()
+}
+
+#[test]
+fn pictures_keep_their_story_and_position() {
+    let pair = pair();
+    let one = picture(300);
+    let input = format!(
+        r"{{\rtf1{{\header H1{pair}H2\par}}{{\footer F1{one}F2\par}}Body\chftn{{\footnote\chftn N1{pair}N2}}\chftn{{\footnote\ftnalt\chftn E1{one}E2}}Tail}}"
+    );
+    assert!(!xml(&input, "document").contains("<w:drawing"));
+    for (part, left, right, extent) in [
+        ("header1", "H1", "H2", "cx=\"63500\""),
+        ("footer1", "F1", "F2", "cx=\"190500\""),
+        ("footnotes", "N1", "N2", "cx=\"63500\""),
+        ("endnotes", "E1", "E2", "cx=\"190500\""),
+    ] {
+        let part = xml(&input, part);
+        assert_eq!(part.matches("<w:drawing").count(), 1, "{part}");
+        assert_order(&part, &[left, "<w:drawing", extent, right]);
+    }
+    let out = convert(input.as_bytes(), FileFormat::Odt, &Options::new()).unwrap();
+    let pkg = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+    for (part, left, right) in [
+        ("styles.xml", "H1", "H2"),
+        ("styles.xml", "F1", "F2"),
+        ("content.xml", "N1", "N2"),
+        ("content.xml", "E1", "E2"),
+    ] {
+        let data = pkg.get_file(part).unwrap();
+        assert_order(
+            std::str::from_utf8(&data).unwrap(),
+            &[left, "<draw:image", right],
+        );
+    }
+}
+
+#[test]
+fn adjacent_fields_and_equations_keep_their_order() {
+    let pair = pair();
+    let one = picture(300);
+    let input = format!(
+        r"{{\rtf1{{\header \u945?{pair}{{\mmath{{\mr x}}}}{one}{{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}}{pair}end}}Body}}"
+    );
+    let part = xml(&input, "header1");
+    assert_eq!(part.matches("<w:drawing").count(), 3);
+    assert_order(
+        &part,
+        &[
+            "α",
+            "<w:drawing",
+            "<m:oMath",
+            "<w:drawing",
+            "PAGE",
+            "<w:drawing",
+            "end",
+        ],
+    );
+}
+
+#[test]
+fn text_box_and_comment_pictures_are_not_body_duplicates() {
+    let pair = pair();
+    let input = format!(
+        r"{{\rtf1 A{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt X1{pair}X2}}}}}}B{{\*\atnid AB}}{{\*\atnauthor Ann}}\chatn{{\*\annotation{{\*\atnref 1}}C1{pair}C2}}D}}"
+    );
+    for (part, left, right) in [("comments", "C1", "C2"), ("document", "X1", "X2")] {
+        let data = xml(&input, part);
+        assert_eq!(data.matches("<w:drawing").count(), 1, "{data}");
+        assert_order(&data, &[left, "<w:drawing", right]);
+    }
+}

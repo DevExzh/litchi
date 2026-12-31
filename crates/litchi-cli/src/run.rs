@@ -232,7 +232,9 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                     && matches!(f.reason, Reason::UnmappedSourceItem { .. }))
                     || matches!(
                         f.reason,
-                        Reason::UnresolvedDeletion { .. } | Reason::OmittedEquations { .. }
+                        Reason::UnresolvedDeletion { .. }
+                            | Reason::OmittedEquations { .. }
+                            | Reason::StoryPicture { .. }
                     )
                     || (f.category == Category::Equations && f.severity == Severity::Dropped)
                     || (show_pivots && f.category == Category::Pivots)
@@ -290,7 +292,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         }
         .map_err(|error| render::io(&error))?;
         for (warning, count) in warnings {
-            if matches!(warning.reason, Reason::OmittedEquations { .. }) {
+            if matches!(
+                warning.reason,
+                Reason::OmittedEquations { .. } | Reason::StoryPicture { .. }
+            ) {
                 writeln!(out, "warning {warning}")
             } else {
                 writeln!(out, "warning {warning} (count {count})")

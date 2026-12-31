@@ -4,7 +4,7 @@
 mod stories;
 
 use super::format::{Styles, page_numbers, rgb};
-use super::table_props;
+use super::{picture, table_props};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::{
@@ -13,7 +13,7 @@ use crate::word::{
     retained::{self, Budget},
 };
 use litchi_core::{FileFormat, Metadata};
-use litchi_rtf::raw as r;
+use litchi_rtf::{picture::Owner, raw as r};
 use std::collections::{HashMap, VecDeque};
 
 pub(in crate::word) fn read(
@@ -102,15 +102,15 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
 
 /// The RTF reader keeps a note's first format and the changes to its font.
 /// Interleave links at their native note offsets, including at a font change.
-fn note_blocks(
+fn story_blocks(
     raw: &r::Tree<'_>,
-    index: usize,
+    changes: &[(u32, u16)],
     text: &str,
     mut props: RunProps,
     links: Vec<(usize, Vec<Inline>)>,
     budget: &mut Budget,
 ) -> Result<Vec<Block>> {
-    let mut changes = raw.note_font_changes(index).iter().peekable();
+    let mut changes = changes.iter().peekable();
     if changes.peek().is_none() && links.is_empty() {
         return plain(text, &props, budget);
     }
@@ -282,7 +282,7 @@ fn field(
     Ok(items)
 }
 
-fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
+pub(super) fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
     rec.degraded(category, Location::Document, Reason::NotYetSupported)
 }
 
@@ -600,11 +600,12 @@ pub(super) fn lower(
             .unwrap_or((usize::MAX, usize::MAX))
     };
     let mut events = Vec::new();
-    let mut math = stories::collect(
+    let mut stories = stories::collect(
         source,
         target,
         &mut events,
         &|zone| order(Anchor::Equation, zone),
+        &mut doc.images,
         rec,
         budget,
     )?;
@@ -635,7 +636,7 @@ pub(super) fn lower(
                     explicit_left,
                     rec,
                     budget,
-                    math.has_cells().then_some((i, &mut math)),
+                    stories.has_cells().then_some((i, &mut stories)),
                 )?),
             ),
             budget,
@@ -654,48 +655,7 @@ pub(super) fn lower(
             unsupported(rec, Category::Images)?;
             continue;
         };
-        let kind = bridge::model_kind(crate::shared::image::sniff(pic.data()));
-        let k = if kind == ImageKind::Other {
-            match pic.image_type {
-                r::ImageType::Wmf => ImageKind::Wmf,
-                r::ImageType::Emf => ImageKind::Emf,
-                r::ImageType::Pict => ImageKind::Pict,
-                r::ImageType::Dib => ImageKind::Bmp,
-                _ => kind,
-            }
-        } else {
-            kind
-        };
-        let image = ImageData {
-            kind: k,
-            bytes: if k == ImageKind::Bmp && !pic.data.starts_with(b"BM") {
-                bridge::bitmap_file(&pic.data)
-            } else {
-                pic.data.to_vec()
-            },
-        };
-        if pic.shape_properties.is_some() || pic.identity.is_some() {
-            unsupported(rec, Category::Images)?;
-        }
-        let (width, height) = super::picture::extent(pic, &image, rec)?;
-        if [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
-            .into_iter()
-            .flatten()
-            .any(|edge| edge != 0)
-        {
-            unsupported(rec, Category::Images)?;
-        }
-        let picture = Picture {
-            image: doc.images.len(),
-            width,
-            height,
-            floating: None,
-            description: None,
-            props: p.clone(),
-        };
-        budget.reserve(&mut doc.images, 1)?;
-        budget.charge(image.bytes.capacity())?;
-        doc.images.push(image);
+        let picture = picture::collect(pic, &mut doc.images, rec, budget)?;
         push_event(
             &mut events,
             (
@@ -705,7 +665,7 @@ pub(super) fn lower(
                         .picture_body_order(i)
                         .unwrap_or_else(|| order(Anchor::Picture, i)),
                 ),
-                Event::Inline(Inline::Picture(picture)),
+                Event::Inline(picture.inline()),
             ),
             budget,
         )?;
@@ -713,11 +673,15 @@ pub(super) fn lower(
     for (idx, a) in source.annotations().iter().enumerate() {
         budget.reserve(&mut doc.comments, 1)?;
         budget.charge(a.author.len() + a.initials.len())?;
+        let mut additions = Vec::new();
+        stories
+            .story(Owner::Comment(idx))
+            .append(0, &mut additions, budget)?;
         doc.comments.push(Comment {
             author: a.author.to_string(),
             initials: a.initials.to_string(),
             date: packed_date(a.date.as_deref(), rec, Category::Comments)?,
-            blocks: plain(&a.text, &p, budget)?,
+            blocks: story_blocks(raw, &[], &a.text, p.clone(), additions, budget)?,
         });
         if a.has_reference || a.position != a.range_end {
             push_event(
@@ -804,10 +768,10 @@ pub(super) fn lower(
             rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
         }
         let mut links = Vec::new();
-        let mut equations = math.story(stories::Story::Note(note_index));
+        let mut items = stories.story(Owner::Text(stories::Story::Note(note_index)));
         let mut unmapped = note.story_events.len();
         for (n, event) in note.story_events.iter().enumerate() {
-            equations.append(n, &mut links, budget)?;
+            items.append(n, &mut links, budget)?;
             if let r::StoryEvent::Field(f) = event
                 && source
                     .fields()
@@ -823,13 +787,13 @@ pub(super) fn lower(
                 ));
             }
         }
-        equations.append(note.story_events.len(), &mut links, budget)?;
+        items.append(note.story_events.len(), &mut links, budget)?;
         if unmapped != 0 {
             unsupported(rec, Category::FootnotesEndnotes)?;
         }
-        let mut blocks = note_blocks(
+        let mut blocks = story_blocks(
             raw,
-            note_index,
+            raw.note_font_changes(note_index),
             &note.content,
             styles.run(&note.formatting, raw),
             links,
@@ -899,7 +863,16 @@ pub(super) fn lower(
     }
     for (shape_index, shape) in source.shapes().iter().enumerate() {
         unsupported(rec, Category::Shapes)?;
-        if !shape.text.is_empty() {
+        let mut pictures = stories.story(Owner::TextBox(shape_index));
+        if pictures.has_items() {
+            pictures.text_box(
+                &shape.text,
+                (shape.position, order(Anchor::Shape, shape_index)),
+                &mut events,
+                rec,
+                budget,
+            )?;
+        } else if !shape.text.is_empty() {
             push_event(
                 &mut events,
                 (
@@ -1315,7 +1288,7 @@ pub(super) fn lower(
                 &styles,
                 rec,
                 budget,
-                (i, &mut math),
+                (i, &mut stories),
             )?;
             // Word-compatible import uses one inch for omitted horizontal
             // margins. An explicit 1.25 inches equals the native parser
@@ -1342,7 +1315,7 @@ pub(super) fn lower(
         budget.charge(section.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
         doc.sections.push(section);
     }
-    math.finish(source, rec)?;
+    stories.finish(source, rec)?;
     Ok((doc, extra))
 }
 
@@ -1689,7 +1662,7 @@ fn table(
     explicit_left: bool,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    mut equations: Option<(usize, &mut stories::Stories)>,
+    mut items: Option<(usize, &mut stories::Stories)>,
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
@@ -1795,11 +1768,11 @@ fn table(
             let mut blocks = Vec::new();
             budget.reserve(&mut blocks, c.paragraphs().len().max(1))?;
             let mut events = Vec::new();
-            let mut equations = equations
-                .as_mut()
-                .map(|(i, math)| math.story(stories::Story::Cell(*i, idx, column)));
+            let mut items = items.as_mut().map(|(i, stories)| {
+                stories.story(Owner::Text(stories::Story::Cell(*i, idx, column)))
+            });
             for (n, e) in c.story_events().iter().enumerate() {
-                if let Some(eq) = &mut equations {
+                if let Some(eq) = &mut items {
                     eq.cell(n, &mut events, budget)?;
                 }
                 match *e {
@@ -1856,7 +1829,7 @@ fn table(
                     _ => unsupported(rec, Category::Tables)?,
                 }
             }
-            if let Some(eq) = &mut equations {
+            if let Some(eq) = &mut items {
                 eq.cell(c.story_events().len(), &mut events, budget)?;
             }
             let mut events = events.into_iter().peekable();
@@ -1928,7 +1901,7 @@ fn section_props(
     styles: &Styles,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    (index, math): (usize, &mut stories::Stories),
+    (index, stories): (usize, &mut stories::Stories),
 ) -> Result<()> {
     let raw = source.raw();
     let p = &s.properties;
@@ -2048,9 +2021,9 @@ fn section_props(
         let mut blocks = Vec::new();
         let mut cursor = 0usize;
         let mut additions = Vec::new();
-        let mut equations = math.story(stories::Story::HeaderFooter(index, slot_index));
+        let mut items = stories.story(Owner::Text(stories::Story::HeaderFooter(index, slot_index)));
         for (n, e) in hf.story_events.iter().enumerate() {
-            equations.append(n, &mut additions, budget)?;
+            items.append(n, &mut additions, budget)?;
             budget.reserve(&mut additions, 1)?;
             match *e {
                 r::StoryEvent::Field(f) => {
@@ -2074,7 +2047,7 @@ fn section_props(
                 r::StoryEvent::Drawing(_) => unsupported(rec, Category::Shapes)?,
             }
         }
-        equations.append(hf.story_events.len(), &mut additions, budget)?;
+        items.append(hf.story_events.len(), &mut additions, budget)?;
         let mut additions = additions.into_iter().peekable();
         for p in &hf.paragraphs {
             let props = styles.run(&p.formatting, raw);
