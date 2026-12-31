@@ -4270,15 +4270,6 @@
     },
     {
       "subject": "operation",
-      "verb": "query",
-      "element": "row",
-      "context": "header-column-predicates",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "Row predicates cannot use header names, so query cells by column instead."
-    },
-    {
-      "subject": "operation",
       "verb": "get",
       "element": "cell",
       "context": "non-worksheet-tab",

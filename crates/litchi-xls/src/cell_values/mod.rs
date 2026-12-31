@@ -39,6 +39,7 @@ pub(crate) use structural::{
     Band, InputChange, references_name_from, shift_cells, write_run_strings,
 };
 mod tabs;
+use tabs::patch::{apply_tab_semantic, is_tab_operation};
 
 pub use format::FormatChange;
 pub(crate) use format::{apply as apply_format, check_xf_capacity};
@@ -605,6 +606,7 @@ struct SourcePolicyFacts {
     public_worksheet_coverage: bool,
     protection: SourceProtectionPolicy,
     macro_free_workbook: bool,
+    has_vba_project: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,6 +626,8 @@ impl SourcePolicyFacts {
             public_worksheet_coverage: true,
             protection: workbook_protection_policy(workbook)?,
             macro_free_workbook: workbook_is_macro_free(workbook),
+            has_vba_project: workbook.vba_metadata().has_project_marker()
+                || workbook.vba_project_storage().is_some(),
         })
     }
 
@@ -4195,8 +4199,10 @@ impl Edit {
     ///
     /// Returns a typed name, ambiguity, workbook-protection, allocation, or finite-bound error.
     pub(crate) fn rename_sheet(&mut self, selector: Selector<'_>, name: &str) -> Result<()> {
-        let sheet = self.require_sheet(selector, "worksheet rename")?;
         structural::validate_sheet_name(name)?;
+        let Some(sheet) = self.source.resolve_sheet(selector)? else {
+            return self.rename_tab(selector, name, String::new());
+        };
         if self
             .source
             .inner
@@ -4330,9 +4336,25 @@ impl Edit {
     /// Returns a typed name, uniqueness, position, protection, macro-project,
     /// dependency-closure, exclusivity or allocation refusal without staging.
     pub(crate) fn insert_sheet(&mut self, position: Position, name: &str) -> Result<()> {
-        self.require_tab_edit(true)?;
-        structural::validate_sheet_name(name)?;
+        self.insert_tab(position, name, None)
+    }
+
+    pub(crate) fn insert_tab(
+        &mut self,
+        position: Position,
+        name: &str,
+        copy: Option<usize>,
+    ) -> Result<()> {
+        // An Excel 4 macro tab alone has no VBA module to synchronize.
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
+        self.require_tab_edit(
+            self.source.inner.source_policy.has_vba_project
+                || catalog.iter().any(|tab| tab.kind == 6),
+        )?;
+        if copy.is_some() {
+            tabs::require_untracked(&self.source, "copy sheet")?;
+        }
+        structural::validate_sheet_name(name)?;
         if catalog
             .iter()
             .any(|tab| crate::sheet_name::equivalent(&tab.name, name))
@@ -4350,12 +4372,16 @@ impl Edit {
                 "worksheet insertion position is outside the tab catalog",
             ));
         }
-        let template = tabs::empty_worksheet_template()?;
+        let template = copy
+            .is_none()
+            .then(tabs::empty_worksheet_template)
+            .transpose()?;
         let kind = tabs::TabChangeKind::Insert {
             position: position.get(),
             name: name.to_string(),
+            copy,
         };
-        self.stage_tab_change(&catalog, kind, Some(&template))
+        self.stage_tab_change(&catalog, kind, template.as_ref())
     }
 
     /// Removes a worksheet or chart tab and its complete substream.
@@ -4384,11 +4410,14 @@ impl Edit {
     /// protection, macro-project, exclusivity or allocation refusal without
     /// staging.
     pub(crate) fn remove_sheet(&mut self, selector: Selector<'_>) -> Result<()> {
-        self.require_tab_edit(true)?;
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         let position = resolve_tab(&catalog, selector)?;
         let tab = &catalog[position];
-        tabs::require_untracked(&self.source)?;
+        let xlm = tab.kind == 1
+            && !self.source.inner.source_policy.has_vba_project
+            && !catalog.iter().any(|tab| tab.kind == 6);
+        self.require_tab_edit(!xlm)?;
+        tabs::require_untracked(&self.source, "remove sheet")?;
         let drawings = tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
         let kind = tabs::TabChangeKind::Remove {
             drawings,
@@ -4467,7 +4496,7 @@ impl Edit {
             )?;
             stream = &cleared;
         }
-        let mut workbook = tabs::rewrite(stream, &mut kind, template)?;
+        let mut workbook = tabs::rewrite(stream, &mut kind, template, &self.source)?;
         if let tabs::TabChangeKind::Remove { position, .. } = &kind {
             structural::discard::strings(&self.source, *position, &mut workbook)?;
         }
@@ -6179,105 +6208,6 @@ impl SemanticPatch {
         history.finish(operations)
     }
 
-    fn from_tab_change(change: &tabs::TabChange) -> Result<Self> {
-        let limits = semantic_patch_limits();
-        let names = |names: &[String]| {
-            serde_json::Value::Array(
-                names
-                    .iter()
-                    .cloned()
-                    .map(serde_json::Value::String)
-                    .collect(),
-            )
-        };
-        let preconditions = |names_value: serde_json::Value| {
-            let mut map = BTreeMap::new();
-            map.insert("tab_names".to_string(), names_value);
-            map
-        };
-        let (forward, inverse) = match &change.kind {
-            tabs::TabChangeKind::Reorder { order, movement } => {
-                let mut inverse_order = vec![0_usize; order.len()];
-                for (new, old) in order.iter().enumerate() {
-                    inverse_order[*old] = new;
-                }
-                let mut forward = PatchOperation::new(
-                    limits,
-                    "sheet.reorder",
-                    tabs::SEMANTIC_TARGET.to_string(),
-                    preconditions(names(&change.source_names)),
-                    serde_json::json!(order),
-                )
-                .map_err(patch_error)?;
-                let mut inverse = PatchOperation::new(
-                    limits,
-                    "sheet.reorder",
-                    tabs::SEMANTIC_TARGET.to_string(),
-                    preconditions(names(&change.target_names)),
-                    serde_json::json!(inverse_order),
-                )
-                .map_err(patch_error)?;
-                movement.write(&mut forward, &mut inverse, &inverse_order);
-                (Ok(forward), Ok(inverse))
-            },
-            tabs::TabChangeKind::Insert { position, name } => {
-                let target = tabs::semantic_tab_target(*position);
-                let mut inverse_preconditions = preconditions(names(&change.target_names));
-                inverse_preconditions.insert("empty".to_string(), serde_json::Value::Bool(true));
-                (
-                    PatchOperation::new(
-                        limits,
-                        "sheet.insert",
-                        target.clone(),
-                        preconditions(names(&change.source_names)),
-                        serde_json::json!({ "name": name }),
-                    ),
-                    PatchOperation::new(
-                        limits,
-                        "sheet.remove",
-                        target,
-                        inverse_preconditions,
-                        serde_json::json!({ "name": name }),
-                    ),
-                )
-            },
-            tabs::TabChangeKind::Remove {
-                position,
-                name,
-                fingerprint,
-                ..
-            } => {
-                let target = tabs::semantic_tab_target(*position);
-                let mut forward_preconditions = preconditions(names(&change.source_names));
-                forward_preconditions.insert(
-                    "fingerprint".to_string(),
-                    serde_json::Value::String(fingerprint.clone()),
-                );
-                (
-                    PatchOperation::new(
-                        limits,
-                        "sheet.remove",
-                        target.clone(),
-                        forward_preconditions,
-                        serde_json::json!({ "name": name }),
-                    ),
-                    PatchOperation::new(
-                        limits,
-                        "sheet.restore",
-                        target,
-                        preconditions(names(&change.target_names)),
-                        serde_json::json!({ "name": name, "fingerprint": fingerprint }),
-                    ),
-                )
-            },
-        };
-        let mut pair =
-            ReversibleOperation::new(forward.map_err(patch_error)?, inverse.map_err(patch_error)?);
-        let mut history = result_history::Bundles::new();
-        change.caches.attach(&mut pair, &mut history)?;
-        history.finish(vec![pair])
-    }
-
     /// Parses canonical deterministic JSON under the XLS cell-patch bounds.
     ///
     /// # Errors
@@ -7228,13 +7158,6 @@ fn reversible_pairs(patch: &SemanticPatch) -> Vec<(PatchOperation, PatchOperatio
         .collect()
 }
 
-fn is_tab_operation(op: &str) -> bool {
-    matches!(
-        op,
-        "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore"
-    )
-}
-
 fn semantic_operations_overlap(left: &PatchOperation, right: &PatchOperation) -> bool {
     if is_tab_operation(&left.op) || is_tab_operation(&right.op) {
         // A tab-structure operation renumbers every catalog address.
@@ -7366,7 +7289,7 @@ fn apply_semantic_operation(
                 Some((operation, blobs)),
             )
         },
-        "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" => {
+        "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" | "tab.rename" => {
             apply_tab_semantic(source, transaction, operation)
         },
         "row.layout" | "column.layout" => {
@@ -7383,103 +7306,6 @@ fn apply_semantic_operation(
             "unsupported XLS cell patch operation {:?}",
             operation.op
         ))),
-    }
-}
-
-fn apply_tab_semantic(
-    source: &Snapshot,
-    transaction: &mut Edit,
-    operation: &PatchOperation,
-) -> Result<()> {
-    let catalog = tabs::catalog(&source.inner.workbook_stream)?;
-    let expected = operation
-        .preconditions
-        .get("tab_names")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| Error::InvalidData("tab patch has no tab-name precondition".into()))?;
-    if expected.len() != catalog.len()
-        || expected
-            .iter()
-            .zip(&catalog)
-            .any(|(name, tab)| name.as_str() != Some(tab.name.as_str()))
-    {
-        return Err(Error::PatchConflict {
-            operation: "edit cells",
-            reason: "tab patch precondition does not match the workbook tab catalog",
-        });
-    }
-    let name = || {
-        operation
-            .value
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| Error::InvalidData("tab patch has no sheet name".into()))
-    };
-    match operation.op.as_str() {
-        "sheet.reorder" => {
-            if operation.target != tabs::SEMANTIC_TARGET {
-                return Err(Error::InvalidData("tab reorder target is malformed".into()));
-            }
-            let order = operation
-                .value
-                .as_array()
-                .ok_or_else(|| Error::InvalidData("tab reorder value is not a list".into()))?
-                .iter()
-                .map(|value| {
-                    value
-                        .as_u64()
-                        .and_then(|value| usize::try_from(value).ok())
-                        .ok_or_else(|| Error::InvalidData("tab reorder position is invalid".into()))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let movement = tabs::Movement::read(operation, &order)?;
-            let order: Vec<_> = order.into_iter().map(Selector::from).collect();
-            transaction.reorder(&order, movement)
-        },
-        "sheet.insert" => {
-            let position = tabs::parse_semantic_tab_target(&operation.target)?;
-            transaction.insert_sheet(Position::new(position), name()?)
-        },
-        "sheet.remove" => {
-            let position = tabs::parse_semantic_tab_target(&operation.target)?;
-            let tab = catalog
-                .get(position)
-                .ok_or_else(|| Error::WorksheetNotFound("tab patch position".into()))?;
-            if tab.name != name()? {
-                return Err(Error::PatchConflict {
-                    operation: "edit cells",
-                    reason: "tab removal precondition names another tab",
-                });
-            }
-            if let Some(fingerprint) = operation.preconditions.get("fingerprint") {
-                if fingerprint.as_str()
-                    != Some(tabs::fingerprint(&source.inner.workbook_stream, tab).as_str())
-                {
-                    return Err(Error::PatchConflict {
-                        operation: "edit cells",
-                        reason: "tab removal precondition does not match the tab content",
-                    });
-                }
-            } else if operation.preconditions.get("empty") == Some(&serde_json::Value::Bool(true)) {
-                let empty = source
-                    .resolve_sheet(Selector::Position(Position::new(position)))?
-                    .is_some_and(|sheet| source.inner.sheets[sheet].entries.is_empty());
-                if !empty {
-                    return Err(Error::PatchConflict {
-                        operation: "edit cells",
-                        reason: "tab removal precondition requires an empty worksheet",
-                    });
-                }
-            } else {
-                return Err(Error::InvalidData(
-                    "tab removal patch has no content precondition".into(),
-                ));
-            }
-            transaction.remove_sheet(Selector::Position(Position::new(position)))
-        },
-        _ => Err(Error::UnsupportedFeature(
-            "restoring a removed worksheet requires the exact artifact patch".into(),
-        )),
     }
 }
 

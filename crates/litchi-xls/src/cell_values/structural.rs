@@ -111,7 +111,14 @@ pub(super) fn apply(
             links,
         } = change
         {
-            rename_sheet(&mut workbook, source, *sheet, before, after, links)?;
+            rename_sheet(
+                &mut workbook,
+                source,
+                source.inner.sheets[*sheet].workbook_index,
+                before,
+                after,
+                links,
+            )?;
         }
     }
 
@@ -1970,24 +1977,15 @@ fn xf_reference_exists(workbook: &[u8], index: u16) -> Result<bool> {
     Ok(false)
 }
 
-fn rename_sheet(
+pub(super) fn rename_sheet(
     workbook: &mut Vec<u8>,
     source: &super::Snapshot,
-    sheet: usize,
+    workbook_index: usize,
     before: &str,
     after: &str,
     links: &mut super::LinkSpellings,
 ) -> Result<()> {
     validate_sheet_name(after)?;
-    let workbook_index = source
-        .inner
-        .sheets
-        .get(sheet)
-        .ok_or(Error::PatchConflict {
-            operation: "edit cells",
-            reason: "worksheet rename index is stale",
-        })?
-        .workbook_index;
     let bounds = bound_sheets(workbook)?;
     let bound = bounds
         .get(workbook_index)
@@ -2486,13 +2484,24 @@ fn patch_dependencies(
                 )?;
             },
             DCON_REF if position >= globals => {},
-            pivots::TABLE_11 | pivots::TABLE_12 if target.contains(&record.start) => {
-                band::axis::Scan::axis(shift).move_list(
-                    &mut workbook[payload_start..record.end],
-                    &records[position..],
-                    &target_name,
-                    Some(&names),
-                )?;
+            pivots::TABLE_11 | pivots::TABLE_12 => {
+                let p = &mut workbook[payload_start..record.end];
+                let local = target.contains(&record.start);
+                if local {
+                    band::axis::Scan::axis(shift).move_list(
+                        p,
+                        &records[position..],
+                        &target_name,
+                        Some(&names),
+                    )?;
+                }
+                for range in crate::list_object::total_tokens(p, record.kind) {
+                    let tokens = &mut p[range];
+                    patch_3d_references(tokens, &sheets, tab, shift, false, None, edges)?;
+                    if local {
+                        patch_formula_tokens(tokens, shift, edges)?;
+                    }
+                }
             },
             kind @ (SX_VIEW | DCON_REF) => {
                 let on_tab = target.contains(&record.start);

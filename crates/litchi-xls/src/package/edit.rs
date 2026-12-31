@@ -995,6 +995,21 @@ impl Edit {
             .map_err(Error::from)
     }
 
+    /// Copy a sheet within this workbook. Both positions refer to the full tab catalog.
+    ///
+    /// # Errors
+    /// Returns a selector, protection or dependency error if the sheet cannot be duplicated.
+    pub fn copy_sheet(
+        &mut self,
+        from: litchi_core::Position,
+        position: litchi_core::Position,
+        name: &str,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .insert_tab(position, name, Some(from.get()))
+            .map_err(Error::from)
+    }
+
     /// Remove one worksheet or chart tab. Formulas and names keep a
     /// deleted reference and hyperlinks retain their original destinations.
     ///

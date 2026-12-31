@@ -403,6 +403,9 @@ fn one_table_after_formatted_cells_needs_no_trial_replay() {
     use litchi_xls::writer::formatting::ExtendedFormat;
     let mut writer = litchi_xls::Builder::new();
     let sheet = writer.add_worksheet("Data").unwrap();
+    writer
+        .set_column_width(sheet, litchi_xls::writer::Column::new(0).unwrap(), 23.)
+        .unwrap();
     let xf = writer
         .add_cell_format(ExtendedFormat {
             format_index: 2,

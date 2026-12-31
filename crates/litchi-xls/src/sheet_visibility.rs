@@ -180,10 +180,13 @@ impl Snapshot {
     /// Returns an ambiguity error for duplicate case-folded worksheet names.
     /// Positions selecting chart, macro, or module tabs return `None`.
     pub fn worksheet<'a>(&'a self, selector: Selector<'_>) -> Result<Option<Worksheet<'a>>> {
-        Ok(self.resolve(selector)?.map(|index| Worksheet {
-            snapshot: self,
-            index,
-        }))
+        Ok(self
+            .resolve(selector)?
+            .filter(|&index| self.inner.sheets[index].kind == SheetKind::WorksheetOrDialog)
+            .map(|index| Worksheet {
+                snapshot: self,
+                index,
+            }))
     }
 
     /// Starts a detached bounded visibility edit.
@@ -210,12 +213,12 @@ impl Snapshot {
         match selector {
             Selector::Position(position) => {
                 Ok(self.inner.sheets.get(position.get()).and_then(|sheet| {
-                    (sheet.kind == SheetKind::WorksheetOrDialog).then_some(position.get())
+                    (sheet.kind != SheetKind::VbaModule).then_some(position.get())
                 }))
             },
             Selector::Name(name) => {
                 let mut matches = self.inner.sheets.iter().enumerate().filter(|(_, sheet)| {
-                    sheet.kind == SheetKind::WorksheetOrDialog && caseless_eq(&sheet.name, name)
+                    sheet.kind != SheetKind::VbaModule && caseless_eq(&sheet.name, name)
                 });
                 let found = matches.next().map(|(index, _)| index);
                 if matches.next().is_some() {
@@ -346,7 +349,7 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns a missing/ambiguous/non-worksheet selector or finite-bound
+    /// Returns a missing, ambiguous or VBA module selector or finite-bound
     /// refusal without changing the source artifact.
     pub fn set_visibility(
         &mut self,
@@ -357,6 +360,21 @@ impl Edit {
         let sheet = source
             .resolve(selector)?
             .ok_or_else(|| Error::WorksheetNotFound("visibility edit worksheet selector".into()))?;
+        let tab = &source.inner.sheets[sheet];
+        // Chart and macro windows use different selection bits. Their
+        // directory types must agree with the actual substream.
+        let bof = tab.substream_offset as usize;
+        if let Some(kind) = match tab.kind {
+            SheetKind::ChartSheet => Some(0x0020_u16),
+            SheetKind::MacroSheet => Some(0x0040_u16),
+            _ => None,
+        } && source.workbook_stream().get(bof + 6..bof + 8)
+            != Some(kind.to_le_bytes().as_slice())
+        {
+            return Err(Error::InvalidData(
+                "the tab type does not match its BOF record".into(),
+            ));
+        }
         if let Some(change) = self.changes.iter_mut().find(|change| change.sheet == sheet) {
             change.after = visibility;
             if change.before == change.after {
@@ -1293,11 +1311,11 @@ fn certify_workbook_transition(before: &Snapshot, after: &Snapshot) -> Result<()
             ));
         }
         if left.visibility != right.visibility {
-            if left.kind != SheetKind::WorksheetOrDialog {
+            if left.kind == SheetKind::VbaModule {
                 return Err(Error::refused(
                     RefusalKind::UnsupportedOperation,
                     "edit sheet visibility",
-                    "visibility patch targets a non-worksheet owner",
+                    "visibility patch targets a VBA module",
                 ));
             }
             changes

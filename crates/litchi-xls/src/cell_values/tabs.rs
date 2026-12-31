@@ -17,8 +17,10 @@
 //! Sheet references retain their XTI slots, including deleted references.
 //! A surviving formula can still use a name scoped to the removed sheet.
 
+mod copy;
 mod history;
 mod names;
+pub(super) mod patch;
 pub(super) use history::require_untracked;
 mod ranges;
 pub(super) use ranges::Movement;
@@ -76,8 +78,18 @@ pub(super) enum TabChangeKind {
         order: Vec<usize>,
         movement: Movement,
     },
-    /// An empty worksheet inserted at `position`.
-    Insert { position: usize, name: String },
+    /// A new tab, optionally copied from a source catalog position.
+    Insert {
+        position: usize,
+        name: String,
+        copy: Option<usize>,
+    },
+    /// A chart or macro tab has no worksheet index.
+    Rename {
+        position: usize,
+        name: String,
+        links: Box<super::LinkSpellings>,
+    },
     /// The tab at source `position` removed.
     Remove {
         position: usize,
@@ -298,20 +310,28 @@ struct Planned<'a> {
     state: u8,
 }
 
-/// The source-independent template of an inserted empty worksheet.
-pub(super) struct Template {
-    pub(super) stream: Vec<u8>,
-    pub(super) origin: usize,
-}
+mod template;
+pub(super) use template::{Template, empty_worksheet_template};
 
 /// Build the candidate Workbook stream for one tab-structure change.
 pub(super) fn rewrite(
     workbook: &[u8],
     kind: &mut TabChangeKind,
     template: Option<&Template>,
+    source: &super::Snapshot,
 ) -> Result<Vec<u8>> {
     let repaired = crate::sheet_features::repair_legacy_index(workbook);
     let workbook = repaired.as_deref().unwrap_or(workbook);
+    // Excel pads small Workbook streams to the CFB mini-stream cutoff.
+    // This padding belongs after the last EOF, never inside a sheet copy.
+    let (workbook, padding) = if matches!(kind, TabChangeKind::Insert { copy: Some(_), .. })
+        && let Some(at) = workbook.iter().rposition(|&byte| byte != 0)
+        && workbook.get(at..at + 4) == Some(&[0x0a, 0, 0, 0])
+    {
+        workbook.split_at(at + 4)
+    } else {
+        (workbook, &[][..])
+    };
     let (globals_end, tabs) = parse(workbook)?;
     let mut workbook = std::borrow::Cow::Borrowed(workbook);
     let removed = if let TabChangeKind::Remove { position, .. } = kind {
@@ -341,7 +361,23 @@ pub(super) fn rewrite(
         })
     };
     let mut movement = Movement::default();
-    match &*kind {
+    match kind {
+        TabChangeKind::Rename {
+            position,
+            name,
+            links,
+        } => {
+            let mut bytes = workbook.to_vec();
+            super::structural::rename_sheet(
+                &mut bytes,
+                source,
+                *position,
+                &tabs[*position].name,
+                name,
+                links,
+            )?;
+            return Ok(bytes);
+        },
         TabChangeKind::Reorder { order, .. } => {
             if order.len() != old_count {
                 return Err(Error::InvalidData(
@@ -349,7 +385,7 @@ pub(super) fn rewrite(
                 ));
             }
             let mut seen = vec![false; old_count];
-            for &index in order {
+            for &index in order.iter() {
                 if index >= old_count || std::mem::replace(&mut seen[index], true) {
                     return Err(Error::InvalidData(
                         "tab reorder contains an invalid or repeated tab".into(),
@@ -373,10 +409,11 @@ pub(super) fn rewrite(
                 plan.push(source_planned(index)?);
             }
         },
-        TabChangeKind::Insert { position, name } => {
-            let template = template.ok_or_else(|| {
-                Error::InvalidData("tab insertion requires an empty worksheet template".into())
-            })?;
+        TabChangeKind::Insert {
+            position,
+            name,
+            copy,
+        } => {
             if *position > old_count {
                 return Err(Error::refused(
                     RefusalKind::InvalidValue,
@@ -385,26 +422,29 @@ pub(super) fn rewrite(
                 ));
             }
             for index in 0..old_count {
-                if index == *position {
-                    plan.push(Planned {
-                        source: None,
-                        body: bound_sheet_body(name)?,
-                        stream: &template.stream,
-                        stream_origin: template.origin,
-                        state: 0,
-                    });
-                }
                 plan.push(source_planned(index)?);
             }
-            if *position == old_count {
-                plan.push(Planned {
+            let mut body = bound_sheet_body(name)?;
+            let (stream, stream_origin) = if let Some(from) = copy {
+                let tab = tabs
+                    .get(*from)
+                    .ok_or_else(|| Error::WorksheetNotFound("copy source".into()))?;
+                body[5] = tab.kind;
+                (&workbook[tab.start..tab.end], tab.start)
+            } else {
+                let template = template.ok_or(Error::Internal("missing new worksheet template"))?;
+                (template.stream.as_slice(), template.origin)
+            };
+            plan.insert(
+                *position,
+                Planned {
                     source: None,
-                    body: bound_sheet_body(name)?,
-                    stream: &template.stream,
-                    stream_origin: template.origin,
+                    body,
+                    stream,
+                    stream_origin,
                     state: 0,
-                });
-            }
+                },
+            );
         },
     }
     if plan.is_empty() || plan.len() > usize::from(u16::MAX) {
@@ -566,10 +606,15 @@ pub(super) fn rewrite(
     }
 
     let mut charts = crate::chart::RemovedSources::new(&movement.deleted, &internal_books);
+    let mut inserted_at = 0;
     for (slot, planned) in plan.iter().enumerate() {
         let start = output.len();
         charts.append(&mut output, planned.stream)?;
+        if planned.source.is_none() {
+            inserted_at = start;
+        }
         if planned.source.is_none()
+            && template.is_some()
             && let Some(sheet) = tabs.iter().find(|tab| tab.kind == 0)
         {
             crate::sheet_features::edit::inherit_calculation(
@@ -618,6 +663,23 @@ pub(super) fn rewrite(
         let tab = &tabs[*position];
         crate::sheet_features::detach_drawings(&mut output, &workbook[tab.start..tab.end])?;
     }
+    if let TabChangeKind::Insert {
+        position,
+        copy: Some(from),
+        ..
+    } = kind
+    {
+        let tab = &plan[*position];
+        copy::finish(
+            &mut output,
+            *from + usize::from(*position <= *from),
+            *position,
+            tab.body[5],
+            inserted_at,
+            tab.stream.len(),
+        )?;
+    }
+    output.extend_from_slice(padding);
     Ok(output)
 }
 
@@ -867,7 +929,7 @@ pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Re
         .transpose()?;
     if !matches!(
         (tab.kind, substream),
-        (0, Some(WORKSHEET_SUBSTREAM)) | (2, Some(0x0020))
+        (0, Some(WORKSHEET_SUBSTREAM)) | (1, Some(0x0040)) | (2, Some(0x0020))
     ) {
         return Err(Error::refused(
             RefusalKind::UnsupportedOperation,
@@ -904,39 +966,6 @@ pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Re
         }
     }
     Ok(records.iter().any(|r| matches!(r.kind, MSO_DRAWING | OBJ)))
-}
-
-/// Prepare an empty worksheet substream from a freshly authored workbook.
-///
-/// The writer's single default worksheet is the template: its records are
-/// exactly what the complete reader accepts for a new worksheet.  Its
-/// `Window2` is deselected so the inserted tab never joins the selection.
-pub(super) fn empty_worksheet_template() -> Result<Template> {
-    let mut builder = crate::writer::Builder::new();
-    builder.add_worksheet("Sheet1")?;
-    let template_error = |error: crate::package::Error| match error {
-        crate::package::Error::Reader(error) => error,
-        _ => Error::InvalidData("the empty worksheet template could not be authored".into()),
-    };
-    let package = builder.build().map_err(template_error)?;
-    let bytes = package.to_bytes().map_err(template_error)?;
-    let snapshot =
-        super::Snapshot::from_bytes(bytes, litchi_ole_common::object::Limits::default())?;
-    let workbook = snapshot.workbook_stream();
-    let (_, tabs) = parse(workbook)?;
-    let tab = tabs
-        .first()
-        .ok_or_else(|| Error::InvalidData("worksheet template has no tab".into()))?;
-    let mut stream = Vec::new();
-    stream
-        .try_reserve_exact(tab.end - tab.start)
-        .map_err(|_error| Error::Allocation("retaining the worksheet template"))?;
-    stream.extend_from_slice(&workbook[tab.start..tab.end]);
-    window2_flags(&mut stream, 0, WINDOW2_SELECTED | WINDOW2_PAGED)?;
-    Ok(Template {
-        stream,
-        origin: tab.start,
-    })
 }
 
 /// Content fingerprint of a source tab's directory entry and substream.
