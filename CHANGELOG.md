@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In PPT, edit text and formatting inside nested groups. Group frames follow as you move, resize, add or remove drawings. Setting a slide or its copy to Blank now clears an overriding PowerPoint layout.
 - In DOCX, one set can format paragraphs and runs together. Runs added beside a tracked insertion’s runs share its author and revision.
 - DOC paragraphs expose embedded and linked objects as `ole` nodes. Save embedded files or remove inline body objects without deleting storage still in use.
 - PPTX shapes accept text and formatting even without a text body. Slides inherit text frame settings from layouts and masters, and formatting a covered table cell updates the visible cell.

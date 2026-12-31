@@ -495,6 +495,14 @@ impl Slide<'_> {
                 if let Some(a) = anchor {
                     group.set_decoded_bounds(a.left(), a.top(), a.width(), a.height());
                 }
+                use crate::odraw::Flags;
+                group.orientation = (
+                    escher_shape
+                        .props()
+                        .get_int(Id::Rotation)
+                        .unwrap_or_default(),
+                    escher_shape.flags() & (Flags::FLIP_H | Flags::FLIP_V),
+                );
                 group.set_decoded_child_bounds(escher_shape.group_bounds().copied());
                 group.set_powerpoint12_shape_metadata(powerpoint12_shape_metadata);
 
@@ -611,6 +619,8 @@ impl Slide<'_> {
                     escher_shape.native_kind().raw(),
                     escher_shape.props(),
                 );
+                autoshape.newer_preset = matches!(escher_shape.native_kind().raw(), 0 | 100)
+                    && crate::record_wire::has_metro_blob(escher_shape)?;
                 autoshape.set_decoded_text(Self::shape_text(escher_shape, outline, report)?);
                 Ok(Some(ShapeEnum::AutoShape(autoshape)))
             },
