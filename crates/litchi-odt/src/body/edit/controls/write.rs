@@ -1,6 +1,6 @@
 //! Change only current values. A form's reset value is independent in Writer.
 
-use super::super::{BodyEdits, Claim, Splice, apply_attribute, compact_tag, end_tag, open_form};
+use super::super::{BodyEdits, Claim, Splice, apply_attribute, end_tag};
 use super::{Body, Control, NodeId, Ns, Range, Result, invalid, xml};
 use litchi_core::Error;
 
@@ -152,10 +152,12 @@ impl Control {
             },
             None => {},
         }
-        if !changed && name.is_none() {
+        // An explicit value can have the same spelling as the prompt.
+        let fill = self.placeholder && update.value.is_some();
+        if !changed && !fill && name.is_none() {
             return Ok(Vec::new());
         }
-        if changed
+        if (changed || fill)
             && (!self.editable
                 || matches!(
                     self.lock.as_deref(),
@@ -172,10 +174,10 @@ impl Control {
             ));
         }
         let mut splices = Vec::new();
+        if fill {
+            apply_attribute(&mut tag, p, ns, "showing-place-holder", Some("false"));
+        }
         if let Some(text) = display {
-            if self.placeholder {
-                apply_attribute(&mut tag, p, ns, "showing-place-holder", Some("false"));
-            }
             let mut bytes = String::new();
             for (i, part) in text.split('\r').enumerate() {
                 if i > 0 {
@@ -183,28 +185,38 @@ impl Control {
                 }
                 xml::encode_text(&mut bytes, p, part);
             }
+            let mut range = self.display.clone();
             if tag.ends_with("/>") {
-                let mut full = open_form(&compact_tag(&tag, true));
-                full.push_str(&bytes);
-                full.push_str(&end_tag(&tag));
+                // Expand only the closing delimiter. This keeps the original
+                // attribute spelling even when the same set changes the alias.
+                let end = source.end as usize;
                 splices.push(Splice {
-                    range: source.range(),
-                    bytes: full,
+                    range: end - 2..end - 1,
+                    bytes: ">".into(),
                     start_tag: false,
                 });
-                return Ok(splices);
+                range = end - 1..end;
+                splices.push(Splice {
+                    range: end..end,
+                    bytes: end_tag(&tag),
+                    start_tag: false,
+                });
             }
-            // Reuse an enclosing run for mixed text and markup. Wrapping a
-            // second time would turn a plain value into nested rich text.
-            let mut range = self.display.clone();
-            if bytes.contains('<') && !bytes.starts_with('<') {
-                if let Some(span) = &self.span {
-                    let open = compact_tag(&xml[span.start..range.start], true);
-                    bytes = format!("{open}{bytes}{}", &xml[range.end..span.end]);
-                    range = span.clone();
-                } else {
+            // Keep the enclosing run when text precedes a whitespace element.
+            if !bytes.starts_with('<')
+                && let Some(at) = bytes.find('<')
+            {
+                if range.is_empty() {
                     let prefix = p.prefix(Ns::Text);
                     bytes = format!("<{prefix}:span>{bytes}</{prefix}:span>");
+                } else {
+                    let markup = bytes.split_off(at);
+                    splices.push(Splice {
+                        range: range.start..range.start,
+                        bytes,
+                        start_tag: false,
+                    });
+                    bytes = markup;
                 }
             }
             splices.push(Splice {
@@ -214,10 +226,12 @@ impl Control {
             });
         }
         if tag != source.tag(xml) {
-            splices.push(tag_edit(
+            tag_edits(
+                &mut splices,
+                xml,
                 source.start as usize..source.open_end as usize,
                 &tag,
-            ));
+            );
         }
         if let Some(at) = selection {
             for (i, range) in self.options.iter().enumerate() {
@@ -232,18 +246,43 @@ impl Control {
                     "current-selected",
                     Some(if i == at { "true" } else { "false" }),
                 );
-                splices.push(tag_edit(range.clone(), &option));
+                tag_edits(&mut splices, xml, range.clone(), &option);
             }
         }
         Ok(splices)
     }
 }
 
-fn tag_edit(range: Range<usize>, tag: &str) -> Splice {
-    Splice {
-        range,
-        bytes: compact_tag(tag, true),
-        start_tag: !tag.ends_with("/>"),
+// apply_attribute replaces values in place and appends new attributes before
+// the close. Retain the source spelling of every other byte, including spaces
+// a compact authored start tag would have to normalize.
+fn tag_edits(out: &mut Vec<Splice>, xml: &str, range: Range<usize>, tag: &str) {
+    let original = &xml[range.clone()];
+    let mut after = xml::attributes(tag);
+    for (key, before) in xml::attributes(original) {
+        if let Some((_, value)) = after.next()
+            && before != value
+            && let Some((_, slot)) = xml::attribute_span(original, key)
+        {
+            // Include the quotes so even an all-space string is unambiguous.
+            let quote = &original[slot.start - 1..slot.start];
+            out.push(Splice {
+                range: range.start + slot.start - 1..range.start + slot.end + 1,
+                bytes: format!("{quote}{value}{quote}"),
+                start_tag: false,
+            });
+        }
+    }
+    if let Some((key, _)) = after.next()
+        && let Some((pair, _)) = xml::attribute_span(tag, key)
+    {
+        let close = if tag.ends_with("/>") { 2 } else { 1 };
+        let at = range.end - close;
+        out.push(Splice {
+            range: at..at,
+            bytes: tag[pair.start - 1..tag.len() - close].to_owned(),
+            start_tag: false,
+        });
     }
 }
 

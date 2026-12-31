@@ -292,3 +292,40 @@ fn a_packaged_inline_control_keeps_surrounding_embedded_objects() {
     assert_eq!(removed.query("chart").unwrap().count(), 1);
     assert_eq!(removed.query("ole").unwrap().count(), 1);
 }
+
+#[test]
+fn a_matching_prompt_becomes_a_value_without_normalizing_the_tag() {
+    let file = sample("c:showing-place-holder='true'   c:id = '452' ", "First");
+    let edited = verify(&file, TEXT, &[("text", "First")]);
+    assert_eq!(get(&edited, TEXT, "placeholder"), "false");
+    let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap();
+    let expected = xml.replace(
+        "showing-place-holder='true'",
+        "showing-place-holder='false'",
+    );
+    assert_eq!(
+        String::from_utf8(edited.to_bytes().unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn empty_control_expansion_preserves_unrelated_attributes() {
+    let original = sample("c:id = '452'   ", "First");
+    let raw = String::from_utf8(original.to_bytes().unwrap()).unwrap();
+    let empty = raw.replace(">First</c:content-control>", "/>");
+    let src = open_bytes(empty.into_bytes()).unwrap();
+    for pairs in [
+        [("text", "X  Y"), ("alias", "Name")],
+        [("alias", "Name"), ("text", "X  Y")],
+    ] {
+        let file = verify(&src, TEXT, &pairs);
+        assert_eq!(get(&file, TEXT, "text"), "X  Y");
+        assert_eq!(get(&file, TEXT, "alias"), "Name");
+        assert!(
+            String::from_utf8(file.to_bytes().unwrap())
+                .unwrap()
+                .contains("c:id = '452'   >")
+        );
+    }
+}

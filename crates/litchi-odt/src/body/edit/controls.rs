@@ -36,7 +36,6 @@ pub struct Control {
     referenced: bool,
     editable: bool,
     display: Range<usize>,
-    span: Option<Range<usize>>,
     options: Vec<Range<usize>>,
     pub kind: &'static str,
     pub name: Option<String>,
@@ -116,7 +115,6 @@ fn read(body: Body<'_>) -> Result<Vec<Control>> {
             values: Vec::new(),
             result: None,
             options: Vec::new(),
-            span: None,
             display: source.open_end as usize..source.close as usize,
             editable: !yes("readonly")
                 && !yes("disabled")
@@ -251,7 +249,6 @@ impl Control {
                                     )
                                 });
                     }
-                    self.span = Some(range);
                     self.display = inner;
                 },
                 (Ns::Text, b"s" | b"tab" | b"line-break") if raw.ends_with("/>") => {},
