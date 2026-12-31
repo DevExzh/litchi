@@ -36,6 +36,8 @@ impl Parser<'_> {
         } else {
             // Body fields have their own parser group. Its inherited state
             // expires on close and cannot leak into the following run.
+            let standalone = self.current_state()?.revision_type.is_none();
+            let first = self.revisions.len();
             for run in runs {
                 let state = self.current_state_mut()?;
                 let author = run.author.or(removed.author);
@@ -50,6 +52,12 @@ impl Parser<'_> {
                     state.revision_date = date;
                 }
                 self.append_semantic_text(&run.text)?;
+            }
+            // An enclosing revision can also contain ordinary text.
+            if standalone {
+                self.text_provenance
+                    .field_revisions
+                    .extend(first..self.revisions.len());
             }
         }
         Ok(())

@@ -135,6 +135,9 @@ pub(crate) struct TextProvenance {
     pub(crate) discarded_field_result_controls: bool,
     pub(crate) deleted_drawing_text: bool,
     pub(crate) removed_field: bool,
+    /// Body revisions holding the results of deleted fields, in order. They
+    /// lie inside the field's group, apart from the paragraph's own runs.
+    pub(crate) field_revisions: Vec<usize>,
     pub(crate) removed_note: bool,
     pub(crate) removed_comment: bool,
     pub(crate) story_insertions: u32,

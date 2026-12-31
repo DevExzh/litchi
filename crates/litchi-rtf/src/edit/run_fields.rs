@@ -31,20 +31,27 @@ pub(super) fn sources(
     script_edit: bool,
     boundaries: Option<&mut Vec<usize>>,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
-    if !script_edit && !source.revisions().is_empty() && !only_table_marks(source) {
+    if !script_edit && revises_runs(source) {
         return Err(tracked());
     }
     mapped_run_sources(source, boundaries)
 }
 
-fn only_table_marks(package: &Package) -> bool {
-    let marks = &package.model().text_provenance().deleted_table_marks;
-    !marks.is_empty()
-        && marks.len() == package.revisions().len()
-        && package
-            .revisions()
-            .iter()
-            .all(|r| r.revision_type == crate::RevisionType::Deletion && r.content == "\n")
+/// Whether a change covers ordinary runs, other than marks after tables and
+/// the results of deleted fields.
+pub(super) fn revises_runs(package: &Package) -> bool {
+    let provenance = package.model().text_provenance();
+    let count = package.revisions().len() - provenance.field_revisions.len();
+    if count == 0 {
+        return false;
+    }
+    let mut fields = provenance.field_revisions.iter().copied().peekable();
+    count != provenance.deleted_table_marks.len()
+        || package.revisions().iter().enumerate().any(|(i, revision)| {
+            fields.next_if_eq(&i).is_none()
+                && (revision.revision_type != crate::RevisionType::Deletion
+                    || revision.content != "\n")
+        })
 }
 
 pub(super) const fn tracked() -> Error {
@@ -113,7 +120,7 @@ pub(super) fn positions(
 }
 
 pub(super) fn verify(before: &Package, after: &Package) -> Result<(), Error> {
-    if only_table_marks(before) {
+    if !before.revisions().is_empty() && !revises_runs(before) {
         verify_revisions(before, after)?;
     }
     // Replacing earlier text can move a field. Its instruction, cached

@@ -2119,10 +2119,16 @@ fn check_replaced_paragraph(
         ));
     }
     let end = start.saturating_add(paragraph.len());
+    let fields = &candidate.model().text_provenance().field_revisions;
     if candidate
         .revisions()
         .iter()
-        .any(|revision| revision.position < end.max(start + 1) && revision.range_end > start)
+        .enumerate()
+        .any(|(index, revision)| {
+            revision.position < end.max(start + 1)
+                && revision.range_end > start
+                && fields.binary_search(&index).is_err()
+        })
     {
         return Err(Error::unsupported_source(
             "the paragraph has no text run outside a tracked change to take the replacement",

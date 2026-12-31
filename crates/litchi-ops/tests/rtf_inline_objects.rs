@@ -9,6 +9,8 @@ use litchi_ops::{
 
 #[path = "rtf_inline_objects/bookmarks.rs"]
 mod bookmarks;
+#[path = "rtf_inline_objects/deleted_fields.rs"]
+mod deleted_fields;
 #[path = "rtf_inline_objects/fields.rs"]
 mod fields;
 #[path = "rtf_inline_objects/links.rs"]

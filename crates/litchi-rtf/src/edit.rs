@@ -5962,7 +5962,7 @@ fn ordinary_run_insertion_source_offsets(
     let mut paragraph_boundaries = Vec::new();
     let source_runs =
         mapped_run_sources(source, Some(&mut paragraph_boundaries)).map_err(|e| match e {
-            Error::Refused(_) if !source.revisions().is_empty() => run_fields::tracked(),
+            Error::Refused(_) if run_fields::revises_runs(source) => run_fields::tracked(),
             _ => e,
         })?;
     let mut offsets = Vec::new();
