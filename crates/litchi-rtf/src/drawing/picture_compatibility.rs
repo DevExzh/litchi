@@ -40,12 +40,17 @@ impl PictureCompatibilityRecord {
 }
 
 impl crate::model::provenance::TextProvenance {
-    pub(crate) fn pair_pictures(&mut self, pictures: &[crate::Picture<'_>]) {
-        let [.., shape, fallback] = pictures else {
+    pub(crate) fn pair_pictures(
+        &mut self,
+        pictures: &[crate::Picture<'_>],
+        first: usize,
+        second: usize,
+    ) {
+        let (Some(shape), Some(fallback)) = (pictures.get(first), pictures.get(second)) else {
             return;
         };
         let preferred = readable(shape) || !readable(fallback);
-        self.picture_selection.resize(pictures.len() - 2, None);
+        self.picture_selection.resize(first, None);
         self.picture_selection
             .extend([Some(preferred), Some(!preferred)]);
     }

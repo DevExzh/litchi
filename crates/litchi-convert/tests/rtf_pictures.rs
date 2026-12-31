@@ -8,8 +8,9 @@ const PNG: &str = "89504e470d0a1a0a0000000d4948445200000001000000010802000000907
 #[test]
 fn one_picture_per_pair_in_source_order() {
     for first in [PNG, "00", "89504e470d0a1a0a"] {
+        let gap = if first == "00" { "\r\n" } else { "" };
         let source = format!(
-            r"{{\rtf1 A{{\*\shppict{{\pict\pngblip\picwgoal100 {first}}}}}{{\nonshppict{{\pict\pngblip\picwgoal200 {PNG}}}}}B}}"
+            r"{{\rtf1 A{{\*\shppict{{\pict\pngblip\picwgoal100 {first}}}}}{gap}{{\nonshppict{{\pict\pngblip\picwgoal200 {PNG}}}}}B}}"
         );
         let out = convert(source.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
         let pkg = litchi_docx::Package::from_bytes(&out.output).unwrap();
