@@ -1613,9 +1613,10 @@ including those in links, tables, notes, headers, text boxes and comments.
 The first equation is `/equation[1]`. RTF keeps unrecognized equations
 in the file and reports an `error` on the corresponding read-only node.
 Markdown includes supported body equations as LaTeX. When you convert RTF
-to DOCX, DOC or ODT, Litchi carries equations in body paragraphs, ordinary
-table cells, notes, headers and footers into the target format. DOC uses
-embedded equation objects. Conversions from DOCX and ODT to RTF write
+to DOCX or ODT, Litchi carries supported equations in body paragraphs,
+ordinary table cells, notes, headers and footers into the target format.
+DOC keeps equations in body paragraphs as embedded objects and reports
+omissions elsewhere. Conversions from DOCX and ODT to RTF write
 native Word equations where possible. Check the conversion findings for
 approximations, text fallbacks and omissions. Font sizes and spacing can
 change.

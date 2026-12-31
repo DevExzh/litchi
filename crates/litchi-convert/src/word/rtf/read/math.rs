@@ -1,6 +1,7 @@
 //! Lower native math through the same LaTeX representation as DOCX.
 use super::{
-    Budget, Category, Event, Inline, Location, Reason, Recorder, Result, RunProps, push_event,
+    Budget, Category, Event, FileFormat, Inline, Location, Reason, Recorder, Result, RunProps,
+    push_event,
 };
 use litchi_rtf::Package;
 pub(super) use litchi_rtf::math::Story;
@@ -33,6 +34,7 @@ fn equation(latex: String) -> Inline {
 
 pub(super) fn collect(
     source: &Package,
+    target: FileFormat,
     events: &mut Events,
     order: &dyn Fn(usize) -> (usize, usize),
     rec: &Recorder<'_>,
@@ -42,7 +44,13 @@ pub(super) fn collect(
     let mut stories = Stories::default();
     for i in 0..source.equation_count() {
         let body = source.equation_body_anchor(i);
-        let other = source.equation_story_anchor(i);
+        // The DOC writer inserts MTEF objects only in main paragraphs.
+        // Include all other locations in the single omission warning.
+        let other = if target == FileFormat::Doc {
+            None
+        } else {
+            source.equation_story_anchor(i)
+        };
         if (body.is_some() || other.is_some())
             && let Some(xml) = source.equation_omml(i, limits.max_input_bytes())
             && let Ok(latex) = litchi_equation::omml_to_latex(&xml, limits)

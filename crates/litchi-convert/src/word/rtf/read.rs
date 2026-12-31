@@ -602,6 +602,7 @@ pub(super) fn lower(
     let mut events = Vec::new();
     let mut math = math::collect(
         source,
+        target,
         &mut events,
         &|zone| order(Anchor::Equation, zone),
         rec,
