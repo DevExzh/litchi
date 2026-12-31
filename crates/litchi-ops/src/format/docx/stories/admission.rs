@@ -87,6 +87,15 @@ pub(super) fn check<'a>(
                     super::styles::install(opc.as_deref_mut(), key, None, &mut warnings, false)?;
                 }
             },
+            "settings" if key == kind && seen.contains("styles") => {
+                super::styles::install(
+                    opc.as_deref_mut(),
+                    key,
+                    Some(value),
+                    &mut warnings,
+                    append,
+                )?;
+            },
             "styles" | "theme" if key == kind && seen.contains("styles") => {
                 let xml = graph.check(key, value, lists)?;
                 merged += super::styles::install(

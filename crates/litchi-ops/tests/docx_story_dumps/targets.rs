@@ -383,3 +383,17 @@ fn best_effort_keeps_ordinary_tables_beside_incoming_notes_and_pictures() {
         assert!(xml(change.file(), MAIN).contains("</w:tbl>"), "{path}");
     }
 }
+
+#[test]
+fn edited_setting_survives_source_compatibility_mode() {
+    let target = blank()
+        .set("/", Props::from_wire([("compatibility.mode", "12")]))
+        .unwrap();
+    let dump = sample("microsoft-office/word/word-tables-layout.docx")
+        .dump()
+        .unwrap();
+    for mode in BOTH {
+        let (copy, _) = checked(&target, dump.items(), mode);
+        assert!(parts(&copy, "word/settings.xml") == parts(&target, "word/settings.xml"));
+    }
+}

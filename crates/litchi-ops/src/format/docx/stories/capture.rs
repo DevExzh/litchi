@@ -364,7 +364,7 @@ impl Stories {
     }
 
     #[inline(never)]
-    fn push(&mut self, key: String, value: String) -> Result<()> {
+    pub(super) fn push(&mut self, key: String, value: String) -> Result<()> {
         self.bytes += key.len() + value.len();
         if self.bytes > LIMIT {
             return Err(invalid());

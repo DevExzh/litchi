@@ -109,9 +109,7 @@ impl Stories {
                     return Ok(());
                 },
             };
-            if self.headers && prefs.flag("evenAndOddHeaders") == Some(true) {
-                self.settings.push(Key::wire("evenAndOddHeaders"), true);
-            }
+            let even = self.headers && prefs.flag("evenAndOddHeaders") == Some(true);
             // Word uses the mode to position table borders and balance
             // columns, even with identical style and section markup.
             // Removing the settings part already restores Word's implicit
@@ -120,10 +118,16 @@ impl Stories {
             if selection.styled() && self.props.get(Key::wire("settings")).is_none() && mode != "14"
             {
                 if litchi_docx::document::Setting::compatibility_mode(&mode).is_ok() {
-                    self.settings.push(Key::wire("compatibility.mode"), mode);
+                    // These are template defaults. Sending an unconditional
+                    // set before the import would override a customized target.
+                    let value = if even { format!("{mode},even") } else { mode };
+                    return self.push("settings".into(), value);
                 } else {
                     losses.mode = true;
                 }
+            }
+            if even {
+                self.settings.push(Key::wire("evenAndOddHeaders"), true);
             }
         }
         Ok(())
@@ -160,7 +164,25 @@ pub(super) fn install(
             }
             ("theme/theme1.xml", rt::THEME)
         },
-        _ => ("settings.xml", rt::SETTINGS),
+        _ => {
+            if let Some(value) = xml {
+                use litchi_docx::document::Setting;
+                let mode = value.strip_suffix(",even").unwrap_or(value);
+                let mode_setting = Setting::compatibility_mode(mode)
+                    .map_err(|_| error(key, "invalid Word compatibility mode"))?;
+                if opc.is_none() || append {
+                    return Ok(0);
+                }
+                let mut edit = litchi_docx::Package::new()?.edit()?;
+                let preferences = [mode_setting, Setting::Toggle("evenAndOddHeaders", true)];
+                edit.set_preferences(&preferences[..1 + usize::from(mode != value)])?;
+                data = Some(
+                    edit.part_payload("/word/settings.xml")?
+                        .ok_or_else(super::invalid)?,
+                );
+            }
+            ("settings.xml", rt::SETTINGS)
+        },
     };
     let Some(opc) = opc else { return Ok(0) };
     let fresh = litchi_docx::Package::new()?;
