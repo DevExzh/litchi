@@ -254,3 +254,30 @@ fn markers_outside_a_table_do_not_enter_its_grid() {
         "{xml}"
     );
 }
+
+#[test]
+fn moving_between_the_same_neighbours_preserves_exterior_markers_byte_for_byte() {
+    let start = r#"<w:bookmarkStart w:id="4" w:name="BM"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="4"/>"#;
+    for block in [
+        format!("{start}{}{end}", paragraph("b")),
+        format!(
+            "{}{end}",
+            paragraph("b").replace("<w:p>", &format!("<w:p>{start}"))
+        ),
+    ] {
+        let f = document(&format!("{}{block}{}", paragraph("A"), paragraph("C")));
+        for placement in [r#""after":"/body/p[1]""#, r#""before":"/body/p[3]""#] {
+            let json = format!(r#"[{{"command":"move","path":"/body/p[2]",{placement}}}]"#);
+            let input = super::items(&json);
+            let result = f.apply(&input[0]).unwrap();
+            assert!(!result.value().changed, "{json}");
+            assert_eq!(result.file().to_bytes().unwrap(), f.to_bytes().unwrap());
+            for mode in [super::BatchMode::Atomic, super::BatchMode::BestEffort] {
+                let result = f.batch(&input, mode).unwrap();
+                assert!(!super::applied(&result.value()[0]).changed);
+                assert_eq!(result.file().to_bytes().unwrap(), f.to_bytes().unwrap());
+            }
+        }
+    }
+}

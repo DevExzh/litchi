@@ -495,7 +495,7 @@ impl Docx {
             Some(&placement),
             snapshot_budget,
         )? {
-            return cut.move_block(self, &node, &placement, snapshot_budget);
+            return cut.move_block(self, editor, &node, &placement, snapshot_budget);
         }
         let selection = match Selection::from_node(&node) {
             Ok(selection) => selection,

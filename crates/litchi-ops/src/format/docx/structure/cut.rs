@@ -8,7 +8,7 @@ use super::super::{
 };
 use super::transfer;
 use super::transfer::refusal;
-use super::{Placement, Result, Selection, body_insertion_limit, move_anchor, resolve_path};
+use super::{Placement, Result, Selection, move_anchor};
 use crate::{Code, Error};
 use litchi_core::xml::ReaderOrigin;
 use litchi_docx::document::{BodyAnchor, BodyBlock, ElementPath, ElementStep, Snapshot};
@@ -44,7 +44,7 @@ enum Slot {
 pub(super) struct Cut {
     pub(super) prepared: Commit,
     paths: [ElementPath; 2],
-    before: Option<BodyAnchor>,
+    body: Option<(litchi_core::Position, BodyAnchor)>,
     boundaries: [Boundary; 2],
 }
 
@@ -74,13 +74,17 @@ impl Cut {
             element_path(first)?,
             second.map(element_path).transpose()?.unwrap_or_default(),
         ];
-        let slot = if let Some(placement) = placement
+        let body = if let Some(placement) = placement
             && let Ok(Selection::Paragraph(pos)) = Selection::from_node(first)
             && let Ok(anchor) = move_anchor(doc, first, pos, placement)
         {
-            source.paste_boundary(anchor)?
+            Some((pos, anchor))
         } else {
             None
+        };
+        let slot = match body {
+            Some((_, anchor)) => source.paste_boundary(anchor)?,
+            None => None,
         };
         let mut boundaries = Default::default();
         let Some(after) = cut(
@@ -106,7 +110,12 @@ impl Cut {
             prepared,
             paths,
             boundaries,
-            before: slot.map(|(_, p)| BodyAnchor::Before(BodyBlock::Paragraph(p))),
+            body: body.map(|(pos, anchor)| {
+                (
+                    pos,
+                    slot.map_or(anchor, |(_, p)| BodyAnchor::Before(BodyBlock::Paragraph(p))),
+                )
+            }),
         }))
     }
 
@@ -168,35 +177,16 @@ impl Cut {
     pub(super) fn move_block(
         self,
         doc: &Docx,
+        original: DocxEditor,
         node: &Node<'_>,
         placement: &Placement<'_>,
         budget: usize,
     ) -> Result<Commit> {
         let file = self.prepared.file();
         let mut path;
-        let moved = if let Ok(Selection::Paragraph(pos)) = Selection::from_node(node)
-            && let Ok(anchor) = move_anchor(doc, node, pos, placement)
-            && let Some(block) = node.block()?
-        {
-            let from = block.position().get();
-            let unchanged = match placement {
-                Placement::Start => from == 0,
-                Placement::Position(at) | Placement::Into(_, Some(at)) => at.get() == from,
-                Placement::Before(p) | Placement::After(p) => {
-                    let after = usize::from(matches!(placement, Placement::After(_)));
-                    resolve_path(doc, p)?
-                        .block()?
-                        .is_some_and(|b| (from..=from + 1).contains(&(b.position().get() + after)))
-                },
-                Placement::End | Placement::Into(_, None) => {
-                    body_insertion_limit(&super::super::nav::load_body(doc)?) == from + 1
-                },
-            };
-            if unchanged {
-                return WorkEdit::from(doc.edit_with_snapshot_budget(budget)?)?.commit(doc);
-            }
+        let moved = if let Some((pos, anchor)) = self.body {
             let mut edit = WorkEdit::from(file.edit_with_snapshot_budget(budget)?)?;
-            let position = edit.move_paragraph(pos, self.before.unwrap_or(anchor))?;
+            let position = edit.move_paragraph(pos, anchor)?;
             path = ElementPath::new([ElementStep::Paragraph(position)]);
             edit.commit(file)?
         } else {
@@ -209,6 +199,12 @@ impl Cut {
                 Some(&mut path),
             )?
         };
+        // Only the native move knows whether detaching the external markers
+        // left the destination at the original slot. Discard preparation in
+        // that case, even if it has already changed the marker locations.
+        if moved.operations() == 0 {
+            return WorkEdit::from(original)?.commit(doc);
+        }
         self.finish(moved, Some(path), budget)
     }
 }
