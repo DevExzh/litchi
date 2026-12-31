@@ -71,3 +71,40 @@ fn date_time_and_decimal_codes_survive_dump_and_replay() {
         }
     }
 }
+
+#[test]
+fn three_hundred_base_styles_share_one_publication() {
+    use std::fmt::Write;
+    let mut styles = String::new();
+    let mut rows = String::new();
+    for i in 0..300 {
+        write!(styles,r##"<style:style style:name="c{i}" style:family="table-cell"><style:table-cell-properties fo:background-color="#{i:06x}"/></style:style>"##).unwrap();
+        write!(rows,r#"<table:table-row><table:table-cell table:style-name="c{i}" office:value-type="float" office:value="{i}"/></table:table-row>"#).unwrap();
+    }
+    let xml = format!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="S">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let file = super::structure::packed(&xml).must();
+    let change = props! {Key::wire("font.bold")=>true,Key::wire("numberformat")=>"0.00"};
+    let edit = file.edit(|tx| tx.set("/S/A1:A300", change.clone())).must();
+    let after = edit.file();
+    assert_eq!(
+        part(after, "content.xml")
+            .matches("<number:number-style")
+            .count(),
+        1
+    );
+    for i in 1..=300 {
+        let path = format!("/S/A{i}");
+        assert_eq!(prop(after, &path, "font.bold").as_deref(), Some("true"));
+        assert_eq!(prop(after, &path, "fill"), prop(&file, &path, "fill"));
+    }
+    assert_eq!(
+        after.set("/S/A1:A300", change).must().to_bytes().must(),
+        after.to_bytes().must()
+    );
+    assert_eq!(
+        edit.patch().inverse().apply(after).must().to_bytes().must(),
+        file.to_bytes().must()
+    );
+}

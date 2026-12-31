@@ -173,6 +173,8 @@ pub struct CellFormats {
     common: BTreeMap<String, usize>,
     styles: Vec<Style>,
     numbers: BTreeMap<String, Option<&'static str>>,
+    /// Name and markup without the name of styles derived but not yet stored.
+    derived: Vec<(String, String)>,
 }
 
 /// A cell style and its indexed inheritance chain.
@@ -785,7 +787,7 @@ impl CellFormats {
     }
 
     pub(crate) fn derive(
-        &self,
+        &mut self,
         xml: &str,
         base: Option<&str>,
         cell: &CellProperties,
@@ -832,7 +834,10 @@ impl CellFormats {
                 match self.numbers.get(&name) {
                     Some(Some(held)) if *held == CODES[index] => {},
                     Some(_) => continue,
-                    None => data = data_markup(&name, CODES[index])?,
+                    None => {
+                        data = data_markup(&name, CODES[index])?;
+                        self.numbers.insert(name.clone(), Some(CODES[index]));
+                    },
                 }
                 node.data_style = Some(name);
                 break;
@@ -875,13 +880,18 @@ impl CellFormats {
                 return Ok((held.node.name.clone(), None));
             }
         }
-        for i in 1..=self.styles.len() + 1 {
+        let body = markup(&node, padding, &attrs)?;
+        if let Some((name, _)) = self.derived.iter().find(|(_, held)| *held == body) {
+            return Ok((name.clone(), None));
+        }
+        for i in self.derived.len() + 1..=self.derived.len() + self.styles.len() + 1 {
             node.name = format!("LitchiCell{i}");
-            if self.get(&node.name).is_none() {
+            if self.get(&node.name).is_none() && !self.derived.iter().any(|d| d.0 == node.name) {
                 break;
             }
         }
         data.push_str(&markup(&node, padding, &attrs)?);
+        self.derived.push((node.name.clone(), body));
         Ok((node.name, Some(data)))
     }
 }

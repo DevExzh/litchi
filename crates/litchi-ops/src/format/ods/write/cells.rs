@@ -771,6 +771,7 @@ pub(super) fn set_cells(
     if !assignments.format.is_empty() {
         // Resolve each distinct original base once, including inherited row
         // and column styles. None means this base already has the requested values.
+        let mut formats = Vec::new();
         let sheets = file.worksheets()?;
         for (sheet, coords) in cell_coordinates(targets, limits)? {
             let data = sheets.get(sheet as usize).ok_or_else(node::missing_sheet)?;
@@ -788,27 +789,28 @@ pub(super) fn set_cells(
                     continue;
                 };
                 splice = format.extended;
-                let edit = match &mut staged {
-                    Some(edit) => edit,
-                    None => staged.insert(file.leaf_edit()?),
-                };
-                let name = edit
-                    .ensure_cell_format_with(
-                        base,
-                        &format.cell,
-                        &format.text,
-                        &format.attrs,
-                        format.number.as_deref(),
-                    )
-                    .map_err(|e| {
-                        let key = assignments.format[0].1;
-                        let wire = props
-                            .iter()
-                            .find(|(k, _)| k.as_str().eq_ignore_ascii_case(key))
-                            .map_or(key, |(k, _)| k.as_str());
-                        odf_leaf(e, Code::UnsupportedProperty).with_property_wire(wire)
-                    })?;
-                styles.insert(slot, (base, Some(name)));
+                styles.insert(slot, (base, Some(String::new())));
+                formats.push((base, format));
+            }
+        }
+        if !formats.is_empty() {
+            let requests: Vec<_> = formats
+                .iter()
+                .map(|(base, f)| (*base, &f.cell, &f.text, &f.attrs[..], f.number.as_deref()))
+                .collect();
+            let edit = staged.insert(file.leaf_edit()?);
+            let names = edit.ensure_cell_formats(&requests).map_err(|e| {
+                let key = assignments.format[0].1;
+                let wire = props
+                    .iter()
+                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(key))
+                    .map_or(key, |(k, _)| k.as_str());
+                odf_leaf(e, Code::UnsupportedProperty).with_property_wire(wire)
+            })?;
+            for ((base, _), name) in formats.iter().zip(names) {
+                if let Ok(i) = styles.binary_search_by_key(base, |pair| pair.0) {
+                    styles[i].1 = Some(name);
+                }
             }
         }
     }
