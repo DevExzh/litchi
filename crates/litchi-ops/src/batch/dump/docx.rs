@@ -635,7 +635,17 @@ pub(super) fn document(
         && !out.docx_tables.entries.is_empty()
         && history::tables_exceed(&out.items)
     {
-        packed(out, doc, root, Selection::Tables)?;
+        // Each list reference closes a best-effort append group. When
+        // tables alone do not suffice, keep those paragraphs with them.
+        if !packed(out, doc, root, Selection::Tables { lists: false })?
+            && out.items.iter().any(|i| {
+                i.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("numId")).is_some())
+            })
+        {
+            packed(out, doc, root, Selection::Tables { lists: true })?;
+        }
     }
     if styled {
         warn(out, "dump could not import DOCX table style borders, shading, cell margins, conditional formatting and default typography together".into());

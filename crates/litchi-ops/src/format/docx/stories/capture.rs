@@ -18,7 +18,9 @@ pub(crate) enum Selection {
     #[default]
     All,
     /// Include the ordinary tables too when their cell commands cannot fit.
-    Tables,
+    Tables {
+        lists: bool,
+    },
     /// Keep style-dependent tables free of the table writer's direct borders.
     Styled,
     Anchors,
@@ -92,7 +94,7 @@ impl Stories {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
         let enabled = selection != Selection::None;
-        let tables = matches!(selection, Selection::Tables | Selection::Styled);
+        let tables = matches!(selection, Selection::Tables { .. } | Selection::Styled);
         let mut index = 1;
         let mut selected = Vec::new();
         let mut has_anchors = false;
@@ -117,10 +119,13 @@ impl Stories {
             losses.independent |= independent;
             let selected_block = match selection {
                 Selection::All => present != 0,
-                Selection::Tables | Selection::Styled => {
+                Selection::Tables { .. } | Selection::Styled => {
                     present != 0
                         || block.kind() == BlockKind::Table
                         || section && selection == Selection::Styled
+                        || matches!(selection, Selection::Tables { lists: true })
+                            && block.kind() == BlockKind::Paragraph
+                            && memchr::memmem::find(xml, b"numPr").is_some()
                 },
                 Selection::Anchors => flags != 0,
                 Selection::Independent => independent,
@@ -162,10 +167,10 @@ impl Stories {
         // the anchors. A separate import never includes the parts.
         stories.selection = match selection {
             Selection::All if !losses.additional => Selection::Anchors,
-            Selection::All | Selection::Tables | Selection::Styled if !has_anchors => {
+            Selection::All | Selection::Tables { .. } | Selection::Styled if !has_anchors => {
                 Selection::Independent
             },
-            Selection::Tables | Selection::Styled => Selection::All,
+            Selection::Tables { .. } | Selection::Styled => Selection::All,
             _ => selection,
         };
         if !selected.is_empty()

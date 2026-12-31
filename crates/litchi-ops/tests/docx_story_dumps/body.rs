@@ -370,3 +370,20 @@ fn plain_short_rows_can_overflow_history_without_any_spans() {
         assert_eq!(s.matches(">plain<").count(), 2400);
     });
 }
+
+#[test]
+fn numbered_paragraphs_travel_with_tables_when_both_exhaust_history() {
+    let paragraph = format!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        "word ".repeat(240)
+    );
+    let table = "<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>";
+    let source = body(&format!("{table}{}", paragraph.repeat(5)).repeat(170));
+    let dump = source.dump().unwrap();
+    assert!(dump.items().len() < 100);
+    both(&source, |s| {
+        assert_eq!(s.matches("</w:tbl>").count(), 170);
+        assert_eq!(s.matches("<w:numPr>").count(), 850);
+        assert_eq!(s.matches("word ").count(), 850 * 240);
+    });
+}
