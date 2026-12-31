@@ -108,16 +108,30 @@ fn edits_respect_label_and_geometry_positions_and_leave_notes_untouched() {
 #[test]
 fn insert_missing_labels_and_replay_on_a_text_frame() {
     let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
-    let source = deck(&format!(r#"<text:p>A</text:p>{GEOMETRY}"#));
+    let source = deck(&format!(
+        r#"<svg:title>Foreign</svg:title><text:p>A</text:p>{GEOMETRY}"#
+    ))
+    .replacen(
+        "office:version=",
+        r#"xmlns:pos="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="#,
+        1,
+    )
+    .replacen(
+        "<d:custom-shape ",
+        r#"<d:custom-shape xmlns:svg="urn:foreign" "#,
+        1,
+    )
+    .replace(" svg:", " pos:");
     for file in presentations(&source) {
         let edit = file
             .apply(set(&[("description", "Details"), ("title", "Arrow")]))
             .unwrap();
         let data = xml(edit.file());
+        check(edit.file(), SHAPE, "title", "Arrow");
+        check(edit.file(), SHAPE, "description", "Details");
+        assert!(data.contains(">Arrow</svg:title><svg:desc"), "{data}");
         assert!(
-            data.contains(
-                "<svg:title>Arrow</svg:title><svg:desc>Details</svg:desc><text:p>A</text:p>"
-            ),
+            data.contains(">Details</svg:desc><svg:title>Foreign</svg:title><text:p>A</text:p>"),
             "{data}"
         );
         let dump = edit.file().dump().unwrap();
@@ -219,7 +233,8 @@ fn frame_labels_follow_content_and_preserve_opaque_children() {
         ));
     for file in presentations(&data) {
         let edit = file.apply(set(&[("description", "New")])).unwrap();
-        assert!(xml(edit.file()).contains("</d:text-box><svg:desc>New</svg:desc>"));
+        assert!(xml(edit.file()).contains("</d:text-box><svg:desc"));
+        check(edit.file(), SHAPE, "description", "New");
         for path in ["/slide[1]/picture[1]", "/slide[1]/table[1]"] {
             let mut item = set(&[("aLt", "Replacement"), ("name", "Frame")]);
             item.path = Some(path.into());

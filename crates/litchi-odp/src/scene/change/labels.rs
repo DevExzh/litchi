@@ -2,7 +2,7 @@
 use super::{
     Encoded, Fragment, Object, ObjectKind, Planner, Result, escape_attribute, missing, unsupported,
 };
-use crate::scene::parts;
+use crate::scene::{FrameContent, parts};
 
 impl Object {
     /// Whether the SVG title and description, respectively, can be
@@ -36,9 +36,13 @@ impl Planner<'_> {
                     },
                 )?;
             } else {
-                let (svg, binding) = match &self.scene.prefixes.svg {
-                    Some(prefix) => (prefix.as_str(), ""),
-                    None => (
+                // A group or shape can shadow the root's SVG prefix.
+                // Keep the existing picture and table alt markup.
+                let (svg, binding) = match (&self.scene.prefixes.svg, shape.content()) {
+                    (Some(prefix), FrameContent::Image | FrameContent::Table) => {
+                        (prefix.as_str(), "")
+                    },
+                    _ => (
                         "svg",
                         r#" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#,
                     ),
