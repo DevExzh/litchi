@@ -22,19 +22,20 @@
 //! | `move` | `table` within its sheet | `edit_table_order` |
 //! | `add`/`remove` | `sheet` | `edit_sheet_lifecycle` (+ `edit_sheet_order` for a position) |
 //! | `add`/`remove` | `table` | `edit_table_lifecycle` (+ `edit_table_order` for a position) |
+//! | `set` | `row` height or `col` width | `with_table_dimension_sizes` |
 //! | `add`/`remove` | `row`/`col` of a table | `edit_table_topology` |
 //! | `swap` | two `sheet`s | two `edit_sheet_order` moves |
 //! | `swap` | two `table`s of one sheet | two `edit_table_order` moves |
 //! | `swap` | two `table`s of two sheets | two `edit_table_relocation`s, then two `edit_table_order` moves (two tables of one name pass through a temporary `edit_names` rename) |
 //!
 //! Rows and columns are addressed by position, `/sheet[N]/table[M]/row[K]`
-//! and `col[K]`; the tree does not list them (a table's `rowCount` and
-//! `columnCount` give their extent).
+//! and `col[K]`. Their sizes are explicit overrides in points.
 
 mod assignment;
 use assignment::cached_formula_write;
 pub(crate) mod coalesce;
 mod commit;
+mod dimensions;
 mod typed;
 pub(crate) use commit::commit_cells;
 pub(crate) mod import;
@@ -205,11 +206,11 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         subject: Subject::OperationWire {
             verb: "set",
             element: "row",
-            context: "height and visibility",
+            context: "row and column visibility",
         },
         code: Code::UnsupportedCapability,
         follow_up: "not supported yet",
-        reason: "rows and columns are structural only here: their sizes and hidden states are not wired to the leaf's dimension transaction",
+        reason: "user-hidden rows and columns require updating the visibility state of each axis by its stable identifier",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -289,7 +290,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Table],
             &[],
             &["/sheet[N]/table[N]/row[N]"],
-            &[],
+            &dimensions::ROW,
         ),
         element(
             Kind::Column,
@@ -298,7 +299,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Table],
             &[],
             &["/sheet[N]/table[N]/col[N]"],
-            &[],
+            &dimensions::COLUMN,
         ),
         element(
             Kind::Chart,
@@ -327,7 +328,7 @@ impl Flavor for Numbers {
 
 /// The elements each write verb accepts.
 pub(crate) static WRITES: super::Writes = super::Writes {
-    settable: &["cell", "sheet", "table", "chart"],
+    settable: &["cell", "sheet", "table", "chart", "row", "col"],
     addable: &["col", "mergeCell", "row", "sheet", "table"],
     removable: &["cell", "col", "mergeCell", "row", "sheet", "table"],
     movable: &["sheet", "table"],
@@ -717,7 +718,7 @@ pub(crate) fn build_charts(package: &Package, sheet_index: usize) -> Result<supe
 /// below the cell count is the table's `i`-th stored cell in row-major
 /// order, the slots past it its merged ranges, then its rows and its
 /// columns (`add` and `remove` address them as `row[N]` and `col[N]`, and
-/// their items are built together on the first read of one). A cell step
+/// each item is built on its first read). A cell step
 /// looks its cell up in the leaf's sorted cell list, so `get` of one cell
 /// builds one item.
 pub(crate) struct Cells {
@@ -731,7 +732,7 @@ pub(crate) struct Cells {
     /// The row and column counts.
     axes: [u32; 2],
     /// The row items, then the column items.
-    axis_items: std::sync::OnceLock<Box<[super::tree::Item]>>,
+    axis_items: std::sync::OnceLock<Box<dimensions::Axes>>,
     /// The table's cell comments, read on the first cell item:
     /// `(position, text)` in row-major order.
     comments: std::sync::OnceLock<Option<Box<[(At, String)]>>>,
@@ -865,39 +866,10 @@ impl Cells {
             let merge = (slot - cells) as usize;
             self.merges[merge].get_or_init(|| Box::new(self.merge(merge)))
         } else {
-            &self.axis_items.get_or_init(|| self.axis_items())[(slot - start) as usize]
+            self.axis_items
+                .get_or_init(|| Box::new(dimensions::Axes::new(file, self)))
+                .item(file, self, slot - start)
         }
-    }
-
-    /// The row items, then the column items.
-    fn axis_items(&self) -> Box<[super::tree::Item]> {
-        let [rows, columns] = self.axes;
-        let axis = |kind: Kind, index: u32| {
-            let mut path = Vec::with_capacity(self.path.len() + 1);
-            path.extend_from_slice(&self.path);
-            path.push(PathStep::at(
-                crate::path::navigate::ElementKind::name(kind),
-                Position::new(index as usize),
-            ));
-            let mut item = super::tree::Item::detached(
-                &SPEC.elements[kind as usize],
-                path.into_boxed_slice(),
-                index,
-            );
-            let (row, column) = if matches!(kind, Kind::Row) {
-                (index as usize, 0)
-            } else {
-                (0, index as usize)
-            };
-            item.draft::<Kind>()
-                .leaf([self.sheet, self.table, row, column])
-                .done();
-            item
-        };
-        (0..rows)
-            .map(|row| axis(Kind::Row, row))
-            .chain((0..columns).map(|column| axis(Kind::Column, column)))
-            .collect()
     }
 
     fn cell(&self, file: &Iwork, slot: u32) -> super::tree::Item {
@@ -1342,6 +1314,13 @@ pub(crate) fn set(
     match &targets {
         Targets::EmptyCell(_) => super::write::check_assignments(props, "cell", CELL_PROPS)?,
         Targets::Nodes(nodes) => super::write::check_targets(props, nodes)?,
+    }
+    if let Targets::Nodes(nodes) = &targets
+        && nodes
+            .first()
+            .is_some_and(|node| matches!(node.kind(), "row" | "col"))
+    {
+        return dimensions::set(file, package, nodes, props, limits);
     }
     let cached_formula = match &targets {
         Targets::EmptyCell(_) => cached_formula_write(props, &targets)?,
