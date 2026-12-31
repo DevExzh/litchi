@@ -173,13 +173,13 @@ parent to add a shape, connector or picture. Removing one of the last two
 members dissolves the group and puts the remaining drawing in its place.
 Ungroup first to edit individual paragraphs, runs or links. For newer
 presets stored with a fallback outline, you can move, resize and restack
-the member. Use PowerPoint to change its appearance or text without
-losing the preset.
+the member. Use PowerPoint to rename it or change its appearance or text.
+These edits in the binary file would replace the preset with its outline.
 
-Dumps can recreate flat groups of shapes and connectors, including rotated members. They warn
-when they skip a nested, rotated or mirrored group or one containing a
-picture. Near the replay limit, dumps give tables and pictures priority
-and report how many groups they leave out.
+Dumps can recreate flat groups of shapes and connectors, including
+rotated members. They warn when they skip a nested, rotated or mirrored
+group or one containing a picture. Near the replay limit, dumps give
+tables and pictures priority and report how many groups they leave out.
 
 ```sh
 litchi add deck.ppt '/slide[1]' --type group --prop 'shapes=1,/slide[1]/picture[1]' --prop name=Logo
@@ -204,7 +204,7 @@ you can remove separately at `/slide[1]/shape[1]/paragraph[1]/linebreak[1]`.
 In a binary PPT file, set `zorder` with other properties of one drawing.
 Position 1 is at the back (the bottom of PowerPoint’s Selection Pane).
 All drawing types count together. A group counts once on the slide, and
-its members have their own order. For example, to send a member to the
+its members have their own order. For example, to send a text box to the
 back of its group and rename it, use
 
 ```sh
