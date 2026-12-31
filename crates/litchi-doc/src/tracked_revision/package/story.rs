@@ -181,6 +181,10 @@ impl RevisionEditor {
     /// The review inventory stops at the end of the body. Inspect the
     /// current pieces for destructive edits in subsequent stories.
     pub(crate) fn deletes_tracked_text(&self, start: u32, end: u32) -> Result<bool> {
+        self.story_revisions(start, end, false)
+    }
+
+    pub(crate) fn story_revisions(&self, start: u32, end: u32, insertions: bool) -> Result<bool> {
         if start >= end || end <= self.main_ccp {
             return Ok(false);
         }
@@ -190,11 +194,15 @@ impl RevisionEditor {
                 if run.start >= to {
                     break;
                 }
-                let flag = crate::sprm_operations::SPRM_C_F_RMARK_DEL.to_le_bytes();
-                if run.grpprl.windows(2).any(|bytes| bytes == flag)
-                    && revision_flags(&strict_sprms(&run.grpprl)?)?.1
-                {
-                    return Ok(true);
+                use crate::sprm_operations::{SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL};
+                if run.grpprl.windows(2).any(|bytes| {
+                    bytes == SPRM_C_F_RMARK_DEL.to_le_bytes()
+                        || insertions && bytes == SPRM_C_F_RMARK.to_le_bytes()
+                }) {
+                    let (inserted, deleted) = revision_flags(&strict_sprms(&run.grpprl)?)?;
+                    if deleted || insertions && inserted {
+                        return Ok(true);
+                    }
                 }
             }
         }

@@ -293,7 +293,7 @@ fn text_box_objects_are_numbered_within_their_own_box() {
         assert_eq!(property(&file, path, "width"), width);
         assert!(annotated.contains(&format!("[{path}] Excel.Sheet.12")));
         let error = file.remove(path).unwrap_err();
-        assert!(error.message().contains("outside the DOC body"), "{error}");
+        assert!(error.message().contains("DOC text boxes"), "{error}");
     }
     let first = file.get("/body/textbox[1]").unwrap();
     assert_eq!(first.view().child_count().unwrap(), Some(2));
@@ -376,5 +376,63 @@ fn tracked_object_removal_identifies_the_overlapping_revision() {
         assert_eq!(best.file().query("ole").unwrap().count(), 5);
         let undone = best.patch().inverse().apply(best.file()).unwrap();
         assert!(undone.to_bytes().unwrap() == BOXES);
+    }
+}
+
+#[test]
+fn remove_story_objects_without_disturbing_the_table_or_header_text_box() {
+    const SOURCE: &[u8] = include_bytes!("../../../test-data/ole/doc/objects/graph.doc");
+    let paths = [
+        "/header[2]/p[1]/ole[1]",
+        "/footer[2]/p[1]/ole[1]",
+        "/footnote[1]/p[1]/ole[1]",
+        "/endnote[1]/p[1]/ole[1]",
+        "/comments/comment[1]/p[1]/ole[1]",
+    ];
+    let source = open_bytes(SOURCE.to_vec()).unwrap();
+    let mut file = source.clone();
+    for (i, path) in paths.iter().enumerate() {
+        assert_eq!(property(&file, path, "progId"), "MSGraph.Chart.8");
+        file = remove(&file, path);
+        assert!(file.get(*path).is_err());
+        let bytes = file.to_bytes().unwrap();
+        let ole = litchi_cfb::OleFile::open_slice(&bytes, Default::default()).unwrap();
+        assert_eq!(
+            ole.list_directory_entries(&["ObjectPool"]).unwrap().len(),
+            6 - i
+        );
+        assert_eq!(
+            property(
+                &file,
+                "/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]/chart[1]",
+                "title"
+            ),
+            "Territory sales"
+        );
+    }
+    let items = paths.map(|path| {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.into());
+        item
+    });
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = source.batch(&items, mode).unwrap();
+        assert!(
+            batch
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(_)))
+        );
+        assert!(batch.file().to_bytes().unwrap() == file.to_bytes().unwrap());
+        assert!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == SOURCE
+        );
     }
 }

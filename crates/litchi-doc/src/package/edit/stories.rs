@@ -33,6 +33,23 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 
+    /// Remove an object field at a story-relative character position in the
+    /// body, header document, footnotes, endnotes or comments.
+    ///
+    /// # Errors
+    /// Returns an error for text boxes, a missing storage or field, or a
+    /// field that cannot be removed without disturbing another anchor.
+    pub fn remove_story_object(
+        &mut self,
+        story: crate::FieldStory,
+        start_cp: u32,
+        storage_id: u32,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .remove_story_object(story, start_cp, storage_id)
+            .map_err(Error::from)
+    }
+
     /// Restore ordered comment ranges together during replay of a fresh document.
     ///
     /// # Errors

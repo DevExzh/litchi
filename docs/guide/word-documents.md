@@ -1428,11 +1428,13 @@ litchi get report.doc '/body/p[7]/ole[1]' --save workbook.xlsx
 litchi remove report.doc '/body/p[7]/ole[1]'
 ```
 
-Extraction never follows links. Removing an inline body object deletes
-its field and preview, including in a table cell such as
-`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
-removed. If a tracked change overlaps the object, accept or reject that
-change before removing the object. A dump warns about omitted objects.
+Extraction never follows links. Removing an inline object deletes its field
+and preview. This works in the body, including table cells, and in headers,
+footers, footnotes, endnotes and comments. For example, use
+`/footnote[1]/p[1]/ole[1]` for the first object in the first paragraph of
+the first footnote. Shared storage stays until the last reference is removed.
+If a tracked change overlaps the object, accept or reject that change
+before removing the object. A dump warns about omitted objects.
 Save attachments separately before replaying the document.
 
 ### Embedded charts in DOC

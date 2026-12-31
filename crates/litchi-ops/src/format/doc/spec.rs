@@ -1129,6 +1129,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[
                 "/body/p[N]/ole[M]",
                 "/body/tbl[N]/tr[M]/tc[K]/p[L]/ole[J]",
+                "/header[N]/p[M]/ole[K]",
+                "/footer[N]/p[M]/ole[K]",
+                "/footnote[N]/p[M]/ole[K]",
+                "/endnote[N]/p[M]/ole[K]",
+                "/comments/comment[N]/p[M]/ole[K]",
                 "/body/textbox[N]/ole[M]",
             ],
             super::ole::PROPS,
