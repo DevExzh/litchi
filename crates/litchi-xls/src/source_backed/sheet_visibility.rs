@@ -47,7 +47,7 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns a missing, ambiguous or non-worksheet selector refusal.
+    /// Returns a missing, ambiguous or VBA module selector refusal.
     pub fn set_visibility(
         &mut self,
         selector: Selector<'_>,
