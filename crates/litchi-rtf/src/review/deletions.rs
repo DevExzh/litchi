@@ -59,6 +59,7 @@ impl crate::Package {
             || source.deleted_drawing_text
             || source.removed_field
             || source.removed_note
+            || source.removed_comment
     }
 
     /// Whether converting the plain text of a text box omits revision history.

@@ -121,6 +121,7 @@ pub(crate) struct TextProvenance {
     pub(crate) deleted_drawing_text: bool,
     pub(crate) removed_field: bool,
     pub(crate) removed_note: bool,
+    pub(crate) removed_comment: bool,
     pub(crate) deletions:
         std::collections::BTreeMap<crate::review::DeletionStory, Vec<crate::review::DeletedRun>>,
 }
@@ -334,10 +335,24 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
-    /// Loss of deleted field instructions or note references during conversion.
+    /// Loss of deleted fields, notes or comments during conversion.
     #[must_use]
     pub fn deletion_warning(&self) -> Option<&'static str> {
         let p = self.model().text_provenance();
+        if p.removed_comment {
+            return Some(match (p.removed_field, p.removed_note) {
+                (true, true) => {
+                    "RTF deleted fields, notes and comments were omitted. Keep the original to restore them."
+                },
+                (true, false) => {
+                    "RTF deleted fields and comments were omitted. Keep the original to restore them."
+                },
+                (false, true) => {
+                    "RTF deleted notes and comments were omitted. Keep the original to restore them."
+                },
+                _ => "RTF deleted comments were omitted. Keep the original to restore them.",
+            });
+        }
         match (p.removed_field, p.removed_note) {
             (true, true) => Some(
                 "RTF deleted field content and deleted note references were omitted. Use the original to restore them.",

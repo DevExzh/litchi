@@ -1766,6 +1766,7 @@ struct PendingAnnotation {
     author: Option<String>,
     initials: Option<String>,
     mark: bool,
+    deleted: bool,
 }
 
 impl PendingAnnotation {

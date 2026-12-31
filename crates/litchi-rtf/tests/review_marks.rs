@@ -31,3 +31,13 @@ fn unusual_metadata_and_overlapping_cell_marks_remain_readable() {
     assert_eq!(file.tables()[0].rows()[0].cells()[0].text(), "AB");
     assert_eq!(file.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn deleting_a_comment_reference_drops_only_its_own_range() {
+    let s=br"{\rtf1 A{\*\atrfstart 1}B{\*\atrfend 1}{\deleted{\*\atnid A}{\*\atnauthor Ada}\chatn{\*\annotation{\*\atnref 1}Old}}C{\*\atnid B}{\*\atnauthor Bob}\chatn{\*\annotation Kept}}";
+    let file = Package::from_bytes(s).unwrap();
+    assert_eq!(file.text(), "ABC");
+    assert_eq!(file.annotations().len(), 1);
+    assert_eq!(file.annotations()[0].text, "Kept");
+    assert_eq!(file.to_bytes().unwrap(), s);
+}

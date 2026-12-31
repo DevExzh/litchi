@@ -194,12 +194,17 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
 
-        let inert_move_marker = matches!(
+        let review_marker = matches!(
             self.tokens.get(self.pos..self.pos + 2),
             Some([
                 Token::Control(ControlWord::IgnorableDestination),
                 Token::Control(
-                    ControlWord::MoveFromStart
+                    ControlWord::Annotation
+                        | ControlWord::AnnotationInitials
+                        | ControlWord::AnnotationAuthor
+                        | ControlWord::AnnotationRangeStart
+                        | ControlWord::AnnotationRangeEnd
+                        | ControlWord::MoveFromStart
                         | ControlWord::MoveFromEnd
                         | ControlWord::MoveToStart
                         | ControlWord::MoveToEnd
@@ -238,7 +243,7 @@ impl<'a> Parser<'a> {
             }
         }
         if self.current_state()?.revision_type.is_some()
-            && !inert_move_marker
+            && !review_marker
             && matches!(
                 self.tokens.get(self.pos),
                 Some(Token::Control(

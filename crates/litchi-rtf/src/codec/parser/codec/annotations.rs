@@ -296,6 +296,13 @@ impl Parser<'_> {
             },
             None => (self.body_text_len, self.body_text_len),
         };
+        if self.pending_annotation.deleted
+            || self.current_state()?.revision_type == Some(crate::RevisionType::Deletion)
+        {
+            self.pending_annotation = Default::default();
+            self.text_provenance.removed_comment = true;
+            return Ok(());
+        }
         let annotation = super::super::super::annotation::Annotation {
             annotation_type: super::super::super::annotation::AnnotationType::Comment,
             id,
@@ -431,23 +438,19 @@ impl Parser<'_> {
                     continue;
                 },
                 ParsedBodyStoryEvent::Resolved(resolved_event) => resolved_event,
+                // All ranges were paired before this pass. A deleted reference
+                // consumed its range but published no comment.
                 ParsedBodyStoryEvent::AnnotationStart(reference) => {
-                    crate::BodyStoryEvent::AnnotationStart(
-                        *annotation_indices.get(&reference).ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF annotation start has no resolved comment".to_string(),
-                            )
-                        })?,
-                    )
+                    let Some(&index) = annotation_indices.get(&reference) else {
+                        continue;
+                    };
+                    crate::BodyStoryEvent::AnnotationStart(index)
                 },
                 ParsedBodyStoryEvent::AnnotationEnd(reference) => {
-                    crate::BodyStoryEvent::AnnotationEnd(
-                        *annotation_indices.get(&reference).ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF annotation end has no resolved comment".to_string(),
-                            )
-                        })?,
-                    )
+                    let Some(&index) = annotation_indices.get(&reference) else {
+                        continue;
+                    };
+                    crate::BodyStoryEvent::AnnotationEnd(index)
                 },
                 // A revision group without text (`{\revised \par}`) has no
                 // revision to point at; `ReviewDefect::RevisionWithoutText`

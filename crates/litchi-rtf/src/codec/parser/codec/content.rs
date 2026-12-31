@@ -350,6 +350,8 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 self.pending_annotation.mark = true;
+                self.pending_annotation.deleted =
+                    self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
                 self.pos += 1;
             },
             ControlWord::Revised(_)
