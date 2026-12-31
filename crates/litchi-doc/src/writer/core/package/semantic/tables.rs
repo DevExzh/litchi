@@ -621,7 +621,12 @@ impl Builder {
                 })?)
                 .ok_or_else(|| WriteError::InvalidData("DOC table run FC overflows".to_string()))?;
             chpx_entries.push((run_fc_start, run_fc_end, grpprl));
-            last_chpx = Some(chpx_entries.len() - 1);
+            // Word needs a plain cell mark after a picture. Extending the
+            // special run through it makes Word lay out adjacent cells twice.
+            last_chpx = run
+                .picture_index
+                .is_none()
+                .then_some(chpx_entries.len() - 1);
             paragraph_cps = paragraph_cps.checked_add(run_cps).ok_or_else(|| {
                 WriteError::InvalidData("DOC table paragraph CP range overflows".to_string())
             })?;
@@ -683,4 +688,43 @@ impl Builder {
         *current_cp = cp_end;
         Ok(())
     }
+}
+
+#[test]
+fn picture_formatting_stops_before_the_cell_mark() {
+    use crate::writer::{ParagraphItem, Picture};
+
+    let mut writer = Builder::new();
+    let table = writer.add_table(1, 2).unwrap();
+    let picture = Picture::from_parts(b"\x89PNG".to_vec(), 720, 360).unwrap();
+    writer
+        .set_table_cell_paragraph_items(
+            table,
+            0,
+            0,
+            vec![ParagraphItem::Picture(picture, Default::default())],
+            Default::default(),
+        )
+        .unwrap();
+    writer.set_table_cell_text(table, 0, 1, "next").unwrap();
+
+    let mut text = TextStream::try_new(0, 0).unwrap();
+    let mut chpx = Vec::new();
+    writer
+        .append_tables_to_main_story(
+            0,
+            &mut text,
+            &mut Vec::new(),
+            &mut 0,
+            &mut Vec::new(),
+            &mut chpx,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut FontTableBuilder::new(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(&text.text()[..6], b"\x01\0\x07\0n\0");
+    assert_eq!(chpx[0].1, 2);
+    assert_eq!(chpx[1], (2, 4, Vec::new()));
 }

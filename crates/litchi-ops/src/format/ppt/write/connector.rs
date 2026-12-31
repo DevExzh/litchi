@@ -414,9 +414,9 @@ pub(super) fn remove(
 ) -> Result<super::WriteCommit> {
     let mut selected = Vec::with_capacity(nodes.len());
     for node in nodes {
-        let target = node
-            .native_shape_target()
-            .ok_or_else(|| super::unsupported_target("remove a direct slide drawing"))?;
+        let slide = node
+            .slide()
+            .ok_or_else(|| super::unsupported_target("select a drawing on a slide"))?;
         let id = match node.element_item() {
             Some(super::super::elements::Element::Chart { chart, .. }) => chart.shape_id,
             _ => node
@@ -424,7 +424,7 @@ pub(super) fn remove(
                 .ok_or_else(|| super::unsupported_target("missing drawing"))?
                 .id(),
         };
-        selected.push((target.slide(), id));
+        selected.push((slide, id));
     }
     selected.sort_unstable();
     selected.dedup();

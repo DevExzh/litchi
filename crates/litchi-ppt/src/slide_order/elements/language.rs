@@ -25,6 +25,17 @@ impl Transaction {
                 reason: "the range must select complete characters in one text body",
             }));
         }
+        self.language_by_id(target, persist, id, range, language)
+    }
+
+    pub(super) fn language_by_id(
+        &mut self,
+        target: Target,
+        persist: u32,
+        id: u32,
+        range: std::ops::Range<usize>,
+        language: TextLanguage,
+    ) -> Result<()> {
         self.stage_records(Some(target.slide()), true, |view| {
             let (slide, document) = runs::rewrite(
                 view.slide.ok_or_else(missing_record)?.bytes,

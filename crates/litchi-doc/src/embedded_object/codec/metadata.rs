@@ -151,12 +151,7 @@ impl CompObj {
 }
 
 impl Ole {
-    pub(in crate::embedded_object) fn read(data: Arc<[u8]>) -> Result<Self> {
-        if data.len() < 16 {
-            return Err(corrupted("Ole stream header is truncated"));
-        }
-        let raw = data;
-        let data = raw.as_ref();
+    pub(in crate::embedded_object) fn header(data: &[u8]) -> Result<(u32, u32, Kind)> {
         let mut cursor = Cursor::new(data, 0);
         let version = cursor.u32("Ole version")?;
         if version != 0x0200_0001 {
@@ -168,6 +163,17 @@ impl Ole {
         } else {
             Kind::Linked
         };
+        Ok((version, flags, kind))
+    }
+
+    pub(in crate::embedded_object) fn read(data: Arc<[u8]>) -> Result<Self> {
+        if data.len() < 16 {
+            return Err(corrupted("Ole stream header is truncated"));
+        }
+        let raw = data;
+        let data = raw.as_ref();
+        let (version, flags, kind) = Self::header(data)?;
+        let mut cursor = Cursor::new(data, 8);
         let cache_storage = flags & 0x1000 != 0;
         let update_option = cursor.u32("Ole link update option")?;
         let reserved = cursor.u32("Ole reserved field")?;
