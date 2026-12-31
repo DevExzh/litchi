@@ -21,7 +21,7 @@ pub(crate) struct Picture {
     pub(super) extent: Option<(i32, i32)>,
     /// The object's program identifier when the picture is the cached
     /// preview in an `EMBED` or `LINK` field result.
-    prog_id: Option<String>,
+    pub(super) prog_id: Option<String>,
 }
 
 /// The program identifier of the `EMBED` or `LINK` field whose result holds

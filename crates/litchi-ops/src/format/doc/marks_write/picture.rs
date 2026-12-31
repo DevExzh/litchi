@@ -381,6 +381,18 @@ pub(super) fn set(
     doc.publish(edit, props.len(), limits)
 }
 
+// A valid image that cannot replace this target is skippable in warning
+// mode. Malformed payloads must still fail the whole command.
+fn rejected_source(data: Vec<u8>, max: usize, name: &str, reason: &'static str) -> Error {
+    if litchi_imgconv::frame::office_bitmap(&data, max).is_none() {
+        let error = source_error(&data, name);
+        if Picture::from_parts(data, 1, 1).is_err() {
+            return error;
+        }
+    }
+    unsupported_property(name, reason)
+}
+
 fn stage(
     doc: &Doc,
     edit: &mut litchi_doc::Edit<'_>,
@@ -402,12 +414,24 @@ fn stage(
     if let Some((name, src)) = src {
         let max = limits.max_staged_bytes();
         let raw = objects::source(src, max).map_err(|e| e.with_property_wire(name.to_owned()))?;
+        if pic.prog_id.is_some() {
+            // Even the same bytes are a cached field result. Only the
+            // embedded object can authoritatively replace that preview.
+            return Err(rejected_source(
+                raw,
+                max,
+                name,
+                "change the embedded DOC object instead of its preview",
+            ));
+        }
         if shape.is_some() {
             edit.replace_picture_payload(pic.cp, shape, &raw)
                 .map_err(|err| match err {
                     litchi_doc::package::edit::Error::Body(
                         litchi_doc::body_text::Error::Refused(_),
-                    ) if Picture::from_parts(raw, 1, 1).is_ok() => unsupported_property(
+                    ) => rejected_source(
+                        raw,
+                        max,
                         name,
                         "use an unshared floating DOC bitmap of the same format and byte length",
                     ),
