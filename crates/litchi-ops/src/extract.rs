@@ -11,6 +11,7 @@ use crate::node::Node;
 use crate::{Code, ElementKind, Error, File, Overwrite, Result};
 
 #[cfg(any(
+    feature = "doc",
     feature = "docx",
     feature = "pptx",
     feature = "ppt",
@@ -361,6 +362,7 @@ fn payload(
         )
     })?;
     #[cfg(any(
+        feature = "doc",
         feature = "docx",
         feature = "pptx",
         feature = "ppt",
