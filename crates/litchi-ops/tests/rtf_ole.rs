@@ -31,7 +31,10 @@ fn word_objects_with_preview_pairs() {
     let f = open_bytes(WORD).unwrap();
     let first = "/ole[1]";
     assert_eq!(prop(&f, first, "progId"), "Excel.Sheet.12");
-    assert_eq!(prop(&f, first, "fileSize"), "20992");
+    assert_eq!(prop(&f, first, "fileSize"), "18372");
+    assert_eq!(prop(&f, first, "display"), "content");
+    assert_eq!(prop(&f, first, "name"), "Microsoft Excel Worksheet");
+    assert_eq!(prop(&f, "/ole[2]", "fileSize"), "30785");
     assert_eq!(prop(&f, "/object[2]", "progId"), "Excel.Chart.8");
     let dir = tempfile::tempdir().unwrap();
     let files = f.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
@@ -182,4 +185,16 @@ fn high_bytes_and_compressed_groups_map_back_to_original_transport() {
             );
         }
     }
+}
+
+#[test]
+fn an_empty_packaged_file_keeps_its_name() {
+    let empty = PACKAGE
+        .replace("29000000", "26000000")
+        .replace("03000000616263", "00000000");
+    let f = open_bytes(format!(r"{{\rtf1\ansi {empty}\par}}").into_bytes()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let files = f.extract("/ole[1]", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(files.saved[0].path, dir.path().join("report.txt"));
+    assert!(fs::read(&files.saved[0].path).unwrap().is_empty());
 }

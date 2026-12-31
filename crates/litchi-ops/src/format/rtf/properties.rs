@@ -265,7 +265,7 @@ impl<'a> Props<'a> {
                 _ => None,
             },
             Self::Hyperlink(file, i) => super::links::get(file, i, index),
-            Self::Ole(file, i) => super::ole::value(file.package(), i, index),
+            Self::Ole(file, i) => super::ole::value(file, i, index),
             Self::Equation(file, i) => super::equation::get(file.package(), i, index),
             Self::Picture(picture) => match index {
                 0 | 1 => picture.display_twips()[index]

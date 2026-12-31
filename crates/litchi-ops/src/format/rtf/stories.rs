@@ -292,7 +292,7 @@ impl<'f> Node<'f> {
 impl Node<'_> {
     pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
         if let Item::Ole(index) = self.item {
-            return super::ole::content(self.doc.package(), index);
+            return super::ole::content(self.doc, index);
         }
         let Item::Picture { value, .. } = self.item else {
             return Ok(None);
