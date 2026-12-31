@@ -49,3 +49,31 @@ fn mixed_target_errors_describe_supported_kinds() {
         assert!(err.message().contains("paragraph") && err.message().contains("cell"));
     }
 }
+
+#[test]
+fn links_follow_a_renamed_slide_behind_a_byte_order_mark() {
+    use std::io::{Cursor, Read, Write};
+    let source = FLAT.replace("Body", r##"é<text:a xlink:href="#Two">jump</text:a>"##);
+    let [package, _] = presentations(&source);
+    let mut archive = zip::ZipArchive::new(Cursor::new(package.to_bytes().unwrap())).unwrap();
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for index in 0..archive.len() {
+        let mut part = archive.by_index(index).unwrap();
+        let mut bytes = Vec::new();
+        part.read_to_end(&mut bytes).unwrap();
+        let name = part.name().unwrap().into_owned();
+        if name == "content.xml" {
+            bytes.splice(0..0, *b"\xef\xbb\xbf");
+        }
+        writer.start_file(name, options).unwrap();
+        writer.write_all(&bytes).unwrap();
+    }
+    let file = litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap();
+    let mut rename = BatchItem::new("set");
+    rename.path = Some("/slide[2]".into());
+    rename.props = Some(Props::from_wire([("name", "New")]));
+    let raw = xml(&exercise(&file, &[rename]));
+    assert!(raw.contains("xlink:href=\"#New\"") && !raw.contains("\"Two\""));
+}

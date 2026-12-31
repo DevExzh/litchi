@@ -166,15 +166,21 @@ impl<'a> Planner<'a> {
         deleted: &[Range<usize>],
         out: &mut Vec<&'static str>,
     ) -> Result<()> {
+        // The reader skips a byte order mark and does not count it.
+        let mark_len = if self.xml.starts_with('\u{feff}') {
+            3
+        } else {
+            0
+        };
         let mut reader = Reader::from_str(self.xml);
         let mut scope = Bindings::default();
         let mut stack: Vec<Open> = Vec::new();
         let mut removed = deleted.iter().peekable();
         let mut selected = None;
         loop {
-            let start = reader.buffer_position() as usize;
+            let start = mark_len + reader.buffer_position() as usize;
             let event = reader.read_event().map_err(|e| invalid(e.to_string()))?;
-            let end = reader.buffer_position() as usize;
+            let end = mark_len + reader.buffer_position() as usize;
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(t) | Event::Empty(t) => t,
@@ -229,7 +235,9 @@ impl<'a> Planner<'a> {
                         .read_to_end(tag.name())
                         .map_err(|e| invalid(e.to_string()))?;
                 }
-                group.sounds.push(start..reader.buffer_position() as usize);
+                group
+                    .sounds
+                    .push(start..mark_len + reader.buffer_position() as usize);
                 scope.0.truncate(mark);
                 continue;
             }
@@ -400,7 +408,10 @@ impl<'a> Planner<'a> {
                         .read_to_end(tag.name())
                         .map_err(|e| invalid(e.to_string()))?;
                 }
-                self.push(start..reader.buffer_position() as usize, Fragment::Delete);
+                self.push(
+                    start..mark_len + reader.buffer_position() as usize,
+                    Fragment::Delete,
+                );
             } else if unwrap {
                 self.push(range, Fragment::Delete);
             }

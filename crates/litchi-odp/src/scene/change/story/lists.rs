@@ -3,13 +3,26 @@ use super::{
     Fragment, Paragraph, Planner, Result, StartTag, TextAction, TextPosition, invalid, missing,
     strip_ids,
 };
-use crate::scene::Wrapper;
 use quick_xml::{Reader, events::Event};
+use std::collections::HashSet;
 
 fn root(p: &Paragraph) -> usize {
     p.wrappers
         .first()
         .map_or(p.range.start, |w| w.start_tag.start)
+}
+
+/// Collect the paragraphs that follow another one in the same list item.
+/// They have no bullet or number of their own.
+fn continuations(paragraphs: &[Paragraph], out: &mut HashSet<usize>) {
+    out.extend(paragraphs.windows(2).filter_map(|pair| {
+        let item = pair[1].wrappers.last()?;
+        pair[0]
+            .wrappers
+            .iter()
+            .any(|w| w.start_tag == item.start_tag)
+            .then_some(pair[1].range.start)
+    }));
 }
 
 impl<'a> Planner<'a> {
@@ -27,6 +40,9 @@ impl<'a> Planner<'a> {
             return Ok(());
         }
         let mut order: Vec<_> = story.paragraphs.iter().collect();
+        let mut continued = HashSet::new();
+        continuations(&story.paragraphs, &mut continued);
+        continuations(&self.story(&from.story)?.paragraphs, &mut continued);
         if to.index > order.len()
             || to.index == order.len() && !copy && (same || action == TextAction::Swap)
         {
@@ -44,7 +60,7 @@ impl<'a> Planner<'a> {
                 other[from.index] = order[to.index];
                 order[to.index] = source;
                 let opposite = self.text_fragment(to, from)?;
-                self.write_list(from, &other, opposite.bytes(self.xml), false)?;
+                self.write_list(from, &other, &continued, opposite.bytes(self.xml), false)?;
             }
         } else {
             if !copy {
@@ -56,13 +72,14 @@ impl<'a> Planner<'a> {
             }
             order.insert(to.index, source);
         }
-        self.write_list(to, &order, &markup, copy)
+        self.write_list(to, &order, &continued, &markup, copy)
     }
 
     fn write_list(
         &mut self,
         dest: &TextPosition,
         order: &[&Paragraph],
+        continued: &HashSet<usize>,
         incoming: &str,
         copy: bool,
     ) -> Result<()> {
@@ -105,8 +122,9 @@ impl<'a> Planner<'a> {
             }
         }
         let mut out = String::new();
-        let mut previous: &[Wrapper] = &[];
-        let mut opened = std::collections::HashSet::new();
+        // The wrappers left open, by the offset of their source tag.
+        let mut open: Vec<(usize, String)> = Vec::new();
+        let mut opened = HashSet::new();
         let mut cursor = start;
         for i in begin..=limit {
             let current = if i == limit {
@@ -114,20 +132,23 @@ impl<'a> Planner<'a> {
             } else {
                 &order[i].wrappers
             };
-            let mut common = previous
+            let own = i == limit || !continued.contains(&order[i].range.start);
+            let mut common = open
                 .iter()
                 .zip(current)
-                .take_while(|(a, b)| a.start_tag == b.start_tag)
+                .take_while(|((start, _), w)| *start == w.start_tag.start)
                 .count();
-            // A copied list item has its own bullet even beside its source.
-            if common == current.len()
-                && common > 0
-                && (previous.len() > common || copy && (i == dest.index || i == dest.index + 1))
-            {
-                common -= 1;
+            if own {
+                // Every paragraph with a bullet of its own starts an item.
+                if common == current.len() && common > 0 {
+                    common -= 1;
+                }
+            } else if common + 1 == current.len() && open.len() > common {
+                // A continuation joins the item that is open in its list.
+                common += 1;
             }
-            for w in previous[common..].iter().rev() {
-                out.push_str(&format!("</{}>", w.qname));
+            for (_, qname) in open.drain(common..).rev() {
+                out.push_str(&format!("</{qname}>"));
             }
             if i != dest.index || order.len() == old.len() {
                 let slot = i - usize::from(i > dest.index && order.len() > old.len());
@@ -146,6 +167,14 @@ impl<'a> Planner<'a> {
             }
             for (level, w) in current.iter().enumerate().skip(common) {
                 let raw = &self.xml[w.start_tag.clone()];
+                if !own && level + 1 == current.len() {
+                    // Without its item, it stays unnumbered in a header.
+                    let qname = format!("{}:list-header", self.text_prefix()?);
+                    out.push_str(&format!("<{qname}>"));
+                    open.push((w.start_tag.start, qname));
+                    break;
+                }
+                open.push((w.start_tag.start, w.qname.clone()));
                 // A shared ancestor stays in the old story. Keep its ID
                 // there, and on just one half when splitting it locally.
                 let retained = i == dest.index
@@ -177,7 +206,6 @@ impl<'a> Planner<'a> {
             } else {
                 &self.xml[order[i].range()]
             });
-            previous = current;
         }
         if let Some(empty) = &story.empty {
             return self.expand(empty.clone(), &out);
