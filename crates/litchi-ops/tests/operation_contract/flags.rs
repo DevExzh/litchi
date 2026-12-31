@@ -500,6 +500,17 @@ impl Checks {
             return;
         }
         self.check("zoom", &two_slides, S, &["target=2"], "name=Details");
+        self.check(
+            "model3d",
+            &deck,
+            S,
+            &[concat!(
+                "src=",
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/microsoft-office/assets/colored-triangle-007.glb"
+            )],
+            "rotation=30,45,0",
+        );
         let thread = self.check(
             "modernComment",
             &deck,

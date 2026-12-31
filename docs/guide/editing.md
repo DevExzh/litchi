@@ -732,6 +732,19 @@ a document out as such a batch: replaying it onto
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
+ODT dumps keep the contents of nested sections in document order.
+A named section can retain its hidden and protected states. Check the
+warnings before sharing a replay. A section rebuilt as ordinary text,
+including one in a header or footer, can expose hidden text. Section
+columns, protection keys, conditions and external links are omitted.
+
+The dump reserves space for the original paragraphs and runs, their
+formatting, comments, breaks and document settings. When replay limits
+leave too little room for a section, its paragraphs may be combined into
+plain text, losing formatting, table and list structure, drawings and marks.
+The dump warns about these changes and names any sections, headings or
+field results that still do not fit.
+
 A batch of consecutive XLS row insertions can store the same workbook
 streams in different compound-file sectors than individual commands.
 Undo restores the exact original file.

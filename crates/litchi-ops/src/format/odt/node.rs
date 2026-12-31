@@ -165,7 +165,25 @@ enum Spelled {
     Name(Box<str>),
 }
 
+/// Address and identity of a block deferred by the dump of this document.
+pub(crate) struct BlockRef(Kind, NodeId, Address);
+
+impl BlockRef {
+    pub(crate) fn resolve<'f>(&self, root: &Node<'f>) -> Result<crate::node::Node<'f>> {
+        Ok(crate::node::Node::Odt(Node::new(
+            root.odt,
+            self.0,
+            Target::Body(root.odt.body()?, self.1),
+            self.2.clone(),
+        )))
+    }
+}
+
 impl<'f> Node<'f> {
+    pub(crate) fn block_ref(&self) -> Option<BlockRef> {
+        Some(BlockRef(self.kind, self.id()?, self.address().clone()))
+    }
+
     pub(super) fn new(odt: &'f Odt, kind: Kind, target: Target<'f>, address: Address) -> Self {
         Self {
             odt,

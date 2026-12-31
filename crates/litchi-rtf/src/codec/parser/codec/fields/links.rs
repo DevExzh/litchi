@@ -105,7 +105,6 @@ pub(in super::super) fn destination(token: Option<&Token<'_>>) -> bool {
 enum Story {
     #[default]
     Label,
-    Math,
     Object,
     Alternate,
 }
@@ -127,11 +126,9 @@ impl Capture {
             Some(C::Result) if self.story == Story::Object => Story::Label,
             _ if self.story == Story::Object => return true,
             Some(C::Object) => Story::Object,
-            Some(C::MathZoneInline | C::MathZoneDisplay) => Story::Math,
             Some(C::UnicodeAlternate) => Story::Alternate,
             Some(C::UnicodeAlternateDestination) if self.story == Story::Alternate => Story::Label,
             Some(C::ShapePicture(_)) => Story::Label,
-            Some(word) if self.story == Story::Math && math_text(word) => Story::Math,
             _ if destination(next) => return true,
             Some(C::Field) => return false, // consumed as one nested event
             _ => {
@@ -144,6 +141,11 @@ impl Capture {
         self.stack.push((self.format, self.story, self.visibility));
         self.story = story;
         false
+    }
+
+    // An edit to the complete label cannot replace its text alone.
+    pub(super) fn math(&mut self) {
+        self.rich = true;
     }
 
     pub(super) fn drawing(&mut self, capture: &mut super::DrawingStoryCapture<'_>) {
@@ -394,7 +396,6 @@ impl Capture {
             | ControlWord::ShapePicture(_)
             | ControlWord::Object
             | ControlWord::Result => {},
-            _ if self.story == Story::Math && Parser::is_math_scoped_control(word) => {},
             ControlWord::Bold(b) => f.bold = Some(b),
             ControlWord::Italic(b) => f.italic = Some(b),
             ControlWord::FontSize(n) => {
@@ -436,12 +437,4 @@ impl Capture {
             },
         }
     }
-}
-
-// Walk equation layout and run groups, leaving property groups and the
-// fallback picture out of the cached text.
-fn math_text(word: ControlWord<'_>) -> bool {
-    matches!(word, ControlWord::MathRun | ControlWord::MathMatrixRow)
-        || Parser::math_structure_kind(&word).is_some()
-        || Parser::math_element_role(&word).is_some()
 }

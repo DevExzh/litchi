@@ -12,6 +12,22 @@ pub(super) fn publish(
     mut definition: DefinedName,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
+    // Excel saves a binary name containing a sheetless cell or area as
+    // #N/A. Guessing a sheet would silently bind the name to other data.
+    if definition
+        .formula
+        .as_ref()
+        .is_some_and(litchi_xlsx::formula::has_unqualified_reference)
+    {
+        definition.formula = Some(Expr::Error(litchi_sheet::formula::ErrorValue::NA));
+        recorder.degraded(
+            Category::DefinedNames,
+            Location::DefinedName {
+                index: binding.ordinal,
+            },
+            Reason::FormulaNotTranslatable,
+        )?;
+    }
     definition.name.clone_from(&projected.declaration);
     if binding.builtin.is_none() && binding.spelling != definition.name {
         recorder.degraded(

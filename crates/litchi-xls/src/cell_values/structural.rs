@@ -252,9 +252,10 @@ pub(super) fn update_shared_strings(
 
 mod anchors;
 mod band;
+pub(crate) use band::axis::InputChange;
 pub(super) mod discard;
 pub(super) use band::axis::updates as result_updates;
-pub(super) use band::axis::{Caches, formula_observer};
+pub(super) use band::axis::{Caches, certify_cleared, formula_observer};
 pub(crate) use band::{Band, shift_cells};
 mod edge_history;
 #[cfg(test)]
@@ -1135,7 +1136,7 @@ pub(super) fn certify_shift(
     source: &super::Snapshot,
     sheet: usize,
     shift: AxisShift,
-    restore: Option<&litchi_core::patch::PatchOperation>,
+    restore: Option<super::result_history::Restore<'_>>,
 ) -> Result<Option<Box<History>>> {
     let workbook = &source.inner.workbook_stream;
     let workbook_index = source
@@ -1153,7 +1154,7 @@ pub(super) fn certify_shift(
         .map_err(|_error| Error::Allocation("certifying workbook dependencies"))?;
     candidate.extend_from_slice(workbook);
     let limits = source.raw_record_limits()?;
-    let mut history = History::read(restore)?;
+    let mut history = History::read(restore.map(|(op, _)| op))?;
     let mut book = history.book.record();
     let records = raw_records(workbook)?;
     let bounds = bound_sheets_in(workbook, &records)?;
@@ -1197,7 +1198,7 @@ pub(super) fn certify_shift(
     )?;
     sheet.finish()?;
     let expected = restore
-        .and_then(|op| op.preconditions.get("edge_merges"))
+        .and_then(|(op, _)| op.preconditions.get("edge_merges"))
         .and_then(serde_json::Value::as_str);
     history.merges = ranges::check_restore(shift, &merges, expected)?;
     Ok((history != History::default()).then(|| Box::new(history)))
@@ -4200,7 +4201,7 @@ fn apply_formula_cell_resource(
         style.get(),
         tokens,
     )?;
-    if record.as_slice() != expected.as_slice() {
+    if !super::matches_authored_formula(record, &mut expected) {
         return Err(Error::PatchConflict {
             operation: "edit cells",
             reason: "authored Formula inverse state is stale",
@@ -5188,6 +5189,11 @@ fn encode_cell(
     }
     let mut record = Vec::new();
     match (storage, value) {
+        (Storage::Rk, Value::Number(number)) => {
+            let rk = super::encode_rk(*number)
+                .ok_or_else(|| Error::InvalidData("invalid RK patch value".into()))?;
+            record = scalar_record(RK, reference, style, &rk.to_le_bytes());
+        },
         (Storage::Number, Value::Number(number)) => crate::writer::biff::write_number(
             &mut record,
             u32::from(reference.row()),
