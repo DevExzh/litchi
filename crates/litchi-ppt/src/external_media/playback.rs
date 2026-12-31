@@ -49,6 +49,17 @@ pub(crate) fn main_sequence(node: &Node) -> bool {
     properties(node).contains(&Property::EffectNodeType(TimeEffectNodeType::MainSequence))
 }
 
+// A play command in the main sequence can itself wait for a click.
+// Interactive pause and stop actions never start a clip on slide entry.
+pub(crate) fn automatic(node: &Node, id: u32) -> bool {
+    if properties(node).contains(&Property::EffectNodeType(TimeEffectNodeType::ClickEffect)) {
+        return false;
+    }
+    matches!(&node.behavior, Some(TimeNodeBehavior::Command(c))
+        if refers(&c.behavior.target,id) && c.command.as_deref().is_some_and(|s| s=="play" || s.starts_with("playFrom(")))
+        || node.children.iter().any(|n| automatic(n, id))
+}
+
 impl Object {
     /// File name of a linked movie or sound. Reading it never opens the file.
     #[must_use]
@@ -88,9 +99,13 @@ impl Object {
             .animation_extension()?
             .and_then(|a| a.time_node.as_ref())
         {
+            // PowerPoint gives an automatic movie a second, interactive
+            // sequence that pauses it on a click.
+            let mut started = false;
             for n in &root.children {
                 if command(n, id) {
-                    settings.auto_play = Some(main_sequence(n));
+                    started |= main_sequence(n) && automatic(n, id);
+                    settings.auto_play = Some(started);
                 }
                 if !n.visual_target.as_ref().is_some_and(|v| refers(v, id)) {
                     continue;

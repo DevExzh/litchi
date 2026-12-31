@@ -308,3 +308,6 @@ fn equal_wave_keeps_the_producers_duration() {
         .unwrap();
     assert_eq!(unchanged.to_bytes().unwrap(), SOUND);
 }
+
+#[path = "ppt_media/timing.rs"]
+mod timing;

@@ -244,9 +244,17 @@ impl Transaction {
                 let current = old.settings(&page, id).map_err(|_| timing::conflict())?;
                 settings.resolve(current);
                 let previous = timing::legacy(&page, id)?;
+                // Do not turn a request to keep a manual start into a
+                // request to remove its click-sequence animation.
+                if settings.auto_play == current.auto_play
+                    && previous
+                        .as_ref()
+                        .is_none_or(|a| Some(a.play && a.automatic) == current.auto_play)
+                {
+                    settings.auto_play = None;
+                }
                 let next = timing::update_legacy(previous.as_ref(), settings)?;
                 if settings.changes(current) || next != previous {
-                    settings.auto_play = settings.auto_play.or(current.auto_play);
                     delta = Some(
                         Hash10::media(id, previous.as_ref())? ^ Hash10::media(id, next.as_ref())?,
                     );

@@ -9,7 +9,7 @@ use crate::animation::{
 };
 use crate::external_media::{
     Settings,
-    playback::{command, main_sequence, refers},
+    playback::{automatic, command, main_sequence, refers},
 };
 use crate::slide_order::objects::filter;
 use crate::{RecordType as T, binary_tag_edit, slide::Slide};
@@ -33,9 +33,12 @@ pub(super) fn update_legacy(
     old: Option<&LegacyAnimationAtom>,
     settings: Settings,
 ) -> Result<Option<LegacyAnimationAtom>> {
+    if settings.auto_play.is_none() && old.is_none_or(|a| !a.play) {
+        return Ok(old.cloned());
+    }
     let auto = settings
         .auto_play
-        .unwrap_or_else(|| old.is_some_and(|a| a.play && a.automatic));
+        .unwrap_or_else(|| old.is_some_and(|a| a.play));
     if !auto
         && old.is_some_and(|a| {
             a.has_sound || a.stop_sound || a.build_type != LegacyAnimationBuild::NoBuild
@@ -53,7 +56,10 @@ pub(super) fn update_legacy(
         ..Default::default()
     });
     atom.play = true;
-    atom.automatic = true;
+    // Without a new start mode, a clip in the click sequence stays there.
+    if settings.auto_play.is_some() {
+        atom.automatic = true;
+    }
     if let Some(n) = settings.slides {
         atom.slide_count = n
     }
@@ -202,14 +208,17 @@ pub(in crate::slide_order) fn rewrite(
         data1: -1,
         data2: -1,
     };
+    // Keep all the existing triggers on a level or repeat change.
+    // A movie that already starts automatically can also pause on click.
     let mut start = change.and_then(|(movie, s)| {
-        let auto = s.auto_play.unwrap_or(false);
-        let has_command = parsed
-            .children
-            .iter()
-            .any(|n| command(n, id) && main_sequence(n) == auto);
-        (!has_command).then(|| sequence::start(target(movie), auto))
+        let matches = parsed.children.iter().any(|n| match s.auto_play {
+            None => command(n, id),
+            Some(true) => main_sequence(n) && automatic(n, id),
+            Some(false) => !main_sequence(n) && command(n, id),
+        });
+        (!matches).then(|| sequence::start(target(movie), s.auto_play.unwrap_or(false)))
     });
+    let switch = start.is_some();
     let existing_main = parsed.children.iter().any(main_sequence);
     let mut nodes = parsed.children.into_iter();
     let mut track = false;
@@ -236,15 +245,17 @@ pub(in crate::slide_order) fn rewrite(
                 set_track(&mut child, settings);
                 data.extend(write_extended_time_node(&child)?);
             }
-        } else if command(&child, id)
-            && change.is_none_or(|(_, s)| {
-                s.auto_play
-                    .is_some_and(|auto| auto != main_sequence(&child))
-            })
-        {
+            continue;
+        }
+        let remove = change.is_none_or(|(_, s)| {
+            s.auto_play
+                .is_some_and(|auto| if auto { switch } else { main_sequence(&child) })
+        });
+        let updated;
+        let field = if remove && command(&child, id) {
             let mut children = child.children.iter();
             let mut kept = 0;
-            let edited = filter(field, &mut |r| {
+            updated = filter(field, &mut |r| {
                 if wire::record_type(r)? != T::ExtTimeNode.as_u16() {
                     return Ok(None);
                 }
@@ -259,10 +270,14 @@ pub(in crate::slide_order) fn rewrite(
                 Ok(Some(Vec::new()))
             })?
             .ok_or_else(conflict)?;
-            if kept > 0 {
-                data.extend(edited)
+            if kept == 0 && !(main_sequence(&child) && start.as_ref().is_some_and(main_sequence)) {
+                continue;
             }
-        } else if main_sequence(&child) && start.as_ref().is_some_and(main_sequence) {
+            updated.as_slice()
+        } else {
+            field
+        };
+        if main_sequence(&child) && start.as_ref().is_some_and(main_sequence) {
             let mut payload = wire::payload(field)?.to_vec();
             let seq = start.take().ok_or_else(conflict)?;
             payload.extend(write_extended_time_node(&seq.children[0])?);
