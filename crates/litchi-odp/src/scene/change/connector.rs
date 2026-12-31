@@ -80,18 +80,6 @@ impl Scene {
 }
 
 impl Planner<'_> {
-    // Decoding the actual endpoint also covers single quotes and numeric
-    // character references that a literal search for an ID cannot see.
-    pub(super) fn connected(&self, objects: &[Object], id: &str) -> bool {
-        objects.iter().any(|o| match o.kind() {
-            ObjectKind::Group => self.connected(o.children(), id),
-            ObjectKind::Connector => ["start-shape", "end-shape"]
-                .iter()
-                .any(|key| self.scene.connector_attribute(self.xml, o, key).as_deref() == Some(id)),
-            _ => false,
-        })
-    }
-
     fn endpoint_id(&mut self, page: usize, index: usize, draw: &str) -> Result<String> {
         let target = self
             .page(page)?

@@ -282,3 +282,90 @@ fn fixture_replays_never_exceed_the_history_bound() {
     }
     assert!(checked > 0);
 }
+
+#[test]
+fn a_comment_at_the_operation_limit_needs_no_replay() {
+    use crate::batch::dump::trial::REPLAYS;
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    let paragraphs = "<text:p>x</text:p>".repeat(limit / 2 - 2);
+    let comment = "<office:annotation><text:p>check</text:p></office:annotation>";
+    for tail in [comment.to_owned(), comment.repeat(2)] {
+        let xml = format!(
+            r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+            xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+            <office:body><office:text>{paragraphs}<text:p>y{tail}</text:p></office:text></office:body></office:document>"#
+        );
+        let source = crate::open_bytes(xml.into_bytes()).unwrap();
+        REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert_eq!(REPLAYS.get(), 0);
+        assert_eq!(dump.items().len(), limit);
+        assert_eq!(
+            dump.items().last().unwrap().kind.as_deref(),
+            Some("comment")
+        );
+    }
+}
+
+#[test]
+fn one_trial_finds_the_last_independent_comment_that_replays() {
+    use crate::batch::dump::trial::{REPLAYS, odt_prefix};
+    use crate::{BatchItem, Props};
+    let mut paragraph = BatchItem::new("add");
+    paragraph.kind = Some("paragraph".into());
+    paragraph.parent = Some("/body".into());
+    let mut items = vec![crate::batch::dump::meta(), paragraph];
+    for parent in ["/body/p[1]", "/body/p[2]", "/body/p[1]"] {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("comment".into());
+        item.parent = Some(parent.into());
+        item.props = Some(Props::from_wire([("text", "check")]));
+        items.push(item);
+    }
+    REPLAYS.set(0);
+    assert_eq!(odt_prefix(&items, 2), Some(3));
+    assert_eq!(REPLAYS.get(), 2, "once per mode");
+    assert_eq!(odt_prefix(&items, 4), None);
+}
+
+/// The paragraphs alone exceed the history in one step, so no comment is
+/// tried with them again.
+#[test]
+fn a_body_that_does_not_replay_costs_one_trial() {
+    use crate::batch::dump::trial::{REPLAYS, odt_prefix};
+    use crate::{BatchItem, Props, transaction::SemanticLimits};
+    let count = SemanticLimits::default().max_operations() + 1;
+    let mut paragraph = BatchItem::new("add");
+    paragraph.kind = Some("paragraph".into());
+    paragraph.parent = Some("/body".into());
+    let mut items = vec![crate::batch::dump::meta()];
+    items.resize(count, paragraph);
+    let mut comment = BatchItem::new("add");
+    comment.kind = Some("comment".into());
+    comment.parent = Some("/body/p[1]".into());
+    comment.props = Some(Props::from_wire([("text", "check")]));
+    items.push(comment);
+    REPLAYS.set(0);
+    assert_eq!(odt_prefix(&items, count), Some(count));
+    assert_eq!(REPLAYS.get(), 1);
+}
+
+#[test]
+fn compressed_estimate_covers_individual_unpacked_publications() {
+    use crate::batch::dump::trial::REPLAYS;
+    let text = "a".repeat(10_000);
+    let paragraphs = format!("<text:p>{text}</text:p>").repeat(120);
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+        <office:body><office:text>{paragraphs}<text:p>y<office:annotation><text:p>Check</text:p></office:annotation></text:p></office:text></office:body></office:document>"#
+    );
+    REPLAYS.set(0);
+    let dump = crate::open_bytes(xml.into_bytes()).unwrap().dump().unwrap();
+    let items = dump.items();
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(!certainly_fits(items));
+    assert!(!items.iter().any(super::starts_outline));
+    assert_eq!(items[2].kind.as_deref(), Some("run"));
+    check_charge(&create(FileFormat::Odt).unwrap(), items, "unpacked");
+}

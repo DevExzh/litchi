@@ -238,10 +238,85 @@ pub(super) fn addition(props: &Props<'_>, left: &mut usize, (w, h): (i64, i64)) 
     Ok(c)
 }
 
+// Model assets and their previews use content IDs. Picture references use
+// slide paths, even if the same PNG is shared by a picture and a model.
+#[derive(Default)]
+pub(crate) struct Resources {
+    fit_index: std::collections::HashMap<String, usize>,
+    model_fits: Vec<litchi_pptx::model3d::Fit>,
+    parts: std::collections::HashMap<String, String>,
+    sources: std::collections::HashMap<String, String>,
+    bytes: usize,
+}
+
+impl Resources {
+    fn source(
+        &mut self,
+        node: &Node<'_>,
+        part: &litchi_opc::PackURI,
+        model: bool,
+    ) -> Option<String> {
+        use std::collections::hash_map::Entry;
+        let slot = match self.parts.entry(part.as_str().to_owned()) {
+            Entry::Occupied(entry) => {
+                let reference = entry.get();
+                return (!reference.is_empty() && model == reference.ends_with(".glb"))
+                    .then(|| reference.clone());
+            },
+            Entry::Vacant(entry) => entry.insert(String::new()),
+        };
+        let limits = SemanticLimits::default();
+        let parts = node.picture_parts()?;
+        let data = parts.image(part, limits.max_staged_bytes())?;
+        let bytes = data.bytes();
+        let (mime, ext) = if model {
+            ("model/gltf.binary", "glb")
+        } else {
+            picture::classify(bytes)?
+        };
+        let hash = media_id(bytes, ext);
+        // Keep the payload pending until both resources of the frame are
+        // known to be usable. No later frame can refer to a skipped one.
+        if !self.sources.contains_key(&hash) {
+            if bytes.len() + self.bytes > limits.max_snapshot_bytes() / 4 {
+                return None;
+            }
+            if model {
+                let fit = litchi_pptx::model3d::Fit::read(bytes).ok()?;
+                self.fit_index.insert(hash.clone(), self.model_fits.len());
+                self.model_fits.push(fit);
+            }
+            self.bytes += bytes.len();
+            self.sources.insert(
+                hash.clone(),
+                crate::format::picture_source::dump::encode(bytes, mime),
+            );
+        }
+        slot.clone_from(&hash);
+        Some(hash)
+    }
+
+    fn fits(&self, asset: &str, preview: &str, name: usize) -> bool {
+        // The two payloads in one command share its staging allowance.
+        let cost = |id: &str| self.sources.get(id).map_or(0, |s| s.len() * 3 / 4);
+        cost(asset) + cost(preview) + name + 512 <= SemanticLimits::default().max_staged_bytes()
+    }
+
+    fn publish(&mut self, id: String) -> String {
+        let reference = format!("cid:{id}");
+        if let Some(src) = self.sources.get_mut(&id)
+            && !src.is_empty()
+        {
+            return std::mem::take(src);
+        }
+        reference
+    }
+}
+
 impl Node<'_> {
     pub(crate) fn replay_model(
         &self,
-        pictures: &mut picture::Pictures,
+        pictures: &mut Resources,
         scene_loss: &mut bool,
     ) -> Option<Props<'static>> {
         let pair = self.shape()?.model3d()?;
@@ -293,14 +368,13 @@ impl Node<'_> {
         };
         let asset = part(m.asset.as_ref()?, true)?;
         let preview = part(m.preview.as_ref()?, false)?;
-        let image = self.media_source(pictures, preview, None, false)?;
+        let image = pictures.source(self, &preview, false)?;
         if m.preview != m.fallback
-            && self.media_source(pictures, part(m.fallback.as_ref()?, false)?, None, false)?
-                != image
+            && pictures.source(self, &part(m.fallback.as_ref()?, false)?, false)? != image
         {
             return None;
         }
-        let src = self.media_source(pictures, asset, None, true)?;
+        let src = pictures.source(self, &asset, true)?;
         if !pictures.fits(&src, &image, text) {
             return None;
         }

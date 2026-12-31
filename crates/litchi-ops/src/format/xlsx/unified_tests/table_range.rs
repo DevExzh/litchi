@@ -184,15 +184,25 @@ fn a_row_that_already_holds_the_totals_keeps_its_cells() {
             assert_eq!(table(file).2, ["none", "sum", "custom"]);
         }
         assert!(file.apply(total("A1:C4", "none,average")).is_err());
-        // A total that its cell no longer holds is left out of the dump.
+        // Excel needs a custom total without a formula for a literal number.
         let changed = after
             .apply(set("/Data/B5", props! {Key::wire("value")=>9}))
             .unwrap()
             .into_file();
-        assert!(!changed.dump().unwrap().warnings().is_empty());
+        assert!(changed.dump().unwrap().warnings().is_empty());
         let copy = replayed(&changed);
         assert_eq!(stored(&copy, "B5"), stored(&changed, "B5"));
-        assert_eq!(table(&copy).2, ["none", "none", "custom"]);
+        for file in [&changed, &copy] {
+            assert_eq!(table(file).2, ["none", "custom", "custom"]);
+            let package = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+            let (_, part) = package.workbook_ref().table("Table1").unwrap().unwrap();
+            let columns = &part.table().columns;
+            assert!(columns[1].totals_row_formula.is_none());
+            assert_eq!(
+                columns[2].totals_row_formula.as_ref().unwrap().text,
+                "MAX(C2:C4)*2"
+            );
+        }
     }
 }
 

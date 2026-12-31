@@ -589,6 +589,17 @@ fn settling_text_box_copies_rebases_cell_and_row_deletions() {
         ("/body/tbl[1]/tr[2]", "C"),
     ] {
         let pending = file.apply(remove(path)).unwrap().into_file();
+        let boxed = pending.set(
+            "/body/textbox[1]/p[1]",
+            Props::from_wire([("align", "right"), ("ReVision.Author", "Tia")]),
+        );
+        if gone == "A" {
+            let error = boxed.unwrap_err();
+            assert_eq!(error.property_wire(), Some("ReVision.Author"));
+            assert!(error.message().contains("deletion"));
+        } else {
+            assert_eq!(xml(&boxed.unwrap()).matches("w:pPrChange ").count(), 2);
+        }
         for (action, word) in [("accept", "New words"), ("reject", "Old")] {
             let settled = review(&pending, action);
             assert_eq!(settled.query("revision").unwrap().count(), 0);
@@ -628,5 +639,26 @@ fn promoting_a_merge_continuation_preserves_extension_bindings() {
         assert_eq!(accepted.matches("xmlns:merge=").count(), 1);
         assert!(accepted.contains(r#"merge:val="keep""#));
         assert!(accepted.contains(r#":val="restart""#));
+    }
+}
+
+#[test]
+fn replay_preserves_column_spans_in_a_table_beside_pending_revisions() {
+    let file = open(&format!(
+        r#"<w:p><w:ins w:id="1" w:author="Sam"><w:r><w:t>before</w:t></w:r></w:ins></w:p>{}<w:p/>"#,
+        restorable()
+    ));
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for item in replay.value() {
+            applied(item);
+        }
+        let result = xml(replay.file());
+        assert!(result.contains(r#"<w:gridSpan w:val="2"/>"#));
+        assert!(result.contains(r#"w:author="Sam""#));
     }
 }

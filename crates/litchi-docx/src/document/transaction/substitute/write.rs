@@ -63,7 +63,7 @@ struct Tracking<'a> {
 impl Story {
     /// Render text substitutions with a caller-supplied writer for the matched
     /// runs, for example to record a tracked replacement. The ranges refer to
-    /// the original main part. Unmatched content stays outside the callback.
+    /// the original story part. Unmatched content stays outside the callback.
     /// The writer receives the original run's byte offset, the matched run
     /// fragment, its proposed replacement (empty for a deletion) and the
     /// buffer to append to. A match spanning runs visits each of them.
@@ -76,9 +76,6 @@ impl Story {
         format: &mut dyn FnMut(&mut properties::Run),
         write: RunWriter<'_>,
     ) -> Result<impl Iterator<Item = (Range<usize>, Vec<u8>)> + use<>> {
-        if self.part.is_some() {
-            return Err(refused(0, Refusal::StoryReference));
-        }
         let plan = plan_runs(
             self,
             replacements,

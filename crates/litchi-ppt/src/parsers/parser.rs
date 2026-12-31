@@ -234,7 +234,7 @@ impl RecordParser {
 
     /// The top-level record admitted at this exact header offset. Both the
     /// stream walk and the encrypted live-offset walk visit records in order.
-    fn shared_record_at(&self, offset: usize) -> Option<&Record> {
+    pub(crate) fn shared_record_at(&self, offset: usize) -> Option<&Record> {
         let start = offset.checked_add(8)?;
         let index = self
             .records

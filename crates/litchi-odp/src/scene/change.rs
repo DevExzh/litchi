@@ -7,10 +7,15 @@ mod labels;
 pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
+mod grid;
+pub use grid::{GridAxis, GridEdit};
 mod group;
+mod references;
 mod request;
 mod stack;
+mod story;
 pub use request::Change;
+pub use story::{TextAction, TextPosition};
 mod fragment;
 pub(crate) use fragment::{Fragment, Plan};
 pub use frame::PictureSource;
@@ -225,6 +230,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         changes,
         None,
         &mut Vec::new(),
+        &mut Vec::new(),
         &litchi_odf_common::XmlStreamLimits::owner_default_value(),
     )
 }
@@ -234,6 +240,7 @@ pub(super) fn plan_in(
     changes: &[Change],
     source: Option<&crate::core::OwnedPackage>,
     unchanged: &mut Vec<usize>,
+    notices: &mut Vec<&'static str>,
     annotation_limits: &litchi_odf_common::XmlStreamLimits,
 ) -> Result<Plan> {
     if scene.len != xml.len() {
@@ -258,8 +265,24 @@ pub(super) fn plan_in(
     for change in changes {
         planner.change(change)?;
     }
+    if changes
+        .iter()
+        .any(|c| matches!(c, Change::RemoveParagraph { .. }))
+    {
+        let removed = planner
+            .edits
+            .iter()
+            .filter_map(|(r, f)| matches!(f, Fragment::Delete).then_some(r.start))
+            .collect();
+        for change in changes {
+            if let Change::RemoveParagraph { story, paragraph } = change {
+                planner.keep_restart(story, *paragraph, &removed)?;
+            }
+        }
+    }
     planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
+    planner.repair(changes, notices)?;
     let mut edits = planner.edits;
     let mut cursor = crate::attributes::Cursor::new(xml);
     for (_, (range, attributes)) in planner.tags {
@@ -700,61 +723,6 @@ impl<'a> Planner<'a> {
         )
     }
 
-    fn insert_paragraph(&mut self, reference: &StoryRef, index: usize, text: &str) -> Result<()> {
-        let story = self.story(reference)?;
-        let prefix = self.text_prefix()?;
-        let content = encode(prefix, text)?.markup;
-        if index > story.paragraphs.len() {
-            return Err(invalid("the ODP paragraph position is outside the story"));
-        }
-        let Some(neighbour) = story
-            .paragraphs
-            .get(index.saturating_sub(1))
-            .or_else(|| story.paragraphs.first())
-        else {
-            let markup = format!("<{prefix}:p>{content}</{prefix}:p>");
-            if let Some(empty) = &story.empty {
-                return self.expand(empty.clone(), &markup);
-            }
-            if story.insertion == usize::MAX {
-                return Err(unsupported("this ODP text story has no insertion point"));
-            }
-            self.push(story.insertion..story.insertion, Fragment::Markup(markup));
-            return Ok(());
-        };
-        let after = index > 0;
-        let p_start = template(&self.xml[neighbour.start_tag.clone()])?;
-        let p_name = paragraph_qname(&self.xml[neighbour.start_tag.clone()])?;
-        let mut markup = String::new();
-        let item = neighbour
-            .wrappers
-            .iter()
-            .rev()
-            .find(|wrapper| wrapper.item)
-            .zip(neighbour.item.clone());
-        let at = match item {
-            Some((wrapper, range)) => {
-                markup.push_str(&template(&self.xml[wrapper.start_tag.clone()])?);
-                markup.push_str(&p_start);
-                markup.push_str(&content);
-                markup.push_str(&format!("</{p_name}></{}>", wrapper.qname));
-                if after { range.end } else { range.start }
-            },
-            None => {
-                markup.push_str(&p_start);
-                markup.push_str(&content);
-                markup.push_str(&format!("</{p_name}>"));
-                if after {
-                    neighbour.range.end
-                } else {
-                    neighbour.range.start
-                }
-            },
-        };
-        self.push(at..at, Fragment::Markup(markup));
-        Ok(())
-    }
-
     /// Replace a self-closing element with its open form holding `content`.
     fn expand(&mut self, element: Range<usize>, content: &str) -> Result<()> {
         let raw = &self.xml[element.clone()];
@@ -797,13 +765,6 @@ impl<'a> Planner<'a> {
             || self.names.iter().any(|taken| taken == name)
         {
             return Err(invalid("another ODP page already has this name"));
-        }
-        if let Some(old) = &page.name
-            && referenced(self.xml, old, &page.start_tag)
-        {
-            return Err(unsupported(
-                "the ODP page name is referenced by links or custom shows",
-            ));
         }
         let prefix = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let range = page.start_tag.clone();
@@ -924,23 +885,11 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
-    fn check_page_removable(&self, page: &Page) -> Result<()> {
-        if let Some(name) = &page.name
-            && referenced(self.xml, name, &page.start_tag)
-        {
-            return Err(unsupported(
-                "the ODP page is referenced by links or custom shows",
-            ));
-        }
-        Ok(())
-    }
-
     fn remove_page(&mut self, index: usize) -> Result<()> {
         let page = self.page(index)?;
         if self.scene.pages.len() == 1 {
             return Err(invalid("the last ODP page cannot be removed"));
         }
-        self.check_page_removable(page)?;
         self.push(page.range.clone(), Fragment::Delete);
         Ok(())
     }
@@ -978,34 +927,6 @@ impl<'a> Planner<'a> {
 
 fn paragraph_qname(raw: &str) -> Result<String> {
     Ok(StartTag::parse(raw)?.name.to_owned())
-}
-
-/// Whether `token` occurs in `xml` as a whole token (bounded by quotes,
-/// `#`, commas or spaces) outside `own`, the start tag that defines it.
-fn referenced(xml: &str, token: &str, own: &Range<usize>) -> bool {
-    if token.is_empty() {
-        return false;
-    }
-    let escaped = escape_attribute(token);
-    let boundary =
-        |byte: Option<u8>| matches!(byte, None | Some(b'"' | b'\'' | b'#' | b',' | b' '));
-    let bytes = xml.as_bytes();
-    let mut from = 0;
-    while let Some(found) = xml[from..].find(escaped.as_str()) {
-        let start = from + found;
-        let end = start + escaped.len();
-        from = start + 1;
-        if own.contains(&start) {
-            continue;
-        }
-        let before = start.checked_sub(1).map(|index| bytes[index]);
-        let after = bytes.get(end).copied();
-        if boundary(before) && boundary(after) && matches!(before, Some(b'"' | b'#' | b',' | b' '))
-        {
-            return true;
-        }
-    }
-    false
 }
 
 impl Scene {

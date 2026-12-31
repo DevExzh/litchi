@@ -46,10 +46,12 @@
 )]
 
 mod catalog;
+mod charts;
 mod children;
 mod legacy;
 mod merges;
 mod order;
+mod queries;
 
 use super::names::Target as NameTarget;
 use order::Order;
@@ -169,6 +171,8 @@ enum Operation {
     /// independent of the order in which selectors were staged.
     RemoveSheets {
         positions: Arc<[usize]>,
+        // Older patches retained the source SST and table connections.
+        cleanup: bool,
     },
     SetSheetState {
         catalog_position: usize,
@@ -764,7 +768,7 @@ impl Edit {
                     })
                 });
         let existing_positions = existing_index.and_then(|index| match &self.operations[index] {
-            Operation::RemoveSheets { positions } => Some(positions.as_ref()),
+            Operation::RemoveSheets { positions, .. } => Some(positions.as_ref()),
             Operation::RenameSheet { .. }
             | Operation::SetSheetName { .. }
             | Operation::LegacySheet(_)
@@ -801,7 +805,10 @@ impl Edit {
         positions.push(position);
         positions.sort_unstable();
         let positions: Arc<[usize]> = positions.into();
-        let operation = Operation::RemoveSheets { positions };
+        let operation = Operation::RemoveSheets {
+            positions,
+            cleanup: true,
+        };
         if existing_index.is_none() && self.operations.len() >= self.limits.changes() {
             return Err(Error::Limit {
                 kind: LimitKind::Changes.into(),
@@ -1968,7 +1975,7 @@ impl Patch {
                 Operation::LegacySheet(sheet) => sheet.wire_len(),
                 Operation::ReorderSheets { order } => order.wire_len(),
                 Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
-                Operation::RemoveSheets { positions } => {
+                Operation::RemoveSheets { positions, .. } => {
                     9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
                         Error::CapacityOverflow {
                             resource: "workbook history sheet-removal operation bytes",
@@ -2520,8 +2527,8 @@ fn replay_workbook(
                 // tab before publication.
                 state_changed = true;
             },
-            Operation::RemoveSheets { positions } => {
-                let removed = apply_sheet_removal(&mut workbook, positions)?;
+            Operation::RemoveSheets { positions, cleanup } => {
+                let removed = apply_sheet_removal(&mut workbook, positions, *cleanup)?;
                 tabs |= removed;
                 changed |= removed;
                 state_changed = true;
@@ -3075,7 +3082,6 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         return Err(Error::InvalidFormat("duplicate sheet name"));
     }
     let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Insert)?;
-    reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -3157,7 +3163,9 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
                 position,
                 name,
                 excel_name_eq,
-            )? {
+            )
+            .map_err(catalog::title_error)?
+            {
                 replacements.push((part.partname().clone(), output));
             }
         }
@@ -3818,8 +3826,12 @@ fn rewrite_volatile_dependencies_insert(
 
 /// Apply one source-catalog sheet removal. All physical graph work is done on
 /// a package clone and adopted only after a strict workbook reparse succeeds.
-fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<bool> {
-    let (package, redirected) = removal_candidate(workbook, positions)?;
+fn apply_sheet_removal(
+    workbook: &mut Workbook,
+    positions: &[usize],
+    cleanup: bool,
+) -> Result<bool> {
+    let (package, redirected) = removal_candidate(workbook, positions, cleanup)?;
     let recalculate = redirected
         || catalog::any_internal_range(workbook, &|first, last| {
             positions
@@ -3833,11 +3845,11 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
 fn removal_candidate(
     workbook: &Workbook,
     positions: &[usize],
+    cleanup: bool,
 ) -> Result<(litchi_opc::OpcPackage, bool)> {
     let catalog_len = workbook.sheets().len();
     let (remaining, removed) = validate_sheet_removal_positions(positions, catalog_len)?;
     let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
-    reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -3857,16 +3869,16 @@ fn removal_candidate(
         .collect::<Vec<_>>();
     let (roots, modeled_parts) =
         modeled_sheet_removal_parts(&workbook.package, &workbook_uri, &selected_rel_ids)?;
-    let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed)?;
     let mut names = super::names::Scoped::new(workbook, &removed);
+    let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed, &mut names)?;
     reject_surviving_binary_sheet_dependencies(
-        &workbook.package,
+        workbook,
         &modeled_parts,
         &dropped_tables,
         workbook.raw_limits_value(),
         &mut names,
     )?;
-    reject_sheet_xml_dependencies(
+    let mut replacements = sheet_xml_replacements(
         workbook,
         &modeled_parts,
         &bundle_records,
@@ -3915,7 +3927,6 @@ fn removal_candidate(
         .collect::<Vec<_>>();
     let title_refs = titles.iter().map(String::as_str).collect::<Vec<_>>();
     let volatile = crate::volatile_dependencies::reorder_owner(&workbook.package, catalog_len)?;
-    let mut replacements = Vec::new();
     replacements
         .try_reserve(workbook.package.part_count().saturating_add(2))
         .map_err(|source| Error::Allocation {
@@ -3934,7 +3945,9 @@ fn removal_candidate(
                 positions,
                 &excel_name_eq,
                 &|title| names.title(title),
-            )? {
+            )
+            .map_err(catalog::title_error)?
+            {
                 replacements.push((part.partname().clone(), output));
             }
         }
@@ -3968,6 +3981,17 @@ fn removal_candidate(
         &roots,
         &modeled_parts,
     )?;
+    if cleanup {
+        queries::prune(workbook, &mut package, &workbook_uri, &modeled_parts)?;
+        super::scalar_sst::after_sheet_removal(
+            workbook,
+            &mut package,
+            &roots,
+            worksheet_limits_with_raw(workbook),
+        )?;
+    } else {
+        legacy::prune_direct_queries(workbook, &mut package, &workbook_uri, &roots)?;
+    }
     let redirected = names.prune(workbook, &mut package)?;
     Ok((package, redirected))
 }
@@ -4103,7 +4127,7 @@ fn modeled_sheet_removal_parts(
                 }
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
+                    "remove_sheet",
                     "the sheet owns additional linked content. Remove those objects before deleting the sheet",
                 ));
             }
@@ -4135,8 +4159,8 @@ fn modeled_sheet_removal_parts(
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal requires a disposition for a binary-index part shared by selected tabs",
+                "remove_sheet",
+                "two sheets share a binary index. Remove the sheets in Excel to rebuild it",
             ));
         }
         index_owners.insert(canonical.clone());
@@ -4151,8 +4175,8 @@ fn modeled_sheet_removal_parts(
             if relationship.target_mode() == litchi_opc::TargetMode::Internal {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal requires a disposition for outgoing internal relationship from binary-index part",
+                    "remove_sheet",
+                    "the worksheet index links to other content. Remove this sheet in Excel",
                 ));
             }
         }
@@ -4169,8 +4193,8 @@ fn modeled_sheet_removal_parts(
         if modeled.contains(&target) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal requires a disposition for an incoming package relationship to a selected part",
+                "remove_sheet",
+                "the workbook package links directly to content on this sheet. Remove the sheet in Excel",
             ));
         }
     }
@@ -4202,7 +4226,7 @@ fn modeled_sheet_removal_parts(
                 }
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
+                    "remove_sheet",
                     "another part uses content on the selected sheet. Detach the shared content before deleting the sheet",
                 ));
             }
@@ -4214,12 +4238,14 @@ fn modeled_sheet_removal_parts(
 }
 
 fn reject_surviving_binary_sheet_dependencies(
-    package: &litchi_opc::OpcPackage,
+    workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     dropped_tables: &HashSet<u32>,
     raw_limits: crate::raw::Limits,
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
+    let package = &workbook.package;
+    let mut blocked = children::FormulaDependency::default();
     for part in package.iter_parts() {
         if !part
             .content_type()
@@ -4234,11 +4260,27 @@ fn reject_surviving_binary_sheet_dependencies(
             let record = item?;
             match record.kind() {
                 kind::AC_BEGIN if children::layout(&mut stream)? => {},
-                kind::FRT_BEGIN | kind::AC_BEGIN | kind::ARR_FMLA | kind::SHR_FMLA => {
+                kind::FRT_BEGIN
+                    if children::rule_extension(
+                        &mut stream,
+                        raw_limits,
+                        names,
+                        dropped_tables,
+                    )? => {},
+                kind::ARR_FMLA | kind::SHR_FMLA => {
+                    let what = if record.kind() == kind::ARR_FMLA {
+                        "array formula"
+                    } else {
+                        "shared formula"
+                    };
+                    blocked.record(part.partname(), what);
+                    break;
+                },
+                kind::FRT_BEGIN | kind::AC_BEGIN => {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,
-                        "edit",
-                        "sheet removal requires a disposition for a surviving worksheet extension or formula-group record",
+                        "remove_sheet",
+                        "a worksheet extension may refer to the selected sheet. Check its references in Excel before deleting the sheet",
                     ));
                 },
                 kind::D_VAL
@@ -4261,8 +4303,8 @@ fn reject_surviving_binary_sheet_dependencies(
                         let Some(relationship) = part.rels().get(&hyperlink.r_id) else {
                             return Err(Error::refused(
                                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                                "edit",
-                                "sheet removal requires a disposition for an unresolved surviving BrtHLink relationship",
+                                "remove_sheet",
+                                "another sheet has a missing hyperlink target. Repair that link in Excel first",
                             ));
                         };
                         if relationship.target_mode() != litchi_opc::TargetMode::External
@@ -4274,8 +4316,8 @@ fn reject_surviving_binary_sheet_dependencies(
                         {
                             return Err(Error::refused(
                                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                                "edit",
-                                "sheet removal requires a disposition for a non-external surviving BrtHLink relationship",
+                                "remove_sheet",
+                                "a hyperlink points to a workbook part. Redirect the link in Excel before removing the sheet",
                             ));
                         }
                     }
@@ -4286,7 +4328,7 @@ fn reject_surviving_binary_sheet_dependencies(
             }
         }
     }
-    Ok(())
+    blocked.check(workbook, false)
 }
 
 fn canonical_sheet_removal_target(
@@ -4361,14 +4403,15 @@ fn remove_modeled_sheet_parts(
     Ok(())
 }
 
-fn reject_sheet_xml_dependencies(
+fn sheet_xml_replacements(
     workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     records: &[crate::package::records::BundleSheetRecord],
     removed: &[bool],
     dropped_tables: &HashSet<u32>,
-) -> Result<()> {
+) -> Result<Vec<(PackURI, Vec<u8>)>> {
     let package = &workbook.package;
+    let mut replacements = Vec::new();
     let mut replacement_name = "__litchi_removed_sheet__".to_string();
     let mut suffix = 0usize;
     while records
@@ -4390,7 +4433,7 @@ fn reject_sheet_xml_dependencies(
         }
     }
     if renames.is_empty() {
-        return Ok(());
+        return Ok(replacements);
     }
     for part in package.iter_parts() {
         if removed_parts.contains(part.partname())
@@ -4417,17 +4460,45 @@ fn reject_sheet_xml_dependencies(
             &content_type,
             package.get_part(part.partname())?.blob(),
         )?;
-        if litchi_ooxml_common::xml::sheet_name::rewrite(&xml, &renames, &[], excel_name_eq)?
-            .is_some()
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal is unsupported while a surviving XML/VML part references a removed sheet",
-            ));
+        use litchi_ooxml_common::xml::sheet_name::{BlockReason, Error as XmlError, rewrite};
+        let chart = content_type == litchi_opc::constants::content_type::DML_CHART;
+        let refers = |bytes: &[u8], filtered: bool| {
+            match rewrite(bytes, &renames, &[], excel_name_eq) {
+                Ok(change) => Ok(change.is_some()),
+                // Filtered titles wrap their range inside c15:formulaRef.
+                // The shared scanner treats this as unknown markup. Recheck
+                // the whole output below without the exception.
+                Err(XmlError::Blocked(BlockReason::UnmodeledReference))
+                    if filtered
+                        && chart
+                        && bytes.len() <= 8 * 1024 * 1024
+                        && bytes
+                            .windows(b"formulaRef".len())
+                            .any(|w| w == b"formulaRef") =>
+                {
+                    Ok(true)
+                },
+                Err(XmlError::Blocked(_)) => Err(children::unsupported(
+                    "a sheet reference is inside unsupported XML. Redirect the reference in Excel first",
+                )),
+                Err(other) => Err(other.into()),
+            }
+        };
+        if !refers(&xml, true)? {
+            continue;
         }
+        if chart && matches!(xml, std::borrow::Cow::Borrowed(_)) {
+            let output = charts::remove_sources(&xml, &renames)?;
+            if !refers(&output, false)? {
+                replacements.push((part.partname().clone(), output));
+                continue;
+            }
+        }
+        return Err(children::unsupported(
+            "a chart or other XML reference still points to this sheet. Redirect it in Excel before deleting the sheet",
+        ));
     }
-    Ok(())
+    Ok(replacements)
 }
 
 fn rewrite_workbook_remove(
@@ -4435,7 +4506,7 @@ fn rewrite_workbook_remove(
     positions: &[usize],
     removed: &[bool],
     remaining: &[usize],
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
     raw_limits: crate::raw::Limits,
@@ -4475,8 +4546,8 @@ fn rewrite_workbook_remove(
             _ if bundle.is_open() => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
+                    "remove_sheet",
+                    "the tab list contains an unknown record. Remove the sheet in Excel",
                 ));
             },
             kind::NAME => {
@@ -4486,8 +4557,8 @@ fn rewrite_workbook_remove(
             _other => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal cannot preserve unmodeled workbook record at offset without a catalog dependency contract",
+                    "remove_sheet",
+                    "an unknown workbook record may depend on sheet order. Remove the sheet in Excel",
                 ));
             },
         }
@@ -4669,10 +4740,17 @@ fn check_name_formula(
     removed: &[bool],
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
-    names: &mut super::names::Scoped,
+    names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
-    let definition =
-        crate::named_ranges::parse(payload, raw_limits).map_err(map_named_range_error)?;
+    // The workbook already admitted and reported repairs to these names.
+    // Use the same grammar while inspecting the untouched declaration.
+    let (definition, _, _) = crate::named_ranges::details(
+        payload,
+        0,
+        crate::leniency::Tolerance::recording(&mut crate::ToleranceReport::default()),
+        raw_limits,
+    )
+    .map_err(map_named_range_error)?;
     let formula = definition.formula.as_deref().unwrap_or_default();
     let scope = definition
         .sheet_id
@@ -4704,8 +4782,8 @@ fn formula_xti(token: &Token) -> Result<Option<u16>> {
         Token::Unknown(_kind) => {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal requires a disposition for unknown formula token",
+                "remove_sheet",
+                "a formula uses an unknown operation. Remove the sheet in Excel",
             ));
         },
         Token::Number(_)
@@ -4740,11 +4818,25 @@ fn check_formula_targets(
         let Some(xti) = formula_xti(&token)? else {
             continue;
         };
+        if matches!(token, Token::ExternalName { .. }) && context.workbook_name_xti(xti) {
+            // The declaration, rather than the XTI, determines the scope.
+            continue;
+        }
         // PtgRef3d and PtgArea3d keep their coordinates. The shared XTI
         // becomes a deleted sheet, or shrinks to the surviving endpoints.
         if name_formula_xti_removed(context, xti, removed, scope)?
             && !matches!(token, Token::CellRef3d { .. } | Token::AreaRef3d { .. })
         {
+            if let Token::TableReference(_) = token
+                && let Some(link) = context.external_sheets.get(usize::from(xti))
+                && let Ok(tab) = usize::try_from(link.first_sheet)
+                && link.first_sheet == link.last_sheet
+            {
+                return Err(Error::GridDependency {
+                    reason: format!("a formula refers to a table on /sheet[{}]. Redirect it in Excel before deleting the sheet",tab + 1).into_boxed_str(),
+                    placement: false,
+                });
+            }
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "remove_sheet",
@@ -4832,8 +4924,8 @@ fn map_formula_error(error: crate::formula::Error) -> Error {
         },
         crate::formula::Error::UnsupportedFeature(_) => Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit",
-            "the structural edit cannot rewrite this formula feature",
+            "remove_sheet",
+            "a formula uses an unsupported feature. Remove the sheet in Excel",
         ),
         crate::formula::Error::UnresolvedDependency(dependency) => {
             Error::UnresolvedDependency(dependency)
@@ -4904,8 +4996,8 @@ fn removal_book_view_transitions(
     if book_view_count > 1 && !transitions.is_empty() {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit",
-            "multiple BrtBookView active tabs cannot be relocated during sheet removal",
+            "remove_sheet",
+            "the sheet is active in a workbook with multiple views. Close the other windows in Excel first",
         ));
     }
     Ok(transitions)
@@ -4946,8 +5038,8 @@ fn apply_sheet_removal_view_dependencies(
             if fallback != first_survivor {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal cannot preserve a hidden default tab without an authored BrtBookView",
+                    "remove_sheet",
+                    "the default sheet is hidden. Select a visible sheet and save the workbook in Excel first",
                 ));
             }
             fallback
@@ -4958,8 +5050,8 @@ fn apply_sheet_removal_view_dependencies(
             {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal cannot preserve a hidden default tab without an authored BrtBookView",
+                    "remove_sheet",
+                    "the default sheet is hidden. Select a visible sheet and save the workbook in Excel first",
                 ));
             }
             default_source
@@ -4971,15 +5063,15 @@ fn apply_sheet_removal_view_dependencies(
     if !matches!(tab.kind(), Kind::Worksheet | Kind::Chart) {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit",
-            "sheet removal cannot update selected flags for the fallback tab kind",
+            "remove_sheet",
+            "the next tab cannot become active here. Select a worksheet in Excel first",
         ));
     }
     let Some(rel_id) = records[target].rel_id.as_deref() else {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
-            "edit",
-            "sheet removal cannot update selected flags for an unbound fallback tab",
+            "remove_sheet",
+            "the next tab has no sheet data. Select a worksheet in Excel first",
         ));
     };
     let target_uri = {
@@ -5167,8 +5259,8 @@ fn rewrite_volatile_dependencies_remove(
         if removed[old] {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal cannot safely delete a volatile dependency reference",
+                "remove_sheet",
+                "a volatile dependency uses this sheet. Remove the sheet in Excel",
             ));
         }
         let new = remaining[old];
@@ -5267,7 +5359,9 @@ fn order_candidate(
                 &title_refs,
                 order,
                 excel_name_eq,
-            )? {
+            )
+            .map_err(catalog::title_error)?
+            {
                 replacements.push((part.partname().clone(), output));
             }
         }
@@ -5280,16 +5374,6 @@ fn order_candidate(
             )? {
                 replacements.push((part.partname().clone(), output));
             }
-        }
-        if part
-            .content_type()
-            .eq_ignore_ascii_case(crate::shared_workbook::package::HEADERS_CONTENT_TYPE)
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet reordering is unsupported with shared-workbook revision headers because their historical display order is immutable",
-            ));
         }
     }
 
@@ -5348,21 +5432,24 @@ fn check_catalog_dependencies(
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
+                "edit_sheet_catalog",
                 "add or remove the sheet in Excel so its VBA module changes with it",
             ));
         }
         if !chain && (content_type.contains("calcchain") || part_name.contains("calcchain")) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
+                "edit_sheet_catalog",
                 "the calculation chain has no workbook relationship. Repair the workbook in Excel before editing its sheets",
             ));
         }
-        if content_type.eq_ignore_ascii_case(crate::shared_workbook::package::LOG_CONTENT_TYPE) {
+        if content_type.eq_ignore_ascii_case(crate::shared_workbook::package::LOG_CONTENT_TYPE)
+            || content_type
+                .eq_ignore_ascii_case(crate::shared_workbook::package::HEADERS_CONTENT_TYPE)
+        {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
+                "edit_sheet_catalog",
                 "turn off shared-workbook revision tracking before changing sheet order",
             ));
         }
@@ -5379,26 +5466,12 @@ fn check_catalog_dependencies(
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
+                "edit_sheet_catalog",
                 "remove the sheet in Excel to update its slicer, timeline or data model dependencies",
             ));
         }
     }
     Ok(chain)
-}
-
-fn reject_shared_workbook_headers(package: &litchi_opc::OpcPackage) -> Result<()> {
-    if package.iter_parts().any(|part| {
-        part.content_type()
-            .eq_ignore_ascii_case(crate::shared_workbook::package::HEADERS_CONTENT_TYPE)
-    }) {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit",
-            "sheet insertion is unsupported with shared-workbook revision headers because their historical display order is immutable",
-        ));
-    }
-    Ok(())
 }
 
 fn rewrite_workbook_order(
@@ -6742,7 +6815,7 @@ fn encoded_operation_length(operation: &Operation) -> Result<usize> {
         Operation::LegacySheet(sheet) => sheet.wire_len(),
         Operation::ReorderSheets { order } => order.wire_len(),
         Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
-        Operation::RemoveSheets { positions } => {
+        Operation::RemoveSheets { positions, .. } => {
             9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
                 Error::CapacityOverflow {
                     resource: "durable workbook patch sheet-removal bytes",
@@ -6824,7 +6897,9 @@ fn encode_operation(
         } => {
             encode_insert(output, 15, *catalog_position, name, *state)?;
         },
-        Operation::RemoveSheets { positions } => encode_positions(output, 16, positions)?,
+        Operation::RemoveSheets { positions, cleanup } => {
+            encode_positions(output, if *cleanup { 18 } else { 16 }, positions)?
+        },
         Operation::SetSheetState {
             catalog_position,
             state,
@@ -6964,7 +7039,7 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 dependencies: true,
             })
         },
-        8 | 10 | 14 | 16 => {
+        8 | 10 | 14 | 16 | 18 => {
             let count = read_next_usize(data, offset)?;
             let available = data
                 .len()
@@ -7001,7 +7076,10 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 14 => Operation::ReorderSheets {
                     order: Order::Permutation(positions),
                 },
-                _ => Operation::RemoveSheets { positions },
+                _ => Operation::RemoveSheets {
+                    positions,
+                    cleanup: tag == 18,
+                },
             })
         },
         13 => Ok(Operation::ReorderSheets {
@@ -7660,16 +7738,16 @@ mod bundle_collection_order_tests {
         "BEBE => collect: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | insert first: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | insert last: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | reverse: Invalid format: Workbook has duplicate or nested BrtBundleShs collections | remove last: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections",
         "BSEBSE => collect: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | insert first: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | insert last: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | reverse: Invalid format: Workbook has duplicate or nested BrtBundleShs collections | remove last: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections",
         "X => collect: Invalid format: Workbook BrtBundleSh count differs from catalog size | insert first: Invalid format: Workbook BrtBundleSh count differs from catalog size | insert last: Invalid format: Workbook BrtBundleSh count differs from catalog size | reverse: Invalid format: Workbook sheet catalog has no complete BrtBundleSh collection | remove last: Invalid format: Workbook BrtBundleSh count differs from catalog size",
-        "U => collect: Invalid format: Workbook BrtBundleSh count differs from catalog size | insert first: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | insert last: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | reverse: edit refused (unsupported_content): sheet reordering cannot preserve unmodeled workbook record at offset without a catalog dependency contract | remove last: edit refused (unsupported_content): sheet removal cannot preserve unmodeled workbook record at offset without a catalog dependency contract",
+        "U => collect: Invalid format: Workbook BrtBundleSh count differs from catalog size | insert first: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | insert last: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | reverse: edit refused (unsupported_content): sheet reordering cannot preserve unmodeled workbook record at offset without a catalog dependency contract | remove last: remove_sheet refused (unsupported_content): an unknown workbook record may depend on sheet order. Remove the sheet in Excel",
         "XBSEX => collect: ok 1 | insert first: ok XBN1EX | insert last: ok XB1NEX | reverse: ok XB1EX | remove last: ok XBEX",
-        "BXE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: edit refused (unsupported_content): sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
-        "BXSE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: edit refused (unsupported_content): sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
-        "BSXE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: edit refused (unsupported_content): sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
-        "BSXSE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: edit refused (unsupported_content): sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
-        "BUE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: edit refused (unsupported_content): sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
-        "BSUE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: edit refused (unsupported_content): sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
-        "UBSE => collect: ok 1 | insert first: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | insert last: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | reverse: edit refused (unsupported_content): sheet reordering cannot preserve unmodeled workbook record at offset without a catalog dependency contract | remove last: edit refused (unsupported_content): sheet removal cannot preserve unmodeled workbook record at offset without a catalog dependency contract",
-        "BSEU => collect: ok 1 | insert first: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | insert last: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | reverse: edit refused (unsupported_content): sheet reordering cannot preserve unmodeled workbook record at offset without a catalog dependency contract | remove last: edit refused (unsupported_content): sheet removal cannot preserve unmodeled workbook record at offset without a catalog dependency contract",
+        "BXE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: remove_sheet refused (unsupported_content): the tab list contains an unknown record. Remove the sheet in Excel",
+        "BXSE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: remove_sheet refused (unsupported_content): the tab list contains an unknown record. Remove the sheet in Excel",
+        "BSXE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: remove_sheet refused (unsupported_content): the tab list contains an unknown record. Remove the sheet in Excel",
+        "BSXSE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: remove_sheet refused (unsupported_content): the tab list contains an unknown record. Remove the sheet in Excel",
+        "BUE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: remove_sheet refused (unsupported_content): the tab list contains an unknown record. Remove the sheet in Excel",
+        "BSUE => collect: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert first: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | insert last: edit refused (unsupported_content): sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records | reverse: edit refused (unsupported_content): sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records | remove last: remove_sheet refused (unsupported_content): the tab list contains an unknown record. Remove the sheet in Excel",
+        "UBSE => collect: ok 1 | insert first: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | insert last: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | reverse: edit refused (unsupported_content): sheet reordering cannot preserve unmodeled workbook record at offset without a catalog dependency contract | remove last: remove_sheet refused (unsupported_content): an unknown workbook record may depend on sheet order. Remove the sheet in Excel",
+        "BSEU => collect: ok 1 | insert first: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | insert last: edit refused (unsupported_content): sheet insertion cannot preserve unmodeled workbook record at offset without a catalog dependency contract | reverse: edit refused (unsupported_content): sheet reordering cannot preserve unmodeled workbook record at offset without a catalog dependency contract | remove last: remove_sheet refused (unsupported_content): an unknown workbook record may depend on sheet order. Remove the sheet in Excel",
         "XSX => all: Invalid format: BrtBundleSh appears outside its BrtBeginBundleShs collection",
         "bSE => collect: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | insert first: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | insert last: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections | reverse: Invalid length: expected 0, found 1 | remove last: Invalid format: Workbook has duplicate or malformed BrtBundleShs collections",
         "BSe => collect: Invalid format: Workbook has an unbalanced BrtEndBundleShs collection | insert first: Invalid format: Workbook has an unbalanced BrtEndBundleShs collection | insert last: Invalid format: Workbook has an unbalanced BrtEndBundleShs collection | reverse: Invalid length: expected 0, found 1 | remove last: Invalid format: Workbook has an unbalanced BrtEndBundleShs collection",

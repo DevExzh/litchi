@@ -84,6 +84,12 @@ static LABELS: [&str; 6] = [
 #[derive(Default)]
 pub(super) struct Losses {
     kinds: u32,
+    pub(super) groups: usize,
+    /// The merged grids passed a trial beyond the estimated history.
+    pub(super) uncertain: bool,
+    /// Higher priority content ran out of replay space.
+    pub(super) limited: bool,
+    pub(super) skip_groups: bool,
     /// The commands of each [`Kept`] that exceed the replay limits.
     excess: [usize; 6],
 }
@@ -173,6 +179,7 @@ impl Losses {
                 warning(out, Code::UnsupportedElement, (*message).to_owned());
             }
         }
+        groups(out, self.groups);
         for (label, &n) in LABELS.iter().zip(&self.excess) {
             if n > 0 {
                 let s = if n == 1 { "" } else { "s" };
@@ -182,6 +189,17 @@ impl Losses {
                 warning(out, Code::LimitExceeded, message);
             }
         }
+    }
+}
+
+pub(super) fn groups(out: &mut Out, n: usize) {
+    if n > 0 {
+        let suffix = if n == 1 { "" } else { "s" };
+        warning(
+            out,
+            Code::LimitExceeded,
+            format!("PPT dump leaves out {n} group{suffix} to stay within replay limits"),
+        );
     }
 }
 

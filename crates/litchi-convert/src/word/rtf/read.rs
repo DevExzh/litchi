@@ -1,6 +1,8 @@
 //! Read the leaf's formatted runs and merge its UTF-8 positioned story events
 //! before projecting paragraphs into Word blocks.
 
+mod math;
+
 use super::format::{Styles, page_numbers, rgb};
 use super::table_props;
 use crate::error::Result;
@@ -552,6 +554,7 @@ pub(super) fn lower(
     use r::BodyStoryEvent as E;
     #[derive(Clone, Copy, PartialEq, Eq, Hash)]
     enum Anchor {
+        Equation,
         Field,
         Note,
         CommentStart,
@@ -568,6 +571,7 @@ pub(super) fn lower(
     let mut orders = HashMap::new();
     for (ordinal, event) in raw.body_story_events().iter().enumerate() {
         let key = match *event {
+            E::MathZone(i) => (Anchor::Equation, i),
             E::Field(i) => (Anchor::Field, i),
             E::Note(i) => (Anchor::Note, i),
             E::AnnotationStart(i) => (Anchor::CommentStart, i),
@@ -596,6 +600,14 @@ pub(super) fn lower(
             .unwrap_or((usize::MAX, usize::MAX))
     };
     let mut events = Vec::new();
+    let mut math = math::collect(
+        source,
+        target,
+        &mut events,
+        &|zone| order(Anchor::Equation, zone),
+        rec,
+        budget,
+    )?;
     audit_source(source, rec)?;
     let p = RunProps::default();
     // An explicit left alignment is needed only if the Word paragraph would
@@ -616,7 +628,15 @@ pub(super) fn lower(
             &mut events,
             (
                 (at, source.table_body_order(i).unwrap_or_default()),
-                Event::Table(table(t, source, &styles, explicit_left, rec, budget)?),
+                Event::Table(table(
+                    t,
+                    source,
+                    &styles,
+                    explicit_left,
+                    rec,
+                    budget,
+                    math.has_cells().then_some((i, &mut math)),
+                )?),
             ),
             budget,
         )?;
@@ -782,7 +802,10 @@ pub(super) fn lower(
             rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
         }
         let mut links = Vec::new();
-        for event in &note.story_events {
+        let mut equations = math.story(math::Story::Note(note_index));
+        let mut unmapped = note.story_events.len();
+        for (n, event) in note.story_events.iter().enumerate() {
+            equations.append(n, &mut links, budget)?;
             if let r::StoryEvent::Field(f) = event
                 && source
                     .fields()
@@ -790,6 +813,7 @@ pub(super) fn lower(
                     .is_some_and(|field| field.field_type == r::FieldType::Hyperlink)
                 && note.content.is_char_boundary(f.position)
             {
+                unmapped -= 1;
                 budget.reserve(&mut links, 1)?;
                 links.push((
                     f.position,
@@ -797,7 +821,8 @@ pub(super) fn lower(
                 ));
             }
         }
-        if links.len() != note.story_events.len() {
+        equations.append(note.story_events.len(), &mut links, budget)?;
+        if unmapped != 0 {
             unsupported(rec, Category::FootnotesEndnotes)?;
         }
         let mut blocks = note_blocks(
@@ -1034,8 +1059,6 @@ pub(super) fn lower(
                 Location::Document,
                 Reason::NotYetSupported,
             )?,
-            // The source inventory reports one loss across all stories.
-            E::MathZone(_) => {},
             E::Drawing(r::StoryDrawing::ShapeGroup(_)) | E::LegacyDrawing(_) => {
                 unsupported(rec, Category::Shapes)?
             },
@@ -1283,7 +1306,15 @@ pub(super) fn lower(
         if let Some(i) = index
             && let Some(s) = source.sections().get(i)
         {
-            section_props(s, &mut section, source, &styles, rec, budget)?;
+            section_props(
+                s,
+                &mut section,
+                source,
+                &styles,
+                rec,
+                budget,
+                (i, &mut math),
+            )?;
             // Word-compatible import uses one inch for omitted horizontal
             // margins. An explicit 1.25 inches equals the native parser
             // fallback, so preserve control presence separately.
@@ -1309,6 +1340,7 @@ pub(super) fn lower(
         budget.charge(section.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
         doc.sections.push(section);
     }
+    math.finish(source, rec)?;
     Ok((doc, extra))
 }
 
@@ -1655,6 +1687,7 @@ fn table(
     explicit_left: bool,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
+    mut equations: Option<(usize, &mut math::Stories)>,
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
@@ -1702,7 +1735,7 @@ fn table(
                 .position(|s| s.style_type == r::StyleType::Table && s.id == style);
         }
         let mut previous = row.geometry().left_edge_twips().unwrap_or(0);
-        for c in row.cells() {
+        for (column, c) in row.cells().iter().enumerate() {
             let shade = c.shading();
             if *c.spacing() != Default::default()
                 || c.preferred_width().is_some()
@@ -1760,7 +1793,13 @@ fn table(
             let mut blocks = Vec::new();
             budget.reserve(&mut blocks, c.paragraphs().len().max(1))?;
             let mut events = Vec::new();
-            for e in c.story_events() {
+            let mut equations = equations
+                .as_mut()
+                .map(|(i, math)| math.story(math::Story::Cell(*i, idx, column)));
+            for (n, e) in c.story_events().iter().enumerate() {
+                if let Some(eq) = &mut equations {
+                    eq.cell(n, &mut events, budget)?;
+                }
                 match *e {
                     CellStoryEvent::NestedTable(i) => {
                         if let Some(v) = c.nested_tables().get(i) {
@@ -1775,6 +1814,7 @@ fn table(
                                         explicit_left,
                                         rec,
                                         budget,
+                                        None,
                                     )?),
                                 ),
                                 budget,
@@ -1813,6 +1853,9 @@ fn table(
                     )?,
                     _ => unsupported(rec, Category::Tables)?,
                 }
+            }
+            if let Some(eq) = &mut equations {
+                eq.cell(c.story_events().len(), &mut events, budget)?;
             }
             let mut events = events.into_iter().peekable();
             for index in 0..c.paragraphs().len().max(1) {
@@ -1883,6 +1926,7 @@ fn section_props(
     styles: &Styles,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
+    (index, math): (usize, &mut math::Stories),
 ) -> Result<()> {
     let raw = source.raw();
     let p = &s.properties;
@@ -1989,7 +2033,7 @@ fn section_props(
         },
         text_direction: None,
     };
-    for hf in &s.headers_footers {
+    for (slot_index, hf) in s.headers_footers.iter().enumerate() {
         use r::HeaderFooterType as H;
         let slot = match hf.header_type {
             H::Header | H::HeaderRight => &mut out.headers.default,
@@ -2002,7 +2046,9 @@ fn section_props(
         let mut blocks = Vec::new();
         let mut cursor = 0usize;
         let mut additions = Vec::new();
-        for e in &hf.story_events {
+        let mut equations = math.story(math::Story::HeaderFooter(index, slot_index));
+        for (n, e) in hf.story_events.iter().enumerate() {
+            equations.append(n, &mut additions, budget)?;
             budget.reserve(&mut additions, 1)?;
             match *e {
                 r::StoryEvent::Field(f) => {
@@ -2026,6 +2072,7 @@ fn section_props(
                 r::StoryEvent::Drawing(_) => unsupported(rec, Category::Shapes)?,
             }
         }
+        equations.append(hf.story_events.len(), &mut additions, budget)?;
         let mut additions = additions.into_iter().peekable();
         for p in &hf.paragraphs {
             let props = styles.run(&p.formatting, raw);

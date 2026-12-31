@@ -118,6 +118,16 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "odp")]
+impl super::Edit {
+    pub(crate) fn odp_repairs(&self) -> &[&'static str] {
+        match &self.current {
+            File::Odp(handle) => handle.repairs(),
+            _ => &[],
+        }
+    }
+}
+
 #[cfg(feature = "pptx")]
 impl super::Edit {
     pub(crate) fn drawing_warnings(&self) -> &[String] {

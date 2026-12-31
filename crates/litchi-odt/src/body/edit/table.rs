@@ -462,13 +462,14 @@ pub(in crate::body) static PADDING: [TableProperty; 4] = [
 #[inline(never)]
 pub(super) fn format(
     target: Node<'_>,
-    updates: &[(TableProperty, String)],
+    edit: &super::NodeEdit,
     styles: &mut StyleAllocator,
     attributes: &mut Vec<Change>,
     out: &mut Vec<Splice>,
 ) -> Result<()> {
     use TableProperty::*;
     let base = target.table_base();
+    let updates = &edit.table;
     let base = attributes
         .iter()
         .find(|(ns, k, _)| *ns == Ns::Table && *k == "style-name")
@@ -595,6 +596,15 @@ pub(super) fn format(
         }
         changes.push((ns, name, Some(value.clone())));
     }
+    if let Some(value) = &edit.cell_value
+        && !value.keep_style
+    {
+        changes.push((
+            Ns::Style,
+            "data-style-name",
+            Some(value.data_style(target.body(), styles)),
+        ));
+    }
     if changes.is_empty() {
         return Ok(());
     }
@@ -661,12 +671,22 @@ impl StyleAllocator {
             tag.push_str("/>");
             tag
         };
-        let open = xml::tag_end(out.as_bytes(), 0).ok_or_else(|| invalid("invalid table style"))?;
+        let mut open =
+            xml::tag_end(out.as_bytes(), 0).ok_or_else(|| invalid("invalid table style"))?;
+        // The number format belongs to style:style, outside the property child.
+        let changes = if let Some((data @ (_, "data-style-name", _), rest)) = changes.split_last() {
+            let tag = rewrite_tag(&out[..open], p, std::slice::from_ref(data));
+            out.replace_range(..open, &tag);
+            open = tag.len();
+            rest
+        } else {
+            changes
+        };
         if let Some(range) = property_range(&out[open..], p, &local) {
             let range = range.start + open..range.end + open;
             let tag = rewrite_tag(&out[range.clone()], p, changes);
             out.replace_range(range, &tag);
-        } else {
+        } else if !changes.is_empty() {
             let empty = format!("<{}:{local}/>", p.prefix(Ns::Style));
             let tag = rewrite_tag(&empty, p, changes);
             if out.ends_with("/>") {
