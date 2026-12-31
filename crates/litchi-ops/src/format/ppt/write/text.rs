@@ -55,6 +55,10 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
             return lost_effect();
         },
         Native(Refused(Refusal::UnsupportedElement {
+            element: "media playback",
+            reason,
+        })) => return super::unsupported_target(reason),
+        Native(Refused(Refusal::UnsupportedElement {
             element: "shape order",
             reason,
         })) => ("zorder", reason, Code::UnsupportedProperty),
@@ -65,7 +69,7 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
         Native(Refused(Refusal::UnsupportedElement {
             element:
                 key @ ("title" | "text" | "layout" | "src" | "gradient" | "opacity" | "fill" | "image"
-                | "pattern" | "flipH" | "flipV" | "rotation"),
+                | "pattern" | "flipH" | "flipV" | "rotation" | "volume"),
             reason,
         })) => (key, reason, Code::UnsupportedProperty),
         Native(Refused(Refusal::InvalidElementValue {
@@ -86,6 +90,7 @@ pub(super) fn authored_key(error: Error, props: &crate::Props<'_>) -> Error {
             k.eq_ignore_ascii_case(name)
                 || (name == "direction" && k.eq_ignore_ascii_case("dir"))
                 || (name == "src" && k.eq_ignore_ascii_case("path"))
+                || (name == "autoPlay" && k.eq_ignore_ascii_case("autoStart"))
         })
         && key.as_str() != name
     {

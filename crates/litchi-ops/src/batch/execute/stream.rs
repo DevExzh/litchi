@@ -1,5 +1,12 @@
 //! Stream commands through format-specific grouping and shared admission.
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx",
+    feature = "rtf"
+))]
 use super::best_effort;
 #[cfg(any(feature = "pptx", feature = "rtf"))]
 use super::buffer;
@@ -60,6 +67,14 @@ impl File {
             let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
             let mut lists = None;
+            #[cfg(any(
+                feature = "odt",
+                feature = "doc",
+                feature = "docx",
+                feature = "xls",
+                feature = "pptx"
+            ))]
+            let mut replay = false;
             loop {
                 #[cfg(any(feature = "xlsb", feature = "pptx"))]
                 let next = match self {
@@ -311,12 +326,19 @@ impl File {
                     group.apply(edit, options, index, results)?;
                     continue;
                 }
-                #[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+                #[cfg(any(
+                    feature = "odt",
+                    feature = "doc",
+                    feature = "docx",
+                    feature = "xls",
+                    feature = "pptx"
+                ))]
                 if mode == BatchMode::BestEffort
                     && best_effort::starts(
                         self,
                         edit,
                         &item,
+                        replay,
                         #[cfg(feature = "odt")]
                         &mut odt_outline,
                     )
@@ -572,6 +594,16 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(any(
+                            feature = "odt",
+                            feature = "doc",
+                            feature = "docx",
+                            feature = "xls",
+                            feature = "pptx"
+                        ))]
+                        if index == 0 && verb == Verb::Meta {
+                            replay = true;
+                        }
                         #[cfg(feature = "odp")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
                             edit.odp_replay = item.dump_version == Some(2);

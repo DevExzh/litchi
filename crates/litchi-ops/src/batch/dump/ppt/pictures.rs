@@ -44,7 +44,7 @@ impl Pictures {
     ) {
         let picture = if shape
             .as_picture()
-            .is_some_and(|p| p.frame_kind() == PictureFrameKind::OleObject)
+            .is_some_and(|p| p.frame_kind() != PictureFrameKind::Picture)
         {
             ole::frame(shape, losses).map(Content::Object)
         } else {

@@ -159,6 +159,16 @@ fn a_move_goes_to_the_named_side_of_a_table_or_break() {
             ("B", "before", "C"),
             &["A", "#", "B", "C", "D"],
         ),
+        (
+            &["A", "|", "B", "C"],
+            ("C", "before", "B"),
+            &["A", "|", "C", "B"],
+        ),
+        (
+            &["A", "|", "B", "C"],
+            ("B", "after", "A"),
+            &["A", "B", "|", "C"],
+        ),
     ] {
         let file = build(wanted);
         let found = order(&file);
@@ -192,16 +202,9 @@ fn listed(all: &[String]) -> Vec<&str> {
 /// The order after `from` moves beside `to`.
 fn moved(before: &[&str], from: usize, to: usize, behind: bool) -> Vec<String> {
     let mut all: Vec<String> = before.iter().map(ToString::to_string).collect();
-    let mut at = to + usize::from(behind);
-    if !behind {
-        // A place before the first paragraph of a section is before its break.
-        while at > 0 && before[at - 1] == "|" {
-            at -= 1;
-        }
-    } else if from > to && before[to + 1..from].iter().all(|n| *n == "|") {
-        // It already follows, and stays in its section.
-        return all;
-    }
+    // The paragraph's position is already after its leading section
+    // breaks. After its predecessor stays on the other side of those marks.
+    let at = to + usize::from(behind);
     let name = all.remove(from);
     all.insert(at - usize::from(from < at), name);
     all

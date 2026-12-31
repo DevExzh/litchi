@@ -255,6 +255,15 @@ pub(crate) struct Patch {
     limits: Limits,
 }
 
+/// The slide editor already parsed and validated the document. Bound
+/// only the review metadata here, without charging sound samples against
+/// the comparison snapshot's byte limit.
+pub(crate) fn slide_review(document: &Record) -> Result<super::model::Review> {
+    let limits = Limits::default();
+    super::validation::validate_document(document, limits)?;
+    super::codec::read_review(document, limits)
+}
+
 /// Load the live document-comparison snapshot from an already opened PPT.
 pub(crate) fn from_presentation(presentation: &Presentation) -> Result<DocumentSnapshot> {
     snapshot_from_presentation(presentation, Limits::default())
