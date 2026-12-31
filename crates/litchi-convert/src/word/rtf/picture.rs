@@ -6,8 +6,8 @@ use super::super::{
     model::{ImageData, ImageKind, Inline, Picture, RunProps},
     retained::Budget,
 };
-use crate::Result;
 use crate::report::{Category, Location, Reason, Recorder};
+use crate::{FileFormat, Result};
 use litchi_imgconv::density::{bmp_dpi, jpeg_dpi, png_dpi, tiff_dpi};
 use litchi_rtf::raw as r;
 use std::io::Cursor;
@@ -15,19 +15,23 @@ use std::io::Cursor;
 const EMU_PER_INCH: f64 = 914_400.0;
 const DEFAULT_DPI: u16 = 96;
 
-pub(super) fn extent(
-    pic: &litchi_rtf::raw::Picture<'_>,
-    image: &ImageData,
-    rec: &mut Recorder<'_>,
-) -> Result<(i64, i64)> {
-    let format = match image.kind {
+fn raster_format(kind: ImageKind) -> Option<image::ImageFormat> {
+    match kind {
         ImageKind::Png => Some(image::ImageFormat::Png),
         ImageKind::Jpeg => Some(image::ImageFormat::Jpeg),
         ImageKind::Bmp => Some(image::ImageFormat::Bmp),
         ImageKind::Gif => Some(image::ImageFormat::Gif),
         ImageKind::Tiff => Some(image::ImageFormat::Tiff),
         _ => None,
-    };
+    }
+}
+
+pub(super) fn extent(
+    pic: &litchi_rtf::raw::Picture<'_>,
+    image: &ImageData,
+    rec: &mut Recorder<'_>,
+) -> Result<(i64, i64)> {
+    let format = raster_format(image.kind);
     // A zero (or invalid negative) goal requests the natural size on
     // that axis. The other axis may still have a usable explicit goal.
     let width = pic.goal_width.filter(|&v| v > 0);
@@ -112,9 +116,10 @@ impl Image {
 pub(super) fn collect(
     pic: &r::Picture<'_>,
     images: &mut Vec<ImageData>,
+    target: FileFormat,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-) -> Result<Image> {
+) -> Result<Option<Image>> {
     let kind = bridge::model_kind(crate::shared::image::sniff(pic.data()));
     let k = if kind == ImageKind::Other {
         match pic.image_type {
@@ -139,6 +144,14 @@ pub(super) fn collect(
         super::read::unsupported(rec, Category::Images)?;
     }
     let (mut width, mut height) = extent(pic, &image, rec)?;
+    if let Some(message) = unavailable(&mut image, target, rec)? {
+        rec.dropped(
+            Category::Images,
+            Location::Document,
+            Reason::StoryPicture { message },
+        )?;
+        return Ok(None);
+    }
     if [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
         .into_iter()
         .flatten()
@@ -149,7 +162,7 @@ pub(super) fn collect(
             (width, height) = size;
             "An RTF picture was cropped to the visible area. Its crop can no longer be edited."
         } else {
-            "An RTF picture crop could not be applied. The original picture was kept."
+            "An RTF picture crop could not be applied. The picture was left uncropped."
         };
         rec.degraded(
             Category::Images,
@@ -162,11 +175,11 @@ pub(super) fn collect(
     budget.reserve(images, 1)?;
     budget.charge(image.bytes.capacity())?;
     images.push(image);
-    Ok(Image {
+    Ok(Some(Image {
         index: images.len() - 1,
         width,
         height,
-    })
+    }))
 }
 
 // The parser flattens these destinations to text. Keep the context across
@@ -228,4 +241,62 @@ impl Omissions {
         }
         Ok(())
     }
+}
+
+// Only encodings that need a fallback or may fail the DOC picture writer
+// need handling here. Reuse a successful PNG instead of decoding it again.
+fn unavailable(
+    image: &mut ImageData,
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
+) -> Result<Option<&'static str>> {
+    let message = match (target, image.kind) {
+        (_, ImageKind::Other) => "A picture with an unrecognized image format was left out.",
+        (FileFormat::Doc, ImageKind::Svg) => "An SVG picture was left out of the DOC file.",
+        (FileFormat::Doc, ImageKind::Gif) | (_, ImageKind::Pict) => {
+            // All three writers can use PNG. The shared encoder handles
+            // Macintosh PICT for DOCX and GIF for binary Word.
+            let format = if image.kind == ImageKind::Pict {
+                FileFormat::Docx
+            } else {
+                target
+            };
+            let from = bridge::report_kind(image.kind);
+            // Replace the encoder's generic loss with one picture warning.
+            let mut probe = Recorder::new(rec.options());
+            if let Some(png) = crate::shared::image::prepare(
+                &image.bytes,
+                from,
+                format,
+                Location::Document,
+                &mut probe,
+            )? {
+                image.kind = bridge::model_kind(png.kind);
+                image.bytes = png.bytes.into_owned();
+                rec.degraded(
+                    Category::Images,
+                    Location::Document,
+                    Reason::Transcoded { from, to: png.kind },
+                )?;
+                return Ok(None);
+            }
+            if rec.options().images == crate::ImagePolicy::Drop {
+                "A picture that needed conversion to PNG was left out by the image policy."
+            } else if image.kind == ImageKind::Pict {
+                "A Macintosh PICT picture was left out because it could not be converted to PNG."
+            } else {
+                "A GIF picture was left out because it could not be converted to PNG."
+            }
+        },
+        (FileFormat::Doc, ImageKind::Wmf | ImageKind::Emf | ImageKind::Bmp) => {
+            // The DOC reader also recognizes a PICT header after a 512-byte prefix.
+            let header = &image.bytes[..image.bytes.len().min(512 + 14)];
+            if litchi_doc::writer::Picture::from_parts(header.to_vec(), 1, 1).is_ok() {
+                return Ok(None);
+            }
+            "The DOC writer could not read a picture header and left the picture out."
+        },
+        _ => return Ok(None),
+    };
+    Ok(Some(message))
 }

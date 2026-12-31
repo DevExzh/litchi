@@ -639,6 +639,7 @@ pub(super) fn lower(
                     (
                         stories.has_cells().then_some((i, &mut stories)),
                         &mut doc.images,
+                        target,
                     ),
                 )?),
             ),
@@ -675,7 +676,9 @@ pub(super) fn lower(
             unsupported(rec, Category::Images)?;
             continue;
         };
-        let picture = picture::collect(pic, &mut doc.images, rec, budget)?;
+        let Some(picture) = picture::collect(pic, &mut doc.images, target, rec, budget)? else {
+            continue;
+        };
         push_event(
             &mut events,
             (
@@ -1682,7 +1685,11 @@ fn table(
     explicit_left: bool,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    (mut items, images): (Option<(usize, &mut stories::Stories)>, &mut Vec<ImageData>),
+    (mut items, images, target): (
+        Option<(usize, &mut stories::Stories)>,
+        &mut Vec<ImageData>,
+        FileFormat,
+    ),
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
@@ -1805,8 +1812,8 @@ fn table(
                     }
                     if !source.picture_is_alternate(pic.index)
                         && let Some(data) = source.pictures().get(pic.index)
+                        && let Some(picture) = picture::collect(data, images, target, rec, budget)?
                     {
-                        let picture = picture::collect(data, images, rec, budget)?;
                         push_event(
                             &mut events,
                             (pic.position, Event::Inline(picture.inline())),
@@ -1835,7 +1842,7 @@ fn table(
                                         explicit_left,
                                         rec,
                                         budget,
-                                        (None, images),
+                                        (None, images, target),
                                     )?),
                                 ),
                                 budget,

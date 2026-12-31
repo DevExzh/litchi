@@ -132,3 +132,47 @@ fn one_warning_per_omitted_context_including_paired_pictures() {
         assert!(warnings(&plain, target).is_empty());
     }
 }
+
+#[test]
+fn the_writer_names_pictures_it_cannot_keep() {
+    for target in targets() {
+        for (kind, reason) in [("pngblip", "unrecognized"), ("macpict", "PICT")] {
+            let source = format!(r"{{\rtf1 A{{\pict\{kind}\picwgoal720\pichgoal720 0102}}B}}");
+            let messages = warnings(&source, target);
+            assert!(
+                messages.iter().any(|s| s.contains(reason)),
+                "{target:?}: {messages:?}"
+            );
+        }
+    }
+    let input = r"{\rtf1 A{\pict\wmetafile8\picwgoal720\pichgoal720 0102}B}";
+    assert!(
+        warnings(input, FileFormat::Doc)
+            .iter()
+            .any(|s| s.contains("header"))
+    );
+}
+
+#[test]
+fn a_dropped_picture_does_not_hide_its_neighbour_or_repeat_its_loss() {
+    use litchi_convert::{ImagePolicy, Severity};
+    let source = format!(
+        r"{{\rtf1 A{{\pict\macpict\picwgoal80\pichgoal80 0102}}{{\pict\pngblip\picwgoal80\pichgoal80 {PNG}}}B}}"
+    );
+    for target in targets() {
+        let out = convert(
+            source.as_bytes(),
+            target,
+            &Options::new().images(ImagePolicy::Drop),
+        )
+        .unwrap();
+        let drops: Vec<_> = out
+            .report
+            .findings_in(Category::Images)
+            .filter(|f| f.severity == Severity::Dropped)
+            .collect();
+        assert_eq!(drops.len(), 1, "{drops:?}");
+        assert!(matches!(drops[0].reason, Reason::StoryPicture { .. }));
+        assert_eq!(embedded_png(out.output, target).len(), PNG.len() / 2);
+    }
+}

@@ -27,12 +27,7 @@ pub(super) fn render(
     if width <= 0 || height <= 0 || image.bytes.len() > lim.max_encoded_bytes {
         return None;
     }
-    let format = match image.kind {
-        ImageKind::Png => ImageFormat::Png,
-        ImageKind::Jpeg => ImageFormat::Jpeg,
-        ImageKind::Bmp => ImageFormat::Bmp,
-        _ => return None,
-    };
+    let format = super::raster_format(image.kind)?;
     let mut reader = ImageReader::with_format(Cursor::new(&image.bytes), format);
     let mut bounds = image::Limits::default();
     bounds.max_image_width = Some(lim.max_width);
