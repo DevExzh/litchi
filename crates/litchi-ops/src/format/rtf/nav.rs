@@ -46,6 +46,13 @@ impl<'f> Nav<'f> {
         }
     }
 
+    pub(super) const fn for_find(doc: &'f Rtf) -> Self {
+        Self {
+            cells: true,
+            ..Self::new(doc)
+        }
+    }
+
     /// A bare paragraph or run query keeps its body scope.
     pub(crate) fn query<'q>(
         mut self,

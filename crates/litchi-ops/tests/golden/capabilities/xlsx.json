@@ -6751,10 +6751,10 @@
       "subject": "operation",
       "verb": "remove",
       "element": "sheet",
-      "context": "non-worksheet-tabs",
+      "context": "macro-and-dialog-tabs",
       "code": "unsupported_type",
-      "followUp": "XLSX non-worksheet tab removal",
-      "reason": "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel."
+      "followUp": "XLSX macro and dialog sheet removal",
+      "reason": "Use Excel to remove macro and dialog sheets."
     },
     {
       "subject": "view",

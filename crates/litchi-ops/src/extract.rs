@@ -21,7 +21,7 @@ use crate::{Code, ElementKind, Error, File, Overwrite, Result};
 mod package;
 
 impl File {
-    /// Write a picture, embedded file or DOCX/PPTX chart XML for a path or selector.
+    /// Write pictures, embedded files or charts selected by a path or selector.
     ///
     /// A node path accepts an output file or an existing directory. A selector
     /// takes a directory, created if missing. Files are published individually
@@ -333,6 +333,17 @@ fn payload(
                 name: None,
             });
         }
+    }
+    #[cfg(feature = "odt")]
+    if let Node::Odt(n) = node
+        && node.kind() == ElementKind::Chart
+    {
+        return n.content()?.ok_or_else(|| {
+            Error::new(
+                Code::UnsupportedElement,
+                "the ODT chart has no embedded document",
+            )
+        });
     }
     if !matches!(node.kind(), ElementKind::Picture | ElementKind::Ole) {
         return Err(Error::new(

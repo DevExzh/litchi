@@ -145,6 +145,26 @@ fn check_odt(input: &str) {
 }
 
 #[test]
+fn pictures_between_deletions_keep_their_story_order() {
+    let content = format!(
+        r"{{\deleted left}}{}{{\deleted middle}}{{\mmath{{\mr x}}}}{}{{\deleted right}}",
+        pair(),
+        picture(300),
+    );
+    let input = format!(
+        r"{{\rtf1{{\header H{content}I\par}}A{{\footnote N{content}Z}}B{{\*\atnid AB}}{{\*\atnauthor Ann}}\chatn{{\*\annotation{{\*\atnref 1}}C{content}D}}}}"
+    );
+    for part in ["header1", "footnotes", "comments"] {
+        let part = xml(&input, part);
+        assert_eq!(part.matches("<w:drawing").count(), 2, "{part}");
+        assert_order(
+            &part,
+            &[">left<", "<w:drawing", ">middle<", "<w:drawing", ">right<"],
+        );
+    }
+}
+
+#[test]
 fn adjacent_fields_and_equations_keep_their_order() {
     let pair = pair();
     let one = picture(300);

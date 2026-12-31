@@ -41,7 +41,7 @@ fn editing_a_column_changes_every_row_and_repairs_merges() {
 }
 
 #[test]
-fn cell_shifts_leave_other_rows_alone_and_invalidate_formula_readers() {
+fn cell_shifts_update_references_from_other_rows() {
     let file = open("corpus/writer-table.odt");
     let total = format!("{SECOND}/tc[2]");
     let file = file
@@ -64,12 +64,20 @@ fn cell_shifts_leave_other_rows_alone_and_invalidate_formula_readers() {
     );
     assert_eq!(text(&file, CELL), "Label");
     assert_eq!(text(&file, &format!("{ROW}/tc[2]")), first);
-    assert_eq!(prop(&file, &total, "value"), None);
+    assert_eq!(prop(&file, &total, "formula").as_deref(), Some("<B1>+1"));
+    assert_eq!(prop(&file, &total, "value").as_deref(), Some("3"));
     let file = reopen(&file.move_to(CELL, Placement::End).unwrap());
     assert_eq!(text(&file, CELL), first);
+    assert_eq!(prop(&file, &total, "formula").as_deref(), Some("<A1>+1"));
     let file = reopen(&file.remove(CELL).unwrap());
     assert_eq!(text(&file, &format!("{ROW}/tc[2]")), "Label");
     assert_eq!(text(&file, &format!("{SECOND}/tc[1]")), "Cell 3 (bold)");
+    assert_eq!(prop(&file, &total, "value"), None);
+    assert_eq!(prop(&file, &total, "formula").as_deref(), Some("<?>+1"));
+    let same = file
+        .set(&total, props! {Key::wire("formula")=>"<?>+1"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     let file = reopen(&merged().remove(CELL).unwrap());
     assert_eq!(text(&file, CELL), "A B");
 }
@@ -161,7 +169,9 @@ fn nested_formula_tracks_the_outer_cell_and_an_unrelated_result_stays() {
             .unwrap(),
     );
     let inner = format!("{ROW}/tc[2]/tbl[1]/tr[1]");
-    assert_eq!(prop(&moved, &format!("{inner}/tc[1]"), "value"), None);
+    let first = format!("{inner}/tc[1]");
+    assert_eq!(prop(&moved, &first, "value").as_deref(), Some("4"));
+    assert_eq!(prop(&moved, &first, "formula").as_deref(), Some("<T.C1>"));
     assert_eq!(
         prop(&moved, &format!("{inner}/tc[2]"), "value").as_deref(),
         Some("2")
@@ -250,8 +260,47 @@ fn a_promoted_formula_does_not_show_the_removed_rows_result() {
     let edited = reopen(&src.remove(ROW).unwrap());
     assert_eq!(text(&edited, CELL), "");
     assert_eq!(prop(&edited, CELL, "value"), None);
-    assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<B1>*2"));
+    assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<?>*2"));
     assert_eq!(text(&edited, &format!("{ROW}/tc[2]")), "30");
+}
+
+#[test]
+fn changing_a_vertical_span_and_its_formula_uses_one_cell_tag() {
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell table:number-rows-spanned="2" table:formula="ooow:&lt;B2&gt;*2" office:value-type="float" office:value="60"><text:p>60</text:p></table:table-cell><table:table-cell><text:p>10</text:p></table:table-cell></table:table-row><table:table-row><table:covered-table-cell/><table:table-cell><text:p>30</text:p></table:table-cell></table:table-row>"#,
+    );
+    let insert = NewNode::wire("row").at(Placement::before(SECOND).unwrap());
+    let edited = reopen(&src.add(TABLE, insert).unwrap().file);
+    assert_eq!(prop(&edited, CELL, "rowspan").as_deref(), Some("3"));
+    assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<B3>*2"));
+    assert_eq!(text(&edited, CELL), "60");
+    let promoted = reopen(&src.remove(ROW).unwrap());
+    assert_eq!(prop(&promoted, CELL, "formula").as_deref(), Some("<B1>*2"));
+    assert_eq!(text(&promoted, CELL), "60");
+}
+
+#[test]
+fn removing_the_container_breaks_links_to_a_nested_table() {
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell><table:table table:name="Inner"><table:table-column/><table:table-row><table:table-cell><text:p>10</text:p></table:table-cell></table:table-row></table:table></table:table-cell><table:table-cell/></table:table-row><table:table-row><table:table-cell/><table:table-cell table:formula="ooow:&lt;Inner.A1&gt;*2" office:value-type="float" office:value="20"><text:p>20</text:p></table:table-cell></table:table-row>"#,
+    );
+    for (remove, reader) in [
+        (ROW, "/body/tbl[1]/tr[1]/tc[2]"),
+        (CELL, "/body/tbl[1]/tr[2]/tc[2]"),
+        (COL, "/body/tbl[1]/tr[2]/tc[1]"),
+    ] {
+        let edited = reopen(&src.remove(remove).unwrap());
+        assert_eq!(
+            prop(&edited, reader, "formula").as_deref(),
+            Some("<Inner.?>*2")
+        );
+        assert_eq!(prop(&edited, reader, "value"), None);
+        assert_eq!(text(&edited, reader), "");
+    }
 }
 
 #[test]
@@ -282,7 +331,7 @@ fn formulas_count_each_copy_of_a_repeated_cell() {
         number(7, ""),
         number(7, r#" table:formula="ooow:&lt;C1&gt;""#),
         number(5, r#" table:formula="ooow:&lt;A1&gt;""#),
-        number(1, "")
+        number(5, r#" table:formula="ooow:&lt;B1&gt;""#)
     );
     let file = flat_table("", COLUMNS, &rows);
     let file = reopen(
@@ -293,11 +342,11 @@ fn formulas_count_each_copy_of_a_repeated_cell() {
             )
             .unwrap(),
     );
-    assert_eq!(prop(&file, &format!("{SECOND}/tc[1]"), "value"), None);
-    assert_eq!(
-        prop(&file, &format!("{SECOND}/tc[3]"), "value").as_deref(),
-        Some("5")
-    );
+    for (col, name, value) in [(1, "<B1>", "7"), (2, "<C1>", "5"), (3, "<A1>", "5")] {
+        let path = format!("{SECOND}/tc[{col}]");
+        assert_eq!(prop(&file, &path, "formula").as_deref(), Some(name));
+        assert_eq!(prop(&file, &path, "value").as_deref(), Some(value));
+    }
 }
 
 #[test]
