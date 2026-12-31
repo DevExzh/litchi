@@ -39,7 +39,9 @@ fn candidate(item: &BatchItem<'_>) -> Option<Group> {
             && props
                 .iter()
                 .all(|(k, _)| matches!(k.as_str(), "title" | "description"))
-            && item.path.as_deref()?.contains("/shape[")
+            && ["/shape[", "/group[", "/connector["]
+                .iter()
+                .any(|kind| item.path.as_deref().is_some_and(|p| p.contains(kind)))
         {
             return Some(Group::Settings);
         }
