@@ -116,3 +116,63 @@ fn styles_cannot_replace_staged_edits_or_link_to_external_parts() {
         "XML",
     );
 }
+
+#[test]
+fn page_and_text_defaults_travel_without_producer_metadata() {
+    use litchi_ops::Props;
+    let source = styled()
+        .set(
+            "/",
+            Props::from_wire([
+                ("orientation", "landscape"),
+                ("pageWidth", "11in"),
+                ("pageHeight", "8.5in"),
+                ("marginLeft", "1cm"),
+                ("docDefaults.font", "Garamond"),
+                ("docDefaults.fontSize", "15pt"),
+                ("locale", "it-IT"),
+                ("application", "Producer"),
+                ("template", "Personal.dotx"),
+            ]),
+        )
+        .unwrap();
+    let dump = source.dump().unwrap();
+    let json = serde_json::to_string(&dump).unwrap();
+    for omitted in [
+        "Producer",
+        "Personal.dotx",
+        "lastModifiedBy",
+        "revision",
+        "editingTime",
+    ] {
+        assert!(!json.contains(omitted), "{omitted}");
+    }
+    for copy in [
+        replay(&source),
+        blank()
+            .batch(dump.items(), BatchMode::BestEffort)
+            .unwrap()
+            .into_file(),
+    ] {
+        assert!(parts(&source, STYLES) == parts(&copy, STYLES));
+        for key in [
+            "pageHeight",
+            "pageWidth",
+            "orientation",
+            "marginLeft",
+            "locale",
+        ] {
+            let value = |f: &litchi_ops::File| {
+                f.get(if key == "locale" { "/" } else { "/section[1]" })
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .find(|p| p.key() == key)
+                    .unwrap()
+                    .to_string()
+            };
+            assert_eq!(value(&source), value(&copy), "{key}");
+        }
+    }
+}

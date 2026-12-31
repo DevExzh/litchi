@@ -117,7 +117,9 @@ impl Stories {
             let selected_block = match selection {
                 Selection::All => present != 0,
                 Selection::Tables | Selection::Styled => {
-                    present != 0 || block.kind() == BlockKind::Table
+                    present != 0
+                        || block.kind() == BlockKind::Table
+                        || section && selection == Selection::Styled
                 },
                 Selection::Anchors => flags != 0,
                 Selection::Independent => independent,

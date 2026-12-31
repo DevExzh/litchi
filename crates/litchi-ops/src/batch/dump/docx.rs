@@ -638,7 +638,7 @@ pub(super) fn document(
         packed(out, doc, root, Selection::Tables)?;
     }
     if styled {
-        warn(out, "dump skipped DOCX table style borders, shading, cell margins and conditional formatting that could not be imported together".into());
+        warn(out, "dump could not import DOCX table style borders, shading, cell margins, conditional formatting and default typography together".into());
     }
     Ok(())
 }
