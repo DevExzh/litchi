@@ -568,11 +568,22 @@ fn excel_groups_worksheet_and_chart_titles_independently_of_tab_order() {
     ];
     let part = |name: &str| litchi_opc::PackURI::new(name).unwrap();
     for eager in [false, true] {
-        let file = open_owner(bytes, eager);
-        let original = file.to_bytes().unwrap();
+        let source = open_owner(bytes, eager);
+        // B4 uses Table1[Quantity]. Its structured reference independently
+        // prevents deleting Sheet1 even when the chart can be updated.
+        assert!(source.remove(SECOND).is_err());
+        let unlinked = source.remove("/Sheet2/B4").unwrap();
         for (item, &expected) in items.iter().zip(orders) {
+            let file = if expected == [chart, "Sheet2"] {
+                &unlinked
+            } else {
+                &source
+            };
+            let original = file.to_bytes().unwrap();
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-                let commit = file.batch([item], mode).unwrap();
+                let commit = file
+                    .batch([item], mode)
+                    .unwrap_or_else(|e| panic!("{expected:?}: {e}"));
                 let saved = commit.file().to_bytes().unwrap();
                 let reopened = open_owner(&saved, eager);
                 assert_eq!(sheet_names(&reopened), expected);
@@ -795,9 +806,7 @@ fn rename_the_only_chart_then_insert_a_worksheet() {
         "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
     );
     let source = open_owner(bytes, false);
-    let chart = source
-        .remove(scoped_sheet_query("sheet[name=Sheet1 or name=Sheet2]"))
-        .unwrap();
+    let chart = source.remove(THIRD).unwrap().remove(SECOND).unwrap();
     assert_eq!(sheet_names(&chart), ["Sales chart"]);
     let renamed = chart
         .set(
