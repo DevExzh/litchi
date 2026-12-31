@@ -61,6 +61,19 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
     )?;
     for row in sf::row_runs(xml, &spans, table)? {
         let cells = sf::cell_runs(xml, &spans, row.span)?;
+        if let Action::Remove(at) = action
+            && let Some(end) = inserts.uncover.column_end(&row)?
+            && super::uncover::rewrite(
+                &grid,
+                &row,
+                &cells,
+                &[(at, end, super::MAX_ROWS)],
+                Some(at),
+                &mut edits,
+            )?
+        {
+            continue;
+        }
         grid.lines(
             &cells,
             action,

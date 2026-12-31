@@ -1,0 +1,119 @@
+//! Calc removes the merge when its first line is deleted. Each surviving
+//! covered cell becomes a regular cell with its own style and contents.
+
+use super::{Grid, Result, Splice, invalid, put_lines, sf};
+use sf::{RowRun, invalid_error};
+
+/// Disjoint intervals on the deleted line, each with the exclusive end
+/// of its merge along the edit axis. All coordinates precede the edit.
+#[derive(Default)]
+pub(super) struct Uncover(Vec<(u32, u32, u32)>);
+
+impl Uncover {
+    pub(super) fn record(&mut self, start: u32, end: u32, until: u32) -> Result<()> {
+        if self.0.last().is_some_and(|&(_, prev, _)| prev > start) {
+            return invalid("overlapping ODS merges. Unmerge the cells first");
+        }
+        self.0.push((start, end, until));
+        Ok(())
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn row(&self, grid: &Grid<'_>, row: &RowRun, edits: &mut Vec<Splice>) -> Result<()> {
+        let cells = sf::cell_runs(grid.xml, grid.spans, row.span)?;
+        rewrite(grid, row, &cells, &self.0, None, edits)?;
+        Ok(())
+    }
+
+    pub(super) fn column_end(&self, row: &RowRun) -> Result<Option<u32>> {
+        let i = self.0.partition_point(|&(_, end, _)| end <= row.first);
+        let Some(&(start, end, until)) = self.0.get(i) else {
+            return Ok(None);
+        };
+        if start >= row.first.saturating_add(row.repeat) {
+            return Ok(None);
+        }
+        if start > row.first || end < row.first.saturating_add(row.repeat) {
+            return Err(split());
+        }
+        Ok(Some(until))
+    }
+}
+
+fn split() -> litchi_core::Error {
+    invalid_error("a repeated ODS row crosses a merge boundary. Unmerge the cells first")
+}
+
+/// A column deletion can cut a repeated covered cell. Fold the cut into
+/// that same replacement and tell the line editor when it is already done.
+pub(super) fn rewrite(
+    grid: &Grid<'_>,
+    row: &RowRun,
+    cells: &[RowRun],
+    bands: &[(u32, u32, u32)],
+    cut: Option<u32>,
+    edits: &mut Vec<Splice>,
+) -> Result<bool> {
+    let mut removed = false;
+    for cell in cells {
+        let s = &grid.spans[cell.span];
+        if !sf::is_element(s, sf::TABLE, "covered-table-cell") {
+            continue;
+        }
+        let end = cell.first.saturating_add(cell.repeat);
+        let mut cursor = cell.first;
+        let i = bands.partition_point(|&(_, b, _)| b <= cursor);
+        let mut text = String::new();
+        for &(a, b, until) in &bands[i..] {
+            if a >= end {
+                break;
+            }
+            if until <= row.first {
+                continue;
+            }
+            if until < row.first.saturating_add(row.repeat) {
+                return Err(split());
+            }
+            let start = a.max(cursor);
+            if cursor < start {
+                text.push_str(&piece(grid, cell, start - cursor)?);
+            }
+            let skip = cut == Some(start);
+            removed |= skip;
+            cursor = end.min(b);
+            let n = cursor - start - u32::from(skip);
+            if n > 0 {
+                text.push_str(&ordinary(piece(grid, cell, n)?)?);
+            }
+        }
+        if cursor != cell.first {
+            if cursor < end {
+                text.push_str(&piece(grid, cell, end - cursor)?);
+            }
+            put_lines(edits, s.start..s.end, text)?;
+        }
+    }
+    Ok(removed)
+}
+
+fn piece(grid: &Grid<'_>, cell: &RowRun, count: u32) -> Result<String> {
+    grid.fragment(cell, count, "table:number-columns-repeated", &[], true)
+}
+
+/// Change only the element name, including its closing tag when present.
+pub(super) fn ordinary(mut xml: String) -> Result<String> {
+    let missing = || invalid_error("missing covered ODS cell. Unmerge the cells first");
+    let start = xml.find("covered-table-cell").ok_or_else(missing)?;
+    if !xml.ends_with("/>") {
+        let close = xml
+            .rfind("covered-table-cell")
+            .filter(|&i| i > start)
+            .ok_or_else(missing)?;
+        xml.replace_range(close..close + "covered-".len(), "");
+    }
+    xml.replace_range(start..start + "covered-".len(), "");
+    Ok(xml)
+}

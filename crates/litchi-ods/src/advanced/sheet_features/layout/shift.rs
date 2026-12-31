@@ -23,6 +23,7 @@ mod pictures;
 mod references;
 mod removal;
 pub(crate) mod results;
+mod uncover;
 use references::Origin;
 
 use super::compact;
@@ -124,6 +125,7 @@ pub(in crate::advanced) struct Grid<'a> {
 #[derive(Default)]
 struct Inserts {
     covered: merges::Covered,
+    uncover: uncover::Uncover,
     notes: Option<notes::Offsets>,
 }
 
@@ -357,7 +359,7 @@ impl Grid<'_> {
                 && original.contains("-spanned")
                 && let Some(rows) = change.rows()
             {
-                tag = self.merge(index, rows, change, &mut positions, &mut inserts.covered)?;
+                tag = self.merge(index, rows, change, &mut positions, &mut inserts)?;
             }
             let attrs = tag_parts(original)?.1;
             let attr = |name: &str| {
@@ -624,6 +626,12 @@ pub(in crate::advanced) fn shift(
         Action::Remove(at)
     };
     let (mut edits, inserts) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
+    if !inserts.uncover.is_empty() {
+        for row in rows.iter().filter(|r| r.first > at) {
+            inserts.uncover.row(&grid, row, &mut edits)?;
+        }
+        sf::sort_edits(&mut edits);
+    }
     let refs = edits.len();
     if let [row] = added
         && row.repeat() == 1

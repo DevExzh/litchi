@@ -77,7 +77,7 @@ impl Grid<'_> {
         rows: bool,
         change: Change<'_>,
         positions: &mut Option<BTreeMap<usize, (u32, u32)>>,
-        covered: &mut Covered,
+        inserts: &mut super::Inserts,
     ) -> Result<Option<String>> {
         let span = &self.spans[index];
         let count = |key| sf::repeat_of(self.xml, self.spans, index, key);
@@ -97,6 +97,14 @@ impl Grid<'_> {
         let (low, high) = change.range(first, last).ok_or_else(split)?;
         if high >= limit || last >= limit {
             return invalid("ODS merge would exceed the grid. Unmerge the cells first");
+        }
+        if matches!(change, Change::Line { action: Action::Remove(at), .. } if at == first) {
+            let end = start
+                .checked_add(count(other)?)
+                .filter(|&n| n <= if rows { MAX_COLUMNS } else { MAX_ROWS })
+                .ok_or_else(split)?;
+            inserts.uncover.record(start, end, last + 1)?;
+            return Ok(None);
         }
         // The anchor must still be first. A move cannot detach a covered
         // cell from the block or insert an unrelated cell inside it.
@@ -142,13 +150,13 @@ impl Grid<'_> {
                 _ => return Err(split()),
             };
             for cut in cuts.chunk_by(|a, b| a == b) {
-                if covered.0.len()
+                if inserts.covered.0.len()
                     >= crate::worksheet::validation::MAX_CONTENT_XML_BYTES
                         / "<table:covered-table-cell/>".len()
                 {
                     return invalid("inserted ODS merge cells exceed the content limit");
                 }
-                covered.0.push((cut[0], start, end));
+                inserts.covered.0.push((cut[0], start, end));
             }
         }
         Ok(Some(super::database::replace(tag, axis, &new.to_string())?))
