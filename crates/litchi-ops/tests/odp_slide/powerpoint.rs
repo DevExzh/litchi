@@ -271,3 +271,161 @@ fn both_replay_modes_publish_consecutive_labels_together() {
     }
     assert!(best.diagnostics().snapshot_bytes() <= 2 * atomic.diagnostics().snapshot_bytes());
 }
+
+#[test]
+fn replacement_keeps_the_first_run_style_and_explicit_overrides() {
+    let events = r#"<office:event-listeners><p:event-listener script:event-name="dom:click" p:action="show" xlink:type="simple" xlink:href="https://example.org/"/></office:event-listeners>"#;
+    let data = deck(r#"<text:p><text:span text:style-name="large" xml:id="r1">A</text:span><text:span text:style-name="small">B</text:span></text:p>"#)
+        .replace("<p:notes><d:custom-shape>", &format!("<p:notes><d:custom-shape>{events}"))
+        .replace("</office:automatic-styles>", concat!(
+            r##"<style:style style:name="large" style:family="text"><style:text-properties fo:font-size="44pt" fo:color="#558811"/></style:style>"##,
+            r#"<style:style style:name="small" style:family="text"><style:text-properties fo:font-size="9pt"/></style:style></office:automatic-styles>"#));
+    for file in presentations(&data) {
+        let same = file.apply(set(&[("text", "AB")])).unwrap();
+        assert_eq!(same.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+        for (props, size) in [
+            (&[("text", "One\nTwo")][..], "44pt"),
+            (&[("size", "16pt"), ("text", "One\nTwo")], "16pt"),
+            (&[("text", "One\nTwo"), ("size", "16pt")], "16pt"),
+        ] {
+            let edit = file.apply(set(props)).unwrap();
+            let out = edit.file();
+            check(out, SHAPE, "size", size);
+            check(out, SHAPE, "color", "#558811");
+            assert!(xml(out).contains(events));
+            assert!(!xml(out).contains("r1\""));
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(out)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file
+                    .batch(&[set(props), set(&[("text", "AB")])], mode)
+                    .unwrap();
+                check(batch.file(), SHAPE, "size", size);
+                check(batch.file(), SHAPE, "color", "#558811");
+                assert_eq!(
+                    batch
+                        .file()
+                        .get(SHAPE)
+                        .unwrap()
+                        .view()
+                        .text()
+                        .unwrap()
+                        .as_deref(),
+                    Some("AB")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn drawing_labels_are_independent_of_visible_text_and_other_objects() {
+    let source = FLAT.replace("<p:notes>",concat!(
+        r#"<d:line svg:x1="1cm" svg:y1="1cm" svg:x2="2cm" svg:y2="2cm"/>"#,
+        r#"<d:frame p:class="chart"><d:object xlink:href="Object 1/"/></d:frame>"#,
+        r#"<d:frame><d:object xlink:href="Object 2/"/></d:frame>"#,
+        r#"<d:frame><d:image xlink:href="Pictures/p.png"/><svg:title>Initial</svg:title></d:frame><p:notes>"#))
+        .replace("<d:g>", "<d:g><svg:title>Original</svg:title><svg:desc>Before</svg:desc>");
+    for file in presentations(&source) {
+        let original = file.to_bytes().unwrap();
+        check(&file, "/slide[1]/group[1]", "title", "Original");
+        for kind in ["group", "connector", "chart", "ole", "picture"] {
+            let path = format!("/slide[1]/{kind}[1]");
+            let desc = if kind == "picture" {
+                "alt"
+            } else {
+                "description"
+            };
+            let item = |props: &[(&'static str, &'static str)]| {
+                let mut item = set(props);
+                item.path = Some(path.clone().into());
+                item
+            };
+            let invalid = item(&[("TiTle", "bad\u{1}text"), ("name", "Other")]);
+            let warning = Options::new().unsupported(Unsupported::Warn);
+            let error = file.apply_with(&invalid, &warning).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some("TiTle"));
+            if kind == "picture" {
+                let same = file.apply(item(&[("alt", "Initial")])).unwrap();
+                assert_eq!(same.file().to_bytes().unwrap(), original);
+            }
+            for props in [
+                [("title", "New"), (desc, "Initial")],
+                [(desc, "Initial"), ("title", "New")],
+            ] {
+                let edit = file.apply(item(&props)).unwrap();
+                let out = edit.file();
+                check(out, &path, "title", "New");
+                check(out, &path, desc, "Initial");
+                let same = out.apply(item(&props)).unwrap();
+                assert_eq!(same.file().to_bytes().unwrap(), out.to_bytes().unwrap());
+                assert_eq!(
+                    edit.patch()
+                        .inverse()
+                        .apply(out)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    original
+                );
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let batch = out
+                        .batch(
+                            &[item(&[("title", "Other"), (desc, "Other")]), item(&props)],
+                            mode,
+                        )
+                        .unwrap();
+                    check(batch.file(), &path, "title", "New");
+                    check(batch.file(), &path, desc, "Initial");
+                }
+            }
+        }
+        let mut line = set(&[
+            ("title", "Object"),
+            ("description", "Explanation"),
+            ("text", "Visible"),
+            ("name", "Arrow"),
+        ]);
+        line.path = Some("/slide[1]/connector[1]".into());
+        let edited = file.apply(line).unwrap();
+        check(
+            edited.file(),
+            "/slide[1]/connector[1]",
+            "description",
+            "Explanation",
+        );
+        assert!(xml(edited.file()).contains("Visible"));
+    }
+}
+
+#[test]
+fn replay_restores_labels_to_group_and_connector_slots() {
+    let shape = r#"<d:rect svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"/>"#;
+    let line = r#"<d:line svg:x1="1cm" svg:y1="1cm" svg:x2="2cm" svg:y2="2cm"><svg:title>Line</svg:title></d:line>"#;
+    let data = FLAT.replace(
+        "<d:g><d:rect><text:p>Body</text:p></d:rect></d:g>",
+        &format!(
+            "<d:g><svg:desc>Team</svg:desc>{shape}{shape}</d:g>{}",
+            line.repeat(80)
+        ),
+    );
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for file in presentations(&data) {
+        let dump = file.dump().unwrap();
+        let atomic = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let best = blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
+        for batch in [&atomic, &best] {
+            check(batch.file(), "/slide[1]/group[1]", "description", "Team");
+            check(batch.file(), "/slide[1]/connector[80]", "title", "Line");
+        }
+        assert!(best.diagnostics().snapshot_bytes() <= 2 * atomic.diagnostics().snapshot_bytes());
+    }
+}
