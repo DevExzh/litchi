@@ -133,14 +133,13 @@ fn scan_with(
     visit: Option<&mut dyn FnMut(&str)>,
 ) -> Result<Option<Hit>> {
     let content = edits.content;
-    if !matches!(content, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+    let Some((little, mark)) = super::worksheet::encoding::utf16(content) else {
         return scan_xml(edits, sheets, NsReader::from_reader(content), visit);
-    }
+    };
 
     // Excel uses UTF-16 for Power Query parts. Keep offsets in the decoded
     // buffer throughout the walk and preserve the source byte order on edit.
-    let little = content[0] == 0xff;
-    let decoded = decode_utf16(&content[2..], little)?;
+    let decoded = decode_utf16(&content[mark..], little)?;
     let mut utf8 = Rewrites::new(decoded.as_bytes(), edits.order);
     let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded), visit)?;
     if hit.is_none()
@@ -153,14 +152,14 @@ fn scan_with(
         } else {
             u16::to_be_bytes
         };
-        edits.output.extend_from_slice(&content[..2]);
+        edits.output.extend_from_slice(&content[..mark]);
         edits.output.extend(text.encode_utf16().flat_map(encode));
         edits.copied = content.len();
     }
     Ok(hit)
 }
 
-/// Decode a worksheet or dependency part after its byte order mark.
+/// Decode a worksheet or dependency part after any byte order mark.
 pub(crate) fn decode_utf16(content: &[u8], little: bool) -> Result<String> {
     let (pairs, tail) = content.as_chunks::<2>();
     let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
@@ -701,13 +700,15 @@ mod tests {
                     .flat_map(encode)
                     .collect::<Vec<_>>()
             };
-            let original = bytes(&xml);
-            let mut observed = String::new();
-            visit_formulas(&original, &mut |text| observed.push_str(text)).unwrap();
-            assert_eq!(observed, "SUM(Middle:Three!A1)");
-            let mut edits = Rewrites::new(&original, order.as_ref());
-            assert_eq!(scan(&mut edits, &[sheet(&catalog)]).unwrap(), None);
-            assert_eq!(edits.finish().unwrap(), bytes(&expected));
+            for skip in [0, 2] {
+                let original = &bytes(&xml)[skip..];
+                let mut observed = String::new();
+                visit_formulas(original, &mut |text| observed.push_str(text)).unwrap();
+                assert_eq!(observed, "SUM(Middle:Three!A1)");
+                let mut edits = Rewrites::new(original, order.as_ref());
+                assert_eq!(scan(&mut edits, &[sheet(&catalog)]).unwrap(), None);
+                assert_eq!(edits.finish().unwrap(), &bytes(&expected)[skip..]);
+            }
         }
     }
 
