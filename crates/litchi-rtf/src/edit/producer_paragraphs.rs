@@ -121,6 +121,7 @@ const GROUP_CONTINUES: &str = "a paragraph ends inside a group that continues wi
 /// boundary through the end of its own `\par` (and the delimiter space that
 /// belongs to that control word).
 struct Segments {
+    deleted_fields: Vec<Range<usize>>,
     ranges: Vec<Range<usize>>,
     /// Every body block in source order: paragraph segments and table rows
     /// (`\trowd` or `\intbl` through `\row`), which are not body
@@ -204,7 +205,8 @@ fn cut_paragraphs(
             // Splitting a group shifts the token indices of later hidden
             // and deleted marks as well as the byte offsets of cells.
             let provenance = source.model().text_provenance();
-            let anchors = if !provenance.deleted_table_marks.is_empty()
+            let anchors = if !provenance.deleted_body_fields.is_empty()
+                || !provenance.deleted_table_marks.is_empty()
                 || !provenance.row_marks.is_empty()
                 || (!source.tables().is_empty()
                     && (mode == Cut::Body
@@ -297,10 +299,10 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
         Operation::RemoveParagraph { position, .. } => cut.ranges.get(*position),
         _ => None,
     };
-    let retain = removed.filter(|range| cut.unknown.iter().any(|at| range.contains(at)));
+    let retain = removed.filter(|range| cut.needs_retention(range));
     let attempt = |replay: bool| -> Result<(Vec<u8>, Package), Error> {
         let bytes = if let Some(range) = retain {
-            let state = removal::retain_state(&source, source_bytes, range.clone())?;
+            let state = cut.retain_state(&source, source_bytes, range.clone())?;
             super::splice_body(source_bytes, range.clone(), &state, source.limits())?
         } else {
             splice(source_bytes, &cut, operation, &order, replay, &anchors)?
@@ -2125,10 +2127,16 @@ fn check_replaced_paragraph(
         ));
     }
     let end = start.saturating_add(paragraph.len());
+    let detached = &candidate.model().text_provenance().detached_revisions;
     if candidate
         .revisions()
         .iter()
-        .any(|revision| revision.position < end.max(start + 1) && revision.range_end > start)
+        .enumerate()
+        .any(|(index, revision)| {
+            revision.position < end.max(start + 1)
+                && revision.range_end > start
+                && detached.binary_search(&index).is_err()
+        })
     {
         return Err(Error::unsupported_source(
             "the paragraph has no text run outside a tracked change to take the replacement",
@@ -2651,18 +2659,7 @@ fn segment_tokens(
                     // An empty first paragraph is its `\par` alone.
                     first_fallback = Some(span.start);
                 }
-                // A root-level deletion can end with an explicit switch.
-                // Leaving it with the next paragraph would extend the deletion.
-                let end = if deletion.is_some()
-                    && matches!(
-                        tokens.get(index + 1),
-                        Some(Token::Control(ControlWord::Deleted(false)))
-                    ) {
-                    spans.get(index + 1).map_or(span.end, |s| s.end)
-                } else {
-                    span.end
-                };
-                boundaries.push(boundary_end(input, end));
+                boundaries.push(boundary_end(input, span.end));
                 rows.push(structural);
             },
             Token::Control(
@@ -2802,7 +2799,15 @@ fn segment_tokens(
         .iter()
         .filter_map(|&index| blocks.get(index).map(|block| block.range.clone()))
         .collect();
+    let mut deleted_fields = Vec::new();
+    for range in &provenance.deleted_body_fields {
+        let group = spans.get(range.clone()).ok_or(Error::PatchConflict)?;
+        if let [start, .., end] = group {
+            deleted_fields.push(start.start..end.end);
+        }
+    }
     Ok(Segments {
+        deleted_fields,
         ranges,
         blocks,
         paragraph_blocks,
@@ -3310,7 +3315,49 @@ fn splice(
     Ok(output)
 }
 
-fn same_table(left: &crate::Table<'_>, right: &crate::Table<'_>) -> bool {
+fn same_table(
+    source: &Package,
+    left: &crate::Table<'_>,
+    candidate: &Package,
+    right: &crate::Table<'_>,
+) -> bool {
+    use crate::CellStoryEvent as Event;
+    if format!("{left:?}") == format!("{right:?}") {
+        return true;
+    }
+    // Cells refer to revisions by number. A deletion that moves to the other
+    // side of a table renumbers them, although the cells are the same.
+    if source
+        .model()
+        .text_provenance()
+        .detached_revisions
+        .is_empty()
+    {
+        return false;
+    }
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    left.collect_revision_events(&mut before);
+    right.collect_revision_events(&mut after);
+    let same = before.len() == after.len()
+        && before.iter().zip(&after).all(|pair| match pair {
+            (Event::RevisionStart(a), Event::RevisionStart(b))
+            | (Event::RevisionEnd(a), Event::RevisionEnd(b))
+            | (Event::RevisionDeletion(a), Event::RevisionDeletion(b)) => {
+                a.position == b.position
+                    && source
+                        .revisions()
+                        .get(a.index)
+                        .zip(candidate.revisions().get(b.index))
+                        .is_some_and(|(a, b)| super::run_fields::same_revision(a, b))
+            },
+            _ => false,
+        });
+    if !same {
+        return false;
+    }
+    let (mut left, mut right) = (left.clone(), right.clone());
+    left.clear_revision_references();
+    right.clear_revision_references();
     format!("{left:?}") == format!("{right:?}")
 }
 
@@ -3430,7 +3477,7 @@ fn verify_with_copies(
                 .tables()
                 .iter()
                 .zip(candidate.tables())
-                .all(|(left, right)| same_table(left, right));
+                .all(|(left, right)| same_table(source, left, candidate, right));
     if !same_tables {
         return Err(Error::unsupported_source(
             "a table of the body does not read back unchanged",
@@ -3448,8 +3495,7 @@ fn verify_with_copies(
         ));
     }
     if source.opaque().len().checked_add_signed(copied_unknown) != Some(candidate.opaque().len())
-        || (model.unknown_syntax_markers() != candidate_model.unknown_syntax_markers()
-            && !(removed.is_some() && removal::removed_picture_properties(source, candidate)))
+        || !anchors::keeps_unknown(source, candidate, removed.is_some())
     {
         return Err(Error::unsupported_source(
             "the paragraph edit would duplicate or drop an unknown RTF control or destination, edit the text in place instead",

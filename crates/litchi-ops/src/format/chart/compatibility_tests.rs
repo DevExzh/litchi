@@ -65,15 +65,23 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
         (Code::InvalidValue, Some("gapWidth"))
     );
     for (name, value) in [
-        ("style.preSET", "corporate"),
         ("AXISfont", "12:112233:Arial"),
         ("axisMin", "1"),
+        ("VTitle", "USD"),
+        ("catTitle", "Week"),
+    ] {
+        let item = set(Props::from_wire([(name, value), ("x", "2")]));
+        let edit = file.apply_with(&item, &warn).unwrap();
+        assert!(edit.value().warnings.is_empty());
+        assert_ne!(part(&edit.file().to_bytes().unwrap()), original);
+        assert!(!edit.file().apply(&item).unwrap().value().changed);
+    }
+    for (name, value) in [
+        ("style.preSET", "corporate"),
         ("colors", "FF0000"),
         ("gapWidth", "20"),
         ("dataLabels", "true"),
         ("title", "New"),
-        ("VTitle", "USD"),
-        ("catTitle", "Week"),
         ("legend", "top"),
     ] {
         let item = set(Props::from_wire([(name, value), ("x", "2")]));

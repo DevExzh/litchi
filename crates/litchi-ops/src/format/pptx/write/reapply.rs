@@ -41,6 +41,17 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if !spec.access.get || !spec.access.set || spec.raw {
         return false;
     }
+    // A shared visibility switch and an individual axis assignment can
+    // overlap. A number format can still be linked to the source cells.
+    if matches!(node.item(), Item::Axis(item) if item.summary.extended)
+        || (matches!(
+            spec.name,
+            "catAxisVisible" | "valAxisVisible" | "axisNumFmt" | "axisFont"
+        ) && matches!(node.item(), Item::Tree(tree) if tree.kind == Kind::Chart
+                && tree.chart(node.file()).ok().flatten().is_some_and(|s| s.extended)))
+    {
+        return false;
+    }
     // An outlined negative column can report the requested RGB while Office
     // still inverts it. The chart writer also checks the point's inversion.
     if matches!(node.item(), Item::Tree(tree) if tree.kind == Kind::Chart)

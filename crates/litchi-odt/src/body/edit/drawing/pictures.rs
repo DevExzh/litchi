@@ -17,6 +17,8 @@ pub(in crate::body::edit) struct Pictures {
     staged: std::collections::HashSet<String>,
     removed: Vec<String>,
     next: [u32; 3],
+    pub(in crate::body::edit) objects:
+        Vec<crate::package::resource_gc::EmbeddedResourceGcCandidate>,
 }
 
 impl Pictures {
@@ -37,7 +39,17 @@ impl Pictures {
                 .collect();
             bytes = append_pictures(&OwnedPackage::from_bytes(bytes)?, &additions)?;
         }
-        prune_pictures(bytes, &self.removed)
+        let bytes = prune_pictures(bytes, &self.removed)?;
+        if self.objects.is_empty() {
+            return Ok(bytes);
+        }
+        let package = crate::Package::from_vec(bytes)?;
+        let doc = package.document()?;
+        let plan = crate::package::resource_gc::plan_for(package, &self.objects, true)?;
+        if !plan.is_applicable() {
+            return Err(litchi_core::Error::Unsupported("the embedded object or preview may still be in use or protected. Check package references and protection in Writer".into()));
+        }
+        plan.apply_to_package(doc.transaction_package())
     }
 }
 
@@ -67,6 +79,16 @@ impl Node<'_> {
 }
 
 impl BodyEdits {
+    pub(crate) fn detached_objects(
+        &mut self,
+        candidates: Vec<crate::package::resource_gc::EmbeddedResourceGcCandidate>,
+    ) {
+        self.pictures
+            .get_or_insert_with(Box::default)
+            .objects
+            .extend(candidates);
+    }
+
     pub(in crate::body::edit) fn removed_pictures(&mut self, target: Node<'_>) {
         // Descendants occupy consecutive slots in the body index.
         let end = target.range().end;

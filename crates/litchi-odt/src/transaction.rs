@@ -34,6 +34,7 @@ use std::{
 mod body;
 mod document_verbs;
 mod named_style;
+mod objects;
 
 pub use crate::package::paragraph_transfer::ParagraphTransferPlan;
 /// Shared zero-based semantic collection position.

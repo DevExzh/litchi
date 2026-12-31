@@ -3,6 +3,7 @@
 
 mod cells;
 mod definition;
+mod joins;
 use definition::Definition;
 
 use super::{
@@ -476,6 +477,34 @@ impl TableChange<'_> {
 }
 
 impl TableChange<'_> {
+    /// A deleted paragraph mark leaves with its cell. All other revisions
+    /// must remain, including deleted text of a removed cell.
+    fn keeps_revisions(&self, before: &Package, after: &Package) -> bool {
+        let (old, new) = (before.revisions().len(), after.revisions().len());
+        if old == new {
+            return true;
+        }
+        if !matches!(self, Self::Remove(_) | Self::DeleteCell(..)) {
+            return false;
+        }
+        let others = |package: &Package, count: usize| {
+            let mut events = Vec::new();
+            for table in package.tables() {
+                table.collect_revision_events(&mut events);
+            }
+            let marks = events
+                .iter()
+                .filter(|event| {
+                    matches!(event, crate::CellStoryEvent::RevisionDeletion(at)
+                        if package.revisions().get(at.index).is_some_and(crate::Revision::is_deleted_mark))
+                })
+                .count();
+            count.checked_sub(marks)
+        };
+        let kept = others(before, old);
+        old > new && kept.is_some() && kept == others(after, new)
+    }
+
     fn verify(&self, before: &Package, after: &Package) -> bool {
         // Word repeats the row's table style handle on its cell paragraphs.
         // Raw shading and absent borders belong to the cell definitions.
@@ -488,15 +517,10 @@ impl TableChange<'_> {
                 .iter()
                 .any(|name| node.source().starts_with(name))
         };
-        if before.paragraph_count() != after.paragraph_count()
-            || before
-                .body()
-                .paragraphs()
-                .zip(after.body().paragraphs())
-                .any(|(a, b)| a.format().raw() != b.format().raw() || a.to_text() != b.to_text())
+        if !self.keeps_paragraphs(before, after)
             || !super::super::same_source_runs(before, after)
             || before.sections().len() != after.sections().len()
-            || before.revisions().len() != after.revisions().len()
+            || !self.keeps_revisions(before, after)
             || !before
                 .opaque()
                 .iter()

@@ -2121,7 +2121,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 7] = [
+static XLSX_WRITE_GAPS: [GapSpec; 6] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2132,7 +2132,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX dependency-aware and compatibility-aware merge edits",
-        reason: "A merge cannot discard data or overlap protected ranges, so clear the other cells and choose a free rectangle.",
+        reason: "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2148,16 +2148,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
         subject: Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Cell,
-            context: "fill-replacement-opaque-content",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSX fill replacements that remove extended colors or stops",
-        reason: "If a fill color or gradient stop has extension data, keep the fill type and stop positions when changing colors.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
             context: "font-authoring-profile",
         },
         code: Code::UnsupportedCapability,
@@ -2168,11 +2158,11 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
         subject: Subject::Operation {
             verb: Verb::Remove,
             element: ElementKind::Sheet,
-            context: "non-worksheet-tabs",
+            context: "macro-and-dialog-tabs",
         },
         code: Code::UnsupportedType,
-        follow_up: "XLSX non-worksheet tab removal",
-        reason: "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel.",
+        follow_up: "XLSX macro and dialog sheet removal",
+        reason: "Use Excel to remove macro and dialog sheets.",
     },
 ];
 
