@@ -4328,12 +4328,16 @@ impl Edit {
         name: &str,
         copy: Option<usize>,
     ) -> Result<()> {
-        self.require_tab_edit(true)?;
+        // An Excel 4 macro tab alone has no VBA module to synchronize.
+        let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
+        self.require_tab_edit(
+            self.source.inner.source_policy.has_vba_project
+                || catalog.iter().any(|tab| tab.kind == 6),
+        )?;
         if copy.is_some() {
             tabs::require_untracked(&self.source, "copy sheet")?;
         }
         structural::validate_sheet_name(name)?;
-        let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         if catalog
             .iter()
             .any(|tab| crate::sheet_name::equivalent(&tab.name, name))

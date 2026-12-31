@@ -118,3 +118,23 @@ fn warning_about_the_last_visible_macro_tab_keeps_the_rename() {
         }
     }
 }
+
+#[test]
+fn an_xlm_tab_without_vba_allows_adding_and_copying_a_worksheet() {
+    let source = open_owner(
+        &test_data("../../microsoft-office/excel/excel-legacy-sheets.xls"),
+        true,
+    );
+    for node in [
+        super::NewNode::wire("sheet"),
+        super::NewNode::copy_from("/Sheet1"),
+    ] {
+        let added = source
+            .add("/", node.prop(litchi_ops::Key::wire("name"), "Extra"))
+            .unwrap();
+        assert_eq!(
+            names(&reopen(&added.file)),
+            ["Macro_016", "Sheet1", "Extra"]
+        );
+    }
+}
