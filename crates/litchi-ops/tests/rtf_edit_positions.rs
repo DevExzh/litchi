@@ -904,3 +904,6 @@ fn consecutive_deleted_marks_keep_the_first_object_with_its_text() {
         );
     }
 }
+
+#[path = "rtf_edit_positions/row_marks.rs"]
+mod row_marks;

@@ -48,6 +48,7 @@ mod insert;
 pub(super) mod labels;
 pub(super) mod order;
 mod removal;
+mod row_marks;
 mod scope;
 pub(super) mod style;
 use std::borrow::Cow;
@@ -168,6 +169,17 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
 }
 
 fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, Package), Error> {
+    if let Some(repaired) = row_marks::restore(source)? {
+        let (bytes, cut, anchors) = cut_paragraphs(&repaired, mode)?;
+        return Ok((Cow::Owned(bytes.into_owned()), cut, anchors));
+    }
+    cut_paragraphs(source, mode)
+}
+
+fn cut_paragraphs(
+    source: &Package,
+    mode: Cut,
+) -> Result<(Cow<'_, [u8]>, Segments, Package), Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
@@ -193,6 +205,7 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
             // and deleted marks as well as the byte offsets of cells.
             let provenance = source.model().text_provenance();
             let anchors = if !provenance.deleted_table_marks.is_empty()
+                || !provenance.row_marks.is_empty()
                 || (!source.tables().is_empty()
                     && (mode == Cut::Body
                         || provenance
@@ -2408,12 +2421,26 @@ fn segment_tokens(
     let provenance = source.model().text_provenance();
     let mut deleted = provenance.deleted_table_marks.iter().peekable();
     let mut joined_first = false;
+    let mut cell_marks = provenance
+        .row_marks
+        .iter()
+        .filter_map(|mark| match mark {
+            crate::model::provenance::RowMark::Cell(at) => Some(*at),
+            _ => None,
+        })
+        .peekable();
     let mut marks = provenance
         .table_starts
         .iter()
         .filter_map(|t| t.separator)
         .peekable();
     for (index, (token, span)) in tokens.iter().zip(spans).enumerate() {
+        if matches!(token, Token::Control(ControlWord::Par))
+            && cell_marks.next_if_eq(&index).is_some()
+        {
+            state = RootState::Row;
+            continue;
+        }
         let deletion = deleted.next_if(|mark| mark.token == index);
         if deletion.is_some_and(|mark| mark.joins_object) {
             // A later reset belongs to the text after the object. It cannot
@@ -2624,7 +2651,18 @@ fn segment_tokens(
                     // An empty first paragraph is its `\par` alone.
                     first_fallback = Some(span.start);
                 }
-                boundaries.push(boundary_end(input, span.end));
+                // A root-level deletion can end with an explicit switch.
+                // Leaving it with the next paragraph would extend the deletion.
+                let end = if deletion.is_some()
+                    && matches!(
+                        tokens.get(index + 1),
+                        Some(Token::Control(ControlWord::Deleted(false)))
+                    ) {
+                    spans.get(index + 1).map_or(span.end, |s| s.end)
+                } else {
+                    span.end
+                };
+                boundaries.push(boundary_end(input, end));
                 rows.push(structural);
             },
             Token::Control(
