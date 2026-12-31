@@ -323,9 +323,27 @@ fn open_subdocument(
             "embedded chart root has invalid media type '{media_type}'"
         ));
     }
+    Document::from_vec(subdocument_bytes(source, root, media_type)?)
+}
+
+impl crate::Package {
+    #[doc(hidden)]
+    pub fn embedded_subdocument(&self, path: &str) -> Result<Vec<u8>> {
+        let doc = self.document()?;
+        let source = doc.transaction_package();
+        let root = format!("{path}/");
+        let package = source.package()?;
+        let media = package.manifest().get_media_type(&root).ok_or_else(|| {
+            Error::InvalidFormat("embedded document has no manifest entry".into())
+        })?;
+        subdocument_bytes(source, &root, media)
+    }
+}
+
+fn subdocument_bytes(source: &OwnedPackage, root: &str, media_type: &str) -> Result<Vec<u8>> {
     let package = source.package()?;
     if package.manifest().has_encrypted_entries() {
-        return invalid("encrypted embedded chart packages cannot be opened for mutation");
+        return invalid("encrypted embedded document packages cannot be extracted");
     }
     let mut paths: Vec<String> = package
         .files()?
@@ -333,18 +351,33 @@ fn open_subdocument(
         .filter(|path| path.starts_with(root) && !path.ends_with('/'))
         .collect();
     if paths.len() > MAX_EMBEDDED_FILES {
-        return invalid("embedded chart contains too many package entries");
+        return invalid("embedded document contains too many package entries");
     }
     paths.sort();
     let content_path = format!("{root}content.xml");
     if !paths.iter().any(|path| path == &content_path) {
-        return invalid("embedded chart has no content.xml");
+        return invalid("embedded document has no content.xml");
     }
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(media_type)?;
     let mut total = 0usize;
     let mut ordered = vec![content_path.clone()];
     ordered.extend(paths.into_iter().filter(|path| path != &content_path));
+    // The embedded parts are byte copies, including producer whitespace.
+    // PackageWriter generates the standalone manifest from their media types.
+    let mut archive = soapberry_zip::office::StreamingArchiveWriter::new(Default::default());
+    let zip = |e: soapberry_zip::Error| Error::InvalidFormat(e.to_string());
+    archive
+        .write_stored("mimetype", media_type.as_bytes())
+        .map_err(zip)?;
+    for path in package.manifest().paths() {
+        if let Some(dir) = path.strip_prefix(root).filter(|p| p.ends_with('/')) {
+            writer.add_manifest_entry(
+                dir,
+                package.manifest().get_media_type(path).unwrap_or_default(),
+            )?;
+        }
+    }
     for path in ordered {
         let relative = &path[root.len()..];
         if relative == "mimetype" || relative == "META-INF/manifest.xml" || relative.is_empty() {
@@ -352,12 +385,12 @@ fn open_subdocument(
         }
         let bytes = package.get_file(&path)?;
         total = total.checked_add(bytes.len()).ok_or_else(|| {
-            Error::InvalidFormat("embedded chart byte count overflow".to_string())
+            Error::InvalidFormat("embedded document byte count overflow".to_string())
         })?;
         if total > MAX_EMBEDDED_BYTES
             || (relative == "content.xml" && bytes.len() > MAX_CONTENT_BYTES)
         {
-            return invalid("embedded chart exceeds package size limits");
+            return invalid("embedded document exceeds package size limits");
         }
         let entry_media = package.manifest().get_media_type(&path).unwrap_or_else(|| {
             if relative.ends_with(".xml") {
@@ -366,9 +399,15 @@ fn open_subdocument(
                 "application/octet-stream"
             }
         });
-        writer.add_file_with_media_type(relative, &bytes, entry_media)?;
+        writer.add_manifest_entry(relative, entry_media)?;
+        archive.write_deflated(relative, &bytes).map_err(zip)?;
     }
-    Document::from_vec(writer.finish_to_bytes()?)
+    let manifest =
+        OwnedPackage::from_bytes(writer.finish_to_bytes()?)?.get_file(constants::ODF_MANIFEST)?;
+    archive
+        .write_deflated(constants::ODF_MANIFEST, &manifest)
+        .map_err(zip)?;
+    archive.finish_to_bytes().map_err(zip)
 }
 
 fn open_inline(xml: &str) -> Result<Document> {

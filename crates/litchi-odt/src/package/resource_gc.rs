@@ -259,6 +259,14 @@ pub(crate) fn plan(
     source: Package,
     candidates: &[EmbeddedResourceGcCandidate],
 ) -> Result<EmbeddedResourceGcPlan> {
+    plan_for(source, candidates, false)
+}
+
+pub(crate) fn plan_for(
+    source: Package,
+    candidates: &[EmbeddedResourceGcCandidate],
+    removing_frames: bool,
+) -> Result<EmbeddedResourceGcPlan> {
     if candidates.len() > MAX_CANDIDATES {
         return invalid(format!(
             "ODT embedded-resource GC exceeds {MAX_CANDIDATES} candidates"
@@ -304,7 +312,15 @@ pub(crate) fn plan(
         .cloned()
         .collect::<BTreeSet<_>>();
 
-    let protected = document.protection()? != crate::protection::Policy::default();
+    let policy = document.protection()?;
+    // Writer serializes disabled protection and an empty key. A standalone
+    // cleanup still requires the complete absence of policy metadata.
+    let protected = if removing_frames {
+        [policy.forms, policy.bookmarks, policy.read_only].contains(&Some(true))
+            || policy.redline_key.is_some_and(|k| !k.as_bytes().is_empty())
+    } else {
+        policy != crate::protection::Policy::default()
+    };
     if protected {
         set_global_refusal(
             &mut normalized,
@@ -326,6 +342,7 @@ pub(crate) fn plan(
             document.transaction_content_xml(),
             document.transaction_styles_xml(),
             &mut normalized,
+            removing_frames,
         )?;
     }
 
@@ -544,6 +561,7 @@ fn classify_references(
     content: &str,
     styles: Option<&str>,
     candidates: &mut [NormalizedCandidate],
+    removing_frames: bool,
 ) -> Result<()> {
     let archive = package.package()?;
     let zip_metadata = soapberry_zip::office::ArchiveReader::new(
@@ -586,6 +604,18 @@ fn classify_references(
                     .manifest()
                     .get_media_type(&path)
                     .is_some_and(|value| value.ends_with("/xml") || value.ends_with("+xml")))
+        {
+            continue;
+        }
+        // A detached subdocument can have its own ObjectReplacements
+        // directory with the very same names as the host's previews.
+        // Any outside reference to this directory still blocks deletion.
+        if removing_frames
+            && candidates.iter().any(|c| {
+                c.supported_owners == 0
+                    && c.refusal.is_none()
+                    && reference_part_is_inside_candidate(c, &path)
+            })
         {
             continue;
         }
