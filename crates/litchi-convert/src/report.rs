@@ -1011,6 +1011,10 @@ impl<'options> Recorder<'options> {
         self.dropped(category, Location::Document, Reason::NotYetSupported)
     }
 
+    pub(crate) fn converted_count(&self, category: Category) -> u64 {
+        self.report.converted(category)
+    }
+
     /// Counts `count` faithfully converted constructs of `category`.
     pub(crate) fn converted(&mut self, category: Category, count: u64) {
         self.report.add_converted(category, count);
