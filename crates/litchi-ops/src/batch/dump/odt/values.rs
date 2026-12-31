@@ -1,8 +1,8 @@
 //! Append cell values after rebuilding the paragraphs at their final paths.
 use super::{BatchItem, Node, Out, Props, Result, metadata};
 use crate::Key;
-use litchi_odt::body::CellValue;
-use std::collections::HashMap;
+use litchi_odt::body::{CellPlace, CellValue, FormulaReads, NodeId};
+use std::collections::{HashMap, HashSet};
 
 /// The values wait beside the commands until all other content is planned.
 /// The cells keep their plain text meanwhile, so a value never takes the
@@ -14,6 +14,10 @@ pub(in crate::batch::dump) struct Values {
     /// Whether a value can take the place of a run.
     direct: bool,
     plain: Vec<usize>,
+    /// The cells that lose their value.
+    missing: Vec<CellPlace>,
+    /// The first cell of each table, under the path of the table.
+    tables: HashMap<String, NodeId>,
 }
 
 struct Typed {
@@ -21,6 +25,8 @@ struct Typed {
     props: Props<'static>,
     /// Zero for an input, and more for a formula than for all that it reads.
     level: usize,
+    place: Option<CellPlace>,
+    reads: FormulaReads,
 }
 
 // Record the run at the point where its paragraph path is known. After
@@ -42,9 +48,13 @@ pub(in crate::batch::dump) fn record_plain(out: &mut Out, first: usize, path: &s
     }
 }
 
+/// Move plain text into its paragraphs, which saves a command for each. Only a
+/// body with too many commands needs that. Elsewhere it would change what else
+/// fits, and a value must not cost any other content.
 pub(super) fn pack(out: &mut Out) {
     let plain = std::mem::take(&mut out.values.plain);
-    if !out.values.direct || plain.is_empty() {
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    if !out.values.direct || plain.is_empty() || out.items.len() <= limit {
         return;
     }
     for &i in &plain {
@@ -67,21 +77,27 @@ pub(in crate::batch::dump) fn collect(
     flattened: bool,
     first: usize,
 ) -> Result<()> {
-    let Some(cell) = node
-        .as_odt()
-        .and_then(|n| n.leaf())
-        .filter(|c| c.has_cell_value())
-    else {
+    let Some(cell) = node.as_odt().and_then(|n| n.leaf()) else {
         return Ok(());
     };
+    // A later table takes the path of one that was left out. Without its
+    // merged cells, the cells of a table have other names.
+    if let Some(table) = path.strip_suffix("/tr[1]/tc[1]").filter(|_| !flattened) {
+        out.values.tables.insert(table.to_owned(), cell.id());
+    }
+    if !cell.has_cell_value() {
+        return Ok(());
+    }
     // An optional set must never change the replay's visible text or replace
     // formatted runs. Imported number styles can display a different string.
     let text = super::super::text(node)?;
     let Some(raw) = cell
         .cell_value()
+        .filter(|_| !cell.has_cell_note())
         .filter(|raw| CellValue::parse(raw).is_some_and(|v| v.display() == text))
     else {
         out.values.omitted = true;
+        out.values.missing.extend(cell.cell_place());
         return Ok(());
     };
     let mut props = Props::new().with(Key::wire("value"), raw.into_owned());
@@ -89,6 +105,7 @@ pub(in crate::batch::dump) fn collect(
         props.push(Key::wire("type"), kind.into_owned());
     }
     let mut level = 0;
+    let mut reads = FormulaReads::default();
     if cell.has_cell_formula() {
         if let Some(formula) = cell
             .cell_formula()
@@ -97,6 +114,7 @@ pub(in crate::batch::dump) fn collect(
             && let Some(depth) = cell.formula_level()
         {
             level = depth;
+            reads = cell.formula_reads(&formula);
             props.push(Key::wire("formula"), formula);
         } else {
             out.values.omitted = true;
@@ -107,6 +125,8 @@ pub(in crate::batch::dump) fn collect(
         cell: path.to_owned(),
         props,
         level,
+        place: cell.cell_place(),
+        reads,
     });
     Ok(())
 }
@@ -121,17 +141,9 @@ fn plain_text<'a>(item: &'a BatchItem<'_>) -> Option<&'a str> {
 
 /// Give the cells their values as far as these fit beside everything else.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
-    if out.values.omitted {
-        metadata::warn(
-            out,
-            "dump kept the displayed text but omitted an unsupported Writer value, formula or number format",
-            Some("value"),
-        );
-    }
     let mut sets = std::mem::take(&mut out.values.sets);
-    if sets.is_empty() {
-        return;
-    }
+    let mut missing = std::mem::take(&mut out.values.missing);
+    let mut omitted = out.values.omitted;
     // A section may have fallen back to plain text. Only keep values for
     // cells still present in the commands, with the run that is all of a cell.
     let mut live = HashMap::new();
@@ -145,10 +157,17 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
                 .or_insert_with(|| plain_text(item).map(|text| (at, text)));
         }
     }
+    let tables = std::mem::take(&mut out.values.tables);
+    let present: HashSet<_> = live
+        .keys()
+        .filter_map(|cell| tables.get(cell.rsplit_once("/tr[")?.0).copied())
+        .collect();
     let mut runs = Vec::new();
     sets.reverse();
     sets.retain(|set| {
         let Some(run) = live.remove(set.cell.as_str()) else {
+            omitted = true;
+            missing.extend(set.place);
             return false;
         };
         // The value replaces the run only if it shows the same text.
@@ -159,7 +178,29 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         runs.push(run.filter(|(_, text)| shown.as_deref() == Some(*text)));
         true
     });
+    // Writer would compute another result from the text of a missing input,
+    // and a formula cannot name a table that was left out.
+    let formula = |set: &&mut Typed| set.props.get(Key::wire("formula")).is_some();
+    for set in sets.iter_mut().filter(formula) {
+        if set
+            .reads
+            .tables()
+            .iter()
+            .any(|table| !present.contains(table))
+            || missing.iter().any(|&place| set.reads.contains(place))
+        {
+            set.props.retain(&mut |key, _| key != "formula");
+            omitted = true;
+        }
+    }
     let runs: Vec<_> = runs.into_iter().map(|run| run.map(|(at, _)| at)).collect();
+    if omitted {
+        metadata::warn(
+            out,
+            "dump kept the displayed text but omitted an unsupported Writer value, formula or number format",
+            Some("value"),
+        );
+    }
     let mut sets: Vec<_> = sets.into_iter().zip(runs).rev().collect();
     // Write the inputs before the formulas, even for a reference to a later
     // row. What does not fit is then never the input of a kept formula.
