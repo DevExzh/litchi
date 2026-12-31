@@ -45,12 +45,21 @@ pub(super) fn create(
             DML_NAMESPACE,
         )
     };
+    // Keep an editable run even when the first assignment changes only
+    // the frame. Later run formatting then also updates the paragraph mark.
     let body = format!(
-        r#"<p:txBody xmlns:p="{p}" xmlns:a="{a}"><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p></p:txBody>"#
+        r#"<p:txBody xmlns:p="{p}" xmlns:a="{a}"><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t/></a:r><a:endParaRPr/></a:p></p:txBody>"#
     );
-    let properties = properties.with_empty_paragraph_mark();
     match properties.text {
-        Some(text) => rewrite_body_text(body.as_bytes(), text, &properties, Some(scope)),
-        None => rewrite_body(body.as_bytes(), None, None, None, &properties, Some(scope)),
+        Some(text) if !text.is_empty() => {
+            rewrite_body_text(body.as_bytes(), text, properties, Some(scope))
+        },
+        _ => {
+            let format = TextProperties {
+                text: None,
+                ..*properties
+            };
+            rewrite_body(body.as_bytes(), None, None, None, &format, Some(scope))
+        },
     }
 }

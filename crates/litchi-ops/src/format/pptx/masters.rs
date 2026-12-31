@@ -169,7 +169,7 @@ impl Pptx {
                     use litchi_pptx::opened::{TextAssignment, TextTarget};
                     let edit = TextAssignment::new(
                         TextTarget::Shape { shape: *shape },
-                        values.format.properties(),
+                        values.format.properties().with_empty_paragraph_mark(),
                     );
                     native
                         .set_text_properties(part, &[edit])

@@ -3679,14 +3679,6 @@ fn rewrite_shape(
         (TextTarget::Shape { .. }, Some(text)) => {
             rewrite_body_text(element, text, properties, Some(&scope))?
         },
-        (TextTarget::Shape { .. }, None) => rewrite_body(
-            element,
-            None,
-            None,
-            None,
-            &properties.with_empty_paragraph_mark(),
-            Some(&scope),
-        )?,
         _ => rewrite_body(element, paragraph, run, span, properties, Some(&scope))?,
     };
     splices.replace(body.span.clone(), replaced);
