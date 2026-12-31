@@ -45,6 +45,8 @@ pub(super) fn author<'a>(file: &'a Package, change: &TrackedChange) -> Option<&'
 pub(super) fn matches(file: &Package, change: &TrackedChange, key: &str, value: &str) -> bool {
     if key.eq_ignore_ascii_case("type") {
         kind(change).eq_ignore_ascii_case(value)
+    } else if key.eq_ignore_ascii_case("id") {
+        change.move_tag() == Some(value)
     } else {
         key.eq_ignore_ascii_case("author") && author(file, change) == Some(value)
     }

@@ -32,7 +32,9 @@ impl TrackedChange {
         std::str::from_utf8(&self.text).unwrap_or_default()
     }
 
-    pub(crate) fn tag(&self) -> Option<&str> {
+    /// The tag shared by both ends of a named move.
+    #[must_use]
+    pub fn move_tag(&self) -> Option<&str> {
         match self.detail.as_deref() {
             Some(Detail::Move(tag)) => Some(tag),
             _ => None,

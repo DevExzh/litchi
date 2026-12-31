@@ -1542,7 +1542,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     &["/revision[N]", "/revision", "/revision[@type=X]"],
                     super::revision::PROPS,
                 ),
-                &["type"],
+                &["id", "type"],
             ),
             identities(
                 element(

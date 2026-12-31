@@ -228,7 +228,7 @@ impl Parser<'_> {
             }
         } else if let Some(t) = &mut self.text_provenance.tracking
             && let Some(i) = t.open_move
-            && t.changes.get(i).is_some_and(|c| c.tag() == Some(tag))
+            && t.changes.get(i).is_some_and(|c| c.move_tag() == Some(tag))
         {
             t.open_move = None;
             self.change_part(Some(i), start..self.pos, Role::Mark);

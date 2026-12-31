@@ -50,14 +50,14 @@ impl Edit {
             *selected
                 .get_mut(index)
                 .ok_or(Error::DestinationOutOfRange("revision"))? = true;
-            if let Some(tag) = changes.get(index).and_then(|r| r.tag()) {
+            if let Some(tag) = changes.get(index).and_then(|r| r.move_tag()) {
                 moves.insert(tag);
             }
         }
         let accept = action == ReviewAction::Accept;
         let mut count = 0;
         for (select, change) in selected.iter_mut().zip(changes) {
-            *select |= change.tag().is_some_and(|t| moves.contains(t));
+            *select |= change.move_tag().is_some_and(|t| moves.contains(t));
             if !*select {
                 continue;
             }

@@ -55,6 +55,12 @@ fn word_revisions_in_source_order() {
     assert_eq!(prop(&file, "/revision[1]", "date"), "2026-10-15T13:49:00");
     assert_eq!(file.to_bytes().unwrap(), REVIEW);
 
+    let moves = open_bytes(MOVES).unwrap();
+    assert_eq!(
+        prop(&moves, "/revision[@id=move242987239][@type=moveTo]", "type"),
+        "moveTo"
+    );
+
     let file = open_bytes(STORIES).unwrap();
     assert_eq!(file.query("revision[@type=del]").unwrap().count(), 3);
     let mut nodes = file.query("revision[@author=Ada]").unwrap();
