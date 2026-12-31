@@ -471,13 +471,13 @@ impl Docx {
             let mut change = change.clone();
             if let Some(data) = &replacement {
                 let id = picture.r_embed();
+                // A damaged image cannot be compared, so it is replaced.
                 if picture.original_embed() != id
-                    || super::parts::source_or(
+                    || !matches!(super::parts::source_or(
                         self,
                         |p| p.related_part_payload(None, id),
                         |p| p.related_part_payload(None, id),
-                    )?
-                    .is_none_or(|bytes| bytes.as_slice() != data)
+                    ), Ok(Some(bytes)) if bytes.as_slice() == data)
                 {
                     change = change.with_image(data.clone());
                 }

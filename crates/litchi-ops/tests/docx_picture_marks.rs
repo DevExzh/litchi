@@ -766,6 +766,49 @@ fn a_replaced_picture_can_share_its_original_with_another_paragraph() {
 }
 
 #[test]
+fn a_picture_with_a_damaged_checksum_can_be_replaced() {
+    let mut bytes = picture(&[]).to_bytes().unwrap();
+    let name = b"word/media/image1.png";
+    let found: Vec<_> = (0..bytes.len() - name.len())
+        .filter(|&i| bytes[i..].starts_with(name))
+        .collect();
+    // The checksum stands 16 bytes before the name in the local header and
+    // 30 bytes before it in the central directory.
+    let [local, central] = found[..] else {
+        panic!("expected two headers, found {}", found.len())
+    };
+    bytes[local - 16] ^= 1;
+    bytes[central - 30] ^= 1;
+    let source = litchi_ops::open_bytes(bytes).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("damaged.png");
+    assert!(
+        source
+            .extract(PICTURE, &output, litchi_ops::Overwrite::Refuse)
+            .is_err()
+    );
+    let after = source.set(PICTURE, props(&[("src", PNG)])).unwrap();
+    assert_eq!(value(&after, PICTURE, "fileSize").as_deref(), Some("75"));
+}
+
+#[test]
+fn replacing_a_picture_keeps_an_image_named_with_a_character_reference() {
+    let source = with_member(&shared_picture(), DOCUMENT, &|xml| {
+        let at = xml.rfind(r#"r:embed="r"#).unwrap() + r#"r:embed=""#.len();
+        format!("{}&#x72;{}", &xml[..at], &xml[at + 1..])
+    });
+    let image = names(&source)
+        .into_iter()
+        .find(|n| n.starts_with("word/media/"))
+        .unwrap();
+    let other = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAHklEQVR4nGNgYPhPJTRq0KhBowaNGjRq0KhBA24QAIj/Pd8vm/oqAAAAAElFTkSuQmCC";
+    let after = source.set(PICTURE, props(&[("src", other)])).unwrap();
+    assert!(names(&after).contains(&image));
+    let second = "/body/p[2]/picture[1]";
+    assert_eq!(value(&after, second, "fileSize").as_deref(), Some("75"));
+}
+
+#[test]
 fn source_removal_keeps_opaque_relationship_markup() {
     const RELS: &str = "word/_rels/document.xml.rels";
     let source = with_member(&picture(&[]), RELS, &|xml| {

@@ -42,12 +42,12 @@ fn references(xml: &[u8], strict: bool, protect: Option<&BTreeSet<String>>) -> R
             };
             // As in the owning editor, a surviving attribute naming a
             // relationship also protects it in legacy or extension markup.
-            if namespace == rels
-                || protect.is_some_and(|ids| {
-                    std::str::from_utf8(attr.value.as_ref()).is_ok_and(|s| ids.contains(s))
-                })
-            {
+            if namespace == rels {
                 refs.links.insert(value()?.into_owned());
+            } else if let Some(id) =
+                protect.and_then(|ids| super::named(&attr, ids, reader.decoder()))
+            {
+                refs.links.insert(id);
             } else if ns == word && namespace == word && name.as_ref() == b"id" {
                 let notes = match local.as_ref() {
                     b"footnoteReference" => &mut refs.footnotes,
@@ -86,7 +86,7 @@ impl Edit<Package> {
             let owner = self.owner(Some(super::super::StoryTarget::Part(name)))?;
             return self.drop_released(&owner, &old.links);
         }
-        let current = references(self.inner_mut()?.main_xml(), strict, None)?;
+        let current = references(self.inner_mut()?.main_xml(), strict, Some(&old.links))?;
         old.links.retain(|id| !current.links.contains(id));
         if !old.links.is_empty() {
             self.drop_released_relationships(&old.links)?;
