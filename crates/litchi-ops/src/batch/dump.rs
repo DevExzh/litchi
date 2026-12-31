@@ -299,8 +299,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
-                    docx::prepare(&mut out, docx, doc_sections)?;
-                    document(&mut out, &root, format)
+                    docx::document(&mut out, docx, &root, doc_sections)
                 };
                 owner.ensure_current()?;
                 result?;
@@ -313,8 +312,11 @@ impl File {
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                 {
-                    docx::prepare(&mut out, docx, doc_sections)?;
+                    docx::document(&mut out, docx, &root, doc_sections)?;
+                } else {
+                    document(&mut out, &root, format)?;
                 }
+                #[cfg(not(feature = "docx"))]
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "odt")]
                 while let Some(cache) = out.marks.retry.take() {
