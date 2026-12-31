@@ -13,10 +13,7 @@ pub(super) fn plan(
     limits: &SemanticLimits,
 ) -> Result<Prepared> {
     if let [node] = nodes
-        && matches!(
-            node.element(),
-            super::Kind::Shape | super::Kind::Picture | super::Kind::Connector | super::Kind::Group
-        )
+        && matches!(node.item(), super::super::node::Item::Shape(_))
         && let Some(item) = node.shape_item().filter(|i| i.path.len() > 1)
     {
         let assignments = super::Assignments { props, masks };
@@ -112,7 +109,7 @@ fn member(
         if spec::is_character_key(key) && kind == Kind::Shape {
             text_key.get_or_insert_with(|| key.to_owned());
         }
-        if ["x", "y", "width", "height", "rotation"]
+        if ["x", "y", "width", "height", "rotation", "flipH", "flipV"]
             .iter()
             .any(|v| key.eq_ignore_ascii_case(v))
         {
@@ -151,9 +148,6 @@ fn member(
                     "ungroup the connector before changing its endpoints",
                 ));
             }
-        }
-        if v.has_geometry() {
-            super::connector::check_free(file, node, props)?;
         }
         v
     } else {
@@ -202,7 +196,16 @@ impl Member {
                 &self.style,
                 self.language,
             )
-            .map_err(|err| super::presentation::named_error(super::native_edit_error(err), key))?;
+            .map_err(|err| {
+                let e = super::native_edit_error(err);
+                if e.code() == Code::UnsupportedType {
+                    return unsupported(
+                        key,
+                        "add text to the shape before setting its text format",
+                    );
+                }
+                super::presentation::named_error(e, key)
+            })?;
         }
         if v.has_geometry() || v.flips != [None; 2] || !v.drawing.is_empty() || v.order.is_some() {
             edit.change_group_member(self.group, path, v.geometry, v.flips, &v.drawing, v.order)

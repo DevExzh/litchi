@@ -21,10 +21,13 @@ impl Transaction {
             }));
         }
         let id = shape.id();
+        let formatting = *style != TextStyle::default() || language.is_some();
         if let Some(value) = text {
             self.set_inline_text(group, id, value, true)?;
+        } else if formatting && shape.paragraph_text() == Some("") {
+            self.set_inline_text(group, id, "", true)?;
         }
-        if *style != TextStyle::default() || language.is_some() {
+        if formatting {
             let value = text
                 .or_else(|| shape.paragraph_text())
                 .ok_or_else(missing_record)?;

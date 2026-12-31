@@ -3538,7 +3538,7 @@ pub(crate) fn rewrite_shape_text_by_id(
         },
         Err(error) => return Err(error),
     };
-    if atom.text == replacement {
+    if atom.text == replacement && change != BodyChange::CreateTextbox {
         return Ok(None);
     }
     let after_kind = replacement_kind(replacement, atom.kind);
