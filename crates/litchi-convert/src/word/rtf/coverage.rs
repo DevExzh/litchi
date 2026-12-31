@@ -162,6 +162,18 @@ pub(super) fn open(
     let mut status = Ok(());
     let pkg =
         litchi_rtf::Package::from_bytes_with_context_visitor(bytes, options, |item, at, model| {
+            // Count physical occurrences once, before unmapped controls can
+            // fill the report. This includes cells and secondary stories.
+            if tracker.stack.is_empty()
+                && matches!(item, SourceToken::GroupStart)
+                && let Some((count, first)) = model.equation_summary()
+            {
+                status = rec.dropped(
+                    Category::Equations,
+                    Location::Document,
+                    Reason::OmittedEquations { count, first },
+                );
+            }
             if status.is_ok() {
                 if matches!(item, SourceToken::GroupEnd)
                     && tracker.stack.len() == 1
