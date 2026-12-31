@@ -301,6 +301,23 @@ fn dependency(book: &Workbook, part: &PackURI, what: &str, table: bool) -> Error
     )
 }
 
+/// Excel keeps the original parameter formula and marks both endpoints
+/// of its local link as deleted. Further tab removals keep that slot.
+fn parameter_target(book: &Workbook, index: u16) -> bool {
+    let context = &book.formula_context;
+    context.is_internal_single_sheet_xti(index)
+        || context
+            .external_sheets
+            .get(usize::from(index))
+            .is_some_and(|xti| {
+                (xti.first_sheet, xti.last_sheet) == (-1, -1)
+                    && matches!(
+                        context.supporting_links.get(xti.external_link as usize),
+                        Some(crate::package::formula::SupportingLink::SelfWorkbook)
+                    )
+            })
+}
+
 fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
     let sources = book.connections().ok_or_else(|| unsupported(
         "the workbook cannot resolve its connections. Repair them in Excel before deleting the sheet",
@@ -331,9 +348,7 @@ fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
             ) = super::Parser::new(tokens, book.raw_limits_value())
                 .parse()
                 .as_deref()
-            && book
-                .formula_context
-                .is_internal_single_sheet_xti(*sheet_index)
+            && parameter_target(book, *sheet_index)
         {
             continue;
         }
