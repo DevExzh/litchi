@@ -43,6 +43,8 @@ impl Scope {
 /// A special use declared by `table:range-usable-as`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Usage {
+    /// Calc hides the name in its name manager.
+    Hidden,
     /// The range can be used as a print range.
     PrintRange,
     /// The range can be used as filter criteria.
@@ -58,6 +60,7 @@ impl Usage {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Hidden => "hidden",
             Self::PrintRange => "print-range",
             Self::Filter => "filter",
             Self::RepeatRow => "repeat-row",
@@ -67,6 +70,7 @@ impl Usage {
 
     pub(crate) fn parse(token: &str) -> Result<Self> {
         match token {
+            "hidden" => Ok(Self::Hidden),
             "print-range" => Ok(Self::PrintRange),
             "filter" => Ok(Self::Filter),
             "repeat-row" => Ok(Self::RepeatRow),
@@ -411,50 +415,14 @@ pub(crate) fn write_definitions<'a>(
 pub fn write_definition_fragment(definition: &Definition) -> Result<String> {
     definition.validate()?;
     let mut output = String::with_capacity(256);
-    match definition {
-        Definition::Range(value) => {
-            output.push_str("<table:named-range xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" table:name=\"");
-            output.push_str(&escape_xml(&value.name));
-            output.push_str("\" table:cell-range-address=\"");
-            output.push_str(&escape_xml(&value.cell_range_address));
-            output.push('"');
-            if let Some(base) = &value.base_cell_address {
-                output.push_str(" table:base-cell-address=\"");
-                output.push_str(&escape_xml(base));
-                output.push('"');
-            }
-            if !value.usable_as.is_empty() {
-                output.push_str(" table:range-usable-as=\"");
-                for (index, usage) in value.usable_as.iter().enumerate() {
-                    if index != 0 {
-                        output.push(' ');
-                    }
-                    output.push_str(usage.as_str());
-                }
-                output.push('"');
-            }
-            output.push_str("/>");
-        },
-        Definition::Expression(value) => {
-            output.push_str("<table:named-expression xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" table:name=\"");
-            output.push_str(&escape_xml(&value.name));
-            if let Some(namespace) = &value.formula_namespace {
-                output.push_str("\" xmlns:");
-                output.push_str(&namespace.prefix);
-                output.push_str("=\"");
-                output.push_str(&escape_xml(&namespace.uri));
-            }
-            output.push_str("\" table:expression=\"");
-            output.push_str(&escape_xml(&value.expression));
-            output.push('"');
-            if let Some(base) = &value.base_cell_address {
-                output.push_str(" table:base-cell-address=\"");
-                output.push_str(&escape_xml(base));
-                output.push('"');
-            }
-            output.push_str("/>");
-        },
-    }
+    definition.write_xml(&mut output);
+    let first_attribute = output
+        .find(' ')
+        .ok_or_else(|| Error::InvalidFormat("missing ODS definition attributes".into()))?;
+    output.insert_str(
+        first_attribute,
+        r#" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0""#,
+    );
     Ok(output)
 }
 
