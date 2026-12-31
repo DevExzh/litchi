@@ -101,8 +101,9 @@ impl<'a> Parser<'a> {
         }
         while self.nested_table_builders.len() <= index {
             let next = self.nested_table_builders.len() as u8 + 2;
-            self.nested_table_builders
-                .push(NestedTableBuilder::new(next));
+            let mut builder = NestedTableBuilder::new(next);
+            self.take_leading_pictures(&mut builder);
+            self.nested_table_builders.push(builder);
         }
         self.nested_table_builders.get_mut(index).ok_or_else(|| {
             crate::Error::ParserError("RTF nested-table builder state is missing".to_string())

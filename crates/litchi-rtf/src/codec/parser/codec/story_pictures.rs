@@ -1,8 +1,31 @@
 //! Capture a picture where the story emits its surrounding text.
-use super::{ControlWord as C, Parser, Token};
+use super::{ControlWord as C, NestedTableBuilder, Parser, Token};
 use crate::picture::{Owner, Placement};
 
 impl Parser<'_> {
+    // An isolated itap must not create a table. Once the row actually
+    // opens, transfer its leading pictures from the pending cell.
+    pub(super) fn take_leading_pictures(&mut self, builder: &mut NestedTableBuilder<'_>) {
+        let Some(p) = self.text_provenance.placements.as_deref_mut() else {
+            return;
+        };
+        let pending = &mut self.current_cell_drawings.pictures;
+        let mut start = pending.len();
+        for (pic, (index, before, _, level)) in
+            pending.iter_mut().rev().zip(p.cells.iter_mut().rev())
+        {
+            if *level != builder.level || *index != pic.index {
+                break;
+            }
+            start -= 1;
+            pic.position = 0;
+            *before = 0;
+        }
+        if start < pending.len() {
+            builder.cell_drawings.pictures = pending.split_off(start);
+        }
+    }
+
     pub(super) fn header_slot(&self) -> crate::math::Story {
         let section = self
             .sections

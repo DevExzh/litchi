@@ -167,3 +167,24 @@ fn two_preferred_pictures_without_fallbacks_survive() {
     assert_eq!(data.matches("<w:drawing").count(), 2);
     assert_order(&data, &[">A<", "cx=\"63500\"", "cx=\"190500\"", ">B<"]);
 }
+
+#[test]
+fn a_nested_cell_can_start_with_a_picture() {
+    let source = format!(
+        r"{{\rtf1\trowd\cellx5000\pard\intbl Outer\par\pard\intbl\itap2 {}Inner\nestcell{{\*\nesttableprops\trowd\cellx2400\nestrow}}{{\nonesttables\par}}\pard\intbl\itap1 After\cell\row}}",
+        pair()
+    );
+    let data = xml(&source, "document");
+    assert_order(
+        &data,
+        &[
+            "Outer",
+            "<w:tbl>",
+            "<w:drawing",
+            "Inner",
+            "</w:tbl>",
+            "After",
+        ],
+    );
+    assert_eq!(data.matches("<w:drawing").count(), 1);
+}

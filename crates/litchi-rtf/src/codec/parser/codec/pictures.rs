@@ -66,7 +66,7 @@ impl<'a> Parser<'a> {
             .push(crate::CellStoryReference { index, position });
         if let Some(p) = self.text_provenance.placements.as_deref_mut() {
             p.cells
-                .push((index, before, self.text_provenance.equations.len()));
+                .push((index, before, self.text_provenance.equations.len(), level));
         }
         Ok(())
     }

@@ -24,7 +24,7 @@ pub struct Placement {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Placements {
     pub(crate) stories: Vec<Placement>,
-    pub(crate) cells: Vec<(usize, usize, usize)>,
+    pub(crate) cells: Vec<(usize, usize, usize, u8)>,
     pub(crate) shape_end: Option<usize>,
     pub(crate) truncated: bool,
 }
@@ -68,7 +68,7 @@ impl crate::Package {
     pub fn cell_picture_order(&self, index: usize) -> Option<(usize, usize)> {
         let cells = &self.raw().text_provenance().placements.as_deref()?.cells;
         let slot = cells.binary_search_by_key(&index, |e| e.0).ok()?;
-        let &(_, before, equations) = cells.get(slot)?;
+        let &(_, before, equations, _) = cells.get(slot)?;
         Some((before, equations))
     }
 }
