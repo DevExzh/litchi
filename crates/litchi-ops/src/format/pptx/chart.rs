@@ -118,29 +118,15 @@ enum SetTarget {
     Axis(u32),
 }
 
+type ChartInput = (AddProps, Option<String>, [Option<i64>; 4]);
+
 impl Pptx {
-    pub(super) fn add_chart(
-        &self,
-        parent: PathArg<'_>,
-        node: NewNode<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<(Commit, Path<'static>)> {
-        let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let owner = super::node::TreeContainer::drawing_parent(parent.item())?;
-        if !matches!(node.placement(), None | Some(Placement::End)) {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "chart insertion currently supports end placement",
-            )
-            .with_suggestion("omit placement or use Placement::End"));
-        }
-        bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        super::write::request::Request::for_add(Kind::Chart, node.props(), limits)?;
+    fn chart_input(input: &Props<'_>) -> Result<ChartInput> {
         let mut props = AddProps::default();
         let mut name = None;
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
-        for (key, value) in shared::defaults::type_first(node.props()) {
+        for (key, value) in shared::defaults::type_first(input) {
             let (index, entry) = chart_assignment(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             assigned.assign(index, entry.spec.name, key.as_str())?;
@@ -199,6 +185,27 @@ impl Pptx {
             });
             result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
+        Ok((props, name, geometry))
+    }
+
+    pub(super) fn add_chart(
+        &self,
+        parent: PathArg<'_>,
+        node: NewNode<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let owner = super::node::TreeContainer::drawing_parent(parent.item())?;
+        if !matches!(node.placement(), None | Some(Placement::End)) {
+            return Err(error(
+                Code::UnsupportedCapability,
+                "chart insertion currently supports end placement",
+            )
+            .with_suggestion("omit placement or use Placement::End"));
+        }
+        bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Chart, node.props(), limits)?;
+        let (mut props, name, geometry) = Self::chart_input(node.props())?;
         let source = self.editable_owner()?;
         let base = eager(&source, self.0.ooxml_limits)?;
         props.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;

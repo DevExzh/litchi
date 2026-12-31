@@ -529,6 +529,13 @@ fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
     }
 }
 
+type ChartInput = (
+    AddProps,
+    Option<String>,
+    Option<String>,
+    (Option<i64>, Option<i64>),
+);
+
 impl Docx {
     fn chart_has_theme(&self) -> Result<bool> {
         Ok(match self.owner() {
@@ -537,22 +544,13 @@ impl Docx {
         })
     }
 
-    /// Add a chart to a paragraph: `/body/p[N]` (or a paragraph in a cell or
-    /// a content control).
-    pub(super) fn add_chart(
-        &self,
-        editor: DocxEditor,
-        parent: &Node<'_>,
-        node: &NewNode<'_>,
-        direct: Option<Position>,
-    ) -> Result<(Commit, Path<'static>)> {
-        let paragraph = element_path(parent)?;
+    fn chart_input(input: &Props<'_>) -> Result<ChartInput> {
         let mut props = AddProps::default();
         let mut name = None;
         let mut alt = None;
         let mut size = (None, None);
         let mut assigned = shared::Assigned::default();
-        for (key, value) in shared::defaults::type_first(node.props()) {
+        for (key, value) in shared::defaults::type_first(input) {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
@@ -604,6 +602,20 @@ impl Docx {
                 return Err(error(Code::InvalidValue, "chart text cannot contain NUL"));
             }
         }
+        Ok((props, name, alt, size))
+    }
+
+    /// Add a chart to a paragraph: `/body/p[N]` (or a paragraph in a cell or
+    /// a content control).
+    pub(super) fn add_chart(
+        &self,
+        editor: DocxEditor,
+        parent: &Node<'_>,
+        node: &NewNode<'_>,
+        direct: Option<Position>,
+    ) -> Result<(Commit, Path<'static>)> {
+        let paragraph = element_path(parent)?;
+        let (mut props, name, alt, size) = Self::chart_input(node.props())?;
         props.resolve_theme(|| self.chart_has_theme())?;
         let (spec, axes, formatting) = props
             .into_chart()
