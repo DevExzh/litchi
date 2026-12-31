@@ -257,22 +257,9 @@ enum TargetIdentity {
         slide: usize,
         shape: u32,
     },
-    Column {
-        slide: usize,
-        shape: usize,
-        column: usize,
-    },
-    Row {
-        slide: usize,
-        shape: usize,
-        row: usize,
-    },
-    Cell {
-        slide: usize,
-        shape: usize,
-        row: usize,
-        column: usize,
-    },
+    Column(table::Address, usize),
+    Row(table::Address, usize),
+    Cell(table::Address, usize, usize),
     Hyperlink {
         slide: usize,
         shape: usize,
@@ -1324,40 +1311,21 @@ fn append_node<'f>(
                 ));
             },
         },
-        Kind::Col => match (node.native_shape_target(), node.element_item()) {
-            (Some(target), Some(super::elements::Element::Column { column, .. })) => {
-                TargetIdentity::Column {
-                    slide: target.slide().get(),
-                    shape: target.shape().get(),
-                    column: *column,
-                }
-            },
-            _ => return Err(unsupported_target("nested table columns cannot be edited")),
-        },
-        Kind::Row => match (node.native_shape_target(), node.element_item()) {
-            (Some(target), Some(super::elements::Element::Row { row, .. })) => {
-                TargetIdentity::Row {
-                    slide: target.slide().get(),
-                    shape: target.shape().get(),
-                    row: *row,
-                }
-            },
-            _ => return Err(unsupported_target("nested table rows cannot be edited")),
-        },
-        Kind::Cell => match (node.native_shape_target(), node.element_item()) {
-            (Some(target), Some(super::elements::Element::Cell { row, column, .. })) => {
-                TargetIdentity::Cell {
-                    slide: target.slide().get(),
-                    shape: target.shape().get(),
-                    row: *row,
-                    column: *column,
-                }
-            },
-            _ => {
-                return Err(unsupported_target(
-                    "set ungroup=true on the enclosing group before changing this member",
-                ));
-            },
+        Kind::Col | Kind::Row | Kind::Cell => {
+            use super::elements::Element;
+            let address = table::target(&node)?;
+            match node.element_item() {
+                Some(Element::Column { column, .. }) => TargetIdentity::Column(address, *column),
+                Some(Element::Row { row, .. }) => TargetIdentity::Row(address, *row),
+                Some(Element::Cell { row, column, .. }) => {
+                    TargetIdentity::Cell(address, *row, *column)
+                },
+                _ => {
+                    return Err(unsupported_target(
+                        "select a native table row, column or cell",
+                    ));
+                },
+            }
         },
         Kind::Paragraph => {
             let (Some(target), Some(paragraph)) =

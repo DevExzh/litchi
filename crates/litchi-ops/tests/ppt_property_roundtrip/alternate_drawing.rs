@@ -419,3 +419,76 @@ fn multiline_insert_keeps_the_only_copy_of_a_hidden_column() {
         "one\rtwo"
     );
 }
+
+#[test]
+fn scaled_groups_keep_the_table_editable_before_and_after_ungrouping() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let source = open("ole/ppt/scaled-tables.ppt");
+    for slide in [1, 6] {
+        let group = format!("/slide[{slide}]/group[1]");
+        for grouped in [false, true] {
+            let released;
+            let (file, path) = if grouped {
+                (&source, format!("{group}/table[1]"))
+            } else {
+                released = set(&source, &group, &["ungroup=true"]);
+                (&released, format!("/slide[{slide}]/table[1]"))
+            };
+            let set_item = |suffix: &str, key, value| {
+                let mut item = BatchItem::new("set");
+                item.path = Some(format!("{path}/{suffix}").into());
+                item.props = Some(Props::from_wire([(key, value)]));
+                item
+            };
+            let mut items = vec![set_item("tr[1]/tc[1]", "rowspan", "2")];
+            for kind in ["tr", "col"] {
+                let mut item = BatchItem::new("add");
+                item.parent = Some(path.clone().into());
+                item.kind = Some(kind.into());
+                item.index = Some(1);
+                items.push(item);
+                let mut remove = BatchItem::new("remove");
+                remove.path = Some(format!("{path}/{kind}[2]").into());
+                items.push(remove);
+            }
+            items.push(set_item("tr[2]", "height", "64pt"));
+            items.push(set_item("col[1]", "width", "90pt"));
+            let mut single = file.apply(&items[0]).unwrap();
+            for item in &items[1..] {
+                single = single.file().apply(item).unwrap();
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch(&items, mode).unwrap();
+                let next = batch.file();
+                assert!(next.to_bytes().unwrap() == single.file().to_bytes().unwrap());
+                assert!(
+                    batch
+                        .patch()
+                        .inverse()
+                        .apply(next)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == file.to_bytes().unwrap()
+                );
+                assert_eq!(super::props(next, &path)["columns"], "4");
+                let cell = format!("{path}/tr[1]/tc[1]");
+                assert_eq!(super::props(next, &cell)["rowspan"], "2");
+                assert_eq!(super::text(next, &cell), "r1c1\rr2c1");
+                same(next, &cell, &["rowspan=2"]);
+                same(next, &format!("{path}/tr[2]"), &["height=64pt"]);
+                same(next, &format!("{path}/col[1]"), &["width=90pt"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn whole_table_height_scales_the_native_minimum_heights() {
+    let file = open(GRIDS);
+    let path = "/slide[2]/table[1]";
+    let next = set(&file, path, &["height=300pt"]);
+    let data = properties(&next, 2, None);
+    assert_eq!(&data[18..], &600i32.to_le_bytes().repeat(4));
+    same(&next, path, &["height=300pt"]);
+}
