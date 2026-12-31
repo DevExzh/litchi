@@ -86,7 +86,14 @@ impl Edit {
                 &mut self.projection,
             )?
         {
-            self.stage_spliced("conditional-format.edit", sheet, bytes)?;
+            // A targeted repair has already projected and verified its maps.
+            // Do not run a second sheet-wide projection at commit.
+            let op = if index.is_some() {
+                "conditional-format.set"
+            } else {
+                "conditional-format.edit"
+            };
+            self.stage_spliced(op, sheet, bytes)?;
         }
         Ok(())
     }

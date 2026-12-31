@@ -258,3 +258,31 @@ fn unsupported_rule_keys_do_not_hide_valid_changes() {
         }
     }
 }
+
+#[test]
+fn reconciling_a_missing_map_leaves_a_stale_neighbor_alone() {
+    let stale = r#"<style:style style:name="stale" style:family="table-cell"><style:map style:condition="of:cell-content()&gt;9" style:apply-style-name="Good" style:base-cell-address="Data.B1"/></style:style>"#;
+    let other_cell =
+        r#"<table:table-cell table:style-name="stale" table:content-validation-name="shared"/>"#;
+    let xml = String::from_utf8(book().to_bytes().must())
+        .unwrap()
+        .replace(
+            "</office:automatic-styles>",
+            &format!("{stale}</office:automatic-styles>"),
+        )
+        .replacen(
+            r#"<table:table-cell table:content-validation-name="shared"/>"#,
+            other_cell,
+            1,
+        );
+    let file = litchi_ops::open_bytes(xml.into_bytes()).must();
+    let equal = set(CF, "value", "1");
+    let changed = file.apply(&equal).must();
+    let saved = String::from_utf8(changed.file().to_bytes().must()).unwrap();
+    assert!(saved.contains(stale) && saved.contains(other_cell));
+    assert!(saved.contains("cell-content()&gt;1"));
+    assert_eq!(
+        changed.file().apply(&equal).must().file().to_bytes().must(),
+        saved.as_bytes()
+    );
+}

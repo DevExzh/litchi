@@ -150,7 +150,7 @@ pub(super) fn project(
     rules: &Rules,
     styles: &mut Styles,
     edits: &mut Plan,
-    update: &super::Update<'_>,
+    reconcile: bool,
 ) -> Result<usize> {
     use crate::worksheet::validation::{MAX_LOGICAL_CELLS, MAX_PHYSICAL_RUNS};
     let xml = grid.xml;
@@ -169,8 +169,8 @@ pub(super) fn project(
         upper = upper.saturating_add(u64::from(c - a + 1) * u64::from(d - b + 1));
     }
     let mode = || {
-        if let super::Update::Reconcile(_, target) = update {
-            Mode::Reconcile(*target)
+        if reconcile {
+            Mode::Reconcile
         } else {
             Mode::Write
         }
@@ -201,7 +201,7 @@ pub(super) fn project(
 
 enum Mode<'a> {
     Write,
-    Reconcile(Option<usize>),
+    Reconcile,
     Check,
     Coverage(&'a mut [bool]),
 }
@@ -362,7 +362,7 @@ fn walk(
     for c in column_runs(xml, spans, table)? {
         let span = &spans[c.span];
         if let Some(name) = attribute(xml, span, DEFAULT)? {
-            if !measure && !inspect && styles.mapped(&name) {
+            if !measure && !inspect && rules.reconcile.is_none() && styles.mapped(&name) {
                 default_change(styles, xml, span, &name, &mut edits.edits)?;
             }
             defaults.push((c.first, c.first.saturating_add(c.repeat), name));
@@ -505,6 +505,13 @@ fn walk(
                 None
             }
             .unwrap_or_default();
+            // Keep the same scope for conflict detection, publication and
+            // verification. A neighboring rule may itself have stale maps.
+            let selected = rules.reconcile.is_none_or(|target| {
+                active
+                    .iter()
+                    .any(|&(lo, hi, i, _)| lo <= col && col <= hi && rules.owners[i] == target)
+            });
             if let Mode::Coverage(covered) = &mut mode {
                 let mut remaining = styles.actual(&current, default);
                 let mut prev = None;
@@ -520,18 +527,13 @@ fn walk(
                         prev = Some(i);
                     }
                 }
-            } else {
+            } else if selected {
                 covering(rules, &active, col, &mut maps);
-                // An equal assignment must not trigger a rewrite because
-                // an unrelated range elsewhere on the sheet is inconsistent.
-                if !matches!(mode, Mode::Reconcile(Some(target)) if !active.iter().any(|&(lo, hi, i, _)| {
-                    lo <= col && col <= hi && rules.owners[i] == target
-                })) {
-                    styles.check(&current, default, &maps.keys);
-                }
+                styles.check(&current, default, &maps.keys);
             }
             if inspect {
-                if matches!(mode, Mode::Check)
+                if selected
+                    && matches!(mode, Mode::Check)
                     && (styles.inconsistent || (cell.is_none() && !maps.keys.is_empty()))
                 {
                     return super::super::invalid(format!(
@@ -546,10 +548,16 @@ fn walk(
                 }
                 continue;
             }
-            let name = styles.select(&current, default, &maps)?;
+            let name = if selected {
+                Some(styles.select(&current, default, &maps)?)
+            } else {
+                None
+            };
             if let (Some(s), Some(cell)) = (s, cell) {
                 let at = changes.len();
-                if current != name {
+                if let Some(name) = name
+                    && current != name
+                {
                     changes.push(splice::assignment(xml, s, key, !current.is_empty(), &name)?);
                 }
                 let original = col == cell.first && run.is_some_and(|r| first == r.first);
@@ -570,7 +578,9 @@ fn walk(
                 }
             } else {
                 let mut tag = repeated(&blank_cell(), COLS, next - col)?;
-                if !name.is_empty() {
+                if let Some(name) = name
+                    && !name.is_empty()
+                {
                     tag = set_attr(&tag, key, Some(&name))?;
                 }
                 body.push_str(&tag);
@@ -583,7 +593,9 @@ fn walk(
             continue;
         }
         if let (Some(s), Some(run)) = (row, run) {
-            if let Some(parent) = parent.as_deref().filter(|name| styles.mapped(name)) {
+            if rules.reconcile.is_none()
+                && let Some(parent) = parent.as_deref().filter(|name| styles.mapped(name))
+            {
                 default_change(styles, xml, s, parent, &mut changes)?;
             }
             if let Some((a, b)) = trimmed {

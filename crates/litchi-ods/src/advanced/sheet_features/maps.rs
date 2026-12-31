@@ -408,6 +408,7 @@ pub(crate) fn source<'a>(
 
 #[derive(Default)]
 struct Rules {
+    reconcile: Option<usize>,
     ranges: Vec<(Rect, usize)>,
     maps: Vec<String>,
     owners: Vec<usize>,
@@ -832,7 +833,18 @@ pub(crate) fn refresh(
         if affected.is_some() || matches!(update, Update::Reconcile(..)) {
             edits.cells = Some(Vec::new());
         }
-        let cutoff = grid::project(&grid, &rules, &mut styles, &mut edits, &update)?;
+        if let Update::Reconcile(_, Some(target)) = update {
+            // Unrelated cells can share an automatic style with the target.
+            styles.sheet_references(xml, &spans, table, true)?;
+            rules.reconcile = Some(target);
+        }
+        let cutoff = grid::project(
+            &grid,
+            &rules,
+            &mut styles,
+            &mut edits,
+            matches!(update, Update::Reconcile(..)),
+        )?;
         notice.skipped |= needed > cutoff;
         if cutoff < rules.maps.len() && xml.contains(":map") {
             notice.lost(&grid, &rules, cutoff, &names, &mut styles, &update)?;
