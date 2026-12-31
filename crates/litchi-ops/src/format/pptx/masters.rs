@@ -181,6 +181,7 @@ impl Pptx {
                         if error.code() == Code::UnsupportedProperty
                             && error.property_wire().is_none()
                         {
+                            let replacement = values.text.as_deref();
                             for (key, value) in props.iter() {
                                 let mut one = Props::new();
                                 one.push(key.reborrow(), value.reborrow());
@@ -197,6 +198,9 @@ impl Pptx {
                                 );
                                 let mut probe = self.native_edit(&source, limits)?;
                                 let parent = owner.select(&mut probe)?;
+                                if let Some(text) = replacement {
+                                    probe.set_shape_text(parent, shape.get(), text)?;
+                                }
                                 if probe.set_text_properties(parent, &[single]).is_err() {
                                     return Err(error.with_property_wire(key.as_str()));
                                 }

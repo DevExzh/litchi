@@ -292,6 +292,27 @@ fn ambiguous_layout_defaults_leave_frame_settings_writable() {
     let file = open_bytes(bytes.clone()).unwrap();
     let path = "/slideLayout[2]/shape[1]";
     for props in [
+        [("BoLd", "true"), ("text", "Sample")],
+        [("text", "Sample"), ("BoLd", "true")],
+    ] {
+        let item = set(path, Props::from_wire(props));
+        let result = file
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(result.value().warnings[0].property_wire(), Some("BoLd"));
+        assert_eq!(
+            result
+                .file()
+                .get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Sample")
+        );
+    }
+    for props in [
         [("BoLd", "true"), ("margin", "5pt")],
         [("margin", "5pt"), ("BoLd", "true")],
     ] {
