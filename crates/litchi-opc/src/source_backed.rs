@@ -198,8 +198,6 @@ struct PendingOverlay {
 /// member placement. Building a plan never reads or mutates a source package.
 #[derive(Debug, Default)]
 pub struct SourceTopologyPlan {
-    // Match the owning writer when rebuilding changed relationship members.
-    canonical_removals: bool,
     replacements: Vec<TopologyReplacement>,
     additions: Vec<TopologyPartAddition>,
     removals: Vec<PackURI>,
@@ -9612,7 +9610,6 @@ impl SourceBackedPackage {
         }
 
         let SourceTopologyPlan {
-            canonical_removals,
             mut replacements,
             mut additions,
             mut removals,
@@ -10504,12 +10501,7 @@ impl SourceBackedPackage {
                     let _comparison_memory = self.reserve_topology_memory(
                         canonical_relationship_comparison_memory_bound(source_relationships.len())?,
                     )?;
-                    if canonical_relationship_source_matches(&original, source_relationships)? {
-                        true
-                    } else {
-                        canonical_removals
-                            && removal::same_in_source_order(&original, source_relationships)?
-                    }
+                    canonical_relationship_source_matches(&original, source_relationships)?
                 };
                 if original_is_canonical {
                     let canonical_len = canonical_relationship_xml_len(owner_relationships)?;

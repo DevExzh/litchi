@@ -65,7 +65,6 @@ impl PreparedTopology {
         let source = &self.package;
         let parts = &source.catalog.parts;
         let mut plan = SourceTopologyPlan::new();
-        plan.canonical_removals = true;
         // Rebuild the flat plan against the same physical source, including
         // the effects of earlier items. Never rebase onto an output ZIP.
         let mut present = vec![false; parts.len()];
@@ -148,20 +147,4 @@ fn visit(edges: &[Vec<usize>], pending: &mut Vec<usize>, marked: &mut [bool], va
             pending.extend_from_slice(&edges[index]);
         }
     }
-}
-
-// Word also writes a line break after the declaration. Only normalize that
-// whitespace and ordering when the rest matches the serializer byte for byte.
-// Custom markup and other lexical differences need the source splice.
-pub(super) fn same_in_source_order(xml: &[u8], links: &crate::Relationships) -> Result<bool> {
-    let mut ordered = links.clone();
-    ordered.keep_source_order();
-    let compact = ordered.try_to_xml_bytes()?;
-    let Some(end) = compact.iter().position(|&b| b == b'>') else {
-        return Ok(false);
-    };
-    let (declaration, body) = compact.split_at(end + 1);
-    Ok(xml
-        .strip_prefix(declaration)
-        .is_some_and(|rest| rest.trim_ascii_start() == body))
 }
