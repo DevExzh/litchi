@@ -1,0 +1,566 @@
+#![cfg(feature = "rtf")]
+
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, ItemResult, Props,
+    batch::{Options, Unsupported},
+    open_bytes,
+};
+
+const REVIEW: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/word/word-review-controls.rtf");
+const MOVES: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/word/word-tracked-moves.rtf");
+const STORIES: &[u8] = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\ftnbj{\header Header {\revised\revauth1\revdttm667323072 HeadNew}\par}{\footer Footer {\deleted\revauthdel1\revdttmdel667323072 FootOld}\par}\pard Before {\revised\revauth1\revdttm667323072 New}{\deleted\revauthdel1\revdttmdel667323072 Old} after{\super\chftn}{\footnote \chftn Note {\revised\revauth1\revdttm667323072 NoteNew}\par}\par\trowd\cellx3000\pard\intbl Cell {\deleted\revauthdel1\revdttmdel667323072 CellOld}\cell\row\pard End\par}";
+
+fn prop(file: &File, path: &str, key: &str) -> String {
+    if key == "text" {
+        return file
+            .get(path)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap()
+            .into_owned();
+    }
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .to_string()
+}
+
+fn item(path: &'static str, action: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([("action", action)]));
+    item
+}
+
+#[test]
+fn word_revisions_in_source_order() {
+    let file = open_bytes(REVIEW).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 3);
+    assert_eq!(prop(&file, "/revision[1]", "type"), "format");
+    assert_eq!(prop(&file, "/revision[2]", "type"), "ins");
+    assert_eq!(prop(&file, "/revision[3]", "type"), "del");
+    assert_eq!(
+        prop(&file, "/revision[@type=del]", "text"),
+        "REVIEW_DELETE_003"
+    );
+    assert_eq!(prop(&file, "/revision[2]", "author"), "Ryker Zhu");
+    assert_eq!(prop(&file, "/revision[1]", "date"), "2026-10-15T13:49:00");
+    assert_eq!(file.to_bytes().unwrap(), REVIEW);
+
+    let moves = open_bytes(MOVES).unwrap();
+    assert_eq!(
+        prop(&moves, "/revision[@id=move242987239][@type=moveTo]", "type"),
+        "moveTo"
+    );
+
+    let file = open_bytes(STORIES).unwrap();
+    assert_eq!(file.query("revision[@type=del]").unwrap().count(), 3);
+    let mut nodes = file.query("revision[@author=Ada]").unwrap();
+    for (i, expected) in ["HeadNew", "FootOld", "New", "Old", "NoteNew", "CellOld"]
+        .into_iter()
+        .enumerate()
+    {
+        let node = nodes.next().unwrap().unwrap();
+        assert_eq!(node.path().to_string(), format!("/revision[{}]", i + 1));
+        assert_eq!(node.view().text().unwrap().as_deref(), Some(expected));
+    }
+    assert!(nodes.next().is_none());
+}
+
+#[test]
+fn single_changes_keep_unknown_bytes_and_unicode() {
+    let src=br"{\rtf1\ansi A{\*\vendor abc}{\deleted\revauth0 old}{\b\revised\revauth0 \u945?{\i !}}Z\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    assert_eq!(prop(&file, "/revision[2]", "text"), "α!");
+    let result = file
+        .set(
+            "/revision[2]",
+            Props::from_wire([("revision.action", "accept")]),
+        )
+        .unwrap();
+    assert_eq!(
+        result.to_bytes().unwrap(),
+        br"{\rtf1\ansi A{\*\vendor abc}{\deleted\revauth0 old}{\b\u945?{\i !}}Z\par}"
+    );
+    assert_eq!(result.query("revision").unwrap().count(), 1);
+}
+
+#[test]
+fn bulk_review_and_undo() {
+    for source in [REVIEW, STORIES, MOVES] {
+        for action in ["accept", "reject"] {
+            let file = open_bytes(source).unwrap();
+            let path = if source == MOVES {
+                "/revision[2]"
+            } else {
+                "/revision"
+            };
+            let edited = file.apply(item(path, action)).unwrap();
+            let bytes = edited.file().to_bytes().unwrap();
+            let reopened = open_bytes(bytes.clone()).unwrap();
+            assert_eq!(reopened.query("revision").unwrap().count(), 0);
+            let text = reopened.text().unwrap();
+            if source == REVIEW {
+                assert_eq!(text.contains("REVIEW_INSERT_003"), action == "accept");
+                assert_eq!(text.contains("REVIEW_DELETE_003"), action == "reject");
+            } else if source == MOVES {
+                assert_eq!(text.matches("SOURCE_018").count(), 1);
+                assert_eq!(
+                    text.find("SOURCE_018").unwrap() < text.find("ANCHOR_018").unwrap(),
+                    action == "reject"
+                );
+            } else {
+                let raw = std::str::from_utf8(&bytes).unwrap();
+                for word in ["HeadNew", "NoteNew", "New"] {
+                    assert_eq!(raw.contains(word), action == "accept");
+                }
+                for word in ["CellOld", "FootOld", "Old"] {
+                    assert_eq!(raw.contains(word), action == "reject");
+                }
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file.batch([item(path, action)], mode).unwrap();
+                assert_eq!(commit.file().to_bytes().unwrap(), bytes);
+                assert_eq!(
+                    commit
+                        .patch()
+                        .inverse()
+                        .apply(commit.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    source
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn filters_warnings_and_duplicates() {
+    let file = open_bytes(STORIES).unwrap();
+    let path = "/revision[@author=ada][@type=del]";
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for mut kv in [
+        [("action", "accept"), ("AUTHOR", "Bob")],
+        [("AUTHOR", "Bob"), ("action", "accept")],
+    ] {
+        let mut cmd = item(path, "accept");
+        cmd.props = Some(Props::from_wire(kv));
+        let result = file.apply_with(&cmd, &options).unwrap();
+        assert_eq!(result.value().warnings[0].property_wire(), Some("AUTHOR"));
+        assert_eq!(result.file().query("revision").unwrap().count(), 3);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch_with([cmd.clone()], &options.mode(mode)).unwrap();
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                result.file().to_bytes().unwrap()
+            );
+        }
+        for pair in &mut kv {
+            if pair.0 == "AUTHOR" {
+                *pair = ("revision.action", "reject")
+            }
+        }
+        assert_eq!(
+            file.set(path, Props::from_wire(kv)).unwrap_err().code(),
+            Code::InvalidValue
+        );
+    }
+    assert_eq!(
+        file.apply_with(item(path, "garbage"), &options)
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+}
+
+#[test]
+fn staged_paths_use_the_surviving_revisions() {
+    let src=br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\revised\revauth1 one}{\deleted\revauthdel1 two}B\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file
+            .batch(
+                [
+                    item("/revision[1]", "reject"),
+                    item("/revision[1]", "reject"),
+                ],
+                mode,
+            )
+            .unwrap();
+        assert_eq!(commit.file().text().unwrap().trim(), "AtwoB");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            src
+        );
+    }
+    let error = file
+        .batch(
+            [
+                item("/revision[1]", "reject"),
+                item("/revision[2]", "accept"),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert_eq!(file.to_bytes().unwrap(), src);
+}
+
+#[test]
+fn dump_warns_and_replays_visible_text() {
+    let file=open_bytes(br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\revised\revauth1 one}{\deleted\revauthdel1 two}B\par}".as_slice()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.to_string().contains("revision"))
+            .count(),
+        1
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = litchi_ops::create(litchi_core::FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(copy.file().text().unwrap().contains("AoneB"));
+    }
+}
+
+#[test]
+fn permissions_keep_source_order_and_only_explicit_ids() {
+    let bytes = br"{\rtf1 a\ebcstart b{\*\protstart 0300010003000000}c\ebcend d{\*\protend 0300010003000000}e}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    assert_eq!(file.query("permStart").unwrap().count(), 2);
+    assert_eq!(prop(&file, "/permStart[1]", "text"), "bc");
+    assert_eq!(prop(&file, "/permStart[2]", "id"), "0300010003000000");
+    assert_eq!(
+        prop(&file, "/permStart[@id=0300010003000000]", "text"),
+        "cd"
+    );
+    assert!(
+        file.set("/permStart[1]", Props::from_wire([("id", "01")]))
+            .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn word_tracks_through_zero_toggles_to_the_group_end() {
+    let bytes=br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\revised\revauth1 ins{\revised0 kept}more}B\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    let node = file.get("/revision[@author=Ada]").unwrap();
+    assert_eq!(
+        node.view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "text")
+            .unwrap()
+            .to_string(),
+        "inskeptmore"
+    );
+    let edit = file.apply(item("/revision", "reject")).unwrap();
+    assert_eq!(edit.file().text().unwrap().trim(), "AB");
+}
+
+#[test]
+fn previous_properties_apply_only_in_their_run() {
+    let bytes=br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\b\crauth1\crdate667323072 {\*\oldcprops \b0\crauth1\crdate667323072 }mark} B{\i\crauth1\crdate667323072 unchanged}\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 1);
+    for (action, expected) in [("accept", r"{\b mark}"), ("reject", r"{\b \b0 mark}")] {
+        let result = file.apply(item("/revision", action)).unwrap();
+        let data = result.file().to_bytes().unwrap();
+        let text = String::from_utf8(data).unwrap();
+        assert!(text.contains(expected), "{text}");
+        assert!(text.ends_with(r" B{\i\crauth1\crdate667323072 unchanged}\par}"));
+    }
+}
+
+#[test]
+fn endnote_and_story_formatting_changes_keep_their_text() {
+    let bytes=br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}{\header H{\i\crauth1\crdate667323072 {\*\oldcprops \i0 }before}\par}\pard A{\footnote\ftnalt \chftn {\deleted\revauthdel1 \u233?nd}}\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    assert_eq!(prop(&file, "/revision[1]", "text"), "before");
+    assert_eq!(prop(&file, "/revision[2]", "text"), "énd");
+    let restored = file.apply(item("/revision", "reject")).unwrap();
+    assert_eq!(restored.file().query("revision").unwrap().count(), 0);
+    assert!(prop(restored.file(), "/endnote[1]", "text").contains("énd"));
+}
+
+#[test]
+fn paired_moves_in_cells_and_headers() {
+    let moved = r"{\deleted\mvauth1\mvdate-2014675705\mvf\revauthdel1\revdttmdel-2014675705 {\*\mvfmf move242987239 0100077dea87}source}{\*\mvfml move242987239}anchor{\revised\revauth1\revdttm-2014675705\mvauth1\mvdate-2014675705\mvt {\*\mvtof move242987239 0100077dea87}source}{\*\mvtol move242987239}";
+    for story in [
+        format!(r"{{\header {moved}\par}}"),
+        format!(r"\trowd\cellx3000\pard\intbl {moved}\cell\row"),
+    ] {
+        let src = format!(r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{story}\pard Body\par}}");
+        let file = open_bytes(src.as_bytes()).unwrap();
+        assert_eq!(prop(&file, "/revision[1]", "type"), "moveFrom");
+        assert_eq!(prop(&file, "/revision[2]", "type"), "moveTo");
+        let out = file.apply(item("/revision[1]", "accept")).unwrap();
+        let text = String::from_utf8(out.file().to_bytes().unwrap()).unwrap();
+        assert!(!text.contains("move242987239"), "{text}");
+        assert_eq!(text.matches("source").count(), 1);
+        assert!(text.find("anchor").unwrap() < text.find("source").unwrap());
+    }
+}
+
+#[test]
+fn repeated_switches_in_one_group_follow_word_author_boundaries() {
+    for (author, count) in [(1, 1), (2, 2)] {
+        let source = format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}{{Bea;}}}}\pard A{{\revised\revauth1 first\revised0 middle\revised\revauth{author} second}}B\par}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        assert_eq!(file.query("revision").unwrap().count(), count);
+        let result = file.apply(item("/revision[1]", "reject")).unwrap();
+        assert_eq!(
+            result.file().text().unwrap().trim(),
+            if author == 1 { "AB" } else { "AsecondB" }
+        );
+        assert_eq!(result.file().query("revision").unwrap().count(), count - 1);
+    }
+}
+
+#[test]
+fn a_discarded_row_leaves_the_table_as_in_word() {
+    let row = |a: &str, mark: &str| {
+        format!(
+            r"\trowd\cellx2000\cellx4000\pard\intbl {{{mark} {a}1}}{{\cell }}{{{mark} {a}2}}{{\cell }}\pard\intbl {{{mark}\trowd\cellx2000\cellx4000\row }}"
+        )
+    };
+    let (ins, del) = (
+        r"\revised\revauth1\revdttm667323072",
+        r"\deleted\revauthdel1\revdttmdel667323072",
+    );
+    let doc = |rows: String| {
+        format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}\pard Before\par {rows}\pard After\par}}"
+        )
+    };
+    let table = doc(row("a", "") + &row("b", del) + &row("c", ins) + &row("d", ""));
+    let file = open_bytes(table.as_bytes()).unwrap();
+    for (action, kept, gone) in [("accept", "c", "b"), ("reject", "b", "c")] {
+        let edited = file.apply(item("/revision", action)).unwrap();
+        let next = edited.file();
+        assert_eq!(next.query("revision").unwrap().count(), 0);
+        assert_eq!(next.query("tr").unwrap().count(), 3, "{action}");
+        assert_eq!(
+            prop(next, "/body/tbl[1]/tr[2]/tc[2]", "text"),
+            format!("{kept}2")
+        );
+        let raw = String::from_utf8(next.to_bytes().unwrap()).unwrap();
+        assert!(!raw.contains(&format!("{gone}1")) && raw.contains("After"));
+        let back = edited.patch().inverse().apply(next).unwrap();
+        assert_eq!(back.to_bytes().unwrap(), table.as_bytes());
+    }
+    // A table that consists of discarded rows disappears.
+    let source = doc(row("b", del) + &row("e", del));
+    let file = open_bytes(source.as_bytes()).unwrap();
+    let edited = file.apply(item("/revision", "accept")).unwrap();
+    assert_eq!(edited.file().query("tbl").unwrap().count(), 0);
+    let kept = file.apply(item("/revision", "reject")).unwrap();
+    assert_eq!(kept.file().query("tr").unwrap().count(), 2);
+}
+
+#[test]
+fn a_discarded_row_of_an_inner_table_is_refused() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard\intbl\itap2 x\nestcell{\deleted\revauthdel1 {\*\nesttableprops\trowd\cellx1000\nestrow}}\pard\intbl\itap1 y\cell\trowd\cellx3000\row\pard End\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let error = file.apply(item("/revision", "accept")).unwrap_err();
+    assert!(error.to_string().contains("inner table"), "{error}");
+}
+
+#[test]
+fn deleted_controls_in_stories_leave_with_their_text() {
+    let deleted = r"{\deleted\revauthdel1\revdttmdel667323072 a\tab b\line c\bullet d}";
+    let source = format!(
+        r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{{\header H{deleted}Z\par}}\pard Body{{\footnote N{deleted}Z}}\par}}"
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    assert_eq!(prop(&file, "/revision[1]", "text"), "a\tb\nc\u{2022}d");
+    let edited = file.apply(item("/revision", "accept")).unwrap();
+    let raw = String::from_utf8(edited.file().to_bytes().unwrap()).unwrap();
+    assert!(
+        raw.contains(r"{\header H{}Z\par}") && raw.contains(r"{\footnote N{}Z}"),
+        "{raw}"
+    );
+}
+
+#[test]
+fn a_zero_parameter_does_not_split_a_deletion() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\deleted\revauthdel1 one\deleted0 two}B\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 1);
+    assert_eq!(prop(&file, "/revision[1]", "text"), "onetwo");
+    let edited = file.apply(item("/revision", "accept")).unwrap();
+    assert_eq!(edited.file().text().unwrap().trim(), "AB");
+}
+
+#[test]
+fn discarded_objects_and_rows_outside_the_body_are_refused_unchanged() {
+    let row =
+        r"\trowd\cellx2000\pard\intbl Text\cell{\deleted\revauthdel1\trowd\cellx2000\row}\pard";
+    let field = r"{\deleted\revauthdel1 a{\field{\*\fldinst PAGE}{\fldrslt 7}}}";
+    for (story, reason) in [
+        (format!(r"{{\header {row}\par}}\pard Body\par"), "table row"),
+        (format!(r"\pard A{{\footnote {row} Z}}\par"), "table row"),
+        (format!(r"\pard A{field}B\par"), "field"),
+        (format!(r"{{\header A{field}B\par}}\pard Body\par"), "field"),
+    ] {
+        let source = format!(r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{story}}}");
+        let file = open_bytes(source.as_bytes()).unwrap();
+        let error = file.apply(item("/revision", "accept")).unwrap_err();
+        assert!(error.to_string().contains(reason), "{source}: {error}");
+        let kept = file.apply(item("/revision", "reject")).unwrap();
+        assert!(
+            !String::from_utf8(kept.file().to_bytes().unwrap())
+                .unwrap()
+                .contains("deleted")
+        );
+    }
+}
+
+/// Accepting or rejecting everything names what it could not review.
+#[test]
+fn a_bulk_review_warns_once_about_changes_that_stay() {
+    const NEW: &str = r"\revised\revauth1\revdttm667323072";
+    const OLD: &str = r"\deleted\revauthdel2\revdttmdel667323072";
+    let open = |body: &str| {
+        let source = format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}{{Bob;}}}}\pard A{{{NEW} new}}{body}\par}}"
+        );
+        open_bytes(source.into_bytes()).unwrap()
+    };
+    let link = format!(
+        r#"{{\field{{\*\fldinst {{{NEW} HYPERLINK "https://example.org"}}}}{{\fldrslt {{{NEW} one}}{{\b{NEW} two}}}}}}"#
+    );
+    let field = format!(r"{{\field{{\*\fldinst PAGE}}{{\fldrslt {{{OLD} 7}}}}}}");
+    let equation = format!(r"{{\mmath{{\*\moMath{{\mr {{{NEW} x}}}}}}}}");
+    let text_box = format!(
+        r"{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt \pard t{{{NEW} in}}{{{OLD} out}}\par}}}}}}"
+    );
+    let paragraph = r"\par\pard\qr\prauth1\prdate667323072{\*\oldpprops \pard\ql}Right";
+    let row = concat!(
+        r"\par\trowd\clins\clinsauth1\cellx900\pard\intbl c\cell",
+        r"{\trowd\clins\clinsauth1\cellx900\row}\pard"
+    );
+    let all = [&link, &field, &equation, &text_box, paragraph, row].concat();
+
+    for (body, path, expected) in [
+        (
+            link.as_str(),
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in links."),
+        ),
+        (
+            &field,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in fields."),
+        ),
+        (
+            &equation,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in equations."),
+        ),
+        (
+            &text_box,
+            "/revision",
+            Some("2 tracked changes stay in the document: 2 in text boxes."),
+        ),
+        (
+            paragraph,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in paragraph formatting."),
+        ),
+        (
+            row,
+            "/revision",
+            Some("1 tracked change stays in the document: 1 in table formatting."),
+        ),
+        (
+            &all,
+            "/revision",
+            Some(
+                "7 tracked changes stay in the document: 1 in links, 1 in fields, 1 in equations, 2 in text boxes, 1 in paragraph formatting, 1 in table formatting.",
+            ),
+        ),
+        (
+            &all,
+            "/revision[@author=Ada][@type=ins]",
+            Some(
+                "4 tracked changes stay in the document: 1 in links, 1 in equations, 1 in text boxes, 1 in table formatting.",
+            ),
+        ),
+        // One path reviews what it names, and nothing stays here.
+        (&all, "/revision[1]", None),
+        (
+            r"\par{\listtext\deleted\revauthdel1 1.\tab}Listed",
+            "/revision",
+            None,
+        ),
+        (&field, "/revision[@author=Ada]", None),
+        (
+            r"{\field{\*\fldinst PAGE}{\fldrslt 7}} end",
+            "/revision",
+            None,
+        ),
+    ] {
+        let file = open(body);
+        for action in ["accept", "reject"] {
+            let command = item(path, action);
+            let single = file.apply(command.clone()).unwrap();
+            let check = |warnings: &[litchi_ops::Error]| match expected {
+                Some(expected) => {
+                    assert_eq!(warnings.len(), 1, "{path} {body}: {warnings:?}");
+                    assert_eq!(warnings[0].code(), Code::UnsupportedCapability);
+                    assert_eq!(
+                        warnings[0].message(),
+                        format!("{expected} Review the rest in Word.")
+                    );
+                },
+                None => assert!(warnings.is_empty(), "{path} {body}: {warnings:?}"),
+            };
+            check(&single.value().warnings);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let mut edit = BatchItem::new("set");
+                edit.path = Some("/".into());
+                edit.props = Some(Props::from_wire([("title", "Reviewed")]));
+                let batch = file.batch([command.clone(), edit], mode).unwrap();
+                for (i, result) in batch.value().iter().enumerate() {
+                    let ItemResult::Applied(done) = result else {
+                        panic!("{path} {body}: failed")
+                    };
+                    if i == 0 {
+                        check(&done.warnings);
+                    } else {
+                        assert!(done.warnings.is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    let source = format!(r"{{\rtf1\ansi\pard A{field}\par}}");
+    let file = open_bytes(source.into_bytes()).unwrap();
+    let error = file.apply(item("/revision", "accept")).unwrap_err();
+    assert_eq!(error.code(), Code::PathNotFound);
+    assert!(error.suggestion().unwrap().contains("1 in fields"));
+}

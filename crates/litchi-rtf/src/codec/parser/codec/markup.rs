@@ -539,7 +539,13 @@ impl Parser<'_> {
 
     /// Parse one starred main-body move-bookmark start or end destination.
     pub(super) fn parse_move_bookmark_destination(&mut self) -> crate::Result<()> {
+        // A cell has no position in the main text. Keep the marker in
+        // its story and attach it to its revision at the original bytes.
+        if self.current_state()?.in_table || self.current_state()?.table_nesting_level >= 2 {
+            return self.preserve_unknown_destination();
+        }
         require_body_markup(self, "move-bookmark")?;
+        let start = self.pos.saturating_sub(1);
         let kind = match self.tokens.get(self.pos + 1) {
             Some(Token::Control(ControlWord::MoveFromStart | ControlWord::MoveFromEnd)) => {
                 crate::MoveBookmarkKind::From
@@ -610,10 +616,12 @@ impl Parser<'_> {
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::MoveBookmarkStart(order),
             ));
+            let change = self.move_start(start, &tag);
             self.open_move_bookmarks
                 .entry(key)
                 .or_default()
                 .push(super::OpenMoveBookmark {
+                    change,
                     kind,
                     tag,
                     author,
@@ -622,6 +630,11 @@ impl Parser<'_> {
                     order,
                 });
         } else if let Some(open) = self.open_move_bookmarks.get_mut(&key).and_then(Vec::pop) {
+            self.change_part(
+                open.change,
+                start..self.pos,
+                crate::review::changes::Role::Mark,
+            );
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::MoveBookmarkEnd(open.order),
             ));

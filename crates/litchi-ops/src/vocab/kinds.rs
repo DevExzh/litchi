@@ -124,7 +124,7 @@ element_kinds! {
     Paragraph => "paragraph",
     /// The `permEnd` element (docx).
     PermEnd => "permEnd",
-    /// The `permStart` element (docx).
+    /// The `permStart` element (docx, rtf).
     PermStart => "permStart",
     /// The `picture` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Picture => "picture",
@@ -142,7 +142,7 @@ element_kinds! {
     Range => "range",
     /// The `reply` element (ppt, pptx).
     Reply => "reply",
-    /// The `revision` element (doc, docx, odm, odt, oth).
+    /// The `revision` element (doc, docx, odm, odt, oth, rtf).
     Revision => "revision",
     /// The `row` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Row => "row",
@@ -198,7 +198,7 @@ element_kinds! {
     Tr => "tr",
     /// The `video` element (keynote, odp, ppt, pptx).
     Video => "video",
-    /// The `watermark` element (docx).
+    /// The `watermark` element (doc, docx).
     Watermark => "watermark",
     /// The `workbook` element (numbers, ods, xls, xlsb, xlsx).
     Workbook => "workbook",

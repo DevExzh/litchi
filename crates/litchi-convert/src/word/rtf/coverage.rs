@@ -70,6 +70,7 @@ pub(in crate::word) struct Frame {
     hidden: bool,
     first: bool,
     starred: bool,
+    picture_context: picture::Context,
 }
 
 #[derive(Default)]
@@ -146,6 +147,7 @@ struct Tracker {
     paragraph: [ParagraphPosition; 5],
     text_box: ParagraphPosition,
     main: MainStory,
+    missing_pictures: picture::Omissions,
     comments_seen: usize,
     notes_seen: [usize; 2],
     current_note: Option<Location>,
@@ -778,6 +780,10 @@ impl Tracker {
                     };
                     self.main.add(Category::Tables, reason, Some(self.owner()));
                 }
+                if first && !self.state.deleted {
+                    self.missing_pictures
+                        .enter(&mut self.state.picture_context, name, rec)?;
+                }
                 if first && self.enter(name, argument, model) {
                     // Fields and note references are separate inlines with no
                     // guaranteed adjacent run from which to recover visibility.
@@ -1087,6 +1093,7 @@ impl Tracker {
                         | "jpegblip"
                         | "wmetafile"
                         | "emfblip"
+                        | "macpict"
                         | "dibitmap"
                         | "picw"
                         | "pich"
@@ -1094,8 +1101,11 @@ impl Tracker {
                         | "pichgoal"
                         | "picscalex"
                         | "picscaley"
-                ) || matches!(name, "piccropl" | "piccropr" | "piccropt" | "piccropb")
-                    && arg == Some("0")
+                        | "piccropl"
+                        | "piccropr"
+                        | "piccropt"
+                        | "piccropb"
+                )
             },
             D::List => matches!(
                 name,

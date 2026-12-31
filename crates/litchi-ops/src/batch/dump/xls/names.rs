@@ -35,29 +35,74 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
     // PtgName counts every Lbl, including hidden functions and procedures.
     let names = reader.defined_name_records();
     let tabs = reader.sheets();
-    for (i, sheet) in tabs.iter().enumerate() {
-        if let Some(index) = sheet.parsed_worksheet_index()
-            && let Ok(ws) = reader.xls_worksheet(index)
-            && !ws.data_tables().is_empty()
-        {
+    let mut groups = super::groups::Groups::default();
+    let mut plan = out
+        .xls_runs
+        .formulas
+        .then(|| FormulaReplay::new(tabs, names));
+    let start = out.items.len();
+    // Once there is no room for a declaration, estimating the history
+    // of every cell cannot change the decision.
+    let mut remaining = (start >= crate::transaction::SemanticLimits::default().max_operations())
+        .then_some((0, 0, 0));
+    let mut compact = None;
+    let mut reserve = |n: usize| {
+        let (slots, budget, size) = remaining.get_or_insert_with(|| {
+            replay_cost::remaining(&out.items, source, 0, &mut out.xls_runs.estimate)
+        });
+        let name = &names[n];
+        let growth = 512 + 8 * name.formula.as_ref().map_or(0, String::len) + 2 * name.name.len();
+        let cost = 2 * *size + 2 * start * growth;
+        if *slots == 0 || *budget < cost || name.hidden || !name.can_recreate(tabs) {
+            return false;
+        }
+        *slots -= 1;
+        *budget -= cost;
+        true
+    };
+    for (i, tab) in tabs.iter().enumerate() {
+        let Some(grid) = tab
+            .parsed_worksheet_index()
+            .and_then(|index| reader.xls_worksheet(index).ok())
+        else {
+            continue;
+        };
+        if grid.array_formulas().len() == 0 && grid.data_tables().is_empty() {
+            continue;
+        }
+        // Do not replay thousands of formatted cells just to test one
+        // optional command. Keep the original scalar plan when full.
+        let room = *compact.get_or_insert_with(|| {
+            let (slots, budget, _) = replay_cost::remaining(&out.items, source, 0, &mut None);
+            slots != 0 && budget != 0
+        });
+        let [arrays, tables] = if room {
+            groups.collect(grid, i + 1, &mut |cell, text| {
+                plan.as_mut()
+                    .is_some_and(|r| r.accepts(i, text, cell, &mut reserve))
+            })
+        } else {
+            [
+                grid.array_formulas().len() != 0,
+                !grid.data_tables().is_empty(),
+            ]
+        };
+        if arrays {
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                format!("dump skipped XLS array formula ranges on /sheet[{}]", i + 1),
+            ));
+        }
+        if tables {
             out.warnings.push(crate::Error::new(
                 crate::Code::UnsupportedElement,
                 format!("dump skipped what-if tables on /sheet[{}]", i + 1),
             ));
         }
     }
-    let mut plan = out
-        .xls_runs
-        .formulas
-        .then(|| FormulaReplay::new(tabs, names));
     if let Some(replay) = &mut plan {
-        let start = out.items.len();
-        // Once there is no room for a declaration, estimating the history
-        // of every cell cannot change the decision.
-        let mut remaining = (start
-            >= crate::transaction::SemanticLimits::default().max_operations())
-        .then_some((0, 0, 0));
         let mut fallback = Vec::new();
+        let mut members = Vec::new();
         for (i, item) in out.items.iter().enumerate() {
             let Some(formula) = item
                 .props
@@ -78,21 +123,15 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
             else {
                 continue;
             };
-            let accepted = replay.accepts(sheet, formula, cell, &mut |n| {
-                let (slots, budget, size) = remaining.get_or_insert_with(|| {
-                    replay_cost::remaining(&out.items, source, 0, &mut out.xls_runs.estimate)
-                });
-                let name = &names[n];
-                let growth =
-                    512 + 8 * name.formula.as_ref().map_or(0, String::len) + 2 * name.name.len();
-                let cost = 2 * *size + 2 * start * growth;
-                if *slots == 0 || *budget < cost || name.hidden || !name.can_recreate(tabs) {
-                    return false;
-                }
-                *slots -= 1;
-                *budget -= cost;
-                true
-            });
+            if cell.is_array_formula() && compact == Some(true) {
+                members.push(i);
+                continue;
+            }
+            let accepted = if cell.is_array_formula() {
+                FormulaReplay::standalone(formula)
+            } else {
+                replay.accepts(sheet, formula, cell, &mut reserve)
+            };
             if !accepted {
                 fallback.push((i, cache(cell.value())));
             }
@@ -103,6 +142,25 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
                 out.items[i].props = Some(Props::new().with(Key::wire("value"), v));
             }
         }
+        // Only a following format assignment needs a physical blank before
+        // the group is written. Drop other member commands in one pass.
+        for &i in &members {
+            out.items[i].props = out
+                .items
+                .get(i + 1)
+                .filter(|next| next.path == out.items[i].path)
+                .map(|_| Props::new().with(Key::wire("value"), PropValue::Null));
+        }
+        if !members.is_empty() {
+            let mut slots = members.into_iter().peekable();
+            let mut index = 0;
+            out.items.retain(|item| {
+                let member = slots.next_if_eq(&index).is_some();
+                index += 1;
+                !member || item.props.is_some()
+            });
+        }
+        let start = out.items.len();
         for (i, name) in names.iter().enumerate() {
             if !replay.declared(i) {
                 continue;
@@ -144,6 +202,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
             });
         }
     }
+    groups.emit(out, source);
     omissions::names(
         out,
         &mut names

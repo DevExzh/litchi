@@ -2695,6 +2695,7 @@ impl Parser<'_> {
                         control_offset,
                     );
                 }
+                self.change_control(control);
             },
 
             // Unicode

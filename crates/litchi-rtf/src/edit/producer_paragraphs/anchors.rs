@@ -16,7 +16,7 @@ pub(super) struct Anchors {
 }
 
 const CUSTOM_NOTE: &str =
-    "the note has a custom reference, set the runs beside the note separately";
+    "keep the custom note mark in the new paragraph text or edit the runs beside it separately";
 
 impl Anchors {
     pub(super) fn group(&mut self, offset: usize, after: &[u8]) {
@@ -87,9 +87,6 @@ impl Anchors {
             .groups
             .get(..self.crossed)
             .ok_or(Error::PatchConflict)?;
-        if groups.iter().any(|(_, reason)| *reason == CUSTOM_NOTE) {
-            return Err(Self::refusal(CUSTOM_NOTE));
-        }
         let reason = groups
             .get(self.first_object.unwrap_or(0))
             .or_else(|| groups.first())
@@ -129,6 +126,16 @@ impl Anchors {
                 _ => error,
             })?
         };
+        // Word includes a literal custom mark in the paragraph text.
+        // Preserve its original run and the note destination as one unit.
+        let mut custom = groups
+            .iter()
+            .filter(|m| m.1 == CUSTOM_NOTE)
+            .map(|m| {
+                let end = plan.deletions.partition_point(|s| s.end <= m.0);
+                plan.deletions.get(end.checked_sub(1)?)
+            })
+            .peekable();
         let mut slots = map.iter().filter(|r| r.paragraph == paragraph).peekable();
         let mut runs = paragraph_runs.enumerate();
         let mut marks = groups.iter().peekable();
@@ -154,7 +161,13 @@ impl Anchors {
                 }
                 let (index, run) = runs.next().ok_or_else(blocked)?;
                 // Count Unicode scalars as DOCX does. The final slot takes the rest.
-                let end = if super::run_hidden(source, run) {
+                let end = if custom.peek() == Some(&Some(range)) {
+                    if !text.starts_with(run.text()) {
+                        return Err(Self::refusal(CUSTOM_NOTE));
+                    }
+                    custom.next();
+                    run.text().len()
+                } else if super::run_hidden(source, run) {
                     0
                 } else if Some(index) == last_visible {
                     text.len()
@@ -172,6 +185,9 @@ impl Anchors {
                 data = encoded_run_text_replacement(part, RunFormatPatch::new(), source.limits())?;
             }
             changes.push((span.clone(), data));
+        }
+        if custom.next().is_some() {
+            return Err(Self::refusal(CUSTOM_NOTE));
         }
         if slots.next().is_some() || !text.is_empty() {
             return Err(blocked());

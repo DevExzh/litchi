@@ -18,6 +18,9 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
         b"plotArea" => "dTable spPr extLst",
         b"layout" => "manualLayout extLst",
         b"manualLayout" => "layoutTarget xMode yMode wMode hMode x y w h extLst",
+        b"axis" => {
+            "catScaling valScaling title units majorGridlines minorGridlines majorTickMarks minorTickMarks tickLabels numFmt spPr txPr extLst"
+        },
         b"plotAreaRegion" => "plotSurface series extLst",
         b"plotSurface" => "spPr extLst",
         b"upDownBars" => "gapWidth upBars downBars extLst",
@@ -48,7 +51,7 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
         b"txPr" | b"rich" => "bodyPr lstStyle p",
         b"p" => "pPr r br fld endParaRPr",
         b"pPr" => "defRPr extLst",
-        b"defRPr" | b"rPr" => {
+        b"defRPr" | b"rPr" | b"endParaRPr" => {
             "ln noFill solidFill gradFill blipFill pattFill grpFill effectLst effectDag highlight uLnTx uLn uFillTx uFill latin ea cs sym hlinkClick hlinkMouseOver rtl extLst"
         },
         b"errBars" => "errDir errBarType errValType noEndCap plus minus val spPr extLst",
@@ -272,7 +275,8 @@ impl Document {
 
 fn child_namespace(local: &[u8]) -> NamespaceKind {
     match local {
-        b"txPr" | b"rich" | b"rPr" | b"p" | b"pPr" | b"defRPr" | b"spPr" | b"ln" => Drawing,
+        b"txPr" | b"rich" | b"rPr" | b"p" | b"pPr" | b"defRPr" | b"endParaRPr" | b"spPr"
+        | b"ln" => Drawing,
         _ => Chart,
     }
 }

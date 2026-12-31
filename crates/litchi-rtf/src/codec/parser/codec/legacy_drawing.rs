@@ -210,10 +210,12 @@ impl<'a> Parser<'a> {
         self.pos += 2; // opening brace and dptxbxtext
         let mut depth = 0usize;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
+        let mut outer_skips = Vec::new();
         let mut text = String::new();
         let mut deletion = super::deletions::Scope::default();
         loop {
             deletion.observe(self.tokens.get(self.pos), depth);
+            let origin = self.pos;
             let before = text.len();
             if matches!(self.tokens.get(self.pos), Some(Token::OpenBrace))
                 && self.skip_removed_field(deletion.current.active)?
@@ -227,6 +229,7 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::CloseBrace) => {
                     depth -= 1;
+                    unicode_skip = outer_skips.pop().unwrap_or(unicode_skip);
                     self.pos += 1;
                 },
                 Some(Token::OpenBrace) => {
@@ -290,11 +293,13 @@ impl<'a> Parser<'a> {
                         Some(Token::Control(ControlWord::Field | ControlWord::Object)) => {
                             self.record_legacy_text_box_nested_destination();
                             depth += 1;
+                            outer_skips.push(unicode_skip);
                             self.pos += 2;
                             continue;
                         },
                         _ => {},
                     }
+                    outer_skips.push(unicode_skip);
                     depth += 1;
                     self.pos += 1;
                 },
@@ -358,6 +363,11 @@ impl<'a> Parser<'a> {
                 self.text_provenance.deleted_drawing_text |=
                     deletion.current.active && text.len() > before;
                 text.truncate(before);
+            }
+            if self.text_provenance.search.is_some()
+                && let Some(added) = text.get(before..)
+            {
+                self.search_text(origin, added, crate::edit::TextLocation::Drawing);
             }
             ceiling::LEGACY_TEXT_BOX_TEXT.check(text.len())?;
         }

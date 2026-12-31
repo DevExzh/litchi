@@ -42,11 +42,16 @@ mod picture_payload;
 mod producer_paragraphs;
 pub use producer_paragraphs::order::BodyChange;
 mod resources;
+mod review;
+pub use review::ReviewAction;
 mod run_boundary;
 mod run_fields;
 mod run_format;
 mod run_order;
 mod scripts;
+mod search;
+pub use crate::model::provenance::search::TextLocation;
+pub use search::DestinationText;
 mod table;
 mod transfer;
 pub use composition::{

@@ -784,8 +784,9 @@
         },
         "arrayformula": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "writeType": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "arrayref": {
@@ -1218,7 +1219,7 @@
         "ref": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "shift": {
@@ -1372,6 +1373,18 @@
         "value": {
           "type": "scalar",
           "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "formula": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "arrayformula": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": false
@@ -4362,15 +4375,6 @@
       "code": "document_protected",
       "followUp": "Unlock the workbook in Excel.",
       "reason": "Unlock workbook protection before reordering sheets."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "row",
-      "context": "native-dependency-closure",
-      "code": "unsupported_capability",
-      "followUp": "XLS formula and name rewriting for axis shifts",
-      "reason": "Row insertion cannot shift every formula or internal link, so remove dependent links or insert the row in Excel."
     },
     {
       "subject": "view",
