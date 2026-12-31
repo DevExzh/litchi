@@ -3,6 +3,8 @@
 //! Moving a covered line out releases just the cells on the moved line.
 
 use super::{Grid, Result, Splice, invalid, put_lines, sf};
+use crate::advanced::bounded_append;
+pub(super) use crate::worksheet::validation::MAX_CONTENT_XML_BYTES;
 use sf::{RowRun, invalid_error};
 
 /// Disjoint intervals on the affected line, each with the exclusive end
@@ -27,9 +29,17 @@ impl Uncover {
         self.0.iter().map(|b| b.2).max()
     }
 
-    pub(super) fn row(&self, grid: &Grid<'_>, row: &RowRun, edits: &mut Vec<Splice>) -> Result<()> {
-        let cells = sf::cell_runs(grid.xml, grid.spans, row.span)?;
-        rewrite(grid, row, &cells, &self.0, None, edits)?;
+    pub(super) fn rows(
+        &self,
+        grid: &Grid<'_>,
+        rows: &[RowRun],
+        edits: &mut Vec<Splice>,
+    ) -> Result<()> {
+        let mut remaining = MAX_CONTENT_XML_BYTES;
+        for row in rows {
+            let cells = sf::cell_runs(grid.xml, grid.spans, row.span)?;
+            rewrite(grid, row, &cells, &self.0, None, &mut remaining, edits)?;
+        }
         Ok(())
     }
 
@@ -60,6 +70,7 @@ pub(super) fn rewrite(
     cells: &[RowRun],
     bands: &[(u32, u32, u32)],
     cut: Option<u32>,
+    remaining: &mut usize,
     edits: &mut Vec<Splice>,
 ) -> Result<bool> {
     let mut removed = false;
@@ -84,20 +95,30 @@ pub(super) fn rewrite(
             }
             let start = a.max(cursor);
             if cursor < start {
-                text.push_str(&piece(grid, cell, start - cursor)?);
+                bounded_append(&mut text, &piece(grid, cell, start - cursor)?, *remaining)?;
             }
             let skip = cut == Some(start);
             removed |= skip;
             cursor = end.min(b);
             let n = cursor - start - u32::from(skip);
             if n > 0 {
-                text.push_str(&ordinary(piece(grid, cell, n)?)?);
+                bounded_append(&mut text, &ordinary(piece(grid, cell, n)?)?, *remaining)?;
             }
         }
         if cursor != cell.first {
             if cursor < end {
-                text.push_str(&piece(grid, cell, end - cursor)?);
+                bounded_append(&mut text, &piece(grid, cell, end - cursor)?, *remaining)?;
             }
+            // A drawing belongs only to the first occurrence of a run.
+            // Splitting its enclosing cell would duplicate or detach it.
+            if s.tag_end != s.end
+                && sf::drawing::anchor::objects(grid.spans, cell.span)
+                    .next()
+                    .is_some()
+            {
+                return invalid("a drawing is inside a covered ODS cell. Unmerge the cells first");
+            }
+            *remaining -= text.len();
             put_lines(edits, s.start..s.end, text)?;
         }
     }

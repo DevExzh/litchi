@@ -12,13 +12,20 @@ fn deleting_an_anchor_releases_its_cells_in_both_batch_modes() {
             .must()
             .set("/sheet[1]/C5", props! { Key::wire("value") => "heading" })
             .must()
+            .set("/sheet[1]/G6", props! { Key::wire("value") => 17 })
+            .must()
             .set("/sheet[1]/F8", props! { Key::wire("value") => 42 })
             .must();
-        for (line, next) in [("row[5]", "F7"), ("col[C]", "E8")] {
+        assert!(file.move_to("/sheet[1]/row[6]", super::pos(4)).is_err());
+        for (line, next, side) in [("row[5]", "F7", "G5"), ("col[C]", "E8", "F6")] {
             let path = format!("/sheet[1]/{line}");
             let single = file.remove(path.as_str()).must();
             assert!(!xml(&single).contains("covered-table-cell"));
             assert!(!xml(&single).contains("heading"));
+            assert_eq!(
+                prop(&single, &format!("/sheet[1]/{side}"), "value").as_deref(),
+                Some("17")
+            );
             let mut remove = BatchItem::new("remove");
             remove.path = Some(path.into());
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
@@ -44,6 +51,9 @@ fn deleting_an_anchor_releases_its_cells_in_both_batch_modes() {
 fn one_covered_run_can_belong_to_two_different_merges() {
     let rows = r#"<table:table-row><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="2"/><table:covered-table-cell/><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="2"/><table:covered-table-cell/></table:table-row><table:table-row><table:covered-table-cell table:style-name="Good" table:number-columns-repeated="4"/></table:table-row>"#;
     let file = input("", "", rows, "", "");
+    let moved = file.move_to("/S/col[B]", super::pos(3)).must();
+    assert_eq!(prop(&moved, "/S/C2", "merge").as_deref(), Some("B1:C2"));
+    assert!(xml(&moved).contains(r#"<table:covered-table-cell table:style-name="Good" table:number-columns-repeated="3"/><table:table-cell table:style-name="Good"/>"#));
     let out = file.remove("/S/col[C]").must();
     assert_eq!(prop(&out, "/S/B2", "merge").as_deref(), Some("A1:B2"));
     assert_eq!(prop(&out, "/S/C2", "merge"), None);

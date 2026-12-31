@@ -59,6 +59,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         refs,
         &mut edits,
     )?;
+    let mut remaining = super::uncover::MAX_CONTENT_XML_BYTES;
     for row in sf::row_runs(xml, &spans, table)? {
         let cells = sf::cell_runs(xml, &spans, row.span)?;
         let uncover = inserts.uncover.column_end(&row)?;
@@ -69,6 +70,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
                 &cells,
                 &[(at, end, super::MAX_ROWS)],
                 Some(at),
+                &mut remaining,
                 &mut edits,
             )?
         {
@@ -79,7 +81,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
             action,
             Runs::Cells {
                 covered: inserts.covered.column(&row)?,
-                uncover: uncover.is_some(),
+                uncover: uncover.map(|_| &row),
             },
             spans[row.span].close_start,
             refs,
@@ -104,7 +106,10 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
 pub(super) enum Runs<'a> {
     Rows(&'a super::uncover::Uncover),
     Columns(Option<&'a str>),
-    Cells { covered: bool, uncover: bool },
+    Cells {
+        covered: bool,
+        uncover: Option<&'a RowRun>,
+    },
 }
 
 impl Grid<'_> {
@@ -205,6 +210,27 @@ impl Grid<'_> {
             let first = cut == Some(r.first);
             let inner = nested(s, &mut edits[..refs]);
             if put.is_some_and(|i| i >= r.first && i <= r.first.saturating_add(r.repeat)) {
+                // Adjacent merges can share a covered run. The extracted
+                // cell becomes ordinary even when it stays inside that run.
+                if let (
+                    Runs::Cells {
+                        uncover: Some(row), ..
+                    },
+                    Action::Move { to, .. },
+                ) = (kind, action)
+                {
+                    let mut remaining = super::uncover::MAX_CONTENT_XML_BYTES;
+                    super::uncover::rewrite(
+                        self,
+                        row,
+                        std::slice::from_ref(r),
+                        &[(to, to + 1, super::MAX_ROWS)],
+                        None,
+                        &mut remaining,
+                        edits,
+                    )?;
+                    return Ok(());
+                }
                 // A move within identical data can still move its sole object.
                 if let Some(at) = action.point(r.first)
                     && at != r.first
@@ -230,13 +256,13 @@ impl Grid<'_> {
                             repeat: 1,
                             ..*r
                         };
-                        open.row(self, &one, &mut moved)?;
+                        open.rows(self, &[one], &mut moved)?;
                         sf::sort_edits(&mut moved);
                         fragment(r, 1, &moved, first)?
                     },
-                    Runs::Cells { uncover: true, .. } => {
-                        super::uncover::ordinary(fragment(r, 1, inner, first)?)?
-                    },
+                    Runs::Cells {
+                        uncover: Some(_), ..
+                    } => super::uncover::ordinary(fragment(r, 1, inner, first)?)?,
                     _ => fragment(r, 1, inner, first)?,
                 };
             }

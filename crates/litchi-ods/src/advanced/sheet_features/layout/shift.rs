@@ -629,9 +629,11 @@ pub(in crate::advanced) fn shift(
     };
     let (mut edits, inserts) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
     if let Some(end) = inserts.uncover.end() {
-        for row in rows.iter().filter(|r| r.first > at && r.first < end) {
-            inserts.uncover.row(&grid, row, &mut edits)?;
-        }
+        let start = rows.partition_point(|r| r.first <= at);
+        let stop = rows.partition_point(|r| r.first < end);
+        inserts
+            .uncover
+            .rows(&grid, &rows[start..stop], &mut edits)?;
         sf::sort_edits(&mut edits);
     }
     let refs = edits.len();
