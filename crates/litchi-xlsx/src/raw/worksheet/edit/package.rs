@@ -72,6 +72,8 @@ pub(crate) fn rewrite_range(
     if plan.is_empty() {
         return Ok(content.to_vec());
     }
+    let xml = super::super::encoding::utf8(content)?;
+    let content = xml.as_ref();
     let layout = scan(content)?;
     validate_actions(&layout, sheet, &plan.cells, array_edit)?;
     validate_row_actions(&layout, sheet, &plan.rows)?;
@@ -84,9 +86,13 @@ fn rewrite_with_layout(content: &[u8], sheet: &str, layout: Layout, plan: Plan) 
     let dimension = expanded_dimension(&layout, &plan.cells);
     let extension_names = ExtensionNames::plan(&layout, plan_sets_descent(&plan))?;
 
-    let effects = plan
+    // Removing a stored result needs no extra room in the XML buffer.
+    let growth = plan
         .cells
-        .len()
+        .values()
+        .filter(|cell| !matches!(cell.payload(), Some(Payload::Cache(None))))
+        .count();
+    let effects = growth
         .checked_add(plan.rows.len())
         .and_then(|count| count.checked_add(plan.columns.len()))
         .and_then(|count| count.checked_add(usize::from(plan.defaults.is_some())))
@@ -203,6 +209,14 @@ pub(crate) fn rewrite_value_only_with_provenance<'a>(
         });
     }
 
+    if let std::borrow::Cow::Owned(xml) = super::super::encoding::utf8(content)? {
+        return Ok(ValueOnlyRewrite {
+            source: content,
+            bytes: rewrite_range(&xml, sheet, plan, None)?,
+            omitted: Box::new([]),
+            spans: Box::new([]),
+        });
+    }
     let plan = match facts {
         Some(facts) => match rewrite_from_facts(content, facts, plan)? {
             FactRewrite::Written(rewrite) => return Ok(rewrite),
