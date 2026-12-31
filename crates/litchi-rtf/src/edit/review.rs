@@ -77,7 +77,7 @@ impl Edit {
                 && !matches!(change.detail.as_deref(), Some(Detail::Previous(_)))
             {
                 return Err(Error::unsupported_source(
-                    "the previous RTF character formatting is missing or incomplete. Review it in Word",
+                    "the previous RTF formatting is missing or incomplete. Review it in Word",
                 ));
             }
             count += 1;

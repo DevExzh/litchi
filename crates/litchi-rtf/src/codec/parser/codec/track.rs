@@ -1,6 +1,7 @@
 //! Attach exact byte ranges to the active run while the parser still
 //! knows which tokens are text and which belong to another destination.
 mod embedded;
+mod paragraph;
 
 use super::{ControlWord as C, Parser, Token, ceiling, control_symbol_text};
 use crate::review::{
@@ -42,6 +43,29 @@ impl Parser<'_> {
         } else {
             tracking.parts.push(Part { owner, bytes, role });
         }
+    }
+
+    fn new_change(&mut self, kind: Kind, overlap: bool) -> Option<usize> {
+        let tracking = self
+            .text_provenance
+            .tracking
+            .get_or_insert_with(Default::default);
+        if tracking.error.is_some() {
+            return None;
+        }
+        if let Err(error) = ceiling::REVISION_COUNT.check(tracking.changes.len() + 1) {
+            tracking.error = Some(error);
+            return None;
+        }
+        tracking.changes.push(TrackedChange {
+            kind,
+            author: None,
+            date: None,
+            text: smallvec::SmallVec::new(),
+            detail: None,
+            overlap,
+        });
+        Some(tracking.changes.len() - 1)
     }
 
     // A revision author on its own does not make a formatting revision.
@@ -108,27 +132,11 @@ impl Parser<'_> {
                 old.overlap = true;
                 true
             });
-            let tracking = self
-                .text_provenance
-                .tracking
-                .get_or_insert_with(Default::default);
-            if tracking.error.is_some() {
+            let Some(index) = self.new_change(kind, overlap) else {
                 return;
-            }
-            if let Err(error) = ceiling::REVISION_COUNT.check(tracking.changes.len() + 1) {
-                tracking.error = Some(error);
-                return;
-            }
-            tracking.changes.push(TrackedChange {
-                kind,
-                author: None,
-                date: None,
-                text: smallvec::SmallVec::new(),
-                detail: None,
-                overlap,
-            });
+            };
             if let Some(state) = self.states.last_mut() {
-                state.change = std::num::NonZeroU32::new(tracking.changes.len() as u32);
+                state.change = std::num::NonZeroU32::new((index + 1) as u32);
             }
         }
         let Some(change) = self.change() else { return };
@@ -189,6 +197,7 @@ impl Parser<'_> {
                 self.story_move(start, matches!(c, C::MoveFromStart | C::MoveToStart));
                 return;
             },
+            C::Unknown("oldpprops", _) => return self.paragraph_change(start),
             C::Unknown("oldcprops", _)
                 if self.change().is_some_and(|c| c.kind == Kind::FormatChange) => {},
             _ => return,

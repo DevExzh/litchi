@@ -469,11 +469,7 @@ fn a_bulk_review_warns_once_about_changes_that_stay() {
         (&field, "/revision", None),
         (&equation, "/revision", None),
         (&text_box, "/revision", None),
-        (
-            paragraph,
-            "/revision",
-            Some("1 tracked change stays in the document: 1 in paragraph formatting."),
-        ),
+        (paragraph, "/revision", None),
         (
             row,
             "/revision",
@@ -482,9 +478,7 @@ fn a_bulk_review_warns_once_about_changes_that_stay() {
         (
             &all,
             "/revision",
-            Some(
-                "2 tracked changes stay in the document: 1 in paragraph formatting, 1 in table formatting.",
-            ),
+            Some("1 tracked change stays in the document: 1 in table formatting."),
         ),
         (
             &all,
@@ -625,5 +619,34 @@ fn word_math_runs_are_ordered_with_body_revisions() {
         let raw = String::from_utf8(edited.file().to_bytes().unwrap()).unwrap();
         assert_eq!(raw.contains("msty2 new"), action == "accept");
         assert_eq!(raw.contains("msty2 gone"), action == "reject");
+    }
+}
+
+#[test]
+fn paragraph_review_restores_saved_properties_without_changing_the_next_paragraph() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard\qr\li720\prauth1\prdate667323072\adjustright{\*\oldpprops \pard\qc\li120}First\par\pard\ql Second\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    assert_eq!(
+        file.query("revision[@author=Ada][@type=format]")
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(prop(&file, "/revision[1]", "date"), "2024-06-17T11:00:00");
+    for (action, align) in [("accept", "right"), ("reject", "center")] {
+        let edit = file.apply(item("/revision", action)).unwrap();
+        assert_eq!(prop(edit.file(), "/body/p[1]", "align"), align);
+        let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+        assert!(raw.ends_with(r"First\par\pard\ql Second\par}"));
+        assert!(!raw.contains("oldpprops") && !raw.contains("prauth") && !raw.contains("prdate"));
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
     }
 }
