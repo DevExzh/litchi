@@ -140,3 +140,26 @@ fn a_bookmark_inside_a_formula_is_reported_separately() {
     let file = litchi_docx::Package::from_bytes(&out.output).unwrap();
     assert!(part_xml(&file, "document").contains("<m:oMath"));
 }
+
+#[test]
+fn a_simple_equation_needs_no_text_fallback_in_strict_mode() {
+    use litchi_docx::compose::{self, Block, Document, Inline, Paragraph};
+    let docx = compose::write(&Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Equation {
+                latex: "x".into(),
+                props: Default::default(),
+            }],
+            ..Default::default()
+        })],
+        ..Default::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let options = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+    let rtf = convert(&docx, FileFormat::Rtf, &options).unwrap().output;
+    let package = litchi_rtf::Package::from_bytes(&rtf).unwrap();
+    assert!(package.equation_omml(0, 1024).unwrap().contains(">x<"));
+}
