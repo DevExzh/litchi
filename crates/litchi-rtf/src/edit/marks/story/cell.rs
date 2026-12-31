@@ -185,6 +185,41 @@ impl StoryPlaces {
         Ok(&self.cells.get(index).ok_or_else(boundary)?.1)
     }
 
+    pub(in crate::edit) fn cell_gap(&self, key: CellKey, after: bool) -> Result<usize, Error> {
+        let place = self.cell_place(key)?;
+        Ok(if after {
+            place.range.end
+        } else {
+            place.range.start
+        })
+    }
+
+    // A cell can leave paragraph and character settings active for its
+    // neighbour. Reproduce that transition where the cell used to be.
+    pub(in crate::edit) fn take_cell(
+        &self,
+        key: CellKey,
+        moved: Option<&mut Vec<u8>>,
+    ) -> Result<super::Splice, Error> {
+        let p = self.cell_place(key)?;
+        if p.edges.open != 0 {
+            return Err(boundary());
+        }
+        let before = properties(&self.package, p.edges.before)?;
+        let after = properties(&self.package, p.edges.after)?;
+        if let Some(out) = moved {
+            out.extend_from_slice(br"{\pard\plain\intbl ");
+            out.extend(p.prefix(&self.package)?);
+            out.extend_from_slice(
+                source_bytes(&self.package)?
+                    .get(p.range.clone())
+                    .ok_or_else(boundary)?,
+            );
+            out.push(b'}');
+        }
+        Ok((p.range.clone(), controls(&self.package, before, after)?))
+    }
+
     /// Read a top-level cell as a document. A read-only view shares the
     /// original font, color and style tables.
     ///

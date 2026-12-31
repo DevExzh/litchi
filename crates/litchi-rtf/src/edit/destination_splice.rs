@@ -681,17 +681,18 @@ pub(super) fn verify_cell(
     verify(source, candidate, &targets)
 }
 
-fn same_cell_format(
+pub(super) fn same_cell_format(
     source: &Package,
     candidate: &Package,
     (t, r, c): crate::model::provenance::CellKey,
+    dest: usize,
     count: usize,
 ) -> bool {
     (0..count).all(|i| {
         let Some(a) = source.cell_paragraph(t, r, c, i) else {
             return false;
         };
-        let Some(b) = candidate.cell_paragraph(t, r, c, i) else {
+        let Some(b) = candidate.cell_paragraph(t, r, dest, i) else {
             return false;
         };
         a.format().raw() == b.format().raw()
@@ -736,6 +737,7 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
                                 source,
                                 candidate,
                                 (table_index, row_index, cell_index),
+                                cell_index,
                                 left.paragraphs().len(),
                             )))
                     || left.nested_tables().len() != right.nested_tables().len()
