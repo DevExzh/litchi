@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In RTF, find and replace searches tables, including inner cells, headers, footers, notes and text boxes. You can keep custom note marks when replacing paragraph text and remove inline pictures beside tracked changes.
+- In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
 - In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
 - In ODS, deleting the first row or column of a merged range unmerges the remaining cells. Moving a covered row or column out of the range shortens the merge.
