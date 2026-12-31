@@ -13,7 +13,6 @@
 /// assert_eq!(escape_xml("a & b"), "a &amp; b");
 /// assert_eq!(escape_xml("<tag>\"hello\"</tag>"), "&lt;tag&gt;&quot;hello&quot;&lt;/tag&gt;");
 /// ```
-#[inline]
 pub fn escape_xml(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut specials = litchi_simd::xml_escape_positions(bytes);

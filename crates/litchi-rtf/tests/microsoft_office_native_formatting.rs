@@ -415,9 +415,16 @@ fn native_footer_frames_and_page_fields_survive_an_independent_header_edit() {
         "HEADER_REVIEWED_002",
     )
     .unwrap();
-    assert!(
-        matches!(edit.set_header_footer_text(edit::HeaderFooterParagraph::new(0,Story::FooterRight,1),"refused"),Err(Error::Refused(r)) if r.reason()=="header/footer text has dependent positioned content")
-    );
+    let mut footer = p.edit();
+    footer
+        .set_header_footer_text(
+            edit::HeaderFooterParagraph::new(0, Story::FooterRight, 1),
+            "Reviewed",
+        )
+        .unwrap();
+    let changed = footer.commit().unwrap().into_package();
+    assert_eq!(footer_frames(&changed), expected);
+    assert_eq!(changed.raw().fields().len(), 2);
     assert_eq!(edit.operation_count(), 1);
     let commit = edit.commit().unwrap();
     let output = save_reopen(&p, &commit);
@@ -446,18 +453,15 @@ fn native_dependent_formatting_boundaries_keep_original_artifacts() {
                 ParagraphLayoutPatch::new().with_frame(frame()),
             )
             .unwrap();
-        if name == TABLES {
-            assert!(matches!(layout.commit(), Err(Error::Refused(r))
-                if r.reason() == "a paragraph ends inside a group that continues with more content"));
-        } else {
-            let layout = layout.commit().unwrap();
-            let changed = save_reopen(&p, &layout);
-            assert_eq!(
-                changed.body().paragraphs().next().unwrap().format().frame(),
-                Some(frame())
-            );
-            assert_eq!(changed.text(), p.text());
-        }
+        let changed = save_reopen(&p, &layout.commit().unwrap());
+        assert_eq!(
+            changed.body().paragraphs().next().unwrap().format().frame(),
+            Some(frame())
+        );
+        assert_eq!(changed.text(), p.text());
+        assert_eq!(characters(&changed), characters(&p));
+        assert_eq!(paragraphs(&changed)[1..], paragraphs(&p)[1..]);
+        assert_eq!(changed.tables().len(), p.tables().len());
         let mut edit = p.edit();
         edit.patch_run_format(
             Position::new(0),

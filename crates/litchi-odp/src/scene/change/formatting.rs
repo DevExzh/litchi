@@ -51,6 +51,17 @@ struct Format {
     properties: TextPropertyUpdate,
 }
 
+impl crate::scene::Story {
+    /// Character style inherited by replacement text on a slide shape.
+    #[must_use]
+    pub fn first_run_style(&self) -> Option<&str> {
+        self.paragraphs
+            .iter()
+            .find_map(|p| p.runs.first())?
+            .style_name()
+    }
+}
+
 impl<'a> Planner<'a> {
     /// An explicit span preserves the run boundary even without a style.
     pub(super) fn insert_run(

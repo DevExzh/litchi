@@ -132,6 +132,38 @@ pub(super) enum StoryKey {
 /// or `/endnote[N]`, and the node's element path inside the story's
 /// synthetic body; `None` for any other node.
 pub(super) fn story_path(node: &Node<'_>) -> Result<Option<(StoryKey, ElementPath)>> {
+    story_path_inner(node, None)
+}
+
+pub(super) fn story_structure(node: &Node<'_>) -> Result<ElementPath> {
+    let mut check = super::control::Ancestors {
+        adding: false,
+        structural: true,
+        bound: false,
+    };
+    if let [_, step, rest @ ..] = node.address.steps()
+        && step.kind == Kind::TextBox
+    {
+        let blocks = super::shape::text_box(node.docx, step.ordinal as usize)?
+            .blocks()?
+            .ok_or_else(|| refusal("choose a text box with a Word story"))?;
+        return walk(
+            node,
+            State::Blocks(blocks.clone()),
+            rest,
+            true,
+            Some(&mut check),
+        );
+    }
+    story_path_inner(node, Some(&mut check))?
+        .map(|(_, path)| path)
+        .ok_or_else(|| refusal("select a block in the story"))
+}
+
+fn story_path_inner(
+    node: &Node<'_>,
+    ancestors: Option<&mut super::control::Ancestors>,
+) -> Result<Option<(StoryKey, ElementPath)>> {
     let steps = node.address.steps();
     let skip = usize::from(
         steps
@@ -152,7 +184,7 @@ pub(super) fn story_path(node: &Node<'_>) -> Result<Option<(StoryKey, ElementPat
     let (key, value) = super::parts::story_of(docx, story.kind, story.ordinal as usize)?;
     let blocks = super::parts::story_blocks(docx, value)?
         .ok_or_else(|| refusal("the DOCX story holds no blocks"))?;
-    let path = walk(node, State::Blocks(blocks), rest, true, None)?;
+    let path = walk(node, State::Blocks(blocks), rest, true, ancestors)?;
     docx.owner().check_source()?;
     Ok(Some((key, path)))
 }

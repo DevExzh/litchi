@@ -47,6 +47,7 @@ pub(super) use inheritance::RowCharacters;
 mod insert;
 pub(super) mod labels;
 pub(super) mod order;
+mod removal;
 mod scope;
 pub(super) mod style;
 use std::borrow::Cow;
@@ -89,7 +90,10 @@ enum Reset {
 ///   where the group closes back to the root; only whitespace may come first.
 ///
 /// ```text
-/// Normal  --root \trowd or \intbl------------> Row
+/// Normal  --root \trowd----------------------> Row
+/// Normal  --root \intbl----------------------> CellDefaults
+/// CellDefaults --root \pard------------------> Normal
+/// CellDefaults --content or row definition---> Row
 /// Row     --root \row------------------------> Normal
 /// Row     --\row inside a formatting group---> AwaitingGroupClose { ends_row: true }
 /// Normal  --\par inside a formatting group---> AwaitingGroupClose { ends_row: false }
@@ -105,6 +109,7 @@ enum Reset {
 enum RootState {
     Normal,
     Row,
+    CellDefaults,
     Section,
     AwaitingGroupClose { ends_row: bool },
 }
@@ -146,7 +151,7 @@ enum Slot<'a> {
 
 /// The control syntax is ASCII. For an 8-bit source, use one placeholder
 /// per high byte to locate boundaries, then copy from the original bytes.
-fn syntax(bytes: &[u8]) -> Cow<'_, str> {
+pub(super) fn syntax(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
         Ok(input) => Cow::Borrowed(input),
         Err(_) => Cow::Owned(
@@ -187,13 +192,13 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
             // Splitting a group shifts the token indices of later hidden
             // and deleted marks as well as the byte offsets of cells.
             let provenance = source.model().text_provenance();
-            let anchors = if !source.tables().is_empty()
-                && (mode == Cut::Body
-                    || !provenance.deleted_table_marks.is_empty()
-                    || provenance
-                        .table_starts
-                        .iter()
-                        .any(|t| t.separator.is_some()))
+            let anchors = if !provenance.deleted_table_marks.is_empty()
+                || (!source.tables().is_empty()
+                    && (mode == Cut::Body
+                        || provenance
+                            .table_starts
+                            .iter()
+                            .any(|t| t.separator.is_some())))
             {
                 Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
             } else {
@@ -217,7 +222,7 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
 pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, Error> {
     super::ensure_changed_publication_allowed(&source)?;
     let count = source.paragraph_count();
-    let (order, touched) = match operation {
+    let order: Vec<_> = match operation {
         Operation::RestoreParagraph { position, text } => {
             if *position > count {
                 return Err(Error::ParagraphOutOfRange {
@@ -227,15 +232,14 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             }
             let mut order: Vec<Slot<'_>> = (0..count).map(Slot::Source).collect();
             order.insert(*position, Slot::New(text));
-            (order, Vec::new())
+            order
         },
         Operation::RemoveParagraph { position, text } => {
             check_text(&source, *position, text)?;
-            let order = (0..count)
+            (0..count)
                 .filter(|index| index != position)
                 .map(Slot::Source)
-                .collect();
-            (order, vec![*position])
+                .collect()
         },
         Operation::MoveParagraph {
             position,
@@ -251,10 +255,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
                 });
             }
             order.insert(*final_position, *position);
-            (
-                order.into_iter().map(Slot::Source).collect(),
-                vec![*position, *final_position],
-            )
+            order.into_iter().map(Slot::Source).collect()
         },
         Operation::SwapParagraph {
             first,
@@ -266,10 +267,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             check_text(&source, *second, second_text)?;
             let mut order: Vec<usize> = (0..count).collect();
             order.swap(*first, *second);
-            (
-                order.into_iter().map(Slot::Source).collect(),
-                vec![*first, *second],
-            )
+            order.into_iter().map(Slot::Source).collect()
         },
         _ => {
             return Err(Error::unsupported_operation(
@@ -279,44 +277,39 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
     };
     let (input, cut, anchors) = cut_source(&source, Cut::Paragraph)?;
     let source_bytes = input.as_ref();
-    let last = count.saturating_sub(1);
-    if cut.unterminated_last
-        && touched.contains(&last)
-        && !matches!(operation, Operation::RemoveParagraph { .. })
-    {
-        return Err(Error::unsupported_source(
-            "the last paragraph has no \\par of its own and cannot move",
-        ));
-    }
     // The exact splice first; when a paragraph relied on state its old
     // neighbours set at the root, the splice again with that state replayed
     // where the order changed (value-exact).
     let removed = match operation {
-        Operation::RemoveParagraph { position, .. } => {
-            let range = cut.ranges.get(*position).cloned().unwrap_or_default();
-            if cut.unknown.iter().any(|offset| range.contains(offset)) {
-                return Err(Error::unsupported_source(
-                    "the removed paragraph holds control words this reader does not know",
-                ));
-            }
-            source_bytes.get(range)
-        },
+        Operation::RemoveParagraph { position, .. } => cut.ranges.get(*position),
         _ => None,
     };
+    let retain = removed.filter(|range| cut.unknown.iter().any(|at| range.contains(at)));
     let attempt = |replay: bool| -> Result<(Vec<u8>, Package), Error> {
-        let bytes = splice(source_bytes, &cut, operation, &order, replay, &anchors)?;
+        let bytes = if let Some(range) = retain {
+            let state = removal::retain_state(&source, source_bytes, range.clone())?;
+            super::splice_body(source_bytes, range.clone(), &state, source.limits())?
+        } else {
+            splice(source_bytes, &cut, operation, &order, replay, &anchors)?
+        };
         let snapshot =
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
                 Error::unsupported_source("the spliced paragraph segments do not parse as RTF")
             })?;
         let snapshot = labels::after_structure(&source, snapshot, &order)?;
-        verify(&source, &snapshot, &order, removed)?;
+        verify(
+            &source,
+            &snapshot,
+            &order,
+            removed.and_then(|r| source_bytes.get(r.clone())),
+        )?;
         Ok((bytes, snapshot))
     };
     let (bytes, snapshot) = match attempt(false) {
         Ok(done) => done,
         Err(first @ Error::Refused(refusal))
             if refusal.kind() == super::RefusalKind::UnsupportedContent
+                && retain.is_none()
                 && !cut.controls.is_empty() =>
         {
             attempt(true).map_err(|_second| first)?
@@ -2408,6 +2401,7 @@ fn segment_tokens(
     // table row or a section break block).
     let mut rows: Vec<bool> = Vec::new();
     let mut unknown = Vec::new();
+    let mut grouped_text = None;
     // Where the paragraph a `\par` inside a formatting group ended would
     // end if the group continues; see `Cut::Inline`.
     let mut pending_boundary = 0usize;
@@ -2443,14 +2437,25 @@ fn segment_tokens(
         if depth == 1 {
             match token {
                 Token::OpenBrace => {
-                    let after = bytes.get(span.end..).unwrap_or_default().trim_ascii_start();
-                    marker = (after.starts_with(br"\listtext") || after.starts_with(br"\pntext"))
+                    marker = labels::opens_marker(bytes.get(span.start..).unwrap_or_default())
                         .then_some((span.start, None));
                 },
                 Token::Control(ControlWord::Pard) => {},
                 Token::Text(text) if text.trim().is_empty() => {},
                 _ => marker = None,
             }
+        }
+        // Replaying a font inherited from a cell can include its \intbl
+        // followed by a body \pard. Only actual cell content starts a row.
+        if state == RootState::CellDefaults && depth == 1 && !matches!(marker, Some((_, None))) {
+            state = match token {
+                Token::Control(ControlWord::Pard) => RootState::Normal,
+                Token::Control(ControlWord::TableRowDefaults) => RootState::Row,
+                Token::Control(_) if sets_state(bytes.get(span.clone()).unwrap_or_default()) => {
+                    RootState::CellDefaults
+                },
+                _ => RootState::Row,
+            };
         }
         if depth == 1
             && let Token::Control(control) = token
@@ -2461,7 +2466,8 @@ fn segment_tokens(
                 controls.push((span.clone(), Reset::of(control)));
             }
         }
-        if matches!(token, Token::Control(ControlWord::Unknown(..)))
+        if (matches!(token, Token::Control(ControlWord::Unknown(..)))
+            || matches!(token, Token::OpenBrace) && removal::opaque(tokens, index))
             && !destinations.last().copied().unwrap_or(false)
         {
             unknown.push(span.start);
@@ -2481,9 +2487,10 @@ fn segment_tokens(
                 // Word writes the direction of the following row at the end
                 // of the group that holds the preceding paragraph or row.
                 Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
-                    if mode == Cut::Body
+                    if ends_row
+                        || mode == Cut::Body
                         || (mode == Cut::Paragraph
-                            && (ends_row || !provenance.deleted_table_marks.is_empty())) =>
+                            && !provenance.deleted_table_marks.is_empty()) =>
                 {
                     continue;
                 },
@@ -2497,6 +2504,15 @@ fn segment_tokens(
             }
         }
         let in_destination = destinations.last().copied().unwrap_or(false);
+        if depth > 1
+            && !in_destination
+            && matches!(
+                token,
+                Token::Text(_) | Token::Control(ControlWord::Unicode(_) | ControlWord::Tab)
+            )
+        {
+            grouped_text = Some(span.start);
+        }
         match token {
             Token::OpenBrace => {
                 let destination =
@@ -2538,7 +2554,11 @@ fn segment_tokens(
                             && matches!(tokens.get(index - 1), Some(Token::OpenBrace))
                             && matches!(token, Token::Control(ControlWord::TableRowDefaults)))) =>
             {
-                state = RootState::Row;
+                state = if matches!(token, Token::Control(ControlWord::InTable)) {
+                    RootState::CellDefaults
+                } else {
+                    RootState::Row
+                };
                 if boundaries.is_empty() && first_start.is_none() {
                     first_start = Some(match marker {
                         Some((start, Some(_))) => start,
@@ -2665,7 +2685,9 @@ fn segment_tokens(
         range.start >= first_start || matches!(kind, Reset::Character | Reset::CharacterProperty)
     });
     match state {
-        RootState::Row | RootState::AwaitingGroupClose { ends_row: true } => {
+        RootState::Row
+        | RootState::CellDefaults
+        | RootState::AwaitingGroupClose { ends_row: true } => {
             return Err(Error::unsupported_source(
                 "a table row of the body has no \\row of its own",
             ));
@@ -2696,8 +2718,8 @@ fn segment_tokens(
     // The lexer drops physical line endings but keeps literal spaces.
     // A final paragraph of just spaces still needs its own paragraph mark.
     let unterminated_last = tail_has_content(tail)
-        || (source.text().ends_with(' ')
-            && tail.contains(&b' ')
+        || ((grouped_text.is_some_and(|at| at >= start)
+            || source.text().ends_with(' ') && tail.contains(&b' '))
             && blocks.iter().filter(|b| b.paragraph).count() < source.paragraph_count());
     if unterminated_last {
         blocks.push(Block {
@@ -2785,7 +2807,14 @@ fn split_paragraph_groups(source: &Package, input: &str) -> Result<Option<String
                     }
                 }
             },
-            Token::Control(ControlWord::Par) if depth == 2 && open.is_some() => {
+            // Word can put the next item's label in the group ending
+            // the previous paragraph or the last row of a table.
+            Token::Control(ControlWord::Par | ControlWord::TableRow)
+                if depth == 2
+                    && open.is_some()
+                    && (matches!(token, Token::Control(ControlWord::Par))
+                        || labels::opens_marker(bytes.get(span.end..).unwrap_or_default())) =>
+            {
                 if let Some(group) = &mut open {
                     group
                         .cuts
@@ -2879,7 +2908,7 @@ fn push_piece(
     if !first {
         let trimmed = piece.trim_start();
         let leading = piece.get(..piece.len() - trimmed.len()).unwrap_or_default();
-        if (trimmed.starts_with("{\\listtext") || trimmed.starts_with("{\\pntext"))
+        if labels::opens_marker(trimmed.as_bytes())
             && let Some(end) = group_end(trimmed.as_bytes())
             && let (Some(marker), Some(after)) = (trimmed.get(..end), trimmed.get(end..))
         {
@@ -3193,6 +3222,14 @@ fn splice(
                     }
                 }
                 output.extend_from_slice(part(source, range.clone())?);
+                // A moved final paragraph now has a successor. Delimit the
+                // mark even when the successor begins with literal letters.
+                if cut.unterminated_last
+                    && *block + 1 == blocks.len()
+                    && matches!(items.get(index + 1), Some(Item::Block(_)))
+                {
+                    output.extend_from_slice(br"\par ");
+                }
                 previous = Some(*block);
             },
         }
@@ -3344,6 +3381,13 @@ fn verify_with_copies(
             "a section of the body does not read back unchanged",
         ));
     }
+    if source.opaque().len().checked_add_signed(copied_unknown) != Some(candidate.opaque().len())
+        || model.unknown_syntax_markers() != candidate_model.unknown_syntax_markers()
+    {
+        return Err(Error::unsupported_source(
+            "the paragraph edit would duplicate or drop an unknown RTF control or destination, edit the text in place instead",
+        ));
+    }
     let same_collections = kept(source.fields().len(), candidate.fields().len())
         && kept(source.objects().len(), candidate.objects().len())
         && kept(source.pictures().len(), candidate.pictures().len())
@@ -3351,17 +3395,15 @@ fn verify_with_copies(
         && kept(source.revisions().len(), candidate.revisions().len())
         && kept(source.annotations().len(), candidate.annotations().len())
         && kept(source.notes().len(), candidate.notes().len())
-        // Content the reader does not model is never dropped with a
-        // paragraph.
-        && source.opaque().len().checked_add_signed(copied_unknown)
-            == Some(candidate.opaque().len())
         && kept(
             model.bookmarks().bookmarks().len(),
             candidate_model.bookmarks().bookmarks().len(),
         )
-        && kept(model.form_fields().len(), candidate_model.form_fields().len())
-        && kept(model.math_zones().len(), candidate_model.math_zones().len())
-        && model.unknown_syntax_markers() == candidate_model.unknown_syntax_markers();
+        && kept(
+            model.form_fields().len(),
+            candidate_model.form_fields().len(),
+        )
+        && kept(model.math_zones().len(), candidate_model.math_zones().len());
     if !same_collections {
         return Err(Error::unsupported_source(
             "the paragraph anchors fields, pictures, bookmarks, notes or other content that the splice would drop or split",

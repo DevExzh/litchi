@@ -641,13 +641,15 @@ pub(super) fn lower(
             budget,
         )?;
     }
+    let mut wrappers = raw.picture_compatibility_records().iter().peekable();
     for (i, pic) in source.pictures().iter().enumerate() {
-        let at = source.picture_body_offset(i).or_else(|| {
-            raw.picture_compatibility_records()
-                .iter()
-                .find(|v| v.picture_index == i)
-                .map(|v| v.position)
-        });
+        let wrapper = wrappers.next_if(|record| record.picture_index == i);
+        if source.picture_is_alternate(i) {
+            continue;
+        }
+        let at = wrapper
+            .map(|r| r.position)
+            .or_else(|| source.picture_body_offset(i));
         let Some(at) = at else {
             unsupported(rec, Category::Images)?;
             continue;

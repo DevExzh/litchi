@@ -18,7 +18,7 @@ impl Grid<'_> {
         change: Change<'_>,
         edits: &mut Vec<Splice>,
         mut results: Option<&mut super::results::Results<'_>>,
-    ) -> Result<()> {
+    ) -> Result<super::notes::Heights> {
         let Self {
             xml, spans, table, ..
         } = *self;
@@ -141,6 +141,9 @@ impl Grid<'_> {
                 },
             }
         }
+        let mut heights = super::notes::Heights::default();
+        let captions =
+            change.rows() == Some(false) && !clear.is_empty() && xml.contains(":annotation");
         if !clear.is_empty() {
             for r in super::row_runs(xml, spans, table)? {
                 let s = &spans[r.span];
@@ -148,6 +151,18 @@ impl Grid<'_> {
                     && !matches!(change,Change::Line{rows:true,action:Action::Remove(at)} if at==r.first && r.repeat==1)
                     && filtered(xml, s)?
                 {
+                    if captions {
+                        heights.record(
+                            xml,
+                            spans,
+                            &r,
+                            (r.first, r.repeat),
+                            &super::super::Layout {
+                                hidden: Some(false),
+                                ..Default::default()
+                            },
+                        )?;
+                    }
                     put(
                         edits,
                         s.start..s.tag_end,
@@ -156,7 +171,7 @@ impl Grid<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(heights)
     }
 
     // The criteria and result ranges may point to a different worksheet

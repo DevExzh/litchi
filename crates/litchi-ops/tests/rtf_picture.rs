@@ -343,3 +343,63 @@ fn aggregate_zero_edges_do_not_require_an_unrelated_dimension() {
     assert_eq!(property(&file, "width"), property(&edited, "width"));
     assert_crop(&edited, [10., 0., 0., 0.]);
 }
+
+#[test]
+fn fallback_can_be_selected_replaced_and_removed_as_one_picture() {
+    let input = br"{\rtf1 A{\*\shppict{\pict\pngblip 00}}{\nonshppict{\pict\jpegblip ffd8ffd9}}B{\pict\pngblip 01}C}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    assert_eq!(file.query("image").unwrap().count(), 2);
+    assert_eq!(property(&file, "type"), "jpeg");
+    let set = file
+        .edit(|edit| {
+            edit.set(
+                FIRST,
+                wire_props! {"src"=>"data:image/jpeg;base64,/9j/4P/Z"},
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let bytes = set.file().to_bytes().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&bytes)
+            .matches("ffd8ffe0ffd9")
+            .count(),
+        2
+    );
+    let removed = file
+        .edit(|edit| {
+            edit.remove(FIRST)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        removed.file().to_bytes().unwrap(),
+        br"{\rtf1 AB{\pict\pngblip 01}C}"
+    );
+    for commit in [removed, set] {
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input
+        );
+    }
+}
+
+#[test]
+fn matching_text_offsets_across_a_note_do_not_pair_two_pictures() {
+    let input = br"{\rtf1 A{\*\shppict{\pict\pngblip 00}}{\footnote Test}{\nonshppict{\pict\jpegblip ffd8ffd9}}B}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    assert_eq!(file.query("image").unwrap().count(), 2);
+    let edited = file.set(FIRST, wire_props! {"alt"=>"First"}).unwrap();
+    assert!(
+        edited
+            .to_bytes()
+            .unwrap()
+            .ends_with(br"{\footnote Test}{\nonshppict{\pict\jpegblip ffd8ffd9}}B}")
+    );
+}

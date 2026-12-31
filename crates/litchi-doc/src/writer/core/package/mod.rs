@@ -4,5 +4,6 @@
 // construction lives in the semantic module, while stream finalization and
 // OLE2 packaging live in the package module.
 
+mod equations;
 mod package;
 mod semantic;

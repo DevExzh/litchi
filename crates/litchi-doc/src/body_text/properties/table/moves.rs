@@ -91,9 +91,19 @@ impl Edit {
             return Ok(self.editor.main_story_cp_len());
         };
         let range = block.cp_range();
-        // Blocks tile the story. After the previous block is its exact
-        // end, before any section marks leading this paragraph.
         if after_previous {
+            // A section mark between two tables can belong to neither
+            // listed block. Stay on the previous side of the break.
+            let at = block.previous_end;
+            if at < range.start
+                && self
+                    .editor
+                    .after_section_breaks(at, range.start)
+                    .map_err(Error::Invalid)?
+                    == range.start
+            {
+                return Ok(at);
+            }
             return Ok(range.start);
         }
         let at = self
@@ -112,7 +122,9 @@ impl Edit {
     ) -> Result<Option<u32>> {
         // Adjacent rows would coalesce. Keep each table distinct and
         // leave a terminating ordinary paragraph at the story end.
-        let separator = if before.is_none_or(|b| b.kind() == StoryBlockKind::Table) {
+        let separator = if before
+            .is_none_or(|b| b.kind() == StoryBlockKind::Table && b.cp_range().start == at)
+        {
             Some(at.checked_add(length).ok_or(COMPLEX)?)
         } else if at > 0
             && self

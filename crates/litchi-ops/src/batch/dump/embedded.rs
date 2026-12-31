@@ -1,7 +1,7 @@
 //! A chart depends on its final paragraph or slide. Append charts after
 //! the body, story imports and drawing edits, so omitting any suffix cannot
 //! change an address or reduce the room available to those edits.
-use super::{Code, ElementKind, Error, FileFormat, Out, trial};
+use super::{Code, ElementKind, Error, FileFormat, Out};
 use crate::format::chart::dump::Embedded;
 
 #[derive(Default)]
@@ -75,14 +75,11 @@ pub(super) fn finish(out: &mut Out, _stories: usize) {
         return;
     }
     let start = out.items.len();
-    let mut ranks = vec![0; start];
     let total = start + charts.pending.len();
     let mut extra = 0usize;
-    #[cfg(feature = "docx")]
     let mut reserves = Vec::new();
     #[cfg(feature = "docx")]
     let mut frames = 0usize;
-    let mut large = false;
     for (i, (path, chart)) in charts.pending.into_iter().enumerate() {
         if let Some(omitted) = chart.omitted {
             let message = format!(
@@ -94,7 +91,8 @@ pub(super) fn finish(out: &mut Out, _stories: usize) {
         // The host estimate counts the growing parent part. Add the new
         // chart and embedded sheet, style parts, relationships, repeated
         // content types and the frame carried by later parent snapshots.
-        extra = extra.saturating_add(128 * 1024 + 8 * chart.bytes + 1024 * i);
+        // A chart adds about 560 bytes to what each later one retains.
+        extra = extra.saturating_add(128 * 1024 + 8 * chart.bytes + 640 * i);
         #[cfg(feature = "docx")]
         if out.format == FileFormat::Docx {
             // Names and descriptions become escaped attributes. In the
@@ -107,45 +105,29 @@ pub(super) fn finish(out: &mut Out, _stories: usize) {
             }
             frames += bytes;
             extra = extra.saturating_add(2 * frames);
-            reserves.push(extra);
         }
-        large |= chart.bytes > 512 * 1024;
+        reserves.push(extra);
         out.add(&path, ElementKind::Chart, chart.props);
-        ranks.push((i + 1) as u32);
     }
-    let near: trial::Uncertain = match out.format {
-        #[cfg(feature = "docx")]
-        FileFormat::Docx if large => trial::Uncertain {
-            atomic: true,
-            best_effort: out.docx_prefix_full.is_none(),
-        },
-        _ if large => true.into(),
+    // A chart is optional, and a trial replays the whole document. Keep only
+    // the first charts that certainly fit.
+    let keep = match out.format {
         #[cfg(feature = "docx")]
         FileFormat::Docx => {
-            let (keep, near) = super::docx::tail_near(
+            super::docx::tail_near(
                 &out.items[..start],
                 &reserves,
                 _stories,
                 out.docx_prefix_full.is_some(),
-            );
-            ranks.truncate(start + keep);
-            out.items.truncate(start + keep);
-            near
+            )
+            .0
         },
         #[cfg(feature = "pptx")]
-        FileFormat::Pptx => {
-            super::presentation::near(&out.items, extra, out.items.len() - start).into()
-        },
+        FileFormat::Pptx => super::presentation::charts_fit(&out.items, &reserves),
         _ => return,
     };
-    trial::settle(
-        out.format,
-        &mut out.items,
-        &mut ranks,
-        near,
-        &|items, _| items.count(),
-        &mut |_, _, _| {},
-    );
+    let room = crate::transaction::SemanticLimits::default().max_operations();
+    out.items.truncate((start + keep).min(room.max(start)));
     if out.items.len() < total {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
@@ -182,8 +164,43 @@ fn chart_budget_counts_slide_parts_not_text_commands() {
             bytes: 4_000,
         },
     );
-    trial::REPLAYS.set(0);
+    super::trial::REPLAYS.set(0);
     finish(&mut out, 0);
-    assert_eq!(trial::REPLAYS.get(), 0);
+    assert_eq!(super::trial::REPLAYS.get(), 0);
     assert_eq!(out.items.last().unwrap().kind.as_deref(), Some("chart"));
+}
+
+/// The estimate has to keep these charts without a trial replay, and what it
+/// keeps has to replay in both modes.
+#[cfg(all(test, feature = "pptx"))]
+#[test]
+fn charts_of_a_long_deck_need_no_trial() {
+    use crate::Props;
+    let mut out = Out::new(FileFormat::Pptx);
+    for slide in 1..=120 {
+        out.add(
+            "/",
+            ElementKind::Slide,
+            Props::from_wire([("layout", "Blank")]),
+        );
+        for _ in 0..4 {
+            out.embedded.record(
+                &format!("/slide[{slide}]"),
+                Embedded {
+                    props: Props::from_wire([("data", "A:1,2")]),
+                    omitted: None,
+                    bytes: 4_000,
+                },
+            );
+        }
+    }
+    super::trial::REPLAYS.set(0);
+    finish(&mut out, 0);
+    assert_eq!(super::trial::REPLAYS.get(), 0);
+    assert_eq!(out.items.len(), 120 * 5);
+    assert!(out.warnings.is_empty());
+    let deck = crate::create(FileFormat::Pptx).unwrap();
+    for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+        assert!(deck.batch(&out.items, mode).is_ok());
+    }
 }

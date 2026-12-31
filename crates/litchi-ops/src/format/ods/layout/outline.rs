@@ -211,6 +211,18 @@ impl super::super::node::Node<'_> {
     ) -> Option<crate::Props<'static>> {
         let mut props = crate::Props::new();
         let sheet = self.sheet_position() as usize;
+        if let Some(view) = self.file().calc_view() {
+            let name = &self.sheet().ok()?.name;
+            for (i, key) in [(1, "zoom"), (2, "gridlines"), (4, "freeze")] {
+                let wire = crate::Key::wire(key);
+                match super::settings::sheet_value(view, name, i) {
+                    Some(Value::Int(n)) => props.push(wire, n.to_string()),
+                    Some(Value::Bool(b)) => props.push(wire, b),
+                    Some(Value::Text(cell)) => props.push(wire, cell.into_owned()),
+                    _ => continue,
+                };
+            }
+        }
         let layout = self.file().layout_index()?;
         for (rows, title, groups) in [
             (true, "printTitleRows", "rowGroups"),
@@ -244,5 +256,24 @@ impl super::super::node::Node<'_> {
             *xml_bytes = self.file().format_xml().ok()?.len();
         }
         Some(props)
+    }
+}
+
+impl Ods {
+    pub(crate) fn has_print_titles(&self, name: &str) -> bool {
+        let Some(index) = self
+            .worksheets()
+            .ok()
+            .and_then(|sheets| sheets.iter().position(|s| s.name == name))
+        else {
+            return false;
+        };
+        self.layout_index().is_some_and(|layout| {
+            [true, false].iter().any(|&rows| {
+                layout
+                    .bands(index, rows)
+                    .is_some_and(|bands| bands.titles.is_some())
+            })
+        })
     }
 }

@@ -16,6 +16,8 @@ tables independently, so the first table is always `/body/tbl[1]`.
 When you add, move, copy or swap an RTF paragraph or table, positions
 count both kinds in reading order. For example, if a table follows
 `/body/p[1]`, placing a paragraph after that path puts it before the table.
+If Word tracks the deletion of a paragraph mark beside a table, the mark
+keeps its revision history and does not count as a paragraph.
 Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
 its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
@@ -111,8 +113,13 @@ fn main() -> litchi::Result<()> {
 ```
 
 Use `litchi add report.docx /body --from '/body/p[1]'` to copy a DOCX
-paragraph with its formatting. You can also copy tables and unbound block
-content controls to the body, runs to paragraphs and rows within their table.
+paragraph with its formatting. Bookmarks stay on the original. You can copy
+paragraphs and tables between the body, table cells, headers, footers,
+editable rich text controls, footnotes, endnotes and text boxes. For example,
+`litchi add report.docx '/header[1]' --from '/body/tbl[1]'` copies the first
+table into an existing header, including its inline pictures and links.
+You can also copy unbound block controls to the body, runs to paragraphs
+and rows within their table.
 If the copy would touch another table, Litchi inserts an empty paragraph
 between them so Word keeps the tables separate. This shifts the paragraph
 numbers in later commands. For a vertical merge, copy the whole table.
@@ -130,8 +137,8 @@ boxes, copy a block containing the entire chain. A copied subdocument
 link still points to the same file.
 
 Copy a paragraph with its footnotes, endnotes or complete comment threads
-to give the copy its own annotations. Use Word for partial comments, notes
-with embedded objects, other range marks, tracked changes, complex fields,
+within the main story to give the copy its own annotations. Use Word for
+partial comments, notes with embedded objects, permission ranges, tracked changes, complex fields,
 section breaks and data-bound controls.
 
 In DOCX a move can set properties on the element it moves. If you specify
@@ -224,8 +231,9 @@ sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
 In RTF, a body run such as `/body/p[2]/r[1]` counts only text in that
-body paragraph. Table cells, field results and line breaks take no body
-run numbers. Each cell numbers its own runs within each paragraph.
+body paragraph. Table cells, live field results and line breaks take no
+body run numbers. Each cell numbers its own runs within each paragraph.
+A detached field result counts as ordinary text, as it does in Word.
 You can change text or formatting, insert or remove a run, and move or
 swap runs within or between body paragraphs. The runs must stay within the same
 bookmark and comment ranges. Choose paragraphs with the same style so the
@@ -245,8 +253,11 @@ run boundaries at a bookmark are unclear, the bookmark markers remain
 but the text they enclose can change.
 
 Body edits preserve the transport of compressed RTF documents.
-Cell, header and note text can span several character formatting groups.
-Replacement text takes the first group's formatting.
+A final paragraph can end with a formatted group instead of a paragraph
+mark. When you remove a paragraph with unknown commands, the editor
+keeps the commands in scope so the next paragraph retains its formatting.
+Cell text can span several character formatting groups. Replacement text
+takes the first visible group's formatting.
 
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
@@ -1109,10 +1120,10 @@ references, missing cells and unsupported expressions such as OpenFormula
 under `formula`.
 
 Changing an input clears dependent stored results and their displayed text
-until Writer recalculates them. Inserting, deleting or moving rows can
-change which cells a formula reads. Litchi clears the affected results
-but leaves the addresses in the formula unchanged. Review those references
-in Writer after changing rows.
+until Writer recalculates them. Moving, adding or deleting cells, columns
+or rows can change which cells a formula reads. Litchi clears affected
+results and leaves the addresses in the formula unchanged. Review those
+references in Writer after changing the grid.
 
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
@@ -1123,19 +1134,35 @@ leaves no room for more cells, the dump warns about the omitted values.
 Word 2024 keeps the displayed text when it resaves an ODT table but drops
 the typed values and formulas.
 
-## ODT and FODT table rows
+## ODT and FODT table grids
 
-Add a `row` to `/body/tbl[1]` or remove a row such as
-`/body/tbl[1]/tr[2]`. A vertical merge grows when you insert a row
-inside it and shrinks when you remove one of its rows. If you remove
-its first row, the merged cell keeps its contents in the first surviving
-row. Unmerge the cells first if a covered cell has its own content
-or formatting that this would replace.
+Use `cell` under a row and `column` or `row` under a table. Paths count
+from one. An insertion index counts from zero.
 
-A row path refers to one stored row. Removing a repeated row removes
-all its copies. Rows with horizontal merges can move within their table.
-Unmerge vertical cells before moving a row through them. Dump replays the table as a rectangular grid and warns
-when it omits merges.
+```sh
+litchi add report.odt '/body/tbl[1]/tr[1]' --type cell --index 1 --prop text=Tea
+litchi add report.odt '/body/tbl[1]' --type column --index 0
+litchi move report.odt '/body/tbl[1]/col[1]' --index 2
+litchi remove report.odt '/body/tbl[1]/tr[1]/tc[2]'
+litchi add report.odt '/body/tbl[1]' --from '/body/tbl[1]/tr[1]'
+```
+
+A new cell shifts the rest of its row right. The other rows gain a blank
+at the right edge. Removing a cell shifts the row left and leaves a blank
+at the end. In a one-row table it removes the column. Move a cell within
+its row or a column within its table. Column paths count each copy of a
+repeated declaration. A row or cell path names a stored element. Split
+a repeated row or cell in Writer to edit an individual copy.
+
+Inserting a row or column inside a merge extends it. Removing the first
+row or column keeps the merged content in the first surviving slot.
+A move that separates parts of a merge splits it into rectangles, keeping
+the content once. Copy a row within its table with `--from`. The copy
+keeps horizontal merges. For rows with named objects, notes or tracked
+changes, copy in Writer so it can assign new identities. If a covered
+cell contains text or fields, unmerge it in Writer before replacing it.
+
+Dump replays a rectangular grid and warns when it omits merges.
 
 ## ODT list definitions
 
@@ -1243,7 +1270,7 @@ an end marker without its start.
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
 
-## Inline pictures in binary Word documents
+## Pictures in binary Word documents
 
 Add a `picture` to a paragraph in the body, a table cell, a header, a footer
 or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG
@@ -1269,9 +1296,24 @@ A DOC dump keeps inline pictures it can replay. If pictures would displace
 tables or comments, the dump keeps those first. A warning gives the number
 of skipped pictures and the first affected location.
 
-You cannot remove an inline picture directly. Replacing its bitmap with
-`set` and `src` requires the same image format and encoded byte length.
-Word pictures with unsupported storage layouts cannot be replaced this way.
+On an existing inline picture, `set` changes only the dimensions and crop
+edges you supply. Replacing `src` keeps the display size, cropping and alt
+text unless you also set them. Move a picture to a paragraph with `--to`,
+place it beside a run or picture with `--before` or `--after`, or copy it
+with `add --from`.
+
+```sh
+litchi set report.doc '/body/p[1]/picture[1]' --prop src=logo.png --prop width=3cm --prop cropLeft=5
+litchi add report.doc '/body/p[2]' --from '/body/p[1]/picture[1]'
+litchi move report.doc '/body/p[1]/picture[1]' --to '/header[1]/p[1]'
+litchi remove report.doc '/body/p[2]/picture[1]'
+```
+
+A floating picture has `floating=true`. You can change its `alt` text and
+remove it when it has an independent body anchor. Replacing a floating
+bitmap requires an unshared image of the same format and encoded length.
+Edit an embedded object through its owner. Its preview cannot be edited as
+an independent picture.
 
 ## DOCX pictures
 
@@ -1653,6 +1695,12 @@ You can edit the paragraphs and runs inside, such as `/header[1]/p[1]/r[1]`,
 and add fields, links and pictures to them. Styled text runs beside fields can
 be edited when their source boundaries are unambiguous. The field instruction
 and cached result stay intact.
+
+Set `text` on a header, footer, footnote or endnote to replace the whole
+story. Separate paragraphs with line feeds. Inline pictures, fields and
+page breaks stay between the surrounding runs. Table cells have their own
+text. Use a path such as `/footer[1]/tbl[1]/tr[1]/tc[2]` to edit a cell or
+`/footnote[1]/p[2]` to replace a single paragraph.
 
 Add a `section` at `/` with a zero-based `--index` counting the preceding body
 paragraphs. The first section starts at zero. Add subsequent sections in

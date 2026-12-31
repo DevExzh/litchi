@@ -301,8 +301,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
-                    docx::prepare(&mut out, docx, doc_sections)?;
-                    document(&mut out, &root, format)
+                    docx::document(&mut out, docx, &root, doc_sections)
                 };
                 owner.ensure_current()?;
                 result?;
@@ -315,8 +314,11 @@ impl File {
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                 {
-                    docx::prepare(&mut out, docx, doc_sections)?;
+                    docx::document(&mut out, docx, &root, doc_sections)?;
+                } else {
+                    document(&mut out, &root, format)?;
                 }
+                #[cfg(not(feature = "docx"))]
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "odt")]
                 while let Some(cache) = out.marks.retry.take() {
@@ -566,6 +568,8 @@ struct Out {
     embedded: embedded::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "ods")]
+    ods_numbers: ods::Numbers,
     #[cfg(any(feature = "ods", feature = "xlsx"))]
     omitted_date_types: bool,
     #[cfg(feature = "rtf")]
@@ -674,6 +678,8 @@ impl Out {
             embedded: embedded::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "ods")]
+            ods_numbers: ods::Numbers::default(),
             #[cfg(any(feature = "ods", feature = "xlsx"))]
             omitted_date_types: false,
             #[cfg(feature = "rtf")]
@@ -804,7 +810,12 @@ impl Out {
         let format = if let Some(ods) = node.as_ods()
             && matches!(element, ElementKind::Cell | ElementKind::Sheet)
         {
-            Some(ods.dump_props(&mut self.omitted_cell_styles)?)
+            let mut code = None;
+            let props = ods.dump_props(&mut self.omitted_cell_styles, &mut code)?;
+            if let (Some(code), Some(cell)) = (code, ods.cell()) {
+                self.ods_numbers.push(ods.sheet_position(), cell, code);
+            }
+            Some(props)
         } else {
             format
         };
@@ -2092,11 +2103,11 @@ fn paragraph(
     }
 }
 
-/// The runs, hyperlinks, breaks and tabs of the paragraph at `path`.
-fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+/// Emit inline content and report whether it accounts for the full text.
+fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<bool> {
     #[cfg(feature = "odt")]
     if out.format == FileFormat::Odt && odt::single_text_run(out, paragraph, path)? {
-        return Ok(());
+        return Ok(true);
     }
     let mut any = false;
     let mut runs = 0_usize;
@@ -2193,7 +2204,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         if out.format == FileFormat::Odt
             && odt::blocks::field_text(out, first, paragraph, path, &content)
         {
-            return Ok(());
+            return Ok(true);
         }
         // Text without a child node of its own (a field result, a content
         // control's runs) is not rebuilt.
@@ -2205,6 +2216,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 paragraph.positional_path()
             ),
         ));
+        return Ok(false);
     }
     if !any {
         // A format without run nodes keeps the paragraph's text itself.
@@ -2217,7 +2229,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             );
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc) -> Result<()> {
@@ -2566,6 +2578,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     }
     #[cfg(feature = "ods")]
     bands.finish(out, sheets);
+    #[cfg(feature = "ods")]
+    if let File::Ods(book) = file {
+        ods::extras(out, book);
+    }
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         let locks = xlsb_settings(out, root, workbook_start)?;

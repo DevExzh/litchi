@@ -158,9 +158,7 @@ pub(super) fn emit(out: &mut Out, file: &File, _bytes: usize) {
         FileFormat::Xlsb => xlsb_near(&out.items, reserve, limits.max_snapshot_bytes()),
 
         #[cfg(feature = "docx")]
-        FileFormat::Docx => {
-            super::docx::metadata_near(&out.items[..position], reserve, before - position, _bytes)
-        },
+        FileFormat::Docx => super::docx::metadata_near(out, reserve, position, _bytes),
         #[cfg(feature = "xlsx")]
         FileFormat::Xlsx => super::xlsx::metadata_near(&out.items, reserve),
         #[cfg(feature = "pptx")]

@@ -82,12 +82,13 @@ impl Edit {
         if self.same_assignments && self.steps.len() == 1 && self.steps[0].op == "worksheet.edit" {
             return Ok(());
         }
-        // Only a standalone replacement or removal has already published
-        // all its maps. A later edit can invalidate any staged projection.
+        // Rule replacements and removals publish their own maps. Name edits
+        // rewrite both predicates without changing any assignments. Deriving
+        // new maps here would also fork shared flat automatic styles.
         if let [step] = self.steps.as_slice()
             && matches!(
                 step.op.as_str(),
-                "conditional-format.remove" | "conditional-format.set"
+                "conditional-format.remove" | "conditional-format.set" | "definition.edit"
             )
         {
             return Ok(());

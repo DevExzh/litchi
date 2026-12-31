@@ -55,12 +55,27 @@ fn span(cell: Node<'_>, name: &str) -> usize {
         .max(1)
 }
 
+// Writer gives each copy of a repeated cell an address of its own.
+fn copies(cell: Node<'_>, spare: &mut usize) -> usize {
+    let n = if cell.start_tag().contains("columns-repeated") {
+        cell.raw_attribute(Ns::Table, "number-columns-repeated")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(1)
+            .clamp(1, *spare + 1)
+    } else {
+        1
+    };
+    *spare -= n - 1;
+    n
+}
+
 impl Grid {
     fn build(body: Body<'_>) -> Self {
         let mut grid = Self {
             places: vec![0; body.tree().len()],
             ..Self::default()
         };
+        let mut spare = 1_000_000;
         for node in body.nodes().filter(|n| n.kind() == Kind::Table) {
             let mut table = Table {
                 name: node
@@ -81,6 +96,7 @@ impl Grid {
                 for (stored, cell) in node
                     .children()
                     .filter(|c| matches!(c.kind(), Kind::Cell | Kind::CoveredCell))
+                    .flat_map(|cell| std::iter::repeat_n(cell, copies(cell, &mut spare)))
                     .enumerate()
                 {
                     let covered = cell.kind() == Kind::CoveredCell;
@@ -114,7 +130,10 @@ impl Grid {
                         ..at
                     };
                     grid.cells.push((Area { first: at, last }, cell.id()));
-                    grid.places[cell.id().0 as usize] = grid.cells.len() as u32;
+                    let place = &mut grid.places[cell.id().0 as usize];
+                    if *place == 0 {
+                        *place = grid.cells.len() as u32;
+                    }
                     cells.push(cell.id());
                 }
                 table.rows.push(cells);
@@ -131,6 +150,12 @@ impl Grid {
     }
     pub(super) fn address(&self, id: NodeId) -> Option<Area> {
         self.place(id).map(|place| self.cells[place].0)
+    }
+    /// The addresses of all copies of a cell.
+    pub(super) fn addresses(&self, id: NodeId) -> impl Iterator<Item = Area> {
+        let from = self.place(id).unwrap_or(self.cells.len());
+        let copies = self.cells[from..].iter();
+        copies.take_while(move |c| c.1 == id).map(|c| c.0)
     }
     fn place(&self, id: NodeId) -> Option<usize> {
         (*self.places.get(id.0 as usize)? as usize).checked_sub(1)
@@ -406,6 +431,71 @@ impl Node<'_> {
             .copied()
             .filter(|level| *level != 0)
             .map(|level| level as usize)
+    }
+}
+
+/// The place of a table cell among all cells of the document.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct CellPlace(Area);
+
+/// The places that a Writer formula reads.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct FormulaReads {
+    areas: Vec<Area>,
+    tables: Vec<NodeId>,
+}
+
+impl FormulaReads {
+    /// Whether the formula reads the cell at `place`.
+    #[must_use]
+    pub fn contains(&self, place: CellPlace) -> bool {
+        self.areas.iter().any(|area| area.contains(place.0))
+    }
+
+    /// The first cell of each other table that the formula names.
+    #[must_use]
+    pub fn tables(&self) -> &[NodeId] {
+        &self.tables
+    }
+}
+
+impl Node<'_> {
+    /// The place that a formula can name for this cell.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cell_place(self) -> Option<CellPlace> {
+        Grid::of(self.body()).address(self.id()).map(CellPlace)
+    }
+
+    /// The places that `expression` reads when it stands in this cell.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn formula_reads(self, expression: &str) -> FormulaReads {
+        let grid = Grid::of(self.body());
+        let Some(at) = grid.address(self.id()) else {
+            return FormulaReads::default();
+        };
+        let references = expression.split('<').skip(1);
+        let areas: Vec<_> = references
+            .filter_map(|s| grid.area(at.first.table, s.split_once('>')?.0))
+            .collect();
+        let mut tables: Vec<_> = areas.iter().map(|area| area.first.table).collect();
+        tables.sort_unstable();
+        tables.dedup();
+        let tables = tables.into_iter().filter(|table| *table != at.first.table);
+        let tables = tables.filter_map(|table| {
+            grid.cell(Address {
+                table,
+                row: 0,
+                col: 0,
+            })
+        });
+        FormulaReads {
+            tables: tables.collect(),
+            areas,
+        }
     }
 }
 

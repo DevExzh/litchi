@@ -2,21 +2,24 @@
 //! identities owned by a copied element are rewritten.
 mod identity;
 mod notes;
+mod stories;
 pub(in crate::format::docx) use identity::Reserved;
+use stories::{Owner, Paste};
 
 use super::super::{
     Docx, DocxEditor, Kind, Node,
-    control::Ids,
+    control::{Ancestors, Ids},
     element::{path_with, run_locations, structural_path},
     main_part::splice,
     nav::Nav,
     nested::{block_anchor, parent_node, sibling_position, visible_child},
     node::Value,
+    story::added_position,
     write::Commit,
 };
 use super::transfer::refusal;
 use super::{fragments::compatible_scopes, resolve_path};
-use crate::{IntoTarget as _, NewNode, PathArg, Result, transaction::SemanticLimits};
+use crate::{IntoTarget as _, NewNode, PathArg, Placement, Result, transaction::SemanticLimits};
 use litchi_core::{Position, selector::Path};
 use litchi_docx::document::{ElementAnchor, ElementPath, ElementStep};
 use litchi_ooxml_common::mce::InScopeNamespaces;
@@ -44,6 +47,12 @@ impl Docx {
                 refusal("choose a drawing in its own direct run, or copy its entire paragraph")
             })
         };
+        let block = matches!(kind, Kind::Paragraph | Kind::Table);
+        let (donor, receiver) = if block {
+            (Owner::of(&original)?, Owner::of(parent)?)
+        } else {
+            (Owner::Main, Owner::Main)
+        };
         let path = if drawing {
             let p = structural_path(&parent_node(self, &original)?)?;
             let ordinal = original
@@ -57,29 +66,73 @@ impl Docx {
                 slots.get(ordinal).copied().flatten(),
             )?))
         } else {
-            structural_path(&original)?
+            donor.path(&original)?
         };
-        if matches!(kind, Kind::Paragraph | Kind::Table | Kind::Sdt) && parent.kind != Kind::Body {
-            return Err(refusal(
-                "copy this block to the document body or use Word for another destination",
-            ));
+        let container = receiver.path(parent)?;
+        if block && parent.kind == Kind::Sdt {
+            if matches!(container.steps(), [.., ElementStep::Paragraph(_), _]) {
+                return Err(refusal(
+                    "choose a block content control instead of an inline control",
+                ));
+            }
+            let control = parent
+                .own_block()
+                .ok_or_else(|| refusal("choose a block content control"))?
+                .indexed()?
+                .content_control()
+                .ok_or_else(|| refusal("choose a block content control"))?;
+            Ancestors {
+                adding: false,
+                structural: true,
+                bound: false,
+            }
+            .visit(&control)?;
         }
-        let container = if parent.kind == Kind::Body {
-            ElementPath::body()
-        } else {
-            structural_path(parent)?
-        };
         let (anchor, ordinal) = match (kind, &parent.value) {
-            (Kind::Paragraph | Kind::Table | Kind::Sdt, _) if parent.kind == Kind::Body => {
+            (Kind::Paragraph | Kind::Table | Kind::Sdt, _)
+                if parent.kind == Kind::Body
+                    || (block
+                        && matches!(
+                            parent.kind,
+                            Kind::Cell
+                                | Kind::Sdt
+                                | Kind::TextBox
+                                | Kind::Header
+                                | Kind::Footer
+                                | Kind::Footnote
+                                | Kind::Endnote
+                        )) =>
+            {
                 if kind == Kind::Sdt && matches!(path.steps(), [.., ElementStep::Paragraph(_), _]) {
                     return Err(refusal(
                         "choose a block content control to copy into the body",
                     ));
                 }
-                (
-                    block_anchor(self, parent, &container, node.placement(), None)?,
-                    None,
-                )
+                let anchor = match node.placement() {
+                    Some(p @ (Placement::Before(target) | Placement::After(target)))
+                        if !matches!(receiver, Owner::Main) =>
+                    {
+                        let sibling = resolve_path(self, target)?;
+                        if path_with(&parent_node(self, &sibling)?, None) != path_with(parent, None)
+                        {
+                            return Err(refusal("choose an anchor in the receiving story"));
+                        }
+                        let (owner, step) = receiver
+                            .path(&sibling)?
+                            .split_last()
+                            .ok_or_else(|| refusal("select a sibling block"))?;
+                        if owner != container {
+                            return Err(refusal("choose a direct sibling block"));
+                        }
+                        if matches!(p, Placement::Before(_)) {
+                            ElementAnchor::Before(step)
+                        } else {
+                            ElementAnchor::After(step)
+                        }
+                    },
+                    _ => block_anchor(self, parent, &container, node.placement(), None)?,
+                };
+                (anchor, None)
             },
             (Kind::Row, Value::Table(_)) => {
                 if path
@@ -148,40 +201,30 @@ impl Docx {
             },
             _ => {
                 return Err(refusal(
-                    "copy a paragraph, table or block control to the body, a run, link or object to a paragraph or a row within its table",
+                    "copy a block into a block container, a run, link or object to a paragraph or a row within its table",
                 ));
             },
         };
         let xml = snapshot.shared_xml()?;
-        let mut plan = identity::Copy::default();
-        let (span, at, raw, [left, right]) = snapshot.copy_slot(&path, &container, anchor)?;
-        let scope = |at| {
-            InScopeNamespaces::at_offset(&xml, at, &Default::default())
-                .map_err(litchi_docx::Error::from)
-        };
-        let source = scope(span.start)?;
-        if !compatible_scopes(&source, &scope(at)?, &xml[span.clone()], &[]) {
-            return Err(refusal(
-                "choose a copy destination with the same namespace bindings",
-            ));
-        }
+        let origin = donor.source(self, &snapshot)?;
+        let span = origin.copy_range(&path)?;
+        let source =
+            InScopeNamespaces::at_offset(origin.xml_bytes(), span.start, &Default::default())
+                .map_err(litchi_docx::Error::from)?;
+        let mut plan = identity::Copy::new(&donor, &receiver);
         let mut fragment = plan.duplicate(
             self,
             &xml,
-            &xml[span],
+            &origin.xml_bytes()[span],
             &source,
-            snapshot.word_namespace(),
+            origin.word_namespace(),
             kind,
         )?;
-        // Word joins consecutive tables into one on open.
-        if left || right {
-            let separator = format!(r#"<w:p xmlns:w="{}"/>"#, snapshot.word_namespace());
-            if left {
-                fragment.splice(0..0, separator.bytes());
-            }
-            if right {
-                fragment.extend_from_slice(separator.as_bytes());
-            }
+        if !matches!((&donor, &receiver), (Owner::Main, Owner::Main)) {
+            fragment = source
+                .make_self_contained(&fragment, &Default::default())
+                .map_err(litchi_docx::Error::from)?
+                .into_owned();
         }
         if let Some(graph) = &plan.graph {
             let original = self.property_package()?;
@@ -193,21 +236,33 @@ impl Docx {
             {
                 plan.bytes += part.payload_len()? + part.rels().to_xml().len();
             }
-            plan.bytes += before.main_document_part()?.rels().to_xml().len()
-                + after.main_document_part()?.rels().to_xml().len();
+            let target = match receiver.part() {
+                Some(name) => name,
+                None => before.main_document_part()?.partname(),
+            };
+            plan.bytes += before.get_part(target)?.rels().to_xml().len()
+                + after.get_part(target)?.rels().to_xml().len();
         }
-        let after = splice(
-            &xml,
-            vec![(at..at, fragment)],
-            budget.saturating_sub(plan.bytes),
-        )?;
+        let mut stories = Vec::new();
+        let (after, raw) = Paste {
+            step: *path
+                .steps()
+                .last()
+                .ok_or_else(|| refusal("select a block to copy"))?,
+            parent: &container,
+            anchor,
+            bytes: fragment,
+            scope: matches!((&donor, &receiver), (Owner::Main, Owner::Main)).then_some(&source),
+            budget: budget.saturating_sub(plan.bytes),
+        }
+        .apply(self, &snapshot, &receiver, &mut stories)?;
         self.edit_policy()?;
         let commit = self
             .publish_parts(
                 (xml, after),
-                1,
+                usize::from(stories.is_empty()),
                 false,
-                Vec::new(),
+                stories,
                 budget,
                 (plan.graph, Some(&snapshot)),
             )?
@@ -217,6 +272,7 @@ impl Docx {
         }
         let position = match ordinal {
             Some(p) => p,
+            None if !matches!(receiver, Owner::Main) => added_position(parent, kind, raw)?,
             None => visible_child(self, commit.file(), parent, kind, raw)?,
         };
         let added = path_with(parent, Some((kind, position)));
