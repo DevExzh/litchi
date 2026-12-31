@@ -37,13 +37,14 @@ fn declarations_resolve_ids_and_exclude_review_comments_from_text() {
     assert_eq!(doc.get("/").unwrap().view().children().count(), 6);
     assert_eq!(doc.query("revision[@author=Ada]").unwrap().count(), 2);
     assert_eq!(doc.query("revision[@type=format]").unwrap().count(), 1);
+    assert_eq!(doc.query("revision[@id=new]").unwrap().count(), 1);
     assert_eq!(text(&doc, "/revision[1]"), "o&ld");
     assert_eq!(
         prop(&doc, "/revision[1]", "date").as_deref(),
         Some("2026-01-02T10:15:00")
     );
-    assert_eq!(text(&doc, "/revision[@id=new]"), "new");
-    assert_eq!(text(&doc, "/revision[@author=Bob]"), "word");
+    assert_eq!(text(&doc, "/revision[@ID=new]"), "new");
+    assert_eq!(text(&doc, "/revision[@AUTHOR=Bob]"), "word");
     assert_eq!(text(&doc, "/body/p[1]"), "First new word here");
     let dump = doc.dump().unwrap();
     assert_eq!(
@@ -191,4 +192,45 @@ fn edits_beside_markers_retain_the_original_range_and_format() {
         text(&review(&file, "/revision", "reject"), "/body/p[1]"),
         "Édited longer o&ld word elsewhere"
     );
+}
+
+#[test]
+fn a_rejected_insertion_changes_the_input_of_a_writer_formula() {
+    let table = super::flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell office:value-type="float" office:value="10"><text:p>1<text:change-start text:change-id="new"/>0<text:change-end text:change-id="new"/></text:p></table:table-cell><table:table-cell table:formula="ooow:&lt;A1&gt;*2" office:value-type="float" office:value="20"><text:p>20</text:p></table:table-cell></table:table-row>"#,
+    );
+    let xml = String::from_utf8(table.to_bytes().unwrap())
+        .unwrap()
+        .replace("<office:text>", &format!("<office:text>{CHANGES}"));
+    let file = super::open_bytes(xml.into_bytes()).unwrap();
+    let a = "/body/tbl[1]/tr[1]/tc[1]";
+    let b = "/body/tbl[1]/tr[1]/tc[2]";
+    let accepted = review(&file, "/revision[2]", "accept");
+    assert_eq!(prop(&accepted, b, "value").as_deref(), Some("20"));
+    let rejected = review(&file, "/revision[2]", "reject");
+    assert_eq!(text(&rejected, a), "1");
+    assert_eq!(prop(&rejected, a, "value"), None);
+    assert_eq!(prop(&rejected, b, "value"), None);
+    assert!(prop(&rejected, b, "formula").is_some());
+}
+
+#[test]
+fn protected_changes_keep_their_markers_and_name_the_action() {
+    let xml = CHANGES.replace(
+        "<text:tracked-changes ",
+        r#"<text:tracked-changes text:protection-key="YWJj" "#,
+    );
+    let file = document(BOLD, &format!("{xml}{BODY}"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let item = set("/revision", &[("AcTion", "accept")]);
+        let result = file.batch_with(&[item], &opts).unwrap();
+        let ItemResult::Applied(applied) = &result.value()[0] else {
+            panic!("action should be skipped")
+        };
+        assert_eq!(applied.warnings[0].property_wire(), Some("AcTion"));
+        assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
 }

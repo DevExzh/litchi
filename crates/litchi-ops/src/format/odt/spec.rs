@@ -287,6 +287,10 @@ impl ElementKind for Kind {
         }
     }
 
+    fn public_identity(self, key: &str) -> bool {
+        self == Self::Revision && key.eq_ignore_ascii_case("id")
+    }
+
     fn ordinal(self) -> u8 {
         self as u8
     }

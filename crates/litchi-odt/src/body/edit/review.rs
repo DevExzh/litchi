@@ -54,6 +54,9 @@ fn restore(deletion: &str, parent: Node<'_>) -> Result<String> {
     if para(last_name) {
         let (tag, text) = split(&inner[last.clone()]);
         if first != last {
+            if xml::tag_name(tag) != xml::tag_name(parent.start_tag()) {
+                return Err(unsupported());
+            }
             out.push_str(&inner[start..last.start]);
             out.push_str(&open_form(tag));
         }
@@ -122,6 +125,9 @@ struct Selected<'a> {
 fn fragment(value: &str) -> Result<AuthoredXmlFragment> {
     use quick_xml::events::Event;
     let mut out = AuthoredXmlFragment::deletion();
+    if value.is_empty() {
+        return Ok(out);
+    }
     let mut reader = quick_xml::Reader::from_str(value);
     reader.config_mut().allow_unmatched_ends = true;
     reader.config_mut().check_end_names = false;
@@ -134,6 +140,7 @@ fn fragment(value: &str) -> Result<AuthoredXmlFragment> {
             Event::Eof => break,
             Event::Start(_) => AuthoredXmlFragment::start_tag(token),
             Event::End(_) => AuthoredXmlFragment::end_tag(token),
+            Event::Text(_) if token == " " => AuthoredXmlFragment::text("&#32;"),
             Event::Text(_) | Event::GeneralRef(_) => AuthoredXmlFragment::text(token),
             _ => AuthoredXmlFragment::markup(token),
         };
@@ -208,12 +215,20 @@ impl BodyEdits {
             let Some(Some(change)) = selected.get_mut(id.as_ref()) else {
                 continue;
             };
+            if reject && change.found && change.kind == ChangeType::Deletion {
+                return Err(unsupported());
+            }
             change.found = true;
             if !reject {
                 self.replace_revision(body, span, "")?;
                 continue;
             }
             let parent = body.node(*parent).ok_or_else(unsupported)?;
+            // Review changes the displayed scalar only when rejecting
+            // inserted or deleted text. Keep cached results on acceptance.
+            if change.kind != ChangeType::FormatChange {
+                self.changed_input(parent);
+            }
             let paragraph = |node: Node<'_>| matches!(node.kind(), Kind::Paragraph | Kind::Heading);
             let replacement = match (change.kind, xml::tag_name_local(name.as_bytes())) {
                 (ChangeType::Deletion, b"change") if *direct => {
@@ -253,13 +268,13 @@ impl BodyEdits {
                             for n in first.id().0 + 1..parent.id().0 {
                                 let node = body.node(NodeId(n)).ok_or_else(unsupported)?;
                                 if paragraph(node) && !node.content_range().is_empty() {
+                                    self.changed_input(node);
                                     self.replace_revision(body, node.content_range(), "")?;
                                 }
                             }
                             span.start = parent.content_range().start;
                         } else if parent.parent().is_some_and(|p| p.id() == first.id())
-                            && span.end > parent.content_range().start
-                            && inner.ends_with(parent.start_tag())
+                            && start.end + inner.len() == parent.content_range().start
                         {
                             self.replace_revision(body, span, parent.start_tag())?;
                             continue;
