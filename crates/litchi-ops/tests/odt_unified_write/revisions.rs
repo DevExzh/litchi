@@ -165,3 +165,30 @@ fn writer_inserts_a_table_from_the_body_to_the_next_paragraph() {
     assert_eq!(text(&result, "/body/p[1]"), "keep");
     assert_eq!(result.query("table").unwrap().count(), 0);
 }
+
+#[test]
+fn edits_beside_markers_retain_the_original_range_and_format() {
+    let mut file = tracked();
+    for (target, value) in [
+        ("/body/p[1]/r[1]", "Next "),
+        ("/body/p[1]", "Édited longer new word here"),
+        ("/body/p[1]", "Édited longer new word elsewhere"),
+    ] {
+        file = reopen(
+            &file
+                .set(target, Props::from_wire([("text", value)]))
+                .unwrap_or_else(|e| panic!("{target} {value} {:?}", std::error::Error::source(&e))),
+        );
+        assert_eq!(text(&file, "/revision[2]"), "new");
+        assert_eq!(text(&file, "/revision[3]"), "word");
+        assert!(
+            String::from_utf8(file.to_bytes().unwrap())
+                .unwrap()
+                .contains("text:style-name=\"B\"")
+        );
+    }
+    assert_eq!(
+        text(&review(&file, "/revision", "reject"), "/body/p[1]"),
+        "Édited longer o&ld word elsewhere"
+    );
+}

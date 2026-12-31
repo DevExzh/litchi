@@ -286,4 +286,69 @@ impl BodyEdits {
         }
         Ok(())
     }
+    /// A change mark belongs to the unchanged text beside the replacement. A
+    /// longer prefix must move the mark, including the formatting inside it.
+    pub(super) fn edit_adjacent(
+        &mut self,
+        target: Node<'_>,
+        text: &str,
+        kept: &[super::Kept],
+    ) -> Result<bool> {
+        let body = target.body();
+        let Some(index) = &body.tree.revisions else {
+            return Ok(false);
+        };
+        if !matches!(
+            target.kind(),
+            Kind::Paragraph | Kind::Heading | Kind::Span | Kind::Hyperlink
+        ) {
+            return Ok(false);
+        }
+        let range = target.content_range();
+        let at = index
+            .markers
+            .partition_point(|(span, _, _)| span.end as usize <= range.start);
+        let marks = index.markers[at..]
+            .iter()
+            .take_while(|(span, _, _)| (span.start as usize) < range.end);
+        let mut first = None;
+        let mut last = None;
+        for (span, parent, direct) in marks {
+            if *parent != target.id() || !direct {
+                return Ok(false);
+            }
+            first.get_or_insert(span.start as usize);
+            last = Some(span.start as usize);
+        }
+        let (Some(first), Some(last)) = (first, last) else {
+            return Ok(false);
+        };
+        let Some(left) = kept.iter().find(|m| m.range.start == first) else {
+            return Ok(false);
+        };
+        let Some(right) = kept.iter().find(|m| m.range.start == last) else {
+            return Ok(false);
+        };
+        let old = target.text()?;
+        let byte = |n| old.char_indices().nth(n).map_or(old.len(), |(i, _)| i);
+        if old == text {
+            return Ok(true);
+        }
+        let (range, replacement) = if let Some(prefix) =
+            text.strip_suffix(&old[byte(left.offset)..])
+            && kept.first() == Some(left)
+        {
+            (range.start..first, prefix)
+        } else if let Some(suffix) = text.strip_prefix(&old[..byte(right.offset)])
+            && kept.last() == Some(right)
+        {
+            (right.range.end..range.end, suffix)
+        } else {
+            return Ok(false);
+        };
+        let mut bytes = String::new();
+        xml::encode_text(&mut bytes, body.prefixes(), replacement);
+        self.replace_revision(body, range, &bytes)?;
+        Ok(true)
+    }
 }

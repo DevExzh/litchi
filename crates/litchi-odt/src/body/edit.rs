@@ -545,6 +545,10 @@ impl BodyEdits {
             ));
         }
         let kept = super::kept::plan(target)?;
+        if !kept.is_empty() && self.edit_adjacent(target, &text, &kept)? {
+            self.changed_input(target);
+            return Ok(());
+        }
         self.claim(body, id, target.range(), Claim::Whole)?;
         let edit = self.edit_mut(id);
         edit.text = Some(text);
