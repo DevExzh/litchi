@@ -807,10 +807,6 @@ const CORE_FORMATS: &[(FormatKey, PropSpec)] = &[
     ),
     (FormatKey::Preset, write_only("preset", ValueType::Text)),
     (
-        FormatKey::ColorRule,
-        write_only(rules::KEY, ValueType::Text),
-    ),
-    (
         FormatKey::ReferenceLine,
         read_write(reference::KEY, ValueType::Text),
     ),
@@ -820,8 +816,8 @@ const DETAIL_START: usize = TEXT_START + formatting::ROWS.len();
 
 /// Keep the published formatting indices. New axis shortcuts follow the
 /// existing series and core options.
-pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); DETAIL_START + points::COUNT] = {
-    let mut props = [SERIES_AND_AXIS[0]; DETAIL_START + points::COUNT];
+pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); DETAIL_START + points::COUNT + 1] = {
+    let mut props = [SERIES_AND_AXIS[0]; DETAIL_START + points::COUNT + 1];
     let mut i = 0;
     while i < props.len() {
         props[i] = if i < SERIES_KEYS {
@@ -832,8 +828,13 @@ pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); DETAIL_START + points::C
             SERIES_AND_AXIS[i - CORE_FORMATS.len()]
         } else if i < DETAIL_START {
             formatting::ROWS[i - TEXT_START]
-        } else {
+        } else if i < DETAIL_START + points::COUNT {
             points::row(i - DETAIL_START)
+        } else {
+            (
+                FormatKey::ColorRule,
+                write_only(rules::KEY, ValueType::Text),
+            )
         };
         i += 1;
     }

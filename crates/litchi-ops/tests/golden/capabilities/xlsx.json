@@ -3045,12 +3045,6 @@
           "set": true,
           "get": false
         },
-        "colorrule": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": false
-        },
         "referenceline": {
           "type": "string",
           "add": true,
@@ -3656,6 +3650,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "colorrule": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "series1": {
           "type": "string",

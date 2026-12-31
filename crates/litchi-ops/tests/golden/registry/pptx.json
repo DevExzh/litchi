@@ -4780,15 +4780,6 @@
           "set": true,
           "get": false
         },
-        "colorrule": {
-          "type": "string",
-          "aliases": [
-            "conditionalcolor"
-          ],
-          "add": true,
-          "set": true,
-          "get": false
-        },
         "referenceline": {
           "type": "string",
           "aliases": [
@@ -5401,6 +5392,15 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "colorrule": {
+          "type": "string",
+          "aliases": [
+            "conditionalcolor"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
         },
         "series1": {
           "type": "string",
