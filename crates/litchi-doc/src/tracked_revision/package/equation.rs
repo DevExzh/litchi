@@ -268,7 +268,14 @@ impl RevisionEditor {
     /// overwrite it with zeros so that no other Data offset moves. A block
     /// another character also shows, or one that does not fit the stream,
     /// is kept.
-    fn release_picture_block(&mut self, offset: u32) -> Result<()> {
+    pub(crate) fn release_picture_block(&mut self, offset: u32) -> Result<()> {
+        if self.picture_references(offset)? <= 1 {
+            self.erase_picture_block(offset)?;
+        }
+        Ok(())
+    }
+
+    fn erase_picture_block(&mut self, offset: u32) -> Result<()> {
         let start = usize::try_from(offset).map_err(|_error| corrupted("Data offset overflow"))?;
         let Some(length) = self
             .data()
@@ -282,7 +289,7 @@ impl RevisionEditor {
         let Some(end) = start.checked_add(length) else {
             return Ok(());
         };
-        if length < 4 || end > self.data().len() || self.picture_references(offset)? > 1 {
+        if length < 4 || end > self.data().len() {
             return Ok(());
         }
         if end == self.data().len() {
@@ -321,6 +328,59 @@ impl RevisionEditor {
     /// separators, whose location is a storage number instead.
     fn picture_references(&self, offset: u32) -> Result<usize> {
         self.characters_located_at(offset, false)
+    }
+
+    /// Check all deleted picture offsets together against the surviving
+    /// pieces of every story. A copied paragraph can share a PICF.
+    pub(crate) fn release_block_pictures(
+        &mut self,
+        source: &Self,
+        range: crate::CpRange,
+    ) -> Result<()> {
+        if range.is_empty() || source.data().is_empty() {
+            return Ok(());
+        }
+        let location = |group: &[u8]| -> Result<Option<u32>> {
+            let sprms = strict_sprms(group)?;
+            if sprms
+                .iter()
+                .any(|s| s.opcode == SPRM_C_F_OLE2 && s.operand_bytes() != [0])
+            {
+                return Ok(None);
+            }
+            sprms
+                .iter()
+                .rev()
+                .find(|s| s.opcode == SPRM_C_PIC_LOCATION)
+                .map(|s| super::u32_at(s.operand_bytes(), 0))
+                .transpose()
+        };
+        let mut removed = std::collections::HashSet::new();
+        for group in source.character_groups(range.start, range.end)? {
+            if let Some(offset) = location(group)?
+                && source.picture_shape_id(offset).is_some()
+            {
+                removed.insert(offset);
+            }
+        }
+        if removed.is_empty() {
+            return Ok(());
+        }
+        let mut pieces = super::pieces::Pieces::new(&self.pieces);
+        for run in &self.chpx {
+            if let Some(offset) = location(&run.grpprl)?
+                && removed.contains(&offset)
+                && pieces.covering(run.start, run.end)?.next().is_some()
+            {
+                removed.remove(&offset);
+            }
+        }
+        let mut offsets: Vec<_> = removed.into_iter().collect();
+        offsets.sort_unstable();
+        for offset in offsets.into_iter().rev() {
+            self.erase_picture_block(offset)?;
+        }
+        Ok(())
     }
 
     /// A cached preview points into Data. Only the enclosing field's OLE
