@@ -367,7 +367,7 @@ pub(crate) fn write_equation_streams(
     native: &[u8],
 ) -> std::result::Result<(), litchi_cfb::OleError> {
     let mut stream = |name, bytes: &[u8]| match storage {
-        Some(id) => writer.create_stream(&["ObjectPool", id, name], bytes),
+        Some(id) => writer.append_new_stream(&["ObjectPool", id, name], bytes.to_vec()),
         None => writer.create_stream(&[name], bytes),
     };
     stream(COMP_OBJ_STREAM, &comp_obj(kind))?;

@@ -316,3 +316,12 @@ fn mixed_sink_failure_is_reported_as_the_typed_io_error() {
         }
     }
 }
+
+#[test]
+fn fresh_streams_use_the_same_directory_collision_checks() {
+    let mut writer = OleWriter::new();
+    assert!(writer.append_new_stream(&[], Vec::new()).is_err());
+    writer.append_new_stream(&["Pool", "A"], vec![1]).unwrap();
+    writer.append_new_stream(&["Pool", "A"], vec![2]).unwrap();
+    assert!(writer.write_to(&mut Cursor::new(Vec::new())).is_err());
+}
