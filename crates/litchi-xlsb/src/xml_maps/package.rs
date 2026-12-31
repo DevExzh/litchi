@@ -20,8 +20,8 @@ use crate::package::error::{Error, Result};
 
 pub(crate) const WORKSHEET_CONTENT_TYPE: &str = "application/vnd.ms-excel.worksheet";
 const TABLE_CONTENT_TYPE: &str = "application/vnd.ms-excel.table";
-const SINGLE_CELLS_CONTENT_TYPE: &str = "application/vnd.ms-excel.tableSingleCells";
-const SINGLE_CELLS_REL: &str =
+pub(crate) const SINGLE_CELLS_CONTENT_TYPE: &str = "application/vnd.ms-excel.tableSingleCells";
+pub(crate) const SINGLE_CELLS_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableSingleCells";
 const MAX_ROW: u32 = 1_048_575;
 const MAX_COLUMN: u32 = 16_383;
@@ -66,7 +66,7 @@ pub(crate) fn read_with_limits(
         }
         let parsed =
             litchi_ooxml_common::spreadsheet_xml_maps::parse_xml_map_info_with_conformance(
-                part.blob(),
+                &crate::package::utils::xml_for_scan(part.blob())?,
                 &limits.xml_maps,
             )
             .map_err(Error::Common)?;

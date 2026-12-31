@@ -114,8 +114,8 @@ fn sheet_name(file: &File, path: &str) -> String {
 }
 
 fn sheet_names(file: &File) -> Vec<String> {
-    (1..=4)
-        .filter_map(|position| {
+    (1..)
+        .map_while(|position| {
             let path = format!("/sheet[{position}]");
             file.find(&path)
                 .ok()
@@ -537,27 +537,119 @@ fn sheet_removal_collects_its_comments_and_vml() {
 }
 
 #[test]
-fn separate_chart_title_groups_are_unsupported_for_catalog_edits() {
-    for bytes in [
-        &include_bytes!("../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb")[..],
-        &include_bytes!(
-            "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
-        )[..],
-    ] {
-        let file = open_owner(bytes, false);
-        for error in [
-            file.add(
-                "/",
-                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
-            )
-            .unwrap_err(),
-            file.move_to(FIRST, litchi_ops::Placement::End).unwrap_err(),
-            file.swap(FIRST, SECOND).unwrap_err(),
-        ] {
-            assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+fn excel_groups_worksheet_and_chart_titles_independently_of_tab_order() {
+    use litchi_ops::batch;
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let items = batch::from_bytes(
+        br#"[
+            {"command":"add","parent":"/","type":"sheet","before":"/sheet[2]","props":{"name":"Added"}},
+            {"command":"move","path":"/sheet[3]","before":"/sheet[2]"},
+            {"command":"swap","path":"/sheet[2]","path2":"/sheet[3]"},
+            {"command":"set","path":"/sheet[2]","props":{"name":"Input"}},
+            {"command":"move","path":"/sheet[1]","after":"/sheet[3]"},
+            {"command":"remove","path":"/sheet[3]"},
+            {"command":"remove","path":"/sheet[2]"},
+            {"command":"remove","path":"/sheet[1]"}
+        ]"#,
+        &batch::SourceLimits::default(),
+    ).unwrap();
+    let chart = "Sales chart";
+    let orders: &[&[&str]] = &[
+        &[chart, "Added", "Sheet1", "Sheet2"],
+        &[chart, "Sheet2", "Sheet1"],
+        &[chart, "Sheet2", "Sheet1"],
+        &[chart, "Input", "Sheet2"],
+        &["Sheet1", "Sheet2", chart],
+        &[chart, "Sheet1"],
+        &[chart, "Sheet2"],
+        &["Sheet1", "Sheet2"],
+    ];
+    let part = |name: &str| litchi_opc::PackURI::new(name).unwrap();
+    for eager in [false, true] {
+        let source = open_owner(bytes, eager);
+        // B4 uses Table1[Quantity]. Its structured reference independently
+        // prevents deleting Sheet1 even when the chart can be updated.
+        assert!(source.remove(SECOND).is_err());
+        let unlinked = source.remove("/Sheet2/B4").unwrap();
+        for (item, &expected) in items.iter().zip(orders) {
+            let file = if expected == [chart, "Sheet2"] {
+                &unlinked
+            } else {
+                &source
+            };
+            let original = file.to_bytes().unwrap();
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file
+                    .batch([item], mode)
+                    .unwrap_or_else(|e| panic!("{expected:?}: {e}"));
+                let saved = commit.file().to_bytes().unwrap();
+                let reopened = open_owner(&saved, eager);
+                assert_eq!(sheet_names(&reopened), expected);
+                let package = litchi_xlsb::Package::from_bytes(&saved).unwrap();
+                let opc = package.opc_package();
+                let xml =
+                    |name| std::str::from_utf8(opc.get_part(&part(name)).unwrap().blob()).unwrap();
+                let app = xml("/docProps/app.xml");
+                let mut titles = expected.to_vec();
+                titles.sort_by_key(|&name| name == chart);
+                let actual = app
+                    .split_once("<TitlesOfParts>")
+                    .unwrap()
+                    .1
+                    .split("<vt:lpstr>")
+                    .skip(1)
+                    .map(|s| s.split('<').next().unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, titles);
+                let n = expected.len() - usize::from(expected.contains(&chart));
+                assert!(app.contains(&format!("<vt:i4>{n}</vt:i4>")));
+                assert_eq!(app.contains(">Charts<"), expected.contains(&chart));
+                let chart_path = "/xl/charts/chart1.xml";
+                if !expected.contains(&chart) {
+                    for name in [
+                        chart_path,
+                        "/xl/charts/style1.xml",
+                        "/xl/charts/colors1.xml",
+                        "/xl/chartsheets/sheet1.bin",
+                        "/xl/drawings/drawing1.xml",
+                    ] {
+                        assert!(opc.part_metadata(&part(name)).is_none(), "{name}");
+                    }
+                } else if expected.contains(&"Input") {
+                    assert!(xml(chart_path).contains(">Input!$B$1<"));
+                } else if !expected.contains(&"Sheet1") {
+                    let data = xml(chart_path);
+                    assert_eq!(data.matches("<c:f>#REF!</c:f>").count(), 9);
+                    assert!(data.contains("<c:v>#REF!</c:v>") && data.contains("<c:v>1</c:v>"));
+                    assert!(!data.contains("Apples"));
+                }
+                let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+                assert_eq!(undo.to_bytes().unwrap(), original);
+            }
         }
-        assert_eq!(file.to_bytes().unwrap(), bytes);
     }
+}
+
+#[test]
+fn pivot_chart_titles_follow_worksheet_order() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb");
+    let file = open_owner(bytes, false);
+    let moved = file.move_to(FIRST, litchi_ops::Placement::End).unwrap();
+    let swapped = moved.swap(FIRST, SECOND).unwrap();
+    let added = swapped
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        sheet_names(&added),
+        ["Sheet1", "Sheet2", "Sheet3", "PivotChart007", "Added"]
+    );
 }
 
 #[test]
@@ -706,4 +798,31 @@ fn sheet_dependency_refusals_explain_the_excel_operation() {
     let error = file.remove(SECOND).unwrap_err();
     assert!(error.message().contains("revision tracking"), "{error}");
     assert_eq!(file.to_bytes().unwrap(), revisions);
+}
+
+#[test]
+fn rename_the_only_chart_then_insert_a_worksheet() {
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let source = open_owner(bytes, false);
+    let chart = source.remove(THIRD).unwrap().remove(SECOND).unwrap();
+    assert_eq!(sheet_names(&chart), ["Sales chart"]);
+    let renamed = chart
+        .set(
+            FIRST,
+            Props::new().with(litchi_ops::Key::wire("name"), "Sales"),
+        )
+        .unwrap();
+    let added = renamed
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Data"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(sheet_names(&added), ["Sales", "Data"]);
+    assert_eq!(active_tab_name(&added.to_bytes().unwrap()), "Sales");
+    let again = added.remove(SECOND).unwrap();
+    assert_eq!(sheet_names(&again), ["Sales"]);
 }

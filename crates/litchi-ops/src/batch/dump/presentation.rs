@@ -22,14 +22,38 @@ mod zoom;
 
 #[cfg(feature = "pptx")]
 pub(super) fn metadata_near(items: &[super::BatchItem<'static>], reserve: usize) -> bool {
-    near(items, reserve, 0)
+    history::near(weight(items, reserve, 0))
 }
 
+/// How many of the charts at the end of `items` certainly fit. Each reserve
+/// includes those of the charts before it. The slide images before and after a
+/// chart are part of the ordinary slide bounds.
 #[cfg(feature = "pptx")]
-pub(super) fn near(items: &[super::BatchItem<'static>], reserve: usize, charts: usize) -> bool {
+pub(super) fn charts_fit(items: &[super::BatchItem<'static>], reserves: &[usize]) -> usize {
+    let start = items.len() - reserves.len();
+    let fits = |n: usize| !history::over(weight(&items[..start + n], reserves[n - 1], n));
+    if fits(reserves.len()) {
+        return reserves.len();
+    }
+    let (mut low, mut high) = (0, reserves.len());
+    while high > low + 1 {
+        let middle = low.midpoint(high);
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// The larger history of both modes, or the maximum if a slide or the
+/// number of package parts can be refused before the history is full.
+#[cfg(feature = "pptx")]
+fn weight(items: &[super::BatchItem<'static>], reserve: usize, charts: usize) -> usize {
     [crate::BatchMode::Atomic, crate::BatchMode::BestEffort]
         .into_iter()
-        .any(|mode| {
+        .map(|mode| {
             let mut bytes = reserve;
             // The slide bounds include media, model and preview parts.
             // Allow one relationship part per slide and up to six parts
@@ -40,14 +64,15 @@ pub(super) fn near(items: &[super::BatchItem<'static>], reserve: usize, charts: 
                 if slide.crowded
                     || (charts != 0 && parts > litchi_pptx::opened::Limits::DEFAULT.max_parts())
                 {
-                    return true;
+                    return usize::MAX;
                 }
                 bytes = bytes
                     .saturating_add(slide.history)
                     .saturating_add(slide.parts.saturating_mul(512));
             }
-            history::near(bytes)
+            bytes
         })
+        .fold(0, usize::max)
 }
 
 #[derive(Default)]

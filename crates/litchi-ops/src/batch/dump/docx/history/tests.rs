@@ -675,6 +675,64 @@ fn a_formatted_early_table_does_not_cause_a_trial() {
 }
 
 #[test]
+fn uneven_tables_need_no_trial_for_locale_or_title() {
+    // The first two large cases straddle the history limit. Every other table
+    // loses one empty cell on three rows during replay.
+    let mut source = vec![json!({"command":"meta","dumpVersion":2})];
+    for table in 1..=100 {
+        source.push(json!({"command":"add","parent":"/body","type":"table",
+            "props":{"rows":20,"cols":4}}));
+        for row in 1..=20 {
+            let short = table % 2 == 1 && row % 7 == 1;
+            let path = format!("/body/tbl[{table}]/tr[{row}]");
+            for col in 1..=if short { 3 } else { 4 } {
+                let text = if short {
+                    "a".to_owned()
+                } else {
+                    format!("{}a", row - 1)
+                };
+                source.push(
+                    json!({"command":"add","parent":format!("{path}/tc[{col}]/p[1]"),
+                    "type":"run","props":{"text":text}}),
+                );
+            }
+            if short {
+                source.push(json!({"command":"remove","path":format!("{path}/tc[4]")}));
+            }
+        }
+        source.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
+        if table == 2 {
+            check(&parse(&source), "uneven rows");
+        }
+        if !matches!(table, 94 | 95 | 100) {
+            continue;
+        }
+        let mut out = crate::batch::dump::Out::new(FileFormat::Docx);
+        out.items = parse(&source);
+        let ordinary = out.items.len();
+        out.set("/", crate::Props::from_wire([("locale", "en-US")]));
+        let limit = SemanticLimits::default().max_snapshot_bytes();
+        let steps = steps(&out.items[..ordinary]);
+        if table == 94 {
+            assert!(table_history(&out.items, &steps).1 < limit);
+        } else {
+            assert!(table_history(&out.items, &steps).0 > limit);
+        }
+        REPLAYS.set(0);
+        let fits = fits(&mut out, ordinary, REFERENCES, Selection::Independent);
+        assert_eq!(fits, table == 94);
+        out.items.truncate(ordinary + usize::from(fits));
+        let titled = crate::create(FileFormat::Docx)
+            .unwrap()
+            .set("/metadata", crate::Props::from_wire([("title", "Report")]))
+            .unwrap();
+        crate::batch::dump::metadata::emit(&mut out, &titled, 0);
+        assert_eq!(out.items.len(), ordinary + if fits { 2 } else { 0 });
+        assert_eq!(REPLAYS.get(), 0);
+    }
+}
+
+#[test]
 fn one_chart_beside_plain_paragraphs_needs_no_trial() {
     let mut commands = vec![
         json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"word ".repeat(8)}});
@@ -787,62 +845,4 @@ fn chart_budget_keeps_story_and_series_payloads_out_of_append_groups() {
     let (keep, near) = tail_near(&items[..required], &[1024, usize::MAX], 200_000, false);
     assert_eq!(keep, 1);
     assert!(!near.atomic && !near.best_effort);
-}
-
-#[test]
-fn uneven_tables_need_no_trial_for_locale_or_title() {
-    // The first two large cases straddle the history limit. Every other table
-    // loses one empty cell on three rows during replay.
-    let mut source = vec![json!({"command":"meta","dumpVersion":2})];
-    for table in 1..=100 {
-        source.push(json!({"command":"add","parent":"/body","type":"table",
-            "props":{"rows":20,"cols":4}}));
-        for row in 1..=20 {
-            let short = table % 2 == 1 && row % 7 == 1;
-            let path = format!("/body/tbl[{table}]/tr[{row}]");
-            for col in 1..=if short { 3 } else { 4 } {
-                let text = if short {
-                    "a".to_owned()
-                } else {
-                    format!("{}a", row - 1)
-                };
-                source.push(
-                    json!({"command":"add","parent":format!("{path}/tc[{col}]/p[1]"),
-                    "type":"run","props":{"text":text}}),
-                );
-            }
-            if short {
-                source.push(json!({"command":"remove","path":format!("{path}/tc[4]")}));
-            }
-        }
-        source.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
-        if table == 2 {
-            check(&parse(&source), "uneven rows");
-        }
-        if !matches!(table, 94 | 95 | 100) {
-            continue;
-        }
-        let mut out = crate::batch::dump::Out::new(FileFormat::Docx);
-        out.items = parse(&source);
-        let ordinary = out.items.len();
-        out.set("/", crate::Props::from_wire([("locale", "en-US")]));
-        let limit = SemanticLimits::default().max_snapshot_bytes();
-        let steps = steps(&out.items[..ordinary]);
-        if table == 94 {
-            assert!(table_history(&out.items, &steps).1 < limit);
-        } else {
-            assert!(table_history(&out.items, &steps).0 > limit);
-        }
-        REPLAYS.set(0);
-        let fits = fits(&mut out, ordinary, REFERENCES, Selection::Independent);
-        assert_eq!(fits, table == 94);
-        out.items.truncate(ordinary + usize::from(fits));
-        let titled = crate::create(FileFormat::Docx)
-            .unwrap()
-            .set("/metadata", crate::Props::from_wire([("title", "Report")]))
-            .unwrap();
-        crate::batch::dump::metadata::emit(&mut out, &titled, 0);
-        assert_eq!(out.items.len(), ordinary + if fits { 2 } else { 0 });
-        assert_eq!(REPLAYS.get(), 0);
-    }
 }

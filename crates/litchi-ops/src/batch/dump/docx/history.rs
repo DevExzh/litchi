@@ -147,8 +147,8 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
     (main, spent)
 }
 
-/// The property edit retains a pair of main parts. A story import follows
-/// it, so charge its encoded payload only there, outside the append groups.
+/// A property edit and the import following it each retain a pair of
+/// main parts. The import payload is outside the append groups.
 pub(in crate::batch::dump) fn metadata_near(
     out: &mut super::Out,
     reserve: usize,
@@ -157,36 +157,42 @@ pub(in crate::batch::dump) fn metadata_near(
 ) -> bool {
     let items = &out.items[..position];
     let imports = out.items.len() - position;
-    let overhead = |main| reserve.saturating_add(import(main, imports + 1, stories));
-    let limit = SemanticLimits::default().max_snapshot_bytes();
+    let extra = |main| reserve.saturating_add(import(main, imports + 1, stories));
     let (main, spent) = charge((BLANK, 0), items);
-    if spent.saturating_add(overhead(main)) <= limit {
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    if spent.saturating_add(extra(main)) <= limit {
         return false;
     }
-    let steps = steps(items);
-    let (main, _) = ungrouped(&steps);
-    let extra = overhead(main);
-    if grouped(&steps, BatchMode::Atomic).saturating_add(extra) > limit {
-        let (least, most) = table_history(items, &steps);
-        if least > limit {
-            out.docx_prefix_full = Some(BatchMode::Atomic);
-        }
-        return most.saturating_add(extra) > limit;
+    let (main, atomic, best, full) = costs(items, false);
+    if full {
+        out.docx_prefix_full = Some(BatchMode::Atomic);
     }
-    grouped(&steps, BatchMode::BestEffort).saturating_add(extra) > limit
-        && least_best(&steps) <= limit
+    atomic.max(best).saturating_add(extra(main)) > limit
 }
 
 /// Only a best-effort prefix that can still fit needs an upper bound.
-fn costs(items: &[BatchItem<'_>], cheap: bool) -> (usize, usize, usize) {
+/// The flag says that the items cannot fit in either mode.
+fn costs(items: &[BatchItem<'_>], cheap: bool) -> (usize, usize, usize, bool) {
     let steps = measure_steps(items, if cheap { items.len() } else { 0 });
     let (main, _) = ungrouped(&steps);
-    let best = if least_best(&steps) > SemanticLimits::default().max_snapshot_bytes() {
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    let mut atomic = grouped(&steps, BatchMode::Atomic);
+    let mut best = if least_best(&steps) > limit {
         0
     } else {
         grouped(&steps, BatchMode::BestEffort)
     };
-    (main, grouped(&steps, BatchMode::Atomic), best)
+    // Rows with fewer cells than their table shrink it again. Bound such
+    // tables from both sides before anything is replayed.
+    if !cheap && atomic > limit {
+        let (least, most) = table_history(items, &steps);
+        if least > limit {
+            return (main, usize::MAX, 0, true);
+        }
+        atomic = atomic.min(most);
+        best = best.min(most);
+    }
+    (main, atomic, best, false)
 }
 
 /// An import and the charts follow the last append. Imported blocks can
@@ -206,9 +212,9 @@ pub(in crate::batch::dump) fn tail_near(
     let prefix = &items[..items.len() - imports];
     let limit = SemanticLimits::default().max_snapshot_bytes();
     let (main, spent) = charge((BLANK, 0), prefix);
-    let mut cost = (main, spent, spent);
+    let mut cost = (main, spent, spent, false);
     for pass in 0..=2 {
-        let (main, atomic, best) = cost;
+        let (main, atomic, best, full) = cost;
         let extra = |n: usize| {
             let imported = stories.saturating_add(imports * REFERENCES);
             import(main, imports + n, imported.saturating_mul(n + 1))
@@ -222,9 +228,12 @@ pub(in crate::batch::dump) fn tail_near(
         if !near.atomic && !near.best_effort {
             return (n, near);
         }
+        if full {
+            return (0, false.into());
+        }
         if pass == 2 {
-            // Keep the proven prefix when only the last charts are
-            // uncertain. Otherwise let a trial decide the first chart.
+            // Keep the charts that are proven to fit. A trial would replay
+            // the whole report for optional items.
             let spent = if best_failed {
                 atomic
             } else {
@@ -233,11 +242,7 @@ pub(in crate::batch::dump) fn tail_near(
             let keep = (1..n)
                 .take_while(|&i| spent.saturating_add(extra(i)) <= limit)
                 .count();
-            return if keep > 0 {
-                (keep, false.into())
-            } else {
-                (n, near)
-            };
+            return (keep, false.into());
         }
         cost = costs(prefix, pass == 0);
     }
@@ -671,12 +676,13 @@ fn table_history(items: &[BatchItem<'_>], steps: &[Step]) -> (usize, usize) {
                 std::mem::take(&mut table)
             },
             _ if small == 0 && (outside(item) || item.dump_version.is_some()) => false,
-            // Metadata follows an optional default language setting.
+            // The language and the document properties follow the tables.
             _ if item.command == "set"
-                && item.path.as_deref() == Some("/")
-                && item.props.as_ref().is_some_and(|p| {
-                    p.len() == 1 && p.get(crate::Key::wire("locale")).is_some()
-                }) =>
+                && (item.path.as_deref() == Some("/metadata")
+                    || item.path.as_deref() == Some("/")
+                        && item.props.as_ref().is_some_and(|p| {
+                            p.len() == 1 && p.get(crate::Key::wire("locale")).is_some()
+                        })) =>
             {
                 large += added;
                 false
