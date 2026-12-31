@@ -91,3 +91,14 @@ fn a_zero_revision_parameter_inside_a_deletion_does_not_restore_the_run() {
     );
     assert_eq!(p.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn starred_equations_inside_deletions_are_inert() {
+    for ctl in [r"\*\moMath", r"\*\moMathPara"] {
+        let s = r"{\rtf1 A{\deleted{@{\mr x}}}B{@{\mr y}}C}".replace('@', ctl);
+        let p = Package::from_bytes(s.as_bytes()).unwrap();
+        assert_eq!(p.equation_count(), 1);
+        assert_eq!(p.text(), "ABC");
+        assert_eq!(p.to_bytes().unwrap(), s.as_bytes());
+    }
+}

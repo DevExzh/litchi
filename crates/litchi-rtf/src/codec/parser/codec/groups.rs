@@ -199,7 +199,9 @@ impl<'a> Parser<'a> {
             Some([
                 Token::Control(ControlWord::IgnorableDestination),
                 Token::Control(
-                    ControlWord::Annotation
+                    ControlWord::MathZoneInline
+                        | ControlWord::MathZoneDisplay
+                        | ControlWord::Annotation
                         | ControlWord::AnnotationInitials
                         | ControlWord::AnnotationAuthor
                         | ControlWord::AnnotationRangeStart
