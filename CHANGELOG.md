@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In XLSB workbooks with VBA, insert blank worksheets or remove worksheets without code names. Sheet removal also updates structured table references and direct cell parameters in connections.
+- In XLSB workbooks with VBA, insert blank worksheets or remove worksheets without code names. Sheet removal updates table references and connection parameters. Broken parameter links no longer block later removals, and an unresolved `OFFSET` no longer leaves other formula results stale.
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
 - In ODS, deleting the first row or column of a merged range unmerges the remaining cells. Moving a covered row or column out of the range shortens the merge.
 - In PPT, edit text and formatting inside nested groups. Group frames follow as you move, resize, add or remove drawings. Setting a slide or its copy to Blank now clears an overriding PowerPoint layout.
