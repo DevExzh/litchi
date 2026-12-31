@@ -1043,6 +1043,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Listing the equations of a DOC with very many equations takes seconds instead of minutes.
 - Converting DOCX, ODT and RTF to DOC keeps pictures in footnotes and endnotes, prevents duplicated table cells after pictures, and displays placeable WMF and supported Macintosh PICT images in Word.
 - RTF conversion keeps pictures in headers, footers and table cells, preserves note pictures in DOCX and ODT, and warns about flattened text boxes, omitted pictures and equations.
 - RTF paragraphs and tables stay editable beside tracked paragraph marks and grouped list labels, and removing several rows preserves the font of the next empty paragraph.
