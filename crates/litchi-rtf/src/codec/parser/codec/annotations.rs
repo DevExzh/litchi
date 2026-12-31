@@ -248,6 +248,9 @@ impl Parser<'_> {
                     ));
                 },
                 Some(Token::Control(control)) => {
+                    if matches!(control, ControlWord::Revised(true)) {
+                        self.text_provenance.story_insertions += 1;
+                    }
                     deletion.control(control);
                     self.mark_unknown_syntax()?;
                 },

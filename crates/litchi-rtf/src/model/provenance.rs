@@ -122,8 +122,8 @@ pub(crate) struct TextProvenance {
     pub(crate) removed_field: bool,
     pub(crate) removed_note: bool,
     pub(crate) removed_comment: bool,
-    pub(crate) deletions:
-        std::collections::BTreeMap<crate::review::DeletionStory, Vec<crate::review::DeletedRun>>,
+    pub(crate) story_insertions: u32,
+    pub(crate) deletions: crate::review::deletions::Stories,
 }
 
 /// A visibility run. Offsets are UTF-8 bytes in the current

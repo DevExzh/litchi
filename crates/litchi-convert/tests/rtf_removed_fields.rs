@@ -64,3 +64,21 @@ fn word_shape_field_keeps_only_current_text_and_warns_for_flattening() {
     assert!(xml.contains("LeftRight") && !xml.contains("Old"), "{xml}");
     assert!(out.report.findings_in(Category::Shapes).next().is_some());
 }
+
+#[test]
+fn retained_insertions_without_history_are_reported() {
+    for s in [
+        r"{\header {\revised Header}}",
+        r"{\footnote {\revised Note}}",
+        r"{\field{\*\fldinst PAGE}{\fldrslt {\revised 1}}}",
+    ] {
+        let input = format!(r"{{\rtf1\ansi A{s}B}}");
+        let out = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        assert!(
+            out.report
+                .findings_in(Category::TrackedChanges)
+                .any(|f| format!("{:?}", f.reason).contains("insertion")),
+            "{s}"
+        );
+    }
+}

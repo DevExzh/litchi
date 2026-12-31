@@ -2,7 +2,7 @@
 
 pub(crate) mod annotation;
 pub(crate) mod bookmark;
-mod deletions;
+pub(crate) mod deletions;
 pub(crate) mod editable_region;
 pub(crate) mod move_bookmark;
 pub(crate) mod note_options;

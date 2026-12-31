@@ -241,6 +241,11 @@ impl Parser<'_> {
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
                             scope.observe(Some(token), nested_depth);
+                            if in_result
+                                && matches!(token, Token::Control(ControlWord::Revised(true)))
+                            {
+                                self.text_provenance.story_insertions += 1;
+                            }
                             let before = if in_result {
                                 result.len()
                             } else {

@@ -13,6 +13,41 @@ pub enum DeletionStory {
     Comment(usize),
 }
 
+// Each kind of owner finishes in index order, including nested results.
+// Append to the corresponding sorted vector without sorting the document.
+type Entries = Vec<(DeletionStory, Vec<DeletedRun>)>;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Stories(Option<Box<[Entries; 4]>>);
+
+impl Stories {
+    fn index(owner: DeletionStory) -> usize {
+        match owner {
+            DeletionStory::Field(_) => 0,
+            DeletionStory::HeaderFooter(..) => 1,
+            DeletionStory::Note(_) => 2,
+            DeletionStory::Comment(_) => 3,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub(crate) fn insert(&mut self, owner: DeletionStory, runs: Vec<DeletedRun>) {
+        let all = self.0.get_or_insert_with(Default::default);
+        if let Some(entries) = all.get_mut(Self::index(owner)) {
+            entries.push((owner, runs));
+        }
+    }
+
+    fn get(&self, owner: DeletionStory) -> Option<&[DeletedRun]> {
+        let entries = self.0.as_ref()?.get(Self::index(owner))?;
+        let i = entries.binary_search_by_key(&owner, |r| r.0).ok()?;
+        Some(&entries.get(i)?.1)
+    }
+}
+
 /// A tracked deletion anchored in the current text of a secondary story.
 #[derive(Debug, Clone)]
 pub struct DeletedRun {
@@ -51,6 +86,12 @@ impl DeletedRun {
 }
 
 impl crate::Package {
+    /// Insertion markers on secondary stories which retain current text only.
+    #[must_use]
+    pub fn flattened_story_insertions(&self) -> u32 {
+        self.model().text_provenance().story_insertions
+    }
+
     /// Whether a field or secondary story has tracked deletions.
     #[must_use]
     pub fn has_story_deletions(&self) -> bool {
@@ -74,7 +115,7 @@ impl crate::Package {
         self.model()
             .text_provenance()
             .deletions
-            .get(&story)
-            .map_or(&[], Vec::as_slice)
+            .get(story)
+            .unwrap_or_default()
     }
 }

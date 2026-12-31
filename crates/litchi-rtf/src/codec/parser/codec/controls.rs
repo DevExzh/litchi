@@ -2678,6 +2678,17 @@ impl Parser<'_> {
             | ControlWord::DeletedRevisionAuthor(_)
             | ControlWord::RevisionDate(_)
             | ControlWord::DeletedRevisionDate(_) => {
+                if matches!(control, ControlWord::Revised(true))
+                    && matches!(
+                        state.destination,
+                        Destination::Header
+                            | Destination::Footer
+                            | Destination::Footnote
+                            | Destination::Endnote
+                    )
+                {
+                    self.text_provenance.story_insertions += 1;
+                }
                 if state.review_control(control) {
                     self.tolerance.record(
                         crate::leniency::ReviewDefect::CombinedRevision,

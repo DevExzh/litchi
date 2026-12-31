@@ -294,6 +294,12 @@ pub(super) fn lower(
             Reason::UnresolvedDeletion { warning },
         )?;
     }
+    let count = source.flattened_story_insertions();
+    if count > 0 {
+        rec.degraded(Category::TrackedChanges, Location::Document, Reason::FormattingProperty {
+            name: "RTF insertion marks in field results or secondary stories kept as current text", count,
+        })?;
+    }
     if source.has_deleted_drawing_text() {
         rec.degraded(
             Category::TrackedChanges,
