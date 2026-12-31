@@ -170,6 +170,20 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "doc")]
+impl super::Edit {
+    pub(crate) fn retained_doc_object(&self) -> bool {
+        let Some(step) = &self.steps.last else {
+            return false;
+        };
+        let leaf = match &step.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            other => other,
+        };
+        matches!(leaf,Leaf::Doc(patch) if matches!(patch.as_ref(),crate::format::doc::StepPatch::Primary(p) if p.retained_object()))
+    }
+}
+
 #[cfg(feature = "xls")]
 impl super::Edit {
     /// How many rows the latest XLS command left out of a filter, because it

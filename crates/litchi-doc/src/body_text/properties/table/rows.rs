@@ -77,12 +77,33 @@ impl Edit {
     }
 
     pub(super) fn check_row_content(&self, range: CpRange) -> Result<()> {
-        self.check_row_boundaries(range)?;
+        self.check_block(range, None)
+    }
+
+    pub(super) fn check_block(&self, range: CpRange, swap: Option<CpRange>) -> Result<()> {
+        self.check_boundaries(range, true, swap)?;
+        if !range.is_empty()
+            && !self
+                .editor
+                .safe_markers(range.start, range.end, true)
+                .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::AnchoredContent));
+        }
         self.refuse_tracked(range.start, range.end)
     }
 
     pub(super) fn check_row_boundaries(&self, range: CpRange) -> Result<()> {
-        if let Some(dependency) = self.editor.row_dependency(range) {
+        self.check_boundaries(range, false, None)
+    }
+
+    pub(super) fn check_boundaries(
+        &self,
+        range: CpRange,
+        transfer: bool,
+        swap: Option<CpRange>,
+    ) -> Result<()> {
+        if let Some(dependency) = self.editor.row_dependency(range, transfer, swap) {
             return Err(Error::Refused(Refusal::TransferDependency { dependency }));
         }
         for cp in [range.start, range.end] {
@@ -97,26 +118,49 @@ impl Edit {
         Ok(())
     }
 
-    fn splice_rows(
+    pub(super) fn splice_rows(
         &mut self,
         mut editor: RevisionEditor,
         range: CpRange,
         text: &StoryText,
+        copy: Option<CpRange>,
+        separator: Option<u32>,
     ) -> Result<()> {
         self.ensure_structural_capacity()?;
-        let added = text.len().map_err(Error::Invalid)? as usize;
+        let added = text.len().map_err(Error::Invalid)? as usize + usize::from(separator.is_some());
         self.ensure_replacement_capacity(added)?;
         let mut work = Splices::default();
         editor
-            .splice_story(
+            .splice_block(&mut work, range, text)
+            .map_err(stories::anchored)?;
+        if let Some(cp) = separator {
+            editor
+                .separate_tables(&mut work, cp)
+                .map_err(stories::anchored)?;
+        }
+        let span = match copy {
+            Some(r) => (
+                r,
+                Some(range.start + u32::from(separator == Some(range.start))),
+            ),
+            None => (range, None),
+        };
+        let carried = editor
+            .carry_anchors(
+                &self.editor,
                 &mut work,
-                StorySlot::Main,
-                0,
-                (range.start, range.end),
-                text,
+                &[span, (range, None)],
+                copy.is_some(),
+                None,
             )
             .map_err(stories::anchored)?;
-        self.adopt_stories(editor, work, added)
+        self.ensure_replacement_capacity(added + carried)?;
+        let unresolved = editor
+            .release_block_objects(&self.editor, range)
+            .map_err(Error::Invalid)?;
+        self.adopt_stories(editor, work, added + carried)?;
+        self.retained_object |= unresolved;
+        Ok(())
     }
 
     pub(crate) fn remove_table_rows(&mut self, rows: &[Row]) -> Result<()> {
@@ -134,7 +178,7 @@ impl Edit {
         }
         self.check_row_content(range)?;
         let editor = self.editor.table_candidate().map_err(Error::Invalid)?;
-        self.splice_rows(editor, range, &StoryText::default())
+        self.splice_rows(editor, range, &StoryText::default(), None, None)
     }
 
     pub(crate) fn remove_table_row(&mut self, row: &Row) -> Result<()> {
@@ -195,13 +239,14 @@ impl Edit {
             self.refuse_tracked(r.start, r.end)?;
             self.new_row_text(source, r, cells)?
         };
+        let copied = copy.map(|_| r);
         if values.is_empty() {
-            return self.splice_rows(editor, insertion, &text);
+            return self.splice_rows(editor, insertion, &text, copied, None);
         }
         // A formatting failure must also roll back the insertion. The new
         // mark is located by the actual number of UTF-16 units written.
         let mut candidate = self.clone();
-        candidate.splice_rows(editor, insertion, &text)?;
+        candidate.splice_rows(editor, insertion, &text, copied, None)?;
         let mut inserted = source.clone();
         inserted.set_cp_range(CpRange::new(at, at + text.len().map_err(Error::Invalid)?));
         candidate.set_rows(&[inserted], None, values)?;
