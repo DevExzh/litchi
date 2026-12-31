@@ -147,7 +147,7 @@ impl Writer<'_, '_, '_> {
             Some(id) => self.builder.add_note_host(text, run, para, id),
             None => self.builder.add_paragraph_with_format(text, run, para),
         }
-        .map_err(super::write_error)?;
+        .map_err(write_error)?;
         Ok(true)
     }
 

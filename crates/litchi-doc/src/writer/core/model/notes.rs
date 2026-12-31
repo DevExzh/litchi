@@ -76,11 +76,11 @@ impl Builder {
             ));
         };
         let layout = note.layout.get_or_insert_with(Default::default);
-        if !note
+        if note
             .entry
             .runs
             .get(run)
-            .is_some_and(|(text, _)| text == "\u{1}")
+            .is_none_or(|(text, _)| text != "\u{1}")
             || layout
                 .pictures
                 .last()
@@ -102,7 +102,7 @@ impl Builder {
         run: super::CharacterFormatting,
         paragraph: ParagraphFormatting,
         reference: Reference,
-    ) -> Result<(), super::WriteError> {
+    ) -> Result<(), WriteError> {
         self.add_paragraph_with_format(text, run, paragraph)?;
         if let Some(host) = self.paragraphs.last_mut() {
             host.references = vec![(host.runs.len(), reference)];
@@ -162,7 +162,7 @@ impl MarkFormat {
         &self,
         special: bool,
         fonts: &mut crate::writer::font_table::FontTableBuilder,
-    ) -> Result<Vec<u8>, super::WriteError> {
+    ) -> Result<Vec<u8>, WriteError> {
         let empty;
         let format = if let Some(base) = &self.base {
             base.as_ref()
