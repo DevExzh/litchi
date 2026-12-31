@@ -16,6 +16,7 @@ pub(super) struct NewPoint {
     pub(super) index: u32,
     pub(super) before: Option<usize>,
     pub(super) invert: Option<bool>,
+    pub(super) alternate: Option<String>,
     pub(super) template: Option<usize>,
     pub(super) target: Option<usize>,
 }
@@ -30,6 +31,46 @@ impl Update<'_> {
                 .map_err(|_| invalid()),
             None => Ok(true),
         }
+    }
+
+    // Office accepts the alternate negative color only on the series.
+    // A point with its own outline needs the effective fill and inversion off.
+    pub(super) fn negative_fill(&self, ser: usize) -> Result<Option<String>> {
+        use super::super::paint::C14;
+        let Some(list) = self.find(ser, "extLst", Chart) else {
+            return Ok(None);
+        };
+        for ext in self.children(list) {
+            let n = self.doc.node(ext);
+            if n.local != b"ext" || !self.doc.matches_namespace(n, Chart) {
+                continue;
+            }
+            for fmt in self.children(ext) {
+                if self.doc.node(fmt).local != b"invertSolidFillFmt"
+                    || !self.doc.in_scope(self.xml, fmt, C14)?
+                {
+                    continue;
+                }
+                let shape = self
+                    .children(fmt)
+                    .find(|&i| self.doc.node(i).local == b"spPr")
+                    .ok_or_else(invalid)?;
+                if !self.doc.in_scope(self.xml, shape, C14)? {
+                    return Err(invalid());
+                }
+                let fill = self
+                    .doc
+                    .child(shape, b"solidFill", Drawing)?
+                    .ok_or_else(invalid)?;
+                let n = self.doc.node(fill);
+                return Ok(Some(
+                    std::str::from_utf8(&self.xml[n.start..n.end])
+                        .map_err(|_| invalid())?
+                        .to_owned(),
+                ));
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn new_point(
@@ -66,7 +107,13 @@ impl Update<'_> {
             let vary = self.doc.node(root).local == b"spPr"
                 && !matches!(change, F::PointColor(..))
                 && self.switch(group, "varyColors")?;
-            self.copy_style(root, (!explosion).then_some(edit), vary, &mut body)?;
+            self.copy_style(
+                root,
+                (!explosion).then_some(edit),
+                vary,
+                new.alternate,
+                &mut body,
+            )?;
         }
         if let Some(target) = new.target {
             let name = if self.doc.node(new.template.ok_or_else(invalid)?).local == b"marker" {
@@ -90,11 +137,19 @@ impl Update<'_> {
         root: usize,
         edit: Option<Edit>,
         vary: bool,
+        alternate: Option<String>,
         body: &mut String,
     ) -> Result<()> {
         let base = self.doc.node(root);
         let mut cursor = base.start;
-        let mut edit = edit.filter(|(r, _)| r.end != 0);
+        let fill = alternate
+            .map(|body| self.insert_ordered(root, "solidFill", Drawing, body))
+            .transpose()?;
+        let replace = vary || fill.is_some();
+        let mut edits = fill
+            .into_iter()
+            .chain(edit.filter(|(r, _)| r.end != 0))
+            .peekable();
         let text = |range: Range<usize>| {
             std::str::from_utf8(self.xml.get(range).ok_or_else(invalid)?).map_err(|_| invalid())
         };
@@ -107,8 +162,8 @@ impl Update<'_> {
         }
         let mut copy = |from: usize, to: usize| -> Result<()> {
             let mut at = from;
-            if edit.as_ref().is_some_and(|(range, _)| range.start <= to) {
-                let (range, replacement) = edit.take().ok_or_else(invalid)?;
+            while edits.peek().is_some_and(|(range, _)| range.start <= to) {
+                let (range, replacement) = edits.next().ok_or_else(invalid)?;
                 body.push_str(text(at..range.start)?);
                 body.push_str(&replacement);
                 at = range.end;
@@ -124,7 +179,7 @@ impl Update<'_> {
                 continue;
             }
             if n.local == b"extLst"
-                || (vary
+                || (replace
                     && n.parent == Some(root)
                     && self.doc.matches_namespace(n, Drawing)
                     && FILLS.contains(&n.local.as_slice()))
