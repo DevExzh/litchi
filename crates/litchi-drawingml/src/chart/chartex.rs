@@ -33,6 +33,7 @@
 
 mod area;
 mod formatting;
+pub mod frame;
 pub use area::Settings;
 pub use formatting::TextSettings;
 
