@@ -77,6 +77,7 @@ pub(super) fn groups<'a>(
             continue;
         }
         match group.word.as_slice() {
+            b"field" if group.deleted_field(package) => skipped = group.close,
             b"field" => groups.push((group.close, i)),
             b"fldinst" | b"shptxt" | b"dptxbxtext" | b"object" => skipped = group.close,
             _ => {},

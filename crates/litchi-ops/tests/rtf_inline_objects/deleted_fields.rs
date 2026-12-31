@@ -64,3 +64,49 @@ fn a_genuine_body_change_still_protects_its_runs() {
     assert!(f.apply(set("/body/p[1]/r[1]", "text", "Edit")).is_err());
     assert_eq!(f.to_bytes().unwrap(), input.as_bytes());
 }
+
+#[test]
+fn numbering_uses_live_fields_in_every_story() {
+    for story in [
+        "",
+        r"{\footer\pard Left~Right\par}",
+        r"{\header\pard Left~Right\par}",
+        r"\pard A{\footnote N~Z}\par",
+        r"\trowd\cellx1400\pard\intbl A~B\cell\row",
+    ] {
+        let file = document(story);
+        for edit in [
+            item(
+                "hyperlink",
+                &[("text", "Go"), ("url", "https://example.org/")],
+            ),
+            item("field", &[("instruction", "DATE")]),
+        ] {
+            let next = check(&file, edit, DELETED);
+            assert_eq!(next.query("field").unwrap().count(), 2, "{story}");
+        }
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/field[1]".into());
+        let next = check(&file, remove, DELETED);
+        assert_eq!(next.query("field").unwrap().count(), 0, "{story}");
+        // Both instructions are PAGE. The live field is the only editable one.
+        let next = check(&file, set("/field[1]", "instruction", "DATE"), DELETED);
+        assert_eq!(super::property(&next, "/field[1]", "instruction"), "DATE");
+    }
+}
+
+#[test]
+fn a_nested_deleted_result_does_not_hide_its_live_neighbours() {
+    let target = r"{\field{\*\fldinst DATE}{\fldrslt Today}}";
+    let deleted =
+        format!(r"{{\field{{\*\fldinst {{\deleted QUOTE text}}}}{{\fldrslt {DELETED}}}}}");
+    let input = format!(r"{{\rtf1\pard A{LIVE}{deleted}{target}B\par}}");
+    let f = open_bytes(input.as_bytes()).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/field[2]".into());
+    let next = check(&f, remove, &deleted);
+    assert_eq!(
+        next.to_bytes().unwrap(),
+        input.replace(target, "").as_bytes()
+    );
+}

@@ -20,6 +20,7 @@ impl Parser<'_> {
         parent: Option<&mut Vec<DeletedRun>>,
     ) -> crate::Result<()> {
         self.text_provenance.removed_field = true;
+        self.text_provenance.deleted_field_ends.push(self.pos);
         if let Some(parent) = parent {
             let preceding = match self.current_state()?.destination {
                 Destination::Header | Destination::Footer => self.current_hf_story_events.len(),
@@ -98,6 +99,7 @@ impl Parser<'_> {
         self.text_provenance.removed_field = true;
         self.pos += 1;
         self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
+        self.text_provenance.deleted_field_ends.push(self.pos - 1);
         Ok(true)
     }
 }

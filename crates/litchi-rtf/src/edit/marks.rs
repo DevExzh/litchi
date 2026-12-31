@@ -462,6 +462,17 @@ impl<'s> Source<'s> {
 }
 
 impl Group {
+    // A deleted instruction can have exactly the same code as a live one.
+    // Use the parser's token positions, including for fields in other stories.
+    fn deleted_field(&self, package: &Package) -> bool {
+        package
+            .model()
+            .text_provenance()
+            .deleted_field_ends
+            .binary_search(&self.close)
+            .is_ok()
+    }
+
     /// The token index of the first control word of the group, skipping
     /// an ignorable-destination marker `\*`.
     fn next_word_index(&self, tokens: &[Token<'_>], bytes: &[u8], spans: &[Range<usize>]) -> usize {
@@ -543,6 +554,7 @@ fn field_group<'a>(
         .count();
     source
         .groups_named(b"field")
+        .filter(|group| !group.deleted_field(package))
         .filter_map(|group| source.child_named(group, b"fldinst"))
         .filter(|instruction| normalized(&source.group_text(instruction)) == target)
         .nth(occurrence)
