@@ -483,9 +483,11 @@ text. Tracked deletions stay in the file and are excluded from current math.
 Legacy EQ fields remain fields.
 
 Markdown includes supported equations in body paragraphs as LaTeX.
-Plain text, dumps and conversions to DOCX, DOC and ODT omit native RTF
-equations. When an export or view leaves equations out, its warning gives
-the number omitted and the first location.
+RTF conversions to DOCX, DOC and ODT carry supported equations. Converting
+DOCX or ODT to RTF writes native Word math when the formula can be encoded.
+Plain text and dumps omit native RTF equations. When an export or view
+leaves equations out, its warning gives the number omitted and the first
+location.
 
 Use `latex`, its write alias `formula`, or an Office Math XML fragment in
 `omml`. Choose one source per command. Read back `latex` when conversion is

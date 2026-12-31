@@ -94,6 +94,7 @@ fn prepare(
         pictures: vec![None; model.images.len()],
         reported: Vec::new(),
         pending_equations: Vec::new(),
+        text_box_paragraphs: 0,
         lost: Ledger::default(),
         comment_ranges: HashMap::new(),
     };
@@ -234,10 +235,8 @@ fn apply_equations(
             )?;
             continue;
         };
-        if !losses.is_empty() {
-            recorder.degraded(Category::Equations, equation.location, Reason::Approximated)?;
-        }
-        edit = edit
+        let inserted;
+        (edit, inserted) = edit
             .insert_equation(
                 Position::new(equation.paragraph),
                 equation.offset,
@@ -245,6 +244,15 @@ fn apply_equations(
                 &content,
             )
             .map_err(edit_error)?;
+        if !inserted {
+            recorder.dropped(
+                Category::Equations,
+                equation.location,
+                Reason::NotRepresentable,
+            )?;
+        } else if !losses.is_empty() {
+            recorder.degraded(Category::Equations, equation.location, Reason::Approximated)?;
+        }
     }
     Ok(edit)
 }
@@ -412,6 +420,8 @@ struct Writer<'m, 'r, 'o> {
     pictures: Vec<Option<Option<DocPicture>>>,
     reported: Vec<(Category, Reason)>,
     pending_equations: Vec<PendingEquation>,
+    /// Paragraphs written for text box anchors so far.
+    text_box_paragraphs: usize,
     lost: Ledger,
     comment_ranges: HashMap<usize, (u32, u32)>,
 }
@@ -981,6 +991,9 @@ impl Writer<'_, '_, '_> {
                             )
                             .map_err(write_error)?;
                         self.cp += 1;
+                        // The writer anchors the box in a paragraph of its own,
+                        // before the paragraph being built.
+                        self.text_box_paragraphs += 1;
                         self.recorder.converted(Category::Shapes, 1);
                         let _ = props;
                         continue;
@@ -1071,7 +1084,11 @@ impl Writer<'_, '_, '_> {
         if self.simple_note_host(paragraph, index)? {
             return Ok(());
         }
+        let first_equation = self.pending_equations.len();
         let (items, formatting) = self.paragraph_items(paragraph, Story::Main, index, true)?;
+        for equation in self.pending_equations.iter_mut().skip(first_equation) {
+            equation.paragraph += self.text_box_paragraphs;
+        }
         self.builder
             .add_paragraph_items(items, formatting)
             .map_err(write_error)
