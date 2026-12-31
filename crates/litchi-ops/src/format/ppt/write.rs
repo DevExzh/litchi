@@ -1914,12 +1914,22 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     table: &crate::registry::Table<ShapeSetter, N, A>,
     limits: &SemanticLimits,
 ) -> Result<ShapeValues> {
+    admit_resolved_shape_props(props, &|key| table.resolve(key), limits)
+}
+
+// The registry dimensions only affect lookup. Cell and frame edits
+// share value validation, duplicate checks and staging charges.
+#[inline(never)]
+fn admit_resolved_shape_props<'t>(
+    props: &Props<'_>,
+    resolve: &dyn Fn(&str) -> Result<(usize, &'t crate::registry::Entry<ShapeSetter>)>,
+    limits: &SemanticLimits,
+) -> Result<ShapeValues> {
     let mut values = ShapeValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
-        let (index, entry) = table
-            .resolve(key.as_str())
-            .map_err(|error| text::property_error(key.as_str(), error))?;
+        let (index, entry) =
+            resolve(key.as_str()).map_err(|error| text::property_error(key.as_str(), error))?;
         let bit = 1_u128.checked_shl(index as u32).ok_or_else(|| {
             Error::new(
                 Code::InternalError,
