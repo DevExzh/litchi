@@ -67,7 +67,7 @@ impl Planner<'_> {
             insertion: 0,
             empty: None,
         };
-        self.story_markup(&story, text, style)
+        self.story_markup(&story, text, style, None)
     }
 
     pub(super) fn presentation_prefix(&self) -> &str {
