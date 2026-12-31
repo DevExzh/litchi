@@ -661,6 +661,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Edits to XLSX and XLSB files check unrelated formulas faster. XLSX also keeps unaffected two-input table results and clears stale results in UTF-16 worksheets.
 - Large PPTX and XLSX files dump faster. Near the undo history limit, PPTX dumps can keep more tables by setting slide names during creation.
 - ODP decks with transitions, comments and linked speaker notes replay faster, and dumps keep more slide content near the undo history limit.
 - Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
