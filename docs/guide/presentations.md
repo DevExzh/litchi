@@ -259,9 +259,15 @@ group of shapes. Remove rotations and flips and ungroup the table
 before editing its grid. If PowerPoint stored a second copy of the grid
 inside the table, edit that table in PowerPoint.
 
-On a PowerPoint 97 or later binary slide with a timing record,
-`advanceTime` sets the automatic delay in milliseconds and `advanceClick`
-controls manual advance. You can set both in one edit. Text shapes and
+On a PowerPoint 97 or later binary slide, set `transitionSpeed` to `slow`,
+`medium` or `fast` even without a visual effect. Set `advanceTime` in
+milliseconds and use `advanceClick` to control manual advance. These
+settings can share one edit. For example, `transition=none`,
+`transitionSpeed=fast` and `advanceTime=3250` remove the effect and
+advance after 3.25 seconds. A PPT dump restores this timing on the slide
+addition when there is no effect.
+
+Text shapes and
 paragraphs accept `bold`, `italic`, `underline`, `color` and whole-point
 `size`. Top-level drawing frames with a native anchor accept `x`, `y`,
 `width` and `height`.
