@@ -58,3 +58,46 @@ fn a_format_change_can_store_the_text_in_an_underlying_deletion() {
         );
     }
 }
+
+#[test]
+fn noncanonical_archive_keeps_audited_splices_for_reviews_and_adjacent_text() {
+    use super::super::list_regressions::part;
+    use litchi_ops::{Props, create, open_bytes};
+    use std::io::{Cursor, Write};
+    let blank = create(litchi_core::FileFormat::Odt).unwrap();
+    let mut package = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in [
+        "styles.xml",
+        "mimetype",
+        "meta.xml",
+        "META-INF/manifest.xml",
+        "content.xml",
+    ] {
+        let data = part(&blank, name).replace(
+            "</office:text>",
+            &format!("{}{}\n</office:text>", super::CHANGES, super::BODY),
+        );
+        package
+            .start_file(
+                name,
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+        package.write_all(data.as_bytes()).unwrap();
+    }
+    let file = open_bytes(package.finish().unwrap().into_inner()).unwrap();
+    let changed = "A longer prefix new word here";
+    let edited = file
+        .set("/body/p[1]", Props::from_wire([("text", changed)]))
+        .unwrap();
+    assert_eq!(text(&edited, "/body/p[1]"), changed);
+    assert_eq!(text(&edited, "/revision[2]"), "new");
+    for doc in [&file, &edited] {
+        for action in ["accept", "reject"] {
+            let after = review(doc, "/revision", action);
+            assert_eq!(after.query("revision").unwrap().count(), 0);
+            assert_eq!(part(doc, "styles.xml"), part(&after, "styles.xml"));
+        }
+    }
+}

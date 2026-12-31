@@ -2271,6 +2271,16 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         } else {
             None
         };
+        if let Some(xml) = &candidate
+            && !edits.reviews.is_empty()
+        {
+            for splice in splices {
+                edits
+                    .reviews
+                    .push((splice.range.clone(), copies.fragment(splice)?));
+            }
+            return review::publish(package, part, xml, &edits.reviews).map(Some);
+        }
         for splice in splices {
             let source = &content.as_bytes()[splice.range.clone()];
             let proof = part.checked_range(splice.range.clone(), source)?;

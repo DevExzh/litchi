@@ -44,6 +44,36 @@ pub(super) fn candidate(
     super::layout::candidate(xml, &all)
 }
 
+/// ZIP preservation needs a canonical archive. If it falls back to a
+/// whole-part diff that cannot reproduce a producer's whitespace, give the
+/// normal package writer the original checked ranges instead.
+pub(super) fn publish(
+    package: &crate::core::OwnedPackage,
+    part: super::XmlSourcePart,
+    xml: &str,
+    edits: &[(Range<usize>, AuthoredXmlFragment)],
+) -> Result<Vec<u8>> {
+    let publication = || {
+        let mut out = super::XmlSplicePublication::new(part.clone());
+        for (span, fragment) in edits {
+            let proof = part.checked_range(span.clone(), &part.bytes()[span.clone()])?;
+            out.replace(proof, fragment.clone())?;
+        }
+        Ok::<_, Error>(out)
+    };
+    if let Ok(bytes) =
+        litchi_odf_common::package::replace_content_xml_spliced(package, xml, publication()?)
+        && bytes.len() <= super::MAX_PACKAGE_BYTES
+    {
+        return Ok(bytes);
+    }
+    crate::core::rebuild_package_with_xml_splices(
+        package,
+        vec![publication()?],
+        super::MAX_PACKAGE_BYTES,
+    )
+}
+
 fn unsupported() -> Error {
     Error::Unsupported("review this ODT change in Writer because its markers or formatting cannot be safely separated".into())
 }
