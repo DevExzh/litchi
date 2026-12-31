@@ -2922,6 +2922,26 @@ fn rebuild_sheet(
     let source_dimensions = worksheet
         .get(records[dimensions].start + 4..records[dimensions].end)
         .unwrap_or_default();
+    // Excel rejects new formula groups in the older indexed export
+    // layout with extended Dimensions and no DefColWidth.
+    if !unindexed
+        && !has_default_width
+        && source_dimensions.len() > 14
+        && operations.iter().any(|op| match op {
+            StructuralChange::Cell {
+                records: Some(bytes),
+                ..
+            } => {
+                matches!(super::groups::pointer(bytes), Some((ARRAY | TABLE, _)))
+            },
+            _ => false,
+        })
+    {
+        return Err(Error::UnsupportedFeature(
+            "resave this older worksheet export in Excel before adding an array or data table"
+                .into(),
+        ));
+    }
     // The source's exactness matters only when the shifted extents differ
     // from the regenerated ones, so the source row table is read only then.
     let stored = match stored_dimensions(source_dimensions, operations) {

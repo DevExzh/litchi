@@ -591,32 +591,67 @@ fn shifts_name_the_group_they_would_split() {
 
 #[test]
 fn array_results_fit_the_regenerated_dimensions() {
-    for path in [
-        "poi/test-data/spreadsheet/SimpleWithColours.xls",
-        "govdocs1/xls/510875.xls",
-    ] {
-        let bytes = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../test-data")
-                .join(path),
-        )
+    let path = "poi/test-data/spreadsheet/SimpleWithColours.xls";
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(path),
+    )
+    .unwrap();
+    let book = open_owner(&bytes, false);
+    let target = "/sheet[1]/A1";
+    let step = book
+        .edit(|tx| tx.set(target, props! {Key::wire("arrayformula")=>"B2+1"}))
         .unwrap();
-        let book = open_owner(&bytes, false);
-        let target = "/sheet[1]/A1";
-        let step = book
-            .edit(|tx| tx.set(target, props! {Key::wire("arrayformula")=>"B2+1"}))
-            .unwrap();
-        let saved = open_owner(&step.file().to_bytes().unwrap(), true);
-        assert_eq!(property(&saved, target, "formula").as_deref(), Some("B2+1"));
-        assert_eq!(
-            step.patch()
-                .inverse()
-                .apply(step.file())
-                .unwrap()
-                .to_bytes()
-                .unwrap(),
-            bytes
-        );
+    let saved = open_owner(&step.file().to_bytes().unwrap(), true);
+    assert_eq!(property(&saved, target, "formula").as_deref(), Some("B2+1"));
+    assert_eq!(
+        step.patch()
+            .inverse()
+            .apply(step.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn a_formula_group_cannot_be_published_with_the_older_export_layout() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let bytes = include_bytes!("../../../../test-data/govdocs1/xls/510875.xls");
+    let book = open_owner(bytes, false);
+    let path = "/sheet[1]/B2";
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [("ArRayFormula", "A2+1"), ("FoRmuLa", "TABLE(,D5)")] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([(key, value)]));
+        let error = book
+            .apply(item.clone())
+            .expect_err("Excel rejects this export after a formula group write");
+        assert_eq!(error.property_wire(), Some(key));
+        let format = ("alignment.wrapText", "true");
+        for pairs in [[(key, value), format], [format, (key, value)]] {
+            item.props = Some(Props::from_wire(pairs));
+            let error = book
+                .apply(item.clone())
+                .expect_err("Excel rejects this export after a formula group write");
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(key));
+            assert!(error.message().contains("Excel"));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = book.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+                let litchi_ops::ItemResult::Applied(applied) = &batch.value()[0] else {
+                    panic!("expected the format to be applied");
+                };
+                assert_eq!(applied.warnings[0].property_wire(), Some(key));
+                assert_eq!(
+                    property(batch.file(), path, format.0).as_deref(),
+                    Some(format.1)
+                );
+            }
+        }
     }
 }
 
