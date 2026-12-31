@@ -4475,6 +4475,15 @@
       "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
     },
     {
+      "subject": "operation",
+      "verb": "set",
+      "element": "cell",
+      "context": "nested-table-find-replace",
+      "code": "unsupported_type",
+      "followUp": "Search within an inner table.",
+      "reason": "Find and replace needs an exact outer cell, paragraph or run path, so set inner cell text directly."
+    },
+    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",

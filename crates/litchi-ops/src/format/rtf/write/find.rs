@@ -78,8 +78,12 @@ impl Rtf {
                     })?;
                     wanted.push((paragraph, node.run_position()));
                 },
-                // RTF also has tables, stories, links, pictures, styles and
-                // lists; RTF find still searches body paragraphs only.
+                Kind::Cell => {
+                    return Err(Error::new(
+                        Code::UnsupportedType,
+                        "choose an exact outer RTF cell path for find and replace, or set the text of an inner cell directly",
+                    ));
+                },
                 _ => {
                     return Err(Error::new(
                         Code::UnsupportedType,

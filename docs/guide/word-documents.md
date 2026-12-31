@@ -251,7 +251,7 @@ Replacement text takes the first group's formatting.
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
 You can read, edit, add and remove paragraphs and runs by path.
-To limit find and replace to one cell, pass the path of the cell,
+To limit find and replace to one outer cell, pass the exact path of the cell,
 one of its paragraphs or one of its runs. Removing the last paragraph clears its text and keeps the cell mark.
 
 ```sh

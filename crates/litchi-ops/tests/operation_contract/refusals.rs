@@ -133,6 +133,10 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     let file = open_bytes(body.as_slice()).unwrap();
     let run = "/body/p[1]/r[1]";
     match (verb, element, context) {
+        ("set", "cell", "nested-table-find-replace") => rejected_batch(
+            &fixture("microsoft-office/word/word-tables-layout.rtf"),
+            r#"[{"command":"set","path":"/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]","props":{"find":"N2","replace":"New"}}]"#,
+        ),
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
         ("set", "header", "native-source-closure") => change(&file, "/header[1]", &["text=New"]),
         ("set", "footnote", "native-source-closure") => change(
