@@ -570,8 +570,9 @@ into individual formulas. Keep an array together and keep a what-if table
 with its headings. Change the table’s inputs before deleting their cells.
 When a worksheet table moves as a whole, references in calculated columns
 and totals follow the moved cells.
-If a row contains an unrecognized cell record, you can still remove cells
-in other rows when shared strings do not need to be renumbered.
+If a row contains an unrecognized cell record, you can still replace an
+existing ordinary number in the row or remove cells in other rows when
+shared strings do not need to be renumbered.
 
 Removing a defined name or clearing a print area updates references in
 calculated columns and totals. If a formula could refer to a name whose
