@@ -713,7 +713,7 @@ impl<'a> Tree<'a> {
                 .with_tolerance_report(lexer_report.clone())
                 .with_uninterpretable_groups(uninterpretable.clone())
                 .with_base(base)
-                .with_cell_edits(options.cell_edits);
+                .with_provenance(options);
             let mut retainable = None;
             let parsed = parser.parse_reporting_failure(&mut retainable);
             observe(attempt.allocated_bytes());
@@ -1630,7 +1630,9 @@ impl<'a> Tree<'a> {
             .last()
             .is_some_and(|previous| {
                 previous.position > record.position
-                    || (previous.position == record.position && previous.kind == record.kind)
+                    || (previous.position == record.position
+                        && previous.picture_index == record.picture_index
+                        && previous.kind == record.kind)
             })
         {
             return Err(crate::Error::MalformedDocument(

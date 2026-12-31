@@ -7,6 +7,8 @@ use litchi_core::FileFormat;
 use litchi_core::Position;
 use litchi_core::selector::{CellRange, CellRef, Step};
 
+mod header;
+
 use super::Xls;
 use super::children::Children;
 use super::node::{CellSource, Item, Node, Sheet, display_value, raw_value};
@@ -583,16 +585,8 @@ impl<'f> Inspect<'f> for Nav<'f> {
         }
     }
 
-    fn bind_header(&self, _scope: &Node<'f>, _keys: &[HeaderKey<'_>]) -> Result<HeaderBinding> {
-        Err(Error::new(
-            Code::UnsupportedCapability,
-            "header-row predicates are not supported for legacy XLS",
-        )
-        .with_format(FileFormat::Xls))
-    }
-
-    fn names_column(&self, _scope: &Node<'f>, _key: &str) -> Result<bool> {
-        Ok(false)
+    fn bind_header(&self, scope: &Node<'f>, keys: &[HeaderKey<'_>]) -> Result<HeaderBinding> {
+        finish(self.file, || header::bind(scope, keys))
     }
 
     fn row_cell<'n>(

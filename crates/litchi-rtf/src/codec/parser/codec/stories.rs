@@ -334,7 +334,11 @@ impl<'a> Parser<'a> {
                 },
             );
         }
-        let picture = self.story_picture()?;
+        let picture = self.story_picture(
+            crate::picture::Owner::Text(self.header_slot()),
+            self.current_hf_story_offset + usize::from(*pending_paragraph_break),
+            self.current_hf_story_events.len(),
+        )?;
         if picture || self.is_root_drawing_group() {
             if *pending_paragraph_break {
                 self.current_hf_story_offset = self.current_hf_story_offset.saturating_add(1);
@@ -808,7 +812,11 @@ impl<'a> Parser<'a> {
         if self.is_story_math() {
             return self.parse_story_math(self.current_note_buffer.len(), "note");
         }
-        if self.story_picture()? {
+        if self.story_picture(
+            crate::picture::Owner::Text(crate::math::Story::Note(self.notes.len())),
+            self.current_note_buffer.len(),
+            self.current_note_story_events.len(),
+        )? {
             return Ok(());
         }
         if self.is_root_drawing_group() {

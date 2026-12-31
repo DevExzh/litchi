@@ -2922,6 +2922,7 @@ mod resources;
 mod section;
 mod shapes;
 mod stories;
+mod story_pictures;
 mod styles;
 mod table_text;
 pub(crate) use table_text::unicode_text_group;

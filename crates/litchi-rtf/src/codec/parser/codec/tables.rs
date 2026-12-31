@@ -133,17 +133,16 @@ impl<'a> Parser<'a> {
             ));
         }
         let index = usize::from(level - 2);
-        if self.nested_table_builders.len() < index {
-            return Err(crate::Error::MalformedDocument(
-                "RTF nested-table level transition skips a parent level".to_string(),
-            ));
+        // A cell can start with a table. In that case its parent has
+        // no text to open the intermediate row before the deeper one.
+        if self.nested_table_builders.is_empty() {
+            self.start_table_if_needed();
         }
-        if self.nested_table_builders.len() == index {
-            if level == 2 {
-                self.start_table_if_needed();
-            }
-            self.nested_table_builders
-                .push(NestedTableBuilder::new(level));
+        while self.nested_table_builders.len() <= index {
+            let next = self.nested_table_builders.len() as u8 + 2;
+            let mut builder = NestedTableBuilder::new(next);
+            self.take_leading_pictures(&mut builder);
+            self.nested_table_builders.push(builder);
         }
         self.nested_table_builders.get_mut(index).ok_or_else(|| {
             crate::Error::ParserError("RTF nested-table builder state is missing".to_string())
