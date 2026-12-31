@@ -46,6 +46,20 @@ fn object_prog_id(objects: &[litchi_doc::FieldText], cp: u32) -> Option<String> 
         })
 }
 
+pub(super) fn inline_extent(
+    doc: &litchi_doc::Document,
+    image: &litchi_doc::Image,
+) -> Option<(i32, i32)> {
+    let p = litchi_doc::image::PictureFields::try_parse(
+        doc.data_stream()?,
+        image.pic_offset() as usize,
+    )?;
+    Some((
+        i32::from(p.dxa_goal) * i32::from(p.mx) / 1000,
+        i32::from(p.dya_goal) * i32::from(p.my) / 1000,
+    ))
+}
+
 pub(super) fn pictures<'f>(
     parent: &Node<'f>,
     paragraph: &litchi_doc::Paragraph,
@@ -88,20 +102,7 @@ pub(super) fn pictures<'f>(
                         .iter()
                         .find(|a| a.spa.shape_id == id && a.cp == cp)
                         .map(|a| (a.spa.width(), a.spa.height())),
-                    None => doc
-                        .data_stream()
-                        .and_then(|data| {
-                            litchi_doc::image::PictureFields::try_parse(
-                                data,
-                                image.pic_offset() as usize,
-                            )
-                        })
-                        .map(|p| {
-                            (
-                                i32::from(p.dxa_goal) * i32::from(p.mx) / 1000,
-                                i32::from(p.dya_goal) * i32::from(p.my) / 1000,
-                            )
-                        }),
+                    None => inline_extent(doc, &image),
                 };
                 let objects = match &mut objects {
                     Some(objects) => objects,
@@ -318,6 +319,9 @@ impl Node<'_> {
 
     pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
         use crate::extract::damaged;
+        if let Item::Ole(obj) = &self.item {
+            return obj.content(self);
+        }
         let Item::Picture(pic) = &self.item else {
             return Ok(None);
         };
