@@ -358,6 +358,24 @@ fn moving_to_the_far_side_of_a_grid_can_use_the_paragraph_splice() {
 }
 
 #[test]
+fn a_paragraph_moved_away_from_a_word_row_can_be_edited_again() {
+    for direction in [r"\ltrrow", r"\rtlrow"] {
+        let src = format!(
+            r"{{\rtf1\ansi\pard\plain First\par\pard\plain\qc Second{{\par {direction}}}\trowd\cellx2000\pard\plain\intbl\fs22 Cell\cell{{\row}}\pard Third\par Last\par}}"
+        );
+        let file = open_bytes(src.as_bytes()).unwrap();
+        let moved = file
+            .move_to("/body/p[2]", Placement::after("/body/p[3]").unwrap())
+            .unwrap();
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/body".into());
+        add.kind = Some("p".into());
+        add.props = Some(Props::new().with(Key::wire("text"), "New"));
+        check(&moved, add, "First\nCell\nThird\nSecond\nLast\nNew\n");
+    }
+}
+
+#[test]
 fn word_row_direction_after_a_paragraph_mark_keeps_the_tracked_break() {
     for direction in [r"\ltrrow", r"\rtlrow"] {
         let mark = format!(

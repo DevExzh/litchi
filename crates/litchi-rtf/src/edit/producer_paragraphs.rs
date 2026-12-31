@@ -89,7 +89,10 @@ enum Reset {
 ///   where the group closes back to the root; only whitespace may come first.
 ///
 /// ```text
-/// Normal  --root \trowd or \intbl------------> Row
+/// Normal  --root \trowd----------------------> Row
+/// Normal  --root \intbl----------------------> CellDefaults
+/// CellDefaults --root \pard------------------> Normal
+/// CellDefaults --content or row definition---> Row
 /// Row     --root \row------------------------> Normal
 /// Row     --\row inside a formatting group---> AwaitingGroupClose { ends_row: true }
 /// Normal  --\par inside a formatting group---> AwaitingGroupClose { ends_row: false }
@@ -105,6 +108,7 @@ enum Reset {
 enum RootState {
     Normal,
     Row,
+    CellDefaults,
     Section,
     AwaitingGroupClose { ends_row: bool },
 }
@@ -2452,6 +2456,18 @@ fn segment_tokens(
                 _ => marker = None,
             }
         }
+        // Replaying a font inherited from a cell can include its \intbl
+        // followed by a body \pard. Only actual cell content starts a row.
+        if state == RootState::CellDefaults && depth == 1 && !matches!(marker, Some((_, None))) {
+            state = match token {
+                Token::Control(ControlWord::Pard) => RootState::Normal,
+                Token::Control(ControlWord::TableRowDefaults) => RootState::Row,
+                Token::Control(_) if sets_state(bytes.get(span.clone()).unwrap_or_default()) => {
+                    RootState::CellDefaults
+                },
+                _ => RootState::Row,
+            };
+        }
         if depth == 1
             && let Token::Control(control) = token
             && !destinations.last().copied().unwrap_or(false)
@@ -2538,7 +2554,11 @@ fn segment_tokens(
                             && matches!(tokens.get(index - 1), Some(Token::OpenBrace))
                             && matches!(token, Token::Control(ControlWord::TableRowDefaults)))) =>
             {
-                state = RootState::Row;
+                state = if matches!(token, Token::Control(ControlWord::InTable)) {
+                    RootState::CellDefaults
+                } else {
+                    RootState::Row
+                };
                 if boundaries.is_empty() && first_start.is_none() {
                     first_start = Some(match marker {
                         Some((start, Some(_))) => start,
@@ -2665,7 +2685,9 @@ fn segment_tokens(
         range.start >= first_start || matches!(kind, Reset::Character | Reset::CharacterProperty)
     });
     match state {
-        RootState::Row | RootState::AwaitingGroupClose { ends_row: true } => {
+        RootState::Row
+        | RootState::CellDefaults
+        | RootState::AwaitingGroupClose { ends_row: true } => {
             return Err(Error::unsupported_source(
                 "a table row of the body has no \\row of its own",
             ));
