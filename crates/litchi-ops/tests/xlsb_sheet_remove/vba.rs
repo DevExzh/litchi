@@ -59,6 +59,8 @@ fn only_worksheets_with_document_modules_need_excel_for_deletion() {
                     .unwrap();
             }
             if bytes == BOUND {
+                let printer = "/xl/printerSettings/printerSettings1.bin";
+                assert_eq!(part(&kept, printer), part(bytes, printer));
                 let moved = reopened.move_to(SECOND, Placement::Start).unwrap();
                 let renamed = moved
                     .set(FIRST, Props::from_wire([("name", "Renamed")]))

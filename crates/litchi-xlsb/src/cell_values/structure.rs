@@ -4446,6 +4446,9 @@ fn sheet_xml_replacements(
     }
     for part in package.iter_parts() {
         if removed_parts.contains(part.partname())
+            // Printer settings are binary even though the media type
+            // contains "openxmlformats".
+            || part.content_type().eq_ignore_ascii_case(children::PRINTER_SETTINGS)
             || part
                 .content_type()
                 .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)

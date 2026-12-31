@@ -11,6 +11,8 @@ use litchi_opc::{OpcPackage, Relationship};
 use std::borrow::Cow;
 
 pub(super) const TABLE: &str = "application/vnd.ms-excel.table";
+pub(super) const PRINTER_SETTINGS: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings";
 pub(super) const QUERY: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable";
 pub(super) const STRICT_QUERY: &str =
@@ -30,7 +32,7 @@ pub(super) fn collect(
         rt::VML_DRAWING => ct::OFC_VML_DRAWING,
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings"
         | "http://purl.oclc.org/ooxml/officeDocument/relationships/printerSettings" => {
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"
+            PRINTER_SETTINGS
         },
         rt::DRAWING | rt::STRICT_DRAWING => ct::OFC_DRAWING,
         rt::TABLE | rt::STRICT_TABLE => TABLE,
