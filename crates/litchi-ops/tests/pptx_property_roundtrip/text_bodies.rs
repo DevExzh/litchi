@@ -445,3 +445,48 @@ fn dump_reports_only_the_omitted_placeholder_settings() {
             .any(|w| w.message().contains("text frames and drawings"))
     );
 }
+
+#[test]
+fn matching_sample_text_only_changes_an_explicit_conflicting_style() {
+    let bytes = edit_part(
+        &fixture(SAMPLE),
+        "/ppt/slideMasters/slideMaster1.xml",
+        |xml| xml.replacen("<a:rPr ", r#"<a:rPr sz="2400" "#, 1),
+    );
+    let file = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(value(&file, MASTER, "size").as_deref(), Some("24pt"));
+    assert_reapply(&bytes, MASTER, "lang");
+    let bytes = edit_part(&bytes, "/ppt/slideMasters/slideMaster1.xml", |xml| {
+        xml.replacen(
+            r#"<a:defRPr sz="4400""#,
+            r#"<a:defRPr lang="fr-FR" sz="4400""#,
+            1,
+        )
+    });
+    let file = open_bytes(bytes.clone()).unwrap();
+    let updated = file
+        .set(
+            MASTER,
+            Props::from_wire([("size", "24pt"), ("lang", "en-US")]),
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    assert!(updated != bytes);
+    let package = litchi_opc::OpcPackage::from_bytes(&updated, Default::default()).unwrap();
+    let part = package
+        .get_part(&litchi_opc::PackURI::new("/ppt/slideMasters/slideMaster1.xml").unwrap())
+        .unwrap();
+    let title = std::str::from_utf8(part.blob())
+        .unwrap()
+        .split_once("<p:titleStyle>")
+        .unwrap()
+        .1
+        .split_once("</p:titleStyle>")
+        .unwrap()
+        .0;
+    assert!(title.contains(r#"sz="2400""#), "{title}");
+    assert!(title.contains(r#"lang="en-US""#), "{title}");
+    assert_reapply(&updated, MASTER, "lang");
+    assert_reapply(&updated, MASTER, "size");
+}
