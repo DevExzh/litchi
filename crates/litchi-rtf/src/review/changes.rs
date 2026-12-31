@@ -64,6 +64,8 @@ pub(crate) struct Tracking {
     pub changes: Vec<TrackedChange>,
     pub parts: Vec<Part>,
     pub open_move: Option<usize>,
+    /// Body rows ending inside a change: owner, then table and row.
+    pub rows: Vec<(u32, (usize, usize))>,
     pub text_bytes: usize,
     pub error: Option<crate::Error>,
 }

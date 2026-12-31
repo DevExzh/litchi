@@ -1677,7 +1677,10 @@ the author and local date and time when available. The `type` is
 Set `action=accept` or `action=reject` on one path or on `/revision`
 to review all runs. Selecting either end of a named move reviews both
 ends. Rejecting a character formatting change restores the saved
-properties. Review overlapping changes in Word. Run the query again
+properties. Discarding a tracked table row removes the row. Review
+overlapping changes and rows of inner tables in Word. Changes inside
+fields, links, equations and text boxes and changes of paragraph
+formatting are not listed and stay tracked. Run the query again
 after editing because the remaining changes are renumbered.
 
 ```sh
@@ -1747,10 +1750,27 @@ A dump warns about mixed formatting, extra field switches and tracked
 changes. It omits hidden and deleted text and skips links where a drawing
 and a deletion cannot be separated.
 
-Changing the displayed label leaves hidden text in the link intact.
-DOCX, DOC and ODT conversions keep the text and its visibility.
-Markdown includes the full cached label as plain text, so hidden
-characters can appear in the exported Markdown.
+Changing the displayed label leaves hidden text and tracked deletions
+in the link intact. Markdown can include hidden characters in the cached
+label. It leaves out deleted text.
+
+## Tracked changes in RTF documents
+
+Ordinary reads show the current text, including in field results, table
+cells, headers, footers, notes, comments and text boxes. Saving an RTF file
+preserves its change history. A dump omits deleted fields and their link
+addresses. It warns when it skips a text box.
+
+DOC and DOCX conversions can keep deleted text as revisions. When a field
+was deleted, rejecting the deletion can restore its saved text. Keep the
+original RTF to recover the field instruction, its pictures or objects, or
+a deleted note or comment. A word marked both inserted and deleted stays
+out of the text on either review decision.
+
+Conversions use the current text of text boxes. They can lose character
+formatting and insertion marks in field results and secondary stories.
+Binary DOC also omits deletion history in headers, footers, notes and
+comments.
 
 ## Headers and footers in RTF documents
 

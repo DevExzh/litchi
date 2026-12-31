@@ -338,3 +338,102 @@ fn repeated_switches_in_one_group_follow_word_author_boundaries() {
         assert_eq!(result.file().query("revision").unwrap().count(), count - 1);
     }
 }
+
+#[test]
+fn a_discarded_row_leaves_the_table_as_in_word() {
+    let row = |a: &str, mark: &str| {
+        format!(
+            r"\trowd\cellx2000\cellx4000\pard\intbl {{{mark} {a}1}}{{\cell }}{{{mark} {a}2}}{{\cell }}\pard\intbl {{{mark}\trowd\cellx2000\cellx4000\row }}"
+        )
+    };
+    let (ins, del) = (
+        r"\revised\revauth1\revdttm667323072",
+        r"\deleted\revauthdel1\revdttmdel667323072",
+    );
+    let doc = |rows: String| {
+        format!(
+            r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}\pard Before\par {rows}\pard After\par}}"
+        )
+    };
+    let table = doc(row("a", "") + &row("b", del) + &row("c", ins) + &row("d", ""));
+    let file = open_bytes(table.as_bytes()).unwrap();
+    for (action, kept, gone) in [("accept", "c", "b"), ("reject", "b", "c")] {
+        let edited = file.apply(item("/revision", action)).unwrap();
+        let next = edited.file();
+        assert_eq!(next.query("revision").unwrap().count(), 0);
+        assert_eq!(next.query("tr").unwrap().count(), 3, "{action}");
+        assert_eq!(
+            prop(next, "/body/tbl[1]/tr[2]/tc[2]", "text"),
+            format!("{kept}2")
+        );
+        let raw = String::from_utf8(next.to_bytes().unwrap()).unwrap();
+        assert!(!raw.contains(&format!("{gone}1")) && raw.contains("After"));
+        let back = edited.patch().inverse().apply(next).unwrap();
+        assert_eq!(back.to_bytes().unwrap(), table.as_bytes());
+    }
+    // A table that consists of discarded rows disappears.
+    let source = doc(row("b", del) + &row("e", del));
+    let file = open_bytes(source.as_bytes()).unwrap();
+    let edited = file.apply(item("/revision", "accept")).unwrap();
+    assert_eq!(edited.file().query("tbl").unwrap().count(), 0);
+    let kept = file.apply(item("/revision", "reject")).unwrap();
+    assert_eq!(kept.file().query("tr").unwrap().count(), 2);
+}
+
+#[test]
+fn a_discarded_row_of_an_inner_table_is_refused() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard\intbl\itap2 x\nestcell{\deleted\revauthdel1 {\*\nesttableprops\trowd\cellx1000\nestrow}}\pard\intbl\itap1 y\cell\trowd\cellx3000\row\pard End\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let error = file.apply(item("/revision", "accept")).unwrap_err();
+    assert!(error.to_string().contains("inner table"), "{error}");
+}
+
+#[test]
+fn deleted_controls_in_stories_leave_with_their_text() {
+    let deleted = r"{\deleted\revauthdel1\revdttmdel667323072 a\tab b\line c\bullet d}";
+    let source = format!(
+        r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{{\header H{deleted}Z\par}}\pard Body{{\footnote N{deleted}Z}}\par}}"
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    assert_eq!(prop(&file, "/revision[1]", "text"), "a\tb\nc\u{2022}d");
+    let edited = file.apply(item("/revision", "accept")).unwrap();
+    let raw = String::from_utf8(edited.file().to_bytes().unwrap()).unwrap();
+    assert!(
+        raw.contains(r"{\header H{}Z\par}") && raw.contains(r"{\footnote N{}Z}"),
+        "{raw}"
+    );
+}
+
+#[test]
+fn a_zero_parameter_does_not_split_a_deletion() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\deleted\revauthdel1 one\deleted0 two}B\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 1);
+    assert_eq!(prop(&file, "/revision[1]", "text"), "onetwo");
+    let edited = file.apply(item("/revision", "accept")).unwrap();
+    assert_eq!(edited.file().text().unwrap().trim(), "AB");
+}
+
+#[test]
+fn discarded_objects_and_rows_outside_the_body_are_refused_unchanged() {
+    let row =
+        r"\trowd\cellx2000\pard\intbl Text\cell{\deleted\revauthdel1\trowd\cellx2000\row}\pard";
+    let field = r"{\deleted\revauthdel1 a{\field{\*\fldinst PAGE}{\fldrslt 7}}}";
+    for (story, reason) in [
+        (format!(r"{{\header {row}\par}}\pard Body\par"), "table row"),
+        (format!(r"\pard A{{\footnote {row} Z}}\par"), "table row"),
+        (format!(r"\pard A{field}B\par"), "field"),
+        (format!(r"{{\header A{field}B\par}}\pard Body\par"), "field"),
+    ] {
+        let source = format!(r"{{\rtf1\ansi{{\*\revtbl {{Unknown;}}{{Ada;}}}}{story}}}");
+        let file = open_bytes(source.as_bytes()).unwrap();
+        let error = file.apply(item("/revision", "accept")).unwrap_err();
+        assert!(error.to_string().contains(reason), "{source}: {error}");
+        let kept = file.apply(item("/revision", "reject")).unwrap();
+        assert!(
+            !String::from_utf8(kept.file().to_bytes().unwrap())
+                .unwrap()
+                .contains("deleted")
+        );
+    }
+}

@@ -1,12 +1,18 @@
 //! Remove only the selected tracking controls and discarded text tokens.
 use super::{
-    Commit, Edit, Error, Package, byte_offsets, ensure_changed_publication_allowed,
-    marks::inline::delimiters, run_transport, splice_body_ranges,
+    Commit, Edit, Error, Package, TableChange, TableTarget, byte_offsets,
+    ensure_changed_publication_allowed, marks::inline::delimiters, run_transport,
+    splice_body_ranges,
 };
+use crate::lexer::{ControlWord as C, Lexer, Token};
 use crate::review::{
     RevisionKind as Kind,
-    changes::{Detail, Role},
+    changes::{Detail, Role, Tracking},
 };
+
+const fn keeps_text(kind: Kind, accept: bool) -> bool {
+    matches!(kind, Kind::FormatChange) || accept == matches!(kind, Kind::Insertion | Kind::MovedTo)
+}
 
 /// How to resolve a tracked change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,12 +102,7 @@ impl Edit {
                 .ok_or(Error::PatchConflict)?;
             let mut replacement = Vec::new();
             match part.role {
-                Role::Text
-                    if change.kind == Kind::FormatChange
-                        || (accept == matches!(change.kind, Kind::Insertion | Kind::MovedTo)) =>
-                {
-                    continue;
-                },
+                Role::Text if keeps_text(change.kind, accept) => continue,
                 Role::Previous if !accept => {
                     let Some(Detail::Previous(old)) = change.detail.as_deref() else {
                         return Err(Error::PatchConflict);
@@ -116,9 +117,28 @@ impl Edit {
             }
             edits.push((part.bytes.clone(), replacement));
         }
-        if let Some(view) = run_transport(bytes)? {
+        let view = run_transport(bytes)?;
+        let discarded: Vec<_> = selected
+            .iter()
+            .zip(changes)
+            .map(|(selected, change)| *selected && !keeps_text(change.kind, accept))
+            .collect();
+        let rows: Vec<_> = tracking
+            .rows
+            .iter()
+            .filter(|(owner, _)| discarded.get(*owner as usize) == Some(&true))
+            .map(|(_, row)| *row)
+            .collect();
+        if discarded.contains(&true) {
+            let input = match &view {
+                Some(view) => view,
+                None => std::str::from_utf8(bytes).map_err(|_| Error::PatchConflict)?,
+            };
+            check_discarded(&package, input, tracking, &discarded, rows.len())?;
+        }
+        if let Some(view) = &view {
             byte_offsets(
-                &view,
+                view,
                 &mut edits
                     .iter_mut()
                     .flat_map(|(r, _)| [&mut r.start, &mut r.end]),
@@ -133,7 +153,10 @@ impl Edit {
             }
         }
         let output = splice_body_ranges(bytes, &edits, package.limits())?;
-        let next = Package::from_owned_bytes_with_options(output, package.options())?;
+        let mut next = Package::from_owned_bytes_with_options(output, package.options())?;
+        if !rows.is_empty() {
+            next = remove_rows(&package, next, &rows)?;
+        }
         let remaining = changes
             .iter()
             .zip(selected)
@@ -145,4 +168,120 @@ impl Edit {
         }
         Ok(Commit::new(self.source, next, count, Vec::new()))
     }
+}
+
+/// Destinations that hold content of their own. Removing the text beside
+/// them and the revision mark would turn them into ordinary content.
+const OBJECTS: &[&str] = &[
+    "annotation",
+    "do",
+    "field",
+    "footnote",
+    "mmath",
+    "nonshppict",
+    "object",
+    "pict",
+    "shp",
+    "shpgrp",
+    "shppict",
+];
+
+/// Follow the scope of each discarded change through the source once.
+fn check_discarded(
+    package: &Package,
+    input: &str,
+    tracking: &Tracking,
+    discarded: &[bool],
+    rows: usize,
+) -> Result<(), Error> {
+    let arena = bumpalo::Bump::new();
+    let mut lexer = Lexer::new_with_limits(input, &arena, package.limits())
+        .for_document(package.options().leniency_value());
+    let (tokens, spans) = lexer.tokenize_with_spans()?;
+    let mut marks: Vec<_> = tracking
+        .parts
+        .iter()
+        .filter(|part| {
+            part.role == Role::Mark
+                && input
+                    .get(part.bytes.clone())
+                    .is_some_and(|word| !word.starts_with('{'))
+        })
+        .map(|part| {
+            (
+                part.bytes.start,
+                discarded.get(part.owner as usize) == Some(&true),
+            )
+        })
+        .collect();
+    marks.sort_unstable();
+    let mut marks = marks.into_iter().peekable();
+    let (mut stack, mut inside, mut found) = (Vec::new(), false, 0);
+    for (i, (token, span)) in tokens.iter().zip(&spans).enumerate() {
+        while let Some((_, discard)) = marks.next_if(|(at, _)| *at <= span.start) {
+            inside = discard;
+        }
+        match token {
+            Token::OpenBrace => {
+                stack.push(inside);
+                let next = i
+                    + 1
+                    + usize::from(matches!(
+                        tokens.get(i + 1),
+                        Some(Token::Control(C::IgnorableDestination))
+                    ));
+                if inside
+                    && let Some(word) = spans.get(next).and_then(|s| input.get(s.clone()))
+                    && let Some(word) = word.trim_ascii().strip_prefix('\\')
+                    && OBJECTS.binary_search(&word).is_ok()
+                {
+                    return Err(Error::unsupported_source(
+                        "the change to discard contains a field, picture, equation, note or comment. Review it in Word",
+                    ));
+                }
+            },
+            Token::CloseBrace => inside = stack.pop().unwrap_or_default(),
+            Token::Control(C::TableRow | C::NestedTableRow(_)) if inside => found += 1,
+            _ => {},
+        }
+    }
+    if found != rows {
+        return Err(Error::unsupported_source(
+            "the change removes a table row in a header, footer, note or inner table. Review it in Word",
+        ));
+    }
+    Ok(())
+}
+
+/// Discarding a tracked row removes the row itself, as in Word. Without
+/// this step an empty row would remain and nothing would mark it.
+fn remove_rows(
+    before: &Package,
+    after: Package,
+    rows: &[(usize, usize)],
+) -> Result<Package, Error> {
+    let counts = |p: &Package| p.tables().iter().map(|t| t.row_count()).collect::<Vec<_>>();
+    let totals = counts(before);
+    if totals != counts(&after) {
+        return Err(Error::unsupported_source(
+            "the change removes table rows and joins two tables. Review it in Word",
+        ));
+    }
+    let targets: Vec<_> = rows
+        .chunk_by(|a, b| a.0 == b.0)
+        .flat_map(|group| {
+            let whole = group
+                .first()
+                .filter(|(t, _)| totals.get(*t) == Some(&group.len()));
+            let rows = if whole.is_some() { &[][..] } else { group };
+            whole
+                .map(|&(t, _)| TableTarget::Table(t))
+                .into_iter()
+                .chain(rows.iter().map(|&(t, r)| TableTarget::Row(t, r)))
+        })
+        .collect();
+    Ok(after
+        .edit()
+        .commit_table_change(TableChange::Remove(&targets))?
+        .into_package())
 }

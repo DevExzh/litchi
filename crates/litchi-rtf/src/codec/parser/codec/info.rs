@@ -383,7 +383,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn preserve_unknown_control(&mut self, token: usize) -> crate::Result<()> {
         if let Some(Token::Control(
-            c @ ControlWord::Unknown("crauth" | "crdate" | "mvf" | "mvt" | "mvdate" | "mvauth", _),
+            c @ ControlWord::Unknown("crauth" | "crdate" | "mvt" | "mvdate" | "mvauth", _),
         )) = self.tokens.get(token)
         {
             self.change_control(c);

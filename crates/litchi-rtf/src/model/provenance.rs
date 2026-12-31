@@ -169,6 +169,11 @@ pub(crate) struct TextProvenance {
     pub(crate) cell_annotations: Vec<usize>,
     pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
     pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
+    pub(crate) pending_deleted_mark: Option<(usize, Option<usize>)>,
+    /// Revision indices of structural marks before tables, in document order.
+    pub(crate) table_mark_revisions: Vec<usize>,
+    /// UTF-8 offsets of the same marks, including those without a revision.
+    pub(crate) deleted_mark_ends: Vec<usize>,
     /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
     pub(crate) deleted_breaks: Vec<(usize, usize, usize)>,
     deleted_formats: Vec<(usize, usize, crate::Formatting)>,
@@ -180,20 +185,33 @@ pub(crate) struct TextProvenance {
     pub(crate) zero_color_transitions: Vec<usize>,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
+    pub(crate) deleted_drawing_text: bool,
+    pub(crate) removed_field: bool,
+    /// Revisions apart from the paragraphs' own runs, in order: results of
+    /// deleted fields, which lie inside the field's group, and deleted
+    /// paragraph marks in cells.
+    pub(crate) detached_revisions: Vec<usize>,
+    /// Closing token of each field in the model, in parser completion order.
+    pub(crate) field_ends: Vec<usize>,
+    /// Complete standalone deleted fields in the body, as token ranges.
+    pub(crate) deleted_body_fields: Vec<Range<usize>>,
+    /// Deleted attachments inside fields, counted as unknown syntax.
+    pub(crate) deleted_field_payloads: usize,
+    pub(crate) removed_note: bool,
+    pub(crate) removed_comment: bool,
+    pub(crate) story_insertions: u32,
+    pub(crate) deletions: crate::review::deletions::Stories,
     /// Field index and cell or row separators at byte offsets in its cache.
     pub(crate) field_tables: Vec<(usize, Vec<(usize, char)>)>,
-    pub(crate) deleted_result: bool,
-    pub(crate) deleted_story: bool,
 }
 
-/// A visibility or deletion run. Offsets are UTF-8 bytes in the complete
+/// A visibility run. Offsets are UTF-8 bytes in the current
 /// field result. Unmarked, visible results require no additional storage.
 #[derive(Debug, Clone)]
 pub(crate) struct LinkRange {
     pub(crate) field: u16,
     pub(crate) bytes: Range<u32>,
-    pub(crate) hidden: Option<bool>,
-    pub(crate) deleted: bool,
+    pub(crate) hidden: bool,
 }
 
 /// One contiguous piece of field text. Ranges refer to the parser transport.
@@ -216,7 +234,6 @@ pub(crate) enum LinkPart {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LinkFormat {
-    pub(crate) deleted: bool,
     pub(crate) font: Option<u16>,
     pub(crate) color: Option<u16>,
     pub(crate) size: Option<std::num::NonZeroU16>,
@@ -229,7 +246,6 @@ impl LinkFormat {
     pub(crate) fn inherited(f: crate::Formatting) -> Self {
         let plain = crate::Formatting::default();
         Self {
-            deleted: false,
             font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
             color: (f.color_ref != plain.color_ref).then_some(f.color_ref),
             size: (f.font_size != plain.font_size).then_some(f.font_size),
@@ -399,23 +415,46 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
-    /// Warn when the parsed text no longer distinguishes a tracked deletion
-    /// from current text. Ordinary body revisions retain their own ranges.
+    /// Loss of deleted fields, notes or comments during conversion.
     #[must_use]
     pub fn deletion_warning(&self) -> Option<&'static str> {
         let p = self.model().text_provenance();
-        match (p.deleted_result, p.deleted_story) {
+        if p.removed_comment {
+            return Some(match (p.removed_field, p.removed_note) {
+                (true, true) => {
+                    "RTF deleted fields, notes and comments were omitted. Keep the original to restore them."
+                },
+                (true, false) => {
+                    "RTF deleted fields and comments were omitted. Keep the original to restore them."
+                },
+                (false, true) => {
+                    "RTF deleted notes and comments were omitted. Keep the original to restore them."
+                },
+                _ => "RTF deleted comments were omitted. Keep the original to restore them.",
+            });
+        }
+        match (p.removed_field, p.removed_note) {
             (true, true) => Some(
-                "RTF links, field results, headers, footers or notes may show deleted text. Review the output before sharing.",
+                "RTF deleted field content and deleted note references were omitted. Use the original to restore them.",
             ),
             (true, false) => Some(
-                "RTF links or field results may show deleted text. Review the output before sharing.",
+                "RTF deleted field content was omitted. Use the original to restore instructions and objects.",
             ),
             (false, true) => Some(
-                "RTF headers, footers or notes may show deleted text. Review the output before sharing.",
+                "RTF deleted note references and their notes were omitted. Use the original to restore them.",
             ),
             _ => None,
         }
+    }
+
+    /// Whether the deletion ends at the paragraph boundary before a body table.
+    #[must_use]
+    pub fn deleted_table_mark(&self, revision: usize) -> bool {
+        self.model()
+            .text_provenance()
+            .table_mark_revisions
+            .binary_search(&revision)
+            .is_ok()
     }
 
     /// Names of unsupported character controls and destinations in body link labels.

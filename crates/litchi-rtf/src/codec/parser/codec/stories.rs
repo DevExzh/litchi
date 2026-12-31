@@ -6,6 +6,7 @@ use super::{
     ControlWord, Cow, Formatting, ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State,
     Token, control_symbol_text, is_section_control, require_parameterless,
 };
+use crate::review::{DeletedRun, DeletionStory};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct StoryBaseline {
@@ -71,6 +72,7 @@ impl<'a> Parser<'a> {
         self.current_hf_story_offset = 0;
         let mut text_buffer = SmallVec::<[u8; 256]>::new();
         let mut first_formatting = None;
+        let mut deletions = Vec::new();
         let mut pending_paragraph_break = false;
         let earlier_pictures = self.text_provenance.story_pictures;
         let earlier_rows = self.text_provenance.story_rows;
@@ -79,6 +81,9 @@ impl<'a> Parser<'a> {
         let mut inert_section_format = false;
 
         while self.pos < self.tokens.len() {
+            if self.deleted_story_text(&mut deletions, pending_paragraph_break)? {
+                continue;
+            }
             if self.story_cell_text(
                 &mut first_formatting,
                 table::Destination::Header(
@@ -126,6 +131,7 @@ impl<'a> Parser<'a> {
                         &mut text_buffer,
                         &mut pending_paragraph_break,
                         &mut first_formatting,
+                        &mut deletions,
                     )?;
                 },
                 Token::Control(control @ (ControlWord::Par | ControlWord::Line)) => {
@@ -299,6 +305,10 @@ impl<'a> Parser<'a> {
             .sections
             .last()
             .map_or(0, |section| section.headers_footers.len());
+        self.store_deletions(
+            DeletionStory::HeaderFooter(section_index, story_index),
+            deletions,
+        );
         if self.text_provenance.story_rows > earlier_rows {
             cells.record(&mut self.text_provenance, section_index, story_index, &hf)?;
             self.text_provenance
@@ -322,6 +332,7 @@ impl<'a> Parser<'a> {
         text_buffer: &mut SmallVec<[u8; 256]>,
         pending_paragraph_break: &mut bool,
         first_formatting: &mut Option<Formatting>,
+        deletions: &mut Vec<DeletedRun>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
         if self.is_story_math() {
@@ -355,7 +366,7 @@ impl<'a> Parser<'a> {
                 *pending_paragraph_break = false;
             }
             self.pos += 1;
-            self.parse_field()?;
+            self.story_field(deletions)?;
             return self.skip_until_close_brace();
         }
         if matches!(
@@ -379,6 +390,9 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
+            if self.deleted_story_text(deletions, *pending_paragraph_break)? {
+                continue;
+            }
             if self.story_cell_text(
                 first_formatting,
                 table::Destination::Header(cells, text_buffer, pending_paragraph_break),
@@ -399,6 +413,7 @@ impl<'a> Parser<'a> {
                         text_buffer,
                         pending_paragraph_break,
                         first_formatting,
+                        deletions,
                     )?;
                 },
                 Some(Token::Control(ControlWord::Tab)) => {
@@ -650,6 +665,7 @@ impl<'a> Parser<'a> {
         self.current_note_drawing_order.clear();
         self.current_note_story_events.clear();
         let mut first_formatting = None;
+        let mut deletions = Vec::new();
         let mut fonts = Vec::new();
         let mut line_breaks = Vec::new();
         let mut reference = String::from(if is_footnote { "1" } else { "i" });
@@ -658,6 +674,9 @@ impl<'a> Parser<'a> {
         let mut close_token = None;
 
         while self.pos < self.tokens.len() {
+            if self.deleted_story_text(&mut deletions, false)? {
+                continue;
+            }
             if self.story_cell_text(&mut first_formatting, table::Destination::Note(&mut fonts))? {
                 continue;
             }
@@ -673,7 +692,12 @@ impl<'a> Parser<'a> {
                     break;
                 },
                 Token::OpenBrace => {
-                    self.parse_note_group(&mut first_formatting, &mut line_breaks, &mut fonts)?;
+                    self.parse_note_group(
+                        &mut first_formatting,
+                        &mut deletions,
+                        &mut line_breaks,
+                        &mut fonts,
+                    )?;
                 },
                 Token::Control(ControlWord::FootnoteNumber(n)) => {
                     self.pos += 1;
@@ -794,6 +818,7 @@ impl<'a> Parser<'a> {
         note.validate()?;
         self.note_text_bytes = aggregate;
         let index = self.notes.len();
+        self.store_deletions(DeletionStory::Note(index), deletions);
         self.record_note_source(index, close_token);
         if !fonts.is_empty() {
             self.text_provenance.note_fonts.insert(index, fonts);
@@ -814,6 +839,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_note_group(
         &mut self,
         first_formatting: &mut Option<Formatting>,
+        deletions: &mut Vec<DeletedRun>,
         line_breaks: &mut Vec<usize>,
         fonts: &mut Vec<(u32, u16)>,
     ) -> crate::Result<()> {
@@ -836,7 +862,7 @@ impl<'a> Parser<'a> {
             Some(Token::Control(ControlWord::Field))
         ) {
             self.pos += 1;
-            self.parse_field()?;
+            self.story_field(deletions)?;
             return self.skip_until_close_brace();
         }
         if !matches!(self.tokens.get(self.pos), Some(Token::OpenBrace)) {
@@ -856,6 +882,9 @@ impl<'a> Parser<'a> {
         self.states.push(state);
         self.pos += 1;
         loop {
+            if self.deleted_story_text(deletions, false)? {
+                continue;
+            }
             if self.story_cell_text(first_formatting, table::Destination::Note(fonts))? {
                 continue;
             }
@@ -868,7 +897,7 @@ impl<'a> Parser<'a> {
                     return Ok(());
                 },
                 Some(Token::OpenBrace) => {
-                    self.parse_note_group(first_formatting, line_breaks, fonts)?
+                    self.parse_note_group(first_formatting, deletions, line_breaks, fonts)?
                 },
                 Some(Token::Control(ControlWord::Tab)) => {
                     self.pos += 1;

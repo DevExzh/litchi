@@ -33,7 +33,7 @@ impl super::Parser<'_> {
             return Ok(false);
         }
         self.current_state_mut()?.destination = super::Destination::DocumentBody;
-        self.start_table_if_needed();
+        self.start_table_if_needed()?;
         if let Some(table) = self.text_provenance.table_starts.last_mut() {
             table.leading_field = Some(self.fields.len());
         }

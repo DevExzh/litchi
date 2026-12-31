@@ -66,7 +66,23 @@ impl Parser<'_> {
     }
 
     pub(super) fn change_control(&mut self, control: &C<'_>) {
+        // The lexer reads the source of a move and a zero parameter as
+        // deletions. Neither starts another change inside a deletion.
+        let word = match control {
+            C::Deleted(_) => self
+                .token_bytes(&(self.pos.saturating_sub(1)..self.pos))
+                .and_then(|range| self.source?.as_bytes().get(range))
+                .unwrap_or_default()
+                .trim_ascii_end(),
+            _ => &[],
+        };
+        let moved = word.starts_with(br"\mvf");
+        let repeats = (moved || word.ends_with(b"0"))
+            && self
+                .change()
+                .is_some_and(|old| matches!(old.kind, Kind::Deletion | Kind::MovedFrom));
         let kind = match control {
+            C::Deleted(_) if repeats => None,
             C::Revised(true) => Some(Kind::Insertion),
             C::Deleted(true) => Some(Kind::Deletion),
             C::Unknown("crauth", _) => {
@@ -121,7 +137,7 @@ impl Parser<'_> {
             C::RevisionDate(n) | C::DeletedRevisionDate(n) | C::Unknown("crdate", Some(n)) => {
                 change.date = Some(*n)
             },
-            C::Unknown("mvf", _) => change.kind = Kind::MovedFrom,
+            C::Deleted(_) if moved => change.kind = Kind::MovedFrom,
             C::Unknown("mvt", _) => change.kind = Kind::MovedTo,
             C::Unknown("mvauth", n) => change.author = *n,
             C::Unknown("mvdate", n) => change.date = *n,
@@ -268,13 +284,16 @@ impl Parser<'_> {
     pub(super) fn body_change(&mut self, start: usize) {
         let Some(owner) = self.owner() else { return };
         match self.tokens.get(start) {
-            Some(Token::Control(C::Par | C::Line))
-                if self.states.last().is_some_and(|s| {
-                    (s.in_table || s.table_nesting_level >= 2)
-                        && s.revision_type == Some(Kind::Deletion)
-                }) =>
-            {
-                self.change_text("\n")
+            // Word tracks a whole row by its terminator.
+            Some(Token::Control(C::TableRow)) => {
+                if let Some(table) = &self.current_table
+                    && let Some(row) = table.row_count().checked_sub(1)
+                    && let Some(tracking) = &mut self.text_provenance.tracking
+                    && tracking.error.is_none()
+                {
+                    tracking.rows.push((owner as u32, (self.tables.len(), row)));
+                }
+                return;
             },
             Some(Token::Text(t)) if !t.is_empty() => {},
             Some(Token::Control(

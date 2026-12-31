@@ -2672,91 +2672,29 @@ impl Parser<'_> {
             },
 
             // Tracked revisions
-            ControlWord::Revised(value) => {
-                if *value {
-                    if state.revision_type.is_some() {
-                        return Err(crate::Error::MalformedDocument(
-                            "conflicting or duplicate RTF revision marker".to_string(),
-                        ));
-                    }
-                    state.revision_type =
-                        Some(super::super::super::annotation::RevisionType::Insertion);
-                } else if state.revision_type
-                    == Some(super::super::super::annotation::RevisionType::Insertion)
-                {
-                    state.revision_type = None;
-                    state.revision_author_id = None;
-                    state.revision_date = None;
-                    state.revision_event_id = None;
-                }
-                self.change_control(control);
-            },
-            ControlWord::Deleted(value) => {
-                if *value {
-                    self.text_provenance.deleted_story |= matches!(
+            ControlWord::Revised(_)
+            | ControlWord::Deleted(_)
+            | ControlWord::RevisionAuthor(_)
+            | ControlWord::DeletedRevisionAuthor(_)
+            | ControlWord::RevisionDate(_)
+            | ControlWord::DeletedRevisionDate(_) => {
+                if matches!(control, ControlWord::Revised(true))
+                    && matches!(
                         state.destination,
                         Destination::Header
                             | Destination::Footer
                             | Destination::Footnote
                             | Destination::Endnote
+                    )
+                {
+                    self.text_provenance.story_insertions += 1;
+                }
+                if state.review_control(control) {
+                    self.tolerance.record(
+                        crate::leniency::ReviewDefect::CombinedRevision,
+                        control_offset,
                     );
-                    if state.revision_type.is_some() {
-                        return Err(crate::Error::MalformedDocument(
-                            "conflicting or duplicate RTF revision marker".to_string(),
-                        ));
-                    }
-                    state.revision_type =
-                        Some(super::super::super::annotation::RevisionType::Deletion);
-                } else if state.revision_type
-                    == Some(super::super::super::annotation::RevisionType::Deletion)
-                {
-                    state.revision_type = None;
-                    state.revision_author_id = None;
-                    state.revision_date = None;
-                    state.revision_event_id = None;
                 }
-                self.change_control(control);
-            },
-            ControlWord::RevisionAuthor(value) => {
-                if state.revision_type.is_none() || state.revision_author_id.is_some() {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revauth requires one active revision marker".to_string(),
-                    ));
-                }
-                state.revision_author_id = Some(*value);
-                self.change_control(control);
-            },
-            ControlWord::DeletedRevisionAuthor(value) => {
-                if state.revision_type
-                    != Some(super::super::super::annotation::RevisionType::Deletion)
-                    || state.revision_author_id.is_some()
-                {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revauthdel requires one active deletion marker".to_string(),
-                    ));
-                }
-                state.revision_author_id = Some(*value);
-                self.change_control(control);
-            },
-            ControlWord::RevisionDate(value) => {
-                if state.revision_type.is_none() || state.revision_date.is_some() {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revdttm requires one active revision marker".to_string(),
-                    ));
-                }
-                state.revision_date = Some(*value);
-                self.change_control(control);
-            },
-            ControlWord::DeletedRevisionDate(value) => {
-                if state.revision_type
-                    != Some(super::super::super::annotation::RevisionType::Deletion)
-                    || state.revision_date.is_some()
-                {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF revdttmdel requires one active deletion marker".to_string(),
-                    ));
-                }
-                state.revision_date = Some(*value);
                 self.change_control(control);
             },
 
@@ -2899,7 +2837,7 @@ impl Parser<'_> {
                     {
                         self.finish_cell_pictures();
                     }
-                    self.start_table_if_needed();
+                    self.start_table_if_needed()?;
                     if let Some(row) = &mut self.current_row {
                         row.set_table_style(None);
                         row.set_direction(None);
@@ -3132,11 +3070,20 @@ impl Parser<'_> {
                     ));
                 }
             },
+            ControlWord::CellRevisionMark(_)
+            | ControlWord::CellRevisionAuthor(..)
+            | ControlWord::CellRevisionDate(..)
+                if state.ambiguous_cell_revision => {},
             ControlWord::CellRevisionMark(kind) => match &mut state.pending_cell_revision {
                 Some(revision) if revision.kind != *kind => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF cell definition has conflicting revision markers".to_string(),
-                    ));
+                    // Word still displays the cell. Keep both marks in the
+                    // source without assigning either one to the other author.
+                    state.pending_cell_revision = None;
+                    state.ambiguous_cell_revision = true;
+                    self.tolerance.record(
+                        crate::leniency::ReviewDefect::CombinedRevision,
+                        control_offset,
+                    );
                 },
                 Some(_) => {},
                 slot @ None => {
@@ -3171,7 +3118,7 @@ impl Parser<'_> {
                         .table
                         .set_direction(direction);
                 } else {
-                    self.start_table_if_needed();
+                    self.start_table_if_needed()?;
                     if let Some(table) = &mut self.current_table {
                         table.set_direction(direction);
                     }
@@ -3205,6 +3152,7 @@ impl Parser<'_> {
                 state
                     .cell_revisions
                     .push(state.pending_cell_revision.take());
+                state.ambiguous_cell_revision = false;
                 state.cell_decorations.push((
                     std::mem::take(&mut state.pending_cell_borders),
                     std::mem::take(&mut state.pending_cell_shading),
@@ -3373,7 +3321,7 @@ impl Parser<'_> {
             },
             ControlWord::TableCell => {
                 // Cell break - finalize current cell
-                self.start_table_if_needed();
+                self.start_table_if_needed()?;
                 self.finalize_cell(true)?;
             },
             ControlWord::TableRow => {
