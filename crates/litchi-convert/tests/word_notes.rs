@@ -411,3 +411,66 @@ fn word_comment_keeps_its_minute_and_range_in_doc() {
         "Paragraph alpha: left aligned.".len() as u32
     );
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn picture_runs_keep_their_note_paragraph_and_placement_size() {
+    use litchi_doc::image::PictureFields;
+    let frame = |width| {
+        format!(
+            r#"<d:frame t:anchor-type="as-char" v:width="{width}in" v:height="0.5in"><d:image><o:binary-data>iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=</o:binary-data></d:image></d:frame>"#
+        )
+    };
+    let note = |kind: &str, width| {
+        format!(
+            r#"<t:note t:note-class="{kind}"><t:note-citation>1</t:note-citation><t:note-body><t:p>A😀{}B</t:p><t:p>C{}</t:p></t:note-body></t:note>"#,
+            frame(width),
+            frame(3)
+        )
+    };
+    let source = format!(
+        r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+        xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+        o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">
+        <o:body><o:text><t:p>Host{} and {}</t:p></o:text></o:body></o:document>"#,
+        note("footnote", 1),
+        note("endnote", 2)
+    );
+    let docx = convert(source.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    for input in [source.as_bytes(), &docx.output] {
+        let out = convert(input, FileFormat::Doc, &Options::new()).unwrap();
+        let doc = litchi_doc::Package::from_bytes(&out.output)
+            .unwrap()
+            .document();
+        for (story, width) in [(Story::Footnote, 1440), (Story::Endnote, 2880)] {
+            let paragraphs = doc.story_paragraphs(story).unwrap();
+            for (i, (text, width)) in [("A😀\u{1}B", width), ("C\u{1}", 4320)]
+                .into_iter()
+                .enumerate()
+            {
+                assert!(
+                    paragraphs[i].text().unwrap().ends_with(text),
+                    "{story:?} {i}"
+                );
+                let runs = paragraphs[i].runs().unwrap();
+                let images: Vec<_> = runs.iter().filter_map(litchi_doc::Run::image).collect();
+                assert_eq!(images.len(), 1);
+                let pic = PictureFields::try_parse(
+                    doc.data_stream().unwrap(),
+                    images[0].pic_offset() as usize,
+                )
+                .unwrap();
+                assert_eq!((pic.dxa_goal, pic.dya_goal), (width, 720));
+                assert!(
+                    doc.image_data(images[0])
+                        .unwrap()
+                        .data()
+                        .unwrap()
+                        .starts_with(b"\x89PNG")
+                );
+            }
+        }
+    }
+}

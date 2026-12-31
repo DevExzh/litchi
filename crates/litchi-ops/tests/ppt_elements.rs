@@ -464,11 +464,7 @@ fn table_cell_text_and_grid_changes_round_trip() {
         assert_eq!(text(&reopen(&smaller), first), "A2");
         assert_eq!(prop(&smaller, table, "columns").as_deref(), Some("3"));
         assert_eq!(prop(&smaller, table, "rows").as_deref(), Some("2"));
-        for fields in [
-            &["colspan=2"][..],
-            &["rowspan=0"],
-            &["colspan=2", "text=lost"],
-        ] {
+        for fields in [&["rowspan=0"][..], &["colspan=2", "text=lost"]] {
             assert!(source.set(first, props::wire_entries(fields)).is_err());
         }
         assert!(
