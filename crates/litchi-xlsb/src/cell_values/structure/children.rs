@@ -143,6 +143,7 @@ pub(super) fn check_sources(
             tables.insert(table.table_id());
         }
     }
+    let mut blocked = FormulaDependency::default();
     for part in book.package.iter_parts() {
         let ty = part.content_type();
         if ty.eq_ignore_ascii_case(crate::workbook::pivots::CACHE_TYPE) {
@@ -166,16 +167,41 @@ pub(super) fn check_sources(
                 kind::FRT_BEGIN => "table extension",
                 _ => continue,
             };
-            return Err(dependency(book, part.partname(), what, true));
+            blocked.record(part.partname(), what);
+            break;
         }
     }
+    blocked.check(book, true)?;
     Ok(tables)
+}
+
+/// Several surviving parts may block the edit. Select the first by URI
+/// so the diagnostic is stable across package map iteration orders.
+#[derive(Default)]
+pub(super) struct FormulaDependency<'a>(Option<(&'a PackURI, &'static str)>);
+
+impl<'a> FormulaDependency<'a> {
+    pub(super) fn record(&mut self, uri: &'a PackURI, what: &'static str) {
+        if self
+            .0
+            .is_none_or(|(prior, _)| uri.as_str() < prior.as_str())
+        {
+            self.0 = Some((uri, what));
+        }
+    }
+
+    pub(super) fn check(self, book: &Workbook, table: bool) -> Result<()> {
+        if let Some((part, what)) = self.0 {
+            return Err(dependency(book, part, what, table));
+        }
+        Ok(())
+    }
 }
 
 // Resolve the catalog position only on refusal. A chart tab counts in
 // the public path, and a worksheet part number need not match its tab.
 #[cold]
-pub(super) fn dependency(book: &Workbook, part: &PackURI, what: &str, table: bool) -> Error {
+fn dependency(book: &Workbook, part: &PackURI, what: &str, table: bool) -> Error {
     for sheet in 0..book.worksheet_count() {
         let Ok(uri) = book.worksheet_uri(sheet) else {
             continue;

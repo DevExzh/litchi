@@ -191,3 +191,37 @@ fn refusal_identifies_the_worksheet_and_formula_kind() {
         assert!(edit.commit().unwrap().patch().is_noop());
     }
 }
+
+#[test]
+fn multiple_blocking_formulas_report_the_same_worksheet_on_reopen() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let native = Package::from_bytes(include_bytes!(
+        "../../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    ))
+    .unwrap();
+    let table = &native.workbook().unwrap().structured_tables()[0].1;
+    for calculated in [true, false] {
+        let mut builder = Builder::new();
+        for id in 1..=3 {
+            let mut sheet = Worksheet::new(format!("Source{id}"));
+            if calculated {
+                let mut table = table.clone();
+                table.id = id;
+                table.name = Some(format!("Sales_{id}"));
+                table.display_name = table.name.clone();
+                sheet.add_table(table).unwrap();
+            } else {
+                sheet.set_shared_formula(0, 0, 1, 0, "1").unwrap();
+            }
+            builder.add_worksheet(sheet);
+        }
+        builder.add_worksheet(Worksheet::new("Drop"));
+        let bytes = builder.build().unwrap().to_bytes().unwrap();
+        for _ in 0..8 {
+            let book = Package::from_bytes(&bytes).unwrap();
+            let mut edit = book.edit().unwrap();
+            let message = edit.remove_sheet("Drop").unwrap_err().to_string();
+            assert!(message.contains("/sheet[1]"), "{message}");
+        }
+    }
+}

@@ -4221,6 +4221,7 @@ fn reject_surviving_binary_sheet_dependencies(
     names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
     let package = &workbook.package;
+    let mut blocked = children::FormulaDependency::default();
     for part in package.iter_parts() {
         if !part
             .content_type()
@@ -4248,7 +4249,8 @@ fn reject_surviving_binary_sheet_dependencies(
                     } else {
                         "shared formula"
                     };
-                    return Err(children::dependency(workbook, part.partname(), what, false));
+                    blocked.record(part.partname(), what);
+                    break;
                 },
                 kind::FRT_BEGIN | kind::AC_BEGIN => {
                     return Err(Error::refused(
@@ -4302,7 +4304,7 @@ fn reject_surviving_binary_sheet_dependencies(
             }
         }
     }
-    Ok(())
+    blocked.check(workbook, false)
 }
 
 fn canonical_sheet_removal_target(
