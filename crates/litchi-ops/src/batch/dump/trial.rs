@@ -265,16 +265,11 @@ pub(super) fn settle_prefix(
 #[cfg(feature = "odt")]
 pub(super) fn odt_prefix(items: &[BatchItem<'static>], required: usize) -> Option<usize> {
     let blank = create(FileFormat::Odt).ok()?;
-    match replay(&blank, &mut items.iter(), BatchMode::BestEffort) {
-        Ok(failed) => Some(
-            failed
-                .into_iter()
-                .find(|&at| at >= required)
-                .unwrap_or(items.len()),
-        ),
-        Err(Some(at)) if at >= required => Some(at),
-        Err(_) => None,
-    }
+    let end = match replay(&blank, &mut items.iter(), BatchMode::BestEffort) {
+        Ok(failed) => failed.first().copied().unwrap_or(items.len()),
+        Err(at) => at?,
+    };
+    (end >= required).then_some(end)
 }
 
 /// Keep the optional items of the first `kept` ranks.

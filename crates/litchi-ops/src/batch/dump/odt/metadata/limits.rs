@@ -157,6 +157,8 @@ fn fits_with_metadata(out: &mut Out, required: usize) -> bool {
         return false;
     }
     let mut estimate = Estimate::default();
+    // The sketch charges the current order. Only contiguous appends
+    // after an outline trigger can share a best-effort publication.
     if estimate.required(&out.items) {
         return true;
     }

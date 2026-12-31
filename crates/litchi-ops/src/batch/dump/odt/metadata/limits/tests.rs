@@ -325,4 +325,25 @@ fn one_trial_finds_the_last_independent_comment_that_replays() {
     REPLAYS.set(0);
     assert_eq!(odt_prefix(&items, 2), Some(3));
     assert_eq!(REPLAYS.get(), 1);
+    assert_eq!(odt_prefix(&items, 4), None);
+}
+
+#[test]
+fn compressed_estimate_covers_individual_unpacked_publications() {
+    use crate::batch::dump::trial::REPLAYS;
+    let text = "a".repeat(10_000);
+    let paragraphs = format!("<text:p>{text}</text:p>").repeat(120);
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+        <office:body><office:text>{paragraphs}<text:p>y<office:annotation><text:p>Check</text:p></office:annotation></text:p></office:text></office:body></office:document>"#
+    );
+    REPLAYS.set(0);
+    let dump = crate::open_bytes(xml.into_bytes()).unwrap().dump().unwrap();
+    let items = dump.items();
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(!certainly_fits(items));
+    assert!(!items.iter().any(super::starts_outline));
+    assert_eq!(items[2].kind.as_deref(), Some("run"));
+    check_charge(&create(FileFormat::Odt).unwrap(), items, "unpacked");
 }
