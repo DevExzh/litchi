@@ -26,10 +26,10 @@ pub(super) fn header_edit(index: u32, size: Size) -> codec::HeaderSizeEdit {
     }
 }
 
-pub(super) fn bits(headers: &[(u32, u32)], index: u32) -> u32 {
+pub(super) fn bits(headers: &[u64], index: u32) -> u32 {
     headers
-        .binary_search_by_key(&index, |entry| entry.0)
-        .map_or(0, |i| headers[i].1)
+        .binary_search_by_key(&index, |entry| (entry >> 32) as u32)
+        .map_or(0, |i| headers[i] as u32)
 }
 
 pub(super) struct Directory {

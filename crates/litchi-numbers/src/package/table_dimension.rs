@@ -504,8 +504,9 @@ fn resolve_at(
     resolve_bucket(source, sheet_position, table_position, dimension).map(|(selected, _)| selected)
 }
 
-/// Header indices and their native size bits, sorted by index.
-type Headers = Vec<(u32, u32)>;
+/// The high word is the index, the low word the unmodified f32 bits.
+/// Sorting these integers orders the headers by index.
+type Headers = Vec<u64>;
 
 fn resolve_bucket(
     source: &Package,
@@ -769,8 +770,13 @@ fn read_bucket(
             path,
         });
     }
-    reader.seen.sort_unstable_by_key(|entry| entry.0);
-    if reader.invalid || reader.seen.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+    reader.seen.sort_unstable();
+    if reader.invalid
+        || reader
+            .seen
+            .windows(2)
+            .any(|pair| pair[0] >> 32 == pair[1] >> 32)
+    {
         return Err(TransactionError::InvalidSource { path });
     }
     let size = size_from_bits(selection::bits(&reader.seen, index))?;
@@ -835,7 +841,8 @@ impl codec::StorageVisitor for HeaderReader {
             self.allocation_failed = true;
             return Ok(());
         }
-        self.seen.push((header.index(), header.size_bits()));
+        self.seen
+            .push((u64::from(header.index()) << 32) | u64::from(header.size_bits()));
         Ok(())
     }
 }

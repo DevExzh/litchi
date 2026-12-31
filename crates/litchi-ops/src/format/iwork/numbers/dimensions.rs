@@ -38,21 +38,37 @@ pub(super) static ROW: [PropSpec; 1] = properties("height");
 pub(super) static COLUMN: [PropSpec; 1] = properties("width");
 
 fn failure(error: Error, key: &str) -> crate::Error {
-    let code = match error {
-        Error::Limit { .. } => Code::LimitExceeded,
-        Error::Allocation { .. } | Error::Verification | Error::PatchConflict => {
-            Code::InternalError
-        },
-        Error::Refused(Refusal::TableLocked { .. }) => {
-            return refusal(Code::UnsupportedProperty, "the Numbers table is locked")
-                .with_property_wire(key)
-                .with_suggestion("unlock the table in Numbers before resizing it");
-        },
-        Error::Refused(Refusal::UnsupportedSource) => Code::UnsupportedProperty,
-        Error::Refused(reason) => crate::error::refusal_code(reason.kind()),
-        _ => Code::InvalidInput,
+    let (code, message) = match error {
+        Error::Limit { .. } => (
+            Code::LimitExceeded,
+            "Numbers table size processing exceeded a resource limit",
+        ),
+        Error::Allocation { .. } => (
+            Code::InternalError,
+            "could not allocate storage for Numbers table sizes",
+        ),
+        Error::Verification | Error::PatchConflict => (
+            Code::InternalError,
+            "could not verify the edited Numbers table sizes",
+        ),
+        Error::Refused(Refusal::TableLocked { .. }) => (
+            Code::UnsupportedProperty,
+            "unlock the Numbers table before resizing it",
+        ),
+        Error::Refused(Refusal::UnsupportedSource) => (
+            Code::UnsupportedProperty,
+            "save an exact Numbers package before resizing the table",
+        ),
+        Error::Refused(reason) => (
+            crate::error::refusal_code(reason.kind()),
+            "the Numbers sheet, table or dimension could not be selected",
+        ),
+        _ => (
+            Code::InvalidInput,
+            "the Numbers table has invalid size records",
+        ),
     };
-    refusal(code, error.to_string()).with_property_wire(key)
+    refusal(code, message).with_property_wire(key)
 }
 
 pub(super) struct Axes {
@@ -146,69 +162,70 @@ pub(super) fn set(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    // Repeated keys have already been rejected. Each axis has exactly one
+    // size key. Check the whole selection before starting any rewrites.
+    let key = if nodes[0].kind() == "row" {
+        "height"
+    } else {
+        "width"
+    };
+    for node in nodes {
+        for (name, _) in props.iter() {
+            if node.kind() != nodes[0].kind() || !key.eq_ignore_ascii_case(name.as_str()) {
+                return Err(key_refusal(node, name.as_str()));
+            }
+        }
+    }
+    let (name, prop) = props.iter().next().expect("set requires a property");
+    let name = name.as_str();
+    let invalid = || {
+        refusal(
+            Code::InvalidValue,
+            "expected a positive size within the supported length range",
+        )
+    };
+    let (size, requested) = prop
+        .with_coerced(SIZE, |value| match value {
+            Some(Scalar::Length(length)) if (1..=MAX_EMU).contains(&length.emu()) => {
+                let points = Size::points(length.points() as f32).map_err(|_| invalid())?;
+                Ok((Some(length), points))
+            },
+            None => Ok((None, Size::Default)),
+            _ => Err(invalid()),
+        })
+        .map_err(|error| error.with_property_wire(name))?;
     let mut staged = package.snapshot();
     let mut changed = false;
-    for group in
-        nodes.chunk_by(|a, b| a.item().leaf()[..2] == b.item().leaf()[..2] && a.kind() == b.kind())
-    {
-        let first = &group[0];
-        let [s, t, _, _] = first.item().leaf();
-        let key = match first.kind() {
-            "row" => "height",
-            "col" => "width",
-            _ => return Err(super::element_refusal("set", first)),
-        };
-        for (name, prop) in props.iter() {
-            let name = name.as_str();
-            if !key.eq_ignore_ascii_case(name) {
-                return Err(key_refusal(first, name));
+    let mut dimensions = Vec::new();
+    for group in nodes.chunk_by(|a, b| a.item().leaf()[..2] == b.item().leaf()[..2]) {
+        let [sheet, table, _, _] = group[0].item().leaf();
+        dimensions.clear();
+        for node in group {
+            // Equal displayed lengths can differ below one EMU in native points.
+            if let (Some(Value::Length(old)), Some(value)) = (node.item().value(key), size)
+                && *old == value
+            {
+                continue;
             }
-            let size = prop
-                .with_coerced(SIZE, |value| match value {
-                    Some(Scalar::Length(length)) if (1..=MAX_EMU).contains(&length.emu()) => {
-                        Ok(Some(length))
-                    },
-                    None => Ok(None),
-                    _ => Err(refusal(
-                        Code::InvalidValue,
-                        "expected a positive size within the supported length range",
-                    )),
-                })
-                .map_err(|error| error.with_property_wire(name))?;
-            let requested = match size {
-                Some(length) => Size::points(length.points() as f32).map_err(|_| {
-                    refusal(Code::InvalidValue, "invalid table size").with_property_wire(name)
-                })?,
-                None => Size::Default,
-            };
-            let mut dimensions = Vec::new();
-            for node in group {
-                // A native float can carry a fraction of one EMU. Preserve it
-                // when the caller sets the exact length returned by get.
-                if let (Some(Value::Length(old)), Some(value)) = (node.item().value(key), size)
-                    && *old == value
-                {
-                    continue;
-                }
-                let [_, _, r, c] = node.item().leaf();
-                dimensions.push(if key == "height" {
-                    Dimension::Row(r as usize)
-                } else {
-                    Dimension::Column(c as usize)
-                });
-            }
-            if let Some(next) = staged
+            let [_, _, row, column] = node.item().leaf();
+            dimensions.push(if key == "height" {
+                Dimension::Row(row as usize)
+            } else {
+                Dimension::Column(column as usize)
+            });
+        }
+        if !dimensions.is_empty()
+            && let Some(next) = staged
                 .with_table_dimension_sizes(
-                    SheetSelector::index(s as usize),
-                    TableSelector::index(t as usize),
+                    SheetSelector::index(sheet as usize),
+                    TableSelector::index(table as usize),
                     &dimensions,
                     requested,
                 )
                 .map_err(|error| failure(error, name))?
-            {
-                changed = true;
-                staged = next;
-            }
+        {
+            changed = true;
+            staged = next;
         }
     }
     let patch = if changed {
