@@ -603,15 +603,28 @@ fn empty_row_heights_yield_to_values_and_outlines_at_the_replay_limit() {
 }
 
 #[test]
-fn omitted_column_widths_and_visibility_share_one_sheet_warning() {
+fn column_widths_and_visibility_precede_sheet_protection() {
     let owner = open_owner(&fixture(), false);
-    let dump = owner.dump().unwrap();
-    assert_eq!(dump.warnings().len(), 1);
-    let warning = dump.warnings()[0].to_string();
-    assert!(
-        warning.contains("/sheet[1]") && warning.contains("column"),
-        "{warning}"
-    );
+    let book = owner
+        .set("/Data", props! {litchi_ops::Key::wire("protect")=>true})
+        .unwrap();
+    let dump = book.dump().unwrap();
+    let at = |key| {
+        dump.items()
+            .iter()
+            .position(|item| {
+                item.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(litchi_ops::Key::wire(key)).is_some())
+            })
+            .unwrap()
+    };
+    assert!(at("width") < at("protect"));
+    assert!(at("hidden") < at("protect"));
+    litchi_ops::create(litchi_core::FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
 }
 
 #[test]
