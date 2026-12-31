@@ -1,6 +1,6 @@
 //! The SPA table and OfficeArt client anchors refer to one another by
 //! shape ID and ordinal respectively. Preserve drawing order (z-order).
-use super::super::super::{main_drawing, picture_pib};
+use super::super::super::{picture_pib, story_drawing};
 use super::{CpTable, Entry, Result, RevisionEditor, Splices, corrupted, put_u32, u32_at};
 use crate::shape::FIB_INDEX_DGG_INFO;
 use litchi_odraw::{Container, Record, RecordKind as K, image, shape::Flags};
@@ -27,6 +27,79 @@ fn adjust(data: &mut [u8], offset: usize, change: i32) -> Result<()> {
 }
 
 impl RevisionEditor {
+    /// First detach the drawing records and remap the surviving client
+    /// anchors, then splice the corresponding marker characters from the end.
+    pub(crate) fn remove_watermarks(
+        &mut self,
+        work: &mut Splices,
+        marks: &[crate::shape::Watermark],
+    ) -> Result<()> {
+        use super::super::{StorySlot::Header, StoryText};
+        use crate::parts::spa::{FIB_INDEX_PLC_SPA_HDR, SPA_LEN};
+        let old = super::super::super::parse_cp_table(
+            &self.word,
+            &self.table,
+            FIB_INDEX_PLC_SPA_HDR,
+            SPA_LEN,
+        )?
+        .ok_or_else(invalid)?;
+        let mut kept = CpTable {
+            index: old.index,
+            records: Vec::new(),
+            cps: Vec::new(),
+        };
+        let mut order = Vec::new();
+        let mut targets = marks.iter().peekable();
+        for (index, record) in old.records.chunks_exact(SPA_LEN).enumerate() {
+            let at = old.cps[index];
+            if let Some(mark) = targets.next_if(|m| m.anchor.cp == at) {
+                if mark.anchor.spa.shape_id != u32_at(record, 0)? {
+                    return Err(invalid());
+                }
+            } else {
+                kept.cps.push(at);
+                kept.records.extend_from_slice(record);
+                order.push(Entry {
+                    index,
+                    at,
+                    duplicate: false,
+                });
+            }
+        }
+        if targets.next().is_some() {
+            return Err(invalid());
+        }
+        kept.cps.push(*old.cps.last().ok_or_else(invalid)?);
+        self.carry_drawings(work, &old, &order, &mut kept.records)?;
+        work.tables.push(kept);
+        let (origin, limit) = self.story_range(Header as usize)?;
+        let bounds = self.story_bounds(Header)?;
+        for mark in marks.iter().rev() {
+            let cp = mark.anchor.cp;
+            let part = bounds
+                .partition_point(|&b| b <= cp)
+                .checked_sub(1)
+                .ok_or_else(invalid)?;
+            let start = origin
+                .checked_add(cp)
+                .filter(|&at| at < limit)
+                .ok_or_else(invalid)?;
+            if self.decode_text_range(start, start + 1)? != "\x08"
+                || self.is_inside_field(Header, start)?
+            {
+                return Err(invalid());
+            }
+            self.splice_checked(
+                work,
+                Header,
+                part,
+                (start, start + 1),
+                &StoryText::default(),
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn carry_drawings(
         &self,
         work: &mut Splices,
@@ -39,7 +112,7 @@ impl RevisionEditor {
             return Ok(());
         }
         let wire = self.table_slice(FIB_INDEX_DGG_INFO)?.ok_or_else(invalid)?;
-        let drawing = main_drawing(wire)?;
+        let drawing = story_drawing(wire, old.index == crate::parts::spa::FIB_INDEX_PLC_SPA_HDR)?;
         let mut bytes = wire.to_vec();
         let (dgg, size) = Record::parse(wire, 0, Default::default()).map_err(|_| invalid())?;
         let (dg, _) = Record::parse(drawing.bytes, 0, Default::default()).map_err(|_| invalid())?;

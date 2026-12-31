@@ -211,6 +211,42 @@ impl Document {
         &self.0.header_shape_anchors
     }
 
+    /// WordArt and picture watermarks in header anchor order, one per stored copy.
+    ///
+    /// # Errors
+    /// Returns an error if the header drawing cannot be decoded.
+    pub fn watermarks(&self) -> Result<Vec<crate::shape::Watermark>> {
+        let anchors = self.header_shape_positions();
+        if anchors.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wire = self
+            .0
+            .drawing_images
+            .bytes()
+            .map_err(|e| PackageError::InvalidFormat(e.to_string()))?;
+        let stories = self
+            .0
+            .headers_table
+            .as_ref()
+            .ok_or_else(|| PackageError::InvalidFormat("missing header boundaries".into()))?
+            .stories();
+        let start = self
+            .0
+            .fib
+            .get_header_range()
+            .ok_or_else(|| PackageError::InvalidFormat("missing header range".into()))?
+            .0;
+        crate::tracked_revision::header_watermarks(wire, anchors, &|cp| {
+            let Some(at) = start.checked_add(cp) else {
+                return false;
+            };
+            stories
+                .get(stories.partition_point(|s| s.end_cp <= at))
+                .is_some_and(|s| s.start_cp <= at && s.story_type.is_header())
+        })
+    }
+
     /// Map a header-story-relative character position to the header it
     /// belongs to.
     fn header_kind_at_cp(

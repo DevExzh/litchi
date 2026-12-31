@@ -26,7 +26,7 @@ impl DrawingSource {
             anchors: [OnceLock::new(), OnceLock::new()],
         }
     }
-    fn bytes(&self) -> Result<&[u8], ImageError> {
+    pub(crate) fn bytes(&self) -> Result<&[u8], ImageError> {
         self.bytes
             .as_ref()
             .map_err(|e| ImageError::InvalidDrawing(e.clone()))?
