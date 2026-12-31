@@ -134,6 +134,7 @@ impl Checks {
             self.check("comments", &annotated, "/comments", &[], "");
         }
         if fmt == Rtf {
+            self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             self.check("style", f, "/styles", &["name=Custom"], "bold=true");
             let list = self.check("abstractNum", f, "/numbering", &["id=7"], "indent=900");
             self.check(
