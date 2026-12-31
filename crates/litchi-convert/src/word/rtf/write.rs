@@ -18,6 +18,7 @@ macro_rules! put {
     ($w:expr,$($arg:tt)*)=>{$w.print(format_args!($($arg)*))?}
 }
 mod formatting;
+mod math;
 mod note_symbols;
 mod styles;
 mod tables;
@@ -183,7 +184,7 @@ impl Resources {
         self.borders(edges(&props.borders));
         self.shading(props.shading);
     }
-    fn blocks(&mut self, blocks: &[Block], note: bool) {
+    fn blocks(&mut self, blocks: &[Block], note: bool, limits: &litchi_equation::Limits) {
         for b in blocks {
             match b {
                 Block::Paragraph(p) => {
@@ -194,6 +195,15 @@ impl Resources {
                             self.run(p);
                         }
                         match i {
+                            // The palette must precede all stories. Only a
+                            // coloured equation needs a palette pass.
+                            Inline::Equation { latex, .. } if latex.contains("color") => {
+                                let _ =
+                                    crate::rtf_equation::encode(latex, false, limits, &mut |c| {
+                                        self.color(c);
+                                        self.color_id(c).try_into().ok()
+                                    });
+                            },
                             Inline::Symbol { font, .. } if note => {
                                 let index = self.fonts.len();
                                 self.fonts.entry(font.clone()).or_insert(index);
@@ -219,14 +229,18 @@ impl Resources {
                         for c in &row.cells {
                             self.borders(edges(&c.props.borders));
                             self.shading(c.props.shading);
-                            self.blocks(&c.blocks, note);
+                            self.blocks(&c.blocks, note, limits);
                         }
                     }
                 },
             }
         }
     }
-    fn collect(d: &Document, extra: &CompositionResources) -> Self {
+    fn collect(
+        d: &Document,
+        extra: &CompositionResources,
+        limits: &litchi_equation::Limits,
+    ) -> Self {
         let mut r = Self::default();
         // Text without a font takes font 0: Word's default for a document
         // that names none.
@@ -252,17 +266,17 @@ impl Resources {
                 r.paragraph(&level.paragraph);
             }
         }
-        r.blocks(&d.body, false);
+        r.blocks(&d.body, false, limits);
         for n in d.footnotes.iter().chain(&d.endnotes) {
-            r.blocks(&n.blocks, true);
+            r.blocks(&n.blocks, true, limits);
         }
         for c in &d.comments {
-            r.blocks(&c.blocks, false);
+            r.blocks(&c.blocks, false, limits);
         }
         for s in &d.sections {
             for set in [&s.headers, &s.footers] {
                 for b in [&set.default, &set.even, &set.first].into_iter().flatten() {
-                    r.blocks(b, false);
+                    r.blocks(b, false, limits);
                 }
             }
         }
@@ -300,13 +314,14 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         rec: &'r mut Recorder<'o>,
         out: &'r mut LimitedOutput,
     ) -> Self {
+        let res = Resources::collect(doc, extra, &rec.options().equation_limits);
         Self {
             doc,
             extra,
             rec,
             out,
             controls: String::new(),
-            res: Resources::collect(doc, extra),
+            res,
             cascade: Cascade::new(doc),
             lost: Ledger::default(),
             fields: Vec::new(),
@@ -834,7 +849,7 @@ impl Writer<'_, '_, '_> {
                     self.run_props(&run)?;
                     self.raw(" ")?;
                     for item in &p.inlines {
-                        self.inline(item)?;
+                        self.inline(item, p.inlines.len() == 1)?;
                     }
                     if i + 1 < blocks.len() {
                         self.paragraph_break(&p.mark)?;
@@ -885,7 +900,7 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    fn inline(&mut self, i: &Inline) -> Result<()> {
+    fn inline(&mut self, i: &Inline, alone: bool) -> Result<()> {
         if crate::word::revision::omit_from_rtf(i, &mut self.lost) {
             return Ok(());
         }
@@ -996,14 +1011,7 @@ impl Writer<'_, '_, '_> {
                 self.raw("}{\\fldrslt }}")?;
             },
             Inline::Picture(pic) => self.picture(pic)?,
-            Inline::Equation { latex, .. } => {
-                self.rec.degraded(
-                    Category::Equations,
-                    Location::Document,
-                    Reason::FlattenedToText,
-                )?;
-                self.text(latex)?;
-            },
+            Inline::Equation { latex, .. } => self.math(latex, alone)?,
             Inline::TextBox { text, .. } => {
                 self.rec.degraded(
                     Category::Shapes,

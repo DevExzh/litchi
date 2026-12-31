@@ -38,12 +38,6 @@ const EXCEPTIONS: &[(&str, &str, &str, &str)] = &[
         "The RTF stores the table-of-contents title and cached entries in the body.",
     ),
     (
-        "word-math-navigation",
-        "write",
-        "body",
-        "The RTF writer emits the LaTeX text of Office Math equations.",
-    ),
-    (
         "word-tables-layout",
         "write",
         "body",
