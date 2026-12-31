@@ -623,7 +623,7 @@ own sizes. To restore a row's automatic height, set its `height` to
 `auto` or JSON `null`.
 
 A sheet reports its stored default height and any explicit standard column
-width. A dump keeps automatic row sizing automatic. For example, query
+width. For example, query
 `sheet[defaultRowHeight=21pt]` to select sheets with that height.
 
 Use `header` and `footer` for the ordinary pages. Setting `firstHeader`
@@ -644,9 +644,10 @@ as `outlineLevel`. Set `collapsed` on the summary row or column and
 either the level or the collapsed marker.
 
 An XLS dump keeps row and column outline markers ahead of cell values.
-If the batch would exceed the replay item limit, the dump warns when it
-omits heights on empty rows. It also warns about omitted column widths
-and hidden columns.
+It restores column widths and hidden columns so Excel can fit row heights
+to wrapped text. If a width cannot be restored, the dump warns and uses
+the saved row heights in points on that sheet. It also warns if the batch
+item limit leaves no room for heights on empty rows.
 
 Set `autofit` to `true` on a column to estimate its width from the longest
 line of a formatted value or cached formula result. The estimate counts wide

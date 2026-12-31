@@ -53,6 +53,7 @@ pub(super) fn rows_and_cells(
 #[cfg(feature = "xls")]
 #[derive(Default)]
 pub(super) struct XlsLayout {
+    pub(super) needs_default_width: bool,
     extras: Vec<Extra>,
     /// Formats and geometry of all sheets, which replay as one edit.
     late: Vec<(usize, String, crate::Props<'static>)>,
@@ -80,6 +81,13 @@ struct Extra {
 }
 
 #[cfg(feature = "xls")]
+fn plain(props: &crate::Props<'_>) -> bool {
+    props
+        .iter()
+        .all(|(k, _)| matches!(k.as_str(), "width" | "hidden"))
+}
+
+#[cfg(feature = "xls")]
 impl XlsLayout {
     pub(super) fn emit(
         &mut self,
@@ -87,7 +95,7 @@ impl XlsLayout {
         node: &crate::format::xls::Node<'_>,
         sheet: usize,
     ) -> Result<()> {
-        let [heights, columns, arrays, pivots] =
+        let [heights, columns, arrays, pivots, needs_default_width] =
             node.dump_layout(sheet, &mut |path, props, extra| {
                 if props.get(crate::Key::wire("numberformat")).is_some() {
                     let mut rest = crate::Props::new();
@@ -107,6 +115,10 @@ impl XlsLayout {
                     self.late.push((sheet, path.to_owned(), props));
                     return;
                 }
+                if extra && path.contains("/col[") && plain(&props) {
+                    out.xls_runs.widths.defer(sheet, path, props);
+                    return;
+                }
                 if extra {
                     self.extras.push(Extra {
                         slot: out.items.len(),
@@ -117,15 +129,18 @@ impl XlsLayout {
                 }
                 out.set(path, props);
             })?;
+        self.needs_default_width = needs_default_width;
         if pivots {
             out.warnings.push(super::Error::new(
                 super::Code::UnsupportedElement,
                 format!("dump skipped XLS pivot tables on /sheet[{sheet}]"),
             ));
         }
+        if columns {
+            out.xls_runs.widths.omit(sheet);
+        }
         for (omitted, what) in [
             (heights, "XLS empty-row heights at the batch item limit"),
-            (columns, "XLS column widths or visibility"),
             (arrays, "XLS array formula ranges"),
         ] {
             if omitted {
@@ -236,26 +251,24 @@ impl XlsLayout {
         }
         self.extras.truncate(kept);
         out.items.drain(self.late_slots.clone());
-        self.write_unformatted(out, limit);
+        self.write_unformatted(out);
     }
 
-    /// Put the layout of columns that lost their format where it would stand
-    /// without one. As for other columns, only outlined ones are written.
-    fn write_unformatted(&mut self, out: &mut Out, limit: &str) {
+    /// Outlines retain their original position. Defer other geometry until
+    /// all features that previously fit have claimed their space.
+    fn write_unformatted(&mut self, out: &mut Out) {
         let mut columns = std::mem::take(&mut self.unformatted);
-        let mut skipped = 0;
-        columns.retain(|column| {
-            let outlined = ["outlineLevel", "collapsed"]
-                .iter()
-                .any(|key| column.props.get(crate::Key::wire(*key)).is_some());
-            if !outlined && skipped != column.sheet {
-                skipped = column.sheet;
-                out.skip_sheet_format(
+        columns.retain_mut(|column| {
+            if plain(&column.props) {
+                out.xls_runs.widths.defer(
                     column.sheet,
-                    &format!("XLS width or visibility of formatted columns at the {limit}"),
+                    &column.path,
+                    std::mem::take(&mut column.props),
                 );
+                false
+            } else {
+                true
             }
-            outlined
         });
         if columns.is_empty() {
             return;
@@ -309,6 +322,9 @@ impl XlsLayout {
                     markers -= 1;
                 }
                 if room == 0 || (item.height_only && !keep_heights) {
+                    if super::replay_cost::assigns(&out.items[item.slot], "width") {
+                        out.xls_runs.widths.omit(item.sheet);
+                    }
                     drop.push(item.slot);
                 } else {
                     room -= 1;
