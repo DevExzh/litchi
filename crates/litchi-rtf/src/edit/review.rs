@@ -176,6 +176,16 @@ impl Edit {
             next = remove_rows(&package, next, &rows)?;
         }
         let mut remaining = next.tracked_changes()?.iter();
+        if remaining.len() > changes.len() - count
+            && let Some(index) = changes
+                .iter()
+                .zip(&selected)
+                .position(|(c, selected)| c.hidden_note && *selected)
+        {
+            return Err(Error::unsupported_source(
+                "restoring this note would expose more revisions. Review the reference and note together in Word",
+            ).at_update(index));
+        }
         for (index, (change, selected)) in changes.iter().zip(selected).enumerate() {
             if !selected && remaining.next() != Some(change) {
                 return Err(Error::unsupported_source(

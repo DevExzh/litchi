@@ -802,3 +802,18 @@ fn a_text_box_and_its_fallback_share_one_revision() {
     assert!(error.message().contains("fallback"), "{error}");
     assert_eq!(file.to_bytes().unwrap(), different.as_bytes());
 }
+
+#[test]
+fn restoring_a_note_names_the_deleted_reference_that_hid_more_changes() {
+    let source = br"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}}\pard A{\revised first}{\deleted\super\revauthdel1 \chftn {\footnote \pard N{\deleted\revauthdel1 old}}}B{\revised after}\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    for path in ["/revision", "/revision[2]"] {
+        let error = file.apply(item(path, "reject")).unwrap_err();
+        assert!(
+            error.message().contains("/revision[2] (del, Ada)"),
+            "{error}"
+        );
+        assert!(error.message().contains("note"), "{error}");
+    }
+    assert_eq!(file.to_bytes().unwrap(), source);
+}

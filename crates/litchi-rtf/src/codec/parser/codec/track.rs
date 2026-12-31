@@ -65,6 +65,7 @@ impl Parser<'_> {
             detail: None,
             overlap,
             different_copy: false,
+            hidden_note: false,
         });
         Some(tracking.changes.len() - 1)
     }
@@ -187,6 +188,26 @@ impl Parser<'_> {
             }
         }
         (author, date) == identity
+    }
+
+    // Restoring a deleted reference can expose previously hidden changes
+    // in its note. Keep the reference owner for the readback check.
+    pub(super) fn hidden_note_changes(&mut self, start: usize) {
+        if self.tokens.get(start..self.pos).is_some_and(|tokens| {
+            tokens.iter().any(|t| {
+                matches!(
+                    t,
+                    Token::Control(
+                        C::Deleted(true)
+                            | C::Revised(true)
+                            | C::Unknown("oldpprops" | "oldcprops", _)
+                    )
+                )
+            })
+        }) && let Some(change) = self.change()
+        {
+            change.hidden_note = true;
+        }
     }
 
     pub(super) fn tracked_destination(&mut self, start: usize) {

@@ -17,6 +17,7 @@ pub struct TrackedChange {
     pub(crate) detail: Option<Box<Detail>>,
     pub(crate) overlap: bool,
     pub(crate) different_copy: bool,
+    pub(crate) hidden_note: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
