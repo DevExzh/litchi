@@ -176,3 +176,20 @@ fn a_dropped_picture_does_not_hide_its_neighbour_or_repeat_its_loss() {
         assert_eq!(embedded_png(out.output, target).len(), PNG.len() / 2);
     }
 }
+
+#[test]
+fn a_macintosh_picture_with_a_bitmap_fallback_needs_no_transcoding() {
+    let pair = format!(
+        r"{{\*\shppict{{\pict\macpict\picwgoal20\pichgoal20 0102}}}}{{\nonshppict{{\pict\pngblip\picwgoal80\pichgoal80 {PNG}}}}}"
+    );
+    let input = format!(r"{{\rtf1{{\header H{pair}T\par}}A{pair}B}}");
+    let options = Options::new().images(litchi_convert::ImagePolicy::Drop);
+    let out = convert(input.as_bytes(), FileFormat::Docx, &options).unwrap();
+    let package = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    for part in ["/word/header1.xml", "/word/document.xml"] {
+        let bytes = package.part_xml(part).unwrap().unwrap();
+        let xml = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(xml.matches("<w:drawing").count(), 1, "{xml}");
+        assert!(xml.contains(r#"cx="50800""#), "{xml}");
+    }
+}
