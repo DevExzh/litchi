@@ -146,3 +146,25 @@ fn copied_events_use_the_new_sheet_but_history_stays_with_the_original() {
     assert!(out.contains(r#"table:type="table" table:position="3""#));
     assert!(out.contains(r#"table:table="1" table:position="4""#));
 }
+
+#[test]
+fn event_targets_that_cannot_be_respelled_stop_the_rename() {
+    for target in ["My%20Tab.A1", "My Tab.A1", "%27My%20Tab%27.A1"] {
+        let link = format!(
+            r##"<office:event-listeners xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><p:event-listener xlink:href="#{target}"/></office:event-listeners>"##
+        );
+        let file = Book {
+            other: Box::leak(link.into_boxed_str()),
+            ..PLAIN
+        }
+        .open();
+        // No sheet of that name exists yet, so the rename goes through.
+        let file = rename(&file, "My Tab").must();
+        let error = rename(&file, "West").unwrap_err();
+        assert!(error.message().contains(target), "{error}");
+        assert!(
+            file.set("/Other", props! {Key::wire("name")=>"Rest"})
+                .is_ok()
+        );
+    }
+}

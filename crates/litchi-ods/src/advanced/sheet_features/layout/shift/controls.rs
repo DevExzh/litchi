@@ -77,6 +77,14 @@ impl Grid<'_> {
                         s.local
                     ))
                 })?;
+            if ns == XLINK && addr == new && self.targets_sheet(addr) {
+                // The target needs a spelling that this edit cannot keep:
+                // percent-encoded, or a name with spaces but no quotes.
+                return invalid(format!(
+                    "The {} target {key}='{value}' cannot follow the edit. Retarget it first",
+                    s.local
+                ));
+            }
             if addr != new {
                 if ns == XLINK {
                     new.insert(0, '#');
@@ -92,5 +100,32 @@ impl Grid<'_> {
             put(edits, s.start..s.tag_end, tag);
         }
         Ok(true)
+    }
+
+    /// Whether a link target names the edited sheet after decoding.
+    fn targets_sheet(&self, target: &str) -> bool {
+        let mut parts = target.split('%');
+        let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
+        for part in parts {
+            match part
+                .get(..2)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            {
+                Some(byte) => {
+                    bytes.push(byte);
+                    bytes.extend_from_slice(&part.as_bytes()[2..]);
+                },
+                None => {
+                    bytes.push(b'%');
+                    bytes.extend_from_slice(part.as_bytes());
+                },
+            }
+        }
+        let decoded = String::from_utf8_lossy(&bytes);
+        [target, &decoded].into_iter().any(|target| {
+            let sheet = target.rsplit_once('.').map_or(target, |(sheet, _)| sheet);
+            let sheet = sheet.strip_prefix('$').unwrap_or(sheet);
+            self.is_sheet(&sheet.trim_matches('\'').replace("''", "'"))
+        })
     }
 }
