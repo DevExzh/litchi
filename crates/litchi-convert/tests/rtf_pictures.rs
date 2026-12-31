@@ -156,3 +156,14 @@ fn single_and_paired_cell_pictures_stay_between_their_runs() {
         assert_eq!(paragraphs[index].properties().table_depth(), 1);
     }
 }
+#[test]
+fn two_preferred_pictures_without_fallbacks_survive() {
+    let input = format!(
+        r"{{\rtf1 A{{\*\shppict{}}}{{\*\shppict{}}}B}}",
+        picture(100),
+        picture(300)
+    );
+    let data = xml(&input, "document");
+    assert_eq!(data.matches("<w:drawing").count(), 2);
+    assert_order(&data, &[">A<", "cx=\"63500\"", "cx=\"190500\"", ">B<"]);
+}

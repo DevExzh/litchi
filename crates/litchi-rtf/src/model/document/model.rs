@@ -1629,7 +1629,9 @@ impl<'a> Tree<'a> {
             .last()
             .is_some_and(|previous| {
                 previous.position > record.position
-                    || (previous.position == record.position && previous.kind == record.kind)
+                    || (previous.position == record.position
+                        && previous.picture_index == record.picture_index
+                        && previous.kind == record.kind)
             })
         {
             return Err(crate::Error::MalformedDocument(

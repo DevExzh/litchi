@@ -149,14 +149,10 @@ impl<'a> Parser<'a> {
         if self
             .picture_compatibility_records
             .last()
-            .is_some_and(|record| {
-                record.position > self.body_text_len
-                    || (record.position == self.body_text_len && record.kind == kind)
-            })
+            .is_some_and(|record| record.position > self.body_text_len)
         {
             return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility wrappers are duplicated or out of body order"
-                    .to_string(),
+                "RTF picture-compatibility wrappers are out of body order".to_string(),
             ));
         }
         let state = self.current_state()?;
