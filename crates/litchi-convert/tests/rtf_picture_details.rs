@@ -1,0 +1,113 @@
+//! Inline RTF pictures and destinations that only carry their result text.
+#![cfg(feature = "rtf")]
+
+use litchi_convert::{Category, FileFormat, Options, Reason, convert};
+
+const PNG: &str = "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63606060000000040001f61738550000000049454e44ae426082";
+
+fn targets() -> impl Iterator<Item = FileFormat> {
+    [
+        FileFormat::Docx,
+        FileFormat::Doc,
+        #[cfg(feature = "odt")]
+        FileFormat::Odt,
+    ]
+    .into_iter()
+}
+
+fn warnings(source: &str, target: FileFormat) -> Vec<&'static str> {
+    let out = convert(source.as_bytes(), target, &Options::new()).unwrap();
+    out.report
+        .findings_in(Category::Images)
+        .filter_map(|f| match f.reason {
+            Reason::StoryPicture { message } => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn empty_picture_properties_work_in_body_and_header() {
+    let picture =
+        format!(r"{{\pict{{\*\picprop}}\pngblip\picwgoal720\pichgoal720{{\*\blipuid}} {PNG}}}");
+    let source = format!(r"{{\rtf1{{\header H{picture}T\par}}A{picture}B}}");
+    let output = convert(source.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&output.output).unwrap();
+    for part in ["/word/header1.xml", "/word/document.xml"] {
+        let bytes = package.part_xml(part).unwrap().unwrap();
+        let xml = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(xml.matches("<w:drawing").count(), 1, "{xml}");
+    }
+    for target in targets() {
+        assert!(warnings(&source, target).is_empty());
+    }
+}
+
+fn embedded_png(output: Vec<u8>, target: FileFormat) -> Vec<u8> {
+    match target {
+        FileFormat::Docx => {
+            let package = litchi_docx::Package::from_bytes(&output).unwrap();
+            package
+                .part_xml("/word/media/image1.png")
+                .unwrap()
+                .unwrap()
+                .to_vec()
+        },
+        #[cfg(feature = "odt")]
+        FileFormat::Odt => {
+            let package = litchi_odf_common::core::OwnedPackage::from_bytes(output).unwrap();
+            package.get_file("Pictures/Image1.png").unwrap().to_vec()
+        },
+        FileFormat::Doc => {
+            let package = litchi_doc::Package::from_bytes(&output).unwrap();
+            let doc = package.document();
+            let runs = doc.paragraphs().unwrap()[0].runs().unwrap();
+            let image = runs.iter().find_map(|r| r.image()).unwrap();
+            doc.image_data(image).unwrap().data().unwrap().to_vec()
+        },
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn the_visible_rectangle_uses_unscaled_goal_units() {
+    use std::fmt::Write;
+    let pixels = image::RgbaImage::from_fn(8, 8, |x, y| image::Rgba([x as u8, y as u8, 32, 255]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let mut hex = String::new();
+    for b in bytes.into_inner() {
+        write!(hex, "{b:02x}").unwrap();
+    }
+    let source = format!(
+        r"{{\rtf1 A{{\pict\pngblip\picwgoal800\pichgoal1600\picscalex150\picscaley50\piccropl200\piccropr100\piccropt-200\piccropb400 {hex}}}B}}"
+    );
+    for target in targets() {
+        let out = convert(source.as_bytes(), target, &Options::new()).unwrap();
+        if target == FileFormat::Docx {
+            let pkg = litchi_docx::Package::from_bytes(&out.output).unwrap();
+            let data = pkg.part_xml("/word/document.xml").unwrap().unwrap();
+            let xml = std::str::from_utf8(&data).unwrap();
+            assert!(xml.contains(r#"cx="476250" cy="444500""#), "{xml}");
+        }
+        let bytes = embedded_png(out.output, target);
+        let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(image.dimensions(), (5, 7));
+        assert_eq!(image[(0, 0)][3], 0);
+        assert_eq!(image[(0, 1)], pixels[(2, 0)]);
+        assert_eq!(image[(4, 6)], pixels[(6, 5)]);
+    }
+}
+
+#[test]
+fn an_unrepresentable_crop_retains_the_image_and_warns() {
+    let source =
+        format!(r"{{\rtf1{{\pict\pngblip\picwgoal1\pichgoal20\piccropl-2147483647 {PNG}}}}}");
+    for target in targets() {
+        let out = convert(source.as_bytes(), target, &Options::new()).unwrap();
+        assert!(warnings(&source, target).iter().any(|m| m.contains("crop")));
+        assert_eq!(embedded_png(out.output, target).len(), PNG.len() / 2);
+    }
+}

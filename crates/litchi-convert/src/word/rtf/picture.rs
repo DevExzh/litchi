@@ -1,4 +1,6 @@
-//! Intrinsic raster extents for pictures without RTF goal dimensions.
+//! Image preparation and displayed extents for RTF pictures.
+mod crop;
+
 use super::super::{
     bridge,
     model::{ImageData, ImageKind, Inline, Picture, RunProps},
@@ -125,7 +127,7 @@ pub(super) fn collect(
     } else {
         kind
     };
-    let image = ImageData {
+    let mut image = ImageData {
         kind: k,
         bytes: if k == ImageKind::Bmp && !pic.data.starts_with(b"BM") {
             bridge::bitmap_file(&pic.data)
@@ -136,13 +138,26 @@ pub(super) fn collect(
     if pic.shape_properties.is_some() || pic.identity.is_some() {
         super::read::unsupported(rec, Category::Images)?;
     }
-    let (width, height) = extent(pic, &image, rec)?;
+    let (mut width, mut height) = extent(pic, &image, rec)?;
     if [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
         .into_iter()
         .flatten()
         .any(|edge| edge != 0)
     {
-        super::read::unsupported(rec, Category::Images)?;
+        let message = if let Some(size) = crop::render(pic, &mut image, &rec.options().image_limits)
+        {
+            (width, height) = size;
+            "An RTF picture was cropped to the visible area. Its crop can no longer be edited."
+        } else {
+            "An RTF picture crop could not be applied. The original picture was kept."
+        };
+        rec.degraded(
+            Category::Images,
+            Location::Image {
+                index: images.len(),
+            },
+            Reason::StoryPicture { message },
+        )?;
     }
     budget.reserve(images, 1)?;
     budget.charge(image.bytes.capacity())?;
