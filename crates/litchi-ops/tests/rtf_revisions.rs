@@ -237,3 +237,21 @@ fn dump_warns_and_replays_visible_text() {
         assert!(copy.file().text().unwrap().contains("AoneB"));
     }
 }
+
+#[test]
+fn permissions_keep_source_order_and_only_explicit_ids() {
+    let bytes = br"{\rtf1 a\ebcstart b{\*\protstart 0300010003000000}c\ebcend d{\*\protend 0300010003000000}e}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    assert_eq!(file.query("permStart").unwrap().count(), 2);
+    assert_eq!(prop(&file, "/permStart[1]", "text"), "bc");
+    assert_eq!(prop(&file, "/permStart[2]", "id"), "0300010003000000");
+    assert_eq!(
+        prop(&file, "/permStart[@id=0300010003000000]", "text"),
+        "cd"
+    );
+    assert!(
+        file.set("/permStart[1]", Props::from_wire([("id", "01")]))
+            .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

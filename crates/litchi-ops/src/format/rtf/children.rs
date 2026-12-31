@@ -137,8 +137,14 @@ impl<'f> Children<'f> {
 
     pub(super) fn document_count(parent: &Node<'f>) -> usize {
         let mut iter = Self::of(parent);
-        iter.filter = KindSet::from_bits(!(1u128 << Kind::Revision as u8));
-        iter.count() + parent.doc.package().tracked_changes().len()
+        iter.filter = KindSet::from_bits(
+            !((1u128 << Kind::Revision as u8) | (1u128 << Kind::PermStart as u8)),
+        );
+        let tree = parent.doc.document();
+        iter.count()
+            + parent.doc.package().tracked_changes().len()
+            + tree.protection_ranges().len()
+            + tree.editable_regions().len()
     }
 
     /// Every child of `parent`.
@@ -214,6 +220,7 @@ impl<'f> Children<'f> {
                 Kind::Styles,
                 Kind::Numbering,
                 Kind::Revision,
+                Kind::PermStart,
             ],
             Kind::Body if self.view => &[Kind::Paragraph, Kind::Table],
             Kind::Paragraph if self.view => {
@@ -512,6 +519,8 @@ impl<'f> Children<'f> {
                         position,
                     )
                 }),
+            (Kind::Document, Kind::PermStart) => super::parts::permission(doc, &mut self.raw)
+                .map(|(id, text)| Node::top(doc, kind, Item::Permission(id, text), position)),
             (Kind::Document, Kind::Revision) => package
                 .tracked_changes()
                 .get(self.ordinal)

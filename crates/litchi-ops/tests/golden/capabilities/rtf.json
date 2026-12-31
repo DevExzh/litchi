@@ -212,6 +212,10 @@
         {
           "element": "revision",
           "pathSegment": "revision"
+        },
+        {
+          "element": "permStart",
+          "pathSegment": "permStart"
         }
       ],
       "properties": {
@@ -4160,6 +4164,47 @@
     },
     {
       "format": "rtf",
+      "element": "permStart",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/permStart[@id=X]"
+        ],
+        "positional": [
+          "/permStart[N]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4375,13 +4420,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "a bookmark is one node over its start and end; a standalone end marker is not addressed on its own"
-    },
-    {
-      "subject": "element",
-      "element": "permStart",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "RTF editing-permission ranges are not projected as nodes"
     },
     {
       "subject": "element",

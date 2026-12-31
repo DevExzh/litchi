@@ -120,6 +120,7 @@ pub(crate) enum Item<'f> {
     Hyperlink(usize),
     Equation(usize),
     Revision(usize, &'f litchi_rtf::review::TrackedChange),
+    Permission(Option<&'f str>, &'f str),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -389,6 +390,7 @@ impl<'f> Node<'f> {
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
             Item::Hyperlink(index) => self.doc.package().hyperlink_label(index),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
+            Item::Permission(_, text) => Some(Cow::Borrowed(text)),
             Item::Revision(_, change) => Some(Cow::Borrowed(&change.text)),
             Item::Bookmark { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::ShapeTextBox { value, .. } | Item::Shape { value, .. } => {
@@ -558,6 +560,7 @@ impl<'f> Node<'f> {
             Item::Revision(_, change) => {
                 (super::revision::PROPS, Props::Revision(self.doc, change))
             },
+            Item::Permission(id, _) => (super::parts::PERMISSIONS, Props::Permission(id)),
             Item::Equation(index) => (super::equation::PROPS, Props::Equation(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
@@ -626,6 +629,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Field => "field",
         Kind::Equation => "equation",
         Kind::Revision => "revision",
+        Kind::PermStart => "permStart",
         Kind::Toc => "toc",
         Kind::Break => "break",
         Kind::Tab => "tab",

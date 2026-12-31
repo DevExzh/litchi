@@ -553,6 +553,24 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, Kind::PermStart) => {
+                let mut cursor = 0;
+                let mut entries =
+                    std::iter::from_fn(|| super::parts::permission(doc, &mut cursor)).enumerate();
+                let entry = if let Some(Some(id)) = identity(select, "id") {
+                    entries.find(|(_, p)| p.0 == Some(id))
+                } else {
+                    let n = doc.document().protection_ranges().len()
+                        + doc.document().editable_regions().len();
+                    let Some(i) = pick(select, n) else {
+                        return Ok(Lookup::NotApplicable);
+                    };
+                    i.and_then(|i| entries.nth(i))
+                };
+                Ok(found(entry.map(|(i, (id, text))| {
+                    Node::top(doc, step.kind, Item::Permission(id, text), Position::new(i))
+                })))
+            },
             (Kind::Document, Kind::Revision) => {
                 let changes = package.tracked_changes();
                 let index = match select {

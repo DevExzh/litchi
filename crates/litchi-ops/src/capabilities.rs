@@ -2650,6 +2650,8 @@ impl Element {
     /// Additional element semantics shared by the capability and schema exports.
     pub(crate) fn note(&self) -> Option<&'static str> {
         match self.kind() {
+            #[cfg(feature = "rtf")]
+            ElementKind::PermStart if self.adapter == Adapter::Rtf => None,
             ElementKind::BookmarkEnd | ElementKind::PermStart | ElementKind::PermEnd => Some(
                 "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
             ),

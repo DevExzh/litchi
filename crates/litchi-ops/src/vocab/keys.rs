@@ -10635,15 +10635,15 @@ pub mod revision {
     pub const REVISION_ID: PropKey<i64> = PropKey::new("revision.id");
 
     /// `action` (enum), scoped to the `revision` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const ACTION: PropKey<tokens::revision::Action> = PropKey::new("action");
 
     /// `author` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `date` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const DATE: PropKey<Text> = PropKey::new("date");
 
     /// `end` (int, read only), scoped to the `revision` element.
@@ -10663,11 +10663,11 @@ pub mod revision {
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `text` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (string, read only), scoped to the `revision` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 }
 
