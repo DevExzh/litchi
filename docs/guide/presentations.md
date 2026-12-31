@@ -165,8 +165,15 @@ link or action, remove it in PowerPoint first. The command identifies
 a drawing if stretching the group would distort its adjustment handles
 or the outline of a newer preset. Ungroup it in PowerPoint in that case.
 
-You can change the stacking order of a member inside a group. Ungroup
-first to change a member's text or position. Dumps can recreate flat
+Address one member by its path, including through nested groups. You can
+change its text, formatting, size, position and stacking order. Positions
+are measured on the slide, including when the group is rotated or mirrored.
+The enclosing groups resize around their members. Use the group as the
+parent to add a shape, connector or picture. Removing one of the last two
+members dissolves the group and puts the remaining drawing in its place.
+Ungroup first to edit individual paragraphs, runs or links.
+
+Dumps can recreate flat
 groups of shapes and connectors, including rotated members. They warn
 when they skip a nested, rotated or mirrored group or one containing a
 picture. Near the replay limit, dumps give tables and pictures priority
@@ -174,6 +181,8 @@ and report how many groups they leave out.
 
 ```sh
 litchi add deck.ppt '/slide[1]' --type group --prop 'shapes=1,/slide[1]/picture[1]' --prop name=Logo
+litchi set deck.ppt '/slide[1]/group[1]/shape[1]' --prop text=Updated --prop x=1in
+litchi add deck.ppt '/slide[1]/group[1]' --type shape --prop width=2in --prop height=1in
 litchi set deck.ppt '/slide[1]/group[1]' --prop ungroup=true
 ```
 

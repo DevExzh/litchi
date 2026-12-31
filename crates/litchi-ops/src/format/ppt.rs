@@ -337,16 +337,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         follow_up: "Use one valid timing record per slide",
         reason: "A transition speed needs an effect, so set the effect before or alongside the speed.",
     },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "shape",
-            context: "native-shape-preservation",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPT nested shape and dependent text edits",
-        reason: "To change the text or position of a group member, set ungroup=true on the group first.",
-    },
 ];
 
 pub(crate) use views::{Json as ViewJson, view_json, view_to};
