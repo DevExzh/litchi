@@ -5,6 +5,7 @@
 //! paragraph and run; the style names and hierarchy are kept as user
 //! styles. What the writer cannot hold is reported.
 
+mod equations;
 mod formatting;
 mod lists;
 mod notes;
@@ -68,7 +69,15 @@ pub(crate) fn write(
     resources: super::model::CompositionResources,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::Package> {
-    let (builder, pending_equations, sections) = prepare(model, resources, recorder)?;
+    let (mut builder, pending_equations, sections) = prepare(model, resources, recorder)?;
+    if equations::assemble_together(recorder) {
+        // The object pool can exceed the editor's directory budget. Emit
+        // the page settings in the same pass as the equation fields.
+        for (index, section) in sections.iter().enumerate() {
+            builder.push_page_setup(page_setup(index, section, recorder)?);
+        }
+        return builder.build().map_err(write_error);
+    }
     let edit = builder.into_finalizer().map_err(write_error)?;
     let edit = apply_equations(edit, &pending_equations, recorder)?;
     apply_sections(edit, &sections, recorder)?
@@ -222,17 +231,9 @@ fn apply_equations(
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::builder::Finalizer> {
     for equation in equations.iter().rev() {
-        let target = litchi_equation::MtefTarget::MathType;
-        let limits = recorder.options().equation_limits;
-        let font_size = 12.0;
-        let Ok((content, losses)) =
-            litchi_doc::EquationContent::from_latex(&equation.latex, &target, font_size, &limits)
+        let Some((content, degraded)) =
+            equations::encode(&equation.latex, equation.location, recorder)?
         else {
-            recorder.dropped(
-                Category::Equations,
-                equation.location,
-                Reason::EquationConversionFailed,
-            )?;
             continue;
         };
         let inserted;
@@ -250,7 +251,7 @@ fn apply_equations(
                 equation.location,
                 Reason::NotRepresentable,
             )?;
-        } else if !losses.is_empty() {
+        } else if degraded {
             recorder.degraded(Category::Equations, equation.location, Reason::Approximated)?;
         }
     }
@@ -264,42 +265,7 @@ fn apply_sections(
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::builder::Finalizer> {
     for (index, section) in sections.iter().enumerate() {
-        let mut values = section_values(section);
-        if [section.margin_top, section.margin_bottom]
-            .iter()
-            .any(|margin| margin.unsigned_abs() > MAX_VERTICAL_MARGIN)
-        {
-            recorder.degraded(
-                Category::Sections,
-                Location::Section { index },
-                Reason::Approximated,
-            )?;
-        }
-        let mut page_format = section.page_number_format;
-        if let Some(start) = section.page_number_start {
-            if start <= SectionValue::MAX_PAGE_START {
-                values.push(SectionValue::PageNumberStart(Some(start)));
-                // A w:pgNumType restart with omitted w:fmt uses decimal numbers.
-                page_format.get_or_insert(crate::word::model::NumberFormat::DECIMAL);
-            } else {
-                recorder.dropped(
-                    Category::Sections,
-                    Location::Section { index },
-                    Reason::NotRepresentable,
-                )?;
-            }
-        }
-        if let Some(format) = page_format {
-            if let Ok(format) = litchi_doc::parts::numbering::NumberFormat::try_from(format.0) {
-                values.push(SectionValue::PageNumberFormat(format));
-            } else {
-                recorder.dropped(
-                    Category::Sections,
-                    Location::Section { index },
-                    Reason::NotRepresentable,
-                )?;
-            }
-        }
+        let values = page_setup(index, section, recorder)?;
         edit = match edit.set_section_values(Position::new(index), &values) {
             Ok(edit) => edit,
             Err(error) => {
@@ -314,16 +280,60 @@ fn apply_sections(
                 ));
             },
         };
-        if !section.columns.explicit.is_empty() {
-            recorder.degraded(
-                Category::Sections,
-                Location::Section { index },
-                Reason::Approximated,
-            )?;
-        }
-        recorder.converted(Category::Sections, 1);
     }
     Ok(edit)
+}
+
+fn page_setup(
+    index: usize,
+    section: &SectionProps,
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<SectionValue>> {
+    let mut values = section_values(section);
+    if [section.margin_top, section.margin_bottom]
+        .iter()
+        .any(|margin| margin.unsigned_abs() > MAX_VERTICAL_MARGIN)
+    {
+        recorder.degraded(
+            Category::Sections,
+            Location::Section { index },
+            Reason::Approximated,
+        )?;
+    }
+    let mut page_format = section.page_number_format;
+    if let Some(start) = section.page_number_start {
+        if start <= SectionValue::MAX_PAGE_START {
+            values.push(SectionValue::PageNumberStart(Some(start)));
+            // A w:pgNumType restart with omitted w:fmt uses decimal numbers.
+            page_format.get_or_insert(crate::word::model::NumberFormat::DECIMAL);
+        } else {
+            recorder.dropped(
+                Category::Sections,
+                Location::Section { index },
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    if let Some(format) = page_format {
+        if let Ok(format) = litchi_doc::parts::numbering::NumberFormat::try_from(format.0) {
+            values.push(SectionValue::PageNumberFormat(format));
+        } else {
+            recorder.dropped(
+                Category::Sections,
+                Location::Section { index },
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    if !section.columns.explicit.is_empty() {
+        recorder.degraded(
+            Category::Sections,
+            Location::Section { index },
+            Reason::Approximated,
+        )?;
+    }
+    recorder.converted(Category::Sections, 1);
+    Ok(values)
 }
 
 /// The largest top or bottom margin of a DOC section, in twips
@@ -724,6 +734,7 @@ impl Writer<'_, '_, '_> {
         }
         let mut items = Vec::new();
         let mut paragraph_offset = 0u32;
+        let mut field_depth = 0usize;
         let mut displaced_comments = Vec::new();
         let mut last_content = None;
         for (position, inline, keep) in projected_fields(paragraph) {
@@ -785,9 +796,15 @@ impl Writer<'_, '_, '_> {
                     items.push(ParagraphItem::Text(text, formatting));
                     continue;
                 },
-                Inline::FieldBegin(props) => ("\u{13}".to_owned(), props, true),
+                Inline::FieldBegin(props) => {
+                    field_depth += 1;
+                    ("\u{13}".to_owned(), props, true)
+                },
                 Inline::FieldSeparator(props) => ("\u{14}".to_owned(), props, true),
-                Inline::FieldEnd(props) => ("\u{15}".to_owned(), props, true),
+                Inline::FieldEnd(props) => {
+                    field_depth = field_depth.saturating_sub(1);
+                    ("\u{15}".to_owned(), props, true)
+                },
                 Inline::FieldCode { code, props } => (code.clone(), props, false),
                 Inline::BookmarkStart { id, name } => {
                     if main {
@@ -1000,7 +1017,17 @@ impl Writer<'_, '_, '_> {
                     }
                 },
                 Inline::Equation { latex, .. } => {
-                    if main {
+                    if main && equations::assemble_together(self.recorder) {
+                        if field_depth == 0 {
+                            self.push_equation(latex, location, &mut items)?;
+                        } else {
+                            self.recorder.dropped(
+                                Category::Equations,
+                                location,
+                                Reason::NotRepresentable,
+                            )?;
+                        }
+                    } else if main {
                         self.pending_equations.push(PendingEquation {
                             paragraph: index,
                             offset: paragraph_offset,

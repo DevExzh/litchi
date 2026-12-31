@@ -25,6 +25,10 @@ pub(super) enum Leaf {
     Xlsb(Box<crate::format::xlsb::write::Patch>),
     #[cfg(feature = "xls")]
     Xls(Box<crate::format::xls::write::StepPatch>),
+    /// A successful XLS input group. The step owns both files. Only the
+    /// original length is needed to account for the next group.
+    #[cfg(feature = "xls")]
+    XlsInputs(usize),
     #[cfg(feature = "ppt")]
     Ppt(Box<crate::format::ppt::write::StepPatch>),
     #[cfg(feature = "pptx")]
@@ -461,6 +465,16 @@ impl Steps {
             },
             #[cfg(feature = "xlsx")]
             Leaf::Xlsx(pair) => Ok(!pair.source.same_content(&pair.target)?),
+            // A later input or ordinary command can restore the original
+            // bytes. Use the same streaming comparison as reopened undo.
+            #[cfg(feature = "xls")]
+            Leaf::XlsInputs(_) => {
+                Ok(self.count == 1 || !super::same_content(&last.before, &last.after)?)
+            },
+            #[cfg(feature = "xls")]
+            Leaf::Ends(pair) if matches!(pair.0, Leaf::XlsInputs(_)) => {
+                Ok(!super::same_content(&last.before, &last.after)?)
+            },
             #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
             leaf => Ok(leaf.before() != leaf.after()),
             #[allow(unreachable_patterns)]

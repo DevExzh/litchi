@@ -50,6 +50,28 @@ pub(crate) struct ObjectFieldInsert<'a> {
     pub(crate) compound_file: Vec<u8>,
 }
 
+impl ObjectFieldInsert<'_> {
+    pub(crate) fn formatting(
+        base: &[u8],
+        storage_id: u32,
+        data_offset: u32,
+        lowering: u16,
+    ) -> Result<[Vec<u8>; 3]> {
+        let special = with_sprm(base, SPRM_C_F_SPEC, &[1]);
+        let mut separator = with_sprm(&[], SPRM_C_PIC_LOCATION, &storage_id.to_le_bytes());
+        separator.extend_from_slice(&with_sprm(&[], SPRM_C_F_OLE2, &[1]));
+        separator.extend_from_slice(&special);
+        separator.extend_from_slice(&with_sprm(&[], SPRM_C_F_OBJ, &[1]));
+        let mut picture = picture_sprms(data_offset, lowering)?;
+        picture.extend_from_slice(&with_sprm(
+            &retain_sprms(base, &[SPRM_C_HPS_POS])?,
+            SPRM_C_F_SPEC,
+            &[1],
+        ));
+        Ok([special, separator, picture])
+    }
+}
+
 fn object_pool_path() -> Vec<String> {
     vec![OBJECT_POOL.to_owned()]
 }
@@ -109,17 +131,12 @@ impl RevisionEditor {
             .map_err(|_error| corrupted("Data stream exceeds u32"))?;
         candidate.data_mut().extend_from_slice(insert.picture_block);
 
-        let special = with_sprm(insert.base, SPRM_C_F_SPEC, &[1]);
-        let mut separator = with_sprm(&[], SPRM_C_PIC_LOCATION, &insert.storage_id.to_le_bytes());
-        separator.extend_from_slice(&with_sprm(&[], SPRM_C_F_OLE2, &[1]));
-        separator.extend_from_slice(&special);
-        separator.extend_from_slice(&with_sprm(&[], SPRM_C_F_OBJ, &[1]));
-        let mut picture = picture_sprms(data_offset, insert.lowering)?;
-        picture.extend_from_slice(&with_sprm(
-            &retain_sprms(insert.base, &[SPRM_C_HPS_POS])?,
-            SPRM_C_F_SPEC,
-            &[1],
-        ));
+        let [special, separator, picture] = ObjectFieldInsert::formatting(
+            insert.base,
+            insert.storage_id,
+            data_offset,
+            insert.lowering,
+        )?;
         let instruction = insert.instruction.encode_utf16().collect::<Vec<_>>();
         let instruction_len = u32::try_from(instruction.len())
             .map_err(|_error| corrupted("field instruction exceeds u32"))?;

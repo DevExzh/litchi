@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 pub struct Builder {
     pub(in crate::writer::core) template: bool,
     pub(in crate::writer::core) font_definitions: std::collections::BTreeMap<String, Vec<u8>>,
+    pub(in crate::writer::core) equations: Vec<(u32, crate::EquationContent)>,
     /// Paragraphs in the document
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
     /// Tables in the document
@@ -71,6 +72,8 @@ pub struct Builder {
     pub(in crate::writer::core) section_text_flow: crate::TextFlow,
     /// Explicit page-border edges and placement for the single section.
     pub(in crate::writer::core) section_page_borders: Option<crate::section::borders::Borders>,
+    /// Page geometry and numbering supplied by the converter in section order.
+    pub(in crate::writer::core) page_setup: Vec<Vec<crate::body_text::SectionValue>>,
     /// Main-story CPs at which a new section starts.
     pub(in crate::writer::core) section_breaks: Vec<u32>,
     /// Numbering writer for list tables
@@ -112,5 +115,13 @@ impl Builder {
     /// Mark the main document as a Word template (.dot).
     pub fn set_template(&mut self, template: bool) {
         self.template = template;
+    }
+}
+
+impl Builder {
+    /// Supply the page settings of the next section in document order.
+    #[doc(hidden)]
+    pub fn push_page_setup(&mut self, values: Vec<crate::body_text::SectionValue>) {
+        self.page_setup.push(values);
     }
 }

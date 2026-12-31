@@ -62,3 +62,28 @@ fn rtf_conversion_reports_omissions_in_field_results_and_notes() {
         assert!(warning.to_string().contains("field result"), "{json}");
     }
 }
+
+#[test]
+fn doc_warns_about_equations_the_writer_cannot_encode() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.rtf");
+    std::fs::write(
+        &source,
+        br"{\rtf1 A{\mmath{\mr \u-10179?\u-8704?}}B{\mmath{\mr x}}C}",
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_litchi"))
+        .arg("convert")
+        .arg(source)
+        .arg(dir.path().join("output.doc"))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let warnings = json["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{json}");
+    assert_eq!(warnings[0]["category"], "equations");
+    assert_eq!(warnings[0]["severity"], "dropped");
+    assert_eq!(warnings[0]["reason"]["kind"], "equation_conversion_failed");
+}

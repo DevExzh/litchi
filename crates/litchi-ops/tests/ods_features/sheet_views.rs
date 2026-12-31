@@ -188,3 +188,43 @@ fn opaque_sheet_references_are_named_and_leave_the_source_intact() {
         assert_eq!(before, file.to_bytes().must());
     }
 }
+
+#[test]
+fn flat_views_edit_the_selected_sheet_and_restore_exact_xml() {
+    use litchi_ops::BatchMode;
+    let original = sample(true, false, "");
+    let before = original.to_bytes().must();
+    let change =
+        props! {Key::wire("zoom")=>125,Key::wire("gridlines")=>true,Key::wire("freeze")=>"C4"};
+    let edited = original.edit(|tx| tx.set("/Data", change.clone())).must();
+    let file = edited.file();
+    assert_eq!(prop(file, "/Data", "zoom").as_deref(), Some("125"));
+    assert_eq!(prop(file, "/Data", "freeze").as_deref(), Some("C4"));
+    assert_eq!(prop(file, "/Data", "gridlines"), None);
+    assert_eq!(prop(file, "/Other", "zoom").as_deref(), Some("90"));
+    assert!(xml(file, true, "").contains(CURSOR));
+    assert_eq!(
+        file.set("/Data", change).must().to_bytes().must(),
+        file.to_bytes().must()
+    );
+    assert_eq!(
+        edited
+            .patch()
+            .inverse()
+            .apply(file)
+            .must()
+            .to_bytes()
+            .must(),
+        before
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = super::workbook()
+            .batch(file.dump().must().items(), mode)
+            .must();
+        assert_eq!(
+            prop(replay.file(), "/Data", "freeze").as_deref(),
+            Some("C4")
+        );
+        assert_eq!(prop(replay.file(), "/Other", "zoom").as_deref(), Some("90"));
+    }
+}
