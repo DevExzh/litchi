@@ -112,8 +112,10 @@ pub(in crate::opened) fn replace(
             let current = &xml[paint.span.clone()];
             let keep = vector.is_some()
                 && paint.local(xml) == b"blipFill"
-                && super::picture_fill::vector_blip(current, &scope)
-                    .is_ok_and(|blip| blip.svg() == vector);
+                && super::picture_fill::fill_blip(current, &scope)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|blip| blip.svg() == vector);
             let result = if change.paint.is_none() || keep {
                 update(current, &scope)?
             } else {

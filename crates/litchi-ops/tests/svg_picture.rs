@@ -213,6 +213,10 @@ fn replacing_the_fallback_itself_also_removes_the_vector() {
         let raster = paint(&vector, preview);
         assert!(!member(&raster, slide).contains("svgBlip"));
         let bytes = raster.to_bytes().unwrap();
+        assert!(
+            paint(&raster, preview).to_bytes().unwrap() == bytes,
+            "{path}"
+        );
         let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
         assert!(
             !package
