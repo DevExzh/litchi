@@ -1,7 +1,7 @@
 //! Number styles written by Writer and precision chosen for new cell values.
 use super::{
     super::{File, flat_table, open_bytes},
-    CELL, check, cli, flat_xml, reopen,
+    CELL, MODES, check, cli, flat_xml, one_cell, reopen, set,
 };
 
 fn formatted(version: &str, language: &str, country: &str, other: &str) -> File {
@@ -45,6 +45,25 @@ fn an_unrelated_fraction_does_not_hide_the_edited_number_style() {
     let edit = file.set(CELL, cli([("value", "7")])).unwrap();
     check(&edit, CELL, &[("text", "7.00")]);
     assert!(flat_xml(&edit).contains(fraction));
+}
+
+#[test]
+fn generated_precision_tracks_each_replacement_and_replays() {
+    let mut file = one_cell("", "<text:p/>");
+    for value in ["1", "2.5", "0.125", "1"] {
+        file = reopen(&file.set(CELL, cli([("value", value)])).unwrap());
+        check(&file, CELL, &[("text", value), ("value", value)]);
+        assert!(file.dump().unwrap().items().iter().any(|i| {
+            i.props
+                .as_ref()
+                .is_some_and(|p| p.get(litchi_ops::Key::wire("value")).is_some())
+        }));
+    }
+    for mode in MODES {
+        let changes = ["2.5", "0.125"].map(|v| set(CELL, &[("value", v)]));
+        let edit = file.batch(changes, mode).unwrap();
+        check(edit.file(), CELL, &[("text", "0.125"), ("value", "0.125")]);
+    }
 }
 
 #[test]

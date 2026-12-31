@@ -19,6 +19,12 @@ impl CellValue {
         };
         for _ in 0..=body.tree().common_names.len().min(64) {
             if let Some(name) = style.attribute(Ns::Style, "data-style-name") {
+                // This style only has the decimals of the value it was made for.
+                if name.strip_prefix("litchi_Data").is_some_and(|tail| {
+                    !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit())
+                }) {
+                    break;
+                }
                 let display = formats(body).edited(
                     &name,
                     if self.format == Format::Time {
