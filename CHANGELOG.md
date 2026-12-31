@@ -665,6 +665,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Edits to XLSX and XLSB files check unrelated formulas faster. XLSX also keeps unaffected two-input what-if table results and clears stale results in UTF-16 worksheets.
 - XLS edits use less memory when clearing cached formula results, and best-effort batches update existing numeric and Boolean cells faster when you supply unquoted JSON numbers and booleans.
 - Large PPTX and XLSX files dump faster. Near the undo history limit, PPTX dumps can keep more tables by setting slide names during creation.
 - ODP decks with transitions, comments and linked speaker notes replay faster, and dumps keep more slide content near the undo history limit.
