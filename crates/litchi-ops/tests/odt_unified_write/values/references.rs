@@ -111,6 +111,23 @@ fn renaming_a_table_only_invalidates_named_references() {
             .set(other, super::cli([("formula", old)]))
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), changed.file().to_bytes().unwrap());
+        let back = src
+            .batch(
+                [rename.clone(), set("/body/tbl[1]", &[("name", "T")])],
+                mode,
+            )
+            .unwrap();
+        check(back.file(), "/body/tbl[1]", &[("name", "T")]);
+        check(back.file(), other, &[("formula", old), ("text", "")]);
+        assert_eq!(
+            back.patch()
+                .inverse()
+                .apply(back.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            src.to_bytes().unwrap()
+        );
         let cache = set(other, &[("value", "20"), ("formula", "<Renamed.A1>*2")]);
         let next = src.batch([rename, cache], mode).unwrap();
         check(
