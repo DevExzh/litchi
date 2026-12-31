@@ -156,6 +156,10 @@ fn paragraphs_without_a_bullet_stay_without_one() {
     // "More" and "Rest" continue an item and have no number of their own.
     const ITEMS: &str = r#"<text:list text:style-name="Number"><text:list-item><text:p>A</text:p><text:list><text:list-item><text:p>Sub</text:p></text:list-item></text:list><text:p>More</text:p></text:list-item><text:list-item><text:p>B</text:p><text:p>Rest</text:p></text:list-item><text:list-item><text:p>C</text:p></text:list-item><text:list-item><text:p>D</text:p></text:list-item></text:list>"#;
     for file in presentations(&FLAT.replace("<text:p>Title</text:p>", ITEMS)) {
+        let cut = replace(BOX, "A\nSub\nMore");
+        let extend = replace(BOX, "A\nSub\nMore\nNext");
+        let saved = xml(&exercise(&file, &[cut, extend]));
+        assert!(saved.contains("<text:p>More</text:p><text:p>Next</text:p></text:list-item>"));
         for (from, to) in [(6, 6), (1, 5), (4, 6)] {
             let mut item = BatchItem::new("move");
             item.path = Some(format!("{BOX}/paragraph[{from}]").into());

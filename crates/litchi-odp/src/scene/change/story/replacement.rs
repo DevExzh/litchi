@@ -43,13 +43,14 @@ impl Planner<'_> {
                 return Ok(out);
             }
             if index + 1 == story.paragraphs.len() {
-                // Extra lines start sibling items. A restart or an XML ID
-                // belongs only to the original item.
+                // Extend an unnumbered continuation inside the same item.
+                // A numbered sibling must not inherit a restart or an ID.
                 let mut open = String::new();
                 let mut close = String::new();
                 if let Some(item) = &p.item
                     && let Some(w) = p.wrappers.last()
                     && !w.qname.ends_with("list-header")
+                    && (index == 0 || !item.contains(&story.paragraphs[index - 1].range.start))
                 {
                     out.push_str(&self.xml[cursor..item.end]);
                     cursor = item.end;
