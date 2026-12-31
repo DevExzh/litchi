@@ -2929,7 +2929,7 @@
   "test-data/microsoft-office/powerpoint/powerpoint-navigation-review.pptx": "cdef04cb574bb6aadd9c7bf627f10487744de334d8e7533747d4be225e3b8dd3",
   "test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx": "e71ca02db6b66624efaf0abf61a4be21b05baa9e313cdd1173ac9057facc3ddf",
   "test-data/microsoft-office/powerpoint/powerpoint-visual-objects.pptx": "4f1947d7dfbaf0dccea4ab74ebcd2fd7071d9c708333ba7a3105173e6fcc80ac",
-  "test-data/office-interop/libreoffice-resaved/shapes-litchi.pptx": "825d4d4bd5438487072fed7e2df14cd12200fa2a370f6c11a26c525b36e27243",
+  "test-data/office-interop/libreoffice-resaved/shapes-litchi.pptx": "767f3f061fb7f8defcc09a125ef33be6eb529a09e435110a40d4b41023bf111b",
   "test-data/office-interop/litchi-changed/shapes-litchi.pptx": "8ff1e1567ac74eba7f548cbd1977097d885a69701c2d2e4887cb47c992488c2b",
   "test-data/ooxml/pptx/SmartArt.pptx": "796f84f74ece579bcaa24affd588dbb70deb33a301a9bf415f3bab4d2e8ccb7e",
   "test-data/ooxml/pptx/activex/activex_checkbox.pptx": "ea0fc801d3603cde3eb2a2d752a607c4dd9342923e03b7cab79a3735972aa4cf",

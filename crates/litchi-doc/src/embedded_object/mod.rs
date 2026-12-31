@@ -7,6 +7,8 @@
 mod codec;
 mod family;
 mod model;
+mod read;
+pub use read::Description;
 mod storage;
 pub(crate) use storage::wrap_object_storage;
 mod transaction;
