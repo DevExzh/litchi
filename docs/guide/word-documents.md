@@ -1611,8 +1611,17 @@ Use `litchi query report.rtf equation` to read native Word equations,
 including those in links, tables, notes, headers, text boxes and comments.
 The first equation is `/equation[1]`. RTF keeps unrecognized equations
 in the file and reports an `error` on the corresponding read-only node.
-Markdown includes supported body equations as LaTeX and warns about
-omissions. Text views, dumps and document conversions warn too.
+Markdown includes supported body equations as LaTeX. When you convert RTF
+to DOCX, DOC or ODT, Litchi carries equations in body paragraphs, ordinary
+table cells, notes, headers and footers into the target format. DOC uses
+embedded equation objects. Conversions from DOCX and ODT to RTF write
+native Word equations where possible. Check the conversion findings for
+approximations, text fallbacks and omissions. Font sizes and spacing can
+change.
+
+When replacing paragraph text, Litchi keeps an inline equation at its
+character position as far as the new text allows. To control the text on
+each side, edit the adjacent runs separately.
 
 When you add or set an equation, `formula` is another spelling of `latex`.
 Giving both with different values is refused. Reading an equation returns
