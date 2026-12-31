@@ -117,6 +117,7 @@ impl XlsLayout {
                 }
                 out.set(path, props);
             })?;
+        out.xls_runs.formulas |= arrays;
         if pivots {
             out.warnings.push(super::Error::new(
                 super::Code::UnsupportedElement,
@@ -126,7 +127,6 @@ impl XlsLayout {
         for (omitted, what) in [
             (heights, "XLS empty-row heights at the batch item limit"),
             (columns, "XLS column widths or visibility"),
-            (arrays, "XLS array formula ranges"),
         ] {
             if omitted {
                 out.skip_sheet_format(sheet, what);

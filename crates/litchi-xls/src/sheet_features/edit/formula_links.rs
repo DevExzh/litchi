@@ -583,6 +583,12 @@ impl FormulaReplay {
         self.declared.get(ordinal) == Some(&Some(true))
     }
 
+    /// Whether an expression can be replayed without any workbook operands.
+    #[must_use]
+    pub fn standalone(formula: &str) -> bool {
+        matches!(parse_cell(formula), Ok(CellFormula::Standalone(_)))
+    }
+
     /// Check whether a formula can be set independently at the given tab.
     /// The callback reserves each declaration at most once for this replay.
     /// On failure, the caller can retain the cached result instead.
