@@ -26,18 +26,48 @@ pub(super) fn replace_text<P: Clone>(
     let Some(paragraph) = snapshot.paragraph(position) else {
         return Err(refused.into());
     };
+    let path = ElementPath::new([ElementStep::Paragraph(position)]);
+    let mut equation = false;
     // A proofing or bookmark boundary has no text of its own. The native
     // story writer keeps the exact marker, including its position among runs.
     for inline in paragraph.inlines()? {
         match inline {
             Inline::BookmarkStart(_) | Inline::BookmarkEnd(_) => {},
             Inline::Unknown(item) if item.kind() == InlineKind::ProofError => {},
+            Inline::Unknown(item)
+                if matches!(item.kind(), InlineKind::Math | InlineKind::MathParagraph) =>
+            {
+                equation = true;
+            },
             Inline::Run(run)
                 if run
                     .contents()?
                     .iter()
                     .all(|part| matches!(part, RunContent::Image(_) | RunContent::Text(_))) => {},
-            _ => return Err(refused.into()),
+            other => {
+                let message = match other {
+                    Inline::Unknown(item) if item.kind() == InlineKind::ContentControl => {
+                        "edit the content control or the runs around it separately"
+                    },
+                    Inline::Unknown(item) if item.kind() == InlineKind::SimpleField => {
+                        "edit the field or the runs around it separately"
+                    },
+                    Inline::Run(_)
+                        if edit
+                            .story_within(std::slice::from_ref(&path))?
+                            .paragraphs()
+                            .iter()
+                            .any(|p| !p.fields().is_empty()) =>
+                    {
+                        "edit the field or the runs around it separately"
+                    },
+                    _ => return Err(refused.into()),
+                };
+                if paragraph.text()? == text {
+                    return Ok(());
+                }
+                return Err(crate::Error::new(crate::Code::UnsupportedProperty, message));
+            },
         }
     }
     let current = paragraph.text()?;
@@ -47,9 +77,16 @@ pub(super) fn replace_text<P: Clone>(
     if current.is_empty() {
         edit.append_run(position, &NewRun::new(text))?;
     } else {
-        let path = ElementPath::new([ElementStep::Paragraph(position)]);
         let story = edit.story_within(&[path])?;
-        let replacements = pieces(&story, &current, &text, refused.into())?;
+        let refused = if equation {
+            crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "edit the runs around the equation separately",
+            )
+        } else {
+            refused.into()
+        };
+        let replacements = pieces(&story, &current, &text, refused)?;
         edit.substitute(&story, &replacements)?;
     }
     Ok(())

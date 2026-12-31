@@ -179,6 +179,12 @@ paragraph at the end of the cell first.
 Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
+In a DOCX body paragraph, replacing plain text around an inline equation
+keeps the equation in place. To preserve a field result or a content
+control's displayed value, set the surrounding runs separately. With
+`--unsupported warn`, a blocked paragraph text change leaves those runs
+alone and other supported properties still apply.
+
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. Adding a run immediately before or after a run
 in a tracked insertion keeps it in that insertion, with the same author.
