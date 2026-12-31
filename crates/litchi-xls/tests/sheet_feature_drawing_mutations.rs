@@ -536,3 +536,43 @@ fn a_shape_that_runs_past_the_drawing_is_not_rewritten() {
         assert!(features.remove_embedded_object(0, id).is_err());
     }
 }
+
+#[test]
+fn removing_the_first_comment_joins_the_next_shape_to_the_drawing_header() {
+    let mut edit = Package::new().unwrap().edit_sheet_features().unwrap();
+    for (row, text) in [(1, "one"), (3, "two")] {
+        edit.add_note(0, row, 1, "Ann", text).unwrap().unwrap();
+    }
+    let anchor = Anchor {
+        first_row: 5,
+        first_column: 1,
+        last_row: 9,
+        last_column: 4,
+        behavior: litchi_xls::AnchorBehavior::MoveAndResize,
+    };
+    edit.add_picture(
+        0,
+        &Picture {
+            data: PNG.to_vec(),
+            anchor,
+            name: None,
+            description: None,
+            rotation: 0.0,
+            flip_h: false,
+            flip_v: false,
+        },
+    )
+    .unwrap();
+    edit.remove_note(0, 1, 1).unwrap();
+    edit.remove_note(0, 3, 1).unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let workbook = streams(&bytes)
+        .into_iter()
+        .find(|(path, _)| path == &["Workbook"])
+        .unwrap()
+        .1;
+    let (_, drawing, objects) = drawing_ranges(&workbook);
+    assert_eq!((drawing.len(), objects.len()), (1, 1));
+    // The picture's Obj record directly follows the only drawing record.
+    assert_eq!(objects[0].0, drawing[0].1 + 4);
+}

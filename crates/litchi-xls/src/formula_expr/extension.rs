@@ -271,7 +271,7 @@ impl Signature {
     }
 }
 
-pub(super) fn validate(expr: &mut Expr) -> Result<()> {
+pub(crate) fn validate(expr: &mut Expr) -> Result<()> {
     let mut result = Ok(());
     let mut check_arrays = false;
     expr.walk_mut(&mut |node| {
