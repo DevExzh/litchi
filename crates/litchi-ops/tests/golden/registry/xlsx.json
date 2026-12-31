@@ -7567,7 +7567,7 @@
       "context": "merge-native-preservation-guards",
       "code": "unsupported_capability",
       "followUp": "XLSX dependency-aware and compatibility-aware merge edits",
-      "reason": "A merge cannot discard data or overlap protected ranges, so clear the other cells and choose a free rectangle."
+      "reason": "Merge commands report the cells they clear. Direct setters require empty cells outside the top left. Choose a range clear of tables and other merges."
     },
     {
       "subject": "operation",
