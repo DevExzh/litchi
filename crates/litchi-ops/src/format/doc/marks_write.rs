@@ -527,7 +527,9 @@ impl Doc {
             return table::rows::add(parent, node, limits).map(Some);
         }
         if kind.eq_ignore_ascii_case("watermark") {
-            if parent.element_kind() != Kind::Document || node.placement().is_some() {
+            if parent.element_kind() != Kind::Document
+                || !matches!(node.placement(), None | Some(Placement::End))
+            {
                 return Err(unsupported("add a DOC watermark at / without a placement"));
             }
             let commit = super::watermark::add(self, node.props(), limits)?;
