@@ -25,3 +25,33 @@ fn one_picture_per_pair_in_source_order() {
         assert_eq!(paras[0].text().unwrap(), "A\u{1}B");
     }
 }
+
+#[test]
+fn doc_displays_mac_pictures_as_png_and_reports_the_conversion() {
+    use litchi_convert::{ImageKind, Reason};
+    use std::fmt::Write;
+
+    let mut source = String::from(r"{\rtf1 A{\pict\macpict\picwgoal1440\pichgoal720 ");
+    for byte in
+        include_bytes!("../../../test-data/metafiles/pict/govdocs1-002680-doc-b2e139a62a.pict")
+    {
+        write!(source, "{byte:02x}").unwrap();
+    }
+    source.push_str("}B}");
+    let out = convert(source.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    assert!(out.report.findings().iter().any(|f| matches!(
+        f.reason,
+        Reason::Transcoded {
+            from: ImageKind::Pict,
+            to: ImageKind::Png
+        }
+    )));
+    let doc = litchi_doc::Package::from_bytes(&out.output)
+        .unwrap()
+        .document();
+    let p = &doc.paragraphs().unwrap()[0];
+    assert_eq!(p.text().unwrap(), "A\u{1}B");
+    let runs = p.runs().unwrap();
+    let image = doc.image_data(runs[1].image().unwrap()).unwrap();
+    assert!(image.data().unwrap().starts_with(b"\x89PNG"));
+}

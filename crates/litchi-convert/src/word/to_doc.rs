@@ -30,7 +30,7 @@ use litchi_doc::writer::{
 };
 
 use crate::error::{Error, Result};
-use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
+use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::shared::image;
 use crate::word::bridge;
 use crate::word::cascade::Cascade;
@@ -107,12 +107,8 @@ fn prepare(
         lost: Ledger::default(),
         comment_ranges: HashMap::new(),
     };
-    if !resources.picture_titles.is_empty() {
-        writer.loss_once(
-            Category::Images,
-            Location::Document,
-            Reason::NotRepresentable,
-        )?;
+    for _ in &resources.picture_titles {
+        writer.lost.note(Category::Images, "picture title");
     }
     for font in resources.font_faces.iter() {
         use litchi_doc::parts::fonts::{FontFamily as Out, FontPitch};
@@ -651,10 +647,21 @@ impl Writer<'_, '_, '_> {
         });
     }
 
-    /// The writer picture of image `index`, prepared once.
-    fn picture(&mut self, index: usize, location: Location) -> Result<Option<DocPicture>> {
+    /// Prepare the image once and size each placement independently.
+    fn picture(
+        &mut self,
+        placement: &super::model::Picture,
+        location: Location,
+    ) -> Result<Option<DocPicture>> {
+        let index = placement.image;
+        let twips = |emu: i64| (emu / 635).clamp(1, 31_680) as u32;
+        let (width, height) = (twips(placement.width), twips(placement.height));
         if let Some(Some(prepared)) = self.pictures.get(index) {
-            return Ok(prepared.clone());
+            return prepared
+                .clone()
+                .map(|doc| doc.with_dimensions_twips(width, height))
+                .transpose()
+                .map_err(write_error);
         }
         let Some(data) = self.model.images.get(index) else {
             return Ok(None);
@@ -666,18 +673,17 @@ impl Writer<'_, '_, '_> {
             location,
             self.recorder,
         )?;
-        let picture = match prepared {
-            Some(picture) if picture.kind != ImageKind::Pict => {
-                DocPicture::new(picture.bytes.into_owned())
-                    .or_else(|_| DocPicture::from_parts(data.bytes.clone(), 1440, 1440))
-                    .ok()
-            },
-            _ => None,
+        let picture = if let Some(image) = prepared {
+            // A WMF without a placeable header has no intrinsic dimensions.
+            let picture = DocPicture::from_parts(image.bytes.into_owned(), width, height).ok();
+            if picture.is_none() {
+                self.recorder
+                    .dropped(Category::Images, location, Reason::NotRepresentable)?;
+            }
+            picture
+        } else {
+            None
         };
-        if picture.is_none() {
-            self.recorder
-                .dropped(Category::Images, location, Reason::NotRepresentable)?;
-        }
         self.pictures[index] = Some(picture.clone());
         Ok(picture)
     }
@@ -885,17 +891,11 @@ impl Writer<'_, '_, '_> {
                 },
                 Inline::Picture(picture) => {
                     if picture.description.is_some() {
-                        self.loss_once(Category::Images, location, Reason::NotRepresentable)?;
+                        self.lost.note(Category::Images, "picture description");
                     }
-                    let Some(doc) = self.picture(picture.image, location)? else {
+                    let Some(doc) = self.picture(picture, location)? else {
                         continue;
                     };
-                    let twips =
-                        |emu: i64| u32::try_from((emu / 635).clamp(1, 31_680)).unwrap_or(1440);
-                    let doc = doc
-                        .clone()
-                        .with_dimensions_twips(twips(picture.width), twips(picture.height))
-                        .unwrap_or(doc);
                     let formatting =
                         self.character_formatting(paragraph.props.style, &picture.props, location)?;
                     if main {
