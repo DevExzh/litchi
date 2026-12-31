@@ -189,7 +189,7 @@ impl Transaction {
             self.set_slide_non_outline_data(slide, true)?;
         } else if preview.is_none() && matches!(old, Some((_, _, _, Some(_), false))) {
             self.attachment_notice = Some(
-                "The slide still shows the previous file's preview. Supply preview to update it. An earlier save in this PPT can still contain the previous file. Save a fresh copy in PowerPoint before sharing.",
+                "The slide still shows the previous file's preview. Supply preview to update it.",
             );
         }
         Ok(Target::new(slide, at))

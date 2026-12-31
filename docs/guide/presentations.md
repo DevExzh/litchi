@@ -256,8 +256,9 @@ Use `query` with `ole` to find frames and see their programs. A dump can
 refer to an earlier object with `ppt:/slide[1]/ole[1]` to reuse its file
 or preview. It warns about objects and previews it cannot restore.
 
-Removing or replacing an embedded file does not erase it: the old bytes
-stay in the PPT file until PowerPoint saves it again.
+Removing or replacing the last reference to an attachment clears its file
+data from earlier saves. A preview can still show the old contents.
+Supply a new `preview` when you change the file.
 
 ## Embedded files in PPTX
 
@@ -783,8 +784,9 @@ for an explicit count up to 999. Zero stops playback on slide advance.
 Use `/slide[1]/media[1]` for the first clip of either kind. Replacing the
 `src` of its `picture` instead converts the frame to an ordinary picture.
 
-Earlier incremental saves can keep replaced and removed media in the
-file. Save a fresh copy in PowerPoint before sharing it.
+When the last use of an embedded sound goes away, Litchi clears its
+samples from the saved presentation. Poster images can remain in the
+picture store. Removing a link leaves the external file alone.
 
 ## Audio and video in PPTX
 

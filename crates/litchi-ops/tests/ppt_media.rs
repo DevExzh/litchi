@@ -429,3 +429,5 @@ fn wave_samples_do_not_use_the_review_metadata_budget() {
     );
     assert!(renamed.remove(CLIP).unwrap().get(CLIP).is_err());
 }
+#[path = "ppt_media/released.rs"]
+mod released;

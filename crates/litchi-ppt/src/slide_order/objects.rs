@@ -434,9 +434,6 @@ impl Transaction {
                 after: updated.into(),
             });
         }
-        if !sounds.is_empty() || !removed.is_empty() {
-            self.attachment_notice.get_or_insert("An earlier save in this PPT can still contain the removed or replaced file. Save a fresh copy in PowerPoint before sharing.");
-        }
         for id in removed {
             if !retained.contains(&id)
                 && let Ok(record) = editor.source_record(id)

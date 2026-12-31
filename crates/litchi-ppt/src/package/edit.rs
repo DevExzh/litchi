@@ -345,7 +345,7 @@ impl Patch {
         }
     }
 
-    /// A note about a retained file or preview in this incremental save.
+    /// A note about an unchanged preview after replacing an attachment.
     #[must_use]
     pub fn attachment_notice(&self) -> Option<&'static str> {
         self.attachment_notice

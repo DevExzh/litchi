@@ -423,7 +423,7 @@ impl Edit {
         })
     }
 
-    /// Replace an embedded object's program and storage, its preview, or both. Earlier incremental saves can retain the old bytes.
+    /// Replace an embedded object's program and storage, its preview, or both.
     ///
     /// # Errors
     ///
