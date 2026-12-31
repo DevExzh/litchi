@@ -28,7 +28,7 @@ element_kinds! {
     Col => "col",
     /// The `colbreak` element (ods, xls, xlsb, xlsx).
     ColBreak => "colbreak",
-    /// The `column` element (doc, docx, odb, odm, ods, odt, oth, xls, xlsb, xlsx).
+    /// The `column` element (doc, docx, odb, odm, ods, odt, oth, rtf, xls, xlsb, xlsx).
     Column => "column",
     /// The `comment` element (doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Comment => "comment",
@@ -116,7 +116,7 @@ element_kinds! {
     Num => "num",
     /// The `numbering` element (doc, docx, odm, odt, oth, rtf).
     Numbering => "numbering",
-    /// The `ole` element (docx, odp, ods, ppt, pptx, xls, xlsb, xlsx).
+    /// The `ole` element (doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx).
     Ole => "ole",
     /// The `page` element (odg).
     Page => "page",

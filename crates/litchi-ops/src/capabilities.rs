@@ -1930,7 +1930,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "Use Excel to insert a sheet if revision history, separate chart titles or unrecognized workbook records block insertion.",
+        reason: "Use Excel to insert a sheet if revision history or unrecognized workbook records block insertion.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2050,7 +2050,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
+        reason: "Use Excel to reorder sheets if revision history or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2060,7 +2060,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
+        reason: "Use Excel to reorder sheets if revision history or unrecognized workbook records block the change.",
     },
 ];
 
@@ -3441,7 +3441,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 4] = [
+static PPTX_WRITE_GAPS: [GapSpec; 3] = [
     pptx_create_gap(
         Code::UnsupportedCapability,
         "strict",
@@ -3455,22 +3455,12 @@ static PPTX_WRITE_GAPS: [GapSpec; 4] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Set,
-            element: ElementKind::Shape,
-            context: "native-shape-text-preservation",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX master and layout text-frame editing",
-        reason: "A shape without an editable text body cannot accept text formatting, so add a text box instead.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
             element: ElementKind::Tc,
-            context: "merged-cell-formatting",
+            context: "covered-cell-text",
         },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX merged cell formatting",
-        reason: "A covered cell cannot be formatted separately, so edit the first cell of the merged range.",
+        code: Code::UnsupportedProperty,
+        follow_up: "PPTX covered cell text",
+        reason: "Edit the first cell of the merged range to replace visible text. Split the range to edit hidden text.",
     },
 ];
 

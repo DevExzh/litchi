@@ -1296,6 +1296,10 @@ struct NestedTableBuilder<'a> {
     table: super::super::table::Table<'a>,
     row: super::super::table::Row<'a>,
     cell_text: SmallVec<[u8; 128]>,
+    text_tokens: Option<Range<usize>>,
+    definition: Option<usize>,
+    sources: Vec<crate::model::provenance::StorySource>,
+    inner_rows: Vec<crate::model::provenance::InnerRow>,
     cell_paragraphs: Vec<crate::CellParagraph>,
     cell_paragraph_start: usize,
     cell_paragraph_frame: Option<ParagraphFrame>,
@@ -1310,6 +1314,10 @@ impl NestedTableBuilder<'_> {
             table: super::super::table::Table::new(),
             row: super::super::table::Row::new(),
             cell_text: SmallVec::new(),
+            text_tokens: None,
+            definition: None,
+            sources: Vec::new(),
+            inner_rows: Vec::new(),
             cell_paragraphs: Vec::new(),
             cell_paragraph_start: 0,
             cell_paragraph_frame: None,
@@ -2914,6 +2922,7 @@ mod resources;
 mod section;
 mod shapes;
 mod stories;
+mod story_pictures;
 mod styles;
 mod table_text;
 pub(crate) use table_text::unicode_text_group;

@@ -12666,6 +12666,16 @@
           "set": true,
           "get": true
         },
+        "colorrule": {
+          "type": "string",
+          "aliases": [
+            "conditionalcolor"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "series1": {
           "type": "string",
           "constraint": {
@@ -15310,10 +15320,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "paragraph/run",
-      "context": "mixed-paragraph-run-fanout",
-      "code": "unsupported_capability",
-      "followUp": "homogeneous mutation fanout",
-      "reason": "A single edit cannot mix paragraphs and runs, so use a separate set for each kind."
+      "context": "overlapping-paragraph-run-text",
+      "code": "unsupported_property",
+      "followUp": "separate text selections",
+      "reason": "Replacing a paragraph's text can remove its runs. Select the paragraph or its runs separately."
     },
     {
       "subject": "operation",
