@@ -295,3 +295,26 @@ fn sheet_span_only_blocks_a_cut_that_would_move_its_target() {
     assert!(check("SUM(Other:Data!B6)").is_err());
     assert!(check("SUM(Data:Other!B2:B4)").is_err());
 }
+
+#[test]
+fn whole_lines_drop_only_exhausted_protected_ranges() {
+    let body = r#"<sheetData/><protectedRanges><protectedRange name="p" sqref="B2"/><protectedRange name="q" sqref="B2 C3" password="1234"/></protectedRanges>"#;
+    for rows in [true, false] {
+        let after = super::rewrite(body, rows, false, 1);
+        assert!(!after.contains("name=\"p\""));
+        let kept = if rows { "C2" } else { "B3" };
+        assert!(after.contains(&format!(r#"name="q" sqref="{kept}" password="1234""#)));
+        let only = r#"<sheetData/><protectedRanges><protectedRange name="p" sqref="B2"/></protectedRanges>"#;
+        assert!(!super::rewrite(only, rows, false, 1).contains("protectedRange"));
+    }
+}
+
+#[test]
+fn saved_view_keeps_its_selection_and_breaks() {
+    let saved = r#"<customSheetViews><customSheetView><selection activeCell="B6" sqref="B6"/><rowBreaks><brk id="19"/></rowBreaks></customSheetView></customSheetViews>"#;
+    let body = format!(r#"<sheetData/>{saved}<rowBreaks><brk id="19"/></rowBreaks>"#);
+    let result = super::rewrite(&body, true, true, 0);
+    assert!(result.contains(saved));
+    assert!(result.contains(r#"<brk id="20"/>"#));
+    assert!(edit(saved, "B1", true).unwrap().contains(saved));
+}

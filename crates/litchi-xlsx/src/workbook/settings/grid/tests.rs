@@ -323,7 +323,6 @@ fn unmodeled_worksheet_references_and_extensions_block_edits() {
         r#"<controls><control/></controls>"#,
         r#"<oleObjects><oleObject link="Sheet1!A1"/></oleObjects>"#,
         r#"<dataConsolidate><dataRefs><dataRef sheet="Sheet1" ref="A1"/></dataRefs></dataConsolidate>"#,
-        r#"<customSheetViews><customSheetView topLeftCell="C2"/></customSheetViews>"#,
     ] {
         let xml = format!(
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>{snippet}</worksheet>"#

@@ -213,7 +213,9 @@ fn scan(
                             kept += 1;
                         }
                     },
-                    "protectedRanges" | "ignoredErrors" if band.is_some() => {
+                    group_name @ ("protectedRanges" | "ignoredErrors")
+                        if selected && (group_name == "protectedRanges" || band.is_some()) =>
+                    {
                         let (begin, _, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
                             edits.0.truncate(checkpoint);
@@ -358,6 +360,16 @@ fn scan(
                     false,
                 )
                 .map_err(|_| reason)?;
+            continue;
+        }
+        // Excel keeps the saved selection, filters and page breaks at their
+        // original addresses. Only the live view follows a grid edit.
+        if name == "customSheetViews" && depth == 1 && !workbook {
+            if !empty {
+                reader
+                    .read_to_end(tag.name())
+                    .map_err(|_| "unreadable custom sheet view")?;
+            }
             continue;
         }
         // Views and watches use coordinates local to their owning sheet.
@@ -727,17 +739,26 @@ fn scan(
                     group = Some((start, attr.span(b"count")?, edits.0.len()));
                     kept = 0;
                 },
-                "protectedRanges" | "ignoredErrors" if band.is_some() && !empty => {
+                "protectedRanges" | "ignoredErrors"
+                    if !empty && (name == "protectedRanges" || band.is_some()) =>
+                {
                     group = Some((start, start..start, edits.0.len()));
                     kept = 0;
                 },
-                "protectedRange" | "ignoredError" if band.is_some() => {
+                "protectedRange" | "ignoredError" if name == "protectedRange" || band.is_some() => {
                     let range = attr.span(b"sqref")?;
                     let input = field(xml, range.clone());
                     if input.is_empty() {
                         return Err(INVALID);
                     }
-                    let (out, _) = shift.ranges(&shift.split(input, false)?, RangeKind::Cells)?;
+                    let split;
+                    let input = if band.is_some() {
+                        split = shift.split(input, false)?;
+                        &split
+                    } else {
+                        input
+                    };
+                    let (out, _) = shift.ranges(input, RangeKind::Cells)?;
                     remove = out.is_empty();
                     if !remove {
                         kept += 1;
@@ -800,7 +821,15 @@ fn scan(
                 && !remove
                 && !matches!(
                     name,
-                    "dimension" | "mergeCell" | "row" | "col" | "c" | "v" | "t" | "hyperlink"
+                    "dimension"
+                        | "mergeCell"
+                        | "row"
+                        | "col"
+                        | "c"
+                        | "v"
+                        | "t"
+                        | "hyperlink"
+                        | "protectedRange"
                 )
             {
                 let selection = matches!(name, "selection" | "pane" | "sheetView");
