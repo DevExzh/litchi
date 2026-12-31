@@ -329,6 +329,7 @@ impl Inputs<'_> {
             });
             return;
         };
+        let mut last_area = None;
         for (i, (token, _)) in tokens.iter().enumerate() {
             if let Token::CellRef3d { sheet_index, .. }
             | Token::AreaRef3d { sheet_index, .. }
@@ -374,7 +375,7 @@ impl Inputs<'_> {
             } = *token
             {
                 if index == super::OFFSET {
-                    all |= !offset(graph, &tokens[..i], arg_count);
+                    all |= !offset(graph, &tokens[..i], arg_count, last_area);
                     continue;
                 }
                 if index == 148
@@ -411,6 +412,11 @@ impl Inputs<'_> {
             let start = graph.areas.len();
             all |= matches!(token, Token::ExternalName { .. })
                 || Shift::reads(context, token, home, row, k, graph);
+            // Deleted and external sheet references contribute no local area.
+            // Keep the operand position with the area it actually supplied.
+            if graph.areas.len() > start {
+                last_area = Some((i, start));
+            }
             if let Token::TableReference(t) = token
                 && let Some(id) = t.list_index
             {
@@ -592,27 +598,38 @@ fn stretch(
 
 // The reference and all literal arguments of an OFFSET call occur
 // consecutively in the token stream. Other expressions remain dynamic.
-fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u8) -> bool {
+fn offset(
+    graph: &mut Graph,
+    prior: &[(Token, std::ops::Range<usize>)],
+    count: u8,
+    last_area: Option<(usize, usize)>,
+) -> bool {
     if !(3..=5).contains(&count) {
         return false;
     }
     let Some(start) = prior.len().checked_sub(usize::from(count)) else {
         return false;
     };
-    if let Some(area) = graph.bound(&prior[start].0) {
+    let base = &prior[start].0;
+    let slot = if let Some(area) = graph.bound(base) {
+        let slot = graph.areas.len();
         graph.areas.push(area);
-    } else if !matches!(
-        prior[start].0,
-        Token::CellRef { .. }
-            | Token::AreaRef { .. }
-            | Token::CellRef3d { .. }
-            | Token::AreaRef3d { .. }
-    ) {
-        return false;
-    }
-    let Some(&(_, _, area)) = graph.areas.last() else {
+        slot
+    } else if let Some((operand, slot)) = last_area
+        && operand == start
+        && matches!(
+            base,
+            Token::CellRef { .. }
+                | Token::AreaRef { .. }
+                | Token::CellRef3d { .. }
+                | Token::AreaRef3d { .. }
+        )
+    {
+        slot
+    } else {
         return false;
     };
+    let area = &mut graph.areas[slot].2;
     let mut args = [0, 0, area[1] - area[0] + 1, area[3] - area[2] + 1];
     for ((token, _), value) in prior[start + 1..].iter().zip(&mut args) {
         match token {
@@ -640,14 +657,12 @@ fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u
     else {
         return false;
     };
-    if let Some((_, _, target)) = graph.areas.last_mut() {
-        *target = [
-            range.start().row().get(),
-            range.end().0 - 1,
-            range.start().column().get(),
-            range.end().1 - 1,
-        ];
-    }
+    *area = [
+        range.start().row().get(),
+        range.end().0 - 1,
+        range.start().column().get(),
+        range.end().1 - 1,
+    ];
     true
 }
 
