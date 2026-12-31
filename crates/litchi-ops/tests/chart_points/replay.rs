@@ -224,3 +224,67 @@ fn clear_uses_original_values_and_leaves_other_point_styles_alone() {
         );
     }
 }
+
+#[test]
+fn word_chart_position_uses_the_drawing_not_its_name() {
+    let (file, path) = column(FileFormat::Docx);
+    let with_text = file
+        .set(
+            "/body/p[1]/r[1]",
+            Props::from_wire([("text", "This is a chart:")]),
+        )
+        .unwrap();
+    assert!(with_text.get(path.as_str()).is_ok());
+    assert!(
+        !with_text
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("moved"))
+    );
+    for text in ["\t", "\n"] {
+        let later = file
+            .add(
+                "/body/p[1]",
+                NewNode::wire("run").prop(Key::wire("text"), text),
+            )
+            .unwrap()
+            .file;
+        assert!(
+            later
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.message().contains("moved"))
+        );
+    }
+}
+
+#[test]
+fn floating_charts_name_wrapping_and_page_breaks_change_order() {
+    let (file, _) = column(FileFormat::Docx);
+    let with_break = reference::replace_part(&file, "word/document.xml", |s| {
+        s.replace("</w:drawing>", "</w:drawing><w:br w:type=\"page\"/>")
+    });
+    assert!(
+        with_break
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("moved"))
+    );
+    let floating = reference::replace_part(&file, "word/document.xml", |s| {
+        s.replace("wp:inline", "wp:anchor")
+    });
+    assert!(
+        floating
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("text wrapping") && w.message().contains("position"))
+    );
+}

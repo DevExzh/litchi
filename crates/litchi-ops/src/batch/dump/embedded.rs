@@ -25,8 +25,8 @@ pub(super) fn paragraph(out: &mut Out, node: &super::Node<'_>, path: &str) {
         && let Some(p) = node.as_docx()
     {
         p.dump_charts(&mut |chart, moved, unit, ordinal| {
-            if moved {
-                let message = format!("dump moved the chart to the end of {path}");
+            if let Some(loss) = moved {
+                let message = format!("dump {loss} at {path}");
                 out.warnings
                     .push(Error::new(Code::UnsupportedProperty, message));
             }

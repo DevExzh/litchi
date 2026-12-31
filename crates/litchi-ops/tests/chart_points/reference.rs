@@ -185,13 +185,17 @@ fn a_warning_skips_the_alias_and_still_changes_the_title() {
 }
 
 pub(super) fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File {
+    replace_part(file, "/charts/chart1.xml", change)
+}
+
+pub(super) fn replace_part(file: &File, suffix: &str, change: impl Fn(&str) -> String) -> File {
     use std::io::Write;
     let mut input = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..input.len() {
         let mut part = input.by_index(i).unwrap();
         let name = part.name().unwrap().into_owned();
-        if name.ends_with("/charts/chart1.xml") {
+        if name.ends_with(suffix) {
             let mut xml = String::new();
             part.read_to_string(&mut xml).unwrap();
             output

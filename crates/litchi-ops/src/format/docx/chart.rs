@@ -498,7 +498,7 @@ pub(super) fn chart_value(
 impl Node<'_> {
     pub(crate) fn dump_charts(
         &self,
-        emit: &mut dyn FnMut(shared::dump::Embedded, bool, &str, usize),
+        emit: &mut dyn FnMut(shared::dump::Embedded, Option<&str>, &str, usize),
     ) {
         let Value::Paragraph { paragraph, block } = &self.value else {
             return;
@@ -507,12 +507,28 @@ impl Node<'_> {
             return;
         };
         let xml = block.xml_bytes();
-        let Some(at) = memchr::memmem::find(xml, b"chart") else {
+        if memchr::memmem::find(xml, b"chart").is_none() {
             return;
-        };
-        // The chart add command places a new inline run at the end.
-        let followed = memchr::memmem::find(&xml[at..], b":t>").is_some()
-            || memchr::memmem::find(&xml[at..], b":t ").is_some();
+        }
+        // Only actual elements following a chart can change its place.
+        let mut reader = quick_xml::Reader::from_reader(xml);
+        let mut seen = false;
+        let mut followed = false;
+        loop {
+            use quick_xml::events::Event;
+            match reader.read_event() {
+                Ok(Event::Start(tag) | Event::Empty(tag)) => match tag.local_name().as_ref() {
+                    b"chart" => seen = true,
+                    b"t" | b"tab" | b"br" | b"cr" | b"ptab" | b"sym" if seen => {
+                        followed = true;
+                        break;
+                    },
+                    _ => {},
+                },
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {},
+            }
+        }
         let Some(owner) = self.address.steps().get(1) else {
             return;
         };
@@ -521,7 +537,15 @@ impl Node<'_> {
                 if let Some(chart) = self.dump_chart(&frame) {
                     emit(
                         chart,
-                        followed || !frame.is_inline(),
+                        if !frame.is_inline() {
+                            Some(
+                                "converted a floating chart to inline and omitted its position and text wrapping",
+                            )
+                        } else if std::mem::take(&mut followed) {
+                            Some("moved a chart to the end of the paragraph")
+                        } else {
+                            None
+                        },
                         owner.name(Some(Kind::Body)),
                         owner.ordinal as usize + 1,
                     );
