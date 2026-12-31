@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - In binary PPT files, you can add, replace, remove and replay embedded WAV sounds and linked audio and video with posters and playback settings. Saving clears the data of sounds and attachments after their last use is removed.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
+- In PPT tables saved by PowerPoint, you can insert, remove or resize rows and columns, merge cells with text, and split them along grid lines while keeping the merged cell’s formatting. When all grid boundaries are visible, PowerPoint grows rows to fit joined text and multiline insertions.
 - In top-level native PPT tables, inserting or removing rows and columns adjusts merged cells. Dumps restore grid sizes and text and warn when merges must be omitted or stacking order can change.
 - In XLSB, you can edit one shared formula cell at a time and replace, clear or remove array and what-if table results by selecting their entire output range.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
