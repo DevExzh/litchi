@@ -426,7 +426,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 | Value::Part(super::parts::PartValue::Story(_) | super::parts::PartValue::Note(..)),
                 _,
             )
-            | (Value::Mark(_), Kind::Paragraph)
+            | (Value::Mark(_), Kind::Paragraph | Kind::Table)
                 if kind.block_kind().is_some() =>
             {
                 let Some(container) = container_of(parent)? else {
