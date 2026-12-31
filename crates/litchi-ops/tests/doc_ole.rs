@@ -436,3 +436,43 @@ fn remove_story_objects_without_disturbing_the_table_or_header_text_box() {
         );
     }
 }
+
+#[test]
+fn a_header_box_uses_its_own_story_for_extraction() {
+    let source = include_bytes!("../../../test-data/ole/doc/objects/graph.doc");
+    // Only this box's workbook differs, so another field cannot satisfy the check.
+    let mut writer = litchi_cfb::OleWriter::new();
+    let mut ole = litchi_cfb::OleFile::open_slice(source, Default::default()).unwrap();
+    let mut wanted = Vec::new();
+    for entry in ole.list_streams() {
+        let names: Vec<_> = entry.iter().map(String::as_str).collect();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["ObjectPool", "_1860262976", "Workbook"] {
+            let at = data
+                .windows(8)
+                .position(|w| w == 5.5f64.to_le_bytes())
+                .unwrap();
+            data[at..at + 8].copy_from_slice(&6.5f64.to_le_bytes());
+            wanted = data.clone();
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    let file = open_bytes(out.into_inner()).unwrap();
+    let path = "/header[2]/textbox[1]/ole[1]";
+    assert_eq!(property(&file, path, "progId"), "MSGraph.Chart.8");
+    assert!(file.get("/header[1]/textbox[1]").is_err());
+    assert!(file.get("/footer[2]/textbox[1]").is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(report.saved.len(), 7);
+    let saved = report.saved.iter().find(|p| p.node == path).unwrap();
+    let bytes = std::fs::read(&saved.path).unwrap();
+    let book = stream(&bytes, &["Workbook"]);
+    assert_eq!(book, wanted);
+    assert_eq!(
+        property(&file, &format!("{path}/chart[1]/series[1]"), "values"),
+        "6.5,3,7.25"
+    );
+}

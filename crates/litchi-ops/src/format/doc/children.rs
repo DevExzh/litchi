@@ -189,6 +189,7 @@ impl<'f> Children<'f> {
                     .collect::<Vec<_>>();
                 State::List(nodes.into_iter())
             },
+            (Item::Story { .. }, _) if !wants(Kind::Paragraph) => State::Done,
             (Item::Story { story, .. }, _) => {
                 State::List(paragraph_nodes(parent, story.paragraphs().iter().cloned()).into_iter())
             },

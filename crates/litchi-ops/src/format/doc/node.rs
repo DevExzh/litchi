@@ -427,7 +427,7 @@ impl<'f> Node<'f> {
             },
             Item::TextBox(text_box) => {
                 // The last stored paragraph mark closes the text-box story.
-                let text = &text_box.text_box.text;
+                let text = &text_box.text;
                 Ok(Some(visible(text.strip_suffix('\r').unwrap_or(text))))
             },
             _ => Ok(None),

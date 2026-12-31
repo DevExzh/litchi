@@ -82,6 +82,7 @@ struct DocState {
     /// The DOCX-style identifier of each style slot, derived on first use.
     style_ids: std::sync::OnceLock<Box<[Box<str>]>>,
     defaults: std::sync::OnceLock<Box<parts::Defaults>>,
+    header_boxes: std::sync::OnceLock<Vec<marks::HeaderBox>>,
 }
 
 /// Retained native owner or explicitly released source.
@@ -165,6 +166,7 @@ impl Doc {
             }),
             style_ids: std::sync::OnceLock::new(),
             defaults: std::sync::OnceLock::new(),
+            header_boxes: std::sync::OnceLock::new(),
             source: if retain_source {
                 DocSource::Retained(package)
             } else {

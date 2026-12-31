@@ -2596,6 +2596,10 @@
         {
           "element": "paragraph",
           "pathSegment": "p"
+        },
+        {
+          "element": "textbox",
+          "pathSegment": "textbox"
         }
       ],
       "properties": {
@@ -2744,6 +2748,10 @@
         {
           "element": "paragraph",
           "pathSegment": "p"
+        },
+        {
+          "element": "textbox",
+          "pathSegment": "textbox"
         }
       ],
       "properties": {
@@ -6802,7 +6810,11 @@
     {
       "format": "doc",
       "element": "textbox",
-      "parent": "body",
+      "parent": [
+        "body",
+        "header",
+        "footer"
+      ],
       "operations": {
         "add": false,
         "set": false,
@@ -6812,7 +6824,9 @@
       },
       "paths": {
         "positional": [
-          "/body/textbox[N]"
+          "/body/textbox[N]",
+          "/header[N]/textbox[M]",
+          "/footer[N]/textbox[M]"
         ]
       },
       "children": [
@@ -7127,7 +7141,9 @@
           "/footnote[N]/p[M]/ole[K]",
           "/endnote[N]/p[M]/ole[K]",
           "/comments/comment[N]/p[M]/ole[K]",
-          "/body/textbox[N]/ole[M]"
+          "/body/textbox[N]/ole[M]",
+          "/header[N]/textbox[M]/ole[K]",
+          "/footer[N]/textbox[M]/ole[K]"
         ]
       },
       "children": [

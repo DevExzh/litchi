@@ -551,10 +551,12 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
-            (Kind::TextBox, _, Kind::Ole)
+            (Kind::Header | Kind::Footer, _, Kind::TextBox)
+            | (Kind::TextBox, _, Kind::Ole)
             | (Kind::Ole, _, Kind::Chart)
             | (Kind::Chart, _, Kind::Series | Kind::Axis) => {
                 let nodes = match &parent.item {
+                    Item::Story { .. } => super::marks::header_boxes(parent)?,
                     Item::Ole(object) => super::chart::nodes(parent, object)?,
                     Item::Chart(chart) => chart.children(parent, &|kind| kind == step.kind),
                     _ => super::ole::text_box_nodes(parent)?,
@@ -750,6 +752,9 @@ pub(super) fn tail<'f>(
     parent: &Node<'f>,
     wants: &dyn Fn(Kind) -> bool,
 ) -> Result<Option<Vec<Node<'f>>>> {
+    if matches!(parent.kind, Kind::Header | Kind::Footer) && wants(Kind::TextBox) {
+        return super::marks::header_boxes(parent).map(Some);
+    }
     if parent.kind != Kind::Body || !matches!(parent.item, Item::Bare) {
         return Ok(None);
     }

@@ -66,7 +66,7 @@ pub enum Kind {
     Tab,
     /// A manual page, column or line break (`/body/p[N]/break[M]`).
     Break,
-    /// A main-story text box (`/body/textbox[N]`).
+    /// A text box in the body, a header or a footer.
     TextBox,
     /// A main-story floating shape anchor (`/body/shape[N]`).
     Shape,
@@ -743,7 +743,7 @@ const HEADER: ElementSpec<Kind> = ElementSpec {
     element: crate::vocab::kind_of("header"),
     aliases: &["header"],
     parents: &[Kind::Document],
-    children: &[Kind::Paragraph],
+    children: &[Kind::Paragraph, Kind::TextBox],
     identities: &["type"],
     paths: &["/header[N]"],
     props: STORY_PROPS,
@@ -755,7 +755,7 @@ const FOOTER: ElementSpec<Kind> = ElementSpec {
     element: crate::vocab::kind_of("footer"),
     aliases: &["footer"],
     parents: &[Kind::Document],
-    children: &[Kind::Paragraph],
+    children: &[Kind::Paragraph, Kind::TextBox],
     identities: &["type"],
     paths: &["/footer[N]"],
     props: STORY_PROPS,
@@ -1066,10 +1066,14 @@ const TEXT_BOX: ElementSpec<Kind> = element(
     Kind::TextBox,
     "textbox",
     &["textbox"],
-    &[Kind::Body],
+    &[Kind::Body, Kind::Header, Kind::Footer],
     &[Kind::Ole],
     &[],
-    &["/body/textbox[N]"],
+    &[
+        "/body/textbox[N]",
+        "/header[N]/textbox[M]",
+        "/footer[N]/textbox[M]",
+    ],
     TEXT_BOX_PROPS,
 );
 
@@ -1135,6 +1139,8 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/endnote[N]/p[M]/ole[K]",
                 "/comments/comment[N]/p[M]/ole[K]",
                 "/body/textbox[N]/ole[M]",
+                "/header[N]/textbox[M]/ole[K]",
+                "/footer[N]/textbox[M]/ole[K]",
             ],
             super::ole::PROPS,
         ),

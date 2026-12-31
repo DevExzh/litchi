@@ -1415,9 +1415,10 @@ in their owning headers. A DOC dump skips header drawings, including watermarks.
 
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find objects in paragraphs and text
-boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
-its paragraphs, starting at one. You can save an object from a text box
+Use `query ole` to find objects in paragraphs and text
+boxes. Paths such as `/body/textbox[N]/ole[M]`, `/header[N]/textbox[M]/ole[K]`
+and `/footer[N]/textbox[M]/ole[K]` count objects across all paragraphs
+of the selected box, starting at one. You can save an object from a text box
 with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`

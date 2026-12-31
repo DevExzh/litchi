@@ -107,6 +107,9 @@ fn fields<'a>(parent: &Node<'a>, p: &Paragraph) -> Result<(u32, &'a [litchi_doc:
     let (story, field_story) = match parent.top_kind() {
         Some(Kind::Body) if parent.kind == Kind::TextBox => (Story::Textbox, FieldStory::Textbox),
         Some(Kind::Body) => (Story::Main, FieldStory::Main),
+        Some(Kind::Header | Kind::Footer) if parent.kind == Kind::TextBox => {
+            (Story::HeaderTextbox, FieldStory::HeaderTextbox)
+        },
         Some(Kind::Header | Kind::Footer) => (Story::Header, FieldStory::Header),
         Some(Kind::Footnote) => (Story::Footnote, FieldStory::Footnote),
         Some(Kind::Endnote) => (Story::Endnote, FieldStory::Endnote),
@@ -147,15 +150,18 @@ pub(super) fn count(parent: &Node<'_>, p: &Paragraph) -> Result<usize> {
 }
 
 pub(super) fn text_box_count(parent: &Node<'_>) -> usize {
-    parent.own_position().map_or(0, |pos| {
-        parent
-            .doc
-            .parsed()
-            .text_box_fields(pos)
-            .iter()
-            .filter(is_object)
-            .count()
-    })
+    let reader = parent.doc.parsed();
+    let Item::TextBox(b) = &parent.item else {
+        return 0;
+    };
+    let fields = if let Some(pos) = b.header {
+        reader.header_text_box_fields(pos)
+    } else if let Some(pos) = parent.own_position() {
+        reader.text_box_fields(pos)
+    } else {
+        return 0;
+    };
+    fields.iter().filter(is_object).count()
 }
 
 pub(super) fn text_box_nodes<'f>(parent: &Node<'f>) -> Result<Vec<Node<'f>>> {
@@ -163,7 +169,12 @@ pub(super) fn text_box_nodes<'f>(parent: &Node<'f>) -> Result<Vec<Node<'f>>> {
     if let Some(pos) = parent.own_position()
         && text_box_count(parent) != 0
     {
-        for p in parent.doc.parsed().text_box_paragraphs(pos)? {
+        let reader = parent.doc.parsed();
+        let paragraphs = match &parent.item {
+            Item::TextBox(b) if let Some(i) = b.header => reader.header_text_box_paragraphs(i)?,
+            _ => reader.text_box_paragraphs(pos)?,
+        };
+        for p in paragraphs {
             append(parent, &p, &mut nodes)?;
         }
     }
