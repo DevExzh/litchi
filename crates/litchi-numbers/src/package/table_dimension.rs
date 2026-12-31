@@ -1,5 +1,7 @@
 //! Exact-source selector-first row and column size transactions.
 
+pub(crate) mod selection;
+
 use litchi_iwa_archive::package::EntryEdit;
 use litchi_iwa_codecs::table::cells::storage as codec;
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
@@ -412,7 +414,8 @@ pub(crate) fn commit(edit: Edit<'_>) -> Result<Commit, TransactionError> {
     }
     let source = catalog.source_owner();
     let previews = root_previews(catalog)?;
-    let package = rewrite(edit.source, selected, edit.size, &previews)?;
+    let change = selection::header_edit(edit.dimension.index() as u32, edit.size);
+    let package = rewrite(edit.source, selected, &[change], &previews)?;
     let target_payload = selected_payload(&package, edit.evidence)?;
     verify_locality(
         edit.source,
@@ -448,6 +451,15 @@ fn resolve<'sheet, 'table>(
     table: impl Into<TableSelector<'table>>,
     dimension: Dimension,
 ) -> Result<Selected, TransactionError> {
+    let (sheet, table) = positions(source, sheet.into(), table.into())?;
+    resolve_at(source, sheet, table, dimension)
+}
+
+fn positions(
+    source: &Package,
+    sheet: SheetSelector<'_>,
+    table: TableSelector<'_>,
+) -> Result<(usize, usize), TransactionError> {
     let selected_sheet = source
         .state
         .document
@@ -458,7 +470,7 @@ fn resolve<'sheet, 'table>(
         .ok_or(TransactionError::Refused(
             crate::table::dimension::transaction::Refusal::SheetNotFound,
         ))?;
-    let table_position = match table.into() {
+    let table_position = match table {
         TableSelector::Position(index) => {
             let index = index.get();
             selected_sheet.tables().nth(index).map(|_| index)
@@ -480,7 +492,7 @@ fn resolve<'sheet, 'table>(
     .ok_or(TransactionError::Refused(
         crate::table::dimension::transaction::Refusal::TableNotFound,
     ))?;
-    resolve_at(source, selected_sheet.index(), table_position, dimension)
+    Ok((selected_sheet.index(), table_position))
 }
 
 fn resolve_at(
@@ -489,6 +501,28 @@ fn resolve_at(
     table_position: usize,
     dimension: Dimension,
 ) -> Result<Selected, TransactionError> {
+    resolve_bucket(source, sheet_position, table_position, dimension).map(|(selected, _)| selected)
+}
+
+/// Header indices and their native size bits, sorted by index.
+type Headers = Vec<(u32, u32)>;
+
+fn resolve_bucket(
+    source: &Package,
+    sheet_position: usize,
+    table_position: usize,
+    dimension: Dimension,
+) -> Result<(Selected, Headers), TransactionError> {
+    let directory = directory(source, sheet_position, table_position, dimension)?;
+    read_bucket(source, &directory, dimension)
+}
+
+fn directory(
+    source: &Package,
+    sheet_position: usize,
+    table_position: usize,
+    dimension: Dimension,
+) -> Result<selection::Directory, TransactionError> {
     let path = Path::Dimension {
         sheet: sheet_position,
         table: table_position,
@@ -558,16 +592,7 @@ fn resolve_at(
     budget.charge(report)?;
     let model_object = object_at(source, target.component_index, target.object_index, path)?;
     let column_id = checked_reference(data_store.column_headers(), path)?;
-    let selected_slot = match dimension {
-        Dimension::Row(_) => {
-            usize::try_from(index / 65_536).map_err(|_| TransactionError::InvalidSource { path })?
-        },
-        Dimension::Column(_) => usize::MAX,
-    };
     let mut collector = BucketCollector {
-        selected: selected_slot,
-        seen: 0,
-        bucket: None,
         references: Vec::new(),
         allocation_failed: false,
     };
@@ -580,7 +605,7 @@ fn resolve_at(
     budget.charge(report)?;
     if collector.allocation_failed {
         return Err(TransactionError::Allocation {
-            amount: collector.seen,
+            amount: collector.references.len().saturating_add(1),
             path,
         });
     }
@@ -643,25 +668,48 @@ fn resolve_at(
             return Err(TransactionError::InvalidSource { path });
         }
     }
-    let (bucket_id, declared_path): (u64, &[u32]) = match dimension {
-        Dimension::Column(_) => (column_id, &[4, 2]),
-        Dimension::Row(_) => (
-            checked_reference(
-                collector
-                    .bucket
-                    .ok_or(TransactionError::InvalidSource { path })?,
-                path,
-            )?,
-            &[4, 1, 2],
-        ),
+    Ok(selection::Directory {
+        target,
+        budget,
+        columns: column_id,
+        rows: collector.references,
+    })
+}
+
+fn read_bucket(
+    source: &Package,
+    directory: &selection::Directory,
+    dimension: Dimension,
+) -> Result<(Selected, Headers), TransactionError> {
+    let target = directory.target;
+    let mut budget = directory.budget;
+    let path = Path::Dimension {
+        sheet: target.sheet_position,
+        table: target.table_position,
+        dimension,
     };
-    table_headers::resolve::require_declared_reference(
-        model_object,
-        target.message_index,
-        bucket_id,
-        declared_path,
-    )
-    .map_err(map_header_error)?;
+    budget.path = path;
+    let index = dimension.index() as u32;
+    let (bucket_id, limit) = match dimension {
+        Dimension::Column(_) => {
+            let model = object_at(source, target.component_index, target.object_index, path)?;
+            table_headers::resolve::require_declared_reference(
+                model,
+                target.message_index,
+                directory.columns,
+                &[4, 2],
+            )
+            .map_err(map_header_error)?;
+            (directory.columns, target.columns)
+        },
+        Dimension::Row(_) => {
+            let reference = directory
+                .rows
+                .get((index / 65_536) as usize)
+                .ok_or(TransactionError::InvalidSource { path })?;
+            (reference.identifier(), target.rows)
+        },
+    };
     let resolved = source
         .state
         .index
@@ -702,9 +750,7 @@ fn resolve_at(
         Dimension::Column(_) => (0, limit),
     };
     let mut reader = HeaderReader {
-        index,
-        found: None,
-        duplicate: false,
+        invalid: false,
         seen: Vec::with_capacity(0),
         allocation_failed: false,
         minimum,
@@ -723,37 +769,33 @@ fn resolve_at(
             path,
         });
     }
-    reader.seen.sort_unstable();
-    if reader.duplicate || reader.seen.windows(2).any(|pair| pair[0] == pair[1]) {
+    reader.seen.sort_unstable_by_key(|entry| entry.0);
+    if reader.invalid || reader.seen.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(TransactionError::InvalidSource { path });
     }
-    let size = reader
-        .found
-        .map(size_from_bits)
-        .transpose()?
-        .unwrap_or(Size::Default);
-    Ok(Selected {
-        target,
-        dimension,
-        evidence: Evidence {
-            model_component: target.component_index,
-            model_object: target.object_index,
-            model_message: target.message_index,
-            model_identifier: target.model_identifier,
-            bucket_component: resolved.component_index,
-            bucket_object: resolved.object_index,
-            bucket_message: message_index,
-            bucket_identifier: bucket_id,
+    let size = size_from_bits(selection::bits(&reader.seen, index))?;
+    Ok((
+        Selected {
+            target,
+            dimension,
+            evidence: Evidence {
+                model_component: target.component_index,
+                model_object: target.object_index,
+                model_message: target.message_index,
+                model_identifier: target.model_identifier,
+                bucket_component: resolved.component_index,
+                bucket_object: resolved.object_index,
+                bucket_message: message_index,
+                bucket_identifier: bucket_id,
+            },
+            size,
+            budget,
         },
-        size,
-        budget,
-    })
+        reader.seen,
+    ))
 }
 
 struct BucketCollector {
-    selected: usize,
-    seen: usize,
-    bucket: Option<codec::ReferenceSnapshot>,
     references: Vec<codec::ReferenceSnapshot>,
     allocation_failed: bool,
 }
@@ -762,24 +804,18 @@ impl codec::StorageVisitor for BucketCollector {
         &mut self,
         record: codec::ReferenceRecord<'_>,
     ) -> Result<(), codec::DecodeError> {
-        if self.seen == self.selected {
-            self.bucket = Some(record.reference());
-        }
         if self.references.try_reserve(1).is_err() {
             self.allocation_failed = true;
             return Ok(());
         }
         self.references.push(record.reference());
-        self.seen = self.seen.saturating_add(1);
         Ok(())
     }
 }
 
 struct HeaderReader {
-    index: u32,
-    found: Option<u32>,
-    duplicate: bool,
-    seen: Vec<u32>,
+    invalid: bool,
+    seen: Headers,
     minimum: u32,
     maximum: u32,
     allocation_failed: bool,
@@ -793,18 +829,13 @@ impl codec::StorageVisitor for HeaderReader {
             || size < 0.0
             || (size == 0.0 && header.size_bits() != 0)
         {
-            self.duplicate = true;
+            self.invalid = true;
         }
         if self.seen.try_reserve(1).is_err() {
             self.allocation_failed = true;
             return Ok(());
         }
-        self.seen.push(header.index());
-        if header.index() == self.index {
-            if self.found.replace(header.size_bits()).is_some() {
-                self.duplicate = true;
-            }
-        }
+        self.seen.push((header.index(), header.size_bits()));
         Ok(())
     }
 }
@@ -829,7 +860,7 @@ fn size_from_bits(bits: u32) -> Result<Size, TransactionError> {
 fn rewrite(
     source: &Package,
     selected: Selected,
-    after: Size,
+    edits: &[codec::HeaderSizeEdit],
     previews: &[&str],
 ) -> Result<Package, TransactionError> {
     let catalog = physical_source(source)?;
@@ -839,19 +870,17 @@ fn rewrite(
         dimension: selected.dimension,
     };
     let payload = selected_payload(source, selected.evidence)?;
-    let index = u32::try_from(selected.dimension.index())
-        .map_err(|_| TransactionError::InvalidSource { path })?;
     let limit = match selected.dimension {
         Dimension::Row(_) => selected.target.rows,
         Dimension::Column(_) => selected.target.columns,
     };
-    let edit = match after {
-        Size::Default => codec::HeaderSizeEdit::remove(index),
-        Size::Points(points) => codec::HeaderSizeEdit::set(index, points.value().to_bits()),
-    };
     let mut budget = selected.budget;
-    let planning_options = budget.options(payload.len().saturating_add(64));
-    let planning_work = header_plan_work_upper_bound(payload.len())?;
+    // Each additional insertion may need a minimal header and planning work
+    // even when the source bucket has no records.
+    let extra = edits.len().saturating_sub(1).saturating_mul(16);
+    let bytes = checked_add_work(payload.len(), extra)?;
+    let planning_options = budget.options(bytes.saturating_add(64));
+    let planning_work = header_plan_work_upper_bound(bytes)?;
     budget.work = charge(
         budget.work,
         planning_work,
@@ -859,7 +888,7 @@ fn rewrite(
         LimitKind::TransactionWork,
         path,
     )?;
-    let plan = codec::plan_header_storage_bucket_sizes(payload, limit, &[edit], planning_options)
+    let plan = codec::plan_header_storage_bucket_sizes(payload, limit, edits, planning_options)
         .map_err(|error| budget.map_error(error))?;
     let requirements = plan.requirements();
     let reported_planning_work = requirements
@@ -962,13 +991,18 @@ fn rewrite(
     phase!(REOPEN);
     let candidate = Package::from_owned_bytes_with_options(output, source.state.options)
         .map_err(map_read_error)?;
-    let reselected = resolve_at(
+    let (reselected, headers) = resolve_bucket(
         &candidate,
         selected.target.sheet_position,
         selected.target.table_position,
         selected.dimension,
     )?;
-    if reselected.size != after || reselected.evidence != selected.evidence {
+    if reselected.evidence != selected.evidence
+        || edits.iter().any(|edit| {
+            selection::bits(&headers, edit.index())
+                != edit.replacement_size_bits().unwrap_or_default()
+        })
+    {
         return Err(TransactionError::Verification);
     }
     Ok(candidate)
@@ -1185,7 +1219,9 @@ fn verify_locality(
             if component_index != evidence.bucket_component
                 || object_index != evidence.bucket_object
             {
-                if left_object != right_object {
+                // Growing a header bucket shifts subsequent objects in this
+                // component. Their headers, framing and payloads must still match.
+                if !left_object.same_content_ignoring_offsets(right_object) {
                     return Err(TransactionError::Verification);
                 }
                 continue;
