@@ -2286,7 +2286,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Before a move, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
+                reason: "Move paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2296,7 +2296,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Before a swap, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
+                reason: "Swap paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::ViewWire("html"),
