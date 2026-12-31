@@ -398,3 +398,14 @@ fn a_mixed_list_deletion_cannot_abandon_an_ambiguous_picture_anchor() {
         assert_eq!(bytes.as_bytes(), doc.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn a_partial_cell_range_cannot_remove_its_structurally_marked_row() {
+    let src = tracked_row("insertion", "", true);
+    let xml = String::from_utf8(src.to_bytes().unwrap())
+        .unwrap()
+        .replace("<text:change-start", "retained<text:change-start");
+    let file = super::super::open_bytes(xml.into_bytes()).unwrap();
+    let result = review(&file, "/revision[1]", "reject");
+    assert_eq!(text(&result, "/body/tbl[1]/tr[1]/tc[1]"), "retained");
+}

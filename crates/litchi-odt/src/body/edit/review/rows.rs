@@ -78,7 +78,7 @@ fn covered(
                     b"change" if kind == ChangeType::Deletion && span.start == cursor => {
                         cursor = span.end
                     },
-                    _ => return Err(unsupported()),
+                    _ => return Ok(None),
                 }
             }
             if cursor != text.len() {
