@@ -314,6 +314,58 @@ slide's `embedded_part` method to read or export the embedded part.
 Litchi never activates the program or follows external object links.
 Removing the frame keeps parts still used by other drawings.
 
+## 3D models in PPTX
+
+Add a `model3d` to a slide with a local binary glTF 2.0 file or a base64
+data URI in `src` (alias `path`). Use a self-contained GLB with an embedded
+binary buffer. External buffers and images must be packed into the GLB
+before adding it. Supply a `preview` image for viewers
+without 3D support. A new model defaults to a plain placeholder image
+and a centered 10 cm square. Adding a model or replacing its source fits
+the default scene to the frame using the bounds of its mesh positions
+and node transforms. If the bounds are missing, export the GLB again
+with minimum and maximum values for each position accessor.
+
+Use triangle surfaces. PowerPoint can leave points, lines and surfaces
+seen edge-on invisible. Rotate a flat model to face the camera. If the
+origin is far from the mesh, recenter the mesh before export. Export
+without Draco, meshopt compression or mesh quantisation to avoid problems
+when PowerPoint saves a PDF. Positions, normals and tangents need floating-point
+values. Texture coordinates can also use unsigned bytes or unsigned shorts.
+For WebP or KTX2 textures, include a PNG or JPEG fallback in each texture's
+`source` field. This also applies to diffuse and specular glossiness maps.
+Litchi checks image signatures for the textures PowerPoint uses. It does
+not decode the entire image.
+
+For skinned models, the frame encloses the mesh bounds transformed by each
+joint. Strong bends or distant unused joints can leave extra space around
+the model. Export inverse bind matrices as dense arrays.
+
+```sh
+litchi add deck.pptx "/slide[1]" --type model3d --prop src=triangle.glb --prop preview=triangle.png --prop name=Triangle --prop width=8cm --prop height=6cm
+litchi set deck.pptx "/slide[1]/model3d[1]" --prop x=2cm --prop y=1cm --prop rotation=30,45,0
+litchi query deck.pptx model3d
+litchi remove deck.pptx "/slide[1]/model3d[1]"
+```
+
+`rotation` sets the X, Y and Z angles in degrees. Omitted trailing angles
+become zero. Use `rotx`, `roty` or `rotz` to change individual axes.
+When changing the model or its orientation, supply a matching `preview`
+to update the picture. Litchi keeps the existing image if you omit it.
+
+Changing `width` or `height` scales the view with the shorter side of the
+frame, keeping the model's zoom. `get` shows the viewport size as
+`viewportSz`. A dump uses this property on `add` to restore a custom zoom.
+
+Set `alt` to describe the model and its preview for screen readers.
+`get` and `query` show the frame, rotation and alternative text. Ungroup
+models in PowerPoint to address them individually. The fallback occupies
+a `picture` position. Edit the model through its `model3d` path to keep
+both representations together. A dump includes the embedded media for
+replay and warns when a model cannot be restored. Replay rebuilds the
+camera, lighting, scale and offset. A warning identifies slides whose
+scene settings may change.
+
 ## Slide zooms in PPTX
 
 A slide zoom links a frame on one slide to another slide. Add a `zoom`

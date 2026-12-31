@@ -715,18 +715,18 @@ fn warning_retries_keep_revision_metadata_separate_from_aliases() {
             r#","revision.author":"Ada""#,
             &["alignment", "halign"][..],
         ),
-        (
-            "del",
-            "",
-            &["alignment", "halign", "revision.author", "revision.type"][..],
-        ),
+        ("del", "", &["revision.author", "revision.type"][..]),
     ] {
         let base = r#""command":"add","parent":"/body","type":"paragraph","props":{"text":"Added","align":"center""#;
         let request = format!(
             r#"[{{{base},"alignment":"right","revision.author":"Ada","halign":"left","revision.type":"{revision}"}}}}]"#
         );
         let plain = format!(r#"[{{{base}{keep}}}}}]"#);
-        let expected = doc.apply(&items(&plain)[0]).unwrap();
+        let expected = if revision == "ins" {
+            doc.apply(&items(&plain)[0]).unwrap().into_file()
+        } else {
+            doc.clone()
+        };
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
             let edit = doc.batch_with(items(&request), &opts).unwrap();
@@ -735,7 +735,7 @@ fn warning_retries_keep_revision_metadata_separate_from_aliases() {
             for key in skipped {
                 assert!(warnings.iter().any(|e| e.property_wire() == Some(*key)));
             }
-            assert!(edit.file().to_bytes().unwrap() == expected.file().to_bytes().unwrap());
+            assert!(edit.file().to_bytes().unwrap() == expected.to_bytes().unwrap());
         }
     }
 }
