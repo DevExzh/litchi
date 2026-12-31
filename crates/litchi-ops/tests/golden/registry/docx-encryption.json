@@ -15322,7 +15322,7 @@
       "context": "wrapped-or-unproven-parent",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "A paragraph needs a block container, so add it to the body, a table cell or a block content control."
+      "reason": "Add paragraphs to the body, table cells, editable block controls, headers, footers, notes or text boxes."
     },
     {
       "subject": "operation",
