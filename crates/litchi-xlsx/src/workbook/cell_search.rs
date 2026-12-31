@@ -71,10 +71,14 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
     let mut data = false;
     let mut merges = false;
     let mut in_row = false;
+    let mut plain_row = false;
     let mut depth = 0usize;
     let mut raw_depth = 0usize;
     let mut root_seen = false;
     loop {
+        if plain_row && depth == 3 && raw_depth == 3 {
+            skip_values(reader.get_mut(), &mut col);
+        }
         let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
         match &event {
             Event::Start(_) if raw_depth >= MAX_XML_DEPTH => {
@@ -135,6 +139,9 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                         .checked_add(1)
                         .ok_or_else(|| invalid("worksheet row overflow"))?;
                     col = 0;
+                    plain_row = !empty
+                        && matches!(search, Search::Inputs(_))
+                        && e.name().as_ref() == b"row";
                     in_row = !empty
                         && (overlap
                             || area
@@ -249,7 +256,10 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                         }
                     },
                     3 => cell = None,
-                    2 => in_row = false,
+                    2 => {
+                        in_row = false;
+                        plain_row = false;
+                    },
                     1 => {
                         data = false;
                         merges = false;
@@ -261,5 +271,54 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
             Event::Eof => return Err(invalid("incomplete worksheet XML")),
             _ => {},
         }
+    }
+}
+
+// In an unprefixed SpreadsheetML row, consume only complete scalar cells.
+// These records cannot change namespace scope or nesting. The input scan
+// needs no byte offsets, but the next cell can have an implicit address.
+fn skip_values(input: &mut &[u8], col: &mut u32) {
+    while let Some(cell) = input.strip_prefix(br#"<c r=""#) {
+        let Some(end) = memchr::memchr(b'"', cell) else {
+            break;
+        };
+        let rest = &cell[end + 1..];
+        let Some(value) = rest
+            .strip_prefix(b"><v>")
+            .or_else(|| rest.strip_prefix(br#" t="s"><v>"#))
+        else {
+            break;
+        };
+        let Some(close) = memchr::memchr(b'<', value) else {
+            break;
+        };
+        let Some(tail) = value[close..].strip_prefix(b"</v></c>") else {
+            break;
+        };
+        let Some(at) = std::str::from_utf8(&cell[..end])
+            .ok()
+            .and_then(|s| Cell::from_a1(s).ok())
+        else {
+            break;
+        };
+        *col = at.column().get() + 1;
+        *input = tail;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn input_scan_keeps_implicit_columns_and_prefixed_formulas() {
+        let xml = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="3"><c r="B3" t="s"><v>1</v></c><c><f>A3</f></c><c r="D3"><v>4</v></c><c r="E3"><v>1</v><f>F3</f></c><c><x:f xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">Q3</x:f></c></row></sheetData></worksheet>"#;
+        let mut found = Vec::new();
+        assert!(
+            super::inputs(xml, &mut |at, _, _| {
+                found.push(at.a1());
+                false
+            })
+            .unwrap()
+        );
+        assert_eq!(found, ["C3", "E3", "F3"]);
     }
 }
