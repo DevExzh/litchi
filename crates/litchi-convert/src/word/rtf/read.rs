@@ -1,7 +1,7 @@
 //! Read the leaf's formatted runs and merge its UTF-8 positioned story events
 //! before projecting paragraphs into Word blocks.
 
-mod math;
+mod stories;
 
 use super::format::{Styles, page_numbers, rgb};
 use super::table_props;
@@ -600,7 +600,7 @@ pub(super) fn lower(
             .unwrap_or((usize::MAX, usize::MAX))
     };
     let mut events = Vec::new();
-    let mut math = math::collect(
+    let mut math = stories::collect(
         source,
         target,
         &mut events,
@@ -804,7 +804,7 @@ pub(super) fn lower(
             rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
         }
         let mut links = Vec::new();
-        let mut equations = math.story(math::Story::Note(note_index));
+        let mut equations = math.story(stories::Story::Note(note_index));
         let mut unmapped = note.story_events.len();
         for (n, event) in note.story_events.iter().enumerate() {
             equations.append(n, &mut links, budget)?;
@@ -1689,7 +1689,7 @@ fn table(
     explicit_left: bool,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    mut equations: Option<(usize, &mut math::Stories)>,
+    mut equations: Option<(usize, &mut stories::Stories)>,
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
@@ -1797,7 +1797,7 @@ fn table(
             let mut events = Vec::new();
             let mut equations = equations
                 .as_mut()
-                .map(|(i, math)| math.story(math::Story::Cell(*i, idx, column)));
+                .map(|(i, math)| math.story(stories::Story::Cell(*i, idx, column)));
             for (n, e) in c.story_events().iter().enumerate() {
                 if let Some(eq) = &mut equations {
                     eq.cell(n, &mut events, budget)?;
@@ -1928,7 +1928,7 @@ fn section_props(
     styles: &Styles,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    (index, math): (usize, &mut math::Stories),
+    (index, math): (usize, &mut stories::Stories),
 ) -> Result<()> {
     let raw = source.raw();
     let p = &s.properties;
@@ -2048,7 +2048,7 @@ fn section_props(
         let mut blocks = Vec::new();
         let mut cursor = 0usize;
         let mut additions = Vec::new();
-        let mut equations = math.story(math::Story::HeaderFooter(index, slot_index));
+        let mut equations = math.story(stories::Story::HeaderFooter(index, slot_index));
         for (n, e) in hf.story_events.iter().enumerate() {
             equations.append(n, &mut additions, budget)?;
             budget.reserve(&mut additions, 1)?;
