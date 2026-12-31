@@ -168,28 +168,24 @@ impl<'a> Transfer<'a> {
         if node.kind == Kind::Sdt {
             super::check_container(node, path, true)?;
         }
-        let snapshot = from.source(self.doc, &self.main)?;
+        let (snapshot, copies) = from.source(self.doc, &self.main)?;
         let (source, boundaries) = cut::story_block(&snapshot, path, self.budget)?;
         let mut plan = Copy::new(from, to);
         plan.action = Action::Move;
         plan.graph = self.graph.take();
+        plan.ids = self.ids.take();
         let (bytes, _) =
             plan.fragment(self.doc, self.main.xml_bytes(), &source, path, node.kind)?;
         self.graph = plan.graph.take();
-        let mut bytes = boundaries.enclose(bytes)?;
-        if from.part() != to.part() {
-            let main = self.main.xml_bytes();
-            let other = match to.part() {
-                Some(name) => self.doc.property_package()?.part_xml(name.as_str())?,
-                None => None,
-            };
-            plan.ids = self.ids.take();
-            bytes =
-                super::ranges::renumber(bytes, other.as_deref().map_or(main, |x| x), &mut || {
-                    plan.reserve(self.doc, main)?.take()
-                })?;
-            self.ids = plan.ids;
-        }
+        let bytes = super::ranges::renumber(
+            boundaries.enclose(bytes)?,
+            self.doc,
+            &self.main,
+            to,
+            if from.part() == to.part() { copies } else { 0 },
+            &mut || plan.reserve(self.doc, self.main.xml_bytes())?.take(),
+        )?;
+        self.ids = plan.ids;
         Ok((snapshot, bytes))
     }
 

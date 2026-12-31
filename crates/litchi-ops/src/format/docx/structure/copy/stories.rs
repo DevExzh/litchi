@@ -147,16 +147,22 @@ impl Owner {
         Ok(())
     }
 
-    pub(super) fn source(&self, doc: &Docx, main: &Snapshot) -> Result<Snapshot> {
+    // A text box can carry the same block in a drawing and a VML fallback.
+    // Count the representations the editor will actually update.
+    pub(super) fn source(&self, doc: &Docx, main: &Snapshot) -> Result<(Snapshot, usize)> {
         if matches!(self, Self::Main) {
-            return Ok(main.clone());
+            return Ok((main.clone(), 1));
         }
         let mut source = None;
+        let mut copies = 0;
         self.edit(doc, &mut |tree| {
+            copies += 1;
             source.get_or_insert_with(|| tree.source().clone());
             Ok(())
         })?;
-        source.ok_or_else(|| refusal("the selected story has no content"))
+        source
+            .map(|s| (s, copies))
+            .ok_or_else(|| refusal("the selected story has no content"))
     }
 }
 

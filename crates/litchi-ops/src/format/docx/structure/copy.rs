@@ -257,7 +257,7 @@ impl Docx {
             },
         };
         let xml = snapshot.shared_xml()?;
-        let origin = donor.source(self, &snapshot)?;
+        let (origin, _) = donor.source(self, &snapshot)?;
         let mut plan = identity::Copy::new(&donor, &receiver);
         let (fragment, scope) = plan.fragment(self, &xml, &origin, &path, kind)?;
         plan.bytes += related_bytes(self, plan.graph.as_ref(), &[&receiver])?;

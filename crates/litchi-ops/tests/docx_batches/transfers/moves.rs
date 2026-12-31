@@ -369,3 +369,101 @@ fn a_moved_range_takes_a_number_that_is_free_in_the_other_part() {
         "{xml}"
     );
 }
+
+#[test]
+fn a_swapped_permission_range_uses_its_own_number_and_preserves_extension_attributes() {
+    use std::io::{Cursor, Write as _};
+    let file = setup();
+    let mut archive = parts(&file);
+    for (name, outer) in [("word/document.xml", true), ("word/header1.xml", false)] {
+        let content = archive.get_mut(name).unwrap();
+        let xml = std::str::from_utf8(content).unwrap();
+        let xml = if outer {
+            xml.replacen(
+                "<w:body>",
+                r#"<w:body><w:permStart w:id="07" w:edGrp="everyone"/>"#,
+                1,
+            )
+            .replacen("<w:sectPr", r#"<w:permEnd w:id="07"/><w:sectPr"#, 1)
+        } else {
+            xml.replacen("<w:p>", r#"<w:p xmlns:x="urn:extension"><w:permStart w:id="7" w:edGrp="everyone" x:id="7"/><x:bookmarkStart w:id="7"/>"#, 1)
+               .replacen("</w:p>", r#"<w:permEnd w:id="7"/></w:p>"#,1)
+        };
+        *content = xml.into_bytes();
+    }
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in archive {
+        zip.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    let input = litchi_ops::open_bytes(zip.finish().unwrap().into_inner()).unwrap();
+    let swapped = check(
+        &input,
+        r#"[{"command":"swap","path":"/header[1]/p[1]","path2":"/body/p[1]"}]"#,
+    );
+    let xml = super::super::main_document_xml(&swapped);
+    assert!(xml.contains(r#"x:id="7""#), "{xml}");
+    assert!(xml.contains(r#"<x:bookmarkStart w:id="7"/>"#));
+    assert_eq!(xml.matches(r#"w:id="07""#).count(), 2);
+    let id = xml
+        .split(r#"<w:permStart w:id=""#)
+        .nth(2)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_ne!(id, "7");
+    assert!(xml.contains(&format!(r#"<w:permEnd w:id="{id}""#)));
+}
+
+#[test]
+fn a_text_box_and_the_body_can_share_a_part_and_a_bookmark_number() {
+    use super::super::{bytes_with_xml, main_document_xml};
+    let boxed = open(false)
+        .batch(
+            items(
+                r#"[
+                    {"command":"add","parent":"/body","type":"textbox","props":{"text":"box"}},
+                    {"command":"add","parent":"/body","type":"textbox","props":{"text":"target"}}
+                ]"#,
+            ),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let xml = main_document_xml(&boxed)
+        .replace(
+            "<w:body>",
+            r#"<w:body><w:bookmarkStart w:id="6" w:name="Outer"/>"#,
+        )
+        .replace(
+            "second</w:t></w:r>",
+            r#"second</w:t></w:r><w:bookmarkEnd w:id="6"/>"#,
+        )
+        .replacen(
+            "<w:txbxContent><w:p>",
+            r#"<w:txbxContent><w:p><w:bookmarkStart w:id="6" w:name="Inner"/>"#,
+            1,
+        )
+        .replacen(
+            "</w:p></w:txbxContent>",
+            r#"<w:bookmarkEnd w:id="6"/></w:p></w:txbxContent>"#,
+            1,
+        );
+    assert!(xml.contains("Inner"));
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    for (placement, path) in [
+        (r#""after":"/body/p[1]""#, "/body/p[2]"),
+        (r#""to":"/body/textbox[2]""#, "/body/textbox[2]/p[2]"),
+    ] {
+        let moved = check(
+            &file,
+            &format!(r#"[{{"command":"move","path":"/body/textbox[1]/p[1]",{placement}}}]"#),
+        );
+        let xml = main_document_xml(&moved);
+        assert_eq!(xml.matches(r#"w:id="6""#).count(), 2, "{xml}");
+        assert!(xml.contains("Inner"));
+        assert_eq!(content(&moved, path), "box");
+    }
+}
