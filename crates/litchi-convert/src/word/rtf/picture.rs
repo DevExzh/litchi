@@ -191,6 +191,7 @@ pub(super) enum Context {
     Field,
     LegacyBox,
     Object,
+    ShapeFallback,
 }
 
 #[derive(Default)]
@@ -207,14 +208,19 @@ impl Omissions {
         name: &str,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
+        // Word repeats shape text in a legacy text box for older readers.
+        if matches!(context, Context::ShapeFallback) {
+            return Ok(());
+        }
         match name {
+            "shprslt" => *context = Context::ShapeFallback,
             "fldrslt" => *context = Context::Field,
             "dptxbxtext" => *context = Context::LegacyBox,
             "result" => *context = Context::Object,
             "fldinst" | "objdata" => *context = Context::None,
             "pict" => {
                 let (seen, message) = match context {
-                    Context::None => return Ok(()),
+                    Context::None | Context::ShapeFallback => return Ok(()),
                     Context::Field => (
                         &mut self.field,
                         "Pictures in RTF field results, including hyperlinks and INCLUDEPICTURE fields, were left out.",
@@ -271,13 +277,13 @@ fn unavailable(
                 Location::Document,
                 &mut probe,
             )? {
-                image.kind = bridge::model_kind(png.kind);
-                image.bytes = png.bytes.into_owned();
                 rec.degraded(
                     Category::Images,
                     Location::Document,
                     Reason::Transcoded { from, to: png.kind },
                 )?;
+                image.kind = bridge::model_kind(png.kind);
+                image.bytes = png.bytes.into_owned();
                 return Ok(None);
             }
             if rec.options().images == crate::ImagePolicy::Drop {

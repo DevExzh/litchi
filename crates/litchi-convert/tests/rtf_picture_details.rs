@@ -134,6 +134,21 @@ fn one_warning_per_omitted_context_including_paired_pictures() {
 }
 
 #[test]
+fn a_legacy_copy_of_modern_shape_text_is_not_a_second_picture() {
+    let pic = format!(r"{{\pict\pngblip\picwgoal720\pichgoal720 {PNG}}}");
+    let modern = format!(
+        r"{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt X{{\*\shppict{pic}}}Y}}}}"
+    );
+    let fallback = format!(
+        r"{{\shprslt{{\*\do\dobxcolumn\dobypara\dodhgt0\dptxbx{{\dptxbxtext X{{\nonshppict{pic}}}Y}}\dpx1\dpy2\dpxsize2000\dpysize2000}}}}"
+    );
+    let source = format!(r"{{\rtf1 A{{\shp{modern}{fallback}}}B}}");
+    let messages = warnings(&source, FileFormat::Docx);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("flattened"));
+}
+
+#[test]
 fn the_writer_names_pictures_it_cannot_keep() {
     for target in targets() {
         for (kind, reason) in [("pngblip", "unrecognized"), ("macpict", "PICT")] {

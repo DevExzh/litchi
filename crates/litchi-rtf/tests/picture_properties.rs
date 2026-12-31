@@ -99,7 +99,7 @@ fn optional_picture_metadata_can_be_empty() {
         assert_eq!(tree.pictures()[0].data(), &[0x89, 0x50]);
         assert!(tree.pictures()[0].shape_properties.is_none());
     }
-    let source = r"{\rtf1{\pict{\*\picprop\shplid42}\pngblip 8950}}";
+    let source = r"{\rtf1{\*\shppict{\pict{\*\picprop\shplid42}\pngblip 8950}}}";
     let tree = Tree::parse(source, litchi_rtf::read::OpenOptions::default()).unwrap();
     let output = write(&tree);
     let tree = Tree::parse_bytes(&output, litchi_rtf::read::OpenOptions::default()).unwrap();

@@ -1093,6 +1093,7 @@ impl Tracker {
                         | "jpegblip"
                         | "wmetafile"
                         | "emfblip"
+                        | "macpict"
                         | "dibitmap"
                         | "picw"
                         | "pich"
@@ -1100,8 +1101,11 @@ impl Tracker {
                         | "pichgoal"
                         | "picscalex"
                         | "picscaley"
-                ) || matches!(name, "piccropl" | "piccropr" | "piccropt" | "piccropb")
-                    && arg == Some("0")
+                        | "piccropl"
+                        | "piccropr"
+                        | "piccropt"
+                        | "piccropb"
+                )
             },
             D::List => matches!(
                 name,
