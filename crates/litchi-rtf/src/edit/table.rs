@@ -1,5 +1,6 @@
 //! Exact-source formatting of top-level table definitions.
 
+mod inner;
 mod replay;
 mod structure;
 pub use replay::BodyTables;
@@ -760,7 +761,12 @@ fn unchanged(left: &Table<'_>, right: &Table<'_>, t: usize, rows: &Selection) ->
         return false;
     }
     for (r, (a, b)) in left.rows().iter().zip(right.rows()).enumerate() {
-        let selected = rows.get(&(t, r));
+        let key = if t == usize::MAX {
+            inner::row_mark(a).unwrap_or(usize::MAX)
+        } else {
+            r
+        };
+        let selected = rows.get(&(t, key));
         if a.cell_count() != b.cell_count() || !same_row(a, b, selected, rows) {
             return false;
         }
@@ -812,6 +818,15 @@ impl Edit {
         self,
         targets: &[TableTarget],
         patch: &TableFormat,
+    ) -> Result<Commit, Error> {
+        self.format_cells(targets, patch, None)
+    }
+
+    fn format_cells(
+        self,
+        targets: &[TableTarget],
+        patch: &TableFormat,
+        inner: Option<crate::TableCellPath>,
     ) -> Result<Commit, Error> {
         if self.operation_count() != 0 || targets.is_empty() {
             return Err(Error::unsupported_operation(
@@ -870,7 +885,11 @@ impl Edit {
             edits: Vec::new(),
             added: 0,
         };
-        rewrite.plan(input, &rows)?;
+        if let Some(path) = inner {
+            rewrite.inner(input, path, &mut rows)?;
+        } else {
+            rewrite.plan(input, &rows)?;
+        }
         let output = if rewrite.edits.is_empty() {
             None
         } else {

@@ -52,7 +52,7 @@ fn nested_text_changes_only_the_chosen_source_range() {
         let mut item = BatchItem::new("set");
         item.path = Some(path.clone().into());
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-            item.props = Some(Props::from_wire([("text", "Changed"), ("fiLL", "FF0000")]));
+            item.props = Some(Props::from_wire([("text", "Changed"), ("fiLL", "010203")]));
             let result = file
                 .batch_with(
                     [&item],
@@ -102,4 +102,71 @@ fn nested_cells_have_addresses_below_their_parent() {
         .set(path, Props::from_wire([("text", "Inner")]))
         .unwrap();
     assert_eq!(again.to_bytes().unwrap(), SAMPLE);
+}
+
+#[test]
+fn change_inner_format_and_text_in_either_order() {
+    for (src, path) in [
+        (SAMPLE, "/body/tbl[1]/tr[1]/tc[1]/tbl[1]/tr[1]/tc[1]"),
+        (WORD, "/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]"),
+    ] {
+        let file = open_bytes(src).unwrap();
+        for props in [
+            [("text", "Revised"), ("valign", "bottom")],
+            [("valign", "bottom"), ("text", "Revised")],
+        ] {
+            let change = file
+                .edit(|e| e.set(path, Props::from_wire(props)))
+                .unwrap_or_else(|e| panic!("{}", e.message()));
+            let after = change.file();
+            let node = after.get(path).unwrap();
+            assert_eq!(node.view().text().unwrap().unwrap(), "Revised");
+            let value = node
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "valign")
+                .unwrap()
+                .to_string();
+            assert!(value.contains("bottom"));
+            assert_eq!(
+                after
+                    .set(path, Props::from_wire(props))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                after.to_bytes().unwrap()
+            );
+            assert_eq!(
+                change
+                    .patch()
+                    .inverse()
+                    .apply(after)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                src
+            );
+        }
+    }
+}
+
+#[test]
+fn inner_siblings_and_deeper_cells_keep_their_own_source_positions() {
+    let bytes=br"{\rtf1\trowd\cellx5000\pard\intbl Outer\par\pard\intbl\itap2 First\par\pard\intbl\itap3 Deep\nestcell{\*\nesttableprops\itap3\trowd\cellx500\nestrow}\pard\intbl\itap2 Tail\nestcell{\*\nesttableprops\itap2\trowd\cellx1000\nestrow}\pard\intbl\itap1 Between\par\pard\intbl\itap2 Second\nestcell{\*\nesttableprops\itap2\trowd\cellx1000\nestrow}\pard\intbl\itap1 End\cell\row}";
+    let f = open_bytes(bytes.as_slice()).unwrap();
+    let outer = "/body/tbl[1]/tr[1]/tc[1]";
+    let deep = format!("{outer}/tbl[1]/tr[1]/tc[1]/tbl[1]/tr[1]/tc[1]");
+    let second = format!("{outer}/tbl[2]/tr[1]/tc[1]");
+    let f = f
+        .set(&deep, Props::from_wire([("text", "Deeply")]))
+        .unwrap();
+    let f = f
+        .set(&second, Props::from_wire([("text", "Replaced")]))
+        .unwrap();
+    let expected = std::str::from_utf8(bytes)
+        .unwrap()
+        .replace("Deep", "Deeply")
+        .replace("Second", "Replaced");
+    assert_eq!(f.to_bytes().unwrap(), expected.as_bytes());
 }

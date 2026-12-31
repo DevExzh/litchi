@@ -1239,7 +1239,7 @@ pub struct Cell<'a> {
     drawing_order: Vec<crate::StoryDrawing>,
     story_events: Vec<CellStoryEvent>,
     pub(crate) picture_refs: Box<[CellStoryReference]>,
-    pub(crate) nested_source: Option<Box<crate::model::provenance::StorySource>>,
+    pub(crate) nested_source: Option<Box<crate::model::provenance::InnerCell>>,
 }
 
 /// A nested table inserted between UTF-8 text bytes in its containing cell.

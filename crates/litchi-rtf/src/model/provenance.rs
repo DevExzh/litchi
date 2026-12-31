@@ -25,6 +25,13 @@ pub(crate) struct StorySource {
     pub(crate) terminator: Option<usize>,
 }
 
+/// Text span and the token of the row definition's closing mark.
+#[derive(Debug, Clone)]
+pub(crate) struct InnerCell {
+    pub(crate) story: StorySource,
+    pub(crate) row: usize,
+}
+
 /// Outer table-cell coordinate: table, row and cell positions.
 pub(crate) type CellKey = (usize, usize, usize);
 

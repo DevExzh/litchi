@@ -408,9 +408,12 @@ impl<'a> Parser<'a> {
             crate::Error::MalformedDocument("invalid UTF-8 in nested table cell".to_string())
         })?;
         let mut cell = crate::Cell::new(Cow::Borrowed(arena.alloc_str(text)));
-        cell.nested_source = Some(Box::new(crate::model::provenance::StorySource {
-            text: range,
-            terminator,
+        cell.nested_source = Some(Box::new(crate::model::provenance::InnerCell {
+            story: crate::model::provenance::StorySource {
+                text: range,
+                terminator,
+            },
+            row: 0,
         }));
         cell.set_paragraphs(paragraphs)?;
         cell.nested_tables_mut().append(&mut builder.cell_nested);
@@ -449,6 +452,7 @@ impl<'a> Parser<'a> {
             self.record_table_width_repair(self.token_offset(self.pos.saturating_sub(1)));
         }
         let previous_bytes = self.table_bytes;
+        let row_mark = self.pos.saturating_sub(1);
         let builder = self.ensure_nested_builder(level)?;
         if !builder.cell_text.is_empty()
             || !builder.cell_nested.is_empty()
@@ -475,6 +479,9 @@ impl<'a> Parser<'a> {
         }
         attach_pictures(&mut builder.cell_drawings.pictures, Some(&mut builder.row));
         for (index, cell) in builder.row.cells_mut().iter_mut().enumerate() {
+            if let Some(source) = cell.nested_source.as_deref_mut() {
+                source.row = row_mark;
+            }
             if let Some((padding, spacing)) = state.cell_distances.get(index) {
                 cell.set_padding(padding.clone());
                 cell.set_spacing(spacing.clone());

@@ -401,19 +401,26 @@ pub(super) fn publish_texts(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     if targets.iter().any(|t| matches!(t, Target::Inner(_))) {
-        let mut seen = false;
-        for (key, _) in props.iter() {
-            if !key.eq_ignore_ascii_case("text") {
-                return Err(super::appearance::unsupported(
-                    key.as_str(),
-                    "set the text of an inner RTF cell and change its formatting in Word",
-                ));
+        for (i, (key, _)) in props.iter().enumerate() {
+            if props
+                .iter()
+                .take(i)
+                .any(|(other, _)| other.eq_ignore_ascii_case(key.as_str()))
+            {
+                return Err(
+                    Error::new(Code::InvalidValue, "duplicate inner RTF cell property")
+                        .with_property_wire(key.as_str()),
+                );
             }
-            if seen {
-                return Err(Error::new(Code::InvalidValue, "duplicate RTF cell text")
-                    .with_property_wire(key.as_str()));
+        }
+        if let Some((key, _)) = props.iter().find(|(k, _)| !k.eq_ignore_ascii_case("text")) {
+            if let [Target::Inner(id)] = targets {
+                return super::table::inner(file, *id, props, limits);
             }
-            seen = true;
+            return Err(super::appearance::unsupported(
+                key.as_str(),
+                "format one inner RTF cell at a time",
+            ));
         }
     }
     if matches!(targets.first(), Some(Target::Comment(_)))

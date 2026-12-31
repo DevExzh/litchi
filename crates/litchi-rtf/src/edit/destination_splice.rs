@@ -72,7 +72,10 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
     for operation in operations {
         let (story, after) = match operation {
             Operation::TableCellText { path, after, .. } if !path.nested.is_empty() => (
-                super::table_cell(source, path)?.nested_source.as_deref(),
+                super::table_cell(source, path)?
+                    .nested_source
+                    .as_deref()
+                    .map(|c| &c.story),
                 after.as_str(),
             ),
             Operation::TableCellText { path, after, .. } => {
@@ -615,7 +618,7 @@ impl<'a> Overrides<'a> {
                 Operation::TableCellText { path, after, .. } => {
                     if let Some(mark) = super::table_cell(source, path)
                         .ok()
-                        .and_then(|c| c.nested_source.as_deref()?.terminator)
+                        .and_then(|c| c.nested_source.as_deref()?.story.terminator)
                     {
                         overrides.nested.insert(mark, after);
                     }
@@ -712,22 +715,25 @@ pub(super) fn same_cell_format(
 }
 
 fn nested_matches(a: &crate::Cell<'_>, b: &crate::Cell<'_>, overrides: &Overrides<'_>) -> bool {
-    let tables = a.nested_tables().iter().zip(b.nested_tables());
+    let mut tables = a.nested_tables().iter().zip(b.nested_tables());
     a.nested_tables().len() == b.nested_tables().len()
-        && tables.into_iter().all(|(a, b)| {
+        && tables.all(|(a, b)| {
             a.text_offset == b.text_offset
                 && a.table.row_count() == b.table.row_count()
                 && a.table.rows().iter().zip(b.table.rows()).all(|(a, b)| {
                     a.cell_count() == b.cell_count()
                         && a.cells().iter().zip(b.cells()).all(|(x, y)| {
-                            let expected = x
+                            let changed = x
                                 .nested_source
                                 .as_deref()
-                                .and_then(|s| s.terminator)
+                                .and_then(|s| s.story.terminator)
                                 .and_then(|k| overrides.nested.get(&k))
-                                .copied()
-                                .unwrap_or_else(|| x.text());
-                            y.text() == expected
+                                .copied();
+                            y.text() == changed.unwrap_or_else(|| x.text())
+                                && (changed.is_some() || x.paragraphs() == y.paragraphs())
+                                && x.layout() == y.layout()
+                                && x.borders() == y.borders()
+                                && x.shading() == y.shading()
                                 && x.merge() == y.merge()
                                 && x.right_boundary() == y.right_boundary()
                                 && nested_matches(x, y, overrides)

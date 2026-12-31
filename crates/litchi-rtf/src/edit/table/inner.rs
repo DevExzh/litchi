@@ -1,0 +1,110 @@
+//! Word stores inner row definitions in a separate nesttableprops group.
+use super::{
+    C, Commit, Edit, Error, Lexer, Rewrite, Row, Selection, TableFormat, TableTarget, Token,
+    body_words,
+};
+use crate::TableCellPath;
+
+pub(super) fn row_mark(row: &Row<'_>) -> Option<usize> {
+    Some(row.cells().last()?.nested_source.as_deref()?.row)
+}
+
+fn missing() -> Error {
+    Error::unsupported_source(
+        "this inner RTF row needs an explicit cell definition. Save the table in Word before changing its formatting",
+    )
+}
+
+impl Edit {
+    /// Format one inner cell, preserving the enclosing row definitions.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid path or an ambiguous row definition.
+    pub fn commit_inner_cell(
+        mut self,
+        path: TableCellPath,
+        patch: &TableFormat,
+        text: Option<&str>,
+    ) -> Result<Commit, Error> {
+        let c = path.nested.last().ok_or_else(missing)?.cell_index;
+        let target = TableTarget::Cell(usize::MAX, 0, c);
+        if let Some(text) = text
+            && crate::edit::table_cell(&self.source, &path)?.text() != text
+        {
+            if self.operation_count() != 0 {
+                return Err(Error::PatchConflict);
+            }
+            let base = self.source.clone();
+            let options = self.options();
+            self.set_table_cell_text(path.clone(), text)?;
+            let edited = self.commit()?.into_parts().0;
+            let formatted =
+                edited
+                    .edit_with_options(options)
+                    .format_cells(&[target], patch, Some(path))?;
+            return Ok(Commit::new(base, formatted.into_parts().0, 1, Vec::new()));
+        }
+        self.format_cells(&[target], patch, Some(path))
+    }
+}
+
+impl Rewrite<'_> {
+    pub(super) fn inner(
+        &mut self,
+        input: &str,
+        mut path: TableCellPath,
+        rows: &mut Selection,
+    ) -> Result<(), Error> {
+        let source = &self.edit.source;
+        let cell = path.nested.pop().ok_or_else(missing)?;
+        let table = &crate::edit::table_cell(source, &path)?
+            .nested_tables()
+            .get(cell.table_index)
+            .ok_or_else(missing)?
+            .table;
+        let row = table.rows().get(cell.row_index).ok_or_else(missing)?;
+        if cell.cell_index >= row.cell_count() {
+            return Err(missing());
+        }
+        let mark = row_mark(row).ok_or_else(missing)?;
+        let arena = bumpalo::Bump::new();
+        let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
+            .for_document(source.options().leniency_value());
+        let (tokens, spans) = lexer.tokenize_with_spans()?;
+        if !matches!(tokens.get(mark), Some(Token::Control(C::NestedTableRow(_)))) {
+            return Err(missing());
+        }
+        let start = tokens
+            .get(..mark)
+            .ok_or_else(missing)?
+            .iter()
+            .rposition(|t| {
+                matches!(
+                    t,
+                    Token::Control(C::TableRowDefaults | C::NestedTableCell(_))
+                )
+            })
+            .ok_or_else(missing)?;
+        if !matches!(tokens.get(start), Some(Token::Control(C::TableRowDefaults))) {
+            return Err(missing());
+        }
+        let words: Vec<_> = body_words(
+            tokens.get(start..mark).ok_or_else(missing)?,
+            spans.get(start..mark).ok_or_else(missing)?,
+            input,
+        )
+        .collect();
+        rows.clear();
+        rows.insert((usize::MAX, mark), vec![cell.cell_index]);
+        self.definition(
+            &words,
+            &[cell.cell_index],
+            row,
+            cell.row_index,
+            table.row_count(),
+            input,
+        )?;
+        self.edits.sort_unstable_by_key(|(s, _)| (s.start, s.end));
+        Ok(())
+    }
+}
