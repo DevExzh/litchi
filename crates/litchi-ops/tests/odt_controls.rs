@@ -56,7 +56,7 @@ fn verify(file: &File, path: &str, pairs: &[(&str, &str)]) -> File {
         file.remove(path).unwrap()
     } else {
         file.set(path, Props::from_wire(pairs.iter().copied()))
-            .unwrap()
+            .unwrap_or_else(|e| panic!("{path} {pairs:?} {e} {:?}", std::error::Error::source(&e)))
     };
     let bytes = direct.to_bytes().unwrap();
     assert!(old != bytes);
@@ -171,7 +171,7 @@ fn each_assignment_sees_the_previous_item() {
         for mode in MODES {
             let edited = file
                 .batch([change(path, &[(k, b)]), change(path, &[(k, a)])], mode)
-                .unwrap();
+                .unwrap_or_else(|e| panic!("{path} {k} {e} {:?}", std::error::Error::source(&e)));
             assert_eq!(get(edited.file(), path, k), a);
         }
     }
@@ -225,6 +225,8 @@ fn whitespace_and_style_survive_and_inconsistent_symbols_are_repaired() {
         "",
         r#"<text:span text:style-name="Strong">First</text:span>"#,
     );
+    let file = verify(&file, TEXT, &[("text", "A  B")]);
+    let file = verify(&file, TEXT, &[("text", "C  D")]);
     let file = verify(&file, TEXT, &[("text", "Second")]);
     let file = verify(&file, "/formfield[2]", &[("text", "X\nY\tZ")]);
     assert_eq!(get(&file, "/formfield[2]", "text"), "X\nY\tZ");

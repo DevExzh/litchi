@@ -1,6 +1,6 @@
 //! Change only current values. A form's reset value is independent in Writer.
 
-use super::super::{BodyEdits, Claim, apply_attribute, end_tag, open_form};
+use super::super::{BodyEdits, Claim, Splice, apply_attribute, compact_tag, end_tag, open_form};
 use super::{Body, Control, NodeId, Ns, Range, Result, invalid, xml};
 use litchi_core::Error;
 
@@ -41,7 +41,7 @@ fn string_attribute(
 }
 
 impl Control {
-    fn replacement(&self, body: Body<'_>, update: &Update) -> Result<Option<String>> {
+    fn replacement(&self, body: Body<'_>, update: &Update) -> Result<Vec<Splice>> {
         let source = self.source;
         let inline = source.parent != NodeId::BODY;
         let ns = if inline { Ns::Loext } else { Ns::Form };
@@ -153,7 +153,7 @@ impl Control {
             None => {},
         }
         if !changed && name.is_none() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         if changed
             && (!self.editable
@@ -171,33 +171,59 @@ impl Control {
                 "save the control with consistent namespace prefixes in Writer".into(),
             ));
         }
-        let mut cursor = source.open_end as usize;
+        let mut splices = Vec::new();
         if let Some(text) = display {
             if self.placeholder {
                 apply_attribute(&mut tag, p, ns, "showing-place-holder", Some("false"));
             }
-            let empty = tag.ends_with("/>");
-            if empty {
-                tag = open_form(&tag);
-            }
-            tag.push_str(&xml[cursor..self.display.start]);
+            let mut bytes = String::new();
             for (i, part) in text.split('\r').enumerate() {
                 if i > 0 {
-                    tag.push_str("&#13;");
+                    bytes.push_str("&#13;");
                 }
-                xml::encode_text(&mut tag, p, part);
+                xml::encode_text(&mut bytes, p, part);
             }
-            cursor = self.display.end;
-            if empty {
-                tag.push_str(&end_tag(source.tag(xml)));
+            if tag.ends_with("/>") {
+                let mut full = open_form(&compact_tag(&tag, true));
+                full.push_str(&bytes);
+                full.push_str(&end_tag(&tag));
+                splices.push(Splice {
+                    range: source.range(),
+                    bytes: full,
+                    start_tag: false,
+                });
+                return Ok(splices);
             }
+            // Reuse an enclosing run for mixed text and markup. Wrapping a
+            // second time would turn a plain value into nested rich text.
+            let mut range = self.display.clone();
+            if bytes.contains('<') && !bytes.starts_with('<') {
+                if let Some(span) = &self.span {
+                    let open = compact_tag(&xml[span.start..range.start], true);
+                    bytes = format!("{open}{bytes}{}", &xml[range.end..span.end]);
+                    range = span.clone();
+                } else {
+                    let prefix = p.prefix(Ns::Text);
+                    bytes = format!("<{prefix}:span>{bytes}</{prefix}:span>");
+                }
+            }
+            splices.push(Splice {
+                range,
+                bytes,
+                start_tag: false,
+            });
+        }
+        if tag != source.tag(xml) {
+            splices.push(tag_edit(
+                source.start as usize..source.open_end as usize,
+                &tag,
+            ));
         }
         if let Some(at) = selection {
             for (i, range) in self.options.iter().enumerate() {
                 if i != at && Some(i) != self.result {
                     continue;
                 }
-                tag.push_str(&xml[cursor..range.start]);
                 let mut option = xml[range.clone()].to_owned();
                 apply_attribute(
                     &mut option,
@@ -206,12 +232,18 @@ impl Control {
                     "current-selected",
                     Some(if i == at { "true" } else { "false" }),
                 );
-                tag.push_str(&option);
-                cursor = range.end;
+                splices.push(tag_edit(range.clone(), &option));
             }
         }
-        tag.push_str(&xml[cursor..source.end as usize]);
-        Ok(Some(tag))
+        Ok(splices)
+    }
+}
+
+fn tag_edit(range: Range<usize>, tag: &str) -> Splice {
+    Splice {
+        range,
+        bytes: compact_tag(tag, true),
+        start_tag: !tag.ends_with("/>"),
     }
 }
 
@@ -227,11 +259,12 @@ impl BodyEdits {
             .get(index)
             .ok_or_else(|| invalid("unknown Writer control"))?;
         let range = c.source.range();
-        let replacement = if let Some(update) = update {
-            let Some(bytes) = c.replacement(body, update)? else {
+        let edits = if let Some(update) = update {
+            let edits = c.replacement(body, update)?;
+            if edits.is_empty() {
                 return Ok(());
-            };
-            bytes
+            }
+            edits
         } else {
             if c.source.parent != NodeId::BODY && !c.editable {
                 return Err(Error::Unsupported(
@@ -246,19 +279,31 @@ impl BodyEdits {
                     "unlock the control or remove its references in Writer first".into(),
                 ));
             }
-            if let Some(anchor) = &c.anchor {
-                self.splice_control(body, anchor.clone(), String::new())?;
-            }
-            String::new()
+            c.anchor
+                .iter()
+                .chain(std::iter::once(&range))
+                .map(|r| Splice {
+                    range: r.clone(),
+                    bytes: String::new(),
+                    start_tag: false,
+                })
+                .collect()
         };
-        self.splice_control(body, range, replacement)
-    }
-
-    fn splice_control(&mut self, body: Body<'_>, range: Range<usize>, bytes: String) -> Result<()> {
-        let id = NodeId(u32::MAX - self.fields.len() as u32);
+        // Synthetic claim IDs occupy a separate range from fields and ruby.
+        let id = NodeId(u32::MAX / 4 - self.control_edits.len() as u32);
+        if update.is_none()
+            && let Some(anchor) = &c.anchor
+        {
+            self.check_claim(body, id, anchor, Claim::Whole)?;
+        }
         self.claim(body, id, range.clone(), Claim::Whole)?;
+        if update.is_none()
+            && let Some(anchor) = &c.anchor
+        {
+            self.claims.push(id.0, anchor.clone(), Claim::Whole);
+        }
         self.changed_at(body, range.start);
-        self.fields.push((range, bytes));
+        self.control_edits.extend(edits);
         Ok(())
     }
 }

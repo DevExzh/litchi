@@ -516,7 +516,11 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
         return Ok(());
     };
     if odt.has_controls()? {
-        metadata::warn(out, "dump omits Writer form fields and content controls", None);
+        metadata::warn(
+            out,
+            "dump omits Writer form fields and content controls",
+            None,
+        );
     }
     let mut originals = Vec::new();
     let (items, mut skipped) = odt.list_seeds(file.body()?, left, &mut originals)?;
