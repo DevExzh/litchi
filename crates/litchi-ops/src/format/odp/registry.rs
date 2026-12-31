@@ -268,6 +268,7 @@ pub(super) fn property_entry(
 ) -> crate::Result<(usize, Entry<Setter>)> {
     use super::Kind;
     let (specs, setters): (&[PropSpec], &[Option<Setter>]) = match kind {
+        Kind::Chart | Kind::Ole => (&EMBEDDED.specs, &EMBEDDED.setters),
         Kind::Picture => (&PICTURE.specs, &PICTURE.setters),
         Kind::Connector => (&CONNECTOR.specs, &CONNECTOR.setters),
         Kind::Slide => (&SLIDE.specs, &SLIDE.setters),
@@ -288,6 +289,7 @@ pub(super) fn property_entry(
         key
     };
     let index = match kind {
+        Kind::Chart | Kind::Ole => EMBEDDED.index.resolve(key, &name),
         Kind::Picture => PICTURE.index.resolve(key, &name),
         Kind::Connector => CONNECTOR.index.resolve(key, &name),
         Kind::Slide => SLIDE.index.resolve(key, &name),
@@ -420,7 +422,29 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 2> = {
 pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;
 pub(super) const OUTLINE_START: usize = CROP_START + super::crop::KEYS.len();
 pub(super) const PICTURE_PLACEMENT: usize = OUTLINE_START + super::graphic::OUTLINE.len();
-const PICTURE_COUNT: usize = PICTURE_PLACEMENT + super::placement::KEYS.len() + 1;
+const PICTURE_COUNT: usize = PICTURE_PLACEMENT + super::placement::KEYS.len() + 2;
+
+// PowerPoint can omit presentation:class on chart frames. The same SVG
+// labels belong to the frame whether addressed as a chart or an object.
+static LABELS: [(Setter, PropSpec); 2] = [
+    (Setter::Label(0), PropSpec::new("title", ValueType::Text)),
+    (
+        Setter::Label(1),
+        PropSpec::new("description", ValueType::Text),
+    ),
+];
+static EMBEDDED: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
+    let mut entries = write_entries(FRAME_PROPS, GEOMETRY);
+    let mut i = 0;
+    while i < LABELS.len() {
+        let entry = &mut entries[FRAME_WRITE_COUNT + i];
+        *entry = Entry::read(LABELS[i].1);
+        entry.access = Access::Set(LABELS[i].0);
+        i += 1;
+    }
+    compact(entries, [])
+};
+pub(super) static EMBEDDED_PROPS: &[PropSpec] = &EMBEDDED.specs;
 
 /// Fill in the turn and mirrors before the trailing write-only key.
 const fn place_placement(entries: &mut [Entry<Setter>], start: usize) {
@@ -454,6 +478,9 @@ static PICTURE: Properties<PICTURE_COUNT, 5> = {
         }
         i += 1;
     }
+    let title = &mut entries[PICTURE_COUNT - 2];
+    *title = Entry::read(LABELS[0].1);
+    title.access = Access::Set(LABELS[0].0);
     let mut src = PropSpec::new("src", ValueType::Text);
     src.access.get = false;
     entries[PICTURE_COUNT - 1] = Entry::read(src);
@@ -516,6 +543,8 @@ pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_C
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
 pub(crate) static GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> = {
     let mut entries = write_entries::<GROUP_WRITE_COUNT>(GROUP_PROPS, &["name"]);
+    entries[4].access = Access::Set(LABELS[0].0);
+    entries[5].access = Access::Set(LABELS[1].0);
     entries[0].access = Access::SetAndAdd(Setter::Name);
     let i = GROUP_PROPS.len();
     entries[i] = Entry::read(PropSpec::new("shapes", ValueType::List));
@@ -589,6 +618,8 @@ const CONNECTOR_COUNT: usize = SIDE_START + 3;
 static CONNECTOR: Properties<CONNECTOR_COUNT, 1> = {
     use crate::value::LengthSpec;
     let mut entries = write_entries::<CONNECTOR_COUNT>(GROUP_PROPS, &["name"]);
+    entries[4].access = Access::Set(LABELS[0].0);
+    entries[5].access = Access::Set(LABELS[1].0);
     entries[3].access = Access::SetAndAdd(Setter::ZIndex);
     entries[3].constraint = Constraint::Int {
         min: 0,
@@ -669,7 +700,7 @@ static CONNECTOR: Properties<CONNECTOR_COUNT, 1> = {
         entries,
         [Alias {
             name: "line.width",
-            entry: 18,
+            entry: GROUP_PROPS.len() + super::connector::COLOR + 1,
         }],
     )
 };
@@ -683,7 +714,8 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "shape" => SHAPE_CAPABILITY_PROPS,
         "placeholder" => &PLACEHOLDER_CAPABILITY_PROPS,
         "picture" => &PICTURE.specs,
-        "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
+        "chart" | "ole" => EMBEDDED_PROPS,
+        "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,
         "connector" => &CONNECTOR.specs,

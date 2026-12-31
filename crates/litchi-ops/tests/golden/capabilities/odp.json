@@ -1590,6 +1590,12 @@
           "set": true,
           "get": true
         },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
@@ -2113,6 +2119,18 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2211,6 +2229,18 @@
           "set": false,
           "get": true
         },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "shapes": {
           "type": "list",
           "add": true,
@@ -2270,6 +2300,18 @@
         "zorder": {
           "type": "int",
           "add": true,
+          "set": true,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
           "set": true,
           "get": true
         },
@@ -2569,6 +2611,18 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": true
         }
       },

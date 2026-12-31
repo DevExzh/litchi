@@ -61,8 +61,10 @@ pub(super) fn admit(
         let key = key.as_str();
         let property_entry;
         let (index, entry) = match kind {
-            Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
+            Kind::Media => FRAME_WRITE_TABLE.resolve(key),
             Kind::Slide
+            | Kind::Chart
+            | Kind::Ole
             | Kind::Picture
             | Kind::Shape
             | Kind::Placeholder
