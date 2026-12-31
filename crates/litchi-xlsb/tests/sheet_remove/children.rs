@@ -197,3 +197,108 @@ pub(super) fn check_broken_chart(package: &Package) {
     assert!(xml.contains(r#"<c:numRef><c:f>#REF!</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef>"#));
     assert!(!xml.contains("North"));
 }
+
+fn imports() -> Package {
+    Package::from_bytes(include_bytes!(
+        "../../../../test-data/microsoft-office/excel/excel-connections.xlsb"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn xml_map_bindings_keep_and_follow_connections() {
+    use litchi_ooxml_common::spreadsheet_xml_maps as maps;
+    let uri = PackURI::new("/xl/custom-map.xml").unwrap();
+    for (id, count) in [(2, 1), (1, 2)] {
+        let mut opc = imports().opc_package().clone();
+        let xml = format!(
+            r#"<m:MapInfo xmlns:m="{}" SelectionNamespaces=""><m:Schema ID="s"><other ConnectionID="2"/></m:Schema><m:Map ID="7" Name="Orders" RootElement="a" SchemaID="s" ShowImportExportValidationErrors="false" AutoFit="true" Append="false" PreserveSortAFLayout="true" PreserveFormat="true"><m:DataBinding FileBinding="true" ConnectionID = '{id}' DataBindingLoadMode="1"/></m:Map></m:MapInfo>"#,
+            maps::NS_TEXT
+        );
+        opc.try_add_part(Box::new(BlobPart::new(
+            uri.clone(),
+            maps::CONTENT_TYPE.into(),
+            xml.as_bytes().to_vec(),
+        )))
+        .unwrap();
+        let book = opc.main_document_part().unwrap().partname().clone();
+        opc.get_part_mut(&book)
+            .unwrap()
+            .rels_mut()
+            .try_add_relationship(
+                maps::REL.into(),
+                uri.relative_ref(book.base_uri()),
+                "rIdMap".into(),
+                TargetMode::Internal,
+            )
+            .unwrap();
+        let source = Package::from_opc(opc).unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.remove_sheet("Sheet1").unwrap();
+        let commit = edit.commit().unwrap();
+        let result = commit.package();
+        let actual = result.opc_package().get_part(&uri).unwrap().blob();
+        assert_eq!(
+            std::str::from_utf8(actual).unwrap(),
+            xml.replace("= '2'", "= '1'")
+        );
+        assert_eq!(
+            result
+                .workbook()
+                .unwrap()
+                .connections()
+                .unwrap()
+                .connections
+                .len(),
+            count
+        );
+        assert_eq!(
+            result
+                .apply(&commit.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn every_single_cell_list_follows_its_own_connection() {
+    use super::{Encoder, kind};
+    fn lists(id: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut writer = Encoder::new(&mut data, Default::default());
+        writer.write_record(kind::BEGIN_SINGLE_CELLS, &[]).unwrap();
+        for connection in [0, id, id] {
+            let mut list = [0; 88];
+            list[60..64].copy_from_slice(&connection.to_le_bytes());
+            writer.write_record(kind::BEGIN_LIST, &list).unwrap();
+            writer.write_record(kind::END_LIST, &[]).unwrap();
+        }
+        writer.write_record(kind::END_SINGLE_CELLS, &[]).unwrap();
+        data
+    }
+    let uri = PackURI::new("/xl/tables/tableSingleCells1.bin").unwrap();
+    let mut opc = imports().into_opc();
+    opc.try_add_part(Box::new(BlobPart::new(
+        uri.clone(),
+        "application/vnd.ms-excel.tableSingleCells".into(),
+        lists(2),
+    )))
+    .unwrap();
+    let source = Package::from_opc(opc).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Sheet1").unwrap();
+    let result = edit.commit().unwrap();
+    assert_eq!(
+        result
+            .package()
+            .opc_package()
+            .get_part(&uri)
+            .unwrap()
+            .blob(),
+        lists(1)
+    );
+}

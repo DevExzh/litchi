@@ -1,5 +1,7 @@
 //! Connections owned by standalone worksheet queries.
 
+mod maps;
+
 use super::{Error, HashSet, PackURI, Records, Result, Workbook, children, kind};
 use crate::package::connections::{Properties, SourceType, package};
 use litchi_opc::OpcPackage;
@@ -101,6 +103,10 @@ pub(super) fn prune(
     if !deleted.iter().all(|id| map.contains_key(id)) {
         return Err(unresolved());
     }
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    let bindings = maps::Bindings::read(package, &mut deleted, &map)?;
     let mut uses = Vec::new();
     let mut connections = None;
     for part in package.iter_parts() {
@@ -109,13 +115,24 @@ pub(super) fn prune(
             connections = Some(part.partname().clone());
         }
         let table = ty.eq_ignore_ascii_case(children::TABLE);
-        if table || ty.eq_ignore_ascii_case(QUERY_TYPE) {
+        if ty.eq_ignore_ascii_case(maps::SINGLE_CELLS) {
+            let mut fields = Vec::new();
+            maps::single_cells(
+                package.get_part(part.partname())?.blob(),
+                limits,
+                &mut deleted,
+                &mut fields,
+            )?;
+            if !fields.is_empty() {
+                uses.push((part.partname().clone(), fields));
+            }
+        } else if table || ty.eq_ignore_ascii_case(QUERY_TYPE) {
             let (id, at) = binding(package.get_part(part.partname())?.blob(), table, limits)?;
             if table && id == 0 {
                 continue;
             }
             deleted.remove(&id);
-            uses.push((part.partname().clone(), id, at));
+            uses.push((part.partname().clone(), vec![(id, at)]));
         }
     }
     if deleted.is_empty() {
@@ -137,13 +154,21 @@ pub(super) fn prune(
     let name = connections.ok_or_else(unresolved)?;
     let output = compact(package.get_part(&name)?.blob(), limits, &deleted, &mut map)?;
     package.get_part_mut(&name)?.set_blob(output);
-    for (uri, old, at) in uses {
-        let new = *map.get(&old).ok_or_else(unresolved)?;
-        if new != old {
-            let part = package.get_part_mut(&uri)?;
-            let mut bytes = part.blob().to_vec();
-            bytes[at..at + 4].copy_from_slice(&new.to_le_bytes());
-            part.set_blob(bytes);
+    if let Some(bindings) = bindings {
+        bindings.rebase(package, &map)?;
+    }
+    for (uri, fields) in uses {
+        let source = package.get_part(&uri)?.blob();
+        let mut output = None;
+        for (old, at) in fields {
+            let new = *map.get(&old).ok_or_else(unresolved)?;
+            if new != old {
+                let bytes = output.get_or_insert_with(|| source.to_vec());
+                bytes[at..at + 4].copy_from_slice(&new.to_le_bytes());
+            }
+        }
+        if let Some(bytes) = output {
+            package.get_part_mut(&uri)?.set_blob(bytes);
         }
     }
     Ok(())

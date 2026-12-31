@@ -1,0 +1,173 @@
+//! Workbook XML map connections, including the IDs on single-cell lists.
+
+use super::{
+    HashMap, HashSet, LIST_CONNECTION, OpcPackage, PackURI, Records, Result, children, field, kind,
+};
+use litchi_ooxml_common::{spreadsheet_xml_maps as maps, xml::attributes::BytesStartExt as _};
+use quick_xml::{
+    events::Event,
+    name::{Namespace, ResolveResult},
+};
+use std::ops::Range;
+
+fn unresolved() -> super::Error {
+    children::unsupported(
+        "an XML map's connection cannot be identified. Check the map in Excel before deleting the sheet",
+    )
+}
+
+pub(super) struct Bindings {
+    uri: PackURI,
+    fields: Vec<(u32, Range<usize>)>,
+}
+
+impl Bindings {
+    pub(super) fn read(
+        package: &OpcPackage,
+        deleted: &mut HashSet<u32>,
+        ids: &HashMap<u32, u32>,
+    ) -> Result<Option<Self>> {
+        let mut links = package
+            .main_document_part()?
+            .rels()
+            .iter()
+            .filter(|rel| matches!(rel.reltype(), maps::REL | maps::STRICT_REL));
+        let Some(link) = links.next() else {
+            return Ok(None);
+        };
+        if link.is_external() || links.next().is_some() {
+            return Err(unresolved());
+        }
+        let uri = link.target_partname()?;
+        let source = package.get_part(&uri)?.blob();
+        if memchr::memmem::find(source, b"ConnectionID").is_none() && !source.contains(&0) {
+            return Ok(None);
+        }
+        let mut fields = Vec::new();
+        let mut reader = litchi_opc::xml_namespace::NsReader::strict(source);
+        let mut depth = 0;
+        loop {
+            let (ns, event) = reader
+                .read_resolved_event()
+                .map_err(|_error| unresolved())?;
+            let empty = matches!(event, Event::Empty(_));
+            match event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    // Schema and binding payloads may contain lookalike attributes.
+                    let local = tag.local_name();
+                    if !matches!(
+                        ns,
+                        ResolveResult::Bound(Namespace(maps::NS | maps::STRICT_NS))
+                    ) || !matches!(
+                        (depth, local.as_ref()),
+                        (0, b"MapInfo") | (1, b"Map") | (2, b"DataBinding")
+                    ) {
+                        if depth == 0 || (depth < 3 && local.as_ref() == b"AlternateContent") {
+                            return Err(unresolved());
+                        }
+                        if !empty {
+                            reader
+                                .read_to_end(tag.name())
+                                .map_err(|_error| unresolved())?;
+                        }
+                        continue;
+                    }
+                    if depth == 2 {
+                        for attr in tag.checked_attributes() {
+                            let attr = attr.map_err(|_error| unresolved())?;
+                            if attr.key.as_ref() != b"ConnectionID" {
+                                continue;
+                            }
+                            let id = attr
+                                .decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Implicit1_0,
+                                    reader.decoder(),
+                                )
+                                .map_err(|_error| unresolved())?
+                                .trim()
+                                .parse::<u32>()
+                                .map_err(|_error| unresolved())?;
+                            if !ids.contains_key(&id) || fields.len() >= maps::MAX_MAPS {
+                                return Err(unresolved());
+                            }
+                            let at = (attr.value.as_ptr() as usize)
+                                .checked_sub(source.as_ptr() as usize)
+                                .ok_or_else(unresolved)?;
+                            let end = at
+                                .checked_add(attr.value.len())
+                                .filter(|end| *end <= source.len())
+                                .ok_or_else(unresolved)?;
+                            deleted.remove(&id);
+                            fields.push((id, at..end));
+                        }
+                    }
+                    if !empty {
+                        depth += 1;
+                    }
+                },
+                Event::End(_) => depth -= 1,
+                Event::Eof => break,
+                Event::Text(_)
+                | Event::CData(_)
+                | Event::GeneralRef(_)
+                | Event::Decl(_)
+                | Event::PI(_)
+                | Event::DocType(_)
+                | Event::Comment(_) => {},
+            }
+        }
+        Ok(Some(Self { uri, fields }))
+    }
+
+    pub(super) fn rebase(self, package: &mut OpcPackage, ids: &HashMap<u32, u32>) -> Result<()> {
+        let source = package.get_part(&self.uri)?.blob();
+        let mut output = Vec::new();
+        let mut from = 0;
+        for (old, span) in self.fields {
+            let new = *ids.get(&old).ok_or_else(unresolved)?;
+            if new != old {
+                output.extend_from_slice(&source[from..span.start]);
+                output.extend_from_slice(new.to_string().as_bytes());
+                from = span.end;
+            }
+        }
+        if from != 0 {
+            output.extend_from_slice(&source[from..]);
+            package.get_part_mut(&self.uri)?.set_blob(output);
+        }
+        Ok(())
+    }
+}
+
+pub(super) const SINGLE_CELLS: &str = "application/vnd.ms-excel.tableSingleCells";
+
+pub(super) fn single_cells(
+    data: &[u8],
+    limits: crate::raw::Limits,
+    deleted: &mut HashSet<u32>,
+    fields: &mut Vec<(u32, usize)>,
+) -> Result<()> {
+    let mut records = Records::new(data, limits);
+    let mut wrappers = 0usize;
+    while let Some(item) = records.next() {
+        let item = item?;
+        match item.kind() {
+            kind::AC_BEGIN | kind::FRT_BEGIN => wrappers += 1,
+            kind::AC_END | kind::FRT_END => {
+                wrappers = wrappers.checked_sub(1).ok_or_else(unresolved)?
+            },
+            kind::BEGIN_LIST if wrappers == 0 => {
+                let id = field(item.payload(), LIST_CONNECTION)?;
+                if id != 0 {
+                    deleted.remove(&id);
+                    fields.push((id, records.offset() - item.len() + LIST_CONNECTION));
+                }
+            },
+            _ => {},
+        }
+    }
+    if wrappers != 0 {
+        return Err(unresolved());
+    }
+    Ok(())
+}
