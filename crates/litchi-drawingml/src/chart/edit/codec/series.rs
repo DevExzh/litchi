@@ -6,6 +6,7 @@ use NamespaceKind::{Chart, Drawing};
 
 use super::order::Update;
 mod point;
+mod rule;
 
 pub(super) enum ColorTarget {
     Area,
@@ -155,7 +156,7 @@ impl Update<'_> {
 
     // A sparse cache can skip positions even below ptCount. Never attach
     // an override to a missing value, or to a label at the same index.
-    fn point_value(&self, ser: usize, index: u32) -> Result<f64> {
+    fn point_cache(&self, ser: usize) -> Result<usize> {
         let values = self
             .find(ser, "val", Chart)
             .or_else(|| self.find(ser, "yVal", Chart))
@@ -167,6 +168,21 @@ impl Update<'_> {
                     .and_then(|r| self.find(r, "numCache", Chart))
             })
             .ok_or_else(invalid)?;
+        Ok(data)
+    }
+
+    fn point_number(&self, i: usize) -> Result<f64> {
+        let v = self.doc.node(self.find(i, "v", Chart).ok_or_else(invalid)?);
+        let text = &self.xml[v.open_end..v.close_start.ok_or_else(invalid)?];
+        std::str::from_utf8(text)
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|n| n.is_finite())
+            .ok_or_else(invalid)
+    }
+
+    fn point_value(&self, ser: usize, index: u32) -> Result<f64> {
+        let data = self.point_cache(ser)?;
         for i in self.children(data) {
             let n = self.doc.node(i);
             if n.local == b"pt"
@@ -178,13 +194,7 @@ impl Update<'_> {
                         .ok_or_else(invalid)?,
                 )? == index
             {
-                let v = self.doc.node(self.find(i, "v", Chart).ok_or_else(invalid)?);
-                let text = &self.xml[v.open_end..v.close_start.ok_or_else(invalid)?];
-                return std::str::from_utf8(text)
-                    .ok()
-                    .and_then(|s| s.trim().parse::<f64>().ok())
-                    .filter(|n| n.is_finite())
-                    .ok_or_else(invalid);
+                return self.point_number(i);
             }
         }
         Err(Error::Invalid(
@@ -211,6 +221,9 @@ impl Update<'_> {
                 line || matches!(family, b"radarChart" | b"line3DChart")
             },
             F::Smooth(_) => line,
+            F::ColorRule(..) | F::ClearColorRule(..) => {
+                matches!(family, b"barChart" | b"bar3DChart")
+            },
             F::Invert(_) => matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart"),
             F::Trend(_) | F::ErrorBars(_) => {
                 line || matches!(family, b"areaChart" | b"barChart" | b"bubbleChart")
@@ -231,6 +244,9 @@ impl Update<'_> {
         let mut parent = ser;
 
         let path = match change {
+            F::ColorRule(..) | F::ClearColorRule(..) => {
+                return self.rule_points(ser, chart, drawing, change);
+            },
             F::Marker(v) | F::SeriesMarker(_, v) => {
                 value = v.xml_value().into();
                 "marker symbol"
@@ -841,10 +857,24 @@ pub(crate) fn apply_one(
             }
         }
     }
-    if count == 0 || index.is_some() && count != 1 {
+    if count == 0 && matches!(change, F::ColorRule(..)) {
+        return Err(Error::Invalid(
+            "a color rule needs at least one cached column or bar value".into(),
+        ));
+    }
+    if count == 0 && !matches!(change, F::ClearColorRule(..)) || index.is_some() && count != 1 {
         return Err(Error::Invalid(
             "the selected chart series does not support this property".into(),
         ));
+    }
+    if let F::ColorRule(t, low, high) | F::ClearColorRule(t, low, high) = change {
+        let value = matches!(change, F::ColorRule(..)).then(|| format!("{t}:{low}:{high}"));
+        let (range, body) = u.remember(&chart, value.as_deref())?;
+        if range.end != 0 {
+            output.extend_from_slice(xml.get(offset..range.start).ok_or_else(invalid)?);
+            output.extend_from_slice(body.as_bytes());
+            offset = range.end;
+        }
     }
     output.extend_from_slice(&xml[offset..]);
     Ok(output)
