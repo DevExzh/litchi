@@ -48,6 +48,19 @@ For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
 
+In XLS, set `arrayformula=A4:A7*B4:B7` on `/Sheet1/C4:C7` to enter a
+classic array. You can also select C4 with `ref=C4:C7`, or add a `cell`
+with those properties to an empty range. Each member reports
+`arrayformula=true` and the result range in `arrayref`.
+
+To create or change an XLS what-if table, select its results and set
+`formula=TABLE(,H4)` for a column input, `formula=TABLE(H5,)` for a row
+input or `formula=TABLE(H5,H4)` for both. Leave the model and trial values
+above and to the left of the selection. Choose input cells on the same
+sheet outside the table and its headings. Excel calculates the results.
+A dump keeps existing calculated what-if results as values and warns
+when it omits a table or an array.
+
 In XLSX, set `arrayformula` to an expression without a leading `=` to
 enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
 `/Sheet1/B1:B3`, or use `/Sheet1/B1` with `ref=B1:B3`. For a single
