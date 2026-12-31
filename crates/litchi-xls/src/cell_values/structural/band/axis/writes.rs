@@ -256,6 +256,9 @@ impl Caches {
                 seeds.push((*sheet, *reference, true, true));
             }
         }
+        if let Some(TabChangeKind::Rename { position, .. }) = tabs {
+            renamed.push(*position);
+        }
         let mut visibility = Vec::new();
         for change in &edit.layout_changes {
             if let crate::cell_values::layout::LayoutChange::Row {
@@ -304,6 +307,7 @@ impl Caches {
                         order[from] = to;
                     }
                 },
+                TabChangeKind::Rename { .. } => {},
                 TabChangeKind::Insert { position, .. } => {
                     for slot in &mut order[*position..] {
                         *slot += 1;
@@ -328,7 +332,10 @@ impl Caches {
                 }
             }
             scan.results.tab_order = order;
-            scan.results.count_changed = !matches!(kind, TabChangeKind::Reorder { .. });
+            scan.results.count_changed = matches!(
+                kind,
+                TabChangeKind::Insert { .. } | TabChangeKind::Remove { .. }
+            );
         }
         for (sheet, cell, formula, presence) in seeds {
             let tab = source.inner.sheets[sheet].workbook_index;

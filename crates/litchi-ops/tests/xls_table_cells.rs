@@ -471,3 +471,115 @@ fn rejected_heading_edits_report_the_original_property() {
         .unwrap_err();
     assert_eq!(error.property_wire(), Some("TeXt"));
 }
+
+#[test]
+fn replacing_a_pivot_source_heading_updates_the_table_and_other_sheets() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xls")
+            .to_vec(),
+    )
+    .unwrap();
+    let edited = file
+        .set(
+            "/",
+            Props::from_wire([("find", "Region"), ("replace", "District")]),
+        )
+        .unwrap();
+    assert_eq!(
+        read(&edited, TABLE, "columns"),
+        "Date,District,Product,Revenue,Units,Status"
+    );
+    for path in ["/Sheet1/B1", "/Sheet3/A1"] {
+        assert_eq!(
+            edited.get(path).unwrap().view().text().unwrap().as_deref(),
+            Some("District")
+        );
+    }
+}
+
+#[test]
+fn shifted_and_cleared_totals_keep_the_column_and_cell_in_sync() {
+    let source = book()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Src"))
+        .unwrap()
+        .file
+        .set(TABLE, Props::from_wire([("totalRow", "true")]))
+        .unwrap()
+        .set(
+            "/Sheet1/B5",
+            Props::from_wire([("formula", "SUM(Src!B2:B4)")]),
+        )
+        .unwrap();
+    let shifted = source
+        .add(
+            "/Src",
+            NewNode::wire("row").at(litchi_ops::Placement::Start),
+        )
+        .unwrap()
+        .file;
+    let native = litchi_xls::Package::from_bytes(&shifted.to_bytes().unwrap()).unwrap();
+    let grid = native.reader_ref().unwrap().xls_worksheet(0).unwrap();
+    assert_eq!(
+        grid.list_objects()[0].columns()[1].total_formula_tokens(),
+        grid.get_cell(4, 1).unwrap().formula_bytes()
+    );
+    let cleared = shifted
+        .set(TABLE, Props::from_wire([("totalRow", "false")]))
+        .unwrap()
+        .remove("/Sheet1/B5")
+        .unwrap()
+        .set(TABLE, Props::from_wire([("totalRow", "true")]))
+        .unwrap();
+    let native = litchi_xls::Package::from_bytes(&cleared.to_bytes().unwrap()).unwrap();
+    let grid = native.reader_ref().unwrap().xls_worksheet(0).unwrap();
+    assert!(
+        grid.list_objects()[0].columns()[1]
+            .total_formula_tokens()
+            .is_none()
+    );
+}
+
+#[test]
+fn row_predicates_prefer_the_table_and_exclude_its_header_and_totals() {
+    let file = book()
+        .set(TABLE, Props::from_wire([("totalRow", "true")]))
+        .unwrap()
+        .set("/Sheet1/A2", Props::from_wire([("value", "Part")]))
+        .unwrap()
+        .set("/Sheet1/B2", Props::from_wire([("value", 4)]))
+        .unwrap()
+        .set("/Sheet1/A5", Props::from_wire([("value", "Part")]))
+        .unwrap();
+    for selector in ["row[Item=Part]", "Sheet1!row[col.qty>2 and Item=part]"] {
+        let paths: Vec<_> = file
+            .query(selector)
+            .unwrap()
+            .map(|r| r.unwrap().path().to_string())
+            .collect();
+        assert_eq!(paths, ["/sheet[1]/row[2]"]);
+    }
+    assert_eq!(file.query("row[Item=Item]").unwrap().count(), 0);
+    let detected = file.remove(TABLE).unwrap();
+    assert_eq!(detected.query("row[col.Qty>2]").unwrap().count(), 1);
+    let existing = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xls")
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(existing.query("Sheet1!row[Revenue>24]").unwrap().count(), 3);
+}
+
+#[test]
+fn detecting_a_height_column_keeps_row_height_queries_working() {
+    let book = open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/29942.xls").to_vec(),
+    )
+    .unwrap();
+    for (selector, count) in [
+        ("row[height>15]", 24),
+        ("row[@height>15]", 24),
+        ("row[col.Height>15]", 0),
+    ] {
+        assert_eq!(book.query(selector).unwrap().count(), count, "{selector}");
+    }
+}

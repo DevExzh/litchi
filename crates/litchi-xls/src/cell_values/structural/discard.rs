@@ -16,6 +16,41 @@ pub(in crate::cell_values) fn strings(
         .iter()
         .find(|s| s.workbook_index == position)
     else {
+        // Excel 4 macro sheets use the workbook SST but have no worksheet view.
+        let bytes = source.workbook_stream();
+        let tabs = crate::cell_values::tabs::catalog(bytes)?;
+        let tab = &tabs[position];
+        if tab.kind != 1 {
+            return Ok(());
+        }
+        let count = source.inner.shared_strings.len();
+        let mut retiring = vec![false; count];
+        for record in
+            litchi_biff::Records::new(&bytes[tab.start..tab.end], litchi_biff::Limits::default())?
+        {
+            let r = record?;
+            match r.kind().get() {
+                super::EOF => break,
+                super::LABEL_SST => {
+                    let i = litchi_core::binary::read_u32_le_at(r.payload(), 6)?;
+                    *retiring.get_mut(i as usize).ok_or_else(|| {
+                        Error::InvalidData("missing macro sheet shared string".into())
+                    })? = true;
+                },
+                _ => {},
+            }
+        }
+        if retiring.contains(&true) {
+            publish_strings(
+                workbook,
+                count,
+                count,
+                Vec::new(),
+                None,
+                None,
+                &mut retiring,
+            )?;
+        }
         return Ok(());
     };
     let mut indices = sheet.entries.iter().filter_map(|e| e.sst_index).peekable();
