@@ -20,6 +20,8 @@ mod note_order;
 #[cfg(feature = "odt")]
 mod odt;
 #[cfg(any(feature = "odt", feature = "rtf"))]
+mod picture;
+#[cfg(any(feature = "odt", feature = "rtf"))]
 mod retained;
 #[cfg(any(feature = "odt", feature = "rtf"))]
 mod revision;
