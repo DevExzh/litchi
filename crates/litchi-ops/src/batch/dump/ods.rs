@@ -397,7 +397,11 @@ pub(super) fn extras(out: &mut Out, book: &crate::format::ods::Ods) {
                 } else {
                     format!("of:={text}")
                 };
-                if !token.starts_with("of:=") || token.ends_with(":=") {
+                if !litchi_ods::codec::formula::pieces::complete(&token) {
+                    skipped = true;
+                    continue;
+                }
+                if !token.starts_with("of:=") {
                     uncertain = true;
                 }
                 (token, &e.base_cell_address)

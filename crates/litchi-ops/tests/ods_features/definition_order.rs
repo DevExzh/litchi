@@ -238,3 +238,69 @@ fn qualified_references_follow_the_local_name_only() {
         );
     }
 }
+
+#[test]
+fn malformed_named_expressions_are_rejected_on_add_and_set() {
+    let add = |text: &'static str| {
+        NewNode::wire("namedrange")
+            .prop(Key::wire("name"), "Rate")
+            .prop(Key::wire("ReF"), text)
+    };
+    let original = super::workbook();
+    let book = original.add("/", add("=1+2")).must().file;
+    for text in [
+        "=1+",
+        "=FOO(1",
+        "=\"x",
+        "={1;2",
+        "=1)",
+        "=([.B2]) +  ",
+        "of:=1*",
+        "=([.A1)",
+        "=SUM({1;2)}",
+        "=1:",
+    ] {
+        for error in [
+            original.add("/", add(text)).err(),
+            book.set("/namedrange[Rate]", props! {Key::wire("ReF")=>text})
+                .err(),
+        ] {
+            let e = error.unwrap_or_else(|| panic!("accepted {text}"));
+            assert_eq!(e.code(), litchi_ops::Code::InvalidValue, "{text}");
+            assert_eq!(e.property_wire(), Some("ReF"));
+        }
+    }
+    for valid in [
+        "=SUM({1;2})",
+        "=SUM([.A1:.B1])",
+        "=10%",
+        "=\"(}\"\"x\"",
+        "=[\u{0024}'A]B'.A1]",
+        "=IF(1;2;)",
+    ] {
+        original.add("/", add(valid)).must();
+    }
+}
+
+#[test]
+fn an_incomplete_producer_expression_does_not_break_replay() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Unfinished" table:expression="of:=1+"/><table:named-expression table:name="Valid" table:expression="of:=1+2"/></table:named-expressions>"#;
+    let file = input("", "", ROWS, "", names);
+    let dump = file.dump().must();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("expressions"))
+    );
+    for mode in [
+        litchi_ops::BatchMode::Atomic,
+        litchi_ops::BatchMode::BestEffort,
+    ] {
+        let copy = super::workbook().batch(dump.items(), mode).must();
+        assert_eq!(copy.file().query("namedrange").must().count(), 1);
+        assert_eq!(
+            super::prop(copy.file(), "/namedrange[Valid]", "ref").as_deref(),
+            Some("of:=1+2")
+        );
+    }
+}

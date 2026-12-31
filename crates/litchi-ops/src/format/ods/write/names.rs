@@ -140,11 +140,12 @@ pub(super) fn definition(
         expr
     } else {
         let token = formula::token(text, &|word| formula::owner(file, None, word))?;
-        if token.ends_with(":=") {
-            return Err(
-                refusal(Code::InvalidValue, "an ODS expression cannot be empty")
-                    .with_property_wire(keys[1].unwrap_or("ref")),
-            );
+        if !litchi_ods::codec::formula::pieces::complete(&token) {
+            return Err(refusal(
+                Code::InvalidValue,
+                "incomplete ODS expression. Close each quote and bracket and finish the operation",
+            )
+            .with_property_wire(keys[1].unwrap_or("ref")));
         }
         Expression::new(name, token, scope).map_err(invalid)?
     };
