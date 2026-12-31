@@ -71,33 +71,7 @@ impl Parser<'_> {
         let end = self.pos;
         let paired = matches!(kind, C::NonShapePicture(_))
             && shape_end.is_some_and(|last| self.adjacent_picture(last, start));
-        let mut token = start + 1;
-        if matches!(
-            self.tokens.get(token),
-            Some(Token::Control(C::IgnorableDestination))
-        ) {
-            token += 1;
-        }
-        if !matches!(kind, C::Picture) {
-            token += 1;
-            while matches!(self.tokens.get(token),Some(Token::Text(s)) if s.trim().is_empty()) {
-                token += 1;
-            }
-            if matches!(self.tokens.get(token), Some(Token::OpenBrace)) {
-                token += 1;
-            }
-        }
-        // A malformed rendition used to be skipped. Keep the surrounding
-        // story and try the partner even if this one has no usable picture.
-        let mut picture = None;
-        if matches!(self.tokens.get(token), Some(Token::Control(C::Picture))) {
-            self.pos = token;
-            let index = self.pictures.len();
-            if self.parse_picture().is_ok() && self.pictures.len() > index {
-                picture = self.pictures.pop().map(crate::Picture::into_owned);
-            }
-            self.pos = end;
-        }
+        let picture = self.decode_story_picture(start, kind)?;
         if let Some(placements) = self.text_provenance.placements.as_deref_mut() {
             placements.shape_end = matches!(kind, C::ShapePicture(_)).then_some(end);
             if paired && let Some(previous) = placements.stories.last_mut() {
@@ -119,6 +93,44 @@ impl Parser<'_> {
             }
         }
         Ok(true)
+    }
+
+    fn decode_story_picture(
+        &mut self,
+        start: usize,
+        kind: C<'_>,
+    ) -> crate::Result<Option<crate::Picture<'static>>> {
+        use crate::Error;
+        let end = self.pos;
+        let starred = matches!(
+            self.tokens.get(start + 1),
+            Some(Token::Control(C::IgnorableDestination))
+        );
+        let index = self.pictures.len();
+        self.pos = start + 1;
+        let parsed = match (kind, starred) {
+            (C::Picture, false) => self.parse_picture(),
+            (C::ShapePicture(None), true) | (C::NonShapePicture(None), false) => {
+                self.parse_wrapped_picture(starred).map(|_| ())
+            },
+            _ => Ok(()),
+        };
+        self.pos = end;
+        // A trailing child can invalidate a wrapper after its payload
+        // was decoded. Never leave that picture in the main store.
+        let picture = (self.pictures.len() > index)
+            .then(|| self.pictures.pop())
+            .flatten();
+        match parsed {
+            Ok(()) => Ok(picture.map(crate::Picture::into_owned)),
+            // Keep malformed renditions inert and allow a usable partner.
+            Err(
+                Error::MalformedDocument(_)
+                | Error::UnsupportedContent(_)
+                | Error::InvalidUnicode(_),
+            ) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) fn adjacent_picture(&self, end: usize, start: usize) -> bool {

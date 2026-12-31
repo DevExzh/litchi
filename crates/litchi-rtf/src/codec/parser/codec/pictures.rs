@@ -90,29 +90,8 @@ impl<'a> Parser<'a> {
             });
         }
         let wrapper_start = self.pos;
-        self.pos += if starred { 2 } else { 1 };
-        while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
-            if !text.chars().all(char::is_whitespace) {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF picture-compatibility wrapper contains text outside pict".to_string(),
-                ));
-            }
-            self.pos += 1;
-        }
-        if !matches!(
-            self.tokens.get(self.pos..self.pos + 2),
-            Some([Token::OpenBrace, Token::Control(ControlWord::Picture)])
-        ) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility wrapper must contain exactly one pict destination"
-                    .to_string(),
-            ));
-        }
-        self.pos += 1;
-        let token = self.pos;
         let picture_index = self.pictures.len();
-        self.parse_picture()?;
-        if self.pictures.len() != picture_index + 1 {
+        let Some(token) = self.parse_wrapped_picture(starred)? else {
             // Word writes a `\nonshppict` picture without data when the
             // `\shppict` beside it holds the same blip. Retain the empty
             // wrapper as inert syntax.
@@ -124,28 +103,7 @@ impl<'a> Parser<'a> {
                 offset,
             );
             return Ok(());
-        }
-        if !matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility pict destination is not closed".to_string(),
-            ));
-        }
-        self.pos += 1;
-        while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
-            if !text.chars().all(char::is_whitespace) {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF picture-compatibility wrapper contains trailing text".to_string(),
-                ));
-            }
-            self.pos += 1;
-        }
-        if !matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility wrapper must contain exactly one pict destination"
-                    .to_string(),
-            ));
-        }
-        self.pos += 1;
+        };
         if self
             .picture_compatibility_records
             .last()
@@ -185,6 +143,57 @@ impl<'a> Parser<'a> {
             crate::BodyStoryEvent::PictureCompatibility(index),
         ));
         Ok(())
+    }
+
+    /// Read one compatibility wrapper, returning its pict token when nonempty.
+    pub(super) fn parse_wrapped_picture(&mut self, starred: bool) -> crate::Result<Option<usize>> {
+        self.pos += if starred { 2 } else { 1 };
+        while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
+            if !text.chars().all(char::is_whitespace) {
+                return Err(crate::Error::MalformedDocument(
+                    "RTF picture-compatibility wrapper contains text outside pict".to_string(),
+                ));
+            }
+            self.pos += 1;
+        }
+        if !matches!(
+            self.tokens.get(self.pos..self.pos + 2),
+            Some([Token::OpenBrace, Token::Control(ControlWord::Picture)])
+        ) {
+            return Err(crate::Error::MalformedDocument(
+                "RTF picture-compatibility wrapper must contain exactly one pict destination"
+                    .to_string(),
+            ));
+        }
+        self.pos += 1;
+        let token = self.pos;
+        let picture_index = self.pictures.len();
+        self.parse_picture()?;
+        if self.pictures.len() != picture_index + 1 {
+            return Ok(None);
+        }
+        if !matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
+            return Err(crate::Error::MalformedDocument(
+                "RTF picture-compatibility pict destination is not closed".to_string(),
+            ));
+        }
+        self.pos += 1;
+        while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
+            if !text.chars().all(char::is_whitespace) {
+                return Err(crate::Error::MalformedDocument(
+                    "RTF picture-compatibility wrapper contains trailing text".to_string(),
+                ));
+            }
+            self.pos += 1;
+        }
+        if !matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
+            return Err(crate::Error::MalformedDocument(
+                "RTF picture-compatibility wrapper must contain exactly one pict destination"
+                    .to_string(),
+            ));
+        }
+        self.pos += 1;
+        Ok(Some(token))
     }
 
     /// Parse picture/image content.

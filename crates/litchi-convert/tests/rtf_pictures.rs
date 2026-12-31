@@ -211,3 +211,23 @@ fn an_isolated_table_flag_keeps_the_wrappers_body_position() {
     assert_order(&data, &["Before", "<w:drawing", "After"]);
     assert!(!data.contains("<w:tbl>"));
 }
+
+#[test]
+fn invalid_wrappers_do_not_publish_a_partial_picture() {
+    let pic = picture(300);
+    for wrapper in [
+        format!(r"\shppict{pic}"),
+        format!(r"\*\shppict1{pic}"),
+        format!(r"\*\shppict{pic}{pic}"),
+        format!(r"\*\shppict{pic} tail"),
+    ] {
+        let source = format!(r"{{\rtf1{{\header before{{{wrapper}}}after}}body}}");
+        for part in ["header1", "document"] {
+            assert!(!xml(&source, part).contains("<w:drawing"), "{wrapper}");
+        }
+    }
+    let source = format!(
+        r"{{\rtf1{{\header A{{\*\shppict{{\pict\pngblip 0}}}}{{\nonshppict{pic}}}B}}body}}"
+    );
+    assert_order(&xml(&source, "header1"), &[">A<", "cx=\"190500\"", ">B<"]);
+}

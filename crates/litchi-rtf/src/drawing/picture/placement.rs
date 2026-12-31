@@ -5,9 +5,11 @@ use crate::{Picture, math::Story};
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Owner {
+    /// A header, footer or note with its own fields and equations.
     Text(Story),
     /// Only a root shape in the main stream has a body shape index.
     TextBox(Option<usize>),
+    /// Zero-based index in the annotation collection.
     Comment(usize),
 }
 
@@ -15,10 +17,15 @@ pub enum Owner {
 #[doc(hidden)]
 #[derive(Debug, Clone)]
 pub struct Placement {
+    /// Story whose visible text supplies the position.
     pub owner: Owner,
+    /// Byte offset in the story's UTF-8 text, excluding field results.
     pub position: usize,
+    /// Number of preceding local story events, including fields and breaks.
     pub before: usize,
+    /// Number of preceding native equations across the source document.
     pub equations: usize,
+    /// Selected rendition, or none if neither group could be decoded.
     pub picture: Option<Picture<'static>>,
 }
 
