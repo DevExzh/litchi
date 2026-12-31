@@ -77,9 +77,32 @@ impl Edit {
         }
         let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
         let part = package.get_part(&drawing)?;
-        let (relationship, shared) = drawing_layout(part.blob(), &limits, false)?
-            .picture_relationship(id)
-            .map_err(|_error| unsupported_drawing())?;
+        // A single embedded raster stays on the ordinary path even when
+        // another anchor on this sheet uses SVG.
+        let original = drawing_layout(part.blob(), &limits, false)?.picture_relationship(id);
+        if content_type == litchi_ooxml_common::picture::SVG
+            || (original.is_err() && memchr::memmem::find(part.blob(), b"svgBlip").is_some())
+        {
+            let preview = (content_type == litchi_ooxml_common::picture::SVG)
+                .then(|| self.staged.free_name("/xl/media/image", ".png"))
+                .transpose()?;
+            let media = self
+                .staged
+                .free_name("/xl/media/image", &format!(".{extension}"))?;
+            let touched = objects::replace_source_by_id(
+                self.staged.opc_mut()?,
+                &drawing,
+                id,
+                BlobPart::new(media, content_type.to_owned(), image),
+                preview,
+            )
+            .map_err(format_error)?;
+            for name in &touched {
+                self.staged.touch(name);
+            }
+            return Ok(!touched.is_empty());
+        }
+        let (relationship, shared) = original.map_err(|_error| unsupported_drawing())?;
         let old = part
             .rels()
             .get(&relationship)

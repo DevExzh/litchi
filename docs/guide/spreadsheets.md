@@ -519,9 +519,12 @@ you insert or reorder sheets.
 Removing a sheet also removes its own printer settings, notes, pictures
 and simple charts. Pictures and printer settings used by another sheet stay
 in the workbook. You can remove a sheet with an unreferenced table, including
-a table backed by a query. The workbook keeps its connections. Use Excel
-for standalone queries, connections with cell parameters and tables that
-other formulas still use.
+a table backed by a query. Both standalone queries and table queries go
+with their sheet. Excel import connections go with the last query that
+uses them. Power Query connections and connections used by other tables
+or XML maps stay in the workbook.
+Use Excel for connections with cell parameters and tables that other
+formulas still use.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
@@ -535,8 +538,10 @@ areas disappear with the sheet. A local name still needed by a formula
 becomes a workbook name if its spelling is available. If a workbook name
 already has that spelling, the formula uses the existing workbook definition.
 Internal hyperlinks keep their original destination text, so a link to a
-deleted sheet stops working. Redirect chart formulas before removing their
-target sheet.
+deleted sheet stops working. Calculated columns and totals in other tables
+follow the same rules as cell formulas. A chart range on the deleted sheet
+becomes `#REF!` and its cached data is cleared or replaced. Redirect complex
+chart formulas in Excel first.
 
 An XLSB dump warns when a formula needs sheet links or defined names that
 replay cannot create. It keeps the cached value when available.
@@ -560,7 +565,7 @@ You can set either band independently. Both keys are write-only.
 
 On `/Sheet1/picture[1]`, set `src` to an image file path or a base64
 data URI to replace an embedded image while keeping its anchor. The edit
-refuses linked images and shared image relationships.
+refuses linked images and shared raster-only image relationships.
 
 Use `set` with a single row or column path, such as `/Sheet1/row[3]` or
 `/Sheet1/col[B]`. Layout edits require an unprotected worksheet with full
@@ -1163,6 +1168,14 @@ Remove each `ole` node before deleting its worksheet to remove the stored
 files as well.
 
 ## XLS, XLSX and XLSB pictures
+
+In XLSX and XLSB, `src` accepts SVG files and base64 SVG data URIs.
+Setting `src` replaces the image Excel displays and keeps the anchor, crop,
+alt text and link. A raster source removes the old SVG from the picture.
+A new SVG includes a transparent PNG for readers without SVG support.
+Setting the same SVG again keeps its existing preview. Other pictures that
+use the old image keep it. When the images would exceed the replay limit,
+an XLSX dump keeps the PNG preview and warns that it omitted the SVG.
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical

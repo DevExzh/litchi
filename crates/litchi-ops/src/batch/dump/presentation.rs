@@ -107,6 +107,35 @@ type Outcome = ();
 
 fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -> Result<Outcome> {
     #[cfg(feature = "pptx")]
+    {
+        let start = (out.items.len(), out.warnings.len());
+        let mut pictures = crate::format::pptx::Pictures::default();
+        let first = project(out, root, format, choice, &mut pictures)?;
+        if !pictures.displaced {
+            return Ok(first);
+        }
+        // Only an SVG with no usable preview can change picture ordinals.
+        // Project once more without those extras, so links still address
+        // the right shapes. No batch is executed here.
+        out.items.truncate(start.0);
+        out.warnings.truncate(start.1);
+        drop(first);
+        pictures = Default::default();
+        pictures.previews_only = true;
+        project(out, root, format, choice, &mut pictures)
+    }
+    #[cfg(not(feature = "pptx"))]
+    project(out, root, format, choice)
+}
+
+fn project(
+    out: &mut Out,
+    root: &Node<'_>,
+    format: FileFormat,
+    choice: &Choice,
+    #[cfg(feature = "pptx")] pictures: &mut crate::format::pptx::Pictures,
+) -> Result<Outcome> {
+    #[cfg(feature = "pptx")]
     let mut matched_type = false;
     // The replay target's layouts and the placeholders each instantiates.
     let blank = crate::create(format)?;
@@ -116,8 +145,6 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
     let mut omitted = Omissions::default();
     #[cfg(feature = "pptx")]
     let mut slide_numbers = Vec::new();
-    #[cfg(feature = "pptx")]
-    let mut pictures = crate::format::pptx::Pictures::default();
     #[cfg(feature = "pptx")]
     let mut have_drawings = false;
     #[cfg(feature = "pptx")]
@@ -562,12 +589,19 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                     Some(format),
                 );
                 if let Ok(mut props) = props
-                    && drawings::picture(&shape, &mut props, &mut omitted).is_some()
-                    && let Some(source) =
-                        picture.and_then(|node| node.picture_source(&mut pictures, &address))
+                    && let Some(svg) = drawings::picture(&shape, &mut props, &mut omitted)
+                    && picture
+                        .and_then(|node| {
+                            node.picture_source(
+                                pictures,
+                                out.items.len(),
+                                &address,
+                                svg.then(|| shape.positional_path().to_string()),
+                            )
+                        })
+                        .is_some()
                 {
                     omitted.frame(&shape, &mut props, "", format_args!("{address}"));
-                    props.push(crate::Key::wire("src"), source);
                     out.add(&path, ElementKind::Picture, props);
                     drawings::place(out, order);
                     picture_count += 1;
@@ -696,6 +730,18 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                 ),
             );
         }
+    }
+    #[cfg(feature = "pptx")]
+    if let Some(presentation) = root.as_pptx() {
+        pictures.finish(presentation, &mut |item, source, path, loss| {
+            out.items[item]
+                .props
+                .get_or_insert_default()
+                .push(crate::Key::wire("src"), source);
+            if let Some(reason) = loss {
+                omitted.record(ElementKind::Picture, reason, path);
+            }
+        });
     }
     #[cfg(feature = "pptx")]
     let (links, repeated) = omitted.resolve_links(&slide_numbers);
