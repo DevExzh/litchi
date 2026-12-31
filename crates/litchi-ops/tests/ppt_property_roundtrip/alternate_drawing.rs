@@ -146,3 +146,18 @@ fn populated_merge_discards_stale_child_copy() {
         assert!(cell(&xml, r, c).contains("r3c3"));
     }
 }
+#[test]
+fn rounded_hidden_column_is_addressable_and_protected() {
+    let file = open(GRIDS);
+    let table = "/slide[6]/table[1]";
+    assert_eq!(super::props(&file, table)["columns"], "4");
+    let next = set(&file, "/slide[6]/table[1]/col[4]", &["width=120pt"]);
+    assert_eq!(super::props(&next, table)["columns"], "4");
+    assert!(
+        next.set(
+            "/slide[6]/table[1]/tr[1]/tc[1]",
+            super::wire_entries(["fill=FF0000"])
+        )
+        .is_err()
+    );
+}

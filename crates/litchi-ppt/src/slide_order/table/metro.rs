@@ -96,7 +96,15 @@ pub(crate) fn recover(
         let sizes = crate::shapes::shape_enum::extents(axis, end.checked_sub(first)?);
         let mut all = edges(first, &sizes).ok()?;
         all.pop();
-        if positions.iter().all(|v| all.binary_search(v).is_ok()) {
+        // Both copies round each edge on their own. Match to within one
+        // master unit and keep the native position.
+        let mut slots = all.iter_mut();
+        if positions.iter().all(|&v| {
+            slots
+                .find(|edge| edge.abs_diff(v) <= 1)
+                .map(|edge| *edge = v)
+                .is_some()
+        }) {
             hidden = true;
             *positions = all
         }
