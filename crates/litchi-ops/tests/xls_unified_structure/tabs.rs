@@ -137,6 +137,12 @@ fn an_xlm_tab_without_vba_allows_adding_and_copying_a_worksheet() {
             names(&reopen(&added.file)),
             ["Macro_016", "Sheet1", "Extra"]
         );
+        let mut remove = super::BatchItem::new("remove");
+        remove.path = Some("/Extra".into());
+        let step = added.file.apply(remove).unwrap();
+        assert_eq!(names(&reopen(step.file())), ["Macro_016", "Sheet1"]);
+        let restored = step.patch().inverse().apply(step.file()).unwrap();
+        assert!(restored.to_bytes().unwrap() == added.file.to_bytes().unwrap());
     }
 }
 

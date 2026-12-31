@@ -736,6 +736,11 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
         }
+        // An empty destination still counts for duplicate and ordering checks.
+        let properties = properties.filter(|p| p.shape_id.is_some() || !p.properties.is_empty());
+        if let Some(properties) = &properties {
+            properties.validate()?;
+        }
         Ok(properties)
     }
 
@@ -805,7 +810,6 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
-                    result.validate()?;
                     return Ok(result);
                 },
                 Some(_) => {

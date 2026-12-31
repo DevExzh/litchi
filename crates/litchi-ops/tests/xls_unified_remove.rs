@@ -417,19 +417,29 @@ fn removing_a_formula_keeps_references_and_only_unrelated_results() {
 }
 
 #[test]
-fn occupied_row_and_column_removals_are_granular_capability_errors() {
-    for target in ["/sheet[1]/row[1]", "/sheet[1]/col[1]"] {
-        let original = open_owner(&fixture(), false);
-        let before = original.to_bytes().expect("publish original");
-        let error = original
-            .remove(target)
-            .expect_err("unsupported XLS removal target");
-        assert_eq!(
-            error.code(),
-            Code::UnsupportedCapability,
-            "{target}: {error}"
-        );
-        assert_eq!(original.to_bytes().expect("publish unchanged"), before);
+fn occupied_row_and_column_removals_move_the_survivors_and_undo_exactly() {
+    let before = fixture();
+    for (target, first) in [
+        ("/sheet[1]/row[1]", "second row"),
+        ("/sheet[1]/col[1]", "2.5"),
+    ] {
+        let original = open_owner(&before, false);
+        let mut item = BatchItem::new("remove");
+        item.path = Some(target.into());
+        let step = original.apply(item).unwrap();
+        let book = litchi_ops::open_bytes(step.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(cell_text(&book, A1).as_deref(), Some(first));
+        assert_eq!(cell_text(&book, ARCHIVE_A1).as_deref(), Some("untouched"));
+        if target.ends_with("col[1]") {
+            assert_eq!(
+                cell_property(&book, C1, "formula").as_deref(),
+                Some("#REF!*2")
+            );
+            assert!(cell_property(&book, C1, "cachedValue").is_none());
+        }
+        let restored = step.patch().inverse().apply(&book).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), before);
+        assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
 
