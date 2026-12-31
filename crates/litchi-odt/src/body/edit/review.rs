@@ -148,6 +148,7 @@ fn unformat(parent: Node<'_>, range: &str, declaration: &str) -> Result<String> 
     Ok(out)
 }
 
+#[derive(Clone, Copy)]
 struct Selected<'a> {
     kind: ChangeType,
     declaration: &'a str,
@@ -204,6 +205,7 @@ impl BodyEdits {
         Ok(())
     }
 
+    #[inline(never)]
     pub(crate) fn review(&mut self, body: Body<'_>, ids: &[&str], reject: bool) -> Result<()> {
         let index = body.tree().revisions.as_ref().ok_or_else(unsupported)?;
         let xml = body.content();
@@ -214,14 +216,18 @@ impl BodyEdits {
                 "turn off tracked-change protection in Writer before reviewing changes".into(),
             ));
         }
-        let mut selected: HashMap<_, _> = ids.iter().map(|&id| (id, None)).collect();
+        let mut positions = HashMap::with_capacity(ids.len());
+        for (i, &id) in ids.iter().enumerate() {
+            positions.insert(id, i);
+        }
+        let mut selected = vec![None; ids.len()];
         for region in &index.regions {
             let span = source(region);
             let (tag, inner) = split(&xml[span.clone()]);
             let id = xml::attribute(tag, prefixes, Ns::Text, "id")
                 .or_else(|| xml::attribute(tag, prefixes, Ns::Xml, "id"))
                 .ok_or_else(unsupported)?;
-            if let Some(slot) = selected.get_mut(id.as_ref()) {
+            if let Some(&i) = positions.get(id.as_ref()) {
                 let mut children = direct_children(inner)?;
                 let (name, range) = children.pop().ok_or_else(unsupported)?;
                 let kind = match prefixes.resolve(name.as_bytes()) {
@@ -231,7 +237,7 @@ impl BodyEdits {
                     _ => return Err(unsupported()),
                 };
                 let declaration = &inner[range];
-                *slot = Some(Selected {
+                selected[i] = Some(Selected {
                     kind,
                     declaration,
                     found: false,
@@ -239,7 +245,7 @@ impl BodyEdits {
                 self.replace_revision(body, span, "")?;
             }
         }
-        let mut open: Option<(std::borrow::Cow<'_, str>, Range<usize>, Node<'_>)> = None;
+        let mut open: Option<(usize, Range<usize>, Node<'_>)> = None;
         let mut nested = Vec::new();
 
         for (marker, parent, direct) in &index.markers {
@@ -255,29 +261,27 @@ impl BodyEdits {
             }
             let id =
                 xml::attribute(tag, prefixes, Ns::Text, "change-id").ok_or_else(unsupported)?;
+            let Some(&i) = positions.get(id.as_ref()) else {
+                if open.is_some() {
+                    return Err(unsupported());
+                }
+                continue;
+            };
             if let Some((held, _, _)) = &open {
                 // An inserted footnote can have its own tracked insertions.
                 // Rejecting both removes the outer range exactly once.
-                if held != &id {
-                    let insertion = Some(ChangeType::Insertion);
-                    if selected
-                        .get(held.as_ref())
-                        .and_then(Option::as_ref)
-                        .map(|c| c.kind)
-                        != insertion
-                    {
+                if *held != i {
+                    if selected[*held].is_none_or(|outer| outer.kind != ChangeType::Insertion) {
                         return Err(unsupported());
                     }
-                    let Some(Some(inner)) = selected.get_mut(id.as_ref()) else {
-                        return Err(unsupported());
-                    };
+                    let inner = selected[i].as_mut().ok_or_else(unsupported)?;
                     if inner.kind != ChangeType::Insertion {
                         return Err(unsupported());
                     }
                     inner.found = true;
                     match xml::tag_name_local(name.as_bytes()) {
-                        b"change-start" => nested.push(id),
-                        b"change-end" if nested.pop().as_ref() == Some(&id) => {},
+                        b"change-start" => nested.push(i),
+                        b"change-end" if nested.pop() == Some(i) => {},
                         _ => return Err(unsupported()),
                     }
                     continue;
@@ -286,9 +290,7 @@ impl BodyEdits {
                     return Err(unsupported());
                 }
             }
-            let Some(Some(change)) = selected.get_mut(id.as_ref()) else {
-                continue;
-            };
+            let change = selected[i].as_mut().ok_or_else(unsupported)?;
             // Some Writer files keep deleted text in the body. Accepting
             // that range removes it, just like rejecting an insertion.
             let local = xml::tag_name_local(name.as_bytes());
@@ -317,7 +319,7 @@ impl BodyEdits {
                     restore(change.declaration, parent)?
                 },
                 (ChangeType::Insertion | ChangeType::FormatChange, b"change-start") if *direct => {
-                    open = Some((id, span, parent));
+                    open = Some((i, span, parent));
                     continue;
                 },
                 (kind, b"change-end") if kind != ChangeType::Deletion && *direct => {
@@ -374,11 +376,7 @@ impl BodyEdits {
             };
             self.replace_revision(body, span, &replacement)?;
         }
-        if open.is_some()
-            || selected
-                .values()
-                .any(|v| v.as_ref().is_none_or(|c| !c.found))
-        {
+        if open.is_some() || selected.iter().any(|v| v.as_ref().is_none_or(|c| !c.found)) {
             return Err(unsupported());
         }
         Ok(())

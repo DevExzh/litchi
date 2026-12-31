@@ -1212,12 +1212,6 @@ impl Out {
 /// leave the format of a child the view lists at depth 0 unread (PPTX
 /// slides), so the walk asks for one more level.
 fn children<'n, 'f>(node: &'n Node<'f>) -> crate::node::Children<'n, 'f> {
-    #[cfg(feature = "odt")]
-    if let Node::Odt(root) = node
-        && root.element_kind() == crate::format::odt::Kind::Document
-    {
-        return root.dump_children();
-    }
     node.view_with(ViewOptions::DEFAULT.depth(2)).children()
 }
 
@@ -1315,8 +1309,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             doc::warn(out, "dump skipped DOC styles at the batch item limit");
         }
     }
+    let document_children = || {
+        #[cfg(feature = "odt")]
+        if let Node::Odt(node) = root {
+            return node.dump_children();
+        }
+        children(root)
+    };
     // Styles first, so the body's style references resolve on replay.
-    for child in children(root) {
+    for child in document_children() {
         let child = child?;
         if child.kind() == ElementKind::Styles {
             styles(out, &child, &mut doc.styles)?;
@@ -1326,7 +1327,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             }
         }
     }
-    for child in children(root) {
+    for child in document_children() {
         let child = child?;
         if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
