@@ -15,7 +15,7 @@ use crate::path::navigate::{KindSet, Navigate};
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 
-#[derive(PartialOrd, Ord, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
 enum Scope {
     Body(usize, Option<usize>),
     Table(TableTarget),
@@ -152,7 +152,7 @@ impl Rtf {
             }
             Ok(())
         })?;
-        scopes.sort_unstable();
+        litchi_core::private::sort_by_key(&mut scopes, |s| *s);
         let package = self.package();
         let mut runs = Vec::new();
         let mut keys = Vec::new();

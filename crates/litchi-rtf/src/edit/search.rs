@@ -154,7 +154,7 @@ impl Edit {
         }
         let bytes = self.source.source_bytes().ok_or(Error::PatchConflict)?;
         if !capture.copies.is_empty() {
-            edits.sort_unstable_by_key(|e| e.0.start);
+            litchi_core::private::sort_by_key(&mut edits, |e| e.0.start);
         }
         if let Some(view) = run_transport(bytes)? {
             byte_offsets(
