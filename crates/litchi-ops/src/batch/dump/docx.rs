@@ -148,7 +148,7 @@ pub(super) fn finish(
         let stories = out
             .docx_stories
             .as_ref()
-            .map_or(0, |stories| 1 + usize::from(stories.even));
+            .map_or(0, |stories| stories.operations());
         if out.items.len() + stories
             > crate::transaction::SemanticLimits::default().max_operations()
         {
@@ -698,7 +698,7 @@ fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, mut selection: Select
 /// A retry rebuilds the ordinary commands at their new positions. Keep the
 /// original anchors when only the additional blocks failed to fit.
 pub(super) fn publish(out: &mut Out) -> Option<bool> {
-    let Some(stories) = out.docx_stories.take() else {
+    let Some(mut stories) = out.docx_stories.take() else {
         Frames::finish(out, out.items.len(), 0);
         return None;
     };
@@ -709,15 +709,10 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
         return Some(selection == Selection::All);
     }
     let limits = crate::transaction::SemanticLimits::default();
-    let even = usize::from(stories.even);
+    let operations = stories.operations();
     let ordinary = out.items.len();
     let bytes = stories.bytes();
-    if stories.even {
-        out.set(
-            "/",
-            crate::Props::new().with(Key::wire("evenAndOddHeaders"), true),
-        );
-    }
+    out.set("/", std::mem::take(&mut stories.settings));
     out.items.push(stories.item());
     // Independent blocks may follow commands for content whose parts
     // could not be imported. Check the batch grammar before testing size.
@@ -729,7 +724,7 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
     // Rebuilding without the original anchors would only increase the
     // number of items if the ordinary commands alone pass the limit.
     let fits = (selection == Selection::Anchors && ordinary > limits.max_operations())
-        || (ordinary + 1 + even <= limits.max_operations()
+        || (ordinary + operations <= limits.max_operations()
             && history::fits(out, ordinary, bytes, selection));
     if fits {
         Frames::finish(out, ordinary, bytes);

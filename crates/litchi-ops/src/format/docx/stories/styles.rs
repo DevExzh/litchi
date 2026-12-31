@@ -1,7 +1,7 @@
 //! Table looks refer to shared styles, which in turn can inherit cell
 //! properties, fonts and colours. Keep those definitions together with
 //! the tables so that Word can still evaluate the conditional formatting.
-use super::{Arc, Docx, OpcPackage, Result, admission::error, part, rt};
+use super::{Arc, Docx, OpcPackage, Result, Stories, admission::error, part, rt};
 use crate::format::docx::{nav, parts};
 use litchi_docx::styles::{Type, catalog::Catalog};
 
@@ -21,6 +21,28 @@ impl Docx {
     pub(crate) fn imported_style_ids(&self, known: &mut Vec<String>) -> Result<()> {
         if let Some(styles) = parts::styles(self)? {
             known.extend(styles.entries().iter().map(|s| s.id().to_owned()));
+        }
+        Ok(())
+    }
+}
+
+impl Stories {
+    pub(super) fn preferences(&mut self, doc: &Docx) -> Result<()> {
+        use crate::Key;
+        if self.headers || self.has_styles() {
+            let prefs = parts::source_or(doc, |p| p.preferences(), |p| p.preferences())?;
+            if self.headers && prefs.flag("evenAndOddHeaders") == Some(true) {
+                self.settings.push(Key::wire("evenAndOddHeaders"), true);
+            }
+            // Word uses the mode to position table borders and balance
+            // columns, even with identical style and section markup.
+            if self.has_styles()
+                && let Some(mode) = prefs.compatibility_mode
+                && mode != "14"
+                && litchi_docx::document::Setting::compatibility_mode(&mode).is_ok()
+            {
+                self.settings.push(Key::wire("compatibility.mode"), mode);
+            }
         }
         Ok(())
     }

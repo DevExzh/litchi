@@ -30,7 +30,7 @@ pub(crate) enum Selection {
 pub(crate) struct Stories {
     moves: moves::Moves,
     pub(crate) selection: Selection,
-    pub(crate) even: bool,
+    pub(crate) settings: Props<'static>,
     pub(crate) headers: bool,
     pub(crate) notes: [bool; 3],
     positions: VecDeque<usize>,
@@ -76,7 +76,8 @@ impl Stories {
         // The dump numbers the blocks later, in the same order. Everything
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
-        if let Some(stories) = &stories {
+        if let Some(stories) = &mut stories {
+            stories.preferences(doc)?;
             super::admission::check(&stories.props, None, &super::part("document.xml")?, None)?;
         }
         Ok(stories)
@@ -305,10 +306,6 @@ impl Stories {
                 stories.props.push(Key::wire("text"), text.to_owned());
             }
         }
-        stories.even = stories.headers
-            && parts::source_or(doc, |p| p.preferences(), |p| p.preferences())?
-                .flag("evenAndOddHeaders")
-                == Some(true);
         Ok(Some(stories))
     }
 
@@ -520,6 +517,10 @@ impl Stories {
     /// The bytes of all keys and values, with the payloads encoded.
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    pub(crate) fn operations(&self) -> usize {
+        1 + usize::from(!self.settings.is_empty())
     }
 
     pub(crate) fn has_styles(&self) -> bool {

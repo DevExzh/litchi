@@ -185,7 +185,7 @@ pub(super) fn room_for_tables(
     let (imports, bytes) = out
         .docx_stories
         .as_ref()
-        .map_or((0, 0), |s| (1 + usize::from(s.even), s.bytes()));
+        .map_or((0, 0), |s| (s.operations(), s.bytes()));
     let mut room = limits.max_operations().saturating_sub(out.items.len());
     let mut current = charge((BLANK, 0), &out.items);
     move |items, displaced| {
@@ -212,13 +212,13 @@ pub(super) fn tables_exceed(items: &[BatchItem<'_>]) -> bool {
 }
 
 /// The alternative includes all tables in the import. Reserve the
-/// ordinary commands, the optional header setting and the entire payload.
+/// ordinary commands, the optional document settings and the entire payload.
 pub(super) fn packed_fits(out: &super::Out) -> bool {
     let Some(stories) = &out.docx_stories else {
         return false;
     };
     let limits = SemanticLimits::default();
-    let imports = 1 + usize::from(stories.even);
+    let imports = stories.operations();
     if out.items.len() + imports > limits.max_operations() {
         return false;
     }

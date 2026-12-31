@@ -131,6 +131,7 @@ fn page_and_text_defaults_travel_without_producer_metadata() {
                 ("docDefaults.font", "Garamond"),
                 ("docDefaults.fontSize", "15pt"),
                 ("locale", "it-IT"),
+                ("compatibility.mode", "15"),
                 ("application", "Producer"),
                 ("template", "Personal.dotx"),
             ]),
@@ -161,16 +162,21 @@ fn page_and_text_defaults_travel_without_producer_metadata() {
             "orientation",
             "marginLeft",
             "locale",
+            "compatibility.mode",
         ] {
             let value = |f: &litchi_ops::File| {
-                f.get(if key == "locale" { "/" } else { "/section[1]" })
-                    .unwrap()
-                    .view()
-                    .format()
-                    .unwrap()
-                    .find(|p| p.key() == key)
-                    .unwrap()
-                    .to_string()
+                f.get(if matches!(key, "locale" | "compatibility.mode") {
+                    "/"
+                } else {
+                    "/section[1]"
+                })
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap()
+                .to_string()
             };
             assert_eq!(value(&source), value(&copy), "{key}");
         }
