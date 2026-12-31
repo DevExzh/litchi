@@ -39,6 +39,8 @@ mod differences;
 pub(crate) mod dump;
 mod extended;
 pub(super) mod formatting;
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(super) mod input;
 pub(crate) mod layout;
 mod plot;
 mod points;

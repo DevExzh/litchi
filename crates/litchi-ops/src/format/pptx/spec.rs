@@ -3430,29 +3430,7 @@ pub(crate) const SLIDE_READ_PROPS: &[PropSpec] =
     SLIDE_WRITE_TABLE.props.split_at(SLIDE_PROPS.len()).0;
 pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.props;
 
-/// Chart assignments: `add` builds a chart, `set` edits the
-/// title, legend, categories and category-axis title of an existing one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ChartSetter {
-    Name,
-    X,
-    Y,
-    Width,
-    Height,
-    ChartType,
-    Title,
-    Legend,
-    Categories,
-    CatTitle,
-    Data,
-    AxisTitle,
-    /// A formatting key ([`crate::format::chart::FORMAT_PROPS`]).
-    Format(crate::format::chart::FormatKey),
-    /// `series{N}`, by its zero-based number.
-    Numbered(u8),
-    /// `series{N}.name`, `.values` or `.color`, by the zero-based number.
-    Dotted(u8, crate::format::chart::SeriesField),
-}
+pub(super) use crate::format::chart::input::ChartSetter;
 const CHART_FORMAT_START: usize = CHART_PROPS.len() + 2;
 const CHART_NUMBERED_START: usize = CHART_FORMAT_START + crate::format::chart::FORMAT_PROPS.len();
 const CHART_DOTTED_START: usize =
@@ -3468,13 +3446,13 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
         let access = if index == ChartKey::Name as usize {
             Some(Access::Add(ChartSetter::Name))
         } else if index == ChartKey::X as usize {
-            Some(Access::SetAndAdd(ChartSetter::X))
+            Some(Access::SetAndAdd(ChartSetter::Geometry(0)))
         } else if index == ChartKey::Y as usize {
-            Some(Access::SetAndAdd(ChartSetter::Y))
+            Some(Access::SetAndAdd(ChartSetter::Geometry(1)))
         } else if index == ChartKey::Width as usize {
-            Some(Access::SetAndAdd(ChartSetter::Width))
+            Some(Access::SetAndAdd(ChartSetter::Geometry(2)))
         } else if index == ChartKey::Height as usize {
-            Some(Access::SetAndAdd(ChartSetter::Height))
+            Some(Access::SetAndAdd(ChartSetter::Geometry(3)))
         } else if index == ChartKey::ChartType as usize {
             Some(Access::SetAndAdd(ChartSetter::ChartType))
         } else if index == ChartKey::Title as usize {

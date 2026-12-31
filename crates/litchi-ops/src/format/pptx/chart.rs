@@ -35,16 +35,10 @@ use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 use crate::{Code, NewNode, Placement, Props, Result};
+use shared::input::{emu, text};
 
 /// The default chart frame: 1in from the top-left corner, 6in × 4in.
 const DEFAULT_BOUNDS: (i64, i64, i64, i64) = (914_400, 914_400, 5_486_400, 3_657_600);
-
-fn text(value: Option<Scalar<'_>>) -> Option<String> {
-    match value {
-        Some(Scalar::Text(value) | Scalar::Token(value)) => Some(value.to_owned()),
-        _ => None,
-    }
-}
 
 /// The chart a tree item's frame names, read from its chart part.
 pub(super) fn summary(file: &Pptx, tree: &TreeItem) -> Result<Option<Arc<Summary>>> {
@@ -150,74 +144,9 @@ impl super::node::Node<'_> {
     }
 }
 
-type ChartInput = (AddProps, Option<String>, [Option<i64>; 4]);
-
 impl Pptx {
-    fn chart_input(input: &Props<'_>) -> Result<ChartInput> {
-        let mut props = AddProps::default();
-        let mut name = None;
-        let mut geometry = [None; 4];
-        let mut assigned = shared::Assigned::default();
-        for (key, value) in shared::defaults::type_first(input) {
-            let (index, entry) = chart_assignment(key.as_str())
-                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            assigned.assign(index, entry.spec.name, key.as_str())?;
-            let entry = shared::axis::input(&entry);
-            let result = entry.prepare(Operation::Add, value, |setter, scalar| {
-                match setter {
-                    ChartSetter::X | ChartSetter::Y | ChartSetter::Width | ChartSetter::Height => {
-                        let Some(Scalar::Length(value)) = scalar else {
-                            unreachable!("chart geometry coercion")
-                        };
-                        let slot = match setter {
-                            ChartSetter::X => 0,
-                            ChartSetter::Y => 1,
-                            ChartSetter::Width => 2,
-                            _ => 3,
-                        };
-                        geometry[slot] = Some(value.emu());
-                    },
-                    ChartSetter::Name => {
-                        let value = text(scalar).unwrap_or_default();
-                        super::write::validate_text(&value)?;
-                        name = Some(value);
-                    },
-                    ChartSetter::ChartType => {
-                        props.variant =
-                            Some(shared::parse_variant(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::Title => props.title = text(scalar),
-                    ChartSetter::Legend => {
-                        props.legend =
-                            Some(shared::parse_legend(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::Categories => {
-                        props.categories = Some(shared::parse_list(
-                            &text(scalar).unwrap_or_default(),
-                            "categories",
-                        )?);
-                    },
-                    ChartSetter::Data => {
-                        props.data = Some(shared::parse_data(&text(scalar).unwrap_or_default())?);
-                    },
-                    ChartSetter::CatTitle => props.category_axis_title = text(scalar),
-                    ChartSetter::AxisTitle => props.value_axis_title = text(scalar),
-                    ChartSetter::Format(key) => props.format(key, scalar)?,
-                    ChartSetter::Numbered(number) => props.numbered_series(
-                        usize::from(number) + 1,
-                        &text(scalar).unwrap_or_default(),
-                    )?,
-                    ChartSetter::Dotted(number, field) => props.dotted_series(
-                        usize::from(number) + 1,
-                        field,
-                        &text(scalar).unwrap_or_default(),
-                    )?,
-                }
-                Ok(())
-            });
-            result.map_err(|e| e.with_property_wire(key.as_str()))?;
-        }
-        Ok((props, name, geometry))
+    fn chart_input(input: &Props<'_>) -> Result<(AddProps, shared::input::Frame)> {
+        shared::input::parse(input, chart_assignment, super::write::validate_text)
     }
 
     pub(super) fn add_chart(
@@ -237,7 +166,8 @@ impl Pptx {
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         super::write::request::Request::for_add(Kind::Chart, node.props(), limits)?;
-        let (mut props, name, geometry) = Self::chart_input(node.props())?;
+        let (mut props, frame) = Self::chart_input(node.props())?;
+        let geometry = frame.geometry;
         let source = self.editable_owner()?;
         let base = eager(&source, self.0.ooxml_limits)?;
         props.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
@@ -255,7 +185,9 @@ impl Pptx {
             .roots()
             .filter(|shape| super::steps::tree_kind(shape) == Some(Kind::Chart))
             .count();
-        let name = name.unwrap_or_else(|| format!("Chart {}", ordinal + 1));
+        let name = frame
+            .name
+            .unwrap_or_else(|| format!("Chart {}", ordinal + 1));
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
@@ -558,21 +490,9 @@ fn admit_set(
                             let summary = chart(&mut summary)?;
                             edit.format(&summary, key, name, scalar)?;
                         },
-                        ChartSetter::X
-                        | ChartSetter::Y
-                        | ChartSetter::Width
-                        | ChartSetter::Height => {
-                            let Some(Scalar::Length(length)) = scalar else {
-                                unreachable!("chart geometry coercion")
-                            };
-                            let slot = match setter {
-                                ChartSetter::X => 0,
-                                ChartSetter::Y => 1,
-                                ChartSetter::Width => 2,
-                                _ => 3,
-                            };
-                            geometry[slot] = Some(length.emu());
-                        },
+                        ChartSetter::Geometry(i) => geometry[usize::from(i)] = emu(scalar),
+                        #[cfg(feature = "docx")]
+                        ChartSetter::Alt => unreachable!("chart set admission"),
                         ChartSetter::Name => {
                             unreachable!("chart set admission")
                         },
