@@ -105,8 +105,24 @@ a name, type or binary layout number. For example, `Title Slide`,
 on its own to change an existing slide's title. Litchi restores a missing
 title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
-manual line break (a vertical tab). PPT dumps
-restore the slide size, slide names, layouts and backgrounds, and the first
+manual line break (a vertical tab).
+
+Use `duplicateFrom=1` to copy the first slide. You can also supply a
+compatible `layout`, `title` and `text` to change the copy’s layout, title
+and first body or subtitle. On a Blank or Title Only copy without a body
+slot, `text` adds a separate placeholder below existing text when space
+allows. Set the name, timing, visibility or background separately on the copy.
+
+Litchi cannot yet duplicate PPT slides saved by PowerPoint 2007 or later,
+or slides with notes, pictures or embedded objects. Duplicate those slides
+in PowerPoint. If a copy fails, `--unsupported warn` adds no slide.
+
+Removing a slide also removes its entries from custom shows. A jump to a
+deleted slide goes to the next surviving slide. If there is no next slide,
+the jump becomes inactive. Warnings identify the show or hyperlink and
+the affected slides.
+
+PPT dumps restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
 uniform text formatting. Shapes, text boxes and connectors that stand
 directly on a slide keep their place in the stacking order, and connectors
@@ -180,9 +196,30 @@ In PPT, `border.*` can restyle existing divider lines only.
 Position the table with `x` and `y`. Set `colWidths=2in,1in` and
 `rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
 equal rows. An overall `width` or `height` divides that dimension evenly.
-Choose one sizing method per axis. PPT dumps restore plain table grids
-and text after the other drawings. Merged tables and tables with literal
-commas or semicolons in their cells are skipped with a warning.
+Choose one sizing method per axis. PPT dumps restore plain tables before
+pictures and merged tables afterward. This can change the order of
+overlapping tables. A warning identifies omissions, including tables
+with literal commas or semicolons in their cells. A connector attached
+to a drawing prevents merge replay on that slide. A free connector
+leaves merges intact.
+
+On a top-level native PPT table, inserting a row or column inside a
+merged cell extends it. A new row takes the following row’s height and
+a new column shares the existing table width unless you give a size.
+A new row copies horizontal merges from the following row, or the last
+row when appending. A new column copies vertical merges in the same
+way. New cells inherit the formatting of the neighboring cell’s final
+paragraph mark. Only visible cells can take seed text. With `--unsupported warn`, a
+covered `c2` leaves the other seeds intact. If any cell in a new column
+is covered, the whole `text` assignment is skipped.
+
+Removing a row or column shortens a merge. Deleting the row or column
+that holds its first cell clears its text and resets the exposed cell’s
+formatting. Each remaining row and column must still have a cell starting
+there. PowerPoint opens a rotated binary table as a
+group of shapes. Remove rotations and flips and ungroup the table
+before editing its grid. If PowerPoint stored a second copy of the grid
+inside the table, edit that table in PowerPoint.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
@@ -254,6 +291,58 @@ Reads show `objectType`, `progId`,
 slide's `embedded_part` method to read or export the embedded part.
 Litchi never activates the program or follows external object links.
 Removing the frame keeps parts still used by other drawings.
+
+## 3D models in PPTX
+
+Add a `model3d` to a slide with a local binary glTF 2.0 file or a base64
+data URI in `src` (alias `path`). Use a self-contained GLB with an embedded
+binary buffer. External buffers and images must be packed into the GLB
+before adding it. Supply a `preview` image for viewers
+without 3D support. A new model defaults to a plain placeholder image
+and a centered 10 cm square. Adding a model or replacing its source fits
+the default scene to the frame using the bounds of its mesh positions
+and node transforms. If the bounds are missing, export the GLB again
+with minimum and maximum values for each position accessor.
+
+Use triangle surfaces. PowerPoint can leave points, lines and surfaces
+seen edge-on invisible. Rotate a flat model to face the camera. If the
+origin is far from the mesh, recenter the mesh before export. Export
+without Draco, meshopt compression or mesh quantisation to avoid problems
+when PowerPoint saves a PDF. Positions, normals and tangents need floating-point
+values. Texture coordinates can also use unsigned bytes or unsigned shorts.
+For WebP or KTX2 textures, include a PNG or JPEG fallback in each texture's
+`source` field. This also applies to diffuse and specular glossiness maps.
+Litchi checks image signatures for the textures PowerPoint uses. It does
+not decode the entire image.
+
+For skinned models, the frame encloses the mesh bounds transformed by each
+joint. Strong bends or distant unused joints can leave extra space around
+the model. Export inverse bind matrices as dense arrays.
+
+```sh
+litchi add deck.pptx "/slide[1]" --type model3d --prop src=triangle.glb --prop preview=triangle.png --prop name=Triangle --prop width=8cm --prop height=6cm
+litchi set deck.pptx "/slide[1]/model3d[1]" --prop x=2cm --prop y=1cm --prop rotation=30,45,0
+litchi query deck.pptx model3d
+litchi remove deck.pptx "/slide[1]/model3d[1]"
+```
+
+`rotation` sets the X, Y and Z angles in degrees. Omitted trailing angles
+become zero. Use `rotx`, `roty` or `rotz` to change individual axes.
+When changing the model or its orientation, supply a matching `preview`
+to update the picture. Litchi keeps the existing image if you omit it.
+
+Changing `width` or `height` scales the view with the shorter side of the
+frame, keeping the model's zoom. `get` shows the viewport size as
+`viewportSz`. A dump uses this property on `add` to restore a custom zoom.
+
+Set `alt` to describe the model and its preview for screen readers.
+`get` and `query` show the frame, rotation and alternative text. Ungroup
+models in PowerPoint to address them individually. The fallback occupies
+a `picture` position. Edit the model through its `model3d` path to keep
+both representations together. A dump includes the embedded media for
+replay and warns when a model cannot be restored. Replay rebuilds the
+camera, lighting, scale and offset. A warning identifies slides whose
+scene settings may change.
 
 ## Slide zooms in PPTX
 
@@ -855,7 +944,8 @@ color or `none`, when present. Picture placement and opacity edits use
 the visible fill. New tiles use a top-left origin, and changing only the
 opacity keeps the origin of the current tiles. LibreOffice may
 center tiles when opening a PPT file. Use `none` to follow the master
-again on a slide or disable the fill on a master. The page needs a
+again on a slide or disable the fill on a master. Setting a local fill
+creates a missing slide background rectangle. A master needs an existing
 background rectangle.
 Earlier content remains recoverable in the incremental save.
 

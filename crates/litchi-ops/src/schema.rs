@@ -170,6 +170,15 @@ impl Schema {
 /// Only tables declared with aliases appear here; a new aliased table adds
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
+    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "docx", feature = "pptx"))]
+    if canonical == "chart"
+        && matches!(
+            adapter.format(),
+            FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Pptx | FileFormat::Docx
+        )
+    {
+        return crate::format::chart::REFERENCE_ALIASES;
+    }
     // These adapters share equation input normalization. The spelling
     // applies to writes only and does not alias spreadsheet cell formulas.
     #[cfg(any(
@@ -250,6 +259,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Pptx {
         return match canonical {
             "presentation" => crate::format::pptx::SETTINGS_ALIASES,
+            "model3d" => const { &crate::format::pptx::model3d::TABLE.prop_aliases() },
             "zoom" => const { &crate::format::pptx::zoom::TABLE.prop_aliases() },
             "shape" | "placeholder" => crate::format::pptx::SHAPE_PROP_ALIASES,
             "ole" => crate::format::pptx::OLE_ALIASES,

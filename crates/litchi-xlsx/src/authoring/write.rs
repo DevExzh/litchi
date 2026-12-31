@@ -337,6 +337,7 @@ pub fn write_to_with_parts<W: Write>(
             workbook,
             objects.workbook_code_name.as_deref(),
             objects.calculation_mode,
+            objects.full_calculation_on_load,
             &external_ids,
             &pivot_caches,
         )
@@ -520,6 +521,7 @@ fn workbook_xml(
     workbook: &Workbook,
     code_name: Option<&str>,
     calculation_mode: crate::calculation_properties::Mode,
+    full_calculation_on_load: bool,
     external_ids: &[String],
     pivot_caches: &str,
 ) -> String {
@@ -606,6 +608,9 @@ fn workbook_xml(
         xml.push_str("</definedNames>");
     }
     xml.push_str("<calcPr calcId=\"191029\"");
+    if full_calculation_on_load {
+        xml.push_str(" fullCalcOnLoad=\"1\"");
+    }
     if calculation_mode != crate::calculation_properties::Mode::Automatic {
         let _ = write!(xml, " calcMode=\"{}\"", calculation_mode.xml_name());
     }
@@ -685,8 +690,10 @@ fn font_body(xml: &mut String, font: &Font, run: bool, scheme: Scheme) {
     if font.color != Color::Auto {
         let _ = write!(xml, "<color{}/>", color_attributes(&font.color));
     }
-    let tag = if run { "rFont" } else { "name" };
-    let _ = write!(xml, "<{tag} val=\"{}\"/>", escape(&font.name));
+    if !font.name.is_empty() {
+        let tag = if run { "rFont" } else { "name" };
+        let _ = write!(xml, "<{tag} val=\"{}\"/>", escape(&font.name));
+    }
     if font.family != 0 {
         let _ = write!(xml, "<family val=\"{}\"/>", font.family);
     }
