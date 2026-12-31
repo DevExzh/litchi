@@ -1,7 +1,8 @@
 //! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
 use crate::BatchMode;
-use crate::batch::dump::odt::toc::{Cache, large_comment};
+use crate::batch::dump::odt::toc::{Cache, large_comment, room};
+use crate::batch::dump::odt::{drawing, group_inlines, grouped_charge};
 use crate::batch::dump::trial::{self, Uncertain};
 use crate::format::odt::write::coalesce::starts_outline;
 
@@ -24,7 +25,7 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
         out.set("/", settings);
         out.items.len() - 1
     };
-    if out.marks.packs() || fits_with_metadata(out) {
+    if out.marks.packs() || fits_with_metadata(out, out.items.len()) {
         return;
     }
     let mut ranks = vec![0; out.items.len()];
@@ -63,8 +64,22 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
         }
         return out.items.truncate(keep.max(required));
     }
-    if fits_with_metadata(out) {
+    out.items
+        .truncate(SemanticLimits::default().max_operations().max(required));
+    if out.items.len() == required || fits_with_metadata(out, required) {
         return;
+    }
+    // Here every command has its own best-effort snapshot. Atomic
+    // publication only combines these edits. Oversized fields still
+    // need the writer's grouped XML checks in both modes.
+    if !out.marks.atomic_only
+        && !out.items.iter().any(starts_outline)
+        && retained(&mut out.items.iter()) != usize::MAX
+    {
+        if let Some(end) = trial::odt_prefix(&out.items, required) {
+            return out.items.truncate(end);
+        }
+        out.marks.atomic_only = true;
     }
     let mut ranks = vec![0; required];
     ranks.extend(1..=(out.items.len() - required) as u32);
@@ -134,27 +149,47 @@ fn give_up_best_effort(out: &mut Out, ranks: &[u32]) -> bool {
     out.marks.atomic_only
 }
 
-// The combined body has only plain paragraphs and headings. Their full
-// text is a poor measure of the packages retained by a metadata edit.
-// Leave room for both snapshots even with the compressed estimate.
-fn fits_with_metadata(out: &Out) -> bool {
-    if certainly_fits(&out.items) {
+// Only move body text when the complete sequence then fits. Comments
+// and breaks already follow the runs they address, and stay behind them.
+fn fits_with_metadata(out: &mut Out, required: usize) -> bool {
+    let limits = SemanticLimits::default();
+    if out.items.len() > limits.max_operations() {
+        return false;
+    }
+    let mut estimate = Estimate::default();
+    // The sketch charges the current order. Only contiguous appends
+    // after an outline trigger can share a best-effort publication.
+    if estimate.required(&out.items) {
         return true;
     }
-    let limits = SemanticLimits::default();
-    let mut estimate = Estimate::default();
-    out.marks.blocks.combined
-        && out.items.len() <= limits.max_operations()
-        && estimate.required(&out.items)
-        && estimate.total <= limits.max_snapshot_bytes() / 2
+    if estimate.total == usize::MAX || drawing::gives_way(out) {
+        return false;
+    }
+    let (body, tail) = out.items.split_at(required);
+    if grouped_charge(body, tail) <= limits.max_snapshot_bytes() {
+        let tail = out.items.split_off(required);
+        group_inlines(out, 1);
+        out.items.extend(tail);
+        return true;
+    }
+    false
 }
 
+#[cfg(test)]
 /// The wire item limit counts the declaration. Staging applies within an
 /// edit, so charging all the payloads together also covers grouped appends.
 pub(in crate::batch::dump::odt) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
     let limits = SemanticLimits::default();
     items.len() <= limits.max_operations()
         && retained(&mut items.iter()) <= limits.max_snapshot_bytes()
+}
+
+/// Whether the estimates let a replay take the commands in both modes.
+pub(in crate::batch::dump::odt) fn fits<'a>(
+    items: impl Iterator<Item = &'a BatchItem<'static>> + Clone,
+) -> bool {
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    retained(&mut items.clone()) <= limit || room::charge(items) <= limit
 }
 
 /// Allow for the entire compressed package before and after each command.
@@ -182,9 +217,10 @@ impl Estimate {
             return true;
         }
         if retained == usize::MAX {
+            self.total = retained;
             return false;
         }
-        self.total = super::super::toc::room::charge(items);
+        self.total = room::charge(items);
         self.total <= limits.max_snapshot_bytes()
     }
 

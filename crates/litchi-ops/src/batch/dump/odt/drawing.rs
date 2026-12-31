@@ -4,6 +4,7 @@ use super::super::{BatchItem, Command, ElementKind, Node, Out, Result};
 use crate::format::odt::write::drawing;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::media::authoring::Format;
+use litchi_odt::body::Attribute;
 use std::collections::HashMap;
 
 const MAX_PAYLOAD: usize = 8 * 1024 * 1024;
@@ -65,7 +66,7 @@ impl Frames {
         let native = node.as_odt()?;
         let child = native.leaf()?;
         let path = child
-            .attribute(litchi_odt::body::Attribute::Href)
+            .attribute(Attribute::Href)
             .and_then(|s| litchi_odf_common::package::resolve_package_path(&s).ok());
         let (format, len, src) = match path.as_ref().and_then(|p| self.seen.get_mut(p)) {
             Some(Picture::Unsupported) => return None,
@@ -139,12 +140,38 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
             warn(out);
             continue;
         }
-        let Some((format, partial)) = child.as_odt().and_then(drawing::dump_format) else {
+        let (format, partial) = if let Some((format, partial)) =
+            child.as_odt().and_then(drawing::dump_format)
+        {
+            (Some(format), partial)
+        } else if out.marks.blocks.heading_inlines
+            && kind == ElementKind::TextBox
+            && let Some(leaf) = child.as_odt().and_then(|n| n.leaf())
+            && let Some(parent) = leaf.parent()
+            && !parent.needs_frame_context()
+            && match parent.attribute(Attribute::AnchorType).as_deref() {
+                Some("as-char") => !parent.relative_extent(true) && !parent.relative_extent(false),
+                // Word also marks fixed-size text boxes as scalable.
+                // Preserve their explicit size and paragraph anchor.
+                Some("paragraph") => {
+                    parent.attribute(Attribute::Width).is_some()
+                        && parent.attribute(Attribute::Height).is_some()
+                        && !parent.frame_style().missing
+                },
+                _ => false,
+            }
+        {
+            super::metadata::warn(
+                out,
+                "dump kept the text box in an ODT heading without its internal structure, relative sizing or full formatting",
+                None,
+            );
+            (None, false)
+        } else {
             out.skip(frame);
             return Ok(());
         };
-        let mut props =
-            out.props_from(&child, kind, Command::Add, &["src", "text"], Some(format))?;
+        let mut props = out.props_from(&child, kind, Command::Add, &["src", "text"], format)?;
         if kind == ElementKind::TextBox {
             props.push(crate::Key::wire("text"), super::super::text(&child)?);
         }

@@ -26,6 +26,9 @@ pub(in crate::batch::dump) enum Cache {
     /// Without the outline, but its lines are in the text. `last`: the dump
     /// without an index has no more room, so take this one.
     Only { last: bool },
+    /// Publish long, independent text after the comments. Keep the
+    /// previous charge for the comparison if this also runs out of space.
+    Late { rival: usize },
     /// The same commands as without an index, with the checks of their own.
     /// `rival` is the charge of the dump before, to compare the body with.
     Main { rival: usize },
@@ -36,6 +39,9 @@ pub(in crate::batch::dump) struct Plan {
     indexes: Vec<(Range<usize>, Props<'static>, usize)>,
     pending: Vec<BatchItem<'static>>,
     bookmarks: Vec<BatchItem<'static>>,
+    pub(super) late: Vec<(String, String)>,
+    // Pending command, heading path and source of its inline children.
+    rich: Vec<(usize, String, crate::format::odt::BlockRef)>,
     headings: usize,
     anchor: usize,
     cache: Cache,
@@ -200,8 +206,31 @@ impl Plan {
                 ));
                 return Ok(true);
             }
-            let lost = leaf.heading_omissions();
-            if !lost.is_empty() && !matches!(self.cache, Cache::Main { .. } | Cache::Only { .. }) {
+            let mut lost = leaf.heading_omissions();
+            if matches!(self.cache, Cache::Keep | Cache::Omit { .. })
+                // Field results may have no addressable run. Preserve
+                // the entire plain title when their positions are unknown.
+                && !lost.contains(&"fields or other inline content")
+                // Word wraps note references in styled spans. The body
+                // index exposes the note at the heading's insertion point.
+                && leaf.children().any(|n| {
+                    matches!(n.kind(), Kind::Footnote | Kind::Endnote | Kind::Frame)
+                })
+                && let Some(source) = node.as_odt().and_then(|n| n.block_ref())
+            {
+                self.rich.push((
+                    self.pending.len(),
+                    format!("/body/h[{}]", self.headings + 1),
+                    source,
+                ));
+                lost.retain(|kind| !matches!(*kind, "notes" | "pictures or frames"));
+            }
+            if !lost.is_empty()
+                && !matches!(
+                    self.cache,
+                    Cache::Main { .. } | Cache::Late { .. } | Cache::Only { .. }
+                )
+            {
                 warnings.push(Error::new(
                     Code::UnsupportedProperty,
                     format!(
@@ -224,9 +253,7 @@ impl Plan {
                 .filter(|n| n.kind() == Kind::Bookmark)
                 .filter_map(|n| n.attribute(Attribute::Name))
             {
-                if name.len() <= super::marks::MAX_TEXT
-                    && (name.starts_with("_Toc") || name.starts_with("__RefHeading__"))
-                {
+                if index_target(&name) {
                     let mut mark = item(
                         "bookmark",
                         Props::new().with(Key::wire("name"), name.into_owned()),
@@ -252,6 +279,11 @@ impl Plan {
         }
         Ok(false)
     }
+}
+
+pub(super) fn index_target(name: &str) -> bool {
+    name.len() <= super::marks::MAX_TEXT
+        && (name.starts_with("_Toc") || name.starts_with("__RefHeading__"))
 }
 
 fn operations() -> usize {
@@ -281,16 +313,47 @@ pub(super) fn finish(out: &mut Out) {
             skipped(&mut out.warnings, ordinal);
         }
     }
+    // Only a paragraph with one plain text child can wait. A comment
+    // starting elsewhere might still depend on its run boundary.
+    if let Cache::Late { rival } = plan.cache {
+        if plan.late.is_empty()
+            || out.items.iter().any(|item| {
+                item.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("endParagraph")).is_some())
+            })
+        {
+            out.marks.retry = Some(Cache::Main { rival });
+            return;
+        }
+        for (path, text) in plan.late {
+            let mut rest = text.as_str();
+            while !rest.is_empty() {
+                if out.items.len() >= operations() {
+                    out.marks.retry = Some(Cache::Main { rival });
+                    return;
+                }
+                let (part, tail) = rest.split_at(rest.floor_char_boundary(1024));
+                out.add(
+                    &path,
+                    super::ElementKind::Run,
+                    Props::new().with(Key::wire("text"), part.to_owned()),
+                );
+                rest = tail;
+            }
+        }
+    }
     let before = out.items.len();
     let (cache, cached) = (plan.cache, plan.cached);
     let room = match cache {
-        Cache::Main { .. } | Cache::Only { .. } => 0,
+        Cache::Main { .. } | Cache::Late { .. } | Cache::Only { .. } => 0,
         _ => operations().saturating_sub(before),
     };
     // Keep wire order: an empty index and the following heading can
     // share an anchor. Spare slots go to indexes, then to bookmarks.
     let mut indexes = room.saturating_sub(plan.headings);
-    for (item, origin) in plan.pending.into_iter().zip(&mut plan.origins) {
+    plan.rich.reverse();
+    for (index, (item, origin)) in plan.pending.into_iter().zip(&mut plan.origins).enumerate() {
         if origin.0 != 0 {
             if indexes == 0 {
                 skipped(&mut out.warnings, origin.0);
@@ -298,6 +361,11 @@ pub(super) fn finish(out: &mut Out) {
                 continue;
             }
             indexes -= 1;
+        }
+        if plan.rich.last().is_some_and(|e| e.0 == index)
+            && let Some((_, path, source)) = plan.rich.pop()
+        {
+            out.marks.blocks.heading(source, path, out.items.len());
         }
         out.items.push(item);
     }
@@ -316,7 +384,7 @@ pub(super) fn finish(out: &mut Out) {
         // Without cached lines, any part of the outline is a gain.
         Cache::Keep => !cached || kept >= planned,
         Cache::Omit { .. } => kept >= planned,
-        Cache::Only { .. } | Cache::Main { .. } => true,
+        Cache::Only { .. } | Cache::Late { .. } | Cache::Main { .. } => true,
     };
     let all = before <= operations();
     let large = out.items.iter().any(large_comment);
@@ -330,6 +398,17 @@ pub(super) fn finish(out: &mut Out) {
             Cache::Keep if cached || !all => Some(Cache::Omit { all }),
             Cache::Omit { all: false } if kept > 0 => None,
             Cache::Keep | Cache::Omit { .. } => Some(Cache::Only { last: false }),
+            Cache::Only { last: false }
+                if !large
+                    && before < operations()
+                    && out.marks.published > 0
+                    && out.marks.blocks.is_empty() =>
+            {
+                Some(Cache::Late {
+                    rival: room::charge(&out.items),
+                })
+            },
+            Cache::Late { rival } => Some(Cache::Main { rival }),
             Cache::Only { last: false } => Some(Cache::Main {
                 rival: if all && !large {
                     room::charge(&out.items)
