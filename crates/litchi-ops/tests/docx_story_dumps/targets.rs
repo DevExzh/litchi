@@ -74,7 +74,19 @@ fn word_tables_keep_an_existing_font_language_normal_and_custom_styles() {
         for mode in BOTH {
             let (file, warnings) = checked(&target, dump.items(), mode);
             let styles = xml(&file, STYLES);
-            assert!(styles.starts_with(before.rsplit_once("</").unwrap().0));
+            let definitions = before
+                .rsplit_once("docDefaults>")
+                .unwrap()
+                .1
+                .rsplit_once("</")
+                .unwrap()
+                .0;
+            assert!(styles.contains(definitions));
+            for token in ["Georgia", "de-DE", "FF0000"] {
+                if before.contains(token) {
+                    assert!(styles.contains(token));
+                }
+            }
             assert!(file.get("/styles/TableGrid").is_ok());
             assert_eq!(xml(&file, MAIN).matches("</w:tbl>").count(), 2);
             if before.contains("FF0000") {
@@ -208,5 +220,46 @@ fn appended_run_addresses_survive_a_small_staging_window_and_wrapped_blocks() {
         assert!(xml.contains(prefix));
         assert_eq!(xml.matches(">Added<").count(), 60);
         assert_eq!(xml.matches("</w:tbl>").count(), 2);
+    }
+}
+
+#[test]
+fn missing_font_and_spacing_do_not_replace_the_target_language() {
+    let target = modify(&blank(), STYLES, |s| {
+        let start = s.find("<w:docDefaults>").unwrap();
+        let end = s.find("</w:docDefaults>").unwrap() + "</w:docDefaults>".len();
+        format!(
+            r#"{}<w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="de-DE"/></w:rPr></w:rPrDefault></w:docDefaults>{}"#,
+            &s[..start],
+            &s[end..]
+        )
+    });
+    let source = super::styles::styled()
+        .set(
+            "/",
+            Props::from_wire([
+                ("docDefaults.font", "Georgia"),
+                ("docDefaults.spaceAfter", "9pt"),
+                ("locale", "en-GB"),
+            ]),
+        )
+        .unwrap();
+    for mode in BOTH {
+        let (copy, _) = checked(&target, source.dump().unwrap().items(), mode);
+        for (key, text) in [
+            ("docDefaults.font", "Georgia"),
+            ("docDefaults.spaceAfter", "9pt"),
+            ("locale", "de-DE"),
+        ] {
+            let saved = copy
+                .get("/")
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .map(|p| p.to_string());
+            assert_eq!(saved.as_deref(), Some(text), "{key}");
+        }
     }
 }
