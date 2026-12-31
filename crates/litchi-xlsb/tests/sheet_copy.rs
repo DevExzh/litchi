@@ -76,3 +76,69 @@ fn copied_local_names_target_their_own_sheet_after_replay() {
         source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn copied_excel_objects_have_their_own_parts_and_tables() {
+    let copy = |data: &[u8], source| {
+        let book = litchi_xlsb::Package::from_bytes(data).unwrap();
+        let mut edit = book.edit().unwrap();
+        edit.copy_sheet(
+            Position::new(source),
+            Position::new(0),
+            "Budget".into(),
+            State::Visible,
+        )
+        .unwrap();
+        edit.commit().unwrap().into_package()
+    };
+    let values = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let result = copy(values, 1);
+    let book = result.workbook().unwrap();
+    let original = book.tables_on_sheet(1)[0];
+    let added = book.tables_on_sheet(0)[0];
+    assert_ne!(added.id, original.id);
+    assert_ne!(added.display_name, original.display_name);
+    assert_eq!(added.columns, original.columns);
+    let merged = copy(values, 2);
+    let book = merged.workbook().unwrap();
+    assert_eq!(book.worksheet(0).unwrap().merged_cells().len(), 1);
+
+    let objects = copy(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsb"),
+        0,
+    );
+    let book = objects.workbook().unwrap();
+    assert_eq!(book.sheet_drawing(0).unwrap().drawing.anchors.len(), 2);
+    let count = book.worksheet(0).unwrap().conditional_formattings().len();
+    assert!(count > 0);
+    assert_eq!(
+        count,
+        book.worksheet(1).unwrap().conditional_formattings().len()
+    );
+
+    let charts = copy(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsb"),
+        0,
+    );
+    let mut links = Vec::new();
+    for part in charts
+        .opc_package()
+        .iter_parts()
+        .filter(|p| p.content_type() == litchi_opc::constants::content_type::DML_CHART)
+    {
+        let xml = charts
+            .opc_package()
+            .get_part(part.partname())
+            .unwrap()
+            .blob();
+        for name in ["Budget", "Line_013"] {
+            if String::from_utf8_lossy(xml).contains(&format!("{name}!$B$2:$B$6")) {
+                links.push(name);
+            }
+        }
+    }
+    links.sort_unstable();
+    assert_eq!(links, ["Budget", "Line_013"]);
+}
