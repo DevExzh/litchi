@@ -41,7 +41,9 @@ impl Deletion {
             C::Bold(value) => self.format.bold = Some(value),
             C::Italic(value) => self.format.italic = Some(value),
             C::Plain => self.format = LinkFormat::default(),
-            C::DeletedRevisionAuthor(value) | C::RevisionAuthor(value) => self.author = Some(value),
+            C::DeletedRevisionAuthor(value) | C::RevisionAuthor(value) => {
+                self.author = (value >= 0).then_some(value);
+            },
             C::DeletedRevisionDate(value)
             | C::RevisionDate(value)
             | C::Unknown("deldttm", Some(value)) => self.date = Some(value),

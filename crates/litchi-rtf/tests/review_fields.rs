@@ -73,3 +73,13 @@ fn deleted_fields_inside_an_instruction_cannot_contribute_cached_operands() {
     );
     assert_eq!(file.to_bytes().unwrap(), s);
 }
+
+#[test]
+fn a_missing_author_on_a_deleted_field_does_not_block_the_document() {
+    let s = br"{\rtf1 A{\field{\*\fldinst {\deleted\revauthdel-1 DATE}}{\fldrslt Old}}B}";
+    let p = Package::from_bytes(s).unwrap();
+    assert_eq!(p.text(), "AB");
+    assert_eq!(p.revisions()[0].content, "Old");
+    assert!(!p.tolerance_report().is_clean());
+    assert_eq!(p.to_bytes().unwrap(), s);
+}
