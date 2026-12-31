@@ -105,7 +105,7 @@ pub(crate) struct TextProvenance {
     pub(crate) cell_annotations: Vec<usize>,
     pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
     pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
-    pub(crate) pending_deleted_mark: Option<usize>,
+    pub(crate) pending_deleted_mark: Option<(usize, Option<usize>)>,
     pub(crate) deleted_table_marks: Vec<usize>,
     /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
     pub(crate) deleted_breaks: Vec<(usize, usize, usize)>,

@@ -233,3 +233,13 @@ fn deleted_mark_before_a_table_does_not_join_text_across_cells() {
         );
     }
 }
+
+#[test]
+fn an_inserted_then_deleted_mark_still_separates_a_table() {
+    for mark in [r"\deleted\revised\par\ltrrow", r"\revised\deleted\par"] {
+        let input = format!(r"{{\rtf1 Before{{{mark}}}{}\pard After\par}}", row("Cell"));
+        let file = open_bytes(input.as_bytes()).unwrap();
+        assert_eq!(file.view(Mode::Text).unwrap(), "Before\nCell\nAfter\n");
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}

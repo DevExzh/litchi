@@ -142,8 +142,14 @@ impl<'a> Parser<'a> {
                             && self.current_state()?.revision_type
                                 == Some(crate::RevisionType::Deletion)
                         {
+                            let state = self.current_state()?;
+                            let owner = if state.revision_overlap {
+                                None
+                            } else {
+                                state.revision_event_id
+                            };
                             self.text_provenance.pending_deleted_mark =
-                                self.current_state()?.revision_event_id;
+                                Some((self.body_text_len, owner));
                         }
                         text_buffer.push(b'\n');
                     }

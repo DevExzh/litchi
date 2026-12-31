@@ -14,30 +14,33 @@ impl<'a> Parser<'a> {
     // the text on opposite sides of a table. Keep a structural separator
     // and identify the deletion that owns the mark for Word conversion.
     fn separate_table(&mut self) -> crate::Result<()> {
-        let Some(event) = self.text_provenance.pending_deleted_mark.take() else {
+        let Some((position, event)) = self.text_provenance.pending_deleted_mark.take() else {
             return Ok(());
         };
-        let Some(index) = self.revision_event_indices.get(event).copied().flatten() else {
-            return Ok(());
-        };
-        let Some(mark) = self.revisions.get(index) else {
-            return Ok(());
-        };
-        if mark.position == self.body_text_len
-            && mark.content.ends_with('\n')
+        if position == self.body_text_len
             && self.body_text_len > self.body_after_last_paragraph_break
             && let Some(last) = self.blocks.last()
         {
             let separator =
                 super::StyleBlock::new(Cow::Borrowed("\n"), last.formatting, last.paragraph);
             self.body_boundaries.push(crate::story::Boundary::new(
-                mark.position,
+                position,
                 crate::text::Break::Paragraph,
             ));
             self.body_paragraph_breaks += 1;
             self.body_text_len += 1;
             self.body_after_last_paragraph_break = self.body_text_len;
-            self.text_provenance.deleted_table_marks.push(index);
+            // Overlapping marks have no surviving revision on either
+            // decision, but their table still needs a layout boundary.
+            if let Some(index) =
+                event.and_then(|id| self.revision_event_indices.get(id).copied().flatten())
+                && self
+                    .revisions
+                    .get(index)
+                    .is_some_and(|mark| mark.content.ends_with('\n'))
+            {
+                self.text_provenance.deleted_table_marks.push(index);
+            }
             self.prepare_body_block_push()?;
             self.push_body_block(separator)?;
         }
