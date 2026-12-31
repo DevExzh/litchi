@@ -17,15 +17,12 @@ impl Edit {
         if self.operations >= self.limits.max_operations() {
             return None;
         }
-        let changed = match &mut self.pending {
-            super::RunState::XlsCells(run) => {
+        let changed = match (&mut self.pending, &self.current) {
+            (super::RunState::XlsCells(run), File::Xls(_)) => {
                 let plan = run.cell_plan(&target, props, &self.limits).ok()??;
                 run.stage_input(plan, index)?
             },
-            super::RunState::Idle => {
-                let File::Xls(file) = &self.current else {
-                    return None;
-                };
+            (super::RunState::Idle, File::Xls(file)) => {
                 if file.signature() != crate::format::signature::Signature::Unsigned {
                     return None;
                 }
