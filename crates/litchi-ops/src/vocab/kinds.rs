@@ -124,7 +124,7 @@ element_kinds! {
     Paragraph => "paragraph",
     /// The `permEnd` element (docx).
     PermEnd => "permEnd",
-    /// The `permStart` element (docx).
+    /// The `permStart` element (docx, rtf).
     PermStart => "permStart",
     /// The `picture` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Picture => "picture",

@@ -2151,7 +2151,7 @@ pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 /// `template` (string): footer, header, metadata in doc, docx, pages, ppt, pptx, xls, xlsb, xlsx.
 pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
 
-/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, connector, drawing, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, ruby, run, sdt, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, connector, drawing, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, permStart, placeholder, reply, revision, ruby, run, sdt, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TEXT: PropKey<Text> = PropKey::new("text");
 
 /// `textAnchor` (string): textbox in docx.
@@ -8851,9 +8851,13 @@ pub mod perm_start {
     /// Declared by docx.
     pub const ED_GRP: PropKey<tokens::perm_start::EdGrp> = PropKey::new("edGrp");
 
-    /// `id` (int), scoped to the `permStart` element.
-    /// Declared by docx.
+    /// `id` (int | string), scoped to the `permStart` element.
+    /// Declared by docx, rtf.
     pub const ID: PropKey<i64> = PropKey::new("id");
+
+    /// `text` (string, read only), scoped to the `permStart` element.
+    /// Declared by rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
 }
 
 /// The `pgBorders.*` properties.
@@ -16373,6 +16377,12 @@ pub mod rtf {
         /// `strike` in `rtf`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod perm_start {
+        use super::super::*;
+        /// `id` in `rtf`'s `permStart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
     }
     pub mod picture {
         use super::super::*;
