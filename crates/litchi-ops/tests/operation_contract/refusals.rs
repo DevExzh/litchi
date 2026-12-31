@@ -142,27 +142,15 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     };
     match (verb, element, context) {
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        ("get", "paragraph", "table-cell-paragraphs") => {
-            grid().get(format!("{cell}/p[1]").as_str()).map(drop)
-        },
+        ("set", "cell", "table-cell-find-replace") => rejected_batch(
+            &grid(),
+            r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"find":"A","replace":"X"}}]"#,
+        ),
         ("set", "cell", "nested-table-cells") => change(
             &grid(),
             &format!("{cell}/tbl[1]/tr[1]/tc[1]"),
             &["text=New"],
         ),
-        ("set", "cell", "native-source-closure") => {
-            let reset = br"{\rtf1\ansi\trowd\cellx1000\pard\intbl A\par\pard\intbl B\cell\row}";
-            let text = change(&open_bytes(reset.as_slice()).unwrap(), cell, &["text=New"]);
-            let formatting = change(&grid(), cell, &["valign=center"]);
-            assert_eq!(
-                text.as_ref().unwrap_err().code(),
-                formatting.unwrap_err().code()
-            );
-            text
-        },
-        ("set", "table", "native-table-structure") => {
-            change(&grid(), "/body/tbl[1]", &["align=center"])
-        },
         ("set", "hyperlink", "native-field-editor") => {
             let f = add(
                 &file,

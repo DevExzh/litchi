@@ -64,6 +64,9 @@ impl Parser<'_> {
             .then(|| self.token_start(index))
             .flatten()
         });
+        if self.cell_edits {
+            self.cell_boundary(Edge::Mark);
+        }
         self.text_provenance
             .push_cell((table, row, cell), StorySource { text, terminator });
     }
@@ -171,5 +174,144 @@ impl Parser<'_> {
         let terminator = terminator.and_then(|index| self.token_start(index));
         self.text_provenance
             .push_annotation(index, StorySource { text, terminator });
+    }
+}
+
+impl Parser<'_> {
+    // Text and cell marks leave the parser state as it was. Between other
+    // tokens the formats have to be compared again.
+    fn known(&self, last: Option<(usize, u32)>) -> Option<u32> {
+        let (at, id) = last?;
+        self.tokens
+            .get(at..self.pos)?
+            .iter()
+            .all(|t| matches!(t, Token::Text(_) | Token::Control(ControlWord::TableCell)))
+            .then_some(id)
+    }
+
+    pub(super) fn record_cell_run(&mut self, text: &[u8]) {
+        let Some(state) = self.states.last() else {
+            return;
+        };
+        if state.revision_type == Some(crate::RevisionType::Deletion) {
+            return;
+        }
+        // Body text buffers tabs together with the surrounding literal
+        // text. Unicode sequences and group boundaries split the runs.
+        let next = matches!(
+            self.tokens.get(self.text_origin),
+            Some(Token::Text(_) | Token::Control(ControlWord::Tab))
+        )
+        .then_some(self.pos);
+        let known = self
+            .text_provenance
+            .grid
+            .as_deref()
+            .and_then(|g| self.known(g.last_character));
+        self.text_provenance.grid_mut().run(
+            &state.formatting,
+            self.current_cell_text.len(),
+            text,
+            self.text_origin,
+            next,
+            known,
+            self.pos,
+        );
+    }
+
+    pub(super) fn record_cell_mark(&mut self) -> crate::Result<crate::table::CellParagraphFormat> {
+        let state = self.states.last().ok_or_else(|| {
+            crate::Error::ParserError("missing parser state at an RTF cell mark".into())
+        })?;
+        let known = self
+            .text_provenance
+            .grid
+            .as_deref()
+            .and_then(|g| self.known(g.last_layout));
+        Ok(self
+            .text_provenance
+            .grid_mut()
+            .paragraph(&state.paragraph, self.pos, known))
+    }
+}
+
+pub(super) enum Edge {
+    Start,
+    Mark,
+    Close,
+}
+
+impl Parser<'_> {
+    pub(crate) fn with_cell_edits(mut self, enabled: bool) -> Self {
+        self.cell_edits = enabled;
+        self
+    }
+
+    pub(super) fn cell_boundary(&mut self, edge: Edge) {
+        let Some(state) = self.states.last() else {
+            return;
+        };
+        let known = self.text_provenance.grid.as_deref().map_or([None; 3], |g| {
+            // Advance the state cursor even over empty cells. Rechecking
+            // their whole prefix for a character format would be quadratic.
+            if let Some(id) = self.known(g.last_state) {
+                [None, None, Some(id)]
+            } else {
+                [
+                    self.known(g.last_character),
+                    self.known(g.last_layout),
+                    None,
+                ]
+            }
+        });
+        let grid = self.text_provenance.grid_mut();
+        let slot = grid.state(
+            &state.paragraph,
+            &state.formatting,
+            state.unicode_skip,
+            state.in_table,
+            self.pos,
+            known,
+        );
+        let depth = self.states.len();
+        match edge {
+            Edge::Start => grid.start(self.pos, depth, slot),
+            Edge::Mark => grid.mark(self.pos, depth, slot),
+            Edge::Close => grid.close(self.pos, depth, slot),
+        }
+    }
+}
+
+impl Parser<'_> {
+    #[inline]
+    pub(super) fn apply_content_state(&mut self, control: &ControlWord<'_>) -> crate::Result<()> {
+        if !self.cell_edits {
+            self.pos += 1;
+            return self.apply_control_word(control);
+        }
+        // A cell inherits the state after its row definition or
+        // the previous cell. Some producers give only a trailing
+        // definition and enter table mode before the first row.
+        if matches!(control, ControlWord::InTable)
+            && self
+                .text_provenance
+                .grid
+                .as_deref()
+                .is_none_or(|g| !g.has_start())
+        {
+            self.cell_boundary(Edge::Start);
+        }
+        self.pos += 1;
+        self.apply_control_word(control)?;
+        if matches!(control, ControlWord::CellX(_) | ControlWord::TableRow)
+            && !matches!(
+                self.tokens.get(self.pos),
+                Some(Token::Control(ControlWord::CellX(_)))
+            )
+            && self.current_state()?.destination == super::Destination::DocumentBody
+        {
+            self.cell_boundary(Edge::Start);
+        }
+        Ok(())
     }
 }

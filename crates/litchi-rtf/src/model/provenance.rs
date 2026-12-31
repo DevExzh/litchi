@@ -12,6 +12,7 @@
 
 use std::ops::Range;
 
+pub(crate) mod grid;
 pub(crate) mod section;
 pub(crate) mod visibility;
 
@@ -117,6 +118,7 @@ pub(crate) struct TextProvenance {
     /// Only notes with tables need a second text view for paragraph editing.
     pub(crate) note_paragraphs: Vec<(usize, String)>,
     cells: Vec<(CellKey, StorySource)>,
+    pub(crate) grid: Option<Box<grid::Grid>>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,
     annotations: Vec<(usize, StorySource)>,

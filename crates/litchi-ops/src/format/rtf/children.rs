@@ -88,6 +88,10 @@ enum State<'f> {
         steps: Steps,
         body: Body<'f>,
     },
+    CellText {
+        parent: Node<'f>,
+        count: usize,
+    },
     Paragraph {
         doc: &'f super::Rtf,
         /// The path of the paragraph.
@@ -144,6 +148,10 @@ impl<'f> Children<'f> {
             Kind::Body => State::Body {
                 doc: parent.doc,
                 body: Body::new(parent.doc),
+            },
+            Kind::Cell | Kind::Paragraph if parent.cell_text_count().is_some() => State::CellText {
+                parent: *parent,
+                count: parent.cell_text_count().unwrap_or_default(),
             },
             Kind::Paragraph => match paragraph.or_else(|| parent.story_paragraph()) {
                 Some((doc, paragraph)) => {
@@ -221,6 +229,7 @@ impl<'f> Children<'f> {
                 };
                 return Some(Node::under(doc, steps, kind, item, Position::new(i)));
             },
+            (State::CellText { .. }, _) => return None,
             (State::Body { doc, body }, Kind::Paragraph) => {
                 if !self.filter.contains(Kind::Table) {
                     return Some(Node::paragraph(doc, position, body.paragraphs.next()?));
@@ -522,6 +531,19 @@ impl<'f> Iterator for Children<'f> {
     type Item = Result<Node<'f>>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let State::CellText { parent, count } = &self.state {
+            let kind = if self.kind == Kind::Cell {
+                Kind::Paragraph
+            } else {
+                Kind::Run
+            };
+            if self.ordinal >= *count || !self.filter.contains(kind) {
+                return None;
+            }
+            let i = self.ordinal;
+            self.ordinal += 1;
+            return Some(parent.cell_child(i));
+        }
         while let Some(kind) = self.kinds().get(usize::from(self.phase)).copied() {
             if self.filter.contains(kind)
                 && let Some(node) = self.produce(kind)

@@ -1166,6 +1166,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     aliases: &["p", "paragraph"],
     parents: &[
         Kind::Body,
+        Kind::Cell,
         Kind::Header,
         Kind::Footer,
         Kind::Footnote,
@@ -1181,6 +1182,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     identities: &[],
     paths: &[
         "/body/p[N]",
+        "/body/tbl[N]/tr[M]/tc[K]/p[N]",
         "/header[N]/p[M]",
         "/footer[N]/p[M]",
         "/footnote[N]/p[M]",
@@ -1197,7 +1199,7 @@ const RUN: ElementSpec<Kind> = ElementSpec {
     parents: &[Kind::Paragraph],
     children: &[],
     identities: &[],
-    paths: &["/body/p[N]/r[N]"],
+    paths: &["/body/p[N]/r[N]", "/body/tbl[N]/tr[M]/tc[K]/p[N]/r[M]"],
     props: RUN_PROPS,
     gap: None,
 };
@@ -1272,7 +1274,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "cell",
                 &["cell", "tc"],
                 &[K::Row],
-                &[],
+                &[K::Paragraph],
                 &["/body/tbl[N]/tr[M]/tc[K]"],
                 CELL_PROPS,
             ),
@@ -1733,7 +1735,7 @@ const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 6] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
     operation_gap(
         crate::Code::UnsupportedProperty,
         "set",
@@ -1743,36 +1745,20 @@ pub(crate) static WRITE_GAPS: [GapSpec; 6] = [
         "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
     ),
     operation_gap(
-        crate::Code::UnsupportedPath,
-        "get",
-        "paragraph",
-        "table-cell-paragraphs",
-        TABLE_EDITOR,
-        "A cell has no addressable paragraphs, so read the text of the cell itself.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "cell",
-        "native-source-closure",
-        TABLE_EDITOR,
-        "Use Word to replace cell text split by paragraph resets or to format merged cells.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "table",
-        "native-table-structure",
-        TABLE_EDITOR,
-        "Table formatting requires explicit unmerged rows, so unmerge the cells and remove nested tables first.",
-    ),
-    operation_gap(
         crate::Code::UnsupportedCapability,
         "remove",
         "picture",
         "native-source-closure",
         PICTURE_EDITOR,
         "If tracked changes prevent picture removal, accept or reject them in Word first.",
+    ),
+    operation_gap(
+        crate::Code::UnsupportedType,
+        "set",
+        "cell",
+        "table-cell-find-replace",
+        TABLE_EDITOR,
+        "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly.",
     ),
     operation_gap(
         crate::Code::UnsupportedPath,
