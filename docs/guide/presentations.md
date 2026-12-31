@@ -512,6 +512,15 @@ A very large dump can exceed what a batch may hold. The text boxes,
 placeholders and tables of all slides then come first. Slides with no room
 for their other content lose it, and the warnings name what is missing.
 
+In PPTX, use an SVG file or a base64 SVG data URI for a picture's `src`,
+a shape or table cell's `image`, or a slide's `background` with the `image:`
+prefix. A new SVG includes a transparent PNG for readers without SVG
+support. Setting the same SVG again keeps its existing preview. Changing a
+picture's `src` to a raster image removes its SVG and keeps the picture's
+position, size, crop, alt text and link. When the images would exceed the
+replay limit, a PPTX dump keeps the PNG preview and warns that it omitted
+the SVG.
+
 A PPTX dump embeds a shared picture once. Later pictures can use a source
 such as `src=cid:/slide[1]/picture[1]` to refer to an earlier picture while
 keeping their own placement, crop, effects, description and link. The dump
