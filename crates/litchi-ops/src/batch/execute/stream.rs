@@ -323,7 +323,8 @@ impl File {
                         }
                     }
                     && items.peek().is_some_and(|(n, next)| {
-                        *n < limits.max_operations() && best_effort::candidate(self, next)
+                        *n < limits.max_operations()
+                            && best_effort::continues(self, edit, &item, next)
                     })
                 {
                     best_effort::direct(
