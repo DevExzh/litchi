@@ -179,18 +179,28 @@ fn uncertainty(
     if spent.saturating_add(overhead(main)) <= limit {
         return false.into();
     }
-    let steps = measure_steps(items, required);
-    let (main, _) = ungrouped(&steps);
-    let extra = overhead(main);
-    let prefix = if required == 0 {
-        &steps[..]
-    } else {
-        &steps[..required]
+    // The cheap bounds settle most long documents. Read the markup of the
+    // required runs only if they leave a mode open: a trial costs far more.
+    let weigh = |cheap| {
+        let steps = measure_steps(items, cheap);
+        let (main, _) = ungrouped(&steps);
+        let extra = overhead(main);
+        let prefix = if required == 0 {
+            &steps[..]
+        } else {
+            &steps[..required]
+        };
+        trial::Uncertain {
+            atomic: grouped(&steps, BatchMode::Atomic).saturating_add(extra) > limit,
+            best_effort: grouped(&steps, BatchMode::BestEffort).saturating_add(extra) > limit
+                && least_best(prefix) <= limit,
+        }
     };
-    trial::Uncertain {
-        atomic: grouped(&steps, BatchMode::Atomic).saturating_add(extra) > limit,
-        best_effort: grouped(&steps, BatchMode::BestEffort).saturating_add(extra) > limit
-            && least_best(prefix) <= limit,
+    let near = weigh(required);
+    if required != 0 && (near.atomic || near.best_effort) {
+        weigh(0)
+    } else {
+        near
     }
 }
 

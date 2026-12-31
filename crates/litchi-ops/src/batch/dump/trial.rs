@@ -129,6 +129,20 @@ pub(super) fn settle_with(
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
 ) -> bool {
+    settle_checked(format, items, ranks, near, strict, weigh, omit).unwrap_or(false)
+}
+
+/// None means even the required commands exhausted the atomic replay.
+/// A later optional edit cannot repair that prefix.
+pub(super) fn settle_checked(
+    format: FileFormat,
+    items: &mut Items,
+    ranks: &mut Vec<u32>,
+    near: impl Into<Uncertain>,
+    strict: bool,
+    weigh: Weigh<'_>,
+    omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
+) -> Option<bool> {
     let limits = SemanticLimits::default();
     let mut kept = ranks.iter().filter(|rank| **rank != 0).count();
     let room = limits.max_operations().saturating_sub(items.len() - kept);
@@ -138,7 +152,7 @@ pub(super) fn settle_with(
     }
     let near = near.into();
     if !(near.atomic || near.best_effort) || (kept == 0 && !strict) {
-        return false;
+        return Some(false);
     }
     try_replays(format, items, ranks, near, strict, weigh, omit, kept)
 }
@@ -156,9 +170,9 @@ fn try_replays(
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
     mut kept: usize,
-) -> bool {
+) -> Option<bool> {
     let Ok(blank) = create(format) else {
-        return false;
+        return Some(false);
     };
     let all = |mode| {
         let stopped = false;
@@ -185,10 +199,10 @@ fn try_replays(
     let mut first = true;
     for margin in MARGINS.into_iter().map(Some).chain([None]) {
         let Some(refusal) = trials.refused(items, ranks) else {
-            return trials.clean;
+            return Some(trials.clean);
         };
         if kept == 0 {
-            return false;
+            return Some(false);
         }
         kept = match (margin, refusal) {
             (None, _) | (_, Refusal::Always) => 0,
@@ -227,11 +241,14 @@ fn try_replays(
         };
         cut(items, ranks, kept, omit);
         if kept == 0 {
-            return strict && trials.refused(items, ranks).is_none();
+            if trials.required[0] == Some(false) {
+                return None;
+            }
+            return Some(strict && trials.refused(items, ranks).is_none());
         }
         first = false;
     }
-    false
+    Some(false)
 }
 
 /// Keep a contiguous optional suffix up to its first refused item. Only

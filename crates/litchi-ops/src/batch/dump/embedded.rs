@@ -66,6 +66,14 @@ pub(super) fn finish(out: &mut Out) {
     if charts.pending.is_empty() {
         return;
     }
+    #[cfg(feature = "docx")]
+    if out.format == FileFormat::Docx && out.docx_prefix_full {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump skipped charts because the document already exceeds the replay history limit",
+        ));
+        return;
+    }
     let start = out.items.len();
     let mut ranks = vec![0; start];
     let mut extra = 0usize;
@@ -81,7 +89,7 @@ pub(super) fn finish(out: &mut Out) {
         // The host estimate counts the growing parent part. Add the new
         // chart and embedded sheet, style parts, relationships, repeated
         // content types and the frame carried by later parent snapshots.
-        extra = extra.saturating_add(128 * 1024 + 8 * chart.bytes + 8192 * i);
+        extra = extra.saturating_add(128 * 1024 + 8 * chart.bytes + 1024 * i);
         large |= chart.bytes > 512 * 1024;
         out.add(&path, ElementKind::Chart, chart.props);
         ranks.push((i + 1) as u32);
@@ -91,9 +99,9 @@ pub(super) fn finish(out: &mut Out) {
         #[cfg(feature = "docx")]
         FileFormat::Docx => super::docx::tail_near(&out.items, start, extra),
         #[cfg(feature = "pptx")]
-        FileFormat::Pptx => (super::presentation::metadata_near(&out.items, extra)
-            || 8 + 6 * out.items.len() > litchi_pptx::opened::Limits::DEFAULT.max_parts())
-        .into(),
+        FileFormat::Pptx => {
+            super::presentation::near(&out.items, extra, out.items.len() - start).into()
+        },
         _ => return,
     };
     let total = out.items.len();
@@ -114,4 +122,35 @@ pub(super) fn finish(out: &mut Out) {
             ),
         ));
     }
+}
+
+#[cfg(all(test, feature = "pptx"))]
+#[test]
+fn chart_budget_counts_slide_parts_not_text_commands() {
+    use crate::Props;
+    let mut out = Out::new(FileFormat::Pptx);
+    out.add(
+        "/",
+        ElementKind::Slide,
+        Props::from_wire([("layout", "Blank")]),
+    );
+    for _ in 0..700 {
+        out.add(
+            "/slide[1]",
+            ElementKind::Shape,
+            Props::from_wire([("text", "Sales"), ("width", "2cm"), ("height", "1cm")]),
+        );
+    }
+    out.embedded.record(
+        "/slide[1]",
+        Embedded {
+            props: Props::from_wire([("data", "A:1,2")]),
+            exact: true,
+            bytes: 4_000,
+        },
+    );
+    trial::REPLAYS.set(0);
+    finish(&mut out);
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert_eq!(out.items.last().unwrap().kind.as_deref(), Some("chart"));
 }

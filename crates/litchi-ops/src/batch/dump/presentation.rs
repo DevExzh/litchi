@@ -22,12 +22,24 @@ mod zoom;
 
 #[cfg(feature = "pptx")]
 pub(super) fn metadata_near(items: &[super::BatchItem<'static>], reserve: usize) -> bool {
+    near(items, reserve, 0)
+}
+
+#[cfg(feature = "pptx")]
+pub(super) fn near(items: &[super::BatchItem<'static>], reserve: usize, charts: usize) -> bool {
     [crate::BatchMode::Atomic, crate::BatchMode::BestEffort]
         .into_iter()
         .any(|mode| {
             let mut bytes = reserve;
+            // The slide bounds include media, model and preview parts.
+            // Allow one relationship part per slide and up to six parts
+            // per chart including its workbook, style and colour resources.
+            let mut parts = 64 + 6 * charts;
             for slide in history::bounds_for(items, mode, true) {
-                if slide.crowded {
+                parts += 1 + slide.parts;
+                if slide.crowded
+                    || (charts != 0 && parts > litchi_pptx::opened::Limits::DEFAULT.max_parts())
+                {
                     return true;
                 }
                 bytes = bytes

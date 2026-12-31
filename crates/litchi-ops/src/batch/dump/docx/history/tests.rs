@@ -704,3 +704,52 @@ fn a_chart_after_a_large_atomic_append_does_not_retry_the_failed_prefix() {
     let near = tail_near(&items, items.len() - 1, 256 * 1024);
     assert!(!near.atomic && !near.best_effort);
 }
+
+#[test]
+fn chart_budget_measures_text_before_replaying_a_report() {
+    let mut commands = vec![json!({"command":"meta","dumpVersion":2})];
+    for i in 1..=900 {
+        commands.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
+        commands.push(json!({"command":"add","parent":format!("/body/p[{i}]"),"type":"run","props":{"text":"A & B ".repeat(72)}}));
+        if i % 12 == 0 {
+            commands.push(json!({"command":"add","parent":"/body","type":"table","props":{"rows":5,"cols":3}}));
+        }
+    }
+    commands.push(json!({"command":"add","parent":"/body/p[1]","type":"chart","props":{"data":"Sales:1,2,3"}}));
+    let mut items = parse(&commands);
+    let start = items.len() - 1;
+    let near = tail_near(&items, start, 256 * 1024);
+    assert!(!near.atomic && !near.best_effort);
+    let mut ranks = vec![0; items.len()];
+    ranks[start] = 1;
+    REPLAYS.set(0);
+    trial::settle(
+        FileFormat::Docx,
+        &mut items,
+        &mut ranks,
+        near,
+        &|items, _| items.count(),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(REPLAYS.get(), 0);
+}
+
+#[test]
+fn chart_budget_does_not_retry_a_full_prefix() {
+    use crate::batch::dump::{Out, embedded};
+    let mut out = Out::new(FileFormat::Docx);
+    out.docx_prefix_full = true;
+    out.embedded.record(
+        "/body/p[1]",
+        crate::format::chart::dump::Embedded {
+            props: crate::Props::from_wire([("data", "A:1,2")]),
+            exact: true,
+            bytes: 600_000,
+        },
+    );
+    REPLAYS.set(0);
+    embedded::finish(&mut out);
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(out.items.is_empty());
+    assert!(out.warnings.iter().any(|w| w.message().contains("chart")));
+}
