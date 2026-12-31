@@ -155,13 +155,15 @@ playback when grouping. The group takes the place of the frontmost member.
 Set `ungroup=true` on the group alone to return its members to the slide
 with their scale, rotation and reflections applied. If the group has a
 link or action, remove it in PowerPoint first. The command identifies
-any stretched drawing whose adjustment handles it cannot preserve.
+a drawing if stretching the group would distort its adjustment handles
+or the outline of a newer preset. Ungroup it in PowerPoint in that case.
 
 You can change the stacking order of a member inside a group. Ungroup
 first to change a member's text or position. Dumps can recreate flat
 groups of shapes and connectors, including rotated members. They warn
 when they skip a nested, rotated or mirrored group or one containing a
-picture.
+picture. Near the replay limit, dumps give tables and pictures priority
+and report how many groups they leave out.
 
 ```sh
 litchi add deck.ppt '/slide[1]' --type group --prop 'shapes=1,/slide[1]/picture[1]' --prop name=Logo
