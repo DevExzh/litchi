@@ -3,6 +3,7 @@
 use super::{
     Error, MAX_SLOTS, Refusal, Result, TableChange, TableShape, blank, edges, unique, wire,
 };
+use litchi_opc::xml_attributes::start_tag::{attribute_value, set_numbers};
 use litchi_opc::{OpcPackage, PackURI, PackageWriter, SourceLimits, phys_pkg::PhysPkgReader};
 use quick_xml::{Reader, events::Event};
 use std::fmt::Write as _;
@@ -135,17 +136,12 @@ fn parts<'a>(xml: &'a str, name: &str) -> Option<Vec<&'a str>> {
 }
 
 fn change_attr(out: &mut String, xml: &str, name: &str, value: i32, original: i32) -> Option<()> {
-    let mut reader = Reader::from_str(xml);
-    let tag = match reader.read_event().ok()? {
-        Event::Start(e) | Event::Empty(e) => e,
-        _ => return None,
-    };
-    let attr = tag.try_get_attribute(name).ok()??;
+    let attr = attribute_value(xml.as_bytes(), name.as_bytes())?;
     // Native edges round independently to 1/576 inch. Keep Office's
     // more precise sizes when they agree to within a master unit.
     if value == original
-        && std::str::from_utf8(&attr.value)
-            .ok()?
+        && xml
+            .get(attr.clone())?
             .parse::<i64>()
             .ok()?
             .abs_diff(emu(value))
@@ -154,10 +150,9 @@ fn change_attr(out: &mut String, xml: &str, name: &str, value: i32, original: i3
         out.push_str(xml);
         return Some(());
     }
-    let at = (attr.value.as_ptr() as usize).checked_sub(xml.as_ptr() as usize)?;
-    out.push_str(xml.get(..at)?);
+    out.push_str(xml.get(..attr.start)?);
     write!(out, "{}", emu(value)).ok()?;
-    out.push_str(xml.get(at + attr.value.len()..)?);
+    out.push_str(xml.get(attr.end..)?);
     Some(())
 }
 
@@ -225,7 +220,7 @@ impl Layout<'_> {
         let mut start = 0;
         let first = offset(cols.first()?);
         for ext in parts(&xml[..first], "a:ext")? {
-            if !ext.contains(" cx=") {
+            if attribute_value(ext.as_bytes(), b"cx").is_none() {
                 continue;
             }
             out.push_str(&xml[start..offset(ext)]);
@@ -319,33 +314,27 @@ impl Layout<'_> {
                 let Event::Start(tc) = reader.read_event().ok()? else {
                     return None;
                 };
-                let mut body = &cell[reader.buffer_position() as usize..];
-                out.push_str("<a:tc");
                 use litchi_opc::xml_attributes::BytesStartExt as _;
-                for prop in tc.checked_attributes() {
-                    let prop = prop.ok()?;
-                    let name = prop.key.as_ref();
-                    if !matches!(name, b"hMerge" | b"vMerge" | b"rowSpan" | b"gridSpan") {
-                        let from = offset(std::str::from_utf8(name).ok()?);
-                        let value = std::str::from_utf8(&prop.value).ok()?;
-                        let end = offset(value) + value.len() + 1;
-                        out.push(' ');
-                        out.push_str(xml.get(from..end)?);
-                    }
+                for attr in tc.checked_attributes() {
+                    attr.ok()?;
                 }
-                if span {
-                    if c > x {
-                        out.push_str(" hMerge=\"1\"")
-                    } else if right > x + 1 {
-                        write!(out, " gridSpan=\"{}\"", right - x).ok()?
-                    }
-                    if r > y {
-                        out.push_str(" vMerge=\"1\"")
-                    } else if bottom > y + 1 {
-                        write!(out, " rowSpan=\"{}\"", bottom - y).ok()?
-                    }
-                }
-                out.push('>');
+                let (tag, mut body) = cell.split_at(reader.buffer_position() as usize);
+                let updated = set_numbers(
+                    tag.as_bytes(),
+                    &mut [
+                        (
+                            b"gridSpan",
+                            (span && c == x && right > x + 1).then_some((right - x) as u32),
+                        ),
+                        (
+                            b"rowSpan",
+                            (span && r == y && bottom > y + 1).then_some((bottom - y) as u32),
+                        ),
+                        (b"hMerge", (span && c > x).then_some(1)),
+                        (b"vMerge", (span && r > y).then_some(1)),
+                    ],
+                );
+                out.push_str(std::str::from_utf8(&updated).ok()?);
                 if seed.is_some() || joining {
                     if let Some(tx) = parts(cell, "a:txBody")?.first() {
                         body = &xml[offset(tx) + tx.len()..offset(cell) + cell.len()];
@@ -393,7 +382,7 @@ fn text_body(out: &mut String, cell: &str, text: &str) -> Option<()> {
     let run = parts(last, "a:rPr")?
         .pop()
         .or(parts(last, "a:endParaRPr")?.pop())
-        .filter(|run| !run.contains("<a:hlink"));
+        .filter(|run| !run.as_bytes().windows(8).any(|s| s == b"<a:hlink"));
     if let Some(first) = paragraphs.first() {
         out.push_str(&body[..first.as_ptr() as usize - body.as_ptr() as usize]);
     } else {
@@ -419,7 +408,10 @@ fn text_body(out: &mut String, cell: &str, text: &str) -> Option<()> {
             if tail.ends_with("/>") {
                 out.push_str(tail);
             } else {
-                out.push_str(tail.rsplit_once("</")?.0);
+                out.push_str(
+                    tail.strip_suffix("</a:rPr>")
+                        .or_else(|| tail.strip_suffix("</a:endParaRPr>"))?,
+                );
                 out.push_str("</");
                 out.push_str(tag);
                 out.push('>');
@@ -569,12 +561,13 @@ fn patch(
             // Each cell's own checksum stays with its native records.
             let path = PackURI::new("/drs/downrev.xml").ok()?;
             let source = std::str::from_utf8(package.get_part(&path).ok()?.blob()).ok()?;
-            let prefix = " shapeCheckSum=\"";
-            if let Some(at) = source.find(prefix) {
-                let start = at + prefix.len();
-                let end = start + source[start..].find('"')?;
+            if let Some(root) = parts(source, "a:downRevStg")?.first()
+                && let Some(value) = attribute_value(root.as_bytes(), b"shapeCheckSum")
+                && !value.is_empty()
+            {
+                let start = root.as_ptr() as usize - source.as_ptr() as usize;
                 let mut member = source.as_bytes().to_vec();
-                member.drain(start..end);
+                member.drain(start + value.start..start + value.end);
                 edits.push((path, member));
             }
             package.replace_part_payloads(edits).ok()?;

@@ -19,7 +19,7 @@
 
 mod merges;
 
-use litchi_opc::xml_attributes::start_tag::{attribute_value, set_attributes};
+use litchi_opc::xml_attributes::start_tag::attribute_value;
 use std::ops::Range;
 
 use crate::namespace::NsReader;
@@ -569,11 +569,6 @@ fn read_physical_grid(
         }
     }
     Ok(grid)
-}
-
-/// A span attribute's value: absent at one.
-fn span_value(span: u32) -> Option<String> {
-    (span > 1).then(|| span.to_string())
 }
 
 /// Every row's height, with zero for a missing height.

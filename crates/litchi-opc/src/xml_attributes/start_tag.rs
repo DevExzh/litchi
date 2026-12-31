@@ -1,159 +1,123 @@
 //! Attribute spans and edits on a single validated XML start tag.
 use std::ops::Range;
 
-/// Rewrite a raw start tag, setting (`Some`) or removing (`None`) unprefixed
-/// attributes; every other attribute keeps its bytes, and set attributes
-/// that were absent are appended.
-pub fn set_attributes(tag: &[u8], changes: &[(&[u8], Option<String>)]) -> Vec<u8> {
-    let mut out = tag.to_vec();
-    // Apply from the last existing attribute to the first so earlier spans
-    // stay valid.
-    let mut present: Vec<(Range<usize>, Option<&String>)> = Vec::new();
-    let mut appended: Vec<(&[u8], &String)> = Vec::new();
-    for (name, value) in changes {
-        match attribute_span(tag, name) {
-            Some(span) => present.push((span, value.as_ref())),
-            None => {
-                if let Some(value) = value {
-                    appended.push((name, value));
-                }
-            },
+/// Read the next key and value, keeping offsets into the original tag.
+fn next(tag: &[u8], at: &mut usize) -> Option<(Range<usize>, Range<usize>)> {
+    let spaces = |i: &mut usize| {
+        while tag.get(*i).is_some_and(u8::is_ascii_whitespace) {
+            *i += 1;
+        }
+    };
+    spaces(at);
+    let start = *at;
+    while !matches!(*tag.get(*at)?, b'=' | b'/' | b'>') && !tag[*at].is_ascii_whitespace() {
+        *at += 1;
+    }
+    let key = start..*at;
+    spaces(at);
+    if *tag.get(*at)? != b'=' {
+        return None;
+    }
+    *at += 1;
+    spaces(at);
+    let quote = *tag.get(*at)?;
+    if !matches!(quote, b'"' | b'\'') {
+        return None;
+    }
+    *at += 1;
+    let start = *at;
+    while *tag.get(*at)? != quote {
+        *at += 1;
+    }
+    let value = start..*at;
+    *at += 1;
+    Some((key, value))
+}
+
+fn name_end(tag: &[u8]) -> usize {
+    tag.iter()
+        .position(|b| b.is_ascii_whitespace() || matches!(*b, b'/' | b'>'))
+        .unwrap_or(tag.len())
+}
+
+/// The raw value of one attribute in an XML start tag, excluding quotes.
+pub fn attribute_value(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
+    let mut at = name_end(tag);
+    while let Some((key, value)) = next(tag, &mut at) {
+        if &tag[key] == name {
+            return Some(value);
         }
     }
-    litchi_core::private::sort_by_key(&mut present, |(span, _)| std::cmp::Reverse(span.start));
-    for (span, value) in present {
-        match value {
-            Some(value) => {
-                let name_end = tag[span.clone()]
-                    .iter()
-                    .position(|byte| *byte == b'=')
-                    .unwrap_or(0);
-                let name = tag[span.start..span.start + name_end].to_vec();
-                let mut replacement = name;
-                replacement.extend_from_slice(b"=\"");
-                replacement.extend_from_slice(value.as_bytes());
-                replacement.push(b'"');
-                out.splice(span, replacement);
-            },
-            None => {
-                // Drop the attribute with the whitespace before it.
-                let mut start = span.start;
-                while start > 0 && tag[start - 1].is_ascii_whitespace() {
-                    start -= 1;
-                }
-                out.splice(start..span.end, std::iter::empty());
-            },
-        }
-    }
-    if !appended.is_empty() {
-        let close = if out.ends_with(b"/>") {
-            out.len() - 2
-        } else {
-            out.len() - 1
+    None
+}
+
+/// Set or remove numeric attributes in source order. New attributes follow
+/// in request order. The scratch entries are consumed as they are applied.
+pub fn set_numbers(tag: &[u8], changes: &mut [(&[u8], Option<u32>)]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut out = Vec::with_capacity(tag.len() + 32);
+    let mut start = 0;
+    let close = tag
+        .len()
+        .saturating_sub(if tag.ends_with(b"/>") { 2 } else { 1 });
+    let mut at = name_end(tag);
+    while at < close {
+        let whitespace = at;
+        let Some((key, value)) = next(tag, &mut at) else {
+            break;
         };
-        let mut extra = Vec::new();
-        for (name, value) in appended {
-            extra.push(b' ');
-            extra.extend_from_slice(name);
-            extra.extend_from_slice(b"=\"");
-            extra.extend_from_slice(value.as_bytes());
-            extra.push(b'"');
+        let Some((_, new)) = changes
+            .iter_mut()
+            .find(|(name, _)| *name == &tag[key.clone()])
+        else {
+            continue;
+        };
+        if let Some(n) = new.take() {
+            let equals = tag[key.end..value.start]
+                .iter()
+                .position(|&b| b == b'=')
+                .unwrap_or(0);
+            out.extend_from_slice(&tag[start..key.end + equals]);
+            write!(&mut out, "=\"{n}\"").expect("writing to a Vec");
+        } else {
+            out.extend_from_slice(&tag[start..whitespace]);
         }
-        out.splice(close..close, extra);
+        start = at;
     }
+    if start > close {
+        return tag.to_vec();
+    }
+    out.extend_from_slice(&tag[start..close]);
+    for (name, number) in changes {
+        if let Some(n) = number {
+            out.push(b' ');
+            out.extend_from_slice(name);
+            write!(&mut out, "=\"{n}\"").expect("writing to a Vec");
+        }
+    }
+    out.extend_from_slice(&tag[close..]);
     out
 }
 
-/// The span of a whole attribute (`name="value"`) of a raw start tag.
-fn attribute_span(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
-    let mut at = 1;
-    while at < tag.len() && !tag[at].is_ascii_whitespace() && tag[at] != b'>' && tag[at] != b'/' {
-        at += 1;
-    }
-    loop {
-        while at < tag.len() && tag[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        let start = at;
-        while at < tag.len() && tag[at] != b'=' && !tag[at].is_ascii_whitespace() {
-            if tag[at] == b'>' || tag[at] == b'/' {
-                return None;
-            }
-            at += 1;
-        }
-        let key = &tag[start..at];
-        while at < tag.len() && tag[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        if tag.get(at) != Some(&b'=') {
-            return None;
-        }
-        at += 1;
-        while at < tag.len() && tag[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        let quote = *tag.get(at)?;
-        if quote != b'"' && quote != b'\'' {
-            return None;
-        }
-        at += 1;
-        while at < tag.len() && tag[at] != quote {
-            at += 1;
-        }
-        if at >= tag.len() {
-            return None;
-        }
-        at += 1;
-        if key == name {
-            return Some(start..at);
-        }
-    }
-}
-
-/// The value span of attribute `name` in one raw start tag, relative to the
-/// tag.
-pub fn attribute_value(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
-    let mut at = 1;
-    while at < tag.len() && !tag[at].is_ascii_whitespace() && tag[at] != b'>' && tag[at] != b'/' {
-        at += 1;
-    }
-    loop {
-        while at < tag.len() && tag[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        let start = at;
-        while at < tag.len() && tag[at] != b'=' && !tag[at].is_ascii_whitespace() {
-            if tag[at] == b'>' || tag[at] == b'/' {
-                return None;
-            }
-            at += 1;
-        }
-        let key = &tag[start..at];
-        while at < tag.len() && tag[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        if tag.get(at) != Some(&b'=') {
-            return None;
-        }
-        at += 1;
-        while at < tag.len() && tag[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        let quote = *tag.get(at)?;
-        if quote != b'"' && quote != b'\'' {
-            return None;
-        }
-        at += 1;
-        let value = at;
-        while at < tag.len() && tag[at] != quote {
-            at += 1;
-        }
-        if at >= tag.len() {
-            return None;
-        }
-        if key == name {
-            return Some(value..at);
-        }
-        at += 1;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn changing_grid_attributes_preserves_foreign_names_and_quoted_values() {
+        assert!(attribute_value(br#"<a:tr><a:tc h="11"/></a:tr>"#, b"h").is_none());
+        let tag = br#"<d:tc x:rowSpan='7' gridSpan = '2' x:ref="a>b" hMerge="1"/>"#;
+        let next = set_numbers(
+            tag,
+            &mut [
+                (b"gridSpan", Some(3)),
+                (b"rowSpan", Some(4)),
+                (b"hMerge", None),
+            ],
+        );
+        assert_eq!(
+            next,
+            br#"<d:tc x:rowSpan='7' gridSpan ="3" x:ref="a>b" rowSpan="4"/>"#
+        );
+        assert_eq!(&tag[attribute_value(tag, b"x:ref").unwrap()], b"a>b");
     }
 }
