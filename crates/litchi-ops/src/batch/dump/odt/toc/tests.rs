@@ -753,3 +753,18 @@ fn indexed_headings_keep_notes_and_text_boxes_between_their_runs() {
         );
     }
 }
+
+#[test]
+fn an_inline_box_with_its_own_heading_keeps_its_label() {
+    let input = include_bytes!(
+        "../../../../../../../test-data/libreoffice-core/sw/qa/extras/layout/data/toc-inline-heading-order.fodt"
+    );
+    let dump = crate::open_bytes(input.to_vec()).unwrap().dump().unwrap();
+    assert_eq!(count(&dump, "textbox"), 1);
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = blank.batch(dump.items(), mode).unwrap();
+        let label = done.file().get("/body/h[2]/frame[1]/textbox[1]").unwrap();
+        assert_eq!(label.view().text().unwrap().as_deref(), Some("Bar"));
+    }
+}

@@ -139,12 +139,36 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
             warn(out);
             continue;
         }
-        let Some((format, partial)) = child.as_odt().and_then(drawing::dump_format) else {
+        let (format, partial) = if let Some((format, partial)) =
+            child.as_odt().and_then(drawing::dump_format)
+        {
+            (Some(format), partial)
+        } else if out.marks.blocks.heading_inlines
+            && kind == ElementKind::TextBox
+            && let Some(leaf) = child.as_odt().and_then(|n| n.leaf())
+            && !leaf.plain_box()
+            && let Some(parent) = leaf.parent()
+            && parent
+                .attribute(litchi_odt::body::Attribute::AnchorType)
+                .as_deref()
+                == Some("as-char")
+            && !parent.needs_frame_context()
+            && !parent.relative_extent(true)
+            && !parent.relative_extent(false)
+        {
+            // Writer can put another styled heading inside an inline
+            // text box. A textbox add accepts its visible text only.
+            super::metadata::warn(
+                out,
+                "dump kept the text of an inline ODT heading box without its internal structure and formatting",
+                None,
+            );
+            (None, false)
+        } else {
             out.skip(frame);
             return Ok(());
         };
-        let mut props =
-            out.props_from(&child, kind, Command::Add, &["src", "text"], Some(format))?;
+        let mut props = out.props_from(&child, kind, Command::Add, &["src", "text"], format)?;
         if kind == ElementKind::TextBox {
             props.push(crate::Key::wire("text"), super::super::text(&child)?);
         }
