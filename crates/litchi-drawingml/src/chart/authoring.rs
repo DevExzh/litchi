@@ -814,10 +814,24 @@ impl Spec {
         self
     }
 
+    /// Remove the category axis title.
+    #[must_use]
+    pub fn without_category_axis_title(mut self) -> Self {
+        self.category_axis_title = None;
+        self
+    }
+
     /// Set the value (vertical) axis title.
     #[must_use]
     pub fn with_value_axis_title(mut self, title: impl Into<String>) -> Self {
         self.value_axis_title = Some(title.into());
+        self
+    }
+
+    /// Remove the value axis title.
+    #[must_use]
+    pub fn without_value_axis_title(mut self) -> Self {
+        self.value_axis_title = None;
         self
     }
 

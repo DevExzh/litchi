@@ -66,13 +66,9 @@ fn objects_in_a_cell_do_not_claim_the_mark_after_the_row() {
 }
 
 #[test]
-fn a_root_deletion_ends_before_the_following_paragraph_moves() {
+fn a_deleted_mark_after_a_row_stays_when_later_paragraphs_move() {
     let header = b"{\\rtf1\\ansi\\pard caf\xe9\\par\\trowd\\cellx2000\\pard\\intbl Cell\\cell\\row";
-    let src = [
-        header.as_slice(),
-        br"\deleted\par\deleted0\pard A\par\pard B\par}",
-    ]
-    .concat();
+    let src = [header.as_slice(), br"{\deleted\par}\pard A\par\pard B\par}"].concat();
     let file = open_bytes(src).unwrap();
     let moved = file
         .move_to("/body/p[2]", Placement::after("/body/p[3]").unwrap())
@@ -81,10 +77,17 @@ fn a_root_deletion_ends_before_the_following_paragraph_moves() {
         moved.to_bytes().unwrap(),
         [
             header.as_slice(),
-            br"\pard\deleted\par\deleted0\pard B\par\pard A\par}",
+            br"{\pard\deleted\par}\pard B\par\pard A\par}",
         ]
         .concat()
     );
+}
+
+// Word ignores the parameter: the deletion lasts until its group ends.
+#[test]
+fn a_zero_parameter_does_not_end_a_deletion() {
+    let file = open_bytes(br"{\rtf1\ansi\pard One\par\deleted\par\deleted0\pard Two\par}").unwrap();
+    assert_eq!(file.text().unwrap(), "One\n");
 }
 
 #[test]

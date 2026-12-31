@@ -317,7 +317,7 @@ impl Edit {
                             Kind::Table(t) => source
                                 .tables()
                                 .get(t)
-                                .is_some_and(|old| super::same_table(old, table)),
+                                .is_some_and(|old| super::same_table(source, old, &next, table)),
                             _ => {
                                 matches!(change, BodyChange::Table(seed, pos) if seed.matches_inserted(table, pos))
                             },

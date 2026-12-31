@@ -2569,7 +2569,9 @@ pub(in crate::codec::lexer::codec) fn match_control_word<'a>(
         // Tracked revisions
         "revtbl" => ControlWord::RevisionTable,
         "revised" => ControlWord::Revised(param_bool),
-        "deleted" => ControlWord::Deleted(param_bool),
+        // Word treats these as revision markers even with a zero parameter.
+        // The deletion lasts until the group closes.
+        "deleted" | "mvf" => ControlWord::Deleted(true),
         "revauth" => ControlWord::RevisionAuthor(param_value),
         "revauthdel" => ControlWord::DeletedRevisionAuthor(param_value),
         "revdttm" => ControlWord::RevisionDate(param_value),

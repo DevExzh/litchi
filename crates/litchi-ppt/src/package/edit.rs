@@ -734,12 +734,12 @@ impl Edit {
     }
 
     /// Attach a new speaker-notes page containing one line of text,
-    /// up to 32,767 UTF-16 code units.
+    /// up to 32,767 UTF-16 code units. Creates the notes master if absent.
     ///
     /// # Errors
     ///
-    /// Requires an existing notes master, a slide without notes, a unique
-    /// native notes identifier and a representable text line. The in-memory
+    /// Requires a slide without notes, a unique native notes identifier
+    /// and a representable text line. The in-memory
     /// patch is reversible. Durable export cannot insert notes objects.
     pub fn add_notes_page(&mut self, position: Position, text: &str) -> Result<()> {
         self.stage(1, |inner| inner.change_notes_page(position, Some(text)))
@@ -749,7 +749,7 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses a missing or shared notes reference and a signed source.
+    /// Refuses a missing page, ambiguous remaining ownership or a signed source.
     pub fn remove_notes_page(&mut self, position: Position) -> Result<()> {
         self.stage(1, |inner| inner.change_notes_page(position, None))
     }

@@ -22,7 +22,7 @@ pub(crate) struct Children<'f> {
     state: State<'f>,
     /// A query walk also visits a slide's notes after its shape tree; a view
     /// listing does not, as in the PPTX adapter.
-    notes: Option<u32>,
+    notes: Option<(u32, bool)>,
     /// Elements a query walk lists after the main axis: a
     /// slide's comments, a shape's hyperlink.
     extra: Option<Box<Extra<'f>>>,
@@ -150,26 +150,21 @@ impl<'f> Children<'f> {
         kinds: KindSet<Kind>,
         charts: super::chart::Domain,
         links: super::nav::Links<'_>,
+        removing: bool,
     ) -> Self {
         let mut children = Self::of(parent, kinds);
-        if parent.file().powerpoint95().is_some() {
-            if let Item::Slide(slide) = parent.item()
-                && kinds.contains(Kind::Notes)
-            {
-                children.notes = u32::try_from(slide.position).ok();
-            }
-            return children;
+        if let Item::Slide(slide) = parent.item()
+            && kinds.contains(Kind::Notes)
+        {
+            children.notes = u32::try_from(slide.position).ok().map(|s| (s, removing));
         }
         // Elements (comments, rows and cells, hyperlinks, runs)
         // are walked by a query that names them, never by a view or a `*`
         // walk, so existing views and query results keep their shape, as
         // in the PPTX walk.
-        if Kind::ALL.iter().all(|kind| kinds.contains(*kind)) {
-            if let Item::Slide(slide) = parent.item()
-                && kinds.contains(Kind::Notes)
-            {
-                children.notes = u32::try_from(slide.position).ok();
-            }
+        if parent.file().powerpoint95().is_some()
+            || Kind::ALL.iter().all(|kind| kinds.contains(*kind))
+        {
             return children;
         }
         match parent.item() {
@@ -198,11 +193,6 @@ impl<'f> Children<'f> {
                 }
             },
             _ => {},
-        }
-        if let Item::Slide(slide) = parent.item() {
-            if kinds.contains(Kind::Notes) {
-                children.notes = u32::try_from(slide.position).ok();
-            }
         }
         let mut extra = Vec::new();
         let mut failed = None;
@@ -525,10 +515,10 @@ impl<'f> Children<'f> {
             return Ok(next);
         }
         // The shape tree is done: a query walk then visits the slide's notes.
-        if let Some(slide) = self.notes.take().map(|slide| slide as usize)
-            && let Some(text) = super::nav::slide_notes(self.file, slide)?
+        if let Some((slide, removing)) = self.notes.take()
+            && let Some(text) = self.file.target_notes(slide as usize, removing)?
         {
-            return Ok(Some(Node::notes_node(self.file, slide, text)));
+            return Ok(Some(Node::notes_node(self.file, slide as usize, text)));
         }
         // Then its elements, one per pull.
         let Some(extra) = self.extra.as_mut() else {

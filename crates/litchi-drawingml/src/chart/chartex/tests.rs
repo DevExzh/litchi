@@ -281,10 +281,22 @@ fn extended_text_preserves_schema_order_and_escaping() {
     assert!(wire.contains(
         r#"<cx:tickLabels/><cx:numFmt formatCode="&quot;$&lt;&quot;0" sourceLinked="0"/><cx:txPr>"#
     ));
-    assert_eq!(wire.matches(r#"<a:srgbClr val="123456"/>"#).count(), 4);
+    // Two in the axis title and two in the tick labels of each axis.
+    assert_eq!(wire.matches(r#"<a:srgbClr val="123456"/>"#).count(), 6);
     let parsed = read(&xml, &Limits::DEFAULT).unwrap();
     assert_eq!(parsed.spec.extended_text(), spec.extended_text());
     assert!(parsed.is_authored(&xml, &Limits::DEFAULT));
+    // Charts written before the tick labels had end properties.
+    let end =
+        r#"<a:endParaRPr><a:solidFill><a:srgbClr val="123456"/></a:solidFill></a:endParaRPr>"#;
+    let old = wire.replace(end, "");
+    assert_ne!(old, wire);
+    let parsed = read(old.as_bytes(), &Limits::DEFAULT).unwrap();
+    assert_eq!(parsed.spec.extended_text(), spec.extended_text());
+    assert!(parsed.is_authored(old.as_bytes(), &Limits::DEFAULT));
+    let other = old.replacen("123456", "654321", 1);
+    let parsed = read(other.as_bytes(), &Limits::DEFAULT).unwrap();
+    assert!(!parsed.is_authored(other.as_bytes(), &Limits::DEFAULT));
 }
 
 #[test]

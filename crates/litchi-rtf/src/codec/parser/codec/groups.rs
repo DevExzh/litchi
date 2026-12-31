@@ -194,20 +194,67 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
 
-        let inert_move_marker = matches!(
+        let review_marker = matches!(
             self.tokens.get(self.pos..self.pos + 2),
             Some([
                 Token::Control(ControlWord::IgnorableDestination),
                 Token::Control(
-                    ControlWord::MoveFromStart
+                    ControlWord::MathZoneInline
+                        | ControlWord::MathZoneDisplay
+                        | ControlWord::Annotation
+                        | ControlWord::AnnotationInitials
+                        | ControlWord::AnnotationAuthor
+                        | ControlWord::AnnotationRangeStart
+                        | ControlWord::AnnotationRangeEnd
+                        | ControlWord::MoveFromStart
                         | ControlWord::MoveFromEnd
                         | ControlWord::MoveToStart
                         | ControlWord::MoveToEnd
                 )
             ])
         );
+        // Word starts an independent story for a floating shape even when
+        // its anchor is inside a deletion. The shape has its own change flags.
+        if self.current_state()?.revision_type == Some(crate::RevisionType::Deletion) {
+            match self.tokens.get(self.pos) {
+                Some(Token::Control(ControlWord::Shape(_) | ControlWord::ShapeGroup(_))) => {
+                    self.current_state_mut()?.revision_type = None;
+                },
+                Some(Token::Control(ControlWord::IgnorableDestination))
+                    if matches!(
+                        self.tokens.get(self.pos + 1),
+                        Some(Token::Control(ControlWord::LegacyDrawingObject))
+                    ) =>
+                {
+                    self.current_state_mut()?.revision_type = None;
+                },
+                Some(Token::Control(ControlWord::Field)) => {
+                    self.parse_field()?;
+                    self.skip_until_close_brace()?;
+                    self.states.pop();
+                    return Ok(());
+                },
+                Some(Token::Control(ControlWord::Picture | ControlWord::Object))
+                    if self.current_state()?.revision_overlap =>
+                {
+                    // Neither review decision restores this insertion. Keep its
+                    // payload inert and byte-exact in the original document.
+                    self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
+                    self.states.pop();
+                    return Ok(());
+                },
+                Some(Token::Control(ControlWord::Footnote | ControlWord::Endnote)) => {
+                    // The deleted reference has no position in the current story.
+                    self.text_provenance.removed_note = true;
+                    self.preserve_unknown_destination_in(crate::opaque::Context::Review)?;
+                    self.states.pop();
+                    return Ok(());
+                },
+                _ => {},
+            }
+        }
         if self.current_state()?.revision_type.is_some()
-            && !inert_move_marker
+            && !review_marker
             && matches!(
                 self.tokens.get(self.pos),
                 Some(Token::Control(
