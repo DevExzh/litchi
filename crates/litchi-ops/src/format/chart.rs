@@ -2050,6 +2050,23 @@ fn text_value(text: impl Into<String>) -> crate::node::Value<'static> {
     crate::node::Value::Text(std::borrow::Cow::Owned(text.into()))
 }
 
+fn label_names(labels: Labels) -> String {
+    let parts: Vec<&str> = [
+        (labels.value, "value"),
+        (labels.category, "category"),
+        (labels.series, "series"),
+        (labels.percent, "percent"),
+    ]
+    .into_iter()
+    .filter_map(|(shown, name)| shown.then_some(name))
+    .collect();
+    if parts.is_empty() {
+        "none".to_owned()
+    } else {
+        parts.join(",")
+    }
+}
+
 fn label_position_name(position: DataLabelPosition) -> &'static str {
     match position {
         DataLabelPosition::OutsideEnd => "outsideEnd",
@@ -2113,23 +2130,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
             }
             text_value(colors.join(","))
         },
-        FormatKey::DataLabels => {
-            let labels = appearance.labels?;
-            let parts: Vec<&str> = [
-                (labels.value, "value"),
-                (labels.category, "category"),
-                (labels.series, "series"),
-                (labels.percent, "percent"),
-            ]
-            .into_iter()
-            .filter_map(|(shown, name)| shown.then_some(name))
-            .collect();
-            text_value(if parts.is_empty() {
-                "none".to_owned()
-            } else {
-                parts.join(",")
-            })
-        },
+        FormatKey::DataLabels => text_value(label_names(appearance.labels?)),
         FormatKey::LabelPos => text_value(label_position_name(appearance.labels?.position?)),
         FormatKey::VaryColors => Value::Bool(appearance.vary_colors?),
         FormatKey::GapWidth => int(appearance.gap_width?),

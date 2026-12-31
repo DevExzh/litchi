@@ -743,7 +743,7 @@ fn chart_budget_does_not_retry_a_full_prefix() {
         "/body/p[1]",
         crate::format::chart::dump::Embedded {
             props: crate::Props::from_wire([("data", "A:1,2")]),
-            exact: true,
+            omitted: None,
             bytes: 600_000,
         },
     );

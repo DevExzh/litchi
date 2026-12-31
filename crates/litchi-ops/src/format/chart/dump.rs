@@ -6,7 +6,7 @@ use litchi_drawingml::chart::{authoring::Binding, edit::apply_axis_changes};
 
 pub(crate) struct Embedded {
     pub(crate) props: Props<'static>,
-    pub(crate) exact: bool,
+    pub(crate) omitted: Option<String>,
     pub(crate) bytes: usize,
 }
 
@@ -113,6 +113,7 @@ pub(crate) fn embedded(
             props.retain(&mut |k, _| k != "preset");
         }
     }
+    let mut omitted = None;
     if built != xml {
         // Office omits a blank cell's point. The ordinary chart reader
         // projects only stored values, while add takes a dense list.
@@ -121,12 +122,16 @@ pub(crate) fn embedded(
         }
         let plain = Summary::read(&built).ok()?;
         source.differences(&plain, xml, &mut props);
+        omitted = Some(source.series_styles(xml, &mut props));
         built = build(&props)?;
+        if kind.matches_rebuild(xml, &built) {
+            omitted = None;
+        }
     }
     let bytes = built.len();
     Some(Embedded {
         props,
-        exact: kind.matches_rebuild(xml, &built),
+        omitted,
         bytes,
     })
 }
@@ -172,5 +177,96 @@ fn dense_caches(xml: &[u8]) -> Option<bool> {
             Event::Eof => return Some(true),
             _ => {},
         }
+    }
+}
+
+impl Summary {
+    // Promote uniform series labels and list settings that add cannot reproduce.
+    fn series_styles(&self, xml: &[u8], props: &mut Props<'static>) -> String {
+        let mut lost = String::new();
+        let Some(chart) = &self.chart else {
+            return lost;
+        };
+        if self.header.automatic_title
+            && props
+                .get(Key::wire("title"))
+                .is_none_or(|v| v.as_text() == Some(""))
+        {
+            lost.push_str(", automatic title");
+        }
+        if chart
+            .legend
+            .as_ref()
+            .is_some_and(|l| l.entries.iter().any(|e| e.deleted))
+        {
+            lost.push_str(", hidden legend entries");
+        }
+        if chart.plot_area.axes.iter().any(|a| {
+            a.common().orientation.xml_value() == "maxMin"
+                && (self
+                    .axis(super::Role::Value)
+                    .is_none_or(|value| value.id != a.axis_id())
+                    || props.get(Key::wire("axisOrientation")).is_none())
+        }) {
+            lost.push_str(", reversed axis settings");
+        }
+        if memchr::memmem::find(xml, b"schemeClr").is_some() {
+            lost.push_str(", theme colors");
+        }
+        let mut uniform = None;
+        let mut mixed = false;
+        let mut custom = false;
+        let mut series_labels = false;
+        let rule = super::SeriesFormat::color_rule(chart);
+        let mut manual = false;
+        for g in &chart.plot_area.type_groups {
+            let group = g.common();
+            for s in &group.series {
+                series_labels |= s.data_labels.is_some();
+                let mut flags = super::Labels::default();
+                if let Some(l) = s
+                    .data_labels
+                    .as_ref()
+                    .or(group.data_labels.as_ref())
+                    .filter(|l| !l.deleted)
+                {
+                    custom |= !l.labels.is_empty() || l.show_bubble_size || l.show_legend_key;
+                    flags.value = l.show_value;
+                    flags.percent = l.show_percent;
+                    flags.category = l.show_category_name;
+                    flags.series = l.show_series_name;
+                }
+                mixed |= uniform.replace(flags).is_some_and(|before| before != flags);
+                if let Some(super::SeriesFormat::ColorRule(t, lo, hi)) = rule
+                    && let Some(values) = &s.values
+                {
+                    for point in &s.data_points {
+                        if let Some(shape) = &point.shape_properties
+                            && let Some(x) = values.values.get(point.index as usize)
+                            && super::points::color(shape.as_xml(), false)
+                                != Some(if *x < t { lo } else { hi })
+                        {
+                            manual = true;
+                        }
+                    }
+                }
+            }
+        }
+        if series_labels {
+            props.retain(&mut |name, _| name != "dataLabels");
+            if !mixed
+                && let Some(flags) = uniform
+                && flags != super::Labels::default()
+            {
+                props.push(Key::wire("dataLabels"), super::label_names(flags));
+            }
+        }
+        if mixed || custom {
+            lost.push_str(", data labels or custom label text");
+        }
+        if manual {
+            lost.push_str(", manual point colors overridden by the color rule");
+        }
+        lost
     }
 }

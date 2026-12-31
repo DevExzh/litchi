@@ -64,3 +64,81 @@ fn automatic_chart_title_keeps_the_series_name() {
         }
     }
 }
+
+#[test]
+fn losses_name_chart_content_and_axis_settings() {
+    for format in EMBEDDED {
+        let (file, _) = column(format);
+        for (before, after, loss) in [
+            (
+                "<c:cat>",
+                r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:tx><c:rich><a:p><a:r><a:t>Named</a:t></a:r></a:p></c:rich></c:tx></c:dLbl><c:showVal val="1"/></c:dLbls><c:cat>"#,
+                "data labels",
+            ),
+            (
+                r#"<c:orientation val="minMax"/>"#,
+                r#"<c:orientation val="maxMin"/>"#,
+                "reversed",
+            ),
+            (
+                "<c:cat>",
+                r#"<c:spPr><a:solidFill><a:schemeClr val="accent3"/></a:solidFill></c:spPr><c:cat>"#,
+                "theme",
+            ),
+            (
+                "<c:legend>",
+                r#"<c:legend><c:legendEntry><c:idx val="0"/><c:delete val="1"/></c:legendEntry>"#,
+                "legend",
+            ),
+        ] {
+            let changed = replace_xml(&file, |s| {
+                assert!(s.contains(before));
+                s.replacen(before, after, 1)
+            });
+            let dump = changed.dump().unwrap();
+            assert!(
+                dump.warnings().iter().any(|w| w.message().contains(loss)),
+                "{format:?} {loss} {:?}",
+                dump.warnings()
+            );
+        }
+    }
+}
+
+#[test]
+fn series_labels_replay_and_rule_exceptions_are_named() {
+    for format in EMBEDDED {
+        let (file, path) = column(format);
+        let labels = replace_xml(&file, |s| {
+            s.replace(
+                "<c:cat>",
+                r#"<c:dLbls><c:showVal val="1"/><c:showCatName val="1"/></c:dLbls><c:cat>"#,
+            )
+        });
+        let dump = labels.dump().unwrap();
+        let replay = create(format)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let chart = xml(replay.file());
+        assert!(
+            chart.contains(r#"<c:showVal val="1""#) && chart.contains(r#"<c:showCatName val="1""#)
+        );
+        let painted = file
+            .apply(set(&path, &[("colorRule", "2:FF0000:00FF00")]))
+            .unwrap();
+        let manual = painted
+            .file()
+            .apply(set(&path, &[("point1.color", "0000FF")]))
+            .unwrap();
+        assert!(
+            manual
+                .file()
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.message().contains("manual point"))
+        );
+    }
+}

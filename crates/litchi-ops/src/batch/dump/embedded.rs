@@ -79,9 +79,9 @@ pub(super) fn finish(out: &mut Out) {
     let mut extra = 0usize;
     let mut large = false;
     for (i, (path, chart)) in charts.pending.into_iter().enumerate() {
-        if !chart.exact {
+        if let Some(omitted) = chart.omitted {
             let message = format!(
-                "dump uses cached chart data at {path} and omits source links, custom styles and unrecognized chart markup"
+                "dump uses cached chart data at {path} and omits source links, custom styles and unrecognized chart markup{omitted}"
             );
             out.warnings
                 .push(Error::new(Code::UnsupportedProperty, message));
@@ -145,7 +145,7 @@ fn chart_budget_counts_slide_parts_not_text_commands() {
         "/slide[1]",
         Embedded {
             props: Props::from_wire([("data", "A:1,2")]),
-            exact: true,
+            omitted: None,
             bytes: 4_000,
         },
     );
