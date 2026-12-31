@@ -30,6 +30,10 @@ Deleting a populated line removes its cells. A formula that loses its
 entire input gets a `#REF!` reference. Select a line outside an array
 formula or what-if table to avoid splitting its results.
 
+Insert or remove a line within an XLS frozen heading to resize it.
+At least one line stays frozen. To unfreeze the sheet, set `freeze=none`.
+Split panes keep their screen positions.
+
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
 for that reference.
