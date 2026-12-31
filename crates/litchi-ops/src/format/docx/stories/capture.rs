@@ -699,6 +699,10 @@ fn count(row: &mut (usize, &'static str, usize), unit: &'static str, index: usiz
 }
 
 impl Losses {
+    pub(crate) fn charts(&self) -> usize {
+        self.kinds[CHART.trailing_zeros() as usize].0
+    }
+
     fn omit(&mut self, mut flags: u16, unit: &'static str, index: usize) {
         while flags != 0 {
             count(
@@ -732,7 +736,6 @@ impl Losses {
             (BOOKMARK, "bookmarks"),
             (LINK, "hyperlinks"),
             (FIELD, "fields"),
-            (CHART, "charts"),
             (DIAGRAM, "SmartArt diagrams"),
             (SMART_TAG, "blocks with smart tags"),
             (REVISION, "blocks with tracked changes"),

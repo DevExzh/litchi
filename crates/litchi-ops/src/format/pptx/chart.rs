@@ -118,6 +118,38 @@ enum SetTarget {
     Axis(u32),
 }
 
+impl super::node::Node<'_> {
+    pub(crate) fn dump_chart(&self) -> Option<shared::dump::Embedded> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let view = tree.handle.view();
+        let payload = litchi_pptx::shape::raw::payload(view).ok()??;
+        let id = payload.relationship_id().ok()?;
+        let xml = self
+            .file()
+            .slide_chart_xml(tree.container.slide()? as usize, &id)
+            .ok()??;
+        let frame = view.common().bounds()?;
+        let mut props = Props::new();
+        for (key, n) in [
+            ("x", frame.x()),
+            ("y", frame.y()),
+            ("width", frame.width()),
+            ("height", frame.height()),
+        ] {
+            props.push(crate::Key::wire(key), super::node::length(n).to_string());
+        }
+        if let Some(name) = view.name().filter(|s| !s.is_empty() && s.len() <= 32_767) {
+            props.push(crate::Key::wire("name"), name.to_owned());
+        }
+        shared::dump::embedded(&xml, props, |p| {
+            super::write::request::Request::for_add(Kind::Chart, p, &SemanticLimits::default())?;
+            Ok(Pptx::chart_input(p)?.0)
+        })
+    }
+}
+
 type ChartInput = (AddProps, Option<String>, [Option<i64>; 4]);
 
 impl Pptx {

@@ -754,3 +754,48 @@ fn resizing_preserves_the_remaining_target_point_attributes() {
         );
     }
 }
+
+#[test]
+fn embedded_chart_properties_survive_both_replay_modes() {
+    for (format, parent, path, child, key) in [
+        (FileFormat::Docx, "/body", "/body/p[1]", "paragraph", "text"),
+        (FileFormat::Pptx, "/", "/slide[1]", "slide", "layout"),
+    ] {
+        let blank = create(format).unwrap();
+        let page = blank
+            .add(parent, NewNode::wire(child).prop(Key::wire(key), "Blank"))
+            .unwrap()
+            .file;
+        for kind in ["column", "line", "area"] {
+            let chart = NewNode::wire("chart")
+                .prop(Key::wire("chartType"), kind)
+                .prop(Key::wire("title"), "Revenue")
+                .prop(Key::wire("categories"), "A,B,C")
+                .prop(Key::wire("axisTitle"), "USD")
+                .prop(Key::wire("catTitle"), "Period")
+                .prop(Key::wire("axisMax"), "40")
+                .prop(Key::wire("axisMin"), "-20")
+                .prop(Key::wire("legend"), "bottom")
+                .prop(Key::wire("colors"), "229977,775599")
+                .prop(Key::wire("data"), "Sales:-15,4,2;Plan:3,3,3")
+                .prop(Key::wire("refline"), "12:FF0000:Goal:dash");
+            let file = page.add(path, chart).unwrap().file;
+            let file = open_bytes(file.to_bytes().unwrap()).unwrap();
+            let dump = file.dump().unwrap();
+            assert!(
+                dump.items()
+                    .iter()
+                    .any(|i| i.kind.as_deref() == Some("chart")),
+                "{format:?} {kind} {dump:?}"
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let rebuilt = blank.batch(dump.items(), mode).unwrap();
+                assert_eq!(
+                    xml(rebuilt.file()),
+                    xml(&file),
+                    "{format:?} {kind} {dump:?}"
+                );
+            }
+        }
+    }
+}

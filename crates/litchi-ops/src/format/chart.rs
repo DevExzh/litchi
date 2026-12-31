@@ -33,6 +33,10 @@ pub(crate) mod axis;
 #[cfg(all(test, feature = "xlsx"))]
 mod compatibility_tests;
 pub(crate) mod defaults;
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsb"))]
+mod differences;
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(crate) mod dump;
 mod extended;
 pub(super) mod formatting;
 pub(crate) mod layout;

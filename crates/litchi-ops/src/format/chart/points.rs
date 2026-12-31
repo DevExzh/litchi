@@ -227,7 +227,7 @@ pub(super) fn color(xml: &[u8], line: bool) -> Option<Argb> {
     })
 }
 
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "docx", feature = "pptx"))]
 impl Summary {
     // A size supplied by an individual series symbol must not create
     // markers on the other series.

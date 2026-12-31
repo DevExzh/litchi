@@ -331,3 +331,30 @@ fn one_frame_beside_plain_paragraphs_needs_no_trial() {
         1
     );
 }
+
+#[test]
+fn one_chart_beside_plain_paragraphs_needs_no_trial() {
+    let mut commands = vec![
+        json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"word ".repeat(8)}});
+        700
+    ];
+    commands.push(json!({"command":"add","parent":"/body/p[420]","type":"chart","props":{"data":"Sales:1,2,3","refline":"2"}}));
+    let blank = crate::create(FileFormat::Docx).unwrap();
+    let file = blank
+        .batch(&parse(&commands), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    let chart = dump
+        .items()
+        .iter()
+        .find(|i| i.kind.as_deref() == Some("chart"))
+        .unwrap();
+    assert_eq!(chart.parent.as_deref(), Some("/body/p[420]"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        replay.file().get("/body/p[420]/chart[1]").unwrap();
+    }
+}

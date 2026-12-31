@@ -108,6 +108,10 @@ type Outcome = ();
 fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -> Result<Outcome> {
     #[cfg(feature = "pptx")]
     let mut matched_type = false;
+    #[cfg(feature = "pptx")]
+    {
+        out.embedded = Default::default();
+    }
     // The replay target's layouts and the placeholders each instantiates.
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
@@ -424,6 +428,19 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
                     #[cfg(feature = "pptx")]
                     out.items[start..].rotate_left(edits);
+                },
+                #[cfg(feature = "pptx")]
+                ElementKind::Chart if shape.as_pptx().is_some() => {
+                    if let Some(shape) = omitted.visible(shape)? {
+                        if let Some(chart) = shape
+                            .as_pptx()
+                            .and_then(crate::format::pptx::Node::dump_chart)
+                        {
+                            out.embedded.record(&path, chart);
+                        } else {
+                            skip(&mut skipped, &shape);
+                        }
+                    }
                 },
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]

@@ -529,6 +529,50 @@ fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
     }
 }
 
+impl Node<'_> {
+    pub(crate) fn dump_charts(&self, emit: &mut dyn FnMut(shared::dump::Embedded)) {
+        let Value::Paragraph { paragraph, block } = &self.value else {
+            return;
+        };
+        if !block
+            .indexed()
+            .is_ok_and(|b| memchr::memmem::find(b.xml_bytes(), b"chart").is_some())
+        {
+            return;
+        }
+        if let Ok(charts) = paragraph.charts() {
+            for frame in charts {
+                if let Some(chart) = self.dump_chart(&frame) {
+                    emit(chart);
+                }
+            }
+        }
+    }
+
+    fn dump_chart(&self, frame: &InlineChart) -> Option<shared::dump::Embedded> {
+        let id = frame.relationship_id();
+        let xml = match self.docx.owner() {
+            DocxOwner::Eager(p) => p.chart_xml(id).ok()??,
+            DocxOwner::Source(p) => p.chart_xml(id).ok()??,
+        };
+        let mut props = Props::new();
+        for (key, text) in [("name", frame.name()), ("alt", frame.description())] {
+            if !text.is_empty() {
+                props.push(crate::Key::wire(key), text.to_owned());
+            }
+        }
+        props.push(
+            crate::Key::wire("width"),
+            length(frame.width_emu()).to_string(),
+        );
+        props.push(
+            crate::Key::wire("height"),
+            length(frame.height_emu()).to_string(),
+        );
+        shared::dump::embedded(&xml, props, |p| Ok(Docx::chart_input(p)?.0))
+    }
+}
+
 type ChartInput = (
     AddProps,
     Option<String>,

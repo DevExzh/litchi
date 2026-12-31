@@ -19,6 +19,8 @@ mod doc;
 mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(any(feature = "docx", feature = "pptx"))]
+mod embedded;
 #[cfg(any(
     feature = "doc",
     feature = "docx",
@@ -382,6 +384,8 @@ impl File {
         if format != FileFormat::Ppt {
             metadata::emit(&mut out, self, 0);
         }
+        #[cfg(any(feature = "docx", feature = "pptx"))]
+        embedded::finish(&mut out);
         Ok(Dump {
             items: out.items,
             warnings: out.warnings,
@@ -521,6 +525,8 @@ struct Out {
     xlsb_formulas: xlsb::Formulas,
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     charts: charts::Charts,
+    #[cfg(any(feature = "docx", feature = "pptx"))]
+    embedded: embedded::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     #[cfg(any(feature = "ods", feature = "xlsx"))]
@@ -623,6 +629,8 @@ impl Out {
             xlsb_formulas: xlsb::Formulas::default(),
             #[cfg(any(feature = "xlsx", feature = "xlsb"))]
             charts: charts::Charts::default(),
+            #[cfg(any(feature = "docx", feature = "pptx"))]
+            embedded: embedded::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             #[cfg(any(feature = "ods", feature = "xlsx"))]
@@ -1984,6 +1992,21 @@ fn paragraph(
     }
     #[cfg(feature = "docx")]
     if out.format == FileFormat::Docx {
+        if out.embedded.unseen != 0
+            && let Some(p) = node.as_docx()
+        {
+            p.dump_charts(&mut |chart| {
+                out.embedded.unseen = out.embedded.unseen.saturating_sub(1);
+                // Story imports restore the original positions of the
+                // paragraphs they carry before the charts are added.
+                if out.docx_stories.is_some() {
+                    out.embedded
+                        .record(&node.positional_path().to_string(), chart);
+                } else {
+                    out.embedded.record(path, chart);
+                }
+            });
+        }
         out.docx_frames.defer(path, existing);
     }
     if doc.runs {
@@ -2096,6 +2119,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             kind if out.format == FileFormat::Odt && odt::marks::is_mark(kind) => {
                 odt::marks::mark(out, &child, path, run_end)?;
             },
+            #[cfg(feature = "docx")]
+            ElementKind::Chart if out.format == FileFormat::Docx => {},
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Break | ElementKind::Tab) => {
