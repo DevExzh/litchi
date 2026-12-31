@@ -514,6 +514,13 @@ pub enum ChartFeature {
 #[non_exhaustive]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reason {
+    /// Native math omitted across the document's text stories.
+    OmittedEquations {
+        /// Number of omitted equations.
+        count: usize,
+        /// Location of the first omitted equation.
+        first: String,
+    },
     /// The target format has no equivalent construct.
     NotRepresentable,
     /// Select the `.xlsm` extension or [`Options::xlsm`](crate::Options::xlsm) to preserve this VBA project.
@@ -755,6 +762,13 @@ impl Finding {
 
 impl fmt::Display for Finding {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Reason::OmittedEquations { count, first } = &self.reason {
+            let suffix = if *count == 1 { "" } else { "s" };
+            return write!(
+                formatter,
+                "omitted {count} native equation{suffix}, first at {first}"
+            );
+        }
         if let Reason::IndependentSourceVerificationUnavailable { source, target } = &self.reason {
             return write!(
                 formatter,

@@ -30,7 +30,14 @@ pub(super) fn stage_native(
                         "mixed RTF destination plans",
                     ));
                 };
-                super::super::destination::stage(edit, base, *target, text)?;
+                super::super::destination::stage(edit, base, *target, text).map_err(|error| {
+                    if error.property_wire() == Some("text")
+                        && let Ok(key) = std::str::from_utf8(&item.run_text_key)
+                    {
+                        return error.with_property_wire(key);
+                    }
+                    error
+                })?;
             }
         },
         Family::Paragraph => {

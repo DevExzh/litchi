@@ -75,22 +75,26 @@ pub(super) fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> b
                     | ControlWord::Unknown(..)
             ))
         )
-        && !tokens
-            .get(start..group_end(tokens, start))
-            .unwrap_or_default()
-            .iter()
-            .any(|token| {
-                matches!(
-                    token,
-                    Token::Control(
-                        ControlWord::PasswordHash
-                            | ControlWord::Password
-                            | ControlWord::ProtectionUserTable
-                            | ControlWord::ProtectionRangeStart
-                            | ControlWord::ProtectionRangeEnd
-                    )
+        && !group_has_protection(tokens, start, group_end(tokens, start))
+}
+
+fn group_has_protection(tokens: &[Token<'_>], start: usize, end: usize) -> bool {
+    tokens
+        .get(start..end)
+        .unwrap_or_default()
+        .iter()
+        .any(|token| {
+            matches!(
+                token,
+                Token::Control(
+                    ControlWord::PasswordHash
+                        | ControlWord::Password
+                        | ControlWord::ProtectionUserTable
+                        | ControlWord::ProtectionRangeStart
+                        | ControlWord::ProtectionRangeEnd
                 )
-            })
+            )
+        })
 }
 
 /// The innermost retainable starred group (see [`is_retainable_destination`])

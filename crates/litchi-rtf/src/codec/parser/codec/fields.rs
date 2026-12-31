@@ -377,6 +377,23 @@ impl Parser<'_> {
                                     self.skip_group()?;
                                     self.text_provenance.removed_field = true;
                                 },
+                                Token::OpenBrace
+                                    if in_result
+                                        && self.is_story_math()
+                                        && !link
+                                            .as_ref()
+                                            .is_some_and(links::Capture::object_metadata) =>
+                                {
+                                    if let Some(link) = &mut link {
+                                        link.math();
+                                    }
+                                    self.scoped_math(
+                                        result.len(),
+                                        "field result",
+                                        scope.current.active,
+                                    )?;
+                                    continue;
+                                },
                                 Token::OpenBrace if in_result && self.is_root_drawing_group() => {
                                     let capture = self.current_field_drawing_capture_mut()?;
                                     capture.story_offset = result.len();

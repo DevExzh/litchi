@@ -287,14 +287,14 @@ fn replacement_uses_the_first_visible_format() {
 #[test]
 fn displayed_destinations_replay_without_hidden_data_and_refuse_partial_edits() {
     for (result, expected) in [
-        (r"{\ul a}{\mmath{\*\moMath{\mr\mscr0 E}}}{\ul b}", "aEb"),
+        (r"{\ul a}{\mmath{\*\moMath{\mr\mscr0 E}}}{\ul b}", "ab"),
         (
             r"Label{\*\moMath{\mr E=}{\msSup{\me{\mr m}}{\msup{\mr c}}}}",
-            "LabelE=mc",
+            "Label",
         ),
         (
             r"a{\mmathPara{\moMath{\mf{\mnum{\mr 1}}{\mden{\mr 2}}}}}b",
-            "a12b",
+            "ab",
         ),
         (
             r"{\object\objemb{\*\objclass Package}{\*\objdata 0102}{\result {\ul Shown}}}{\ul  tail}",
@@ -308,11 +308,11 @@ fn displayed_destinations_replay_without_hidden_data_and_refuse_partial_edits() 
         ),
         (
             r"{\*\moMathPara{\mmath{\mr{\mrPr ignore}x}{\mmathPict unused}}}",
-            "x",
+            "",
         ),
         (
             r"a{\object{\result {\mmath{\*\moMath{\mr x{\*\private secret}{\footnote note}{\v hidden}{\*\bkmkstart mark}}}}}}b",
-            "axb",
+            "ab",
         ),
     ] {
         let raw = source(result).replace(" tail\\par}", "\\par}");
@@ -589,8 +589,8 @@ fn rtf_facade_and_markdown_keep_cached_labels_separate_from_body_runs() {
         (r"{\v A{\v0 B}C}", "ABC", "ABC"),
         (
             r"A{\v Hidden}{\mmath{\*\moMath{\mr E}}}",
-            "AHiddenE",
-            "AHiddenE",
+            "AHidden",
+            "AHidden",
         ),
         (
             r"A{\v Hidden}{\pict\pngblip 89504e47}",

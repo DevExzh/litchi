@@ -4064,16 +4064,11 @@ impl Edit {
         {
             candidate.clear_revision_references();
         }
-        candidate.set_text(Cow::Owned(after.clone())).map_err(|error| {
-            if candidate.revision_events().any(|event| matches!(event,
-                crate::CellStoryEvent::RevisionStart(at) | crate::CellStoryEvent::RevisionEnd(at)
-                if !after.is_char_boundary(at.position))) {
-                Error::Refused(Refusal::new(RefusalKind::UnsupportedProperty,"text",
-                    "the replacement would displace a tracked insertion. Review the cell in Word first"))
-            } else {
-                error.into()
-            }
-        })?;
+        candidate
+            .set_text(Cow::Owned(after.clone()))
+            .map_err(|error| {
+                destination_splice::cell_error(&self.source, &path, &candidate, &after, error)
+            })?;
         self.charge_replacement(after.len())?;
         self.operations.push(Operation::TableCellText {
             path,
@@ -8341,6 +8336,8 @@ fn ordinary_run_group_is_destination(
                 | crate::lexer::ControlWord::Footnote
                 | crate::lexer::ControlWord::Endnote
                 | crate::lexer::ControlWord::Annotation
+                | crate::lexer::ControlWord::MathZoneInline
+                | crate::lexer::ControlWord::MathZoneDisplay
                 | crate::lexer::ControlWord::Field
                 | crate::lexer::ControlWord::FieldInstruction
                 | crate::lexer::ControlWord::FieldResult

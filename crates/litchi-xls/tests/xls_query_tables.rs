@@ -100,16 +100,15 @@ fn text_query_mr_extra_lines() {
 }
 
 #[test]
-fn web_query_57456_is_blocked_by_an_unrelated_sst_defect() {
-    // Its SST payload is too short for the declared string count.
-    let result = Reader::new(File::open(poi_fixture("57456.xls")).unwrap());
-    let error = result.expect_err("the declared entries are missing");
-    assert!(
-        error
-            .to_string()
-            .contains("SST declares 1761 strings but its records are too short"),
-        "{error}"
+fn web_query_survives_a_stale_unique_count_on_an_empty_string_table() {
+    let book = open("57456.xls");
+    assert_eq!(book.shared_string_reference_count(), 0);
+    assert_eq!(
+        book.tolerance_report()
+            .count(litchi_xls::WorkbookDefect::SharedStringReferenceCount),
+        1
     );
+    assert_eq!(only_query_table(&book).name, "ExternalData_1");
 }
 
 #[test]

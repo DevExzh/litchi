@@ -533,8 +533,11 @@ impl<'a> Parser<'a> {
                 Some(Token::CloseBrace) => {
                     depth -= 1;
                     background_stack.pop();
-                    link_hidden = visibility.pop();
+                    link_hidden = visibility.pop().unwrap_or_default();
                     self.pos += 1;
+                },
+                Some(Token::OpenBrace) if self.is_story_math() => {
+                    self.scoped_math(text.len(), "text box", deletion.current.active)?
                 },
                 Some(Token::OpenBrace) if self.is_root_drawing_group() => {
                     let order_start = drawing_order.len();
@@ -586,9 +589,7 @@ impl<'a> Parser<'a> {
                 Some(Token::OpenBrace) => {
                     depth += 1;
                     ceiling::SHPTXT_NESTING.check(depth)?;
-                    if let Some(hidden) = link_hidden {
-                        visibility.push(hidden);
-                    }
+                    visibility.push(link_hidden);
                     let inherited = *background_stack.last().ok_or_else(|| {
                         crate::Error::ParserError(
                             "RTF shape-text background state is missing".to_string(),

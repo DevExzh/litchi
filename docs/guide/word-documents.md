@@ -1624,6 +1624,13 @@ LibreOffice can display the same stored page-number format differently when impo
 
 ## Equations
 
+Use `litchi query report.rtf equation` to read native Word equations,
+including those in links, tables, notes, headers, text boxes and comments.
+The first equation is `/equation[1]`. RTF keeps unrecognized equations
+in the file and reports an `error` on the corresponding read-only node.
+Markdown includes supported body equations as LaTeX and warns about
+omissions. Text views, dumps and document conversions warn too.
+
 When you add or set an equation, `formula` is another spelling of `latex`.
 Giving both with different values is refused. Reading an equation returns
 `latex`. In DOCX, `mode` marks an equation as `display`, for a line of its own,

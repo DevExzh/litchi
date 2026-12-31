@@ -304,6 +304,16 @@ impl<'a> Parser<'a> {
         deletions: &mut Vec<DeletedRun>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
+        if self.is_story_math() {
+            return self.parse_story_math(
+                self.current_hf_story_offset + usize::from(*pending_paragraph_break),
+                if self.current_state()?.destination == super::Destination::Header {
+                    "header"
+                } else {
+                    "footer"
+                },
+            );
+        }
         if self.is_root_drawing_group() {
             if *pending_paragraph_break {
                 self.current_hf_story_offset = self.current_hf_story_offset.saturating_add(1);
@@ -756,6 +766,9 @@ impl<'a> Parser<'a> {
         fonts: &mut Vec<(u32, u16)>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
+        if self.is_story_math() {
+            return self.parse_story_math(self.current_note_buffer.len(), "note");
+        }
         if self.is_root_drawing_group() {
             return self.parse_group();
         }
