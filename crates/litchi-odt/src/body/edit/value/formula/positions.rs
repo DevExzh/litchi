@@ -14,6 +14,7 @@ pub(in crate::body::edit::value) struct Positions<'a> {
     renamed: Vec<bool>,
     single: Option<(usize, usize, GridEdit)>,
     blank: bool,
+    copy: Option<(usize, usize, usize)>,
 }
 
 impl<'a> Positions<'a> {
@@ -22,6 +23,7 @@ impl<'a> Positions<'a> {
         body: Body<'_>,
         edits: &BodyEdits,
         rows: &[Row<'_>],
+        copying: bool,
     ) -> Self {
         let mut map = Self {
             grid,
@@ -29,6 +31,7 @@ impl<'a> Positions<'a> {
             renamed: Vec::new(),
             single: None,
             blank: false,
+            copy: None,
         };
         for (table, source) in body.nodes().filter(|n| n.kind() == Kind::Table).enumerate() {
             let edit = edits.nodes.get(&source.id().0);
@@ -48,6 +51,9 @@ impl<'a> Positions<'a> {
                         .filter(|n| n.kind() == Kind::Row)
                         .position(|n| n.id() == parent);
                     map.single = index.map(|row| (table, row, action));
+                }
+                if copying && let GridEdit::CopyRow { from, to } = action {
+                    map.copy = Some((table, from, to));
                 }
                 map.blank = matches!(action, GridEdit::Insert(_));
                 for (row, line) in rows.iter().enumerate() {
@@ -137,12 +143,14 @@ impl<'a> Positions<'a> {
     // that changed, retaining whitespace, operators and qualified endpoints.
     pub(in crate::body::edit::value) fn follow(
         &self,
-        owner: NodeId,
+        cell: Node<'_>,
         expr: &str,
         readers: &mut Vec<(Area, NodeId)>,
     ) -> (Option<String>, bool) {
         let grid = self.grid;
-        let here = grid.address(owner).expect("indexed formula").first.table;
+        let owner = cell.id();
+        let at = grid.address(owner).expect("indexed formula").first;
+        let here = at.table;
         let dest = self.destination(owner).map_or(here, |a| a.table);
         let mut out = String::new();
         let mut cursor = 0;
@@ -154,11 +162,7 @@ impl<'a> Positions<'a> {
         for token in tokens {
             quoted ^= before.matches('"').count() % 2 != 0;
             start += before.len() + 1;
-            let sum = before
-                .trim_end()
-                .as_bytes()
-                .last_chunk::<3>()
-                .is_some_and(|op| op.eq_ignore_ascii_case(b"SUM"));
+            let prefix = before.trim_end();
             before = token;
             if quoted {
                 continue;
@@ -177,18 +181,39 @@ impl<'a> Positions<'a> {
             };
             readers.push((area, owner));
             // Writer keeps the old qualifier on rename and invalidates the result.
+            let (mut left, mut right) = (self.destination(first), self.destination(last));
             if self.renamed[a.table] && reference.contains('.') {
-                valid = false;
-                continue;
+                (left, right) = (None, None);
+            } else if let Some((table, from, to)) = self.copy
+                && (at.table, at.row) == (table, from)
+                && a.table == table
+            {
+                // Writer pastes local references relative to the copied row.
+                // Qualified links into another table remain absolute.
+                let translate = |p: Address| {
+                    let row = (p.row + to).checked_sub(from)?;
+                    let old = if row == to {
+                        from
+                    } else {
+                        row - usize::from(row > to)
+                    };
+                    grid.cell(Address { row: old, ..p })?;
+                    Some(Address { row, ..p })
+                };
+                let pair = (translate(a), translate(b));
+                valid &= (a.row == from && b.row == from) || pair == (left, right);
+                (left, right) = pair;
             }
-            let (left, right) = (self.destination(first), self.destination(last));
             if let (Some(l), Some(r)) = (left, right) {
                 if l.table != r.table {
                     valid = false;
                     continue;
                 }
                 if a != b {
-                    valid &= self.same_range(area, [a, b], [l, r], sum);
+                    valid &= self.same_range(area, [a, b], [l, r])
+                        || self.blank
+                            && (self.single.is_none() || a.row == b.row)
+                            && blank_preserves(cell, prefix, &expr[start + reference.len() + 1..]);
                 }
             } else {
                 valid = false;
@@ -199,7 +224,7 @@ impl<'a> Positions<'a> {
             let table = left.or(right).map_or(a.table, |p| p.table);
             let qualified = reference.contains('.') || table != dest;
             let name = &grid.tables[table].name;
-            if qualified && (name.is_empty() || self.renamed[table]) {
+            if qualified && name.is_empty() {
                 valid = false;
                 continue;
             }
@@ -226,13 +251,7 @@ impl<'a> Positions<'a> {
         (Some(out), valid)
     }
 
-    fn same_range(
-        &self,
-        area: Area,
-        [a, b]: [Address; 2],
-        [l, r]: [Address; 2],
-        sum: bool,
-    ) -> bool {
+    fn same_range(&self, area: Area, [a, b]: [Address; 2], [l, r]: [Address; 2]) -> bool {
         // A shift in just one row may change the middle of a rectangle
         // without moving either endpoint.
         if let Some((table, row, edit)) = self.single
@@ -249,14 +268,32 @@ impl<'a> Positions<'a> {
             };
         }
         let same = |x: usize, y: usize, u: usize, v: usize| (x == v && y == u) || x + v == y + u;
-        // Empty slots count as zero in Writer. Only a sum can safely
-        // absorb them regardless of the existing values.
         same(a.row, b.row, l.row, r.row) && same(a.col, b.col, l.col, r.col)
-            || self.blank
-                && sum
-                && l.row.abs_diff(r.row) >= a.row.abs_diff(b.row)
-                && l.col.abs_diff(r.col) >= a.col.abs_diff(b.col)
     }
+}
+
+// Empty slots count as zero. A sum is unchanged. For other aggregates
+// the result alone is enough only if it belongs to that exact aggregate.
+fn blank_preserves(cell: Node<'_>, prefix: &str, rest: &str) -> bool {
+    let op = prefix
+        .rsplit(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    if op.eq_ignore_ascii_case("SUM") {
+        return true;
+    }
+    if prefix.strip_prefix("ooow:").map(str::trim) != Some(op) || !rest.trim().is_empty() {
+        return false;
+    }
+    let Some(value) = cell
+        .raw_attribute(Ns::Office, "value")
+        .and_then(|v| v.parse::<f64>().ok())
+    else {
+        return false;
+    };
+    (op.eq_ignore_ascii_case("MAX") && value >= 0.0)
+        || (op.eq_ignore_ascii_case("MIN") && value <= 0.0)
+        || (op.eq_ignore_ascii_case("MEAN") && value == 0.0)
 }
 
 fn point(out: &mut String, address: Option<Address>) {

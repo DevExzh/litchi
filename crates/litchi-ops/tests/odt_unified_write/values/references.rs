@@ -104,7 +104,7 @@ fn renaming_a_table_only_invalidates_named_references() {
         let changed = src.batch([rename.clone()], mode).unwrap();
         check(changed.file(), total, &[("value", "30")]);
         assert!(prop(changed.file(), other, "value").is_none());
-        let old = "<T.B2>*2";
+        let old = "<T.?>*2";
         check(changed.file(), other, &[("formula", old)]);
         let same = changed
             .file()
@@ -223,5 +223,35 @@ fn writer_columns_use_lowercase_after_z_and_preserve_quoted_text() {
             ("formula", r#"IF "<Z1>" EQ "X" THEN <a1> ELSE <AA1>"#),
             ("value", "7"),
         ],
+    );
+}
+
+#[test]
+fn copied_formulas_use_relative_rows_and_keep_external_links_absolute() {
+    use litchi_ops::NewNode;
+    let src = super::linked();
+    let copy = src
+        .add("/body/tbl[1]", NewNode::copy_from("/body/tbl[1]/tr[2]"))
+        .unwrap()
+        .file;
+    check(&copy, TOTAL, &[("formula", "SUM <A2:B2>")]);
+    let dependent = "/body/tbl[1]/tr[3]/tc[2]";
+    check(&copy, dependent, &[("formula", "<A3>*2")]);
+    for path in [TOTAL, dependent] {
+        assert_eq!(prop(&copy, path, "value"), None);
+    }
+    check(
+        &copy,
+        "/body/tbl[1]/tr[2]/tc[1]",
+        &[("formula", "SUM <A1:B1>"), ("value", "30")],
+    );
+    let copy = src
+        .add("/body/tbl[2]", NewNode::copy_from("/body/tbl[2]/tr[1]"))
+        .unwrap()
+        .file;
+    check(
+        &copy,
+        "/body/tbl[2]/tr[2]/tc[1]",
+        &[("formula", "<T.B2>*2"), ("value", "120")],
     );
 }

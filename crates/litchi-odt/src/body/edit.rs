@@ -2107,7 +2107,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     }
     splices.append(&mut edits.flat_page);
     if edits.grid.is_none() {
-        edits.refresh_results(body, &[])?;
+        edits.refresh_results(body, &[], false)?;
     }
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();

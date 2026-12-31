@@ -50,6 +50,7 @@ impl BodyEdits {
         &mut self,
         body: Body<'_>,
         rows: &[Row<'_>],
+        copying: bool,
     ) -> Result<()> {
         let structure = self.grid.is_some()
             || self.nodes.iter().any(|(&id, e)| {
@@ -87,7 +88,7 @@ impl BodyEdits {
             return Ok(());
         }
         let grid = Grid::of(body);
-        let positions = structure.then(|| Positions::new(grid, body, self, rows));
+        let positions = structure.then(|| Positions::new(grid, body, self, rows, copying));
         // The ranges that formulas with a kept result read. Each is dropped
         // when a cell in it changes.
         let mut readers = Vec::new();
@@ -121,7 +122,7 @@ impl BodyEdits {
 
             if let Some(positions) = &positions {
                 let start = readers.len();
-                let (formula, valid) = positions.follow(id, &expr, &mut readers);
+                let (formula, valid) = positions.follow(cell, &expr, &mut readers);
                 let writer = expr.starts_with("ooow:") && cell.accepts_writer_formula();
                 if (!valid || formula.is_some() && !writer) && mark(id) {
                     readers.truncate(start);

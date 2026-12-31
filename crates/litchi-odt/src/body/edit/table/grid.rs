@@ -355,7 +355,19 @@ pub(in crate::body::edit) fn apply(
         },
     }
     spans(&mut rows, &mut removed)?;
-    edits.refresh_results(body, &rows)?;
+    edits.refresh_results(body, &rows, false)?;
+    // Only a pasted row can have two distinct expressions for one source.
+    let mut copied = None;
+    if let GridEdit::CopyRow { to, .. } = edit
+        && rows[to].source.xml().contains(":formula")
+    {
+        let mut plan = Box::new(BodyEdits {
+            grid: edits.grid,
+            ..BodyEdits::default()
+        });
+        plan.refresh_results(body, &rows, true)?;
+        copied = Some(plan);
+    }
     for (i, _) in removed.into_iter().enumerate().filter(|(_, gone)| *gone) {
         let original = node(body, NodeId(i as u32))?;
         if original.kind() == Kind::CoveredCell {
@@ -387,7 +399,8 @@ pub(in crate::body::edit) fn apply(
         if local && dest.start != row.source.range().start {
             check_copy(body.content(), row.source.range(), dest.start)?;
         }
-        write_row(&row, dest, edits, proofs, out, moves)?;
+        let plan = copied.as_deref_mut().filter(|_| row.copy).unwrap_or(edits);
+        write_row(&row, dest, plan, proofs, out, moves)?;
     }
     Ok(())
 }

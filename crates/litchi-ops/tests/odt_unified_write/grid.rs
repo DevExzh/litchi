@@ -263,3 +263,20 @@ fn a_promoted_formula_does_not_show_the_removed_rows_result() {
     assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<?>*2"));
     assert_eq!(text(&edited, &format!("{ROW}/tc[2]")), "30");
 }
+
+#[test]
+fn changing_a_vertical_span_and_its_formula_uses_one_cell_tag() {
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell table:number-rows-spanned="2" table:formula="ooow:&lt;B2&gt;*2" office:value-type="float" office:value="60"><text:p>60</text:p></table:table-cell><table:table-cell><text:p>10</text:p></table:table-cell></table:table-row><table:table-row><table:covered-table-cell/><table:table-cell><text:p>30</text:p></table:table-cell></table:table-row>"#,
+    );
+    let insert = NewNode::wire("row").at(Placement::before(SECOND).unwrap());
+    let edited = reopen(&src.add(TABLE, insert).unwrap().file);
+    assert_eq!(prop(&edited, CELL, "rowspan").as_deref(), Some("3"));
+    assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<B3>*2"));
+    assert_eq!(text(&edited, CELL), "60");
+    let promoted = reopen(&src.remove(ROW).unwrap());
+    assert_eq!(prop(&promoted, CELL, "formula").as_deref(), Some("<B1>*2"));
+    assert_eq!(text(&promoted, CELL), "60");
+}
