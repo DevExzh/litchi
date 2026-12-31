@@ -304,6 +304,10 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "tab",
                 "revision",
                 "picture",
+                "ole",
+                "embed",
+                "object",
+                "oleobject",
                 "img",
                 "image",
             ]
@@ -348,6 +352,16 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
+        if kind == Kind::Ole
+            && let Some((key, _)) = props.iter().next()
+        {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "DOC object properties are read-only. Edit the object in Word",
+            )
+            .with_property_wire(key.as_str().to_owned())
+            .with_format(FileFormat::Doc));
+        }
         if kind == Kind::Comment {
             return super::edit::comments::set(&node, props, limits).map(Some);
         }
@@ -848,7 +862,8 @@ impl Doc {
             Kind::Footnote | Kind::Endnote => {
                 return super::edit::notes::remove(&node, limits).map(Some);
             },
-            Kind::Picture
+            Kind::Ole
+            | Kind::Picture
             | Kind::Section
             | Kind::Hyperlink
             | Kind::Bookmark
@@ -860,6 +875,27 @@ impl Doc {
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
+            Item::Ole(object) => {
+                if node.top_kind() != Some(Kind::Body) {
+                    return Err(unsupported("remove objects outside the DOC body in Word"));
+                }
+                let id = object.id.ok_or_else(|| {
+                    unsupported("the DOC object has no storage reference. Remove the field in Word")
+                })?;
+                edit.remove_object_field(object.start, id).map_err(|error| {
+                    use litchi_doc::body_text::{Error::Refused, Refusal};
+                    use litchi_doc::package::edit::Error::Body;
+                    match error {
+                        Body(Refused(Refusal::ResourceNotFound { .. })) => unsupported(
+                            "the DOC object storage cannot be identified. Repair the object in Word",
+                        ),
+                        Body(Refused(Refusal::ComplexField | Refusal::AnchoredContent)) => unsupported(
+                            "the DOC object contains another field or anchor. Remove it in Word",
+                        ),
+                        _ => error.into(),
+                    }
+                })?;
+            },
             Item::Picture(pic) => edit
                 .remove_picture(pic.cp, pic.image.drawing_shape_id())
                 .map_err(picture::placement_error)?,
