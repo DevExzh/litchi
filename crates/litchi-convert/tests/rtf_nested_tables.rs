@@ -43,3 +43,44 @@ fn paragraphs_surround_their_nested_tables_at_each_depth() {
         ]
     );
 }
+
+#[test]
+fn table_at_the_start_of_an_intermediate_cell() {
+    let input = concat!(
+        r"{\rtf1\trowd\cellx5000\pard\intbl\itap1 Before",
+        r"{\pard\intbl\itap3 Deep\nestcell}",
+        r"{\*\nesttableprops\itap3\trowd\cellx800\nestrow}{\nonesttables\par}",
+        r"\intbl\itap2 Tail\nestcell",
+        r"{\*\nesttableprops\itap2\trowd\cellx2000\nestrow}{\nonesttables\par}",
+        r"\intbl\itap1 After\cell\row\pard Last\par}"
+    );
+    for target in [
+        FileFormat::Docx,
+        #[cfg(feature = "odt")]
+        FileFormat::Odt,
+        FileFormat::Doc,
+    ] {
+        let out = convert(input.as_bytes(), target, &Options::new()).unwrap();
+        if target == FileFormat::Doc {
+            let pkg = litchi_doc::Package::from_bytes(&out.output).unwrap();
+            let paragraphs = pkg.document().paragraphs().unwrap();
+            let order: Vec<_> = paragraphs
+                .iter()
+                .filter_map(|p| {
+                    let text = p.text().unwrap();
+                    (!text.is_empty()).then_some((p.properties().table_depth(), text))
+                })
+                .collect();
+            assert_eq!(
+                order,
+                [
+                    (1, "Before"),
+                    (3, "Deep"),
+                    (2, "Tail"),
+                    (1, "After"),
+                    (0, "Last")
+                ]
+            );
+        }
+    }
+}

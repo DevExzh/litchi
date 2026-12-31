@@ -20,6 +20,9 @@ pub(crate) fn parse_title<R: BufRead>(
     mut header: Option<&mut crate::chart::reader::Header>,
 ) -> Result<ParsedTitle> {
     let title_depth = reader.depth();
+    if let Some(h) = header.as_deref_mut() {
+        h.automatic_title = true;
+    }
     let mut in_tx = false;
     let mut text = String::new();
     let mut formula = None;
@@ -126,6 +129,9 @@ pub(crate) fn parse_title<R: BufRead>(
             },
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"tx" => {
                 in_tx = reader.depth() == title_depth + 1;
+                if in_tx && let Some(h) = header.as_deref_mut() {
+                    h.automatic_title = false;
+                }
             },
             Ok(Event::End(ref e)) if e.local_name().as_ref() == b"tx" => in_tx = false,
             Ok(Event::Start(ref e))
