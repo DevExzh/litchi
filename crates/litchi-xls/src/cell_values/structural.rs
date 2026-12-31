@@ -2475,12 +2475,7 @@ fn patch_dependencies(
             },
             HLINK => {
                 let payload = record_payload(workbook, record, "HLINK")?;
-                certify_hyperlink_target(
-                    payload,
-                    limits,
-                    target.contains(&record.start),
-                    &target_name,
-                )?;
+                check_hyperlink(payload, limits)?;
             },
             DCON_REF if position >= globals => {},
             pivots::TABLE_11 | pivots::TABLE_12 => {
@@ -5464,86 +5459,13 @@ fn certify_coordinate_shift(
     Ok(())
 }
 
-/// Refuses a hyperlink whose location can name a cell of the shifted
-/// worksheet: a location on another sheet of this workbook, a defined
-/// name (which moves with its own record) and a location inside another
-/// document do not.
-fn certify_hyperlink_target(
-    payload: &[u8],
-    limits: &SourceLimits,
-    in_target: bool,
-    target_name: &str,
-) -> Result<()> {
-    // A hyperlink without a target is left out on read and names no cell.
-    if crate::hyperlinks::target_less_flags(payload).is_some() {
-        return Ok(());
+/// Excel moves the HLink and HLinkTooltip ranges with their cells. The
+/// destination is literal text, even for a location in this workbook.
+fn check_hyperlink(payload: &[u8], limits: &SourceLimits) -> Result<()> {
+    if crate::hyperlinks::target_less_flags(payload).is_none() {
+        crate::hyperlinks::parse_hlink_record(payload, limits)?;
     }
-    let hyperlink = crate::hyperlinks::parse_hlink_record(payload, limits)?;
-    let Some(location) = hyperlink.location() else {
-        return Ok(());
-    };
-    if hyperlink.moniker().is_some() || !location_reaches(location, in_target, target_name) {
-        return Ok(());
-    }
-    Err(Error::refused(
-        RefusalKind::UnsupportedOperation,
-        "edit cells",
-        "row/column movement refuses a hyperlink with an internal location dependency",
-    ))
-}
-
-/// Whether a hyperlink location of this workbook can name a cell of the
-/// worksheet `target_name` (`in_target`: the hyperlink is on that sheet).
-fn location_reaches(location: &str, in_target: bool, target_name: &str) -> bool {
-    let location = location.trim().trim_start_matches('#');
-    let Some((sheet, _cell)) = location.rsplit_once('!') else {
-        return in_target && looks_like_reference(location);
-    };
-    let sheet = sheet.trim();
-    let sheet = match sheet
-        .strip_prefix('\'')
-        .and_then(|inner| inner.strip_suffix('\''))
-    {
-        Some(inner) => inner.replace("''", "'"),
-        None => sheet.to_owned(),
-    };
-    if sheet.contains(':') || sheet.contains('[') {
-        return true;
-    }
-    sheet.eq_ignore_ascii_case(target_name)
-}
-
-/// Whether `text` reads as an A1 cell, range, row or column reference
-/// rather than a defined name.
-fn looks_like_reference(text: &str) -> bool {
-    // `(letters, digits)` of one `$`-optional part such as `$B$12`.
-    let split = |part: &str| {
-        let part = part.trim_start_matches('$');
-        let letters = part.bytes().take_while(u8::is_ascii_alphabetic).count();
-        let rest = part
-            .get(letters..)
-            .unwrap_or_default()
-            .trim_start_matches('$');
-        let digits = rest.bytes().all(|byte| byte.is_ascii_digit());
-        (letters, rest.len(), digits)
-    };
-    let cell = |part: &str| {
-        let (letters, rest, digits) = split(part);
-        (1..=3).contains(&letters) && rest > 0 && digits
-    };
-    let line = |part: &str| {
-        let (letters, rest, digits) = split(part);
-        ((1..=3).contains(&letters) && rest == 0) || (letters == 0 && rest > 0 && digits)
-    };
-    let reference = match text.split_once(':') {
-        None => cell(text),
-        Some((first, last)) => (cell(first) && cell(last)) || (line(first) && line(last)),
-    };
-    // R1C1-style and anything unusual are treated as references.
-    reference
-        || text
-            .bytes()
-            .any(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.'))
+    Ok(())
 }
 
 fn certify_mutation(
@@ -6990,25 +6912,13 @@ mod tests {
     }
 
     #[test]
-    fn hyperlink_locations_reach_only_the_shifted_sheet() {
-        assert!(location_reaches("Data!B3", false, "data"));
-        assert!(location_reaches("'Q1 ''24'!A1:B2", false, "Q1 '24"));
-        assert!(!location_reaches("Other!B3", true, "Data"));
-        assert!(location_reaches("B3", true, "Data"));
-        assert!(!location_reaches("B3", false, "Data"));
-        assert!(!location_reaches("SalesTotal", true, "Data"));
-        assert!(location_reaches("A:A", true, "Data"));
-        assert!(location_reaches("Sheet1:Sheet3!A1", false, "Data"));
-    }
-
-    #[test]
     fn a_hyperlink_without_a_target_does_not_hold_a_shift_back() {
         let mut payload = vec![0; 8];
         payload.extend_from_slice(&[0; 16]);
         payload.extend_from_slice(&2u32.to_le_bytes());
         payload.extend_from_slice(&0x14u32.to_le_bytes());
         let limits = SourceLimits::default();
-        assert!(certify_hyperlink_target(&payload, &limits, true, "Data").is_ok());
+        assert!(check_hyperlink(&payload, &limits).is_ok());
         assert!(crate::hyperlinks::parse_hlink_record(&payload, &limits).is_err());
     }
 }

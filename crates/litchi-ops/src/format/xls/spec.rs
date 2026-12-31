@@ -591,7 +591,7 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
@@ -649,14 +649,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "native-dependency-closure",
         "Unlock the workbook in Excel.",
         "Unlock workbook protection before reordering sheets.",
-    ),
-    operation_gap(
-        Code::UnsupportedCapability,
-        "add",
-        "row",
-        "native-dependency-closure",
-        "XLS formula and name rewriting for axis shifts",
-        "Row insertion cannot shift every formula or internal link, so remove dependent links or insert the row in Excel.",
     ),
 ];
 

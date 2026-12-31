@@ -383,11 +383,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .map(drop)
         },
         ("set", "row", "layout-defaults") => change(f, "/Sheet1/row[1]", &["height=auto"]),
-        ("add", "row", "native-dependency-closure") => {
-            fixture("ole/xls/HyperlinksOnManySheets.xls")
-                .add(tab, NewNode::wire("row").at(Placement::Start))
-                .map(drop)
-        },
         ("add", "workbook", "non-sheet-elements") => {
             insert(f, "/", "cell", &["ref=A1", "value=Hi"])
         },

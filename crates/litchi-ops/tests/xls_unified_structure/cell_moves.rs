@@ -18,7 +18,7 @@ pub(super) fn shift(path: &'static str, direction: &'static str) -> BatchItem<'s
     item
 }
 
-fn property(file: &File, path: &str, key: &str) -> Option<String> {
+pub(super) fn property(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()
         .view()

@@ -272,7 +272,7 @@ impl Band {
                 0x009e | 0x009d if local => {
                     return Err(refused("shift cannot preserve an AutoFilter"));
                 },
-                HLINK => certify_hyperlink_target(p, limits, local, &name)?,
+                HLINK => check_hyperlink(p, limits)?,
                 FORMULA | LBL | BRAI | DV | CF | rules::CF12 | ARRAY | SHARED_FORMULA => {
                     if records.get(i + 1).is_some_and(|r| r.kind == CONTINUE) {
                         return Err(refused("shift cannot preserve a continued XLS formula"));

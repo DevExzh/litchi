@@ -5,6 +5,8 @@
 //! input handle publishable byte-for-byte.
 #![cfg(feature = "xls")]
 
+#[path = "xls_unified_structure/axis_links.rs"]
+mod axis_links;
 #[path = "xls_unified_structure/cell_moves.rs"]
 mod cell_moves;
 #[path = "xls_unified_structure/copy.rs"]

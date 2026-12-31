@@ -4377,15 +4377,6 @@
       "reason": "Unlock workbook protection before reordering sheets."
     },
     {
-      "subject": "operation",
-      "verb": "add",
-      "element": "row",
-      "context": "native-dependency-closure",
-      "code": "unsupported_capability",
-      "followUp": "XLS formula and name rewriting for axis shifts",
-      "reason": "Row insertion cannot shift every formula or internal link, so remove dependent links or insert the row in Excel."
-    },
-    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",

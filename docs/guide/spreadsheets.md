@@ -22,6 +22,11 @@ In XLS and XLSB, you can change or remove one cell in a shared formula.
 The other cells keep their formulas, even in shared columns with more
 than 255 cells.
 
+In XLS, inserting or removing rows or columns moves hyperlinks with
+their cells. The destination text stays the same. For example, inserting
+a row above A4 moves a link in A4 to A5. A link to `Sheet1!A4` still
+points to A4, while a formula that refers to the old A4 now uses A5.
+
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
 for that reference.
