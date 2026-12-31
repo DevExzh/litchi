@@ -231,7 +231,7 @@ fn write_shape_container(out: &mut Vec<u8>, shape_id: u32, alt: &str, crop: [i32
 /// Append an `OfficeArtFBSE` record with the embedded `OfficeArtBlip` record for
 /// a picture. Used both for the Data-stream picture blocks and for the
 /// `BStoreContainer` inside the drawing group of floating pictures.
-fn write_bse_with_embedded_blip(
+pub(crate) fn write_bse_with_embedded_blip(
     out: &mut Vec<u8>,
     picture: &Picture,
     limits: ImageLimits,

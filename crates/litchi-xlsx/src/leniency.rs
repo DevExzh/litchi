@@ -78,12 +78,6 @@
 //! the authoritative store parse, which repairs and records. Selected reads therefore never observe a defect the report
 //! does not list.
 //!
-//! # Carrier status
-//!
-//! The plumbing is in place: both workbook handles carry an open-time
-//! report, every worksheet store carries the report of the parse that built
-//! it, and the aggregates above expose them. Live recording sites:
-//!
 //! * OPC packaging repairs — folded from the package's own report
 //!   at open as [`Defect::Package`]. Shared metadata repairs (core and
 //!   custom document properties) are not read by the
@@ -142,10 +136,6 @@
 //! source-backed shared-string re-reads refuse repairs.
 //! [`SharedStringsDefect::RunProperty`] is the one remaining roadmap
 //! contract.
-//!
-//! This mirrors the contract `crates/litchi-doc/src/leniency.rs` establishes
-//! for legacy Word documents and `crates/litchi-xls/src/leniency.rs` for
-//! legacy workbooks, so the readers behave the same way.
 
 use litchi_sheet::{Cell as Address, Column as ColumnIndex, Row as RowIndex};
 
@@ -288,11 +278,7 @@ impl CellDefect {
     }
 }
 
-/// A worksheet-level structural-advisory defect repaired the way Excel
-/// repairs it.
-///
-/// Every variant is live: the geometry variants and the
-/// sequencing and advisory-count variants.
+/// A worksheet defect tolerated during reading or formula invalidation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WorksheetDefect {
@@ -334,6 +320,9 @@ pub enum WorksheetDefect {
     /// index — as Apache POI's sorted row map does. A cell repeated within
     /// one row stays fatal. Located at the row.
     RowOutOfOrder,
+    /// Formula results were left untouched because the worksheet uses
+    /// an unsupported or unreadable XML encoding.
+    UnsupportedEncoding,
 }
 
 impl WorksheetDefect {
@@ -352,6 +341,9 @@ impl WorksheetDefect {
             },
             Self::MisplacedElement => "accepted the out-of-order worksheet element",
             Self::CountMismatch => "ignored the advisory count; the records are authoritative",
+            Self::UnsupportedEncoding => {
+                "kept cached results in a worksheet with unsupported or unreadable XML encoding"
+            },
             Self::RowOutOfOrder => "sorted the out-of-order rows",
         }
     }
@@ -956,6 +948,7 @@ mod tests {
             Defect::from(WorksheetDefect::MisplacedElement),
             Defect::from(WorksheetDefect::CountMismatch),
             Defect::from(WorksheetDefect::RowOutOfOrder),
+            Defect::from(WorksheetDefect::UnsupportedEncoding),
             Defect::from(CatalogDefect::ActiveTabOutOfRange),
             Defect::from(CatalogDefect::LocalSheetIdOutOfRange),
             Defect::from(CatalogDefect::SheetNameRules),
