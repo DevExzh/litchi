@@ -133,11 +133,21 @@ enum Role {
     Relationship,
 }
 
+pub(super) enum Action<'a> {
+    Copy,
+    Move,
+    NoteText,
+    // Word can give a hyperlink two local IDs in the two box renderings.
+    Compare(
+        &'a litchi_opc::Relationships,
+        HashMap<(&'a str, &'a str), &'a str>,
+    ),
+}
+
 pub(super) struct Copy<'a> {
     donor: &'a Owner,
     receiver: &'a Owner,
-    pub(super) moving: bool,
-    pub(super) note_text: bool,
+    pub(super) action: Action<'a>,
     pub(super) ids: Option<Reserved>,
     pub(super) control: Option<i32>,
     pub(super) graph: Option<litchi_docx::opc::Edit>,
@@ -149,8 +159,7 @@ impl<'a> Copy<'a> {
         Self {
             donor,
             receiver,
-            moving: false,
-            note_text: false,
+            action: Action::Copy,
             ids: None,
             control: None,
             graph: None,
@@ -192,6 +201,7 @@ impl<'a> Copy<'a> {
         word: &str,
         kind: Kind,
     ) -> Result<Vec<u8>> {
+        let moving = !matches!(self.action, Action::Copy);
         let mut reader = NsReader::from_reader(source);
         for (prefix, uri) in scope.iter() {
             let p = if prefix.is_empty() {
@@ -277,7 +287,7 @@ impl<'a> Copy<'a> {
                     b"commentReference" | b"commentRangeStart" | b"commentRangeEnd"
                         if !matches!(self.receiver, Owner::Main) =>
                     {
-                        return Err(refusal(if self.moving {
+                        return Err(refusal(if moving {
                             "Word drops comments outside the main story. Keep the comment in the body or a body table"
                         } else {
                             "copy the comment into the main document"
@@ -285,7 +295,7 @@ impl<'a> Copy<'a> {
                     },
                     // Word leaves bookmark names and both ends of every range
                     // on the original, even if the copy includes just one end.
-                    b"bookmarkStart" | b"bookmarkEnd" if !self.moving => {
+                    b"bookmarkStart" | b"bookmarkEnd" if !moving => {
                         if opening {
                             reader
                                 .read_to_end(tag.name())
@@ -295,13 +305,13 @@ impl<'a> Copy<'a> {
                         from = reader.buffer_position() as usize;
                         continue;
                     },
-                    b"footnoteRef" | b"endnoteRef" if self.moving => {
+                    b"footnoteRef" | b"endnoteRef" if moving => {
                         return Err(refusal(
                             "keep the note number in a separate run at the start of the note",
                         ));
                     },
                     b"moveFrom" | b"moveTo" | b"moveFromRangeStart" | b"moveToRangeStart"
-                        if self.moving =>
+                        if moving =>
                     {
                         return Err(refusal("accept or reject the tracked move in Word first"));
                     },
@@ -387,11 +397,16 @@ impl<'a> Copy<'a> {
                 };
                 // A cut keeps every identity. Only a relationship leaving
                 // its owning part needs a new local identifier.
-                if self.moving {
+                if moving {
                     match role {
-                        Role::Relationship if self.donor.part() != self.receiver.part() => {},
+                        Role::Relationship
+                            if self.donor.part() != self.receiver.part()
+                                || is_word
+                                    && name == b"hyperlink"
+                                    && matches!(self.action, Action::Compare(..)) => {},
                         // A numbered paragraph remains in the note.
-                        Role::Paragraph | Role::Text if self.note_text => {},
+                        Role::Paragraph | Role::Text if matches!(self.action, Action::NoteText) => {
+                        },
                         _ => continue,
                     }
                 }
@@ -399,8 +414,16 @@ impl<'a> Copy<'a> {
                 let pair = (alternate != 0
                     && !matches!(role, Role::Note | Role::Shape | Role::Chain | Role::Style))
                 .then(|| format!("{} {value}", role as u8));
-                let text = if let Some(previous) = pair.as_ref().and_then(|p| recalled(&paired, p))
-                {
+                let text = if let Action::Compare(rels, names) = &mut self.action {
+                    let rel = rels
+                        .get(&value)
+                        .filter(|rel| rel.is_external() && rel.reltype().ends_with("/hyperlink"))
+                        .ok_or_else(|| refusal("repair the text box hyperlink in Word first"))?;
+                    names
+                        .entry((rel.reltype(), rel.target_ref()))
+                        .or_insert(rel.r_id())
+                        .to_string()
+                } else if let Some(previous) = pair.as_ref().and_then(|p| recalled(&paired, p)) {
                     previous
                 } else {
                     let text = match role {

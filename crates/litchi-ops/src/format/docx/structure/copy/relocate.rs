@@ -3,7 +3,9 @@
 use super::super::{cut, tracked::stories::secondary};
 use super::{
     Commit, Docx, DocxEditor, ElementAnchor, ElementPath, InScopeNamespaces, Kind, Node, Owner,
-    Paste, Placement, Result, block_anchor, identity::Copy, refusal, resolve_path, splice,
+    Paste, Placement, Result, block_anchor,
+    identity::{Action, Copy},
+    refusal, resolve_path, splice,
 };
 use litchi_docx::document::{Edit, Snapshot, raw::Tree};
 use std::sync::Arc;
@@ -80,6 +82,14 @@ impl Docx {
                 let (parent, step) = path
                     .split_last()
                     .ok_or_else(|| refusal("choose a sibling block"))?;
+                if matches!(
+                    parent.steps().last(),
+                    Some(litchi_docx::document::ElementStep::Paragraph(_))
+                ) {
+                    return Err(refusal(
+                        "choose a block outside a paragraph as the move anchor",
+                    ));
+                }
                 (
                     parent,
                     if matches!(placement, Placement::Before(_)) {
@@ -162,12 +172,12 @@ impl<'a> Transfer<'a> {
             InScopeNamespaces::at_offset(source.xml_bytes(), span.start, &Default::default())
                 .map_err(litchi_docx::Error::from)?;
         let mut plan = Copy::new(from, to);
-        plan.moving = true;
+        plan.action = Action::Move;
         plan.graph = self.graph.take();
         let mut selected = std::borrow::Cow::Borrowed(&source.xml_bytes()[span]);
         if let Some(mark) = from.note_label(&source, path)? {
             selected.to_mut().drain(mark);
-            plan.note_text = true;
+            plan.action = Action::NoteText;
         }
         let bytes = plan.duplicate(
             self.doc,
@@ -223,12 +233,19 @@ impl<'a> Transfer<'a> {
         let original = owner.source(self.doc, &self.main)?;
         let selected = &original.xml_bytes()[original.copy_range(path)?];
         let mut position = None;
+        let doc = self.doc;
+        let mut alternate_links = false;
         self.change(owner, &mut |snapshot| {
-            if &snapshot.xml_bytes()[snapshot.copy_range(path)?] != selected {
+            let changed = &snapshot.xml_bytes()[snapshot.copy_range(path)?] != selected;
+            if changed
+                && !(matches!(owner, Owner::Box(_))
+                    && equivalent_links(doc, owner, path, &original, snapshot)?)
+            {
                 return Err(refusal(
                     "choose matching text box content outside the block being moved",
                 ));
             }
+            alternate_links |= changed;
             let (source, _) = cut::story_block(snapshot, path, budget)?;
             let table = matches!(replacement, Some((Kind::Table, _)));
             let (span, edges, index) = source.cut_slot(path, table)?;
@@ -278,12 +295,21 @@ impl<'a> Transfer<'a> {
                 None => Vec::new(),
             };
             splice(source.xml_bytes(), vec![(span, bytes)], budget)
-        })
+        })?;
+        if alternate_links && self.graph.is_none() {
+            self.graph = Some(doc.property_package()?.edit_opc());
+        }
+        Ok(())
     }
 
     fn publish(self, a: &Owner, b: &Owner) -> Result<Commit> {
         let mut stories = Vec::new();
-        let bytes = super::related_bytes(self.doc, self.graph.as_ref(), &[a, b])?;
+        let owners = [a, b];
+        let bytes = super::related_bytes(
+            self.doc,
+            self.graph.as_ref(),
+            &owners[..1 + usize::from(a.part() != b.part())],
+        )?;
         for owner in [a, b] {
             owner.collect(self.doc, &self.edit, &mut stories)?;
         }
@@ -302,4 +328,36 @@ impl<'a> Transfer<'a> {
         )?;
         Ok(commit.with_related_bytes(bytes))
     }
+}
+
+// Compare the original blocks in place, changing only the spelling of IDs
+// with the same external hyperlink target. No normalized XML is published.
+fn equivalent_links(
+    doc: &Docx,
+    owner: &Owner,
+    path: &ElementPath,
+    a: &Snapshot,
+    b: &Snapshot,
+) -> Result<bool> {
+    let package = doc.property_package()?;
+    let mut proof = Copy::new(owner, owner);
+    proof.action = Action::Compare(
+        package.opc_package().main_document_part()?.rels(),
+        Default::default(),
+    );
+    let mut normalized = |source: &Snapshot| {
+        let span = source.copy_range(path)?;
+        let scope =
+            InScopeNamespaces::at_offset(source.xml_bytes(), span.start, &Default::default())
+                .map_err(litchi_docx::Error::from)?;
+        proof.duplicate(
+            doc,
+            &[],
+            &source.xml_bytes()[span],
+            &scope,
+            source.word_namespace(),
+            Kind::Paragraph,
+        )
+    };
+    Ok(normalized(a)? == normalized(b)?)
 }

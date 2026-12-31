@@ -236,3 +236,90 @@ fn a_table_swapped_into_the_last_control_of_a_cell_keeps_a_paragraph_after_it() 
         ""
     );
 }
+
+#[test]
+fn fallback_hyperlinks_may_use_another_id_only_for_the_same_target() {
+    use std::io::{Cursor, Write as _};
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-visual-objects.docx")
+            .as_slice(),
+    )
+    .unwrap();
+    let file = file.batch(items(r#"[
+        {"command":"add","parent":"/body/p[3]","type":"hyperlink","props":{"url":"https://example.org/site","text":"site"}},
+        {"command":"add","parent":"/body/textbox[1]","from":"/body/p[3]"}
+    ]"#), BatchMode::Atomic).unwrap().into_file();
+    let mut archive = parts(&file);
+    let xml = std::str::from_utf8(&archive["word/document.xml"]).unwrap();
+    let ids = xml
+        .split("<w:hyperlink ")
+        .skip(1)
+        .map(|s| {
+            s.split("r:id=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[1], ids[2]);
+    let mut xml = xml.to_owned();
+    let at = xml.rfind(ids[2]).unwrap();
+    xml.replace_range(at..at + ids[2].len(), ids[0]);
+    archive.insert("word/document.xml".to_owned(), xml.into_bytes());
+    let cmd = r#"[{"command":"move","path":"/body/textbox[1]/p[3]","to":"/body"}]"#;
+    for target in ["site", "other"] {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in &archive {
+            zip.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            if name == "word/_rels/document.xml.rels" {
+                zip.write_all(
+                    std::str::from_utf8(data)
+                        .unwrap()
+                        .replacen("example.org/site", &format!("example.org/{target}"), 1)
+                        .as_bytes(),
+                )
+                .unwrap();
+            } else {
+                zip.write_all(data).unwrap();
+            }
+        }
+        let input = litchi_ops::open_bytes(zip.finish().unwrap().into_inner()).unwrap();
+        if target == "site" {
+            let moved = check(&input, cmd);
+            assert_eq!(moved.query("hyperlink[url~=site]").unwrap().count(), 2);
+        } else {
+            assert_eq!(
+                input.apply(&items(cmd)[0]).unwrap_err().code(),
+                super::Code::UnsupportedCapability
+            );
+        }
+    }
+}
+
+#[test]
+fn a_control_lock_protects_the_wrapper_and_a_content_lock_protects_its_children() {
+    let file=setup().batch(items(r#"[{"command":"add","parent":"/body","type":"sdt","props":{"type":"richText","text":"sample","lock":"sdtLocked"}}]"#), BatchMode::Atomic).unwrap().into_file();
+    let outer = items(r#"[{"command":"move","path":"/body/sdt[1]","to":"/header[1]"}]"#);
+    assert_eq!(
+        file.apply(&outer[0]).unwrap_err().code(),
+        super::Code::UnsupportedCapability
+    );
+    let insert = r#"[{"command":"move","path":"/header[1]/p[1]","to":"/body/sdt[1]"}]"#;
+    let edited = check(&file, insert);
+    assert_eq!(content(&edited, "/body/sdt[1]/p[2]"), "header");
+    let locked = file
+        .batch(
+            items(r#"[{"command":"set","path":"/body/sdt[1]","props":{"lock":"contentLocked"}}]"#),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    assert_eq!(
+        locked.apply(&items(insert)[0]).unwrap_err().code(),
+        super::Code::UnsupportedCapability
+    );
+}
