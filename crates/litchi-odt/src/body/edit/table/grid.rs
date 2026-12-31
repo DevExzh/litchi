@@ -389,13 +389,12 @@ pub(in crate::body::edit) fn apply(
         }
         write_row(&row, dest, edits, proofs, out, moves)?;
     }
+    // The row fragments already include cache edits in nested tables.
     edits.nodes.retain(|&id, edit| {
         !edit.stale
-            || !body.node(NodeId(id)).is_some_and(|c| {
-                c.parent()
-                    .and_then(Node::parent)
-                    .is_some_and(|p| p.id() == table.id())
-            })
+            || !body
+                .node(NodeId(id))
+                .is_some_and(|c| table.range().contains(&c.range().start))
     });
     Ok(())
 }
@@ -473,20 +472,26 @@ fn write_row(
             if cell.parent().is_none_or(|n| n.id() != row.source.id()) {
                 check_copy(body.content(), cell.range(), range.start)?;
             }
-            let stale = edits.nodes.get(&slot.source.0).filter(|e| e.stale);
             let mut pending = Vec::new();
-            if let Some(edit) = stale {
-                node_splices(
-                    body,
-                    cell,
-                    edit,
-                    None,
-                    &mut edits.styles,
-                    &mut pending,
-                    moves,
-                )?;
+            for (&id, edit) in edits.nodes.range(slot.source.0..) {
+                let target = node(body, NodeId(id))?;
+                if target.range().start >= cell.range().end {
+                    break;
+                }
+                if edit.stale {
+                    node_splices(
+                        body,
+                        target,
+                        edit,
+                        None,
+                        &mut edits.styles,
+                        &mut pending,
+                        moves,
+                    )?;
+                }
             }
-            let xml = pending.first().map_or(cell.xml(), |s| s.bytes.as_str());
+            let stale = pending.first().filter(|s| s.range == cell.range());
+            let xml = stale.map_or(cell.xml(), |s| s.bytes.as_str());
             let start = xml::tag_end(xml.as_bytes(), 0).ok_or_else(grid_error)?;
             let mut tag = xml[..start].to_owned();
             for (key, n) in [
@@ -510,8 +515,20 @@ fn write_row(
             if stale.is_some() {
                 tag.push_str(&xml[start..]);
                 Fragment::markup(tag.into_bytes())?
-            } else {
+            } else if pending.is_empty() {
                 proofs.cell(cell, tag)?
+            } else {
+                let mut nested = Vec::new();
+                for change in pending {
+                    nested.push((change.range, Fragment::markup(change.bytes.into_bytes())?));
+                }
+                if tag != cell.start_tag() {
+                    nested.push((
+                        super::super::start_tag_range(cell),
+                        Fragment::start_tag(tag.into_bytes())?,
+                    ));
+                }
+                proofs.copy(cell, &mut nested)?
             }
         };
         offset += fragment.bytes().len();
@@ -529,7 +546,7 @@ fn write_row(
         changes.push((at..at, tail));
     }
     let fragment = proofs.copy(row.source, &mut changes)?;
-    let bytes = proofs.record(dest.start, fragment)?;
+    let bytes = proofs.record(dest.clone(), fragment)?;
     out.push(Splice {
         range: dest,
         bytes,
@@ -554,7 +571,7 @@ fn columns(table: Node<'_>, width: usize, edit: GridEdit, out: &mut Vec<Splice>)
         let repeats = xml::attribute(tag, p, Ns::Table, COLS)
             .map_or(Ok(1), |v| v.parse::<usize>())
             .map_err(|_| grid_error())?;
-        if repeats == 0 || repeats > width - slots.len() {
+        if repeats == 0 || repeats > width.saturating_sub(slots.len()) {
             return Err(grid_error());
         }
         slots.resize(slots.len() + repeats, ranges.len());
@@ -643,9 +660,15 @@ fn check_copy_row(row: Node<'_>) -> Result<()> {
     loop {
         match reader.read_event().map_err(|_| grid_error())? {
             quick_xml::events::Event::Start(t) | quick_xml::events::Event::Empty(t) => {
-                if t.attributes().any(|a| {
+                if matches!(
+                    t.local_name().as_ref(),
+                    b"annotation" | b"annotation-end" | b"note" | b"change-start" | b"change-end"
+                ) || t.attributes().any(|a| {
                     a.is_ok_and(|a| {
-                        matches!(a.key.local_name().as_ref(), b"id" | b"name" | b"change-id")
+                        matches!(
+                            a.key.local_name().as_ref(),
+                            b"id" | b"name" | b"change-id" | b"continue-list" | b"list-id"
+                        )
                     })
                 }) {
                     return Err(unsupported(
@@ -660,6 +683,14 @@ fn check_copy_row(row: Node<'_>) -> Result<()> {
 }
 
 impl GridEdit {
+    pub(in crate::body::edit) fn first_column(self) -> usize {
+        match self {
+            Self::Insert(i) | Self::Remove(i) => i,
+            Self::Move { from, to } => from.min(to),
+            _ => 0,
+        }
+    }
+
     pub(in crate::body::edit) fn shifts(
         self,
         parent: NodeId,

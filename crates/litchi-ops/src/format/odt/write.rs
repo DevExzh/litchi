@@ -462,7 +462,8 @@ fn translate(
             staged
                 .table
                 .get_or_insert_with(Box::default)
-                .push(kind, index, key, coerced)?;
+                .push(kind, index, key, coerced)
+                .map_err(|err| err.with_property_wire(supplied))?;
             continue;
         }
         if let Some(slot) = formatting::slot(kind, index) {

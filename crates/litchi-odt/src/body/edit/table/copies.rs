@@ -8,7 +8,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub(in crate::body::edit) struct Copies {
     part: Option<XmlSourcePart>,
-    fragments: Vec<(usize, Fragment)>,
+    fragments: Vec<(Range<usize>, Fragment)>,
 }
 
 impl Copies {
@@ -48,7 +48,7 @@ impl Copies {
             )
         }
     }
-    pub(super) fn record(&mut self, at: usize, fragment: Fragment) -> Result<String> {
+    pub(super) fn record(&mut self, at: Range<usize>, fragment: Fragment) -> Result<String> {
         let bytes = std::str::from_utf8(fragment.bytes())
             .map_err(|_| super::rows::grid_error())?
             .to_owned();
@@ -57,17 +57,17 @@ impl Copies {
     }
     pub(in crate::body::edit) fn source(&mut self) -> Option<XmlSourcePart> {
         self.fragments
-            .sort_unstable_by_key(|(at, _)| std::cmp::Reverse(*at));
+            .sort_unstable_by_key(|(at, _)| std::cmp::Reverse((at.start, at.end)));
         self.part.take()
     }
     pub(in crate::body::edit) fn fragment(&mut self, splice: Splice) -> Result<Fragment> {
         while self
             .fragments
             .last()
-            .is_some_and(|(at, _)| *at <= splice.range.start)
+            .is_some_and(|(at, _)| (at.start, at.end) <= (splice.range.start, splice.range.end))
         {
             let (at, source) = self.fragments.pop().expect("checked source");
-            if at == splice.range.start && source.bytes() == splice.bytes.as_bytes() {
+            if at == splice.range && source.bytes() == splice.bytes.as_bytes() {
                 return Ok(source);
             }
         }

@@ -180,6 +180,9 @@ impl BodyEdits {
                         || shifted
                             .get(next)
                             .is_some_and(|&row| row <= (area.last.table, area.last.row))
+                            && self
+                                .grid
+                                .is_none_or(|(_, _, action)| area.last.col >= action.first_column())
                     {
                         if mark(id) {
                             changes.push((usize::MAX, id));

@@ -1,9 +1,9 @@
 //! Positions in a Writer table. Columns are expanded declarations, cells and
 //! rows are stored children. Resolve all anchors before editing the source.
 use super::{
-    Code, Commit, Kind, LeafKind, LimitKind, Nav, NewNode, Node, NodeId, Odt, Path, PathArg,
-    Placement, Result, SemanticLimits, admit_kind, body_node, bound, child_path, finish, leaf,
-    parent_of, placement_in, refusal, text_error,
+    Code, Commit, Kind, LimitKind, Nav, NewNode, Node, NodeId, Odt, Path, PathArg, Placement,
+    Result, SemanticLimits, admit_kind, body_node, bound, child_path, finish, leaf, parent_of,
+    placement_in, refusal, text_error,
 };
 use crate::format::odt::{node::Part, parts::column_count};
 use litchi_odt::body::GridEdit;
@@ -153,16 +153,16 @@ pub(super) fn relocate(
         return Err(parent_error());
     }
     if target.kind == Kind::Row {
-        // Ordinary row moves already retain the entire source range.
-        if !leaf(&parent)?
-            .children()
-            .filter(|r| r.kind() == LeafKind::Row)
-            .any(|r| {
-                r.children().any(|c| {
-                    c.attribute(litchi_odt::body::Attribute::RowsSpanned)
-                        .is_some()
-                })
-            })
+        // Ordinary compact rows travel as one original source range.
+        let row = leaf(target)?.xml();
+        if !leaf(&parent)?.xml().contains("number-rows-spanned")
+            && !row.contains(">\n")
+            && !row.contains("> <")
+        {
+            return Ok(None);
+        }
+        if let Placement::Before(path) | Placement::After(path) = at
+            && leaf(&body_node(file, path)?)?.parent().map(|p| p.id()) != parent.id()
         {
             return Ok(None);
         }

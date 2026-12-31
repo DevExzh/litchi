@@ -83,7 +83,10 @@ fn row_copy_and_move_keep_content_once_per_copy() {
             .unwrap(),
     );
     assert_eq!(text(&moved, CELL), "A B");
-    assert_eq!(flat_xml(&moved).matches("<text:span>A</text:span>").count(), 1);
+    assert_eq!(
+        flat_xml(&moved).matches("<text:span>A</text:span>").count(),
+        1
+    );
     assert_eq!(text(&moved, &format!("{SECOND}/tc[1]")), "E");
     assert_eq!(text(&moved, &format!("{last}/tc[3]")), "D");
     let dup = reopen(&moved.add(TABLE, NewNode::copy_from(ROW)).unwrap().file);
@@ -118,4 +121,120 @@ fn batches_restore_the_package_and_replay_the_edited_grid() {
             .unwrap();
         assert_eq!(replay.file().text().unwrap(), saved.text().unwrap());
     }
+}
+
+#[test]
+fn moving_one_repeated_column_keeps_the_split_declaration_and_defaults() {
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:default-cell-style-name="A" table:number-columns-repeated="2"/><table:table-column table:default-cell-style-name="B"/>"#,
+        r#"<table:table-row><table:table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>last</text:p></table:table-cell></table:table-row>"#,
+    );
+    let moved = reopen(&src.move_to(COL, Placement::End).unwrap());
+    let xml = flat_xml(&moved);
+    let defaults: Vec<_> = xml
+        .split("default-cell-style-name=\"")
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap())
+        .collect();
+    assert_eq!(defaults, ["A", "B", "A"]);
+    assert_eq!(text(&moved, &format!("{ROW}/tc[2]")), "last");
+}
+
+#[test]
+fn nested_formula_tracks_the_outer_cell_and_an_unrelated_result_stays() {
+    let source = flat_table(
+        "",
+        COLUMNS,
+        r#"<table:table-row>
+<table:table-cell office:value-type="float" office:value="2"><text:p>2</text:p></table:table-cell>
+<table:table-cell office:value-type="float" office:value="4"><text:p>4</text:p></table:table-cell>
+<table:table-cell><table:table table:name="Nested"><table:table-column table:number-columns-repeated="2"/><table:table-row>
+<table:table-cell table:formula="ooow:&lt;T.B1&gt;" office:value-type="float" office:value="4"><text:p>4</text:p></table:table-cell>
+<table:table-cell table:formula="ooow:&lt;T.A1&gt;" office:value-type="float" office:value="2"><text:p>2</text:p></table:table-cell>
+</table:table-row></table:table></table:table-cell></table:table-row>"#,
+    );
+    let moved = reopen(
+        &source
+            .move_to("/body/tbl[1]/col[2]", Placement::End)
+            .unwrap(),
+    );
+    let inner = format!("{ROW}/tc[2]/tbl[1]/tr[1]");
+    assert_eq!(prop(&moved, &format!("{inner}/tc[1]"), "value"), None);
+    assert_eq!(
+        prop(&moved, &format!("{inner}/tc[2]"), "value").as_deref(),
+        Some("2")
+    );
+}
+
+#[test]
+fn cell_add_applies_all_properties_or_reports_the_requested_key() {
+    use litchi_ops::{
+        ItemResult, Props,
+        batch::{Options, Unsupported},
+    };
+    let src = open("corpus/writer-table.odt");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for reverse in [false, true] {
+            let mut item = BatchItem::new("add");
+            item.parent = Some(ROW.into());
+            item.kind = Some("cell".into());
+            item.index = Some(0);
+            let props = if reverse {
+                props! {Key::wire("fill")=>"#123456",Key::wire("value")=>25}
+            } else {
+                props! {Key::wire("value")=>25,Key::wire("fill")=>"#123456"}
+            };
+            let mut assignments = Props::new();
+            assignments.extend(props);
+            assignments.push(Key::wire("CoLsPaN"), 2);
+            item.props = Some(assignments);
+            let result = src
+                .batch_with(
+                    [item],
+                    &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                )
+                .unwrap();
+            let ItemResult::Applied(applied) = &result.value()[0] else {
+                panic!()
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some("CoLsPaN"));
+            assert_eq!(prop(result.file(), CELL, "value").as_deref(), Some("25"));
+            assert_eq!(
+                prop(result.file(), CELL, "fill").as_deref(),
+                Some("#123456")
+            );
+            let back = result.patch().inverse().apply(result.file()).unwrap();
+            assert_eq!(back.to_bytes().unwrap(), src.to_bytes().unwrap());
+        }
+    }
+    for props in [
+        props! {Key::wire("value")=>2,Key::wire("text")=>"A"},
+        props! {Key::wire("text")=>"A",Key::wire("value")=>2},
+    ] {
+        assert!(
+            src.add(ROW, NewNode::wire("cell").with_props(props).unwrap())
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_copy_can_start_at_the_same_offset_as_an_indented_row_that_loses_a_merge() {
+    let rows = MERGED.replace("<table:table-row>", "<table:table-row>\n  ");
+    let src = flat_table(
+        r#"<style:style style:name="Default" style:family="paragraph"/>"#,
+        COLUMNS,
+        &rows,
+    );
+    let saved = reopen(
+        &src.add(
+            TABLE,
+            NewNode::copy_from("/body/tbl[1]/tr[3]").at(Placement::before(SECOND).unwrap()),
+        )
+        .unwrap()
+        .file,
+    );
+    assert_eq!(text(&saved, &format!("{SECOND}/tc[1]")), "E");
+    assert_eq!(text(&saved, "/body/tbl[1]/tr[3]/tc[3]"), "D");
 }

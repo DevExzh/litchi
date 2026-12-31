@@ -53,7 +53,7 @@ pub(in crate::body::edit) fn check_move(row: Node<'_>) -> Result<()> {
             continue;
         }
         return Err(unsupported(
-            "unmerge vertical ODT cells before moving their row",
+            "unmerge vertical cells in Writer before moving their row to another table",
         ));
     }
     Ok(())
@@ -192,7 +192,7 @@ fn promote(
         if rest > 0 {
             fragment.append(proofs.cell(cell, resized(cell, COLS, rest))?);
         }
-        let bytes = proofs.record(cell.range().start, fragment)?;
+        let bytes = proofs.record(cell.range(), fragment)?;
         splices.push(Splice {
             range: cell.range(),
             bytes,
