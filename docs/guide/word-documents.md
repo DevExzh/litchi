@@ -1352,6 +1352,27 @@ bitmap requires an unshared image of the same format and encoded length.
 Edit an embedded object through its owner. Its preview cannot be edited as
 an independent picture.
 
+## DOC embedded objects
+
+Use `query ole` or `view annotated` to find an object in a paragraph.
+The `ole` node reports the program ID (`progId`), display name (`name`),
+link status (`linked`), and the stored preview's `width` and `height`
+when available. `display` distinguishes an icon from a content preview.
+`fileSize` is the byte length of the package or the main data stream
+of a recognized native object. A saved compound file also includes its
+directory and supporting streams.
+
+```sh
+litchi query report.doc ole
+litchi get report.doc '/body/p[7]/ole[1]' --save workbook.xlsx
+litchi remove report.doc '/body/p[7]/ole[1]'
+```
+
+Extraction never follows links. Removing an inline body object deletes
+its field and preview. Shared storage stays until the last reference is
+removed. A dump warns about omitted objects. Save attachments separately
+before replaying the document.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`

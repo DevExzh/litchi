@@ -73,7 +73,7 @@ pub(super) fn alternate<'a>(
     }
     let body = match r.operation() {
         "edit_alternate_content" => false,
-        "edit_alternate_text" => true,
+        "edit_alternate_text" | "edit_line_text" => true,
         _ => return err,
     };
     let rejected = |key: &str| {
@@ -83,27 +83,32 @@ pub(super) fn alternate<'a>(
         if !body {
             return true;
         }
-        match SHAPE_WRITE_TABLE.lookup(key).map(|(_, e)| e.access) {
-            Some(Access::Set(s) | Access::SetAndAdd(s)) => match s {
-                ShapeSetter::Text => true,
-                ShapeSetter::Format(f) => !matches!(
-                    f,
-                    TextSetter::Style(_)
-                        | TextSetter::Drawing(_)
-                        | TextSetter::ShapeFill
-                        | TextSetter::Geometry
-                        | TextSetter::Adjustments
-                        | TextSetter::Picture(_)
-                ),
-                _ => false,
-            },
-            _ => true,
-        }
+        body_key(key)
     };
     let Some(key) = keys.find(|k| rejected(k)) else {
         return err;
     };
     error(Code::UnsupportedProperty, r.reason()).with_property_wire(key)
+}
+
+/// Text assignments that belong to p:txBody, including the frame itself.
+pub(in crate::format::pptx) fn body_key(key: &str) -> bool {
+    match SHAPE_WRITE_TABLE.lookup(key).map(|(_, e)| e.access) {
+        Some(Access::Set(s) | Access::SetAndAdd(s)) => match s {
+            ShapeSetter::Text => true,
+            ShapeSetter::Format(f) => !matches!(
+                f,
+                TextSetter::Style(_)
+                    | TextSetter::Drawing(_)
+                    | TextSetter::ShapeFill
+                    | TextSetter::Geometry
+                    | TextSetter::Adjustments
+                    | TextSetter::Picture(_)
+            ),
+            _ => false,
+        },
+        _ => true,
+    }
 }
 
 /// A warning can only remove an assignment if it names the supplied key.

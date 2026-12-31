@@ -309,19 +309,81 @@ impl Edit {
     /// or another anchored range.
     pub(crate) fn remove_equation(&mut self, start_cp: u32) -> Result<()> {
         let field = self.equation_field(start_cp)?;
-        let after = field.end_cp.checked_add(1).ok_or_else(cp_overflow)?;
+        self.delete_object(start_cp, field.end_cp, field.storage_id, field.picture_cp)?;
+        self.changes.push(Change::Mark(MarkChange::Equation {
+            start_cp,
+            change: EquationChange::Removed,
+        }));
+        Ok(())
+    }
+
+    /// Remove one inline object by field position. Several fields may
+    /// reference the same storage, including fields copied in this edit.
+    pub(crate) fn remove_object(&mut self, start_cp: u32, id: u32) -> Result<()> {
+        let (_, Some(separator), end) = self
+            .main_fields()?
+            .into_iter()
+            .find(|(begin, _, _)| *begin == start_cp)
+            .ok_or(Error::Refused(Refusal::FieldNotFound))?
+        else {
+            return Err(Error::Refused(Refusal::ComplexField));
+        };
+        let instruction = self
+            .editor
+            .main_units(start_cp + 1, separator)
+            .map_err(Error::Invalid)?;
+        if instruction.contains(&0x13)
+            || !matches!(
+                keyword_of(&String::from_utf16_lossy(&instruction)).as_deref(),
+                Some("EMBED" | "LINK")
+            )
+        {
+            return Err(Error::Refused(Refusal::ComplexField));
+        }
+        if !self
+            .editor
+            .owns_object(separator, id)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::ResourceNotFound { storage_id: id }));
+        }
+        let result = self
+            .editor
+            .main_units(separator + 1, end)
+            .map_err(Error::Invalid)?;
+        let preview = match result.as_slice() {
+            [1] => Some(separator + 1),
+            _ if result.iter().any(|u| matches!(u, 1 | 8 | 0x13)) => {
+                return Err(Error::Refused(Refusal::ComplexField));
+            },
+            _ => None,
+        };
+        self.delete_object(start_cp, end, id, preview)?;
+        self.changes.push(Change::Mark(MarkChange::Field {
+            start_cp,
+            inserted: None,
+            removed: true,
+            object: Some(id),
+        }));
+        Ok(())
+    }
+
+    fn delete_object(
+        &mut self,
+        start_cp: u32,
+        end_cp: u32,
+        id: u32,
+        preview: Option<u32>,
+    ) -> Result<()> {
+        let after = end_cp.checked_add(1).ok_or_else(cp_overflow)?;
         if text_revision_intersects(&self.editor, start_cp, after)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         self.length_change_admitted(start_cp, after, 0)?;
         self.ensure_operation_capacity()?;
         self.editor
-            .remove_object_field(start_cp, after, field.storage_id, field.picture_cp)
+            .remove_object_field(start_cp, after, id, preview)
             .map_err(invalid)?;
-        self.changes.push(Change::Mark(MarkChange::Equation {
-            start_cp,
-            change: EquationChange::Removed,
-        }));
         Ok(())
     }
 }
