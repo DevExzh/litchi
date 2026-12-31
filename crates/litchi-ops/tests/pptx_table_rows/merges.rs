@@ -241,8 +241,17 @@ fn covered_formats_follow_the_anchor_and_leave_hidden_text_alone() {
             )
             .unwrap();
         let bytes = file.to_bytes().unwrap();
+        assert_eq!(prop(&file, first, "fill"), prop(&file, last, "fill"));
+        assert!(
+            file.apply(&set(last, "FF0000"))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
         let blue = file.apply(&set(last, "0000FF")).unwrap();
-        assert_eq!(prop(blue.file(), first, "fill"), prop(&file, last, "fill"));
+        assert_eq!(prop(blue.file(), first, "fill").as_deref(), Some("#0000FF"));
         assert!(
             blue.patch()
                 .inverse()
@@ -278,6 +287,17 @@ fn covered_formats_follow_the_anchor_and_leave_hidden_text_alone() {
             prop(result.file(), first, "fill"),
             prop(&file, first, "fill")
         );
-        assert_eq!(prop(result.file(), last, "fill"), prop(&file, last, "fill"));
+        assert_eq!(
+            prop(result.file(), last, "fill"),
+            prop(result.file(), first, "fill")
+        );
+        let split = result
+            .file()
+            .set(
+                first,
+                Props::from_wire([("colspan", "1"), ("rowspan", "1")]),
+            )
+            .unwrap();
+        assert_eq!(prop(&split, last, "fill").as_deref(), Some("#0000FF"));
     }
 }

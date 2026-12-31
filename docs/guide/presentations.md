@@ -1238,8 +1238,9 @@ The same rectangle can be set with `merge.right=2` and `merge.down=2`.
 The first counts neighbors to the right and the second counts rows including
 the first. Setting one span preserves the other. Set both spans to 1 to
 split the rectangle. PowerPoint displays the top-left cell. Formatting a
-covered cell changes that visible cell. To replace its text, address the
-top-left cell directly. Each covered cell
+covered cell changes that visible cell. Reads also show the visible format
+except for borders, which describe each physical edge. To replace the
+visible text, address the top-left cell directly. Each covered cell
 keeps its own text, which is visible again after a split. Inserting a row or
 column inside a merge expands it, and removing one shrinks it. Merges
 cannot overlap. To change a merged border, set it on the table or split

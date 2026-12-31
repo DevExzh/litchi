@@ -41,25 +41,6 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if !spec.access.get || !spec.access.set || spec.raw {
         return false;
     }
-    // The covered cell still stores its own text and formatting for a
-    // future split. Only the visible cell can establish formatting equality.
-    let visible;
-    let node = if let Item::Cell(cell) = node.item()
-        && !matches!(
-            spec.name,
-            "text" | "rowspan" | "colspan" | "merge.right" | "merge.down"
-        ) {
-        match cell.anchor() {
-            Ok(Some(anchor)) => {
-                visible = Node::new(node.file(), Item::Cell(anchor));
-                &visible
-            },
-            Ok(None) => node,
-            Err(_) => return false,
-        }
-    } else {
-        node
-    };
     // An outlined negative column can report the requested RGB while Office
     // still inverts it. The chart writer also checks the point's inversion.
     if matches!(node.item(), Item::Tree(tree) if tree.kind == Kind::Chart)

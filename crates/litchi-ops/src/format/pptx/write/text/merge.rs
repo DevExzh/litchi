@@ -27,7 +27,10 @@ pub(super) fn target(cell: &TableItem, values: &super::TextValues) -> Result<(Te
         None
     };
     if anchor.is_some() && values.text.is_some() {
-        return Err(error(Code::UnsupportedProperty, "To replace the visible text, edit the first cell of the merged range. Split the range to edit hidden text.").with_property_wire("text"));
+        return Err(error(
+            Code::UnsupportedProperty,
+            "Edit the first cell of the merged range to replace visible text. Split the range to edit hidden text.",
+        ).with_property_wire("text"));
     }
     let cell = anchor.as_ref().unwrap_or(cell);
     let mut area = 1usize;

@@ -1369,14 +1369,7 @@ impl<'f> Node<'f> {
                     | CellKey::Vmerge
             )
         {
-            // The cell's own properties answer this key: its merge flags and
-            // text body need not be read.
-            let table = cell.table.table_index()?;
-            let properties = table
-                .cell(cell.row as usize, cell.column as usize)?
-                .map(|cell| cell.properties())
-                .transpose()?
-                .unwrap_or_default();
+            let (_, properties) = cell.visible_format()?;
             return Ok(text::cell_value(&properties, key));
         }
         let Item::Tree(tree) = &self.item else {
@@ -1667,21 +1660,18 @@ impl<'f> Node<'f> {
             Item::Cell(cell) => {
                 #[cfg(test)]
                 body_reads::note();
-                let table = cell.table.table_index()?;
-                let selected = table.cell(cell.row as usize, cell.column as usize)?;
-                let merge = selected
+                let merge = cell
+                    .table
+                    .table_index()?
+                    .cell(cell.row as usize, cell.column as usize)?
                     .map(|cell| cell_merge(cell.xml()?))
                     .transpose()?
                     .unwrap_or_default();
+                let (selected, properties) = cell.visible_format()?;
                 (
                     CELL_READ_PROPS,
                     PropKind::Cell(
-                        Box::new(
-                            selected
-                                .map(|cell| cell.properties())
-                                .transpose()?
-                                .unwrap_or_default(),
-                        ),
+                        Box::new(properties),
                         merge,
                         selected
                             .and_then(|cell| cell.display_text_body().ok().flatten())

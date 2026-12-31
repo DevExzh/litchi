@@ -535,6 +535,43 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
 }
 
 impl super::TableItem {
+    /// A merge exposes its first cell's formatting. The individual border
+    /// copies still describe physical edges of the table.
+    pub(in crate::format::pptx) fn visible_format(
+        &self,
+    ) -> Result<(
+        Option<litchi_pptx::table::Cell<'_>>,
+        litchi_pptx::table::CellProperties,
+    )> {
+        use litchi_pptx::table::Cell;
+        let table = self.table.table_index()?;
+        let (r, c) = (self.row as usize, self.column as usize);
+        let selected = table.cell(r, c)?;
+        let mut properties = selected
+            .map(Cell::properties)
+            .transpose()?
+            .unwrap_or_default();
+        match table.format_anchor(r, c) {
+            Ok(None) => Ok((selected, properties)),
+            Ok(Some((row, col))) => {
+                let anchor = table.cell(row, col)?;
+                let mut visible = anchor
+                    .map(Cell::properties)
+                    .transpose()?
+                    .unwrap_or_default();
+                visible.borders = properties.borders;
+                Ok((anchor, visible))
+            },
+            Err(_) => {
+                // An inconsistent rectangle has no provable visible cell.
+                let borders = properties.borders;
+                properties = Default::default();
+                properties.borders = borders;
+                Ok((None, properties))
+            },
+        }
+    }
+
     pub(in crate::format::pptx) fn merge_markers(&self) -> Result<[Option<i64>; 4]> {
         self.table
             .table_index()?

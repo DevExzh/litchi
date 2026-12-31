@@ -145,7 +145,7 @@ impl TableIndex {
             return Ok(None);
         };
         let xml = cell.xml()?;
-        if memchr::memmem::find(xml, b"Merge").is_none() {
+        if xml.starts_with(b"<a:tc>") || memchr::memmem::find(xml, b"Merge").is_none() {
             return Ok(None);
         }
         let read = |xml: &[u8], spans| {
