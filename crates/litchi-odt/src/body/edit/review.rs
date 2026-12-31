@@ -9,6 +9,41 @@ use litchi_core::Error;
 use std::collections::HashMap;
 use std::ops::Range;
 
+/// Reuse the package publisher that preserves every untouched ZIP entry.
+/// A text change can also invalidate formula results in the same part.
+pub(super) fn candidate(
+    xml: &str,
+    regular: &[super::Splice],
+    reviews: &[(Range<usize>, AuthoredXmlFragment)],
+) -> Option<String> {
+    if reviews.is_empty() {
+        return super::layout::candidate(xml, regular);
+    }
+    let mut all = Vec::with_capacity(regular.len() + reviews.len());
+    for splice in regular {
+        all.push(super::Splice {
+            range: splice.range.clone(),
+            bytes: splice.bytes.clone(),
+            start_tag: splice.start_tag,
+        });
+    }
+    for (range, fragment) in reviews {
+        all.push(super::Splice {
+            range: range.clone(),
+            bytes: std::str::from_utf8(fragment.bytes()).ok()?.to_owned(),
+            start_tag: false,
+        });
+    }
+    super::named::sort_splices(&mut all);
+    if all
+        .windows(2)
+        .any(|pair| pair[1].range.start < pair[0].range.end)
+    {
+        return None;
+    }
+    super::layout::candidate(xml, &all)
+}
+
 fn unsupported() -> Error {
     Error::Unsupported("review this ODT change in Writer because its markers or formatting cannot be safely separated".into())
 }
@@ -323,44 +358,53 @@ impl BodyEdits {
         let at = index
             .markers
             .partition_point(|(span, _, _)| span.end as usize <= range.start);
-        let marks = index.markers[at..]
-            .iter()
-            .take_while(|(span, _, _)| (span.start as usize) < range.end);
-        let mut first = None;
-        let mut last = None;
-        for (span, parent, direct) in marks {
-            if *parent != target.id() || !direct {
+        // Use only boundaries recorded directly in this node. Other kept
+        // objects or a mark in a nested span need the usual text renderer.
+        let mut marks = index.markers[at..].iter();
+        for item in kept {
+            if !marks.next().is_some_and(|(span, parent, direct)| {
+                *direct && *parent == target.id() && span.start as usize == item.range.start
+            }) {
                 return Ok(false);
             }
-            first.get_or_insert(span.start as usize);
-            last = Some(span.start as usize);
         }
-        let (Some(first), Some(last)) = (first, last) else {
-            return Ok(false);
-        };
-        let Some(left) = kept.iter().find(|m| m.range.start == first) else {
-            return Ok(false);
-        };
-        let Some(right) = kept.iter().find(|m| m.range.start == last) else {
-            return Ok(false);
-        };
         let old = target.text()?;
-        let byte = |n| old.char_indices().nth(n).map_or(old.len(), |(i, _)| i);
         if old == text {
             return Ok(true);
         }
-        let (range, replacement) = if let Some(prefix) =
-            text.strip_suffix(&old[byte(left.offset)..])
-            && kept.first() == Some(left)
-        {
-            (range.start..first, prefix)
-        } else if let Some(suffix) = text.strip_prefix(&old[..byte(right.offset)])
-            && kept.last() == Some(right)
-        {
-            (right.range.end..range.end, suffix)
-        } else {
+        // Only replace the gap containing the edit. At a shared boundary
+        // leave ends on the left and starts on the right.
+        let same = old
+            .chars()
+            .zip(text.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mut gap = kept.partition_point(|m| m.offset < same);
+        while let Some(mark) = kept.get(gap) {
+            let tag = &body.content()[mark.range.clone()];
+            if mark.offset != same
+                || body
+                    .prefixes()
+                    .is(xml::tag_name(tag).as_bytes(), Ns::Text, "change-start")
+            {
+                break;
+            }
+            gap += 1;
+        }
+        let byte = |n| old.char_indices().nth(n).map_or(old.len(), |(i, _)| i);
+        let (start, prefix) = kept[..gap]
+            .last()
+            .map_or((range.start, 0), |m| (m.range.end, byte(m.offset)));
+        let (end, suffix) = kept
+            .get(gap)
+            .map_or((range.end, old.len()), |m| (m.range.start, byte(m.offset)));
+        let Some(replacement) = text
+            .strip_prefix(&old[..prefix])
+            .and_then(|s| s.strip_suffix(&old[suffix..]))
+        else {
             return Ok(false);
         };
+        let range = start..end;
         let mut bytes = String::new();
         xml::encode_text(&mut bytes, body.prefixes(), replacement);
         self.replace_revision(body, range, &bytes)?;

@@ -174,6 +174,7 @@ fn edits_beside_markers_retain_the_original_range_and_format() {
         ("/body/p[1]/r[1]", "Next "),
         ("/body/p[1]", "Édited longer new word here"),
         ("/body/p[1]", "Édited longer new word elsewhere"),
+        ("/body/p[1]", "Édited longer new middle word elsewhere"),
     ] {
         file = reopen(
             &file
@@ -190,7 +191,7 @@ fn edits_beside_markers_retain_the_original_range_and_format() {
     }
     assert_eq!(
         text(&review(&file, "/revision", "reject"), "/body/p[1]"),
-        "Édited longer o&ld word elsewhere"
+        "Édited longer o&ld middle word elsewhere"
     );
 }
 
@@ -232,5 +233,46 @@ fn protected_changes_keep_their_markers_and_name_the_action() {
         };
         assert_eq!(applied.warnings[0].property_wire(), Some("AcTion"));
         assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn packaged_review_keeps_manifest_spelling_and_exact_undo() {
+    use super::list_regressions::{modify, part};
+    let source = modify(&create(FileFormat::Odt).unwrap(), |name, xml| {
+        Some(match name {
+            "META-INF/manifest.xml" => xml.replace("?><", "?>\n<"),
+            "content.xml" => {
+                xml.replace("</office:text>", &format!("{CHANGES}{BODY}</office:text>"))
+            },
+            _ => xml,
+        })
+    });
+    let before = source.to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source
+            .batch(
+                [
+                    set("/body/p[1]", &[("text", "Updated prefix new word here")]),
+                    set("/revision", &[("action", "reject")]),
+                ],
+                mode,
+            )
+            .unwrap();
+        let after = reopen(result.file());
+        assert_eq!(text(&after, "/body/p[1]"), "Updated prefix o&ld word here");
+        for name in ["styles.xml", "meta.xml", "META-INF/manifest.xml"] {
+            assert_eq!(part(&source, name), part(&after, name));
+        }
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
     }
 }

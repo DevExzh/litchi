@@ -2226,15 +2226,14 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut publication = XmlSplicePublication::new(part.clone());
-        let candidate = if edits.reviews.is_empty()
-            && edits.named_inserts.is_empty()
+        let candidate = if edits.named_inserts.is_empty()
             && edits.named_splices.is_empty()
             && edits.regions.is_empty()
             && edits.metadata.is_empty()
             && edits.pictures.is_none()
-            && node_edits.values().any(layout::changes_layout)
+            && (!edits.reviews.is_empty() || node_edits.values().any(layout::changes_layout))
         {
-            layout::candidate(content, &splices)
+            review::candidate(content, &splices, &edits.reviews)
         } else {
             None
         };
@@ -2254,7 +2253,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 publication,
             )?;
             if bytes.len() > MAX_PACKAGE_BYTES {
-                return Err(invalid("paragraph layout exceeds the package limit"));
+                return Err(invalid("edited ODT exceeds the package limit"));
             }
             return Ok(Some(bytes));
         }
