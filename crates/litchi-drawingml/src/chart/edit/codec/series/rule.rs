@@ -1,0 +1,192 @@
+//! Paint all column and bar caches in one pass. Office displays the ordinary
+//! point fills. A chart extension remembers the two colors for later edits.
+use super::{
+    Chart, Drawing, SeriesFormat, Update, element, invalid, parse_u32, point::Edit, validation,
+};
+use crate::{Result, color::Argb};
+
+const URI: &str = "urn:litchi:chart:colorRule";
+
+impl SeriesFormat {
+    /// The saved column and bar rule, if present.
+    #[doc(hidden)]
+    pub fn color_rule(chart: &crate::chart::Chart) -> Option<Self> {
+        use quick_xml::events::Event;
+        let mut reader =
+            quick_xml::reader::NsReader::from_reader(chart.extension_list.as_ref()?.as_xml());
+        loop {
+            match reader.read_resolved_event().ok()? {
+                (
+                    quick_xml::name::ResolveResult::Bound(ns),
+                    Event::Empty(tag) | Event::Start(tag),
+                ) if ns.as_ref() == URI.as_bytes() && tag.local_name().as_ref() == b"colorRule" => {
+                    let value = tag.try_get_attribute("val").ok()??;
+                    let mut fields = std::str::from_utf8(&value.value).ok()?.split(':');
+                    let threshold = fields.next()?.parse::<f64>().ok()?;
+                    let below = Argb::parse(fields.next()?).ok()?;
+                    let above = Argb::parse(fields.next()?).ok()?;
+                    return (threshold.is_finite() && fields.next().is_none())
+                        .then_some(Self::ColorRule(threshold, below, above));
+                },
+                (_, Event::Eof) => return None,
+                _ => {},
+            }
+        }
+    }
+}
+
+impl Update<'_> {
+    pub(super) fn remember(&self, chart: &[u8], value: &str) -> Result<Edit> {
+        let root = self.doc.root;
+        let body = element(
+            chart,
+            "ext",
+            &format!(r#" uri="{URI}""#),
+            &format!(r#"<lc:colorRule xmlns:lc="{URI}" val="{value}"/>"#),
+        );
+        let Some(list) = self.doc.child(root, b"extLst", Chart)? else {
+            return self.insert_ordered(root, "extLst", Chart, element(chart, "extLst", "", &body));
+        };
+        for ext in self.children(list) {
+            if self.doc.attribute_from(self.xml, ext, b"uri")?.as_deref() == Some(URI.as_bytes()) {
+                let id = self.children(ext).next().ok_or_else(invalid)?;
+                if self.doc.node(id).local != b"colorRule"
+                    || !self.doc.in_scope(self.xml, id, URI.as_bytes())?
+                {
+                    return Err(invalid());
+                }
+                return self.attribute(id, "val", value, false);
+            }
+        }
+        self.insert_ordered(list, "ext", Chart, body)
+    }
+
+    pub(super) fn rule_points(
+        &self,
+        ser: usize,
+        chart: &[u8],
+        drawing: &[u8],
+        threshold: f64,
+        colors: [Argb; 2],
+    ) -> Result<Edit> {
+        if !threshold.is_finite() {
+            return Err(invalid());
+        }
+        let data = self.point_cache(ser)?;
+        let mut assigned = Vec::new();
+        let value = |i, k| self.doc.attribute_from(self.xml, i, k)?.ok_or_else(invalid);
+        for i in self.children(data) {
+            let n = self.doc.node(i);
+            if n.local != b"pt" || !self.doc.matches_namespace(n, Chart) {
+                continue;
+            }
+            let index = parse_u32(&value(i, b"idx")?)? as usize;
+            if index >= crate::chart::Limits::DEFAULT.max_points {
+                return Err(invalid());
+            }
+            let x = self.point_number(i)?;
+            if index >= assigned.len() {
+                assigned.resize(index + 1, None);
+            }
+            if assigned[index]
+                .replace(usize::from(x >= threshold))
+                .is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        if assigned.is_empty() {
+            return Err(invalid());
+        }
+        let fills = colors.map(|c| self.solid_fill(drawing, c));
+        let flag = element(chart, "invertIfNegative", r#" val="0""#, "");
+        let (end, _) = self.insert_ordered(ser, "dPt", Chart, String::new())?;
+        let mut start = end.start;
+        let mut cursor = start;
+        let mut body = String::new();
+        let mut splice = |range: std::ops::Range<usize>, text: &str| -> Result<()> {
+            if body.is_empty() {
+                start = range.start;
+                cursor = start;
+            }
+            let prefix = self.xml.get(cursor..range.start).ok_or_else(invalid)?;
+            body.push_str(std::str::from_utf8(prefix).map_err(|_| invalid())?);
+            body.push_str(text);
+            cursor = range.end;
+            Ok(())
+        };
+        for p in self.children(ser) {
+            let n = self.doc.node(p);
+            if n.local != b"dPt" || !self.doc.matches_namespace(n, Chart) {
+                continue;
+            }
+            let id = self.find(p, "idx", Chart).ok_or_else(invalid)?;
+            let i = parse_u32(&value(id, b"val")?)? as usize;
+            let Some(slot) = assigned.get_mut(i) else {
+                continue;
+            };
+            let Some(which) = slot.take() else {
+                continue;
+            };
+            if let Some(inv) = self.find(p, "invertIfNegative", Chart) {
+                if self.switch(p, "invertIfNegative")? {
+                    let (range, tag) = self.attribute(inv, "val", "0", false)?;
+                    splice(range, &tag)?;
+                }
+            } else {
+                let (range, tag) =
+                    self.insert_ordered(p, "invertIfNegative", Chart, flag.clone())?;
+                splice(range, &tag)?;
+            }
+            let fill = &fills[which];
+            if let Some(sp) = self.find(p, "spPr", Chart) {
+                let (range, tag) = self.rule_fill(sp, fill)?;
+                splice(range, &tag)?;
+            } else {
+                let (range, tag) =
+                    self.insert_ordered(p, "spPr", Chart, element(chart, "spPr", "", fill))?;
+                splice(range, &tag)?;
+            }
+        }
+        splice(end.clone(), "")?;
+        let mut shapes = [String::new(), String::new()];
+        for (i, which) in assigned.into_iter().enumerate() {
+            let Some(which) = which else {
+                continue;
+            };
+            let shape = &mut shapes[which];
+            if shape.is_empty() {
+                let fill = &fills[which];
+                if let Some(sp) = self.find(ser, "spPr", Chart) {
+                    self.copy_style(sp, Some(self.rule_fill(sp, fill)?), false, None, shape)?;
+                } else {
+                    *shape = element(chart, "spPr", "", fill);
+                }
+            }
+            let idx = element(chart, "idx", &format!(r#" val="{i}""#), "");
+            if body.len() + shape.len() + idx.len() + flag.len() + 40 > validation::MAX_XML_BYTES {
+                return Err(invalid());
+            }
+            body.push_str(&element(chart, "dPt", "", &(idx + &flag + shape)));
+        }
+        Ok((start..end.end, body))
+    }
+
+    fn rule_fill(&self, shape: usize, fill: &str) -> Result<Edit> {
+        let mut existing = None;
+        for i in self.children(shape) {
+            let n = self.doc.node(i);
+            if self.doc.matches_namespace(n, Drawing)
+                && super::FILLS.contains(&n.local.as_slice())
+                && existing.replace(n.start..n.end).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        if let Some(range) = existing {
+            Ok((range, fill.to_owned()))
+        } else {
+            self.insert_ordered(shape, "solidFill", Drawing, fill.to_owned())
+        }
+    }
+}
