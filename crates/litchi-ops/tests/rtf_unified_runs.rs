@@ -213,7 +213,8 @@ fn run_capabilities_admit_edits_and_ordering_within_the_paragraph() {
         assert_eq!(property.add(), writable.contains(&property.name()));
     }
     assert!(
-        file.capabilities()
+        !file
+            .capabilities()
             .gaps()
             .any(|gap| matches!(gap.subject(), Subject::OperationWire { element: "run", .. }))
     );

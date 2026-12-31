@@ -298,6 +298,7 @@ pub(crate) struct Cache {
     pub(super) first_style: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
     pub(super) cell_formats: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
     pub(super) calc_view: OnceLock<Option<Box<litchi_ods::settings::View>>>,
+    pub(super) flat_names: OnceLock<std::result::Result<Vec<litchi_ods::names::Definition>, Error>>,
     pub(super) flat_settings: OnceLock<Option<Box<litchi_ods::settings::Settings>>>,
     /// The sheet names that references in formulas are looked up in.
     pub(super) sheet_names: OnceLock<super::sheet_names::SheetNames>,

@@ -296,7 +296,7 @@ fn batches_mix_destination_kinds_atomically() {
     assert_eq!(text(file, "/footnote[1]"), "two");
     assert_eq!(text(file, "/endnote[1]"), "three");
 
-    let error = source
+    let combined = source
         .batch(
             vec![
                 set("/body/tbl[1]/tr[1]/tc[1]", "one"),
@@ -304,8 +304,14 @@ fn batches_mix_destination_kinds_atomically() {
             ],
             BatchMode::Atomic,
         )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+        .unwrap();
+    assert_eq!(
+        text(combined.file(), "/footer[1]"),
+        "multi-paragraph footer"
+    );
+    assert_eq!(text(combined.file(), "/body/tbl[1]/tr[1]/tc[1]"), "one");
+    let undone = combined.patch().inverse().apply(combined.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), input().as_bytes());
     assert_eq!(source.to_bytes().unwrap(), input().as_bytes());
 }
 

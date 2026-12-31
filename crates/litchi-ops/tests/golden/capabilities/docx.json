@@ -12925,7 +12925,7 @@
       "context": "wrapped-or-unproven-parent",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "A paragraph needs a block container, so add it to the body, a table cell or a block content control."
+      "reason": "Add paragraphs to the body, table cells, editable block controls, headers, footers, notes or text boxes."
     },
     {
       "subject": "operation",
@@ -13006,7 +13006,7 @@
       "context": "add-from-related-content",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "Copy blocks to the body, runs and objects to paragraphs and rows within their table, using Word for partial comments, other range markers, tracked changes, complex fields, section breaks, bound controls and vertically merged rows."
+      "reason": "Copy paragraphs and tables between the body, cells, headers, footers, rich text controls, notes and text boxes, leaving bookmarks on the original."
     },
     {
       "subject": "view",

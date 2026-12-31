@@ -5,7 +5,7 @@ use crate::edit::{
     Edit, byte_offsets, ensure_changed_publication_allowed, picture_payload, run_transport,
     splice_body_ranges,
 };
-use crate::{ImageType, Picture, PictureCompatibilityKind as Wrapper};
+use crate::{ImageType, Picture};
 use std::ops::Range;
 
 mod geometry;
@@ -110,7 +110,7 @@ impl Package {
             .get(first..)
             .unwrap_or_default()
             .iter()
-            .filter(|p| p.wrapper != Some(Wrapper::NonShapePicture))
+            .filter(|p| !self.picture_is_alternate(p.index))
             .map(|p| (p.index, p.offset))
     }
 }
@@ -151,8 +151,8 @@ impl Edit {
         let anchors = &package.model().text_provenance().pictures;
         let mut changed = 0;
         let mut found = 0;
-        for (i, anchor) in anchors.iter().enumerate() {
-            if anchor.wrapper == Some(Wrapper::NonShapePicture) {
+        for anchor in anchors {
+            if package.picture_is_alternate(anchor.index) {
                 continue;
             }
             let index = anchor.index;
@@ -173,14 +173,10 @@ impl Edit {
                 .saturating_add(patch.alt.as_ref().map_or(0, String::len));
             self.charge_replacement(charge)
                 .map_err(|e| e.at_update(ordinal))?;
-            if anchor.wrapper == Some(Wrapper::ShapePicture)
-                && let Some(next) = anchors.get(i + 1)
-                && next.wrapper == Some(Wrapper::NonShapePicture)
-                && next.offset == anchor.offset
-            {
+            if let Some(partner) = anchor.partner(&package) {
                 self.charge_replacement(charge)
                     .map_err(|e| e.at_update(ordinal))?;
-                *pending.get_mut(next.index).ok_or(INVALID)? = Some((ordinal, patch));
+                *pending.get_mut(partner).ok_or(INVALID)? = Some((ordinal, patch));
             }
         }
         if found != updates.len() {
@@ -239,9 +235,15 @@ impl Edit {
         let next = Package::from_bytes_with_options(&output, package.options())?;
         if package.text() != next.text()
             || pictures.len() != next.pictures().len()
-            || !package
-                .inline_pictures_from(0, 0)
-                .eq(next.inline_pictures_from(0, 0))
+            || !anchors
+                .iter()
+                .map(|a| (a.index, a.offset, a.wrapper))
+                .eq(next
+                    .model()
+                    .text_provenance()
+                    .pictures
+                    .iter()
+                    .map(|a| (a.index, a.offset, a.wrapper)))
         {
             return Err(INVALID);
         }
