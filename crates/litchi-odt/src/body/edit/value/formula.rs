@@ -409,6 +409,71 @@ impl Node<'_> {
     }
 }
 
+/// The place of a table cell among all cells of the document.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct CellPlace(Area);
+
+/// The places that a Writer formula reads.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct FormulaReads {
+    areas: Vec<Area>,
+    tables: Vec<NodeId>,
+}
+
+impl FormulaReads {
+    /// Whether the formula reads the cell at `place`.
+    #[must_use]
+    pub fn contains(&self, place: CellPlace) -> bool {
+        self.areas.iter().any(|area| area.contains(place.0))
+    }
+
+    /// The first cell of each other table that the formula names.
+    #[must_use]
+    pub fn tables(&self) -> &[NodeId] {
+        &self.tables
+    }
+}
+
+impl Node<'_> {
+    /// The place that a formula can name for this cell.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cell_place(self) -> Option<CellPlace> {
+        Grid::of(self.body()).address(self.id()).map(CellPlace)
+    }
+
+    /// The places that `expression` reads when it stands in this cell.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn formula_reads(self, expression: &str) -> FormulaReads {
+        let grid = Grid::of(self.body());
+        let Some(at) = grid.address(self.id()) else {
+            return FormulaReads::default();
+        };
+        let references = expression.split('<').skip(1);
+        let areas: Vec<_> = references
+            .filter_map(|s| grid.area(at.first.table, s.split_once('>')?.0))
+            .collect();
+        let mut tables: Vec<_> = areas.iter().map(|area| area.first.table).collect();
+        tables.sort_unstable();
+        tables.dedup();
+        let tables = tables.into_iter().filter(|table| *table != at.first.table);
+        let tables = tables.filter_map(|table| {
+            grid.cell(Address {
+                table,
+                row: 0,
+                col: 0,
+            })
+        });
+        FormulaReads {
+            tables: tables.collect(),
+            areas,
+        }
+    }
+}
+
 impl super::BodyEdits {
     // Follow the staged expressions as well as the source. Reject a cycle
     // before changing the target so warning mode can still write its value.
