@@ -647,21 +647,10 @@ impl Writer<'_, '_, '_> {
         });
     }
 
-    /// Prepare the image once and size each placement independently.
-    fn picture(
-        &mut self,
-        placement: &super::model::Picture,
-        location: Location,
-    ) -> Result<Option<DocPicture>> {
-        let index = placement.image;
-        let twips = |emu: i64| (emu / 635).clamp(1, 31_680) as u32;
-        let (width, height) = (twips(placement.width), twips(placement.height));
+    /// The writer picture of image `index`, prepared once.
+    fn picture(&mut self, index: usize, location: Location) -> Result<Option<DocPicture>> {
         if let Some(Some(prepared)) = self.pictures.get(index) {
-            return prepared
-                .clone()
-                .map(|doc| doc.with_dimensions_twips(width, height))
-                .transpose()
-                .map_err(write_error);
+            return Ok(prepared.clone());
         }
         let Some(data) = self.model.images.get(index) else {
             return Ok(None);
@@ -673,17 +662,19 @@ impl Writer<'_, '_, '_> {
             location,
             self.recorder,
         )?;
-        let picture = if let Some(image) = prepared {
-            // A WMF without a placeable header has no intrinsic dimensions.
-            let picture = DocPicture::from_parts(image.bytes.into_owned(), width, height).ok();
-            if picture.is_none() {
-                self.recorder
-                    .dropped(Category::Images, location, Reason::NotRepresentable)?;
-            }
-            picture
-        } else {
-            None
+        let picture = match prepared {
+            // The run supplies both dimensions, including for a WMF with
+            // no intrinsic size. Keep the prepared bytes for every placement.
+            Some(picture) => DocPicture::from_parts(picture.bytes.into_owned(), 1440, 1440).ok(),
+            None => {
+                self.pictures[index] = Some(None);
+                return Ok(None);
+            },
         };
+        if picture.is_none() {
+            self.recorder
+                .dropped(Category::Images, location, Reason::NotRepresentable)?;
+        }
         self.pictures[index] = Some(picture.clone());
         Ok(picture)
     }
@@ -893,9 +884,15 @@ impl Writer<'_, '_, '_> {
                     if picture.description.is_some() {
                         self.lost.note(Category::Images, "picture description");
                     }
-                    let Some(doc) = self.picture(picture, location)? else {
+                    let Some(doc) = self.picture(picture.image, location)? else {
                         continue;
                     };
+                    let twips =
+                        |emu: i64| u32::try_from((emu / 635).clamp(1, 31_680)).unwrap_or(1440);
+                    let doc = doc
+                        .clone()
+                        .with_dimensions_twips(twips(picture.width), twips(picture.height))
+                        .unwrap_or(doc);
                     let formatting =
                         self.character_formatting(paragraph.props.style, &picture.props, location)?;
                     if main {
