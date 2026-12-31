@@ -135,6 +135,12 @@ impl<'f> Children<'f> {
         }
     }
 
+    pub(super) fn document_count(parent: &Node<'f>) -> usize {
+        let mut iter = Self::of(parent);
+        iter.filter = KindSet::from_bits(!(1u128 << Kind::Revision as u8));
+        iter.count() + parent.doc.package().tracked_changes().len()
+    }
+
     /// Every child of `parent`.
     pub(super) fn of(parent: &Node<'f>) -> Self {
         Self::filtered(parent, None)
@@ -207,6 +213,7 @@ impl<'f> Children<'f> {
                 Kind::Comments,
                 Kind::Styles,
                 Kind::Numbering,
+                Kind::Revision,
             ],
             Kind::Body if self.view => &[Kind::Paragraph, Kind::Table],
             Kind::Paragraph if self.view => {
@@ -505,6 +512,10 @@ impl<'f> Children<'f> {
                         position,
                     )
                 }),
+            (Kind::Document, Kind::Revision) => package
+                .tracked_changes()
+                .get(self.ordinal)
+                .map(|change| Node::top(doc, kind, Item::Revision(self.ordinal, change), position)),
             (Kind::Document, Kind::Equation) => (self.ordinal < package.equation_count())
                 .then(|| Node::top(doc, kind, Item::Equation(self.ordinal), position)),
             (Kind::Document, kind @ (Kind::Field | Kind::Toc)) => {

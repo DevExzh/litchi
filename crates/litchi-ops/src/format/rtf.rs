@@ -15,6 +15,7 @@ mod paragraph;
 pub(crate) use paragraph::ALIASES as PARAGRAPH_ALIASES;
 mod parts;
 mod properties;
+mod revision;
 mod scripts;
 mod spec;
 mod stories;

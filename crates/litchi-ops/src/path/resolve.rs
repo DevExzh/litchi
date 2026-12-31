@@ -330,7 +330,10 @@ fn classify<'s, 'f, N: Navigate<'f>>(
     } else {
         self::rule(spot, kind)?
     };
-    let select = if N::FORMAT == litchi_core::FileFormat::Docx && !path.raw {
+    let select = if !path.raw
+        && (N::FORMAT == litchi_core::FileFormat::Docx
+            || N::FORMAT == litchi_core::FileFormat::Rtf && rule.name == "revision")
+    {
         docx_select(spot, path, index, step, rule, parent_is_root)?
     } else {
         select(spot, step, rule, parent_is_root, path.raw)?

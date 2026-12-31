@@ -51,6 +51,7 @@ pub(crate) mod metadata;
 mod objects;
 mod picture;
 pub(crate) mod removal;
+mod review;
 mod run_order;
 mod scripts;
 mod sections;
@@ -196,6 +197,11 @@ fn set_properties(
     props: Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if let Some(path) = target.path()
+        && matches!(path.path().steps(),[step] if step.name().eq_ignore_ascii_case("revision"))
+    {
+        return review::set(file, path, &props, limits);
+    }
     let root = target
         .path()
         .is_some_and(|path| path.path().is_absolute() && path.path().steps().is_empty());

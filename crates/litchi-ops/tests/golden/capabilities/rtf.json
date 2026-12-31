@@ -208,6 +208,10 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "revision",
+          "pathSegment": "revision"
         }
       ],
       "properties": {
@@ -4092,6 +4096,70 @@
     },
     {
       "format": "rtf",
+      "element": "revision",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/revision",
+          "/revision[@type=X]"
+        ],
+        "positional": [
+          "/revision[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "action": {
+          "type": "enum",
+          "values": [
+            "accept",
+            "reject"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4265,13 +4333,6 @@
       "code": "unsupported_capability",
       "followUp": "List legacy EQ fields as equations.",
       "reason": "Read legacy RTF equations stored in EQ fields with /field[N]."
-    },
-    {
-      "subject": "element",
-      "element": "revision",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: RTF revision nodes and accept/reject",
-      "reason": "RTF revision marks are read by the native model but not yet projected"
     },
     {
       "subject": "element",

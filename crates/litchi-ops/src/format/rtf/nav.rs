@@ -553,6 +553,29 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, Kind::Revision) => {
+                let changes = package.tracked_changes();
+                let index = match select {
+                    Select::Identity(ids) => {
+                        ids.pick(changes.iter().enumerate().filter_map(|(i, change)| {
+                            ids.iter()
+                                .all(|(k, v)| super::revision::matches(package, change, k.key, v))
+                                .then_some(i)
+                        }))?
+                    },
+                    _ => {
+                        let Some(i) = pick(select, changes.len()) else {
+                            return Ok(Lookup::NotApplicable);
+                        };
+                        i
+                    },
+                };
+                Ok(found(index.and_then(|i| {
+                    changes.get(i).map(|change| {
+                        Node::top(doc, step.kind, Item::Revision(i, change), Position::new(i))
+                    })
+                })))
+            },
             (Kind::Document, Kind::Equation) => {
                 let Some(index) = pick(select, package.equation_count()) else {
                     return Ok(Lookup::NotApplicable);
@@ -680,6 +703,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 out.kind("footnote", stories::notes(self.doc, true).count());
                 out.kind("endnote", stories::notes(self.doc, false).count());
                 out.kind("comments", usize::from(!package.annotations().is_empty()));
+                out.kind("revision", package.tracked_changes().len());
             },
             Kind::Body => {
                 out.kind("p", package.paragraph_count());

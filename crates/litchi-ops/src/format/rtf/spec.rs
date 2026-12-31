@@ -75,6 +75,8 @@ pub enum Kind {
     Break,
     /// A native math destination in source order across all stories.
     Equation,
+    /// A tracked change in source order across stories.
+    Revision,
 }
 
 impl Kind {
@@ -117,6 +119,7 @@ impl Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Revision => "revision",
         }
     }
 }
@@ -149,6 +152,7 @@ impl ElementKind for Kind {
             "num" => Some(Self::Num),
             "level" => Some(Self::Level),
             "section" => Some(Self::Section),
+            "revision" => Some(Self::Revision),
             "bookmark" => Some(Self::Bookmark),
             "field" => Some(Self::Field),
             "toc" => Some(Self::Toc),
@@ -193,6 +197,7 @@ impl ElementKind for Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Revision => "revision",
         }
     }
 
@@ -220,6 +225,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Field,
         Kind::Toc,
         Kind::Equation,
+        Kind::Revision,
     ],
     identities: &[],
     paths: &["/"],
@@ -1516,6 +1522,18 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/equation[N]"],
                 super::equation::PROPS,
             ),
+            identities(
+                element(
+                    K::Revision,
+                    "revision",
+                    &["revision"],
+                    &[K::Document],
+                    &[],
+                    &["/revision[N]", "/revision", "/revision[@type=X]"],
+                    super::revision::PROPS,
+                ),
+                &["type"],
+            ),
         ],
         gaps: &[
             GapSpec {
@@ -1533,12 +1551,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 code: crate::Code::UnsupportedCapability,
                 follow_up: "List legacy EQ fields as equations.",
                 reason: "Read legacy RTF equations stored in EQ fields with /field[N].",
-            },
-            GapSpec {
-                subject: Subject::ElementWire("revision"),
-                code: crate::Code::UnsupportedCapability,
-                follow_up: "follow-up: RTF revision nodes and accept/reject",
-                reason: "RTF revision marks are read by the native model but not yet projected",
             },
             GapSpec {
                 subject: Subject::ElementWire("sdt"),
@@ -1641,6 +1653,7 @@ const fn read_gap(element: &'static str) -> GapSpec {
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
+    "revision",
     "abstractNum",
     "num",
     "level",
