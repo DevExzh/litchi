@@ -1213,6 +1213,13 @@ byte count. For a video, `/slide[1]/picture[1]` describes the poster
 image and `/slide[1]/video[1]` describes the clip. The `audio` and `media`
 paths also describe the clip. Only embedded files have a type and size.
 
+On a slide, slide master or layout, setting text or formatting on a shape
+creates its text body if needed. For a line, put a text box beside it.
+Set `margin`, `wrap`, `autoFit`, `valign` or `columns` on a placeholder such
+as `/slideMaster[1]/shape[1]` or `/slideLayout[1]/placeholder[1]`.
+PowerPoint inherits each setting through the layout unless the slide
+overrides it. The writable properties show local settings.
+
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
 `autoFit=normal` can be combined with `fontScale=80%`.
@@ -1237,7 +1244,10 @@ top-left cell. For example, `colspan=3` and `rowspan=2` cover six cells.
 The same rectangle can be set with `merge.right=2` and `merge.down=2`.
 The first counts neighbors to the right and the second counts rows including
 the first. Setting one span preserves the other. Set both spans to 1 to
-split the rectangle. PowerPoint displays the anchor text. Each covered cell
+split the rectangle. PowerPoint displays the top-left cell. Formatting a
+covered cell changes that visible cell. Reads also show the visible format
+except for borders, which describe each physical edge. To replace the
+visible text, address the top-left cell directly. Each covered cell
 keeps its own text, which is visible again after a split. Inserting a row or
 column inside a merge expands it, and removing one shrinks it. Merges
 cannot overlap. To change a merged border, set it on the table or split

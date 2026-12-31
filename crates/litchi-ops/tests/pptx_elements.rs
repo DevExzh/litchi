@@ -180,13 +180,16 @@ fn master_and_layout_names_and_placeholder_text() {
                 .as_deref(),
             Some("Click to add")
         );
-        let error = read
+        let bold = read
             .set(
                 layout_ph.as_str(),
                 props! { litchi_ops::Key::wire("bold") => true },
             )
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&bold), &layout_ph, "bold").as_deref(),
+            Some("true")
+        );
         let error = read
             .set(
                 "/slidemaster[1]",

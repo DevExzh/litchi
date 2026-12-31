@@ -2869,7 +2869,10 @@ impl Parser<'_> {
                             "RTF nesttableprops lacks itap level 2 or greater".to_string(),
                         ));
                     }
-                    let row = &mut self.ensure_nested_builder(level)?.row;
+                    let start = self.pos.checked_sub(1);
+                    let builder = self.ensure_nested_builder(level)?;
+                    builder.definition = start;
+                    let row = &mut builder.row;
                     row.set_table_style(None);
                     row.set_direction(None);
                     row.set_layout(crate::TableRowLayout::default());
