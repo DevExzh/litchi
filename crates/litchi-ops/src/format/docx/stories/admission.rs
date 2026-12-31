@@ -75,12 +75,12 @@ pub(super) fn check<'a>(
         let value = value.as_text().unwrap_or_default();
         match kind {
             "text" if key == "text" => continue,
-            "styles" | "theme" if key == kind => {
-                if !seen.contains("styles") {
-                    return Err(error(key, "a table theme requires its styles"));
-                }
+            "theme" | "settings" if key == kind && value == "absent" && seen.contains("styles") => {
+                super::styles::install(opc.as_deref_mut(), key, None)?;
+            },
+            "styles" | "theme" if key == kind && seen.contains("styles") => {
                 let xml = graph.check(key, value, lists)?;
-                super::styles::install(opc.as_deref_mut(), key, &xml)?;
+                super::styles::install(opc.as_deref_mut(), key, Some(&xml))?;
             },
             "block" | "section" => {
                 if !value.starts_with('<') || value.starts_with("<?") {

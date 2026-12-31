@@ -213,3 +213,36 @@ fn numbering_in_a_style_uses_the_same_replay_id_as_a_paragraph() {
     assert_ne!(id(MAIN), "1");
     assert_eq!(id(STYLES), id(MAIN));
 }
+
+#[test]
+fn absent_template_parts_remain_absent_and_can_be_undone() {
+    let props = json!({
+        "block/1":super::paragraph("Report"),
+        "styles":format!(r#"<w:styles {NS}><w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style></w:styles>"#),
+        "theme":"absent",
+        "settings":"absent"
+    });
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = blank();
+        let change = file.batch(super::import(props.clone()), mode).unwrap();
+        for part in ["word/settings.xml", "word/theme/theme1.xml"] {
+            assert!(parts(change.file(), part).is_empty());
+        }
+        let undone = change.patch().inverse().apply(change.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), file.to_bytes().unwrap());
+        let changed = file
+            .set(
+                "/",
+                litchi_ops::Props::from_wire([("compatibility.mode", "15")]),
+            )
+            .unwrap();
+        let result = changed.batch(super::import(props.clone()), mode);
+        match mode {
+            BatchMode::Atomic => assert_eq!(result.unwrap_err().property_wire(), Some("settings")),
+            _ => assert_eq!(
+                result.unwrap().file().to_bytes().unwrap(),
+                changed.to_bytes().unwrap()
+            ),
+        }
+    }
+}

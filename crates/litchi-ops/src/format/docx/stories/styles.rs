@@ -98,7 +98,7 @@ impl Stories {
         selection: super::Selection,
     ) -> Result<()> {
         use crate::Key;
-        if self.headers || selection == super::Selection::Styled {
+        if self.headers || selection.styled() {
             let prefs = match parts::source_or(doc, |p| p.preferences(), |p| p.preferences()) {
                 Ok(prefs) => prefs,
                 Err(e) if self.headers || e.code() == crate::Code::IoError => return Err(e),
@@ -112,7 +112,7 @@ impl Stories {
             }
             // Word uses the mode to position table borders and balance
             // columns, even with identical style and section markup.
-            if selection == super::Selection::Styled
+            if selection.styled()
                 && let Some(mode) = prefs.compatibility_mode
                 && mode != "14"
             {
@@ -127,37 +127,58 @@ impl Stories {
     }
 }
 
-/// Replace only the two template parts of a fresh document. An earlier
-/// style edit in the batch must never be overwritten by a later import.
-pub(super) fn install(opc: Option<&mut OpcPackage>, key: &str, xml: &str) -> Result<()> {
-    let data = Arc::new(xml.as_bytes().to_vec());
-    let (name, relation) = if key == "styles" {
-        Catalog::from_xml(Arc::clone(&data))
-            .map_err(|_| error(key, "invalid DOCX style definitions"))?;
-        ("styles.xml", rt::STYLES)
-    } else {
-        use litchi_drawingml::theme::codec;
-        codec::read_with_format_scheme(&data, codec::Limits::DEFAULT)
-            .map_err(|_| error(key, "invalid DOCX theme"))?;
-        ("theme/theme1.xml", rt::THEME)
+/// Match only untouched template parts. In particular, a missing theme
+/// leaves the choice of default fonts to Word. The template would impose
+/// its own fonts and language instead.
+pub(super) fn install(opc: Option<&mut OpcPackage>, key: &str, xml: Option<&str>) -> Result<()> {
+    let data = xml.map(|s| Arc::new(s.as_bytes().to_vec()));
+    let (name, relation) = match key {
+        "styles" => {
+            let data = data.as_ref().ok_or_else(super::invalid)?;
+            Catalog::from_xml(Arc::clone(data))
+                .map_err(|_| error(key, "invalid DOCX style definitions"))?;
+            ("styles.xml", rt::STYLES)
+        },
+        "theme" => {
+            use litchi_drawingml::theme::codec;
+            if let Some(data) = &data {
+                codec::read_with_format_scheme(data, codec::Limits::DEFAULT)
+                    .map_err(|_| error(key, "invalid DOCX theme"))?;
+            }
+            ("theme/theme1.xml", rt::THEME)
+        },
+        _ => ("settings.xml", rt::SETTINGS),
     };
-    if let Some(opc) = opc {
-        let fresh = litchi_docx::Package::new()?;
-        let original = fresh.opc_package().get_part(&part(name)?)?;
-        let changed = || error(key, "replay requires the unmodified DOCX template part");
-        let target = opc
-            .main_document_part()?
-            .rels()
-            .part_with_reltype(relation)
-            .and_then(|rel| rel.target_partname())
-            .map_err(|_| changed())?;
-        if target != *original.partname()
-            || opc.get_part(&target)?.content_type() != original.content_type()
-        {
-            return Err(changed());
-        }
+    let Some(opc) = opc else { return Ok(()) };
+    let fresh = litchi_docx::Package::new()?;
+    let original = fresh.opc_package().get_part(&part(name)?)?;
+    let changed = || error(key, "replay requires the unmodified DOCX template part");
+    let main = opc.main_document_part()?;
+    let rel = main
+        .rels()
+        .part_with_reltype(relation)
+        .map_err(|_| changed())?;
+    let target = rel.target_partname().map_err(|_| changed())?;
+    let current = opc.get_part(&target)?;
+    if target != *original.partname()
+        || current.content_type() != original.content_type()
+        || current.blob() != original.blob()
+        || !current.rels().is_empty()
+    {
+        return Err(changed());
+    }
+    if let Some(data) = data {
         opc.try_replace_owned_xml_part_bytes(&target, original.blob(), data)
             .map_err(|_| changed())?;
+    } else {
+        let (id, owner) = (rel.r_id().to_owned(), main.partname().clone());
+        opc.get_part_mut(&owner)?.rels_mut().remove(&id);
+        let uses = |r: &litchi_opc::Relationship| {
+            !r.is_external() && r.target_partname().is_ok_and(|p| p == target)
+        };
+        if !opc.rels().iter().any(uses) && !opc.iter_parts().any(|p| p.rels().iter().any(uses)) {
+            opc.remove_part(&target);
+        }
     }
     Ok(())
 }
