@@ -589,6 +589,17 @@ fn settling_text_box_copies_rebases_cell_and_row_deletions() {
         ("/body/tbl[1]/tr[2]", "C"),
     ] {
         let pending = file.apply(remove(path)).unwrap().into_file();
+        let boxed = pending.set(
+            "/body/textbox[1]/p[1]",
+            Props::from_wire([("align", "right"), ("ReVision.Author", "Tia")]),
+        );
+        if gone == "A" {
+            let error = boxed.unwrap_err();
+            assert_eq!(error.property_wire(), Some("ReVision.Author"));
+            assert!(error.message().contains("deletion"));
+        } else {
+            assert_eq!(xml(&boxed.unwrap()).matches("w:pPrChange ").count(), 2);
+        }
         for (action, word) in [("accept", "New words"), ("reject", "Old")] {
             let settled = review(&pending, action);
             assert_eq!(settled.query("revision").unwrap().count(), 0);

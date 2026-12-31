@@ -17,7 +17,7 @@ use litchi_docx::{
 };
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::{NsReader, events::Event};
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 pub(in crate::format::docx) fn secondary(node: &Node<'_>) -> bool {
     node.address.steps().iter().take(2).any(|s| {
@@ -45,6 +45,22 @@ pub(in crate::format::docx) struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn apply(
+        &mut self,
+        story: &Story,
+        before: &[u8],
+        edit: Edit<'_>,
+        changes: &mut Edits,
+    ) -> Result<()> {
+        let mut tree = Tree::from_xml(story.xml.as_ref().clone(), Default::default())?;
+        let after = edit(&mut tree, self)?;
+        let inner = story.interior(&after)?;
+        if inner != &before[story.span.clone()] {
+            changes.push((story.span.clone(), inner.to_vec()));
+        }
+        Ok(())
+    }
+
     pub(in crate::format::docx) fn position(&self, node: &Node<'_>) -> Result<Position> {
         let p = node
             .address
@@ -62,6 +78,7 @@ impl Context<'_> {
     }
 }
 
+type Edits = Vec<(Range<usize>, Vec<u8>)>;
 type Edit<'a> = &'a mut dyn FnMut(&mut Tree, &mut Context<'_>) -> Result<Arc<Vec<u8>>>;
 
 impl Metadata {
@@ -85,90 +102,98 @@ impl Metadata {
         }
         let blocks = nav::container_of(&owner)?.ok_or_else(blocked)?;
         doc.publish_stories(editor, budget, nodes.len(), true, |main, limits, _, _| {
-            let reader = Reader::new(limits.revisions_value());
-            if owner.kind == Kind::TextBox {
-                let after =
-                    self.track_box(main, &blocks, &owner, &nodes[0], limits, budget, edit)?;
-                return Ok((after, Vec::new()));
-            }
-            let (kind, name, item) = match &owner.value {
+            let mut related = None;
+            let mut item = None;
+            let before = match &owner.value {
+                Value::Mark(_) if owner.kind == Kind::TextBox => main.clone(),
                 Value::Part(PartValue::Story(i)) => {
-                    let part = parts::stories(doc)?
+                    let name = parts::stories(doc)?
                         .get(*i as usize)
                         .ok_or_else(blocked)?
-                        .part();
-                    (
-                        if owner.kind == Kind::Header {
-                            StoryKind::Header
-                        } else {
-                            StoryKind::Footer
-                        },
-                        Some(part.name()),
-                        None,
-                    )
+                        .part()
+                        .name();
+                    let kind = if owner.kind == Kind::Header {
+                        StoryKind::Header
+                    } else {
+                        StoryKind::Footer
+                    };
+                    let xml = parts::story_xml(doc, *i as usize)?;
+                    related = Some((name.to_owned(), kind));
+                    xml
                 },
-                Value::Part(PartValue::Note(kind, i)) => {
-                    let note = parts::notes(doc, *kind)?
-                        .get(*i as usize)
-                        .ok_or_else(blocked)?;
-                    (
-                        if owner.kind == Kind::Footnote {
-                            StoryKind::Footnotes
-                        } else {
-                            StoryKind::Endnotes
+                value => {
+                    let (kind, tag, id) = match value {
+                        Value::Comment(comment) => {
+                            (StoryKind::Comments, b"comment".as_slice(), comment.id())
                         },
-                        None,
-                        Some((
+                        Value::Part(PartValue::Note(kind, i)) => {
+                            let id = parts::notes(doc, *kind)?
+                                .get(*i as usize)
+                                .ok_or_else(blocked)?
+                                .id();
                             if owner.kind == Kind::Footnote {
-                                b"footnote".as_slice()
+                                (StoryKind::Footnotes, b"footnote".as_slice(), id)
                             } else {
-                                b"endnote"
-                            },
-                            note.id(),
-                        )),
-                    )
+                                (StoryKind::Endnotes, b"endnote".as_slice(), id)
+                            }
+                        },
+                        _ => return Err(blocked()),
+                    };
+                    item = Some((tag, id));
+                    let parts = source_or(doc, |p| p.story_parts(), |p| p.story_parts())?;
+                    let mut matches = parts.iter().filter(|p| p.kind() == kind);
+                    let name = matches.next().ok_or_else(blocked)?.name();
+                    if matches.next().is_some() {
+                        return Err(refusal(
+                            "resolve the duplicate story relationships before tracking this change",
+                        ));
+                    }
+                    related = Some((name.to_owned(), kind));
+                    source_or(doc, |p| p.part_xml(name), |p| p.part_xml(name))?
+                        .ok_or_else(blocked)?
                 },
-                Value::Comment(comment) => (
-                    StoryKind::Comments,
-                    None,
-                    Some((b"comment".as_slice(), comment.id())),
-                ),
-                _ => return Err(blocked()),
             };
-            let parts = source_or(doc, |p| p.story_parts(), |p| p.story_parts())?;
-            let mut matches = parts
-                .iter()
-                .filter(|p| p.kind() == kind && name.is_none_or(|n| n == p.name()));
-            let name = matches.next().ok_or_else(blocked)?.name();
-            if matches.next().is_some() {
-                return Err(refusal(
-                    "resolve the duplicate story relationships before tracking this change",
-                ));
-            }
-            let before =
-                source_or(doc, |p| p.part_xml(name), |p| p.part_xml(name))?.ok_or_else(blocked)?;
-            if !review::stories::matches_root(&before, kind)? {
-                return Err(refusal("the story root does not match its relationship"));
-            }
-            let story = locate(&before, item)?;
-            let mut ids = identifiers(&reader.main_xml(&before)?);
+            let reader = Reader::new(limits.revisions_value());
+            let records = reader.main_xml(&before)?;
+            let mut ids = identifiers(&records);
             let mut requested = self.id.as_ref();
-            let mut context = Context {
+            let mut ctx = Context {
                 preceding: 0,
                 blocks: &blocks,
                 limits,
                 allocate: &mut || ids(requested.take()),
             };
-            let mut tree = Tree::from_xml(story.xml.as_ref().clone(), Default::default())?;
-            let after = edit(&mut tree, &mut context)?;
-            let inner = story.interior(&after)?;
-            if inner == &before[story.span.clone()] {
+            let mut changes = Vec::new();
+            if let Some((_, kind)) = &related {
+                if !review::stories::matches_root(&before, *kind)? {
+                    return Err(refusal("the story root does not match its relationship"));
+                }
+                let story = locate(&before, item)?;
+                ctx.apply(&story, &before, edit, &mut changes)?;
+            } else {
+                self.track_box(
+                    main,
+                    &owner,
+                    &nodes[0],
+                    &records,
+                    &mut ctx,
+                    edit,
+                    &mut changes,
+                )?;
+            }
+            if changes.is_empty() {
                 return Ok((main.clone(), Vec::new()));
             }
-            let after = main_part::splice(&before, vec![(story.span, inner.to_vec())], budget)?;
+            // An outer table deletion is outside a text box's own snapshot.
+            if related.is_none() {
+                super::change::check_deletions(&before, &records, &changes)?;
+            }
+            let after = main_part::splice(&before, changes, budget)?;
             reader.main_xml(&after)?;
-            let name =
-                litchi_opc::PackURI::new(name.to_owned()).map_err(litchi_docx::Error::Uri)?;
+            let Some((name, _)) = related else {
+                return Ok((after, Vec::new()));
+            };
+            let name = litchi_opc::PackURI::new(name).map_err(litchi_docx::Error::Uri)?;
             Ok((
                 main.clone(),
                 vec![StoryEdit {
@@ -287,14 +312,14 @@ impl Metadata {
 impl Metadata {
     fn track_box(
         &self,
-        main: &Arc<Vec<u8>>,
-        blocks: &Blocks,
+        main: &[u8],
         owner: &Node<'_>,
         node: &Node<'_>,
-        limits: &SemanticLimits,
-        budget: usize,
+        records: &[litchi_docx::revision::Revision],
+        ctx: &mut Context<'_>,
         edit: Edit<'_>,
-    ) -> Result<Arc<Vec<u8>>> {
+        changes: &mut Edits,
+    ) -> Result<()> {
         use crate::format::docx::{review::boxes, shape};
         let index = owner.address.steps()[1].ordinal;
         let selected = shape::text_box(owner.docx, index as usize)?;
@@ -309,17 +334,7 @@ impl Metadata {
             .ok_or_else(blocked)?
             .source_member(main, &selected.shape, p)?
             .ok_or_else(|| refusal("select a paragraph of a uniquely identified text box"))?;
-        let reader = Reader::new(limits.revisions_value());
-        let records = reader.main_xml(main)?;
-        let mut ids = identifiers(&records);
-        let mut requested = self.id.as_ref();
-        let mut ctx = Context {
-            blocks,
-            preceding,
-            limits,
-            allocate: &mut || ids(requested.take()),
-        };
-        let mut changes = Vec::new();
+        ctx.preceding = preceding;
         let mut found = false;
         boxes::for_each_pair(main, true, &mut |group| {
             if !group
@@ -355,23 +370,13 @@ impl Metadata {
                 }
             }
             for story in copies {
-                let mut tree = Tree::from_xml(story.xml.as_ref().clone(), Default::default())?;
-                let after = edit(&mut tree, &mut ctx)?;
-                let inner = story.interior(&after)?;
-                if inner != &main[story.span.clone()] {
-                    changes.push((story.span.clone(), inner.to_vec()));
-                }
+                ctx.apply(story, main, edit, changes)?;
             }
             Ok(())
         })?;
         if !found {
             return Err(blocked());
         }
-        if changes.is_empty() {
-            return Ok(main.clone());
-        }
-        let after = main_part::splice(main, changes, budget)?;
-        reader.main_xml(&after)?;
-        Ok(after)
+        Ok(())
     }
 }
