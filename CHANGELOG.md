@@ -1033,6 +1033,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF conversion keeps one copy of each Word picture. DOC preserves text after nested tables and writes large sets of equations faster. The CLI warns when conversion drops equations.
 - ODT dumps run faster on long documents with comments, preserve notes and text boxes in indexed headings where possible, and identify skipped sections, fields and marks.
 - Setting `src` in XLSX, XLSB, DOCX and PPTX updates the picture Office displays and keeps the preview when the SVG is unchanged. XLSX and PPTX dumps warn and use the PNG preview when the SVG would displace another picture.
 - You can edit Excel XLSB files with shared running totals, shared formulas anchored inside their ranges, and rules or local names used across sheets. Removing a sheet identifies blocking formulas. Conversion reports unreadable sheets. XLSX exports report and keep saved values for formulas that need omitted tables, avoiding `#REF!` after recalculation.
