@@ -5,8 +5,7 @@ use super::model::{FloatingShapeContent, FloatingShapeInfo, Picture};
 use super::validation::metafile_bounds;
 use crate::parts::spa::SPA_LEN;
 use litchi_odraw::image::builder::BlipBuilder;
-use litchi_odraw::image::write::digest;
-use litchi_odraw::image::{Limits as ImageLimits, Point};
+use litchi_odraw::image::{Kind, Limits as ImageLimits, Point};
 
 /// Size of the PICF picture descriptor header ([MS-DOC] 2.9.161).
 pub(super) const PICF_HEADER_LEN: usize = 0x44;
@@ -104,9 +103,18 @@ pub(super) fn picture_blip(picture: &Picture) -> Result<BlipBuilder<'_>, WriteEr
             .ok_or_else(|| {
                 WriteError::InvalidData("metafile height extent exceeds i32".to_string())
             })?;
+        // Word stores the placeable WMF bounds in OfficeArt. The BLIP
+        // itself must start with the standard Windows metafile header.
+        let mut data = picture.data();
+        if picture.kind == Kind::Wmf
+            && data.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A])
+            && let Some(payload) = data.get(22..)
+        {
+            data = payload;
+        }
         Ok(BlipBuilder::meta(
             picture.kind,
-            picture.data(),
+            data,
             metafile_bounds(picture)?,
             Point {
                 x: width,
@@ -252,7 +260,7 @@ fn write_bse_with_embedded_blip(
     );
     out.push(picture.kind.raw()); // btWin32
     out.push(picture.kind.raw()); // btMacOS
-    out.extend_from_slice(digest(picture.data()).as_bytes()); // rgbUid
+    out.extend_from_slice(blip.uid().as_bytes()); // rgbUid
     out.extend_from_slice(&0u16.to_le_bytes()); // tag
     out.extend_from_slice(&blip_record_len.to_le_bytes()); // size
     out.extend_from_slice(&1u32.to_le_bytes()); // cRef: one owner uses this embedded BLIP
@@ -274,7 +282,8 @@ fn write_bse_with_delay_blip(
     picture: &Picture,
     delay_offset: u32,
 ) -> Result<(), WriteError> {
-    let blip_record_len = picture_blip(picture)?.wire_len()?;
+    let blip = picture_blip(picture)?;
+    let blip_record_len = blip.wire_len()?;
     let bse_payload_len = u32::try_from(BSE_HEADER_LEN)
         .map_err(|_| WriteError::InvalidData("DOC FBSE length exceeds u32".to_string()))?;
 
@@ -287,7 +296,7 @@ fn write_bse_with_delay_blip(
     );
     out.push(picture.kind.raw()); // btWin32
     out.push(picture.kind.raw()); // btMacOS
-    out.extend_from_slice(digest(picture.data()).as_bytes()); // rgbUid
+    out.extend_from_slice(blip.uid().as_bytes()); // rgbUid
     out.extend_from_slice(&0u16.to_le_bytes()); // tag
     out.extend_from_slice(&blip_record_len.to_le_bytes()); // size
     out.extend_from_slice(&1u32.to_le_bytes()); // cRef
