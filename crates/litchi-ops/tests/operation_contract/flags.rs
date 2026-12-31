@@ -182,7 +182,10 @@ impl Checks {
         if fmt == Doc {
             self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             let edits = fixture("unified-ops/acceptance-fixtures/edits.doc");
-            self.check("picture",&edits,"/body/p[2]/picture[1]",&[],"src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC");
+            // DOC replacement needs a bitmap with the same encoded size.
+            let red = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC";
+            let green = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
+            self.check("picture", &two, P, &[red], green);
             self.check("revision", &edits, "/revision[1]", &[], "action=accept");
             return;
         }
@@ -476,14 +479,14 @@ impl Checks {
                 "name=Heading",
             );
             let sound = fixture("poi/test-data/slideshow/sound.ppt");
-            self.check("audio", &sound, "/slide[1]/audio[1]", &[], "x=1in");
-            self.check("media", &sound, "/slide[1]/media[1]", &[], "x=1in");
+            self.check("audio", &sound, S, &["src=music.mp3"], "x=2in");
+            self.check("media", &sound, S, &["src=movie.mp4"], "volume=35");
             self.check(
                 "video",
                 &fixture("unified-ops/acceptance-fixtures/video.ppt"),
-                "/slide[1]/video[1]",
-                &[],
-                "x=1in",
+                S,
+                &["src=movie.avi"],
+                "loop=true",
             );
             let elements = fixture("unified-ops/acceptance-fixtures/elements.ppt");
             self.check("tr", &elements, GRID, &[], "c1=New");

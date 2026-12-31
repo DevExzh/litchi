@@ -116,7 +116,7 @@ impl Package {
             target.worksheet(),
             None,
         )?;
-        cells(
+        let readers = cells(
             &mut stage,
             &uri,
             &book,
@@ -136,10 +136,12 @@ impl Package {
             stage.raw_limits(),
         )?;
         let index = parts::table(&mut stage, &uri, &cache, table)?;
-        Ok((
-            Commit::new(stage.commit_with_snapshot_limit(options.max_snapshot_bytes_value())?),
-            index,
-        ))
+        let commit = if readers.is_empty() {
+            Commit::new(stage.commit_with_snapshot_limit(options.max_snapshot_bytes_value())?)
+        } else {
+            remove::recalculate(stage, &book, options, readers)?
+        };
+        Ok((commit, index))
     }
 }
 
@@ -240,7 +242,7 @@ fn cells(
     areas: &[Rect],
     old: &[Rect],
     output: Vec<pivot::OutputCell>,
-) -> Result<()> {
+) -> Result<Vec<super::OutdatedResult>> {
     let before = book.cell_values(ordinal)?;
     let mut clear = Vec::new();
     let mut strings = false;
@@ -295,5 +297,7 @@ fn cells(
     if strings {
         stage.recount_strings(book)?;
     }
-    Ok(())
+    // Only changed output values can invalidate readers. Clearing and
+    // restoring the same value in the draft is not an input change.
+    book.cell_readers(ordinal, patch.changes())
 }

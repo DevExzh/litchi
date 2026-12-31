@@ -849,10 +849,12 @@ struct SourceMetadata {
     // A replacement payload at a definition's original offset, or empty to drop it.
     definitions: BTreeMap<usize, Vec<u8>>,
     expanded_bytes: usize,
+    expanded: BTreeSet<Reference>,
     defaults: defaults::Defaults,
     source_cells: BTreeSet<Reference>,
     formula_groups: Vec<FormulaGroupRange>,
     formula_group_metadata_invalid: bool,
+    reserved_rows: BTreeSet<u32>,
 }
 
 /// Detached, byte-level structural edits of worksheet cell records.
@@ -862,6 +864,7 @@ pub struct Draft {
     entries: Vec<Entry>,
     metadata: Option<SourceMetadata>,
     inserted: BTreeMap<Reference, StoredCell>,
+    had_cells_on_first_insert: bool,
     removed: BTreeSet<Reference>,
     // Sorted, unique input is already its own binary-search index.
     unordered_index: Option<BTreeMap<Reference, CellIndex>>,
@@ -894,6 +897,7 @@ impl Draft {
             entries,
             metadata: None,
             inserted: BTreeMap::new(),
+            had_cells_on_first_insert: false,
             removed: BTreeSet::new(),
             unordered_index,
             limits,
@@ -927,7 +931,10 @@ impl Draft {
     /// Whether the source contains any cell record at `reference`, including
     /// a record family outside this owner's supported inventory.
     pub(crate) fn source_has_cell(&mut self, reference: Reference) -> Result<bool> {
-        Ok(self.source_metadata()?.source_cells.contains(&reference))
+        Ok(self
+            .metadata_at(reference)?
+            .source_cells
+            .contains(&reference))
     }
 
     /// Refuse a semantic scalar assignment that would split a formula group.
@@ -938,7 +945,7 @@ impl Draft {
     /// when its member cell record is absent or uses a value family this owner
     /// does not decode.
     pub(crate) fn scalar_assignment_guard(&mut self, reference: Reference) -> Result<()> {
-        let metadata = self.source_metadata()?;
+        let metadata = self.metadata_at(reference)?;
         if metadata.formula_group_metadata_invalid {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -1014,6 +1021,9 @@ impl Draft {
         self.removed.remove(&reference);
         let index = self.required_index(reference)?;
         self.entries[index].cell.value = cache;
+        if let Some(metadata) = &mut self.metadata {
+            metadata.expanded.remove(&reference);
+        }
         self.entries[index].cell.formula = Some(formula);
         Ok(())
     }
@@ -1250,6 +1260,9 @@ impl Draft {
         if self.entries[index].cell.formula.is_none() {
             return Err(storage_error(reference, "a formula cell"));
         }
+        if let Some(metadata) = &mut self.metadata {
+            metadata.expanded.remove(&reference);
+        }
         self.entries[index].cell.formula = Some(formula);
         Ok(())
     }
@@ -1359,6 +1372,12 @@ impl Draft {
                 maximum: self.limits.cells,
             });
         }
+        // BrtWsDim starts over if a removal emptied the sheet before
+        // the first insertion. Later removals cannot change that decision.
+        if self.inserted.is_empty() {
+            self.had_cells_on_first_insert =
+                self.source_metadata()?.source_cells.len() > self.removed.len();
+        }
         self.inserted.insert(
             reference,
             StoredCell {
@@ -1418,8 +1437,21 @@ impl Draft {
             Arc::clone(&self.source)
         };
         let snapshot = read_shared(Arc::clone(&after), self.limits, self.leniency)?;
-        let changes = semantic_changes(&self, &snapshot, maximum)?;
+        let mut arrays = self.changed_arrays()?;
+        let changes = semantic_changes(&self, &snapshot, maximum, &arrays)?;
+        // What-if results are ordinary cells, so they have no formula to mark.
+        if let Some(metadata) = &self.metadata {
+            for group in metadata
+                .formula_groups
+                .iter()
+                .filter(|g| g.kind == FormulaGroupKind::Table)
+            {
+                arrays.remove(&group.anchor);
+            }
+        }
         Ok(Commit {
+            arrays,
+            expanded: self.metadata.map_or_else(BTreeSet::new, |m| m.expanded),
             snapshot,
             patch: Patch {
                 before: self.source,
@@ -1434,6 +1466,8 @@ impl Draft {
 /// Successful immutable cell-value draft commit.
 #[derive(Debug, Clone)]
 pub(crate) struct Commit {
+    pub(crate) arrays: BTreeMap<Reference, Range>,
+    pub(crate) expanded: BTreeSet<Reference>,
     snapshot: Snapshot,
     patch: Patch,
 }
@@ -2081,6 +2115,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     let mut source_cells = BTreeSet::new();
     let mut formula_groups = Vec::new();
     let mut formula_group_metadata_invalid = false;
+    let mut reserved_rows = BTreeSet::new();
     let mut in_sheet_data = false;
     let mut current_row = None;
     let mut last_cell = None;
@@ -2122,14 +2157,10 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
                     && frt_depth == 0
                     && (0x000C..=0x0012).contains(&cell_kind.get()) =>
             {
-                // These reserved cell families have no modeled coordinate
-                // layout. Refuse semantic mutation rather than interpreting
-                // their payload as an ordinary full cell header.
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit_cell_values",
-                    "semantic cell edits require modeled worksheet cell-record families",
-                ));
+                // The row is known, the column is not. Preserve that row's
+                // cells and spans without interpreting any payload bytes.
+                let row = current_row.ok_or(Error::InvalidFormat("cell before a row header"))?;
+                reserved_rows.insert(row);
             },
             cell_kind if in_sheet_data && frt_depth == 0 && is_any_cell(cell_kind) => {
                 let row = current_row.ok_or(Error::InvalidFormat("appears before a BrtRowHdr"))?;
@@ -2214,10 +2245,12 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     Ok(SourceMetadata {
         definitions: BTreeMap::new(),
         expanded_bytes: 0,
+        expanded: BTreeSet::new(),
         defaults,
         source_cells,
         formula_groups,
         formula_group_metadata_invalid,
+        reserved_rows,
     })
 }
 
@@ -2616,7 +2649,6 @@ fn xnum_error(_context: &'static str) -> Error {
 fn rebuild_stream(edit: &Draft) -> Result<Vec<u8>> {
     let final_columns = final_row_columns(edit)?;
     let existing_rows = source_rows(&edit.source, edit.limits)?;
-    let source_has_cells = source_contains_cells(&edit.source, edit.limits)?;
     let structural_rows = edit
         .inserted
         .keys()
@@ -2838,7 +2870,7 @@ fn rebuild_stream(edit: &Draft) -> Result<Vec<u8>> {
                 let payload = expanded_dimensions(
                     record.payload(),
                     edit.inserted.values(),
-                    source_has_cells,
+                    edit.had_cells_on_first_insert,
                 )?;
                 Encoder::new(&mut output, edit.limits.raw).write_record(kind::WS_DIM, &payload)?;
             },
@@ -2931,29 +2963,6 @@ fn source_rows(source: &[u8], limits: Limits) -> Result<BTreeSet<u32>> {
         }
     }
     Ok(rows)
-}
-
-fn source_contains_cells(source: &[u8], limits: Limits) -> Result<bool> {
-    let mut in_sheet_data = false;
-    let mut frt_depth = 0usize;
-    for item in Records::new(source, limits.raw) {
-        let record = item?;
-        match record.kind() {
-            kind::BEGIN_SHEET_DATA => in_sheet_data = true,
-            kind::END_SHEET_DATA => in_sheet_data = false,
-            kind::FRT_BEGIN if in_sheet_data => {
-                frt_depth = frt_depth.checked_add(1).ok_or(Error::CapacityOverflow {
-                    resource: "worksheet FRT nesting depth",
-                })?;
-            },
-            kind::FRT_END if in_sheet_data => frt_depth = frt_depth.saturating_sub(1),
-            cell_kind if in_sheet_data && frt_depth == 0 && is_any_cell(cell_kind) => {
-                return Ok(true);
-            },
-            _ => {},
-        }
-    }
-    Ok(false)
 }
 
 fn encode_row_header(source: &[u8], columns: Option<&BTreeSet<u32>>) -> Result<Vec<u8>> {
@@ -3212,7 +3221,12 @@ fn is_any_cell(kind_value: crate::raw::Kind) -> bool {
     is_supported_cell(kind_value)
 }
 
-fn semantic_changes(draft: &Draft, after: &Snapshot, maximum: usize) -> Result<Vec<Change>> {
+fn semantic_changes(
+    draft: &Draft,
+    after: &Snapshot,
+    maximum: usize,
+    arrays: &BTreeMap<Reference, Range>,
+) -> Result<Vec<Change>> {
     let mut before_by_reference = BTreeMap::<Reference, StoredCell>::new();
     for entry in &draft.entries {
         if before_by_reference
@@ -3251,11 +3265,10 @@ fn semantic_changes(draft: &Draft, after: &Snapshot, maximum: usize) -> Result<V
             resource: "semantic cell patch changes",
             source,
         })?;
-    let anchors = draft.changed_array_anchors()?;
     for reference in references {
         let before = before_by_reference.get(&reference);
         let destination = after_by_reference.get(&reference);
-        if before != destination || anchors.contains(&reference) {
+        if before != destination || arrays.contains_key(&reference) {
             if changes.len() == maximum {
                 return Err(Error::Limit {
                     kind: LimitKind::Changes.into(),

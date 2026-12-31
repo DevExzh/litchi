@@ -323,6 +323,69 @@ impl RevisionEditor {
         self.characters_located_at(offset, false)
     }
 
+    /// A cached preview points into Data. Only the enclosing field's OLE
+    /// separator identifies the storage. Count surviving owners in the
+    /// staged pieces, including other stories, after removing the block.
+    pub(crate) fn release_block_objects(
+        &mut self,
+        source: &Self,
+        range: crate::CpRange,
+    ) -> Result<bool> {
+        if range.is_empty() || !source.cp_tables.iter().any(|t| t.index == PLCFFLD_MOM) {
+            return Ok(false);
+        }
+        let mut removed = Vec::new();
+        let mut unresolved = false;
+        let mut stack = Vec::new();
+        for (at, [kind, flt]) in source.main_field_markers() {
+            if !range.contains(at) {
+                continue;
+            }
+            match kind & 0x1f {
+                0x13 => stack.push(super::pictures::OBJECT_FIELD_TYPES.contains(&flt)),
+                0x14 if stack.last() == Some(&true) => {
+                    let Some(id) = source
+                        .picture_location_at_cp(at)
+                        .ok()
+                        .filter(|_| source.picture_character_is_object(at).unwrap_or(false))
+                    else {
+                        unresolved = true;
+                        continue;
+                    };
+                    removed.push(id);
+                    *stack
+                        .last_mut()
+                        .ok_or_else(|| corrupted("missing DOC field start"))? = false;
+                },
+                0x15 => {
+                    unresolved |= stack.pop() == Some(true);
+                },
+                _ => {},
+            }
+        }
+        if removed.is_empty() && !unresolved {
+            return Ok(false);
+        }
+        let ids = source.object_storage_ids();
+        if ids.is_empty() {
+            return Ok(false);
+        }
+        removed.sort_unstable();
+        removed.dedup();
+        for id in removed {
+            if !ids.contains(&id) {
+                unresolved = true;
+                continue;
+            }
+            match self.object_references(id) {
+                Ok(0) => self.package.remove_storage_at(&storage_path(id))?,
+                Ok(_) => {},
+                Err(_) => unresolved = true,
+            }
+        }
+        Ok(unresolved)
+    }
+
     /// How many object field separators name the storage `_<storage_id>`.
     fn object_references(&self, storage_id: u32) -> Result<usize> {
         self.characters_located_at(storage_id, true)
@@ -434,6 +497,32 @@ mod tests {
         let end = units.iter().position(|unit| *unit == 0x15).unwrap();
         let cp = |index: usize| start + u32::try_from(index).unwrap();
         (cp(end) + 1, cp(picture))
+    }
+
+    #[test]
+    fn deleting_an_object_in_a_row_or_table_releases_its_storage() {
+        let mut b = crate::Builder::new();
+        b.add_paragraph("Top").unwrap();
+        b.add_table_in_flow(2, 1).unwrap();
+        let mut editor =
+            RevisionEditor::open(b.build().unwrap().to_bytes().unwrap(), Limits::default())
+                .unwrap();
+        insert(&mut editor, 4, 1);
+        let original = editor.finish().unwrap();
+        let p = crate::Package::from_bytes(&original).unwrap();
+        let table = p.document().tables().unwrap().remove(0);
+        for whole in [false, true] {
+            let mut edit = p.edit().unwrap();
+            if whole {
+                edit.remove_table(&table).unwrap();
+            } else {
+                edit.remove_table_row(&table.iter_rows().as_slice()[0])
+                    .unwrap();
+            }
+            let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+            let check = RevisionEditor::open(bytes, Limits::default()).unwrap();
+            assert!(check.object_storage_ids().is_empty());
+        }
     }
 
     #[test]

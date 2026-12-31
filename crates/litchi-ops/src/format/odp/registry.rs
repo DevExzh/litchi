@@ -22,6 +22,7 @@ pub(crate) enum Setter {
     Members,
     Ungroup,
     Alt,
+    Label(usize),
     Source,
     Crop(u8),
     Link,
@@ -192,6 +193,8 @@ const fn table_props<const N: usize, const A: usize>(
             if matches!(setter, Setter::Span(_)) {
                 entry.spec.access.get = false;
             }
+        } else if matches!(entry.access, Access::Set(Setter::Text)) {
+            entry.access = Access::SetAndAdd(Setter::Text);
         } else if same_name(entry.spec.name, "colSpan") || same_name(entry.spec.name, "rowSpan") {
             entry.access = Access::Set(Setter::Span(i as u8));
         } else if same_name(entry.spec.name, "zorder") {
@@ -398,7 +401,9 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 2> = {
         }
         i += 1;
     }
-    entries[5].access = Access::Set(Setter::Placeholder);
+    entries[5].access = Access::Set(Setter::Label(0));
+    entries[6].access = Access::Set(Setter::Label(1));
+    entries[7].access = Access::Set(Setter::Placeholder);
     place_placement(&mut entries, SHAPE_PROPS.len());
     compact(
         entries,
@@ -721,6 +726,9 @@ pub(crate) const ADDABLE: &[&str] = &[
     "group",
     "connector",
     "picture",
+    "tr",
+    "col",
+    "tc",
     "paragraph",
     "run",
     "notes",
@@ -741,6 +749,9 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "media",
     "group",
     "connector",
+    "tr",
+    "col",
+    "tc",
     "paragraph",
     "run",
     "hyperlink",
@@ -770,7 +781,7 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 7] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 5] = [
     operation_gap(
         "set",
         "run",
@@ -793,25 +804,11 @@ pub(crate) static WRITE_GAPS: [GapSpec; 7] = [
         "Edit individual paragraphs or runs because replacing all the text can discard list structure and is refused when the text box contains drawings.",
     ),
     operation_gap(
-        "move",
-        "paragraph",
-        "story-reorder",
-        "ODP paragraph ordering",
-        "paragraphs, runs, rows and cells are not moved or swapped; slides and top-level slide objects are",
-    ),
-    operation_gap(
-        "remove",
-        "slide",
-        "referenced-page",
-        "ODP reference rewriting",
-        "a slide (or a renamed slide) whose name links, custom shows or other markup reference is refused rather than leaving a dangling reference",
-    ),
-    operation_gap(
         "remove",
         "shape",
-        "referenced-object",
-        "ODP reference rewriting",
-        "Removing a drawing from notes or one referenced by ID is refused, but removing or renaming a drawing can leave links to its old name.",
+        "notes-drawing",
+        "ODP speaker notes drawings",
+        "Removing a drawing from the notes page is unsupported.",
     ),
     operation_gap(
         "set",

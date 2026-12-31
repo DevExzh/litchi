@@ -736,3 +736,64 @@ fn group_members_do_not_displace_earlier_tables_at_the_history_limit() {
             .any(|w| w.message().contains("leaves out 1 group "))
     );
 }
+
+#[test]
+fn a_new_clip_with_playback_cannot_be_grouped() {
+    let page = blank()
+        .batch(
+            [
+                add("video", &[("src", "first.avi"), ("autoStart", "true")]),
+                drawings()[0].clone(),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let before = page.to_bytes().unwrap();
+    let error = page
+        .add(
+            SLIDE,
+            NewNode::wire("group").prop(Key::wire("ShApEs"), "1,2"),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("ShApEs"));
+    assert!(error.message().contains("playback"), "{error}");
+    assert_eq!(before, page.to_bytes().unwrap());
+}
+
+#[test]
+fn replay_interleaves_clips_and_attachments_around_a_group() {
+    let clip = add("video", &[("src", "first.avi"), ("autoStart", "true")]);
+    let other = add("audio", &[("src", "music.mid")]);
+    let attachment = add("ole", &[("src", "data:text/plain;base64,TGl0Y2hp")]);
+    for at in 0..=3 {
+        let mut stack = vec![clip.clone(), attachment.clone(), other.clone()];
+        let refs = ["1,2", "2,3", "3,4", "4,5"][at];
+        stack.splice(
+            at..at,
+            [
+                drawings()[0].clone(),
+                drawings()[1].clone(),
+                add("group", &[("shapes", refs)]),
+            ],
+        );
+        let source = blank().batch(stack, BatchMode::Atomic).unwrap().into_file();
+        let dump = source.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap()
+                .into_file();
+            for object in ["video[1]", "ole[1]", "audio[1]", "group[1]"] {
+                let path = format!("{SLIDE}/{object}");
+                assert_eq!(
+                    property(&source, &path, "zorder"),
+                    property(&replay, &path, "zorder"),
+                    "group position {at}, {object}"
+                );
+            }
+        }
+    }
+}

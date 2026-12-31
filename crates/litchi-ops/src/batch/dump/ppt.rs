@@ -4,6 +4,7 @@
 mod drawings;
 mod history;
 mod losses;
+mod media;
 mod ole;
 mod pictures;
 mod placeholder;

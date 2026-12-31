@@ -44,7 +44,7 @@ impl Pictures {
     ) {
         let picture = if shape
             .as_picture()
-            .is_some_and(|p| p.frame_kind() == PictureFrameKind::OleObject)
+            .is_some_and(|p| p.frame_kind() != PictureFrameKind::Picture)
         {
             ole::frame(shape, losses).map(Content::Object)
         } else {
@@ -75,16 +75,28 @@ impl Pictures {
     pub(super) fn place(&mut self, slide: usize, front: &[Option<usize>]) {
         let mut below = front;
         let mut later_picture = false;
+        let mut later_attachment = false;
         for frame in self.0.iter_mut().rev().take_while(|f| f.slide == slide) {
             while matches!(below.first(), Some(Some(at)) if *at > frame.source) {
                 below = &below[1..];
             }
-            if below.len() < front.len()
-                || (later_picture && matches!(frame.picture, Some(Content::Object(_))))
-            {
+            // Pictures are emitted first, attachments next, clips last.
+            // Reverse order in the source needs a move even when all the
+            // frames are above the other drawings.
+            let displaced = match &frame.picture {
+                Some(Content::Picture(..)) => {
+                    later_picture = true;
+                    false
+                },
+                Some(Content::Object(object)) => {
+                    later_attachment |= object.media.is_none();
+                    later_picture || (later_attachment && object.media.is_some())
+                },
+                None => false,
+            };
+            if displaced || below.len() < front.len() {
                 frame.below = Some(below.len());
             }
-            later_picture |= matches!(frame.picture, Some(Content::Picture(..)));
         }
     }
 

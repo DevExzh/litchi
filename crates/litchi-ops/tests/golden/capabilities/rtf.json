@@ -352,6 +352,7 @@
       "element": "paragraph",
       "parent": [
         "body",
+        "cell",
         "header",
         "footer"
       ],
@@ -368,6 +369,7 @@
       "paths": {
         "positional": [
           "/body/p[N]",
+          "/body/tbl[N]/tr[M]/tc[K]/p[N]",
           "/header[N]/p[M]",
           "/footer[N]/p[M]"
         ]
@@ -952,7 +954,8 @@
       },
       "paths": {
         "positional": [
-          "/body/p[N]/r[N]"
+          "/body/p[N]/r[N]",
+          "/body/tbl[N]/tr[M]/tc[K]/p[N]/r[M]"
         ]
       },
       "properties": {
@@ -1520,6 +1523,12 @@
           "/body/tbl[N]/tr[M]/tc[K]"
         ]
       },
+      "children": [
+        {
+          "element": "paragraph",
+          "pathSegment": "p"
+        }
+      ],
       "properties": {
         "text": {
           "type": "string",
@@ -4390,33 +4399,6 @@
     },
     {
       "subject": "operation",
-      "verb": "get",
-      "element": "paragraph",
-      "context": "table-cell-paragraphs",
-      "code": "unsupported_path",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "A cell has no addressable paragraphs, so read the text of the cell itself."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Use Word to replace cell text split by paragraph resets or to format merged cells."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "table",
-      "context": "native-table-structure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Table formatting requires explicit unmerged rows, so unmerge the cells and remove nested tables first."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "header",
       "context": "native-source-closure",
@@ -4441,6 +4423,15 @@
       "code": "unsupported_capability",
       "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
       "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "cell",
+      "context": "table-cell-find-replace",
+      "code": "unsupported_type",
+      "followUp": "follow-up: native RTF table structure editor",
+      "reason": "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly."
     },
     {
       "subject": "operation",

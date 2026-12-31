@@ -339,7 +339,24 @@ impl Transaction {
         self.stage_records(Some(slide), true, |view| {
             let old = view.slide.ok_or_else(unsupported)?.bytes;
             let without_playback = if media {
-                super::objects::without_playback(old, id)?
+                use super::drawing::pictures::media::timing;
+                let mut cleaned = super::objects::without_playback(old, id)?;
+                if cleaned.is_none()
+                    && let Ok(Some(ext)) = page.animation_extension()
+                    && ext.time_node.is_some()
+                {
+                    // PowerPoint does not count a poster without a clip.
+                    let bound = shape
+                        .as_media_frame()
+                        .is_some_and(|p| p.external_object_id().is_some());
+                    let hash = if bound {
+                        crate::animation::Hash10::media(id, timing::legacy(&page, id)?.as_ref())?
+                    } else {
+                        0
+                    };
+                    cleaned = Some(timing::rewrite(old, id, hash, None)?);
+                }
+                cleaned
             } else {
                 None
             };

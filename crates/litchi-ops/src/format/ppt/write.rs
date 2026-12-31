@@ -26,6 +26,7 @@ mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
 mod group;
+pub(crate) mod media;
 mod notes;
 mod ole;
 mod paragraph;
@@ -203,6 +204,7 @@ struct SlideTextPlan {
 #[derive(Debug, Clone)]
 enum Plan {
     Ole(Box<ole::Input>),
+    Media(Box<media::Input>),
     Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
     Paragraphs {
@@ -667,6 +669,9 @@ pub(crate) fn add_with_limits(
         return add_shape(file, &parent, &node, limits);
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
+        Some(kind @ (Kind::Media | Kind::Audio | Kind::Video)) => {
+            return media::add(file, &parent, &node, kind, limits);
+        },
         Some(Kind::Ole) => return ole::add(file, &parent, &node, limits),
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
         Some(Kind::Group) => return group::add(file, &parent, &node, limits),
@@ -923,11 +928,20 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
-        if (kind == Kind::Ole
-            && key.eq_ignore_ascii_case("progId")
-            && props
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("src") || k.eq_ignore_ascii_case("path")))
+        if (matches!(kind, Kind::Audio | Kind::Video | Kind::Media)
+            && super::spec::MEDIA_FRAME
+                .lookup(key.as_str())
+                .is_some_and(|(_, e)| {
+                    matches!(
+                        e.access,
+                        crate::registry::Access::SetAndAdd(ShapeSetter::Source)
+                    )
+                }))
+            || (kind == Kind::Ole
+                && key.eq_ignore_ascii_case("progId")
+                && props
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("src") || k.eq_ignore_ascii_case("path")))
             || (kind == Kind::Picture
                 && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
             || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))
@@ -1388,6 +1402,13 @@ fn build_plans(
     }
     if nodes.iter().all(|n| n.element() == Kind::SlideMaster) {
         return presentation::master_plans(&nodes, props, limits);
+    }
+    if nodes
+        .iter()
+        .any(|n| matches!(n.element(), Kind::Media | Kind::Audio | Kind::Video))
+        && media::requested(props)
+    {
+        return media::plans(nodes, props, limits);
     }
     if nodes.iter().any(|n| n.element() == Kind::Ole) && ole::requested(props) {
         return ole::plans(nodes, props, limits);
@@ -2403,6 +2424,7 @@ fn stage_plans(
                     + usize::from(plan.visual.is_some())
             },
             Plan::Ole(input) => input.targets.len(),
+            Plan::Media(input) => input.targets.len(),
             Plan::Picture(..) | Plan::Paragraphs { .. } => 1,
             Plan::SlideName(_)
             | Plan::Title(_)
@@ -2480,6 +2502,7 @@ fn stage_plans(
                 replacements.push(ShapeTextReplacement::new(target, text));
             },
             Plan::Ole(input) => input.stage(file, &mut edit, limits)?,
+            Plan::Media(input) => input.stage(&mut edit)?,
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {

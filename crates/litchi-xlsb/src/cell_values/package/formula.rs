@@ -16,6 +16,22 @@ impl super::Edit {
         self.raw_mut()?.clear_result_groups(cells)
     }
 
+    /// Change the input references of an existing what-if table. Supply
+    /// the complete output rectangle in row-major order. Omit the unused
+    /// input of a one-variable table. Excel recalculates on opening.
+    ///
+    /// # Errors
+    /// Refuses partial selections, a different table orientation or an
+    /// input inside the table or its headings.
+    pub fn set_table_inputs(
+        &mut self,
+        outputs: &mut dyn Iterator<Item = super::Reference>,
+        row: Option<super::Reference>,
+        column: Option<super::Reference>,
+    ) -> super::Result<bool> {
+        self.raw_mut()?.set_table_inputs(outputs, row, column)
+    }
+
     /// Replace the expression of an existing array and return its complete result range.
     ///
     /// # Errors

@@ -373,14 +373,9 @@ fn references_and_overlaps_are_refused() {
         matches!(&error, litchi_core::Error::Refused(_)),
         "{error:?}"
     );
-    let error = plan(&xml, &scene, &[Change::RemovePage { page: 1 }]).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            litchi_core::Error::Unsupported(_) | litchi_core::Error::Refused(_)
-        ),
-        "{error:?}"
-    );
+    let removed = apply(&xml, &[Change::RemovePage { page: 1 }]);
+    assert!(removed.contains("<text:p>go</text:p>"));
+    assert!(!removed.contains("#B"));
     let error = plan(
         &xml,
         &scene,
@@ -805,4 +800,21 @@ fn plain_text_maps_contiguous_words_without_a_piece_per_space() {
         &xml[pieces[0].source.clone()],
         &para.text()[pieces[0].display.clone()]
     );
+}
+
+#[test]
+fn numbered_lists_restart_at_the_first_remaining_item() {
+    let xml = document(concat!(
+        r#"<draw:page draw:name="Page"><draw:frame><draw:text-box><text:list>"#,
+        r#"<text:list-item text:start-value="7"><text:p>A</text:p></text:list-item>"#,
+        "<text:list-item><text:p>B</text:p></text:list-item>",
+        "<text:list-item><text:p>C</text:p></text:list-item>",
+        "</text:list></draw:text-box></draw:frame></draw:page>"
+    ));
+    let remove = |paragraph| Change::RemoveParagraph {
+        story: StoryRef::object(ObjectRef::new(0, 0)),
+        paragraph,
+    };
+    let changed = apply(&xml, &[remove(1), remove(0)]);
+    assert!(changed.contains(r#"<text:list-item text:start-value="7"><text:p>C</text:p>"#));
 }

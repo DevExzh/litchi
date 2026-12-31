@@ -23,6 +23,7 @@ pub(super) enum Loss {
     Comments,
     Footers,
     Tables,
+    Media,
     Objects,
     Previews,
     Pictures,
@@ -32,7 +33,7 @@ pub(super) enum Loss {
 }
 
 /// In the order of [`Loss`].
-static MESSAGES: [&str; 23] = [
+static MESSAGES: [&str; 24] = [
     "PPT dump leaves out tables, charts, groups, further placeholders and shapes that cannot be added",
     "PPT dump leaves out properties of shapes and connectors that cannot be set",
     "PPT dump leaves out connections of connectors to drawings that it leaves out",
@@ -50,6 +51,7 @@ static MESSAGES: [&str; 23] = [
     "PPT dump leaves out comments",
     "PPT dump leaves out headers and footers",
     "PPT dump restores plain table grids and text only. Formatting, object names and stacking order can differ",
+    "PPT dump leaves out sounds or movies with an unavailable source or unsupported playback",
     "PPT dump leaves out linked, unreadable or unsupported objects and objects beyond the replay limits",
     "PPT dump substitutes a page icon for missing or unsupported object previews",
     "PPT dump restores embedded pictures with their size, position, crop and labels. Effects and stacking order can differ",

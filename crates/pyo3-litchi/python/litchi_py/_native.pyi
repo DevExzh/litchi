@@ -1778,6 +1778,18 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Tc],
+        props: Optional[_v.TcProps] = None,
+        *,
+        from_: None = None,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Textbox],
         props: Optional[_v.TextboxProps] = None,
         *,
@@ -3064,6 +3076,18 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Table],
         props: Optional[_v.TableProps] = None,
+        *,
+        from_: None = None,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Tc],
+        props: Optional[_v.TcProps] = None,
         *,
         from_: None = None,
         index: Optional[int] = None,

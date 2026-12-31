@@ -1,5 +1,12 @@
 //! Stream commands through format-specific grouping and shared admission.
-#[cfg(any(feature = "odt", feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "pptx",
+    feature = "rtf"
+))]
 use super::best_effort;
 #[cfg(any(feature = "pptx", feature = "rtf"))]
 use super::buffer;
@@ -60,6 +67,14 @@ impl File {
             let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
             let mut lists = None;
+            #[cfg(any(
+                feature = "odt",
+                feature = "doc",
+                feature = "docx",
+                feature = "xls",
+                feature = "pptx"
+            ))]
+            let mut replay = false;
             loop {
                 #[cfg(any(feature = "xlsb", feature = "pptx"))]
                 let next = match self {
@@ -303,12 +318,19 @@ impl File {
                     group.apply(edit, options, index, results, &mut history)?;
                     continue;
                 }
-                #[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+                #[cfg(any(
+                    feature = "odt",
+                    feature = "doc",
+                    feature = "docx",
+                    feature = "xls",
+                    feature = "pptx"
+                ))]
                 if mode == BatchMode::BestEffort
                     && best_effort::starts(
                         self,
                         edit,
                         &item,
+                        replay,
                         #[cfg(feature = "odt")]
                         &mut odt_outline,
                     )
@@ -323,7 +345,8 @@ impl File {
                         }
                     }
                     && items.peek().is_some_and(|(n, next)| {
-                        *n < limits.max_operations() && best_effort::candidate(self, next)
+                        *n < limits.max_operations()
+                            && best_effort::continues(self, edit, &item, next)
                     })
                 {
                     best_effort::direct(
@@ -577,6 +600,16 @@ impl File {
                         {
                             edit.batch_revision(&mut history)?;
                         }
+                        #[cfg(any(
+                            feature = "odt",
+                            feature = "doc",
+                            feature = "docx",
+                            feature = "xls",
+                            feature = "pptx"
+                        ))]
+                        if index == 0 && verb == Verb::Meta {
+                            replay = true;
+                        }
                         #[cfg(feature = "odp")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
                             edit.odp_replay = item.dump_version == Some(2);
@@ -615,7 +648,11 @@ impl File {
             Ok(())
         };
         let commit = self.edit_group(edit_options, coalesce, |edit| {
+            #[cfg(feature = "xlsx")]
+            edit.xlsx_sort_batch(true);
             let outcome = execute(edit);
+            #[cfg(feature = "xlsx")]
+            edit.xlsx_sort_batch(false);
             // A later command may itself fail because a link has just
             // lost its target. Report the earlier unresolved removal.
             #[cfg(feature = "ppt")]

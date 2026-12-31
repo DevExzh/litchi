@@ -809,6 +809,12 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "doc",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/body/p[2]",
+        ..WRITER_PICTURE
+    },
+    Recipe {
+        format: "doc",
         element: "comment",
         fixture: "ole/doc/Lists.doc",
         parent: "/body/p[2]",
@@ -931,6 +937,30 @@ const RECIPES: &[Recipe] = &[
         fixture: "ole/ppt/ppt_with_png.ppt",
         parent: "/slide[1]",
         props: &[("src", "data:text/plain;base64,TGl0Y2hp")],
+        start: false,
+    },
+    Recipe {
+        format: "ppt",
+        element: "audio",
+        fixture: "ole/ppt/ppt_with_png.ppt",
+        parent: "/slide[1]",
+        props: &[("src", "song.mp3"), ("poster", PNG)],
+        start: false,
+    },
+    Recipe {
+        format: "ppt",
+        element: "video",
+        fixture: "ole/ppt/ppt_with_png.ppt",
+        parent: "/slide[1]",
+        props: &[("src", "movie.avi"), ("poster", PNG)],
+        start: false,
+    },
+    Recipe {
+        format: "ppt",
+        element: "media",
+        fixture: "ole/ppt/ppt_with_png.ppt",
+        parent: "/slide[1]",
+        props: &[("src", "movie.avi"), ("poster", PNG)],
         start: false,
     },
     // A PPT equation names its content as one of `latex`, `omml` and `mtef`.
