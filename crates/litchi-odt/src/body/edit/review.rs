@@ -1,6 +1,7 @@
 //! Review selected declarations and their live markers together.
 mod formatting;
 mod lists;
+mod rows;
 mod spaces;
 
 use super::{AuthoredXmlFragment, Claim, NodeId, toc::split};
@@ -340,6 +341,8 @@ impl BodyEdits {
                 self.replace_revision(body, span, "")?;
             }
         }
+        let removed = rows::remove(self, body, &positions, &selected, reject, blocked)?;
+        let mut removed = removed.iter().peekable();
         let mut open: Option<(usize, Range<usize>, Node<'_>)> = None;
         let mut nested = Vec::new();
         let first_marker = self.reviews.len();
@@ -363,6 +366,13 @@ impl BodyEdits {
                 }
                 continue;
             };
+            while removed.peek().is_some_and(|r| r.end <= span.start) {
+                removed.next();
+            }
+            if removed.peek().is_some_and(|r| r.contains(&span.start)) {
+                selected[i].as_mut().ok_or_else(unsupported)?.found = true;
+                continue;
+            }
             if let Some((held, _, _)) = &open {
                 // An inserted footnote can have its own tracked insertions.
                 // Rejecting both removes the outer range exactly once.

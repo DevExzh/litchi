@@ -278,3 +278,33 @@ fn reject_refuses_ambiguous_paragraph_properties_before_dropping_marks() {
     assert!(err.message().contains("/revision[1]"));
     assert_eq!(text(&f, "/revision[1]"), "marked");
 }
+
+fn tracked_row(kind: &str, extra: &str, structural: bool) -> super::File {
+    let file = super::super::flat_table(
+        &format!(
+            r#"<style:style style:name="R" style:family="table-row"><style:table-row-properties xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" loext:text-changes-only="{}"/></style:style>"#,
+            !structural
+        ),
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        &format!(
+            r#"<table:table-row table:style-name="R"><table:table-cell><text:p><text:change-start text:change-id="r"/>value<text:change-end text:change-id="r"/></text:p></table:table-cell><table:table-cell><text:p/></table:table-cell></table:table-row>{extra}"#
+        ),
+    );
+    let xml=String::from_utf8(file.to_bytes().unwrap()).unwrap().replace("xmlns:table=",r#"xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:table="#).replace("<office:text>",&format!(r#"<office:text><text:tracked-changes><text:changed-region text:id="r"><text:{kind}><office:change-info/></text:{kind}></text:changed-region></text:tracked-changes>"#));
+    super::super::open_bytes(xml.into_bytes()).unwrap()
+}
+
+#[test]
+fn writer_removes_whole_tracked_rows_but_keeps_rows_with_text_only_changes() {
+    let next = "<table:table-row><table:table-cell><text:p>next</text:p></table:table-cell><table:table-cell><text:p/></table:table-cell></table:table-row>";
+    for (kind, action) in [("insertion", "reject"), ("deletion", "accept")] {
+        let file = tracked_row(kind, next, true);
+        let result = review(&file, "/revision", action);
+        assert_eq!(result.query("tr").unwrap().count(), 1);
+        assert_eq!(text(&result, "/body/tbl[1]/tr[1]/tc[1]"), "next");
+        let only = review(&tracked_row(kind, "", true), "/revision", action);
+        assert_eq!(only.query("table").unwrap().count(), 0);
+        let ordinary = review(&tracked_row(kind, next, false), "/revision", action);
+        assert_eq!(ordinary.query("tr").unwrap().count(), 2);
+    }
+}
