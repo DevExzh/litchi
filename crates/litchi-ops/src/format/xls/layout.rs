@@ -176,6 +176,15 @@ pub(crate) fn add_axis(
     Ok((commit, axis_path(sheet, axis, index)))
 }
 
+fn axis_error(error: litchi_xls::EditError) -> Error {
+    match error {
+        litchi_xls::EditError::CellValues(litchi_xls::Error::UnsupportedFeature(reason)) => {
+            Error::new(Code::UnsupportedCapability, reason).with_format(FileFormat::Xls)
+        },
+        other => native_edit_error(other),
+    }
+}
+
 impl Xls {
     fn insert_span(
         &self,
@@ -188,18 +197,13 @@ impl Xls {
         let mut edit = self
             .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
             .edit()
-            .map_err(native_edit_error)?;
+            .map_err(axis_error)?;
         match axis {
             Axis::Row => edit.insert_rows(sheet, index as u16, count as u16),
             Axis::Column => edit.insert_columns(sheet, index as u8, count as u8),
         }
-        .map_err(native_edit_error)?;
-        finish_commit(
-            self,
-            edit.commit().map_err(native_edit_error)?,
-            count,
-            limits,
-        )
+        .map_err(axis_error)?;
+        finish_commit(self, edit.commit().map_err(axis_error)?, count, limits)
     }
 }
 
@@ -241,14 +245,14 @@ pub(crate) fn remove_axis(
     let mut edit = file
         .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
-        .map_err(native_edit_error)?;
+        .map_err(axis_error)?;
     let selector = Selector::Position(Position::new(sheet));
     match axis {
         Axis::Row => edit.delete_rows(selector, index as u16, 1),
         Axis::Column => edit.delete_columns(selector, index as u8, 1),
     }
-    .map_err(native_edit_error)?;
-    let native = edit.commit().map_err(native_edit_error)?;
+    .map_err(axis_error)?;
+    let native = edit.commit().map_err(axis_error)?;
     finish_commit(file, native, 1, limits).map(Some)
 }
 

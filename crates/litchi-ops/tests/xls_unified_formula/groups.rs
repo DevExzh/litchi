@@ -565,3 +565,26 @@ fn replacing_the_shared_anchor_retargets_every_surviving_pointer() {
         }
     }
 }
+
+#[test]
+fn shifts_name_the_group_they_would_split() {
+    use litchi_ops::{NewNode, Placement};
+    let book = open_owner(GROUPS, false);
+    for (axis, index, label) in [("row", 4, "J4:J7"), ("column", 13, "M4:P7")] {
+        let err = book
+            .add(
+                "/Sheet1",
+                NewNode::wire(axis).at(Placement::Position(litchi_core::Position::new(index))),
+            )
+            .unwrap_err();
+        assert!(err.message().contains(label), "{err}");
+    }
+    let array = create(FileFormat::Xls)
+        .unwrap()
+        .apply(assign("C4:D7", "arrayformula", "A4:B7*2"))
+        .unwrap();
+    for path in ["/Sheet1/row[5]", "/Sheet1/col[D]"] {
+        let err = array.file().remove(path).unwrap_err();
+        assert!(err.message().contains("C4:D7"), "{err}");
+    }
+}

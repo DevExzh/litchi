@@ -151,11 +151,14 @@ impl Band {
         );
         if self.touches(a) && !self.deletes(a) {
             if !self.whole(a) {
-                return Err(refused(if kind == ARRAY {
-                    "shift would split an array formula"
-                } else {
-                    "shift would split a shared formula"
-                }));
+                return Err(rules::split_group(
+                    if kind == ARRAY {
+                        "an array formula"
+                    } else {
+                        "a shared formula"
+                    },
+                    a,
+                ));
             }
             let to = self
                 .moved(a)?
