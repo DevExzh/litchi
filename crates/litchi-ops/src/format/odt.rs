@@ -14,6 +14,7 @@ mod nav;
 mod node;
 mod parts;
 mod props;
+mod revision;
 mod spec;
 pub(crate) mod views;
 pub(crate) mod write;

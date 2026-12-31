@@ -52,6 +52,10 @@
         {
           "element": "ruby",
           "pathSegment": "ruby"
+        },
+        {
+          "element": "revision",
+          "pathSegment": "revision"
         }
       ],
       "properties": {
@@ -5957,6 +5961,60 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "oth",
+      "element": "revision",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/revision",
+          "/revision[@type=X]"
+        ],
+        "positional": [
+          "/revision[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -5973,13 +6031,6 @@
       "code": "unsupported_capability",
       "followUp": "ODT body index",
       "reason": "the ODT body index does not model this element yet"
-    },
-    {
-      "subject": "element",
-      "element": "revision",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: ODT tracked changes as revision nodes",
-      "reason": "the ODT body index skips text:tracked-changes"
     },
     {
       "subject": "element",

@@ -50,7 +50,9 @@ impl<'f> Children<'f> {
     /// structural parent (the views of the root, the body, paragraphs and tables
     /// list the structural kinds only).
     pub(super) fn view(parent: &Node<'f>) -> Result<Self> {
-        let parts = if parent.kind.is_part() {
+        let parts = if parent.kind == Kind::Document && parent.has_revisions()? {
+            KindSet::of(Kind::Revision)
+        } else if parent.kind.is_part() {
             KindSet::ALL
         } else {
             KindSet::EMPTY

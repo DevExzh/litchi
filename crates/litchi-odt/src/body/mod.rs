@@ -44,6 +44,7 @@ mod names;
 mod numbering;
 pub mod parts;
 mod properties;
+mod revisions;
 mod size;
 mod text;
 pub(crate) mod xml;
@@ -218,6 +219,7 @@ pub struct Tree {
     comments: std::sync::OnceLock<Box<edit::comment::Index>>,
     comment_runs: edit::comment::RunIndex,
     comment_ends: Vec<(u32, Range<u32>)>,
+    revisions: Option<Box<revisions::Index>>,
     indexes: Vec<Range<u32>>,
     contents: Vec<u32>,
     links: std::sync::OnceLock<links::Bindings>,

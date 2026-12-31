@@ -21,6 +21,7 @@ enum Open {
     Numbered(u32),
     CommentEnd(u32),
     Index(u32),
+    Revision(u32),
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -42,6 +43,7 @@ struct Builder<'x> {
     nodes: Vec<NodeData>,
     numbered: Vec<super::numbering::Wrapper>,
     comment_ends: Vec<(u32, std::ops::Range<u32>)>,
+    revisions: Option<Box<super::revisions::Index>>,
     indexes: Vec<std::ops::Range<u32>>,
     contents: Vec<u32>,
     native_ids: Vec<(Box<str>, u32)>,
@@ -77,6 +79,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         list_ids: Vec::new(),
         comment_ends: Vec::new(),
         native_ids: Vec::new(),
+        revisions: None,
         indexes: Vec::new(),
         contents: Vec::new(),
         styles: Vec::new(),
@@ -127,6 +130,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         numbered: builder.numbered,
         list_ids: builder.list_ids,
         native_ids: builder.native_ids,
+        revisions: builder.revisions,
         indexes: builder.indexes,
         contents: builder.contents,
         lists: Default::default(),
@@ -215,6 +219,7 @@ impl Builder<'_> {
                 | Open::HeaderRows
                 | Open::Space
                 | Open::Numbered(_)
+                | Open::Revision(_)
                 | Open::Index(_)
                 | Open::CommentEnd(_) => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
@@ -298,7 +303,20 @@ impl Builder<'_> {
             });
         }
         if excluded(ns, local) {
+            if ns == Ns::Text && local == b"tracked-changes" && !empty {
+                self.revisions.get_or_insert_with(Default::default);
+            }
             return Ok(Open::Excluded);
+        }
+        if self.revisions.is_some()
+            && ns == Ns::Text
+            && matches!(local, b"change" | b"change-start" | b"change-end")
+            && let Some((parent, direct)) = self.container()
+            && let Some(index) = &mut self.revisions
+        {
+            index
+                .markers
+                .push((start..end, super::NodeId(parent), direct));
         }
         if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
             return Ok(Open::HeaderRows);
@@ -419,6 +437,13 @@ impl Builder<'_> {
             return self.inside_style(None, start, end);
         };
         match (ns, local) {
+            (Ns::Text, b"changed-region") if self.stack.last() == Some(&Open::Excluded) => {
+                if let Some(index) = &mut self.revisions {
+                    index.regions.push(start..end);
+                    return Open::Revision((index.regions.len() - 1) as u32);
+                }
+                Open::Plain
+            },
             (Ns::Office, b"automatic-styles") if self.stack.len() == 1 => {
                 if empty {
                     self.automatic_insert = Some(AutomaticInsert::Expand(start, end));
@@ -566,6 +591,11 @@ impl Builder<'_> {
 
     fn close(&mut self, open: Open, start: u32, end: u32) {
         match open {
+            Open::Revision(i) => {
+                if let Some(index) = &mut self.revisions {
+                    index.regions[i as usize].end = end;
+                }
+            },
             Open::Index(i) => self.indexes[i as usize].end = end,
             Open::CommentEnd(i) => self.comment_ends[i as usize].1.end = end,
             Open::Numbered(i) => {

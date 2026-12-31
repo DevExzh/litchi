@@ -296,6 +296,11 @@ pub(super) fn children<'f>(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Ve
                     out.push(node(parent, Kind::Toc, Part::Toc(count(ordinal)), ordinal));
                 }
             }
+            if wants(Kind::Revision) {
+                for (i, change) in odt.revisions()?.iter().enumerate() {
+                    out.push(Node::revision(odt, i, change));
+                }
+            }
             if wants(Kind::Ruby) {
                 for ordinal in 0..rubies(odt)?.annotations().len() {
                     out.push(node(
@@ -397,6 +402,7 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
             Kind::Field,
             Kind::Toc,
             Kind::Ruby,
+            Kind::Revision,
         ]
         .iter()
         .any(|kind| kinds.contains(*kind)),

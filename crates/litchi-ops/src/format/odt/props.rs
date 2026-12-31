@@ -32,6 +32,7 @@ pub(crate) enum Props<'a> {
     Settings(&'a super::Odt, usize),
     /// A part.
     Part(PartRef<'a>),
+    Revision(&'a litchi_odt::parser::TrackChange),
     Empty,
 }
 
@@ -180,6 +181,7 @@ impl<'a> Props<'a> {
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
             },
+            Target::Revision(change) => Self::Revision(change),
             Target::Style(style) => Self::Style(StyleRef(style)),
             Target::Part(part) => Self::Part(PartRef {
                 odt: node.odt,
@@ -361,6 +363,9 @@ impl<'a> Props<'a> {
             },
             Self::Settings(odt, start) => setting(odt, *start + index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
+            Self::Revision(change) => {
+                super::revision::property(change, index).map(|s| Value::Text(s.into()))
+            },
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
             Self::Empty => None,
         }
