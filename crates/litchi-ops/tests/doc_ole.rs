@@ -1,0 +1,191 @@
+//! Word object fields, their previews and the storage they share.
+#![cfg(feature = "doc")]
+
+use litchi_ops::{
+    BatchItem, BatchMode, File, ItemResult, NewNode, Overwrite, open_bytes, view::Mode,
+};
+
+const WORD: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.doc");
+const BOOK: &str = "/body/p[7]/ole[1]";
+const CHART: &str = "/body/p[9]/ole[1]";
+
+fn property(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+fn stream(bytes: &[u8], path: &[&str]) -> Vec<u8> {
+    litchi_cfb::OleFile::open_slice(bytes, Default::default())
+        .unwrap()
+        .open_stream(path)
+        .unwrap()
+}
+
+fn remove(file: &File, path: &'static str) -> File {
+    let mut item = BatchItem::new("remove");
+    item.path = Some(path.into());
+    let single = file.remove(path).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch(std::slice::from_ref(&item), mode).unwrap();
+        assert!(matches!(commit.value()[0], ItemResult::Applied(_)));
+        assert!(commit.file().to_bytes().unwrap() == single.to_bytes().unwrap());
+        let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert!(undone.to_bytes().unwrap() == file.to_bytes().unwrap());
+    }
+    open_bytes(single.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn a_package_and_a_binary_chart_are_extracted_independently() {
+    let file = open_bytes(WORD.to_vec()).unwrap();
+    assert_eq!(file.query("object").unwrap().count(), 2);
+    assert_eq!(property(&file, BOOK, "progId"), "Excel.Sheet.12");
+    assert_eq!(property(&file, BOOK, "name"), "Microsoft Excel Worksheet");
+    assert_eq!(property(&file, BOOK, "display"), "content");
+    assert_eq!(property(&file, BOOK, "fileSize"), "18372");
+    assert_eq!(property(&file, BOOK, "linked"), "false");
+    assert_eq!(property(&file, BOOK, "height"), "81pt");
+    assert_eq!(property(&file, CHART, "progId"), "Excel.Chart.8");
+    assert!(
+        file.view(Mode::Annotated)
+            .unwrap()
+            .contains("[/body/p[9]/ole[1]] Excel.Chart.8")
+    );
+    assert_eq!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("OLE objects"))
+            .count(),
+        1
+    );
+    assert_eq!(property(&file, CHART, "fileSize"), "30785");
+    let dir = tempfile::tempdir().unwrap();
+    let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(report.saved.len(), 2, "{report:?}");
+    let saved = |n: usize| std::fs::read(&report.saved[n].path).unwrap();
+    assert!(saved(0) == stream(WORD, &["ObjectPool", "_1853584064", "Package"]));
+    assert!(
+        stream(&saved(1), &["Workbook"])
+            == stream(WORD, &["ObjectPool", "_1853584157", "Workbook"])
+    );
+    assert!(file.to_bytes().unwrap() == WORD);
+}
+
+#[test]
+fn remove_only_the_selected_owner_and_release_the_last_storage() {
+    let file = open_bytes(WORD.to_vec()).unwrap();
+    let copy = file
+        .add("/body", NewNode::copy_from("/body/p[7]"))
+        .unwrap()
+        .file;
+    let one = remove(&copy, BOOK);
+    let path = "/body/p[10]/ole[1]";
+    assert_eq!(property(&one, path, "fileSize"), "18372");
+    let gone = remove(&one, path);
+    let bytes = gone.to_bytes().unwrap();
+    let ole = litchi_cfb::OleFile::open_slice(&bytes, Default::default()).unwrap();
+    assert!(!ole.directory_exists(&["ObjectPool", "_1853584064"]));
+    assert_eq!(gone.query("picture").unwrap().count(), 3);
+    assert_eq!(gone.query("ole").unwrap().count(), 1);
+    assert_eq!(property(&gone, CHART, "progId"), "Excel.Chart.8");
+    for name in ["Workbook", "\x01Ole", "\x01CompObj", "\x03ObjInfo"] {
+        let path = ["ObjectPool", "_1853584157", name];
+        assert!(stream(&bytes, &path) == stream(WORD, &path));
+    }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn an_equation_in_a_new_doc_is_also_an_object() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .add(
+            "/body/p[1]",
+            NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x+1"),
+        )
+        .unwrap()
+        .file;
+    let path = "/body/p[1]/ole[1]";
+    assert_eq!(property(&file, path, "progId"), "Equation.DSMT4");
+    let empty = remove(&file, path);
+    for kind in ["ole", "equation", "picture", "field"] {
+        assert_eq!(empty.query(kind).unwrap().count(), 0, "{kind}");
+    }
+}
+
+#[test]
+fn linked_objects_are_never_extracted() {
+    let mut ole = litchi_cfb::OleFile::open_slice(WORD, Default::default()).unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<_> = path.iter().map(String::as_str).collect();
+        let mut bytes = ole.open_stream(&names).unwrap();
+        if names == ["ObjectPool", "_1853584064", "\x03ObjInfo"] {
+            bytes[0] |= 0x50; // fLink and fIcon
+        }
+        writer.create_stream(&names, &bytes).unwrap();
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    let file = open_bytes(out.into_inner()).unwrap();
+    assert_eq!(property(&file, BOOK, "linked"), "true");
+    assert_eq!(property(&file, BOOK, "display"), "icon");
+    let dir = tempfile::tempdir().unwrap();
+    let report = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
+    assert_eq!(report.skipped[0].node, BOOK);
+    assert_eq!(report.saved[0].node, CHART);
+}
+
+#[test]
+fn an_object_separator_can_hold_a_point_bookmark() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/document/word_with_embeded.doc").to_vec(),
+    )
+    .unwrap();
+    let gone = remove(&file, "/body/p[5]/ole[1]");
+    assert_eq!(gone.query("ole").unwrap().count(), 3);
+    assert_eq!(property(&gone, "/bookmark[1]", "name"), "_1269427300");
+}
+
+#[test]
+fn a_zero_padded_storage_is_identified_by_the_separator() {
+    let mut bytes = WORD.to_vec();
+    let id = [3, 0x6a]
+        .into_iter()
+        .chain(1853584064u32.to_le_bytes())
+        .collect::<Vec<_>>();
+    let at = bytes.windows(id.len()).position(|s| s == id).unwrap();
+    bytes[at + 2..at + 6].copy_from_slice(&42u32.to_le_bytes());
+    let name = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let original = name("_1853584064");
+    let at = bytes
+        .windows(original.len())
+        .position(|s| s == original)
+        .unwrap();
+    bytes[at..at + original.len()].copy_from_slice(&name("_0000000042"));
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(property(&file, BOOK, "fileSize"), "18372");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.xlsx");
+    file.extract(BOOK, &path, Overwrite::Refuse).unwrap();
+    assert!(
+        std::fs::read(path).unwrap() == stream(WORD, &["ObjectPool", "_1853584064", "Package"])
+    );
+    let gone = remove(&file, BOOK).to_bytes().unwrap();
+    let ole = litchi_cfb::OleFile::open_slice(&gone, Default::default()).unwrap();
+    assert!(!ole.directory_exists(&["ObjectPool", "_0000000042"]));
+}
