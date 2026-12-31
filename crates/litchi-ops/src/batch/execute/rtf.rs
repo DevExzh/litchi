@@ -8,8 +8,21 @@ use super::{
 };
 use litchi_core::FileFormat;
 
+// Cell paragraphs and runs publish independently, even when the same
+// property on a body paragraph would join a deferred edit.
+pub(super) fn cell_text(item: &BatchItem<'_>) -> bool {
+    item.path.as_deref().is_some_and(|path| {
+        let mut parts = path.split('/');
+        parts.nth(4).is_some_and(|step| {
+            let name = step.split('[').next().unwrap_or_default();
+            name.eq_ignore_ascii_case("tc") || name.eq_ignore_ascii_case("cell")
+        }) && parts.next().is_some()
+    })
+}
+
 pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
     Verb::of(item) == Verb::Set
+        && !cell_text(item)
         && item
             .props
             .as_ref()
