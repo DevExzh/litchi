@@ -279,6 +279,7 @@ struct NodeEdit {
     cell_value: Option<Box<value::CellValue>>,
     stale: bool,
     copied_result: bool,
+    shifted_formula: bool,
     cell_label: bool,
     update_headers: bool,
     update_merges: bool,
@@ -287,6 +288,10 @@ struct NodeEdit {
 }
 
 impl NodeEdit {
+    fn formula_edit(&self) -> bool {
+        self.stale || self.shifted_formula
+    }
+
     fn replaces_content(&self) -> bool {
         self.text.is_some() || self.replacement.is_some()
     }
@@ -295,7 +300,7 @@ impl NodeEdit {
 #[derive(Clone, Debug)]
 enum Replacement {
     Remove,
-    Bytes(Range<usize>),
+    Bytes(Range<usize>, NodeId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,7 +315,7 @@ enum Claim {
 enum Fragment {
     Markup(String),
     Row(String),
-    Copy(Range<usize>),
+    Copy(Range<usize>, NodeId),
 }
 
 /// Body edits staged against one source tree.
@@ -897,7 +902,8 @@ impl BodyEdits {
         self.check_claim(body, id, &range, Claim::Whole)?;
         self.claims.push(id.0, range.clone(), Claim::Whole);
         let start = range.start;
-        if let Err(error) = self.place(body, parent, location.placement, Fragment::Copy(range)) {
+        if let Err(error) = self.place(body, parent, location.placement, Fragment::Copy(range, id))
+        {
             self.claims.pop(start);
             return Err(error);
         }
@@ -964,8 +970,8 @@ impl BodyEdits {
         self.claims.push(right.0, rb.clone(), Claim::Whole);
         self.changed_input(a);
         self.changed_input(b);
-        self.edit_mut(left).replacement = Some(Replacement::Bytes(rb));
-        self.edit_mut(right).replacement = Some(Replacement::Bytes(ra));
+        self.edit_mut(left).replacement = Some(Replacement::Bytes(rb, right));
+        self.edit_mut(right).replacement = Some(Replacement::Bytes(ra, left));
         Ok(())
     }
 
@@ -2100,12 +2106,18 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         comment::bind_extension(body, &mut splices);
     }
     splices.append(&mut edits.flat_page);
-    edits.refresh_results(body)?;
+    if edits.grid.is_none() {
+        edits.refresh_results(body, &[], false)?;
+    }
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();
     let mut copied_results = Vec::new();
-    let mut copies = if edits.grid.is_some() || edits.nodes.values().any(|edit| edit.update_merges)
-    {
+    let merges: Vec<_> = edits
+        .nodes
+        .iter()
+        .filter_map(|(&id, edit)| edit.update_merges.then_some(NodeId(id)))
+        .collect();
+    let mut copies = if edits.grid.is_some() || !merges.is_empty() {
         table::copies::Copies::new(XmlSourcePart::load(
             document.transaction_package(),
             crate::constants::ODF_CONTENT,
@@ -2124,25 +2136,25 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             &mut moves,
         )?;
     }
+    for id in merges {
+        table::rows::repair(
+            node(body, id)?,
+            &mut edits.nodes,
+            &mut edits.inserts,
+            &mut copies,
+            &mut splices,
+            &mut moves,
+        )?;
+    }
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
-        // Grid fragments already include the stale results of nested tables.
-        if edit.stale
+        // Grid fragments already include formula changes in nested tables.
+        if edit.formula_edit()
             && let Some((table, _, _)) = edits.grid
             && node(body, table)?.range().contains(&target.range().start)
         {
             continue;
-        }
-        if edit.update_merges {
-            table::rows::repair(
-                target,
-                &node_edits,
-                &mut edits.inserts,
-                &mut copies,
-                &mut splices,
-                &mut moves,
-            )?;
         }
         if edit.update_headers {
             table::headers(target, &node_edits, &mut splices)?;
@@ -2409,7 +2421,7 @@ fn push_fragment(
 ) {
     match fragment {
         Fragment::Markup(markup) | Fragment::Row(markup) => out.push_str(markup),
-        Fragment::Copy(range) => {
+        Fragment::Copy(range, _) => {
             moves.copied(range, index, out.len());
             out.push_str(&content[range.clone()]);
         },
@@ -2438,7 +2450,7 @@ fn node_splices(
             });
             return Ok(());
         },
-        Some(Replacement::Bytes(range)) => {
+        Some(Replacement::Bytes(range, _)) => {
             moves.copied(range, out.len(), 0);
             out.push(Splice {
                 range: target.block_range(),
@@ -2570,6 +2582,8 @@ fn node_splices(
         && prefix != prefixes.prefix(Ns::Xlink)
     {
         rewrite_tag(original, &prefixes.with_xlink(prefix), &changes)
+    } else if edit.shifted_formula {
+        apply_attributes(compact_tag(original, true), prefixes, &changes)
     } else {
         rewrite_tag(original, prefixes, &changes)
     };

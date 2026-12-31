@@ -474,3 +474,51 @@ fn new_media_use_pptx_names_and_bounds() {
         }
     }
 }
+
+#[path = "ppt_media/samples.rs"]
+mod samples;
+
+#[test]
+fn explicit_empty_names_survive_replay_without_changing_the_default() {
+    let mut deck = blank();
+    for (kind, src) in [("audio", "song.mp3"), ("video", "movie.mp4")] {
+        let item = NewNode::wire(kind)
+            .prop(litchi_ops::Key::wire("name"), "")
+            .prop(litchi_ops::Key::wire("src"), src);
+        deck = deck.add("/slide[1]", item).unwrap().file;
+    }
+    let unnamed = |file: &File, path: &str| {
+        assert!(
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .all(|p| p.key() != "name")
+        );
+    };
+    for (file, paths) in [
+        (deck, &[CLIP, MOVIE][..]),
+        (litchi_ops::open_bytes(SOUND.to_vec()).unwrap(), &[CLIP][..]),
+    ] {
+        let dump = file.dump().unwrap();
+        for mode in MODES {
+            let empty = litchi_ops::create(FileFormat::Ppt).unwrap();
+            let result = empty.batch(dump.items(), mode).unwrap();
+            for path in paths {
+                unnamed(&file, path);
+                unnamed(result.file(), path);
+            }
+            assert!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == empty.to_bytes().unwrap()
+            );
+        }
+    }
+}

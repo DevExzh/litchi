@@ -6,7 +6,7 @@
 //! which a complete directory that still links to its predecessor always does.
 //! Starting a new chain also leaves the directories of a file with that fault
 //! behind, and drops an object that the edit removes, which a chain cannot
-//! express. Released audio and storage payloads are overwritten in place.
+//! express. Earlier edits can therefore give up their sound data.
 
 use super::super::{EditState, Editor, Result, SourceDirectory, mapping, rewrite};
 use crate::package::Error;
@@ -36,6 +36,7 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
         ));
     }
 
+    let compact = changes_objects(&editor);
     // Known record boundaries also let us resume past padding or a
     // damaged, unreferenced record in a producer's earlier save.
     let mut previous: Vec<_> = editor.mappings.iter().map(|(&id, &at)| (at, id)).collect();
@@ -73,6 +74,18 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
         None
     };
 
+    let original_len = editor.document.len();
+    projected_len -= clear_released(
+        &mut editor.document,
+        &mut previous,
+        &mut editor.mappings,
+        compact,
+    );
+    if projected_len < original_len {
+        // Keeping the old sector layout can leave the freed space inside
+        // the file, even with the shorter document stream.
+        editor.layout = litchi_cfb::SectorLayoutPolicy::Rewrite;
+    }
     let persist_dir_offset = u32::try_from(projected_len)
         .map_err(|_err| Error::Corrupted("PPT stream exceeds u32".into()))?;
     projected_len = checked_projected_len(
@@ -120,26 +133,73 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
     )?;
     editor.current_user[16..20].copy_from_slice(&new_edit_offset.to_le_bytes());
 
-    clear_released(
-        &mut appended[..editor.document.len()],
-        &mut previous,
-        &editor.mappings,
-    );
     let bytes = write_package(&mut editor, appended)?;
     validate_rewrite(&editor, bytes)
 }
 
-/// Overwrite the sounds and attachments in records that no persist object
-/// names any more. Their headers and lengths stay, so no offset changes.
-fn clear_released(stream: &mut [u8], previous: &mut [(u32, u32)], live: &BTreeMap<u32, u32>) {
+/// A clip addition allocates an object ID and can publish the slide's
+/// non-outline data flag separately. Releasing the last use shrinks the
+/// sound collection. A path-only edit keeps the original record offsets.
+fn changes_objects(editor: &Editor) -> bool {
+    use crate::RecordType as T;
+    #[derive(Default)]
+    struct Fields<'a> {
+        object_seed: Option<u32>,
+        slides: Option<&'a [u8]>,
+        sound_bytes: Option<usize>,
+    }
+    fn fields(doc: &[u8]) -> Option<Fields<'_>> {
+        let mut fields = Fields::default();
+        for child in crate::record_wire::children(doc).ok()? {
+            let child = child.ok()?;
+            match T::from(rewrite::type_of(child).ok()?) {
+                T::SoundCollection => fields.sound_bytes = Some(child.len()),
+                // The ExObjListAtom is the first child of ExObjList.
+                T::ExObjList => fields.object_seed = Some(rewrite::u32_at(child, 16).ok()?),
+                T::SlideListWithText if crate::record_wire::record_instance(child).ok()? == 0 => {
+                    fields.slides = Some(child)
+                },
+                _ => {},
+            }
+        }
+        Some(fields)
+    }
+    let id = editor.document_persist_id;
+    if let Some(after) = editor.staged_storage.get(&id)
+        && let Ok(before) = editor.source_record(id)
+        && let Some(old) = fields(before)
+        && old.sound_bytes.is_some()
+        && let Some(new) = fields(after)
+    {
+        return old.sound_bytes != new.sound_bytes
+            || old.object_seed != new.object_seed
+            || old.slides != new.slides;
+    }
+    false
+}
+
+/// The new directory starts a fresh chain. Move spans between discarded
+/// samples together, shifting live offsets as we pass them. Only staged
+/// records have offsets beyond the original stream.
+fn clear_released(
+    stream: &mut Vec<u8>,
+    previous: &mut [(u32, u32)],
+    live: &mut BTreeMap<u32, u32>,
+    compact: bool,
+) -> usize {
     use crate::RecordType as T;
     previous.sort_unstable();
     let mut entries = previous.iter().copied().peekable();
-    let mut at = 0;
+    let (mut at, mut start, mut removed) = (0, 0, 0);
     while at < stream.len() {
         let mut referenced = false;
         while let Some((offset, id)) = entries.next_if(|&(offset, _)| offset as usize == at) {
-            referenced |= live.get(&id) == Some(&offset);
+            if let Some(target) = live.get_mut(&id)
+                && *target == offset
+            {
+                referenced = true;
+                *target -= removed as u32;
+            }
         }
         let boundary = entries.peek().map_or(stream.len(), |&(offset, _)| {
             (offset as usize).min(stream.len())
@@ -152,32 +212,68 @@ fn clear_released(stream: &mut [u8], previous: &mut [(u32, u32)], live: &BTreeMa
         if !referenced {
             match T::from(u16::from_le_bytes([record[2], record[3]])) {
                 T::ExternalOleObjectStg => stream[at + 8..next].fill(0),
-                T::Document if record[0] & 15 == 15 => clear_sounds(
-                    &mut stream[at + 8..next],
-                    &[T::SoundCollection, T::Sound, T::SoundData],
-                ),
+                T::Document if record[0] & 15 == 15 => {
+                    let cut = clear_sounds(
+                        &mut stream[at..next],
+                        &[T::SoundCollection, T::Sound, T::SoundData],
+                        compact,
+                    );
+                    if cut != 0 {
+                        if removed != 0 {
+                            stream.copy_within(start..next - cut, start - removed);
+                        }
+                        start = next;
+                        removed += cut;
+                    }
+                },
                 _ => {},
             }
         }
         at = next;
     }
+    if removed != 0 {
+        for offset in live.values_mut() {
+            if *offset as usize >= stream.len() {
+                *offset -= removed as u32;
+            }
+        }
+        stream.copy_within(start.., start - removed);
+        stream.truncate(stream.len() - removed);
+    }
+    removed
 }
 
 // Stay inside each container. An unknown record can contain any bytes,
 // including what looks like a storage header.
-fn clear_sounds(mut data: &mut [u8], path: &[crate::RecordType]) {
-    while let Ok(record) = rewrite::slice(data, 0) {
-        let kind = u16::from_le_bytes([record[2], record[3]]);
-        let (field, rest) = data.split_at_mut(record.len());
-        if kind == path[0].as_u16() {
+fn clear_sounds(data: &mut [u8], path: &[crate::RecordType], compact: bool) -> usize {
+    let (mut at, mut removed) = (8, 0);
+    while let Ok(record) = rewrite::slice(data, at) {
+        let next = at + record.len();
+        let mut cut = 0;
+        if u16::from_le_bytes([record[2], record[3]]) == path[0].as_u16() {
             if path.len() == 1 {
-                field[8..].fill(0);
-            } else if field[0] & 15 == 15 {
-                clear_sounds(&mut field[8..], &path[1..]);
+                if compact {
+                    cut = record.len() - 8;
+                    data[at + 4..at + 8].fill(0);
+                } else {
+                    data[at + 8..next].fill(0);
+                }
+            } else if record[0] & 15 == 15 {
+                cut = clear_sounds(&mut data[at..next], &path[1..], compact);
             }
         }
-        data = rest;
+        if removed != 0 {
+            data.copy_within(at..next - cut, at - removed);
+        }
+        removed += cut;
+        at = next;
     }
+    if removed != 0 {
+        data.copy_within(at.., at - removed);
+        let len = (data.len() - 8 - removed) as u32;
+        data[4..8].copy_from_slice(&len.to_le_bytes());
+    }
+    removed
 }
 
 fn rewritten_object_list(editor: &Editor) -> Result<Vec<u8>> {
@@ -825,9 +921,38 @@ fn released_storage_cannot_cross_into_a_live_or_unknown_record() {
     clear_released(
         &mut bytes,
         &mut [(keep as u32, 1), (start as u32, 2), (keep as u32, 3)],
-        &BTreeMap::from([(3, keep as u32)]),
+        &mut BTreeMap::from([(3, keep as u32)]),
+        true,
     );
     assert_eq!(&bytes[..unknown.len()], unknown);
     assert_eq!(&bytes[start + 8..keep], &[0; 3]);
     assert_eq!(&bytes[keep..], stored);
+}
+
+#[test]
+fn compacted_audio_keeps_unknown_bytes_and_shared_offsets() {
+    use crate::{RecordType as T, record_wire as wire};
+    let samples = wire::encode(T::SoundData.as_u16(), 0, 0, b"wave").unwrap();
+    let opaque = wire::encode(0xeeee, 15, 0, &samples).unwrap();
+    let document = |sample| {
+        let sound = wire::container(T::Sound.as_u16(), 0, &[sample, opaque.clone()]).unwrap();
+        let sounds =
+            wire::container(T::SoundCollection.as_u16(), 5, &[sound.clone(), sound]).unwrap();
+        wire::container(T::Document.as_u16(), 0, &[sounds, opaque.clone()]).unwrap()
+    };
+    let before = document(samples);
+    let after = document(wire::encode(T::SoundData.as_u16(), 0, 0, &[]).unwrap());
+    let mut data = [before.as_slice(), &[0xff; 5], &before, &before].concat();
+    let at = before.len() as u32 + 5;
+    let mut live = BTreeMap::from([(2, at), (3, at), (4, data.len() as u32)]);
+    let mut previous = [(0, 1), (at, 2), (at, 3), (at + before.len() as u32, 4)];
+    let removed = clear_released(&mut data, &mut previous, &mut live, true);
+    assert_eq!(removed, 16);
+    assert_eq!(
+        data,
+        [after.as_slice(), &[0xff; 5], &before, &after].concat()
+    );
+    assert_eq!(live[&2], at - 8);
+    assert_eq!(live[&3], at - 8);
+    assert_eq!(live[&4] as usize, data.len());
 }

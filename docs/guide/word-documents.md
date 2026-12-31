@@ -1183,10 +1183,20 @@ references, missing cells and unsupported expressions such as OpenFormula
 under `formula`.
 
 Changing an input clears dependent stored results and their displayed text
-until Writer recalculates them. Moving, adding or deleting cells, columns
-or rows can change which cells a formula reads. Litchi clears affected
-results and leaves the addresses in the formula unchanged. Review those
-references in Writer after changing the grid.
+until Writer recalculates them. When you insert, remove or move a row,
+column or cell, references follow the surviving cells, including references
+from other tables. For example, inserting a column before A changes
+`<A1>+1` to `<B1>+1` and preserves the result. Writer counts columns
+`A` through `Z`, then `a` through `z`, then `AA`.
+
+A copied row uses relative row references within its own table. References
+to other tables stay fixed. Litchi clears results when the inputs may
+have changed. A new blank inside a range counts as zero, so a sum can
+stay the same while an average changes.
+
+Writer marks a deleted address with `?`. Renaming a table also breaks
+links that use its old name. For example, `<Prices.B2>` becomes
+`<Prices.?>`. Set the new formula and its result together to repair a link.
 
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
@@ -1750,10 +1760,27 @@ A dump warns about mixed formatting, extra field switches and tracked
 changes. It omits hidden and deleted text and skips links where a drawing
 and a deletion cannot be separated.
 
-Changing the displayed label leaves hidden text in the link intact.
-DOCX, DOC and ODT conversions keep the text and its visibility.
-Markdown includes the full cached label as plain text, so hidden
-characters can appear in the exported Markdown.
+Changing the displayed label leaves hidden text and tracked deletions
+in the link intact. Markdown can include hidden characters in the cached
+label. It leaves out deleted text.
+
+## Tracked changes in RTF documents
+
+Ordinary reads show the current text, including in field results, table
+cells, headers, footers, notes, comments and text boxes. Saving an RTF file
+preserves its change history. A dump omits deleted fields and their link
+addresses. It warns when it skips a text box.
+
+DOC and DOCX conversions can keep deleted text as revisions. When a field
+was deleted, rejecting the deletion can restore its saved text. Keep the
+original RTF to recover the field instruction, its pictures or objects, or
+a deleted note or comment. A word marked both inserted and deleted stays
+out of the text on either review decision.
+
+Conversions use the current text of text boxes. They can lose character
+formatting and insertion marks in field results and secondary stories.
+Binary DOC also omits deletion history in headers, footers, notes and
+comments.
 
 ## Headers and footers in RTF documents
 
