@@ -117,7 +117,7 @@ pub(super) fn populate(
             data.to_vec()
         };
         let mut copied = BlobPart::new(dest.clone(), ty.to_owned(), bytes);
-        relationships(original, &mut copied, &mapping)?;
+        relationships(&book.package, original, &mut copied, &mapping)?;
         package.try_add_part(Box::new(copied))?;
     }
     let mut bytes =
@@ -153,7 +153,7 @@ pub(super) fn populate(
     // Source relationship IDs are embedded in the worksheet records. Give
     // the newly generated binary index an unused ID after copying them.
     *new.rels_mut() = litchi_opc::Relationships::new(target.base_uri().to_owned());
-    relationships(old, new, &mapping)?;
+    relationships(&book.package, old, new, &mapping)?;
     new.relate_to(
         &index.relative_ref(target.base_uri()),
         crate::binary_index::BINARY_INDEX_RELATIONSHIP,
@@ -165,6 +165,7 @@ pub(super) fn populate(
 }
 
 fn relationships(
+    package: &OpcPackage,
     original: &dyn Part,
     copy: &mut dyn Part,
     mapping: &BTreeMap<String, PackURI>,
@@ -176,7 +177,8 @@ fn relationships(
         let target = if edge.is_external() {
             edge.target_ref().to_owned()
         } else {
-            let uri = edge.target_partname()?;
+            // OPC relationship targets can differ from their parts in ASCII case.
+            let uri = super::canonical_sheet_removal_target(package, edge)?;
             mapping
                 .get(uri.as_str())
                 .unwrap_or(&uri)
