@@ -258,3 +258,23 @@ fn bulk_clears_preserve_patch_order_and_both_endpoints() {
     let again = restored.package().apply(changed.patch()).unwrap();
     assert!(again.package().same_content(changed.package()).unwrap());
 }
+
+#[test]
+fn encoding_finding_is_specific_to_formula_sheets() {
+    for (body, warning) in [("><v>5</v>", false), ("><f>Sheet1!A3</f><v>5</v>", true)] {
+        let source = with_cell(body);
+        let mut opc = source.inner.package.clone();
+        let part = opc.get_part_mut(&source.inner.sheets[1].part_uri).unwrap();
+        let mut xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><!--\xff-->".to_vec();
+        xml.extend_from_slice(part.blob());
+        part.set_blob(xml);
+        let after = change_input(&Package::from_opc(opc).unwrap(), 9);
+        assert_eq!(
+            after.tolerance_report().iter().any(|d| matches!(
+                d.defect,
+                crate::Defect::Worksheet(crate::WorksheetDefect::UnsupportedEncoding)
+            )),
+            warning
+        );
+    }
+}

@@ -19,7 +19,13 @@ pub(crate) fn unsupported(xml: &[u8]) -> bool {
     if let Some(name) = declared(xml) {
         return !name.eq_ignore_ascii_case(b"UTF-8");
     }
-    !xml.starts_with(b"<?xml") && !wide(xml) && std::str::from_utf8(xml).is_err()
+    !xml.starts_with(b"<?xml") && unreadable(xml)
+}
+
+// An explicit UTF-8 declaration can be wrong. Check the whole part for
+// this defect on demand when reporting the scan.
+pub(crate) fn unreadable(xml: &[u8]) -> bool {
+    !wide(xml) && std::str::from_utf8(xml).is_err()
 }
 
 fn wide(xml: &[u8]) -> bool {

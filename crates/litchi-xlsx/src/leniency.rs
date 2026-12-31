@@ -320,8 +320,8 @@ pub enum WorksheetDefect {
     /// index — as Apache POI's sorted row map does. A cell repeated within
     /// one row stays fatal. Located at the row.
     RowOutOfOrder,
-    /// Formula results were left untouched because the worksheet declares
-    /// an XML encoding other than UTF-8 or UTF-16.
+    /// Formula results were left untouched because the worksheet uses
+    /// an unsupported or unreadable XML encoding.
     UnsupportedEncoding,
 }
 
@@ -342,7 +342,7 @@ impl WorksheetDefect {
             Self::MisplacedElement => "accepted the out-of-order worksheet element",
             Self::CountMismatch => "ignored the advisory count; the records are authoritative",
             Self::UnsupportedEncoding => {
-                "kept cached results in a worksheet with unsupported XML encoding"
+                "kept cached results in a worksheet with unsupported or unreadable XML encoding"
             },
             Self::RowOutOfOrder => "sorted the out-of-order rows",
         }
