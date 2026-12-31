@@ -318,3 +318,18 @@ fn saved_view_keeps_its_selection_and_breaks() {
     assert!(result.contains(r#"<brk id="20"/>"#));
     assert!(edit(saved, "B1", true).unwrap().contains(saved));
 }
+
+#[test]
+fn control_links_keep_escaped_names_and_surrounding_xml() {
+    let body = br#"<xml><x:FmlaLink>'A&amp;B'!$B$2</x:FmlaLink><x:Val>7</x:Val></xml>"#;
+    let mut edits = super::super::body::Edits::default();
+    cut("B1", true)
+        .control_links(body, "A&B", true, &mut edits, 0)
+        .unwrap();
+    let updated = super::super::splice(body, edits.0).unwrap();
+    let xml = std::str::from_utf8(&updated).unwrap();
+    assert_eq!(
+        quick_xml::escape::unescape(xml).unwrap(),
+        "<xml><x:FmlaLink>'A&B'!$B$1</x:FmlaLink><x:Val>7</x:Val></xml>"
+    );
+}

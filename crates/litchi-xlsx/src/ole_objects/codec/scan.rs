@@ -385,3 +385,24 @@ pub(in crate::ole_objects) fn controls(
     }
     Ok(found)
 }
+
+#[cfg(test)]
+#[test]
+fn bare_active_x_entries_each_own_their_worksheet_span() {
+    let file = include_bytes!(
+        "../../../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/tdf111980_radioButtons.xlsx"
+    );
+    let book = crate::Package::from_bytes(file).unwrap();
+    let part = book
+        .opc()
+        .get_part(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap();
+    let controls = controls(part.blob(), part.rels()).unwrap();
+    assert_eq!(controls.len(), 5);
+    for (id, control) in controls {
+        let body = std::str::from_utf8(&part.blob()[control.span]).unwrap();
+        assert!(body.contains(&format!("shapeId=\"{id}\"")));
+        assert_eq!(body.matches("<control ").count(), 1);
+        assert!(control.anchor.is_none());
+    }
+}
