@@ -120,6 +120,16 @@ impl Scan<'_> {
             return true;
         }
         self.names_left -= 1;
+        let cache = depth == 0 && formula.contains('[');
+        let mut spelling = String::new();
+        if cache && let Some((previous, expr)) = self.graph.structured.take() {
+            if previous == formula {
+                let changed = self.visit(&expr, scope, usage, depth, named);
+                self.graph.structured = Some((previous, expr));
+                return changed;
+            }
+            spelling = previous;
+        }
         let Ok(expr) = text::parse(formula) else {
             // For a directly invoked lambda the body and actual arguments
             // are both inputs. Treat the invocation as another argument list
@@ -135,7 +145,13 @@ impl Scan<'_> {
             }
             return true;
         };
-        self.visit(&expr, scope, usage, depth, named)
+        let changed = self.visit(&expr, scope, usage, depth, named);
+        if cache {
+            spelling.clear();
+            spelling.push_str(formula);
+            self.graph.structured = Some((spelling, expr));
+        }
+        changed
     }
 
     fn visit(
