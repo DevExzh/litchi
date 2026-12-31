@@ -4828,6 +4828,7 @@ SdtProps = TypedDict(
         "date.lid": str,
         "date.storeMappedDataAs": str,
         "dropDown.lastValue": str,
+        "find": str,
         "format": str,
         "items": str,
         "lock": Literal["contentLocked", "sdtContentLocked", "sdtLocked", "unlocked"],
