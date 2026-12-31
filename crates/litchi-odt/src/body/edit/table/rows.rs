@@ -7,19 +7,19 @@ use super::super::{
     comment::structure::{Moves, check_copy},
     start_tag_range, xml,
 };
-use super::unsupported;
+use super::{copies::Copies, unsupported};
 
-const HEIGHT: &str = "number-rows-spanned";
-const WIDTH: &str = "number-columns-spanned";
-const ROWS: &str = "number-rows-repeated";
-const COLS: &str = "number-columns-repeated";
+pub(super) const HEIGHT: &str = "number-rows-spanned";
+pub(super) const WIDTH: &str = "number-columns-spanned";
+pub(super) const ROWS: &str = "number-rows-repeated";
+pub(super) const COLS: &str = "number-columns-repeated";
 
 pub(in crate::body::edit) fn merged(row: Node<'_>) -> bool {
     row.children()
         .any(|cell| cell.kind() == Kind::CoveredCell || count(cell, HEIGHT).is_ok_and(|n| n > 1))
 }
 
-fn count(node: Node<'_>, key: &str) -> Result<usize> {
+pub(super) fn count(node: Node<'_>, key: &str) -> Result<usize> {
     match node.raw_attribute(Ns::Table, key) {
         None => Ok(1),
         Some(v) => v
@@ -32,7 +32,7 @@ fn count(node: Node<'_>, key: &str) -> Result<usize> {
     }
 }
 
-fn grid_error() -> litchi_core::Error {
+pub(super) fn grid_error() -> litchi_core::Error {
     unsupported(
         "repair the ODT table's inconsistent spans, repeats or covered cells before editing its rows",
     )
@@ -53,7 +53,7 @@ pub(in crate::body::edit) fn check_move(row: Node<'_>) -> Result<()> {
             continue;
         }
         return Err(unsupported(
-            "unmerge vertical ODT cells before moving their row",
+            "unmerge vertical cells in Writer before moving their row to another table",
         ));
     }
     Ok(())
@@ -88,11 +88,48 @@ fn append_copy(out: &mut String, node: Node<'_>, key: &str, count: usize) {
     }
 }
 
+/// A Writer placeholder can have a distinct style and empty styled paragraphs.
+/// Replacing a field, annotation or extension here would silently lose it.
+pub(super) fn check_placeholder(cell: Node<'_>) -> Result<()> {
+    let p = cell.body().prefixes();
+    let mut rest = cell.body().content()[cell.content_range()].trim();
+    for child in cell.children() {
+        if child.kind() != Kind::Paragraph
+            || !child.body().content()[child.content_range()]
+                .trim()
+                .is_empty()
+            || xml::attributes(child.start_tag()).any(|(k, _)| {
+                !p.is(k.as_bytes(), Ns::Text, "style-name") && xml::declaration(k).is_none()
+            })
+        {
+            break;
+        }
+        let Some(tail) = rest.strip_prefix(child.xml()) else {
+            break;
+        };
+        rest = tail.trim_start();
+    }
+    if !rest.is_empty()
+        || xml::attributes(cell.start_tag()).any(|(k, _)| {
+            !p.is(k.as_bytes(), Ns::Table, COLS)
+                && !p.is(k.as_bytes(), Ns::Table, "style-name")
+                && xml::declaration(k).is_none()
+        })
+    {
+        return Err(unsupported(
+            "the covered ODT cell holds content or attributes. Unmerge it in Writer before editing the grid",
+        ));
+    }
+    Ok(())
+}
+
 /// A repeated placeholder can cover several separate merges. Replace it
 /// once, leaving the intervening covered slots in place.
 fn promote(
     table: Node<'_>,
     mut changes: Vec<Merge<'_>>,
+    edits: &BTreeMap<u32, NodeEdit>,
+    proofs: &mut Copies,
     splices: &mut Vec<Splice>,
     moves: &mut Moves,
     inserts: &mut BTreeMap<usize, Vec<Fragment>>,
@@ -105,23 +142,7 @@ fn promote(
     {
         let (cell, _) = group[0].promote.ok_or_else(grid_error)?;
         let row = cell.parent().ok_or_else(grid_error)?;
-        let p = cell.body().prefixes();
-        if !cell.body().content()[cell.content_range()]
-            .trim()
-            .is_empty()
-            || xml::attributes(cell.start_tag()).any(|(k, _)| {
-                !p.is(k.as_bytes(), Ns::Table, COLS)
-                    && xml::declaration(k).is_none()
-                    && !(p.is(k.as_bytes(), Ns::Table, "style-name")
-                        && group
-                            .iter()
-                            .all(|m| m.origin.style_name() == cell.style_name()))
-            })
-        {
-            return Err(unsupported(
-                "the covered ODT cell holds content or attributes. Unmerge it before removing the first row",
-            ));
-        }
+        check_placeholder(cell)?;
         let repeats = count(row, ROWS)?;
         if repeats > 1 && split != Some(row.id()) {
             let mut tail = String::new();
@@ -137,16 +158,14 @@ fn promote(
             });
             split = Some(row.id());
         }
-        let mut bytes = String::new();
+        let mut fragment = super::super::AuthoredXmlFragment::deletion();
         let mut next = 0;
         for merge in group {
             let (_, offset) = merge.promote.ok_or_else(grid_error)?;
-            append_copy(
-                &mut bytes,
-                cell,
-                COLS,
-                offset.checked_sub(next).ok_or_else(grid_error)?,
-            );
+            let gap = offset.checked_sub(next).ok_or_else(grid_error)?;
+            if gap > 0 {
+                fragment.append(proofs.cell(cell, resized(cell, COLS, gap))?);
+            }
             let origin = merge.origin;
             let source = origin.parent().ok_or_else(grid_error)?;
             if local_bindings {
@@ -154,27 +173,55 @@ fn promote(
                     unsupported("the ODT merge crosses different namespace bindings. Unmerge it before removing the first row")
                 })?;
             }
-            bytes.push_str(&resized(origin, HEIGHT, merge.kept));
+            let at = fragment.bytes().len();
+            let promoted = if let Some(edit) = edits.get(&origin.id().0).filter(|e| e.stale) {
+                // The whole formula cell is replaced when its result is cleared.
+                // A content-only relocation cannot carry the edited start tag.
+                let mut result = Vec::new();
+                super::super::node_splices(
+                    origin.body(),
+                    origin,
+                    edit,
+                    None,
+                    &mut super::super::StyleAllocator::default(),
+                    &mut result,
+                    moves,
+                )?;
+                let mut xml = result.pop().ok_or_else(grid_error)?.bytes;
+                let end = xml::tag_end(xml.as_bytes(), 0).ok_or_else(grid_error)?;
+                let mut tag = xml[..end].to_owned();
+                apply_attribute(
+                    &mut tag,
+                    origin.body().prefixes(),
+                    Ns::Table,
+                    HEIGHT,
+                    (merge.kept > 1).then(|| merge.kept.to_string()).as_deref(),
+                );
+                xml.replace_range(..end, &tag);
+                super::super::AuthoredXmlFragment::markup(xml.into_bytes())?
+            } else {
+                proofs.cell(origin, resized(origin, HEIGHT, merge.kept))?
+            };
+            let at = at + xml::tag_end(promoted.bytes(), 0).ok_or_else(grid_error)?;
+            fragment.append(promoted);
             // Record the copied content at its new position, after the
             // shortened start tag. The rest of the old row is still gone.
             let content = origin.content_range();
             if !content.is_empty() {
-                moves.copied(&content, splices.len(), bytes.len());
+                moves.copied(&content, splices.len(), at);
                 moves.removed(content.end..source.range().end);
             }
-            bytes.push_str(&origin.xml()[origin.start_tag().len()..]);
             next = offset
                 .checked_add(count(origin, COLS)?)
                 .ok_or_else(grid_error)?;
         }
-        append_copy(
-            &mut bytes,
-            cell,
-            COLS,
-            count(cell, COLS)?
-                .checked_sub(next)
-                .ok_or_else(grid_error)?,
-        );
+        let rest = count(cell, COLS)?
+            .checked_sub(next)
+            .ok_or_else(grid_error)?;
+        if rest > 0 {
+            fragment.append(proofs.cell(cell, resized(cell, COLS, rest))?);
+        }
+        let bytes = proofs.record(cell.range(), fragment)?;
         splices.push(Splice {
             range: cell.range(),
             bytes,
@@ -188,6 +235,7 @@ pub(in crate::body::edit) fn repair(
     table: Node<'_>,
     edits: &BTreeMap<u32, NodeEdit>,
     inserts: &mut BTreeMap<usize, Vec<Fragment>>,
+    proofs: &mut Copies,
     out: &mut Vec<Splice>,
     moves: &mut Moves,
 ) -> Result<()> {
@@ -294,7 +342,7 @@ pub(in crate::body::edit) fn repair(
     if !active.is_empty() {
         return Err(grid_error());
     }
-    promote(table, changes, out, moves, inserts)
+    promote(table, changes, edits, proofs, out, moves, inserts)
 }
 
 /// At an insertion point the active intervals are exactly the cells
