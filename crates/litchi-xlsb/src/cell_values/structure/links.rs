@@ -36,7 +36,7 @@ pub(super) fn rename(
     if let Some(bytes) = &changed
         && matches!(xml, std::borrow::Cow::Owned(_))
     {
-        let text = std::str::from_utf8(bytes).map_err(|_| blocked(uri))?;
+        let text = std::str::from_utf8(bytes).map_err(|_error| blocked(uri))?;
         let mut encoded = data[..2].to_vec();
         for ch in text.encode_utf16() {
             encoded.extend(if data[0] == 0xff {
@@ -65,25 +65,26 @@ pub(super) fn text_links(
     let mut from = 0;
     loop {
         let decoder = reader.decoder();
-        let (ns, ev) = reader.read_resolved_event().map_err(|_| blocked(uri))?;
-        let tag = match ev {
-            Event::Start(tag) | Event::Empty(tag)
-                if tag.local_name().as_ref() == b"sp"
-                    && super::super::drawing_transfer::xdr(&ns) =>
-            {
-                tag
-            },
-            Event::Eof => break,
-            _ => continue,
+        let (ns, ev) = reader
+            .read_resolved_event()
+            .map_err(|_error| blocked(uri))?;
+        if matches!(ev, Event::Eof) {
+            break;
+        }
+        let (Event::Start(tag) | Event::Empty(tag)) = ev else {
+            continue;
         };
+        if tag.local_name().as_ref() != b"sp" || !super::super::drawing_transfer::xdr(&ns) {
+            continue;
+        }
         for attr in tag.checked_attributes() {
-            let attr = attr.map_err(|_| blocked(uri))?;
+            let attr = attr.map_err(|_error| blocked(uri))?;
             if attr.key.as_ref() != b"textlink" {
                 continue;
             }
             let value = attr
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, decoder)
-                .map_err(|_| blocked(uri))?;
+                .map_err(|_error| blocked(uri))?;
             let (prefix, formula) = value
                 .strip_prefix('=')
                 .map_or(("", value.as_ref()), |v| ("=", v));
@@ -94,14 +95,19 @@ pub(super) fn text_links(
             else {
                 continue;
             };
-            let Some(new) = renames.iter().find(|r| excel_name_eq(&name, r.before)) else {
+            let local = name.strip_prefix("[0]").unwrap_or(&name);
+            let Some(new) = renames.iter().find(|r| excel_name_eq(local, r.before)) else {
                 continue;
             };
             let start = (attr.value.as_ptr() as usize)
                 .checked_sub(xml.as_ptr() as usize)
                 .ok_or_else(|| blocked(uri))?;
             out.extend_from_slice(xml.get(from..start).ok_or_else(|| blocked(uri))?);
-            let sheet = litchi_core::selector::quoted_sheet_name(new.after);
+            let sheet = if formula.starts_with("[0]") || name.starts_with("[0]") {
+                format!("'[0]{}'", new.after.replace('\'', "''")).into()
+            } else {
+                litchi_core::selector::quoted_sheet_name(new.after)
+            };
             out.extend_from_slice(
                 quick_xml::escape::escape(format!("{prefix}{sheet}!{address}")).as_bytes(),
             );

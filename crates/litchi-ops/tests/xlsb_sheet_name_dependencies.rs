@@ -322,7 +322,8 @@ fn shape_links_follow_renames_in_both_branches() {
         r#"<mc:AlternateContent xmlns:mc="{MCE_NS}">
           <mc:Choice Requires="xdr">{link}</mc:Choice>
           <mc:Fallback>{link}</mc:Fallback>
-        </mc:AlternateContent><xdr:sp textlink="[Ext]Data!$B$2"/></xdr:wsDr>"#
+        </mc:AlternateContent><xdr:sp textlink="[Ext]Data!$B$2"/>
+         <xdr:sp textlink="'[0]Data'!$C$3"/></xdr:wsDr>"#
     );
     let xml = String::from_utf8(original.blob().to_vec())
         .unwrap()
@@ -339,6 +340,10 @@ fn shape_links_follow_renames_in_both_branches() {
             xml.replace(
                 "'Data!$A$1'",
                 "'&apos;O&apos;&apos;Neil &amp; Co&apos;!$A$1'"
+            )
+            .replace(
+                "'[0]Data'!$C$3",
+                "&apos;[0]O&apos;&apos;Neil &amp; Co&apos;!$C$3"
             )
         );
 
