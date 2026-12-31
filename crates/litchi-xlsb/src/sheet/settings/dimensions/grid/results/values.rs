@@ -112,15 +112,8 @@ impl crate::Workbook {
         for i in std::iter::once(edited).chain((0..self.worksheet_count()).filter(|&i| i != edited))
         {
             let part = self.package.get_part(&self.worksheet_uri(i)?)?;
-            for item in Records::new(part.blob(), limits) {
-                let record = item?;
-                let p = record.payload();
-                let Some(flags) = super::flags_at(record.kind(), p)? else {
-                    continue;
-                };
-                if i == edited || !p.get(flags..).is_some_and(local_arithmetic) {
-                    return Ok(false);
-                }
+            if !independent(Records::new(part.blob(), limits), i == edited)? {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -678,6 +671,24 @@ fn arithmetic(bytes: &[u8]) -> Option<(u32, u32)> {
     ))
 }
 
+fn independent(records: Records<'_>, edited: bool) -> Result<bool> {
+    for item in records {
+        let record = item?;
+        // A what-if table has ordinary value records even if its heading
+        // formula was removed by this very edit.
+        if record.kind() == kind::TABLE {
+            return Ok(false);
+        }
+        let p = record.payload();
+        if let Some(flags) = super::flags_at(record.kind(), p)?
+            && (edited || !p.get(flags..).is_some_and(local_arithmetic))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 // Flags, token length, tokens and an empty ancillary stream. Group
 // pointers, names and cross-sheet operands need the ordinary parser.
 fn local_arithmetic(payload: &[u8]) -> bool {
@@ -702,6 +713,17 @@ fn local_arithmetic(payload: &[u8]) -> bool {
 mod tests {
     use super::local_arithmetic;
     use crate::formula::ptg_types as ptg;
+
+    #[test]
+    fn table_records_need_binding_even_without_a_formula_cell() {
+        use crate::raw::{Encoder, Limits, Records, kind};
+        let limits = Limits::default();
+        let mut bytes = Vec::new();
+        Encoder::new(&mut bytes, limits)
+            .write_record(kind::TABLE, &[0; 33])
+            .unwrap();
+        assert!(!super::independent(Records::new(&bytes, limits), true).unwrap());
+    }
 
     #[test]
     fn both_operands_must_be_local_references() {
