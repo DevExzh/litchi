@@ -4833,6 +4833,14 @@ fn check_name_formula(
     let tokens = Parser::new(formula, raw_limits)
         .parse()
         .map_err(map_formula_error)?;
+    if tokens
+        .iter()
+        .any(|token| matches!(token, Token::Unknown(_)))
+    {
+        return Err(children::unsupported(
+            "a defined name in workbook.bin has an unreadable formula. Resave it in Excel before removing the sheet",
+        ));
+    }
     let deleted = match tokens.as_slice() {
         [Token::CellRef3d { sheet_index, .. } | Token::AreaRef3d { sheet_index, .. }] => {
             name_formula_xti_removed(context, *sheet_index, removed, scope)?

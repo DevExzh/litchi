@@ -318,7 +318,15 @@ fn shape_links_follow_renames_in_both_branches() {
         .clone();
     let original = package.get_part_mut(&uri).unwrap();
     let link = r#"<xdr:sp textlink='Data!$A$1'/>"#;
-    let xml=String::from_utf8(original.blob().to_vec()).unwrap().replace("</xdr:wsDr>",&format!(r#"<mc:AlternateContent xmlns:mc="{MCE_NS}"><mc:Choice Requires="xdr">{link}</mc:Choice><mc:Fallback>{link}</mc:Fallback></mc:AlternateContent><xdr:sp textlink="[Ext]Data!$B$2"/></xdr:wsDr>"#));
+    let extra = format!(
+        r#"<mc:AlternateContent xmlns:mc="{MCE_NS}">
+          <mc:Choice Requires="xdr">{link}</mc:Choice>
+          <mc:Fallback>{link}</mc:Fallback>
+        </mc:AlternateContent><xdr:sp textlink="[Ext]Data!$B$2"/></xdr:wsDr>"#
+    );
+    let xml = String::from_utf8(original.blob().to_vec())
+        .unwrap()
+        .replace("</xdr:wsDr>", &extra);
     assert!(xml.contains(link));
     original.set_blob(xml.as_bytes().to_vec());
     let source = PackageWriter::to_bytes(&package).unwrap();
@@ -374,5 +382,66 @@ fn excel_power_query_keeps_its_utf16_part_during_a_rename() {
                 .unwrap(),
             bytes
         );
+    }
+}
+
+#[test]
+fn a_blocked_alternate_chart_names_the_part_and_allows_visibility_in_warning_mode() {
+    use litchi_ops::Key;
+    use litchi_ops::batch::{Options, Unsupported};
+    let mut package = OpcPackage::from_bytes(&fixture(), Default::default()).unwrap();
+    let uri = package
+        .iter_parts()
+        .find(|p| p.content_type() == CHART_XML)
+        .unwrap()
+        .partname()
+        .clone();
+    let chart = package.get_part_mut(&uri).unwrap();
+    let extra = format!(
+        r#"<mc:AlternateContent xmlns:mc="{MCE_NS}" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">
+            <mc:Choice Requires="a14"><c:f>Data!$A$1</c:f></mc:Choice>
+            <mc:Fallback/>
+        </mc:AlternateContent></c:chartSpace>"#
+    );
+    let xml = String::from_utf8(chart.blob().to_vec())
+        .unwrap()
+        .replace("</c:chartSpace>", &extra);
+    chart.set_blob(xml.into_bytes());
+    let file = open_owner(
+        &litchi_opc::PackageWriter::to_bytes(&package).unwrap(),
+        false,
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for props in [
+        Props::new()
+            .with(Key::wire("NaMe"), "Input")
+            .with(Key::wire("hidden"), true),
+        Props::new()
+            .with(Key::wire("hidden"), true)
+            .with(Key::wire("NaMe"), "Input"),
+    ] {
+        let mut item = set_batch(DATA, "Input");
+        item.props = Some(props);
+        let err = file.batch([item.clone()], BatchMode::Atomic).unwrap_err();
+        assert_eq!(
+            err.code(),
+            Code::UnsupportedProperty,
+            "{err} {:?}",
+            err.leaf()
+        );
+        assert_eq!(err.property_wire(), Some("NaMe"));
+        assert!(err.message().contains(uri.as_str()), "{err}");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                edit.file()
+                    .get("/Data")
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == "hidden" && p.value().to_string() == "true")
+            );
+        }
     }
 }

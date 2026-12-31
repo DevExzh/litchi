@@ -1345,7 +1345,22 @@ fn set_sheet_with_limits(
                 })?;
         }
     }
-    let native = edit.commit().map_err(native_error)?;
+    let native = edit.commit().map_err(|err| {
+        if name_is_changed
+            && matches!(
+                err,
+                litchi_xlsb::package::PackageError::GridDependency { .. }
+            )
+            && let Some((key, _)) = props
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("name"))
+        {
+            return native_error(err)
+                .caused_by_argument(Code::UnsupportedProperty)
+                .with_property_wire(key.as_str());
+        }
+        native_error(err)
+    })?;
     let commit = Commit::from_native(file, native, limits.max_snapshot_bytes())?;
     Ok(commit)
 }
