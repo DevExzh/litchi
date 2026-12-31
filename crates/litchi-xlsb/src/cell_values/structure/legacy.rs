@@ -86,7 +86,7 @@ impl Sheet {
             Self::Remove(positions) => {
                 let (_, removed) =
                     validate_sheet_removal_positions(positions, book.sheets().len())?;
-                let (candidate, _) = removal_candidate(book, positions)?;
+                let (candidate, _) = removal_candidate(book, positions, false)?;
                 check_dependencies(book, &removed, &candidate)?;
                 candidate
             },

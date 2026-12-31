@@ -171,6 +171,8 @@ enum Operation {
     /// independent of the order in which selectors were staged.
     RemoveSheets {
         positions: Arc<[usize]>,
+        // Older patches retained the source SST and table connections.
+        cleanup: bool,
     },
     SetSheetState {
         catalog_position: usize,
@@ -766,7 +768,7 @@ impl Edit {
                     })
                 });
         let existing_positions = existing_index.and_then(|index| match &self.operations[index] {
-            Operation::RemoveSheets { positions } => Some(positions.as_ref()),
+            Operation::RemoveSheets { positions, .. } => Some(positions.as_ref()),
             Operation::RenameSheet { .. }
             | Operation::SetSheetName { .. }
             | Operation::LegacySheet(_)
@@ -803,7 +805,10 @@ impl Edit {
         positions.push(position);
         positions.sort_unstable();
         let positions: Arc<[usize]> = positions.into();
-        let operation = Operation::RemoveSheets { positions };
+        let operation = Operation::RemoveSheets {
+            positions,
+            cleanup: true,
+        };
         if existing_index.is_none() && self.operations.len() >= self.limits.changes() {
             return Err(Error::Limit {
                 kind: LimitKind::Changes.into(),
@@ -1959,7 +1964,7 @@ impl Patch {
                 Operation::LegacySheet(sheet) => sheet.wire_len(),
                 Operation::ReorderSheets { order } => order.wire_len(),
                 Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
-                Operation::RemoveSheets { positions } => {
+                Operation::RemoveSheets { positions, .. } => {
                     9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
                         Error::CapacityOverflow {
                             resource: "workbook history sheet-removal operation bytes",
@@ -2486,8 +2491,8 @@ fn replay_workbook(
                 // tab before publication.
                 state_changed = true;
             },
-            Operation::RemoveSheets { positions } => {
-                changed |= apply_sheet_removal(&mut workbook, positions)?;
+            Operation::RemoveSheets { positions, cleanup } => {
+                changed |= apply_sheet_removal(&mut workbook, positions, *cleanup)?;
                 state_changed = true;
             },
             Operation::AddImage { sheet, image } => {
@@ -3765,8 +3770,12 @@ fn rewrite_volatile_dependencies_insert(
 
 /// Apply one source-catalog sheet removal. All physical graph work is done on
 /// a package clone and adopted only after a strict workbook reparse succeeds.
-fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<bool> {
-    let (package, redirected) = removal_candidate(workbook, positions)?;
+fn apply_sheet_removal(
+    workbook: &mut Workbook,
+    positions: &[usize],
+    cleanup: bool,
+) -> Result<bool> {
+    let (package, redirected) = removal_candidate(workbook, positions, cleanup)?;
     let recalculate = redirected
         || catalog::any_internal_range(workbook, &|first, last| {
             positions
@@ -3780,6 +3789,7 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
 fn removal_candidate(
     workbook: &Workbook,
     positions: &[usize],
+    cleanup: bool,
 ) -> Result<(litchi_opc::OpcPackage, bool)> {
     let catalog_len = workbook.sheets().len();
     let (remaining, removed) = validate_sheet_removal_positions(positions, catalog_len)?;
@@ -3915,7 +3925,10 @@ fn removal_candidate(
         &roots,
         &modeled_parts,
     )?;
-    queries::prune(workbook, &mut package, &workbook_uri, &modeled_parts)?;
+    if cleanup {
+        queries::prune(workbook, &mut package, &workbook_uri, &modeled_parts)?;
+        super::scalar_sst::after_sheet_removal(workbook, &mut package, &roots)?;
+    }
     let redirected = names.prune(workbook, &mut package)?;
     Ok((package, redirected))
 }
@@ -6698,7 +6711,7 @@ fn encoded_operation_length(operation: &Operation) -> Result<usize> {
         Operation::LegacySheet(sheet) => sheet.wire_len(),
         Operation::ReorderSheets { order } => order.wire_len(),
         Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
-        Operation::RemoveSheets { positions } => {
+        Operation::RemoveSheets { positions, .. } => {
             9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
                 Error::CapacityOverflow {
                     resource: "durable workbook patch sheet-removal bytes",
@@ -6780,7 +6793,9 @@ fn encode_operation(
         } => {
             encode_insert(output, 15, *catalog_position, name, *state)?;
         },
-        Operation::RemoveSheets { positions } => encode_positions(output, 16, positions)?,
+        Operation::RemoveSheets { positions, cleanup } => {
+            encode_positions(output, if *cleanup { 18 } else { 16 }, positions)?
+        },
         Operation::SetSheetState {
             catalog_position,
             state,
@@ -6920,7 +6935,7 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 dependencies: true,
             })
         },
-        8 | 10 | 14 | 16 => {
+        8 | 10 | 14 | 16 | 18 => {
             let count = read_next_usize(data, offset)?;
             let available = data
                 .len()
@@ -6957,7 +6972,10 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 14 => Operation::ReorderSheets {
                     order: Order::Permutation(positions),
                 },
-                _ => Operation::RemoveSheets { positions },
+                _ => Operation::RemoveSheets {
+                    positions,
+                    cleanup: tag == 18,
+                },
             })
         },
         13 => Ok(Operation::ReorderSheets {

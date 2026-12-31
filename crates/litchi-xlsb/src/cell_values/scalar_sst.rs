@@ -86,6 +86,95 @@ pub(crate) fn reconcile_parts(
     reference_delta: Option<i64>,
 ) -> Result<()> {
     validate_worksheet_uris(package, &worksheet_uris)?;
+    reconcile(
+        worksheet_uris,
+        package,
+        worksheet_limits,
+        reference_delta,
+        &[],
+    )
+}
+
+/// Recount only when a discarded tab used shared strings. Do not keep
+/// private text as padding when other cells use the same string repeatedly.
+pub(super) fn after_sheet_removal(
+    book: &Workbook,
+    package: &mut OpcPackage,
+    roots: &[PackURI],
+) -> Result<()> {
+    let count = book.shared_strings().len();
+    if count == 0 {
+        return Ok(());
+    }
+    let mut removed = zeroed_vec(count, false, "deleted sheet strings")?;
+    let mut changed = false;
+    for uri in roots {
+        let part = book.package.get_part(uri)?;
+        if !stores_cells(part.content_type()) {
+            continue;
+        }
+        let mut data = false;
+        for item in Records::new(part.blob(), book.raw_limits_value()) {
+            let record = item?;
+            match record.kind() {
+                kind::BEGIN_SHEET_DATA => data = true,
+                kind::END_SHEET_DATA => data = false,
+                kind::CELL_ISST if data => {
+                    let index =
+                        usize::try_from(cell_isst_index(record.payload())?).map_err(|_error| {
+                            Error::InvalidCellReference("invalid shared-string index")
+                        })?;
+                    let slot = removed
+                        .get_mut(index)
+                        .ok_or(Error::InvalidCellReference("missing shared string"))?;
+                    *slot = true;
+                    changed = true;
+                },
+                _ => {},
+            }
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    let mut sheets = Vec::new();
+    for edge in package.main_document_part()?.rels().iter() {
+        if !edge.is_external() {
+            let target = edge.target_partname()?;
+            if let Some(meta) = package.part_metadata(&target)
+                && stores_cells(meta.content_type())
+            {
+                sheets.push(meta.partname().clone());
+            }
+        }
+    }
+    let limits = Limits::DEFAULT;
+    let raw = book.raw_limits_value();
+    let limits = Limits::new(
+        limits.source_bytes(),
+        limits.cells(),
+        raw.payload(),
+        raw.string_units(),
+    );
+    reconcile(sheets, package, limits, None, &removed)
+}
+
+fn stores_cells(ty: &str) -> bool {
+    matches!(
+        ty,
+        "application/vnd.ms-excel.worksheet"
+            | "application/vnd.ms-excel.macrosheet"
+            | "application/vnd.ms-excel.intlmacrosheet"
+    )
+}
+
+fn reconcile(
+    worksheet_uris: Vec<PackURI>,
+    package: &mut OpcPackage,
+    worksheet_limits: Limits,
+    reference_delta: Option<i64>,
+    removed: &[bool],
+) -> Result<()> {
     let shared_strings_uri = shared_strings_uri(package)?;
     let shared_source = package.get_part(&shared_strings_uri)?.blob().to_vec();
     let table = SharedStringTable::parse(&shared_source, worksheet_limits.raw())?;
@@ -113,7 +202,7 @@ pub(crate) fn reconcile_parts(
             "shared-string source count does not match worksheet references",
         ));
     }
-    let mapping = table.mapping(&references)?;
+    let mapping = table.mapping(&references, removed)?;
     let rewritten_sst = table.rewrite(
         &shared_source,
         worksheet_limits.raw(),
@@ -121,26 +210,12 @@ pub(crate) fn reconcile_parts(
         &mapping,
     )?;
 
-    let mut replacement_sizes = Vec::new();
-    replacement_sizes
-        .try_reserve_exact(worksheet_uris.len().saturating_add(1))
-        .map_err(|source| Error::Allocation {
-            resource: "shared-string package replacement plan",
-            source,
-        })?;
-    replacement_sizes.push((shared_strings_uri.clone(), rewritten_sst.len()));
-    for worksheet_uri in &worksheet_uris {
-        let source = package.get_part(worksheet_uri)?.blob();
-        if source.len() > worksheet_limits.source_bytes() {
-            return Err(Error::Limit {
-                kind: crate::cell_values::LimitKind::SourceBytes.into(),
-                observed: source.len(),
-                maximum: worksheet_limits.source_bytes(),
-            });
-        }
-        replacement_sizes.push((worksheet_uri.clone(), source.len()));
-    }
-    check_replacement_limits(package, &replacement_sizes)?;
+    // The index is always four bytes wide, so the worksheet sizes
+    // checked during the scan cannot change.
+    check_replacement_limits(
+        package,
+        &[(shared_strings_uri.clone(), rewritten_sst.len())],
+    )?;
 
     package
         .get_part_mut(&shared_strings_uri)?
@@ -321,7 +396,7 @@ impl SharedStringTable {
         Ok(Self { total, items })
     }
 
-    fn mapping(&self, references: &[u64]) -> Result<Vec<Option<u32>>> {
+    fn mapping(&self, references: &[u64], removed: &[bool]) -> Result<Vec<Option<u32>>> {
         if references.len() != self.items.len() {
             return Err(Error::InvalidFormat(
                 "shared-string reference scan does not match the table entry count",
@@ -356,10 +431,9 @@ impl SharedStringTable {
             ));
         }
 
-        // Existing unreferenced entries are valid source data. Keep all of
-        // them while the BIFF12 invariant still permits it; when total falls
-        // below the old unique count, remove only the excess at the highest
-        // indexes so the indexes of earlier live entries remain stable.
+        // A sheet deletion discards its last uses even when the count
+        // leaves room for extras. Keep other unused source entries in
+        // their original order while the BIFF12 count permits it.
         let mut keep = zeroed_vec(
             self.items.len(),
             false,
@@ -375,7 +449,7 @@ impl SharedStringTable {
             if extras == 0 {
                 break;
             }
-            if !keep[index] {
+            if !keep[index] && removed.get(index) != Some(&true) {
                 keep[index] = true;
                 extras = extras.saturating_sub(1);
             }

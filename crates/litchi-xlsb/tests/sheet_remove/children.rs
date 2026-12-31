@@ -340,3 +340,71 @@ fn a_removed_table_drops_an_ordinary_import_but_not_power_query() {
         );
     }
 }
+
+#[test]
+fn deleting_texts_recounts_shared_uses_and_rebases_later_strings() {
+    use super::{Builder, builder};
+    use litchi_xlsb::cell_values::Reference;
+    let mut builder = Builder::new();
+    let mut old = builder::Worksheet::new("Old");
+    old.set_cell(0, 0, "private");
+    old.set_cell(1, 0, "common");
+    builder.add_worksheet(old);
+    let mut keep = builder::Worksheet::new("Keep");
+    for (row, value) in (0..).zip(["common", "common", "later"]) {
+        keep.set_cell(row, 0, value);
+    }
+    builder.add_worksheet(keep);
+    let source = builder.build().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("Old").unwrap();
+    let commit = edit.commit().unwrap();
+    let saved = commit.package().to_bytes().unwrap();
+    let after = Package::from_bytes(&saved).unwrap();
+    let mut cells = after
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(cells.remove(Reference::new(0, 0).unwrap()).unwrap());
+    assert!(!cells.commit().unwrap().patch().is_noop());
+    let strings = after.workbook().unwrap().shared_strings();
+    assert_eq!(strings.len(), 2);
+    assert_eq!(strings[0].text, "common");
+    assert_eq!(strings[1].text, "later");
+    let wire = commit
+        .patch()
+        .to_bytes(super::TransferLimits::DEFAULT)
+        .unwrap();
+    let patch = super::Patch::from_bytes(&wire, super::TransferLimits::DEFAULT, Default::default())
+        .unwrap();
+    assert_eq!(
+        source.apply(&patch).unwrap().package().to_bytes().unwrap(),
+        saved
+    );
+    let mut cells = after
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(
+        cells
+            .set_scalar(
+                Reference::new(2, 0).unwrap(),
+                litchi_xlsb::cell_values::Scalar::Text("edited".into())
+            )
+            .unwrap()
+    );
+    assert!(!cells.commit().unwrap().patch().is_noop());
+    assert_eq!(
+        after
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+}
