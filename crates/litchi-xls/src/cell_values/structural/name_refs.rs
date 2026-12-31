@@ -174,7 +174,8 @@ pub(in crate::cell_values) fn visit_links(
                         ObjSubrecord::ListBoxData(f) => scan(object_tokens(&f.formula)?)?,
                         // The formula comes first, so it is readable even when the
                         // list fields after it are not, as for AutoFilter arrows.
-                        ObjSubrecord::RawListBoxData { data, .. } => {
+                        ObjSubrecord::RawListBoxData { data, .. }
+                        | ObjSubrecord::Unknown { kind: 0x13, data } => {
                             scan(object_tokens(counted(data, 0, 2)?)?)?
                         },
                         // FtMacro and ObjLinkFmla use the subrecord length as cbFmla.
@@ -182,7 +183,6 @@ pub(in crate::cell_values) fn visit_links(
                             kind: 0x04 | 0x0e | 0x14,
                             data,
                         } => scan(object_tokens(data)?)?,
-                        ObjSubrecord::Unknown { kind: 0x13, .. } => return None,
                         _ => {},
                     }
                 }

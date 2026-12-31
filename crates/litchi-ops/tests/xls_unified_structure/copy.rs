@@ -233,3 +233,18 @@ fn copy_rebinds_names_in_rules_and_validations_and_respects_shadowing() {
         Some("99")
     );
 }
+#[test]
+fn copies_filter_arrows_with_empty_list_formulas() {
+    let source = open_owner(&test_data("../../biff8/filter-criteria.xls"), true);
+    let copy = source
+        .add(
+            "/",
+            NewNode::copy_from("/Orders").prop(Key::wire("name"), "Duplicate"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        property(&copy, "/Duplicate", "autoFilter").as_deref(),
+        Some("A1:C10")
+    );
+}
