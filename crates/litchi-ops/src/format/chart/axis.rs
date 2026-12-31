@@ -590,6 +590,17 @@ impl ChartEdit {
         spec.to_xml(external).ok()
     }
 
+    pub(crate) fn axis_title(&mut self, axis: &AxisSummary, title: Option<String>) -> Result<()> {
+        if axis.fixed_title && title != axis.title {
+            return Err(super::admission::unsupported(
+                "title",
+                "replace the linked or multi-run axis title in Office first",
+            ));
+        }
+        self.axis_titles.push((axis.id, title));
+        Ok(())
+    }
+
     pub(crate) fn set_axis(
         &mut self,
         axis: &AxisSummary,
@@ -597,12 +608,12 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         match key {
-            "title" => self.axis_titles.push((
-                axis.id,
+            "title" => self.axis_title(
+                axis,
                 value
                     .map(|s| s.to_string())
                     .filter(|s| !s.eq_ignore_ascii_case("none")),
-            )),
+            )?,
             "min" | "max" => self.axis_bound(
                 axis,
                 key == "max",
@@ -627,8 +638,8 @@ impl ChartEdit {
                 };
                 let change = parse(field, value)?;
                 if axis.kind.is_none() {
-                    if !matches!(change, Change::Visible(_))
-                        && !(axis.role == Role::Value
+                    if !(matches!(change, Change::Visible(_))
+                        || axis.role == Role::Value
                             && matches!(
                                 change,
                                 Change::Format(_)

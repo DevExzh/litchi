@@ -1724,6 +1724,7 @@ pub(crate) struct AxisSummary {
     pub(crate) id: u32,
     pub(crate) role: Role,
     pub(crate) title: Option<String>,
+    fixed_title: bool,
     /// The scaling minimum of a value axis.
     pub(crate) min: Option<f64>,
     /// The scaling maximum of a value axis.
@@ -1845,35 +1846,7 @@ impl Summary {
                 color: series.color.map(|color| color.to_string()),
             })
             .collect();
-        let axes = match spec.variant().kind {
-            Kind::Treemap | Kind::Sunburst => Vec::new(),
-            Kind::Funnel => vec![AxisSummary {
-                id: 0,
-                role: Role::Category,
-                title: spec.category_axis_title().map(str::to_owned),
-                min: None,
-                max: None,
-                kind: None,
-            }],
-            _ => vec![
-                AxisSummary {
-                    id: 0,
-                    role: Role::Category,
-                    title: spec.category_axis_title().map(str::to_owned),
-                    min: None,
-                    max: None,
-                    kind: None,
-                },
-                AxisSummary {
-                    id: 1,
-                    role: Role::Value,
-                    title: spec.value_axis_title().map(str::to_owned),
-                    min: spec.appearance().axis_min,
-                    max: spec.appearance().axis_max,
-                    kind: None,
-                },
-            ],
-        };
+        let axes = extended::axes(&spec);
         Self {
             variant: Some(spec.variant()),
             title: spec.title().map(str::to_owned),
@@ -1928,6 +1901,7 @@ impl Summary {
                     id: common.axis_id,
                     role,
                     title: title_text(common.title.as_ref()),
+                    fixed_title: false,
                     min: range.0,
                     max: range.1,
                     kind: Some(axis.axis_type()),

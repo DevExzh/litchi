@@ -759,10 +759,11 @@ impl Docx {
                     .get(child as usize)
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
                 let entry = shared::axis::resolve(key.as_str(), axis, &mut assigned)?;
-                entry.prepare(Operation::Set, value, |setter, scalar| {
-                    edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
-                        .map_err(|e| e.with_property_wire(key.as_str()))
-                })?;
+                entry
+                    .prepare(Operation::Set, value, |setter, scalar| {
+                        edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
+                    })
+                    .map_err(|e| e.with_property_wire(key.as_str()))?;
             }
         }
         Ok(edit)

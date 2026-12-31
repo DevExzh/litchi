@@ -5,6 +5,39 @@ use crate::node::Value;
 use litchi_drawingml::chart::chartex::Settings;
 use litchi_drawingml::chart::edit::formatting::{Area, Formatting};
 
+pub(super) fn axes(spec: &Spec) -> Vec<super::AxisSummary> {
+    use super::{AxisSummary, Kind, Role};
+    let kind = spec.variant().kind;
+    if matches!(kind, Kind::Treemap | Kind::Sunburst) {
+        return Vec::new();
+    }
+    let fixed = spec
+        .extended_settings()
+        .map_or([false; 2], |s| s.fixed_titles);
+    let mut axes = Vec::with_capacity(2);
+    axes.push(AxisSummary {
+        id: 0,
+        role: Role::Category,
+        title: spec.category_axis_title().map(str::to_owned),
+        fixed_title: fixed[0],
+        min: None,
+        max: None,
+        kind: None,
+    });
+    if kind != Kind::Funnel {
+        axes.push(AxisSummary {
+            id: 1,
+            role: Role::Value,
+            title: spec.value_axis_title().map(str::to_owned),
+            fixed_title: fixed[1],
+            min: spec.appearance().axis_min,
+            max: spec.appearance().axis_max,
+            kind: None,
+        });
+    }
+    axes
+}
+
 pub(super) fn value(spec: &Spec, field: Field) -> Option<Value<'static>> {
     let settings = spec.extended_settings()?;
     Some(match field {
@@ -64,6 +97,17 @@ pub(super) fn patch(
     if original != spec {
         if let Some(key) = refused {
             return Err(admission::cannot_rebuild(key));
+        }
+        if let Some(old) = original.extended_settings()
+            && old.linked_axis_without_run
+            && spec
+                .extended_text()
+                .is_some_and(|t| t.axis != old.text.axis)
+        {
+            return Err(admission::unsupported(
+                "axisFont",
+                "the linked axis title has no text run to style. Set its text in Office first",
+            ));
         }
         let key = if original.category_axis_title() != spec.category_axis_title() {
             "catTitle"

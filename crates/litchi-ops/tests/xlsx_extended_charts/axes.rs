@@ -68,6 +68,9 @@ fn authored_axes_replay_and_keep_both_intervals() {
             let chart = host.add(parent, node).unwrap();
             let file = open_bytes(chart.file.to_bytes().unwrap()).unwrap();
             let path = format!("{parent}/chart[1]");
+            if kind == "waterfall" {
+                check_warnings(&file, &path);
+            }
             let child = format!("{path}/axis[2]");
             let mut update = set(Props::from_wire([
                 ("visible", "false"),
@@ -206,25 +209,101 @@ fn clearing_excel_bounds_titles_and_visibility_restores_the_source_markup() {
     use litchi_ops::{PropValue::Null, props};
     let f = excel();
     let path = "/Sheet1/chart[1]/axis[2]";
-    let changed = f.set(path, props! {
-        Key::wire("title") => "Amount", Key::wire("min") => 1, Key::wire("max") => 32, Key::wire("visible") => false
-    }).unwrap();
-    let back = changed.set(path, props! {
-        Key::wire("visible") => true, Key::wire("max") => Null, Key::wire("min") => Null, Key::wire("title") => Null
-    }).unwrap();
+    let changed = f
+        .set(
+            path,
+            props! {
+                Key::wire("title") => "Amount",
+                Key::wire("min") => 1,
+                Key::wire("max") => 32,
+                Key::wire("visible") => false
+            },
+        )
+        .unwrap();
+    let back = changed
+        .set(
+            path,
+            props! {
+                Key::wire("visible") => true,
+                Key::wire("max") => Null,
+                Key::wire("min") => Null,
+                Key::wire("title") => Null
+            },
+        )
+        .unwrap();
     assert_eq!(source::xml(&back), source::xml(&f));
 }
 
 #[test]
 fn source_linked_number_format_becomes_explicit_even_when_the_codes_match() {
     let linked = source::alter(&excel(), source::PART, |s| {
-        s.replace(
-        "<cx:majorGridlines /><cx:tickLabels />",
-        r#"<cx:majorGridlines /><cx:tickLabels /><cx:numFmt formatCode="0.00" sourceLinked="1"/>"#
-    )
+        let labels = "<cx:majorGridlines /><cx:tickLabels />";
+        let fmt = r#"<cx:numFmt formatCode="0.00" sourceLinked="1"/>"#;
+        s.replace(labels, &format!("{labels}{fmt}"))
     });
     let change = set(Props::from_wire([("axisNumFmt", "0.00")]));
     let updated = linked.apply(&change).unwrap();
     assert!(source::xml(updated.file()).contains(r#"sourceLinked="0""#));
     assert!(!updated.file().apply(&change).unwrap().value().changed);
+}
+
+fn check_warnings(file: &File, path: &str) {
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (target, good, bad) in [
+        (
+            path.to_owned(),
+            ("axisVisible", "true"),
+            ("CaTAxisVisible", "false"),
+        ),
+        (
+            path.to_owned(),
+            ("catAxisVisible", "false"),
+            ("AxISVisible", "true"),
+        ),
+        (
+            format!("{path}/axis[1]"),
+            ("visible", "true"),
+            ("MiNOrUnit", "3"),
+        ),
+    ] {
+        let mut item = set(Props::from_wire([good, bad]));
+        item.path = Some(target.into());
+        assert_eq!(
+            file.apply(&item).unwrap_err().code(),
+            Code::UnsupportedProperty
+        );
+        let edit = file.apply_with(&item, &options).unwrap();
+        assert_eq!(edit.value().warnings[0].property_wire(), Some(bad.0));
+        assert_eq!(axis(edit.file(), path, "catAxisVisible"), good.1);
+    }
+}
+
+#[test]
+fn linked_value_title_does_not_block_the_category_title() {
+    let linked = source::alter(&excel(), source::PART, |s| {
+        let title = "<cx:title><cx:tx><cx:txData><cx:f>Sheet1!A1</cx:f><cx:v>Cost</cx:v></cx:txData></cx:tx></cx:title>";
+        s.replace(
+            "<cx:majorGridlines />",
+            &format!("{title}<cx:majorGridlines />"),
+        )
+    });
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for fields in [
+        [("catTitle", "Year"), ("vTitle", "Amount")],
+        [("vTitle", "Amount"), ("catTitle", "Year")],
+    ] {
+        let item = set(Props::from_wire(fields));
+        let edit = linked.apply_with(&item, &options).unwrap();
+        assert_eq!(edit.value().warnings.len(), 1);
+        assert_eq!(edit.value().warnings[0].property_wire(), Some("vTitle"));
+        assert_eq!(read(edit.file(), "catTitle"), "Year");
+        assert!(source::xml(edit.file()).contains("<cx:f>Sheet1!A1</cx:f>"));
+    }
+    let item = set(Props::from_wire([
+        ("axisMin", "1"),
+        ("AxisFONT", "12:112233"),
+    ]));
+    let edit = linked.apply_with(&item, &options).unwrap();
+    assert_eq!(edit.value().warnings[0].property_wire(), Some("AxisFONT"));
+    assert_eq!(read(edit.file(), "axisMin"), "1");
 }

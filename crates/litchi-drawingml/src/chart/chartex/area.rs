@@ -19,6 +19,10 @@ pub struct Settings {
     pub hidden: [bool; 2],
     /// Whether Excel takes the value axis format from the source cells.
     pub linked_number_format: bool,
+    /// Category and value axis titles whose text depends on a formula or multiple runs.
+    pub fixed_titles: [bool; 2],
+    /// A linked axis title has no text run that can be styled without replacing its formula.
+    pub linked_axis_without_run: bool,
     // Positive finite values have a unique bit representation, preserving Eq.
     minor_unit: Option<u64>,
     /// The title follows a cell formula and cannot safely be replaced by a literal run.

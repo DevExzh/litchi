@@ -465,11 +465,12 @@ fn admit_set(
                     .find(|axis| axis.id == *id)
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
                 let entry = shared::axis::resolve(key.as_str(), axis, &mut assigned)?;
-                entry.prepare(Operation::Set, value, |setter, scalar| {
-                    charge(&scalar)?;
-                    edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
-                        .map_err(|e| e.with_property_wire(key.as_str()))
-                })?;
+                entry
+                    .prepare(Operation::Set, value, |setter, scalar| {
+                        charge(&scalar)?;
+                        edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
+                    })
+                    .map_err(|e| e.with_property_wire(key.as_str()))?;
             },
         }
     }
