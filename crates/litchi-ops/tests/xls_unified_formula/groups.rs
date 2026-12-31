@@ -476,3 +476,34 @@ fn conflicting_content_and_invalid_inputs_fail_in_either_order() {
         }
     }
 }
+
+/// Excel refuses to open a worksheet whose cache of formula cells (`EntExU2`)
+/// lists a cell among the results of a what-if table.
+#[test]
+fn a_what_if_table_never_covers_a_cell_in_the_formula_cache() {
+    // One cached entry of Sheet1. Its cell is H6: row index 5, column index 7.
+    let listed = [2, 0, 5, 0, 1, 0, 9, 9, 7, 0, 0, 0];
+    let lists_h6 = |bytes: &[u8]| bytes.windows(listed.len()).any(|w| w == listed);
+    let book = open_owner(GROUPS, false);
+    assert!(lists_h6(GROUPS));
+
+    let mut over = BatchItem::new("set");
+    over.path = Some("/Sheet1/H6:H7".into());
+    over.props = Some(Props::new().with(Key::wire("formula"), "TABLE(,A20)"));
+    // Two new columns move this table from F5:F6 onto H6.
+    let mut beside = over.clone();
+    beside.path = Some("/Sheet1/F5:F6".into());
+    let mut column = BatchItem::new("add");
+    column.parent = Some("/Sheet1".into());
+    column.kind = Some("column".into());
+    column.props = Some(Props::new().with(Key::wire("name"), "A"));
+
+    for items in [vec![over], vec![beside, column.clone(), column]] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changed = book.batch(items.clone(), mode).unwrap();
+            assert!(!lists_h6(&changed.file().to_bytes().unwrap()));
+            let undone = changed.patch().inverse().apply(changed.file()).unwrap();
+            assert_eq!(undone.to_bytes().unwrap(), GROUPS);
+        }
+    }
+}

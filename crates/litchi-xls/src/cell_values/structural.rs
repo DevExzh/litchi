@@ -260,6 +260,7 @@ pub(crate) use band::{Band, shift_cells};
 mod edge_history;
 #[cfg(test)]
 mod edge_tests;
+mod entry_cache;
 use edge_history::Cursor as EdgeCursor;
 pub(super) use edge_history::History;
 mod pivots;
@@ -2810,6 +2811,7 @@ fn rebuild_sheet(
     }
     apply_row_layout(&mut rows, layout)?;
     patch_row_extents(&mut rows)?;
+    let tables = entry_cache::Tables::new(worksheet, &records, &rows)?;
 
     // Without INDEX, the records from DEFCOLWIDTH on stand where the
     // records after INDEX stand.
@@ -2995,7 +2997,9 @@ fn rebuild_sheet(
     }
     result.extend_from_slice(&between);
     result.extend_from_slice(&new_rows);
+    let tail = result.len();
     result.extend_from_slice(&worksheet[row_table_end..]);
+    tables.settle(&mut result[tail..])?;
     // Anchors that keep their place are checked against the sizes one
     // shift predicts, so a batch with several shifts or with row and column
     // layout changes keeps refusing them.
