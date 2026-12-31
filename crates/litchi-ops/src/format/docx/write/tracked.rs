@@ -114,12 +114,15 @@ impl Docx {
         &self,
         editor: DocxEditor,
         targets: &[Target],
-        assignments: &[Assignment<'_>],
+        (assignments, runs): (&[Assignment<'_>], Option<&[Assignment<'_>]>),
         command: bool,
         budget: usize,
         meta: &Metadata,
     ) -> Result<Commit> {
         validate(assignments, meta)?;
+        if let Some(runs) = runs {
+            validate(runs, meta)?;
+        }
         let mut work = WorkEdit::from(editor)?;
         let mut paths = Vec::with_capacity(targets.len());
         let source = both!(&work, |e| e.source())?;
@@ -168,7 +171,12 @@ impl Docx {
         {
             for (target, path) in targets.iter().zip(&paths) {
                 if matches!(path, Owner::Element(_)) {
-                    for assignment in assignments {
+                    let keys = if target.kind == TargetKind::Run {
+                        runs.unwrap_or(assignments)
+                    } else {
+                        assignments
+                    };
+                    for assignment in keys {
                         work.apply_with_policy(target, assignment, command)?;
                     }
                 }
@@ -186,9 +194,8 @@ impl Docx {
                     source,
                     &projected,
                     &paths,
-                    assignments,
-                    targets[0].kind,
-                    command,
+                    runs.unwrap_or(assignments),
+                    command && (runs.is_some() || targets[0].kind == TargetKind::Run),
                 )
             },
         )
@@ -201,11 +208,11 @@ fn render(
     projected: &litchi_docx::document::Snapshot,
     paths: &[Owner],
     assignments: &[Assignment<'_>],
-    kind: TargetKind,
     command: bool,
 ) -> Result<Vec<(Range<usize>, Vec<u8>)>> {
     let xml = source.xml_bytes();
     let mut edits = Vec::new();
+    let mut paragraph = 0..0;
     for path in paths {
         let changed;
         let (range, new) = match path {
@@ -216,12 +223,8 @@ fn render(
             Owner::Wrapped(range) => {
                 let scope = InScopeNamespaces::at_offset(xml, range.start, &Default::default())
                     .map_err(litchi_docx::Error::from)?;
-                let Some(bytes) = wrapped::edit_run(
-                    &xml[range.clone()],
-                    &scope,
-                    assignments,
-                    command && kind == TargetKind::Run,
-                )?
+                let Some(bytes) =
+                    wrapped::edit_run(&xml[range.clone()], &scope, assignments, command)?
                 else {
                     continue;
                 };
@@ -229,9 +232,20 @@ fn render(
                 (range.clone(), changed.as_slice())
             },
         };
+        // The paragraph writer also tracks the changes of direct runs.
+        if paragraph.contains(&range.start) {
+            if matches!(path, Owner::Wrapped(_)) {
+                return Err(element::refusal(
+                    "track a wrapped run separately from its paragraph",
+                ));
+            }
+            continue;
+        }
         let old = &xml[range.clone()];
         if old != new {
-            let bytes = if kind == TargetKind::Paragraph && matches!(path, Owner::Element(_)) {
+            let bytes = if matches!(path, Owner::Element(p) if matches!(p.steps().last(), Some(ElementStep::Paragraph(_))))
+            {
+                paragraph = range.clone();
                 writer.paragraph(range.start, old, new)?
             } else {
                 let mut out = Vec::new();
@@ -249,23 +263,31 @@ impl Docx {
         editor: DocxEditor,
         nodes: &[Node<'_>],
         props: &Props<'_>,
+        runs: Option<&[Assignment<'_>]>,
         budget: usize,
         meta: &Metadata,
     ) -> Result<Commit> {
-        let kind = if nodes[0].kind == Kind::Run {
+        let kind = if runs.is_none() && nodes[0].kind == Kind::Run {
             TargetKind::Run
         } else {
             TargetKind::Paragraph
         };
         let mut assignments = admit_assignments(kind, props)?;
         validate(&assignments, meta)?;
+        if let Some(runs) = runs {
+            validate(runs, meta)?;
+        }
         self.resolve_effects(nodes, &mut assignments, None)?;
         self.resolve_style_names(&mut assignments)?;
         meta.in_story(self, editor, nodes, budget, &mut |tree, context| {
             let mut paths = Vec::new();
             let mut substitutions = Vec::new();
             'targets: for n in nodes {
-                if let [a] = &assignments[..]
+                let (kind, assignments) = match (n.kind, runs) {
+                    (Kind::Run, Some(runs)) => (TargetKind::Run, runs),
+                    _ => (kind, &assignments[..]),
+                };
+                if let [a] = assignments
                     && a.setter().is_text()
                     && let Some(text) = a.value.as_text()
                     && super::super::props::text(n)?.as_deref() == Some(text)
@@ -303,7 +325,7 @@ impl Docx {
                         path = path.child(step);
                     }
                 }
-                for assignment in &assignments {
+                for assignment in assignments {
                     if let Err(error) = apply_story(tree, &path, kind, assignment) {
                         if kind == TargetKind::Paragraph
                             && assignment.setter().is_text()
@@ -364,8 +386,7 @@ impl Docx {
                         tree.source(),
                         tree.projected(),
                         &paths,
-                        &assignments,
-                        kind,
+                        runs.unwrap_or(&assignments),
                         false,
                     )?;
                     for (story, replacements) in &substitutions {
