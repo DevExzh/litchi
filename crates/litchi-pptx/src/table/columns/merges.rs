@@ -1,17 +1,17 @@
 //! Rebuild only merges intersected by a row or column insertion or deletion.
-use super::{Change, Grid, Merge, Range, Result, set_attributes, span_value};
+use super::{Change, Grid, Merge, Range, Result};
 use crate::Error;
 use litchi_core::edit::RefusalKind;
 
 impl Merge {
     pub(crate) fn write_tag(self, tag: &[u8]) -> Vec<u8> {
-        set_attributes(
+        litchi_opc::xml_attributes::start_tag::set_numbers(
             tag,
-            &[
-                (b"gridSpan", span_value(self.grid_span)),
-                (b"rowSpan", span_value(self.row_span)),
-                (b"hMerge", self.h_merge.then(|| "1".into())),
-                (b"vMerge", self.v_merge.then(|| "1".into())),
+            &mut [
+                (b"gridSpan", (self.grid_span > 1).then_some(self.grid_span)),
+                (b"rowSpan", (self.row_span > 1).then_some(self.row_span)),
+                (b"hMerge", self.h_merge.then_some(1)),
+                (b"vMerge", self.v_merge.then_some(1)),
             ],
         )
     }

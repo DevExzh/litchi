@@ -64,7 +64,7 @@ fn insert_and_remove_keep_unselected_text_and_shape_ids() {
 }
 
 #[test]
-fn merge_requires_empty_covered_cells_and_repeats_exactly() {
+fn merge_joins_covered_cells_and_repeats_exactly() {
     let original = source();
     let merge = |at| Merge {
         row: Position::new(at),
@@ -75,7 +75,6 @@ fn merge_requires_empty_covered_cells_and_repeats_exactly() {
     let target = Target::new(Position::new(0), Position::new(1));
     let mut edit = original.edit().unwrap();
     for change in [
-        merge(0),
         merge(2),
         InsertColumn(Position::new(4)),
         RemoveRow(Position::new(3)),
@@ -83,6 +82,14 @@ fn merge_requires_empty_covered_cells_and_repeats_exactly() {
         assert!(edit.change_table(target, change).is_err());
     }
     assert!(edit.commit().unwrap().patch().is_noop());
+    let populated = apply(&original, merge(0));
+    let reader = populated.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let table = slide.shapes().unwrap()[1].as_table().unwrap();
+    assert_eq!(
+        table.cell(0, 0).unwrap().replace('\r', "\n"),
+        "Row 0\nCol 1\nRow 1"
+    );
     let merged = apply(&original, merge(1));
     let reader = merged.presentation().unwrap();
     let slide = reader.slide_at(0).unwrap().unwrap();
