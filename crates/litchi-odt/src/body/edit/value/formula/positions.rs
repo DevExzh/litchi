@@ -12,6 +12,7 @@ pub(in crate::body::edit::value) struct Positions<'a> {
     grid: &'a Grid,
     destinations: Vec<Option<Address>>,
     renamed: Vec<bool>,
+    unresolved: Vec<bool>,
     single: Option<(usize, usize, GridEdit)>,
     blank: bool,
     copy: Option<(usize, usize, usize)>,
@@ -29,6 +30,7 @@ impl<'a> Positions<'a> {
             grid,
             destinations: vec![None; grid.cells.len()],
             renamed: Vec::new(),
+            unresolved: Vec::new(),
             single: None,
             blank: false,
             copy: None,
@@ -42,9 +44,24 @@ impl<'a> Positions<'a> {
                         && v.as_deref() != source.raw_attribute(*ns, key).as_deref()
                 })
             }));
+            map.unresolved
+                .push(edit.is_some_and(|e| matches!(e.replacement, Some(Replacement::Remove))));
             if let Some((id, parent, action)) = edits.grid
                 && id == source.id()
             {
+                // A repeated source has several destinations for one NodeId.
+                // Do not silently choose one copy for an existing link.
+                map.unresolved[table] =
+                    source
+                        .children()
+                        .filter(|n| n.kind() == Kind::Row)
+                        .any(|r| {
+                            r.start_tag().contains("number-rows-repeated")
+                                || r.children().any(|c| {
+                                    c.kind() == Kind::Cell
+                                        && c.start_tag().contains("number-columns-repeated")
+                                })
+                        });
                 if parent != id {
                     let index = source
                         .children()
@@ -63,7 +80,7 @@ impl<'a> Positions<'a> {
                         }
                     }
                 }
-            } else if !edit.is_some_and(|e| matches!(e.replacement, Some(Replacement::Remove))) {
+            } else if !map.unresolved[table] {
                 map.rows(body, edits, table, source);
             }
         }
@@ -170,9 +187,24 @@ impl<'a> Positions<'a> {
             let Some((reference, _)) = token.split_once('>') else {
                 continue;
             };
-            let Some([a, b]) = grid.points(here, reference) else {
+            // Writer continues to move the surviving end of a broken range.
+            let partial;
+            let missing_first = reference.contains("?:");
+            let missing_last = reference.ends_with(":?");
+            let target = if missing_first {
+                partial = reference.replacen("?:", "", 1);
+                &partial
+            } else {
+                reference.strip_suffix(":?").unwrap_or(reference)
+            };
+            let Some([a, b]) = grid.points(here, target) else {
                 continue;
             };
+            if self.unresolved[a.table] {
+                valid = false;
+                continue;
+            }
+            valid &= !missing_first && !missing_last;
             let (Some(first), Some(last)) = (grid.cell(a), grid.cell(b)) else {
                 continue;
             };
@@ -233,14 +265,14 @@ impl<'a> Positions<'a> {
                 out.push_str(name);
                 out.push('.');
             }
-            point(&mut out, left);
+            point(&mut out, left.filter(|_| !missing_first));
             if let Some((_, tail)) = reference.split_once(':') {
                 out.push(':');
                 if tail.contains('.') {
                     out.push_str(name);
                     out.push('.');
                 }
-                point(&mut out, right);
+                point(&mut out, right.filter(|_| !missing_last));
             }
             cursor = start + reference.len();
         }

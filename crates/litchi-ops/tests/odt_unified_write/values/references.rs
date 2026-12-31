@@ -122,21 +122,22 @@ fn renaming_a_table_only_invalidates_named_references() {
 }
 
 #[test]
-fn inserting_a_blank_preserves_a_sum_but_changes_a_mean_and_its_readers() {
+fn inserting_a_blank_only_invalidates_aggregates_that_can_change_and_their_readers() {
     use litchi_ops::{NewNode, Placement};
     let total = "/body/tbl[1]/tr[2]/tc[1]";
     let second = "/body/tbl[1]/tr[2]/tc[2]";
     let remote = "/body/tbl[2]/tr[1]/tc[1]";
-    for operation in ["SUM", "MEAN"] {
+    for (operation, values, keep) in [
+        ("SUM", ["30", "60", "120"], true),
+        ("MEAN", ["15", "30", "60"], false),
+        ("MIN", ["10", "20", "40"], false),
+        ("MAX", ["20", "40", "80"], true),
+    ] {
         let xml = super::flat_xml(&super::linked())
-            .replace("SUM &lt;A1:B1", &format!("{operation} &lt;B1:A1"));
-        let xml = if operation == "MEAN" {
-            xml.replace("30", "15")
-                .replace("60", "30")
-                .replace("120", "60")
-        } else {
-            xml
-        };
+            .replace("SUM &lt;A1:B1", &format!("{operation} &lt;B1:A1"))
+            .replace("30", values[0])
+            .replace("60", values[1])
+            .replace("120", values[2]);
         let file = super::super::open_bytes(xml.into_bytes()).unwrap();
         let add = NewNode::wire("column").at(Placement::before("/body/tbl[1]/col[2]").unwrap());
         let file = file.add("/body/tbl[1]", add).unwrap().file;
@@ -145,11 +146,8 @@ fn inserting_a_blank_preserves_a_sum_but_changes_a_mean_and_its_readers() {
         let shifted = "/body/tbl[1]/tr[2]/tc[3]";
         check(&file, shifted, &[("formula", "<A2>*2")]);
         check(&file, remote, &[("formula", "<T.C2>*2")]);
-        for (path, value) in [(total, "30"), (shifted, "60"), (remote, "120")] {
-            assert_eq!(
-                prop(&file, path, "value").as_deref(),
-                (operation == "SUM").then_some(value)
-            );
+        for (path, value) in [total, shifted, remote].into_iter().zip(values) {
+            assert_eq!(prop(&file, path, "value").as_deref(), keep.then_some(value));
         }
         let restored = file.remove("/body/tbl[1]/col[2]").unwrap();
         check(&restored, second, &[("formula", "<A2>*2")]);
@@ -254,4 +252,24 @@ fn copied_formulas_use_relative_rows_and_keep_external_links_absolute() {
         "/body/tbl[2]/tr[2]/tc[1]",
         &[("formula", "<T.B2>*2"), ("value", "120")],
     );
+}
+
+#[test]
+fn a_missing_corner_does_not_freeze_the_other_end_of_a_range() {
+    use litchi_ops::{NewNode, Placement};
+    let table = "/body/tbl[1]";
+    let remote = "/body/tbl[2]/tr[1]/tc[1]";
+    let xml = super::flat_xml(&super::linked()).replace("&lt;T.B2&gt;*2", "SUM &lt;T.A1:B1&gt;");
+    let src = super::super::open_bytes(xml.into_bytes()).unwrap();
+    let deleted = src.remove("/body/tbl[1]/col[1]").unwrap();
+    check(
+        &deleted,
+        remote,
+        &[("formula", "SUM <T.?:A1>"), ("text", "")],
+    );
+    let moved = deleted
+        .add(table, NewNode::wire("column").at(Placement::Start))
+        .unwrap()
+        .file;
+    check(&moved, remote, &[("formula", "SUM <T.?:B1>"), ("text", "")]);
 }
