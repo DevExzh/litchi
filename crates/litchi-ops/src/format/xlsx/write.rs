@@ -588,8 +588,8 @@ impl PreparedCells {
         })
     }
 
-    pub(super) fn clears_payload(&self) -> bool {
-        matches!(self.operation.payload, Some(CellOperation::Clear))
+    pub(super) fn has_payload(&self) -> bool {
+        self.operation.payload.is_some()
     }
 
     pub(super) fn target_count(&self) -> usize {

@@ -154,11 +154,11 @@ pub(super) fn try_set_merge(
         let source = file.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         let dropped = apply_merge_targets(
-            file,
             &mut edit,
             &resolved,
             prepared_cells.as_ref(),
             sheet_assignments.as_ref(),
+            merge,
         )?;
         if let Some(mut cells) = prepared_cells {
             cells.apply_checked(file, &source, props, &mut edit)?;
@@ -167,14 +167,25 @@ pub(super) fn try_set_merge(
             apply_sheet_assignments(file, &mut edit, &resolved.sheet_positions, &assignments)?;
         }
         let native = edit.commit().map_err(|error| {
-            if command
-                && (matches!(error, xlsx::Error::MergeEditBlocked { .. })
-                    || (!dropped.is_empty() && matches!(error, xlsx::Error::EditBlocked { .. })))
-            {
-                return property_error(
-                    native_error(error).caused_by_argument(Code::UnsupportedProperty),
-                    merge,
-                );
+            if command {
+                let blocked = match &error {
+                    xlsx::Error::MergeEditBlocked { .. } => true,
+                    xlsx::Error::EditBlocked { sheet, address, .. } => {
+                        dropped.iter().any(|(target, at)| {
+                            at == address && super::node::sheet_name(file, target.sheet) == sheet
+                        })
+                    },
+                    _ => false,
+                };
+                if blocked {
+                    return merge_refusal(error, merge);
+                }
+                if matches!(error, xlsx::Error::EditBlocked { .. }) {
+                    return super::write::payload_error(
+                        native_error(error).caused_by_argument(Code::UnsupportedProperty),
+                        props,
+                    );
+                }
             }
             super::write::payload_error(native_error(error), props)
         })?;
@@ -184,8 +195,11 @@ pub(super) fn try_set_merge(
             && !dropped.is_empty()
         {
             warnings.push(
-                property_error(Error::new(Code::UnsupportedElement, dropped), merge)
-                    .with_item(index),
+                property_error(
+                    Error::new(Code::UnsupportedElement, loss_message(file, &dropped)),
+                    merge,
+                )
+                .with_item(index),
             );
         }
         Ok(Some(commit))
@@ -590,16 +604,46 @@ fn contains_range(outer: Rect, inner: Rect) -> bool {
         && inner_end_column <= outer_end_column
 }
 
+fn merge_refusal(error: xlsx::Error, key: &Key<'_>) -> Error {
+    let error = native_error(error);
+    match error.code() {
+        Code::UnsupportedCapability | Code::UnsupportedProperty | Code::DocumentProtected => {
+            property_error(error.caused_by_argument(Code::UnsupportedProperty), key)
+        },
+        _ => error,
+    }
+}
+
+fn loss_message(file: &Xlsx, dropped: &[(MergeTarget, xlsx::Address)]) -> String {
+    let mut message = String::new();
+    for group in dropped.chunk_by(|a, b| a.0 == b.0) {
+        let (target, address) = group[0];
+        if !message.is_empty() {
+            message.push_str(". ");
+        }
+        let name = super::node::sheet_name(file, target.sheet);
+        let range = target.range;
+        let _ = write!(
+            message,
+            "Merging {name}!{range} cleared the contents of {address}"
+        );
+        for (_, address) in &group[1..] {
+            let _ = write!(message, ", {address}");
+        }
+    }
+    message
+}
+
 fn apply_merge_targets(
-    file: &Xlsx,
     edit: &mut xlsx::workbook::Edit,
     resolved: &ResolvedTargets<'_>,
     cells: Option<&PreparedCells>,
     sheets: Option<&SheetAssignments>,
-) -> Result<String> {
+    merge: &Key<'_>,
+) -> Result<Vec<(MergeTarget, xlsx::Address)>> {
     let targets = &resolved.targets;
     let mut count = targets.len();
-    let mut dropped = String::new();
+    let mut dropped = Vec::new();
     let mut index = 0;
     while index < targets.len() {
         let sheet = targets[index].sheet;
@@ -615,7 +659,6 @@ fn apply_merge_targets(
             // retain the native refusal when another cell contains data.
             let range = target.range;
             if resolved.command && resolved.mode.adds() {
-                let mut first = true;
                 // add_ranges pins this grid. Never expand an empty rectangle.
                 for (address, cell) in resolved.grids[&sheet].cells(range)? {
                     if address == range.start() || !super::node::has_content(cell) {
@@ -627,7 +670,9 @@ fn apply_merge_targets(
                                 .selected
                                 .contains(&SelectedNode::Cell { sheet, address }))
                     {
-                        if cells.clears_payload() {
+                        // Let an explicit payload read the original value. A
+                        // nonempty result conflicts with the merge at commit.
+                        if cells.has_payload() {
                             continue;
                         }
                     } else {
@@ -640,20 +685,11 @@ fn apply_merge_targets(
                             resolved.limits,
                         )?;
                     }
-                    worksheet.clear(address).map_err(native_error)?;
-                    if first {
-                        if !dropped.is_empty() {
-                            dropped.push_str(". ");
-                        }
-                        let name = super::node::sheet_name(file, sheet);
-                        let _ = write!(
-                            dropped,
-                            "Merging {name}!{range} cleared the contents of {address}"
-                        );
-                        first = false;
-                    } else {
-                        let _ = write!(dropped, ", {address}");
-                    }
+                    dropped.try_reserve(1).map_err(allocation)?;
+                    worksheet
+                        .clear(address)
+                        .map_err(|e| merge_refusal(e, merge))?;
+                    dropped.push((*target, address));
                 }
             }
             if resolved.mode.adds() {

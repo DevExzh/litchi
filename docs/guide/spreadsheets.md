@@ -461,7 +461,8 @@ positions so the extension stays attached to its owner.
 
 Set `merge=true` on a range such as `/Sheet1/A1:C2` to keep the top-left
 cell and clear the other values and formulas. The CLI and batch commands
-list the cleared cells in a warning. Cell formatting stays in place.
+list the cleared cells in a warning. When cells are cleared, the CLI
+saves the workbook and exits 9. Cell formatting stays in place.
 In Rust, use `File::apply` to receive the warning. Direct `File::set` and
 `Edit::set` calls require the other cells to be empty.
 

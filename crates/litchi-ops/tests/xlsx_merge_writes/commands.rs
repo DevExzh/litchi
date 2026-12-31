@@ -93,7 +93,7 @@ fn staged_values_are_cleared_once_and_undo_restores_the_exact_package() {
     let file = open_owner(&fixture(), false);
     let add = set(CELL_B1, Props::new().with(Key::wire("value"), "staged"));
     let join = merge(RANGE_A1_B2, true);
-    let split = merge(RANGE_A1_B2, false);
+    let split = merge(CELL_B1, false);
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
         let done = file
@@ -182,4 +182,68 @@ fn only_stored_payloads_consume_extra_merge_targets() {
     open_owner(&sparse_fixture(), false)
         .apply_with(merge("/sheet[1]/A1:XFD1048576", true), &opts)
         .unwrap();
+}
+
+#[test]
+fn refusal_names_the_assignment_that_touches_the_unknown_cell() {
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (unknown, refused) in [("A1", "VaLuE"), ("B1", "MeRgE")] {
+        let mut package = litchi_xlsx::Package::from_bytes(&follower_fixture())
+            .unwrap()
+            .into_plain_opc();
+        let sheet = package
+            .get_part_mut(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+            .unwrap();
+        let xml = std::str::from_utf8(sheet.blob()).unwrap();
+        let start = xml.find(&format!(r#"<c r="{unknown}""#)).unwrap();
+        let end = start + xml[start..].find("</c>").unwrap() + 4;
+        let mut xml = xml.to_string();
+        xml.replace_range(
+            start..end,
+            &format!(r#"<c r="{unknown}" t="future"><v>42</v></c>"#),
+        );
+        sheet.set_blob(xml.into_bytes());
+        let mut bytes = Vec::new();
+        package.write_to(&mut bytes).unwrap();
+        let file = open_owner(&bytes, false);
+        let item = set(
+            CELL_A1,
+            Props::new()
+                .with(Key::wire("MeRgE"), "A1:B1")
+                .with(Key::wire("VaLuE"), "new"),
+        );
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.property_wire(), Some(refused), "{error}");
+        let changed = file.apply_with(&item, &options).unwrap();
+        assert_eq!(changed.value().warnings[0].property_wire(), Some(refused));
+        if unknown == "B1" {
+            assert_eq!(text(changed.file(), CELL_A1), "new");
+            assert_eq!(cell_property(changed.file(), CELL_A1, "merge"), None);
+        } else {
+            assert_eq!(
+                cell_property(changed.file(), CELL_A1, "merge").as_deref(),
+                Some("A1:B1")
+            );
+            assert_eq!(changed.value().warnings.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_protected_merge_does_not_block_an_independent_tab_rename() {
+    let book = open_owner(&follower_fixture(), false)
+        .set(SHEET, props! {Key::wire("protect") => true})
+        .unwrap();
+    let command = set(
+        SHEET,
+        Props::new()
+            .with(Key::wire("mErGe"), "A1:B1")
+            .with(Key::wire("name"), "Data"),
+    );
+    let result = book
+        .apply_with(command, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(result.value().warnings[0].property_wire(), Some("mErGe"));
+    assert_eq!(text(result.file(), "/Data/B1"), "follower");
 }
