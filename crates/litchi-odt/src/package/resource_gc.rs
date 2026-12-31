@@ -312,7 +312,18 @@ pub(crate) fn plan_for(
         .cloned()
         .collect::<BTreeSet<_>>();
 
-    let policy = document.protection()?;
+    // Word writes a self-closing office:document-settings. A frame
+    // removal only needs the policy if there are configuration items.
+    let policy = if removing_frames && archive.has_file(crate::constants::ODF_SETTINGS) {
+        let settings = archive.get_file(crate::constants::ODF_SETTINGS)?;
+        if memchr::memmem::find(&settings, b"config-item").is_some() {
+            crate::protection::parse_package(&settings)?
+        } else {
+            crate::protection::Policy::default()
+        }
+    } else {
+        document.protection()?
+    };
     // Writer serializes disabled protection and an empty key. A standalone
     // cleanup still requires the complete absence of policy metadata.
     let protected = if removing_frames {

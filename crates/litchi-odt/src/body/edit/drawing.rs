@@ -335,6 +335,20 @@ pub(super) fn publish(media: Option<Box<Pictures>>, bytes: Vec<u8>) -> Result<Ve
 }
 
 impl Node<'_> {
+    #[doc(hidden)]
+    pub fn has_embedded_object(self) -> bool {
+        let content = &self.body.content()[self.content_range()];
+        content.contains(":object")
+            && direct_children(content).is_ok_and(|children| {
+                children.iter().any(|(name, _)| {
+                    matches!(
+                        self.body.prefixes().resolve(name.as_bytes()),
+                        Some((Ns::Draw, b"object" | b"object-ole"))
+                    )
+                })
+            })
+    }
+
     pub(crate) fn object_paths(self) -> Result<Vec<(String, bool)>> {
         let content = &self.body.content()[self.content_range()];
         let p = self.body.prefixes();

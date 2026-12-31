@@ -104,6 +104,7 @@ fn example(extra: &str, preview: &str, media: &str) -> File {
         r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="Obj100" manifest:media-type="application/vnd.sun.star.oleobject"/><manifest:file-entry manifest:full-path="{preview}" manifest:media-type="{media}"/></manifest:manifest>"#
     );
     let mut archive = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    let settings = br#"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.4"/>"#;
     for (name, bytes) in [
         ("mimetype", mime.as_bytes()),
         (
@@ -111,8 +112,16 @@ fn example(extra: &str, preview: &str, media: &str) -> File {
             content.replace("DUPLICATE", &frame).as_bytes(),
         ),
         ("META-INF/manifest.xml", manifest.as_bytes()),
+        ("settings.xml", settings.as_slice()),
         ("Obj100", b"payload"),
-        (preview, b"preview"),
+        (
+            preview,
+            if media == "image/png" {
+                include_bytes!("../../../test-data/equations/x-squared.png").as_slice()
+            } else {
+                b"preview"
+            },
+        ),
         ("opaque", b"other"),
     ] {
         archive.write_stored(name, bytes).unwrap();
@@ -182,6 +191,17 @@ fn pictures_preview_is_pruned_and_ambiguous_frame_is_kept() {
     let path = "/body/ole[1]";
     let picture = "Pictures/preview.png";
     let file = example("", picture, "image/png");
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("embedded ODT object"))
+    );
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    );
     let removed = remove(&file, path);
     let archive = OwnedPackage::from_bytes(removed.to_bytes().unwrap()).unwrap();
     assert!(!archive.has_file(picture).unwrap());
