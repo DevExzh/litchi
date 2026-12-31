@@ -256,6 +256,21 @@ impl Input {
                 self.settings,
             )
             .map_err(|e| {
+                if let litchi_ppt::package::edit::Error::Native(
+                    litchi_ppt::slide_order::Error::Refused(
+                        litchi_ppt::slide_order::Refusal::UnsupportedElement {
+                            element: "media playback",
+                            reason,
+                        },
+                    ),
+                ) = &e
+                {
+                    return error(
+                        Code::UnsupportedProperty,
+                        reason,
+                        self.playback.as_deref().unwrap_or(&self.key),
+                    );
+                }
                 let err = native_edit_error(e);
                 if err.property_wire() == Some("src") && self.source.is_none() {
                     err.with_property_wire(self.playback.as_deref().unwrap_or(&self.key))

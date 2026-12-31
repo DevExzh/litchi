@@ -295,14 +295,7 @@ impl Transaction {
                     } else {
                         0
                     };
-                    cleaned = Some(timing::rewrite(old, id, hash, None).map_err(
-                        |error| match error {
-                            Error::Refused(Refusal::UnsupportedElement { reason, .. }) => {
-                                fixed(reason)
-                            },
-                            other => other,
-                        },
-                    )?);
+                    cleaned = Some(timing::rewrite(old, id, hash, None)?);
                 }
                 cleaned
             } else {

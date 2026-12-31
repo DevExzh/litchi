@@ -15,7 +15,10 @@ use crate::slide_order::objects::filter;
 use crate::{RecordType as T, binary_tag_edit, slide::Slide};
 
 pub(super) fn conflict() -> super::Error {
-    unsupported("the clip shares an animation sequence. Separate the effects in PowerPoint")
+    super::Error::Refused(super::Refusal::UnsupportedElement {
+        element: "media playback",
+        reason: "the clip shares an animation sequence. Separate the effects in PowerPoint",
+    })
 }
 
 /// If the extended tree is absent or stale, PowerPoint plays the legacy

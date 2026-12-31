@@ -121,12 +121,14 @@ fn shared_sequence_removal_names_the_drawing_instead_of_a_source_assignment() {
     item.props = Some(Props::from_wire([
         ("AuToStart", "false"),
         ("volume", "51"),
+        ("PaTh", "next.mp4"),
         ("name", "Kept"),
     ]));
     let warning = super::Options::new().unsupported(super::Unsupported::Warn);
     let result = file.batch_with([&item], &warning).unwrap();
     let path = item.path.as_deref().unwrap();
     assert_eq!(read(result.file(), path, "name"), "Kept");
+    assert_eq!(read(result.file(), path, "target"), "next.mp4");
     assert_eq!(read(result.file(), path, "volume"), "51");
     assert!(
         matches!(result.value(),[super::ItemResult::Applied(c)] if c.warnings.len()==1 && c.warnings[0].property_wire()==Some("AuToStart"))

@@ -55,6 +55,10 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
             return lost_effect();
         },
         Native(Refused(Refusal::UnsupportedElement {
+            element: "media playback",
+            reason,
+        })) => return super::unsupported_target(reason),
+        Native(Refused(Refusal::UnsupportedElement {
             element: "shape order",
             reason,
         })) => ("zorder", reason, Code::UnsupportedProperty),
