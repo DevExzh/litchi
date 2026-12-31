@@ -11,7 +11,7 @@ use litchi_doc::writer::{
 };
 
 use super::formatting::{border_type, pattern};
-use super::{ParagraphItem, Writer, paragraph_output_length, write_error};
+use super::{Writer, paragraph_output_length, write_error};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Story};
 use crate::word::model::{
@@ -446,15 +446,8 @@ impl Writer<'_, '_, '_> {
                             Reason::Approximated,
                         )?;
                     }
-                    let (mut items, formatting) =
+                    let (items, formatting) =
                         self.paragraph_items(paragraph, Story::Main, index, false)?;
-                    // The final run also formats the cell mark. With a
-                    // picture location on that mark Word draws another image.
-                    if self.source == crate::FileFormat::Rtf
-                        && matches!(items.last(), Some(ParagraphItem::Picture(..)))
-                    {
-                        items.push(ParagraphItem::Text(String::new(), Default::default()));
-                    }
                     self.cp += paragraph_output_length(paragraph) + 1;
                     let result = if paragraphs == 0 {
                         self.builder.set_table_path_cell_paragraph_items(
