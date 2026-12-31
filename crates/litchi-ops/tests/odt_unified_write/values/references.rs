@@ -104,6 +104,30 @@ fn renaming_a_table_only_invalidates_named_references() {
         let changed = src.batch([rename.clone()], mode).unwrap();
         check(changed.file(), total, &[("value", "30")]);
         assert!(prop(changed.file(), other, "value").is_none());
+        let old = "<T.?>*2";
+        check(changed.file(), other, &[("formula", old)]);
+        let same = changed
+            .file()
+            .set(other, super::cli([("formula", old)]))
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), changed.file().to_bytes().unwrap());
+        let back = src
+            .batch(
+                [rename.clone(), set("/body/tbl[1]", &[("name", "T")])],
+                mode,
+            )
+            .unwrap();
+        check(back.file(), "/body/tbl[1]", &[("name", "T")]);
+        check(back.file(), other, &[("formula", old), ("text", "")]);
+        assert_eq!(
+            back.patch()
+                .inverse()
+                .apply(back.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            src.to_bytes().unwrap()
+        );
         let cache = set(other, &[("value", "20"), ("formula", "<Renamed.A1>*2")]);
         let next = src.batch([rename, cache], mode).unwrap();
         check(
@@ -112,4 +136,157 @@ fn renaming_a_table_only_invalidates_named_references() {
             &[("value", "20"), ("formula", "<Renamed.A1>*2")],
         );
     }
+}
+
+#[test]
+fn inserting_a_blank_only_invalidates_aggregates_that_can_change_and_their_readers() {
+    use litchi_ops::{NewNode, Placement};
+    let total = "/body/tbl[1]/tr[2]/tc[1]";
+    let second = "/body/tbl[1]/tr[2]/tc[2]";
+    let remote = "/body/tbl[2]/tr[1]/tc[1]";
+    for (operation, values, keep) in [
+        ("SUM", ["30", "60", "120"], true),
+        ("MEAN", ["15", "30", "60"], false),
+        ("MIN", ["10", "20", "40"], false),
+        ("MAX", ["20", "40", "80"], true),
+    ] {
+        let xml = super::flat_xml(&super::linked())
+            .replace("SUM &lt;A1:B1", &format!("{operation} &lt;B1:A1"))
+            .replace("30", values[0])
+            .replace("60", values[1])
+            .replace("120", values[2]);
+        let file = super::super::open_bytes(xml.into_bytes()).unwrap();
+        let add = NewNode::wire("column").at(Placement::before("/body/tbl[1]/col[2]").unwrap());
+        let file = file.add("/body/tbl[1]", add).unwrap().file;
+        let formula = format!("{operation} <C1:A1>");
+        check(&file, total, &[("formula", &formula)]);
+        let shifted = "/body/tbl[1]/tr[2]/tc[3]";
+        check(&file, shifted, &[("formula", "<A2>*2")]);
+        check(&file, remote, &[("formula", "<T.C2>*2")]);
+        for (path, value) in [total, shifted, remote].into_iter().zip(values) {
+            assert_eq!(prop(&file, path, "value").as_deref(), keep.then_some(value));
+        }
+        let restored = file.remove("/body/tbl[1]/col[2]").unwrap();
+        check(&restored, second, &[("formula", "<A2>*2")]);
+        assert_eq!(prop(&restored, total, "value"), None);
+    }
+}
+
+#[test]
+fn moved_rows_keep_their_own_references_through_undo_and_replay() {
+    use litchi_ops::{BatchItem, create};
+    let src = super::linked();
+    for mode in MODES {
+        let mut mv = BatchItem::new("move");
+        mv.path = Some("/body/tbl[1]/tr[2]".into());
+        mv.index = Some(0);
+        let edit = src.batch([mv], mode).unwrap();
+        let file = edit.file();
+        let replay = create(super::FileFormat::Odt)
+            .unwrap()
+            .batch(file.dump().unwrap().items(), mode)
+            .unwrap();
+        for current in [file, replay.file()] {
+            check(
+                current,
+                CELL,
+                &[("formula", "SUM <A2:B2>"), ("value", "30")],
+            );
+            check(
+                current,
+                super::SECOND,
+                &[("formula", "<A1>*2"), ("value", "60")],
+            );
+            check(
+                current,
+                "/body/tbl[2]/tr[1]/tc[1]",
+                &[("formula", "<T.B1>*2"), ("value", "120")],
+            );
+        }
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(file)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            src.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn writer_columns_use_lowercase_after_z_and_preserve_quoted_text() {
+    use litchi_ops::{NewNode, Placement};
+    let formula = r#"<table:table-cell table:formula="ooow:IF &quot;&lt;Z1&gt;&quot; EQ &quot;X&quot; THEN &lt;Z1&gt; ELSE &lt;z1&gt;" office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell>"#;
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="52"/>"#,
+        &format!(
+            "<table:table-row>{formula}{}</table:table-row>",
+            "<table:table-cell/>".repeat(51)
+        ),
+    );
+    let file = src
+        .add("/body/tbl[1]", NewNode::wire("column").at(Placement::Start))
+        .unwrap()
+        .file;
+    check(
+        &file,
+        super::SECOND,
+        &[
+            ("formula", r#"IF "<Z1>" EQ "X" THEN <a1> ELSE <AA1>"#),
+            ("value", "7"),
+        ],
+    );
+}
+
+#[test]
+fn copied_formulas_use_relative_rows_and_keep_external_links_absolute() {
+    use litchi_ops::NewNode;
+    let src = super::linked();
+    let copy = src
+        .add("/body/tbl[1]", NewNode::copy_from("/body/tbl[1]/tr[2]"))
+        .unwrap()
+        .file;
+    check(&copy, TOTAL, &[("formula", "SUM <A2:B2>")]);
+    let dependent = "/body/tbl[1]/tr[3]/tc[2]";
+    check(&copy, dependent, &[("formula", "<A3>*2")]);
+    for path in [TOTAL, dependent] {
+        assert_eq!(prop(&copy, path, "value"), None);
+    }
+    check(
+        &copy,
+        "/body/tbl[1]/tr[2]/tc[1]",
+        &[("formula", "SUM <A1:B1>"), ("value", "30")],
+    );
+    let copy = src
+        .add("/body/tbl[2]", NewNode::copy_from("/body/tbl[2]/tr[1]"))
+        .unwrap()
+        .file;
+    check(
+        &copy,
+        "/body/tbl[2]/tr[2]/tc[1]",
+        &[("formula", "<T.B2>*2"), ("value", "120")],
+    );
+}
+
+#[test]
+fn a_missing_corner_does_not_freeze_the_other_end_of_a_range() {
+    use litchi_ops::{NewNode, Placement};
+    let table = "/body/tbl[1]";
+    let remote = "/body/tbl[2]/tr[1]/tc[1]";
+    let xml = super::flat_xml(&super::linked()).replace("&lt;T.B2&gt;*2", "SUM &lt;T.A1:B1&gt;");
+    let src = super::super::open_bytes(xml.into_bytes()).unwrap();
+    let deleted = src.remove("/body/tbl[1]/col[1]").unwrap();
+    check(
+        &deleted,
+        remote,
+        &[("formula", "SUM <T.?:A1>"), ("text", "")],
+    );
+    let moved = deleted
+        .add(table, NewNode::wire("column").at(Placement::Start))
+        .unwrap()
+        .file;
+    check(&moved, remote, &[("formula", "SUM <T.?:B1>"), ("text", "")]);
 }
