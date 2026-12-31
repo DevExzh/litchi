@@ -319,7 +319,6 @@ pub(in crate::batch::dump) fn compact(
         warnings: std::mem::take(&mut out.warnings),
         ..Out::new(out.format)
     };
-    out.marks.blocks.combined = true;
     out.warnings.push(Error::new(Code::UnsupportedElement,
         "dump combined ODT paragraphs without styles, some heading levels, live indexes, list numbering, table layout, drawings, notes or marks to stay within replay limits"));
     let mut until = 0;

@@ -282,3 +282,27 @@ fn fixture_replays_never_exceed_the_history_bound() {
     }
     assert!(checked > 0);
 }
+
+#[test]
+fn a_comment_at_the_operation_limit_needs_no_replay() {
+    use crate::batch::dump::trial::REPLAYS;
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    let paragraphs = "<text:p>x</text:p>".repeat(limit / 2 - 2);
+    let comment = "<office:annotation><text:p>check</text:p></office:annotation>";
+    for tail in [comment.to_owned(), comment.repeat(2)] {
+        let xml = format!(
+            r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+            xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+            <office:body><office:text>{paragraphs}<text:p>y{tail}</text:p></office:text></office:body></office:document>"#
+        );
+        let source = crate::open_bytes(xml.into_bytes()).unwrap();
+        REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert_eq!(REPLAYS.get(), 0);
+        assert_eq!(dump.items().len(), limit);
+        assert_eq!(
+            dump.items().last().unwrap().kind.as_deref(),
+            Some("comment")
+        );
+    }
+}
