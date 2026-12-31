@@ -279,15 +279,6 @@ fn a_duplicate_owns_its_drawing_and_text_at_the_insertion_position() {
         }
         assert!(file.to_bytes().unwrap() == original);
     });
-    let source = eager(&fixture(SAMPLE));
-    assert!(
-        source
-            .add(
-                "/",
-                NewNode::wire("slide").prop(litchi_ops::Key::wire("duplicateFrom"), 1i64)
-            )
-            .is_err()
-    );
 }
 
 #[test]

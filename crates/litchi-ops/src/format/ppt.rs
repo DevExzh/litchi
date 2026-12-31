@@ -213,8 +213,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "layout-inheritance",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a compatible layout and a masterId from this presentation",
-        reason: "The new layout cannot drop positioned placeholders, so choose a layout that accommodates them.",
+        follow_up: "Choose a master from the presentation that supports the slide placeholders",
+        reason: "A slide bound to a PowerPoint 2007 or later layout needs PowerPoint to switch masters.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -224,7 +224,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Duplicate the slide in PowerPoint",
-        reason: "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet.",
+        reason: "Duplicate slides with review comments, linked OLE objects or unresolved animation targets in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {

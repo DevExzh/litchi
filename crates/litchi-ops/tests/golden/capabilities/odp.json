@@ -476,6 +476,18 @@
           "set": false,
           "get": true
         },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "placeholderType": {
           "type": "string",
           "add": false,
@@ -940,6 +952,18 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": true
         },
         "placeholderType": {
