@@ -197,7 +197,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             element,
             &["duplicateFrom=1", "title=Copy"],
         ),
-        ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(
             &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
             s,
@@ -449,7 +448,7 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
 fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
     Some(match (fmt, op) {
         (Ppt, ("remove", "notes", "notes-page")) => {
-            "A shared or dangling notes reference requires inconsistent slide records."
+            "Three slides pointing to one page require inconsistent slide records."
         },
         (Xlsb, ("remove", "namedrange", "opaque-name-reference")) => {
             "Requires an opaque formula referencing a shifted name index."
