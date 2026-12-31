@@ -190,18 +190,20 @@ pub(super) fn emit(out: &mut Out, file: &File, _bytes: usize) {
         let mut ranks = vec![0; out.items.len()];
         ranks[position] = 1;
         let mut omitted = None;
-        let _trial = trial::settle_checked(
+        let weigh: trial::Weigh<'_> = &|_, _| limits.max_snapshot_bytes();
+        let mut omit = |_: &mut Vec<_>, _, item: super::BatchItem<'static>| omitted = item.props;
+        #[cfg(not(feature = "docx"))]
+        trial::settle(format, &mut out.items, &mut ranks, true, weigh, &mut omit);
+        #[cfg(feature = "docx")]
+        if let Err(mode) = trial::settle_checked(
             format,
             &mut out.items,
             &mut ranks,
             true,
             false,
-            &|_, _| limits.max_snapshot_bytes(),
-            &mut |_, _, item| omitted = item.props,
-        );
-        #[cfg(feature = "docx")]
-        if format == FileFormat::Docx
-            && let Err(mode) = _trial
+            weigh,
+            &mut omit,
+        ) && format == FileFormat::Docx
         {
             out.docx_prefix_full = Some(mode);
         }
