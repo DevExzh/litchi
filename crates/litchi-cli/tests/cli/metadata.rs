@@ -4,6 +4,37 @@ use super::{arg, expect};
 use serde_json::json;
 
 #[test]
+fn late_read_errors_leave_no_partial_json_on_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("late.fodt");
+    let file = arg(&path);
+    let xml = format!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+            xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+            xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+            office:mimetype="application/vnd.oasis.opendocument.text">
+            <office:meta><m:document-statistic m:page-count="-2"/></office:meta>
+            <office:body><office:text><text:p>{}</text:p></office:text></office:body>
+        </office:document>"#,
+        "x".repeat(65536)
+    );
+    for args in [
+        &["get", file, "/", "--depth", "3", "--json"][..],
+        &["query", file, "p,metadata", "--json"],
+        &["view", file, "/metadata", "--json"],
+    ] {
+        std::fs::write(&path, &xml).unwrap();
+        let run = expect(7, args);
+        assert!(run.stdout.is_empty(), "{args:?}");
+        let error: serde_json::Value = serde_json::from_str(&run.stderr).unwrap();
+        assert_eq!(error["code"], "corrupt_file");
+        assert!(error["error"].as_str().unwrap().contains("-2"));
+        std::fs::write(&path, xml.replace("-2", "2")).unwrap();
+        expect(0, args).json();
+    }
+}
+
+#[test]
 fn create_and_read_metadata() {
     let dir = tempfile::tempdir().unwrap();
     for ext in ["rtf", "docx", "xlsb", "pptx"] {

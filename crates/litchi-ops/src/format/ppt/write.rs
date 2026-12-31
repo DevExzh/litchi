@@ -207,6 +207,7 @@ enum Plan {
     Media(Box<media::Input>),
     Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
+    Member(Box<stacking::Member>),
     Paragraphs {
         replacement: ShapeTextReplacement,
         count: usize,
@@ -255,6 +256,11 @@ enum TargetIdentity {
     Equation {
         slide: usize,
         shape: u32,
+    },
+    Column {
+        slide: usize,
+        shape: usize,
+        column: usize,
     },
     Row {
         slide: usize,
@@ -525,9 +531,11 @@ fn admit_plans(
                 actions = actions.saturating_add(size_of::<BackgroundEdit>());
                 change.paint.as_slice()
             },
-            Plan::Element(
-                Action::CellDrawing(_, _, _, drawing) | Action::Member(_, _, drawing, _),
-            ) => drawing.as_slice(),
+            Plan::Element(Action::CellDrawing(_, _, _, drawing)) => drawing.as_slice(),
+            Plan::Member(m) => {
+                actions = actions.saturating_add(size_of::<stacking::Member>());
+                m.values.drawing.as_slice()
+            },
             _ => &[],
         };
         actions = actions.saturating_add(size_of_val(drawing));
@@ -558,6 +566,7 @@ fn admit_plans(
             },
             Plan::MasterName(_, name) => Some(name),
             Plan::Shape(shape) => shape.text.as_ref(),
+            Plan::Member(m) => m.values.text.as_ref(),
             Plan::SlideName(plan) | Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
             Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
@@ -958,7 +967,7 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         // The projected fill can be dormant under a master. The title
         // projection does not prove exclusive text ownership. The native
         // editors check both cases before deciding whether a set is a no-op.
-        if kind == Kind::Slide && spec.name == "title"
+        if kind == Kind::Slide && matches!(spec.name, "title" | "layout" | "layoutType")
             || matches!(kind, Kind::Slide | Kind::SlideMaster)
                 && spec.name.starts_with("background")
         {
@@ -1070,7 +1079,8 @@ fn resolve_remove_nodes<'f>(
     pending: Option<&'f litchi_ppt::package::edit::SlideRemovals>,
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
-    let nav = Nav::for_edit(file, target.path().is_some(), pending);
+    let mut nav = Nav::for_edit(file, target.path().is_some(), pending);
+    nav.removing = true;
     let mut push = |node: Node<'f>| -> Result<()> {
         let count = nodes
             .len()
@@ -1314,6 +1324,16 @@ fn append_node<'f>(
                 ));
             },
         },
+        Kind::Col => match (node.native_shape_target(), node.element_item()) {
+            (Some(target), Some(super::elements::Element::Column { column, .. })) => {
+                TargetIdentity::Column {
+                    slide: target.slide().get(),
+                    shape: target.shape().get(),
+                    column: *column,
+                }
+            },
+            _ => return Err(unsupported_target("nested table columns cannot be edited")),
+        },
         Kind::Row => match (node.native_shape_target(), node.element_item()) {
             (Some(target), Some(super::elements::Element::Row { row, .. })) => {
                 TargetIdentity::Row {
@@ -1481,6 +1501,15 @@ fn build_plans(
             let mut targets = 0usize;
             for node in &nodes {
                 let grid = super::elements::table(node)?;
+                if grid.has_hidden_edges()
+                    && let Some((key, _)) = props.iter().find(|(key, _)| {
+                        key.as_str()
+                            .get(..7)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("border."))
+                    })
+                {
+                    return Err(table::hidden_appearance(key.as_str()));
+                }
                 targets = targets.saturating_add(grid.rows().saturating_mul(grid.columns()));
             }
             bound(
@@ -1897,12 +1926,22 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     table: &crate::registry::Table<ShapeSetter, N, A>,
     limits: &SemanticLimits,
 ) -> Result<ShapeValues> {
+    admit_resolved_shape_props(props, &|key| table.resolve(key), limits)
+}
+
+// The registry dimensions only affect lookup. Cell and frame edits
+// share value validation, duplicate checks and staging charges.
+#[inline(never)]
+fn admit_resolved_shape_props<'t>(
+    props: &Props<'_>,
+    resolve: &dyn Fn(&str) -> Result<(usize, &'t crate::registry::Entry<ShapeSetter>)>,
+    limits: &SemanticLimits,
+) -> Result<ShapeValues> {
     let mut values = ShapeValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
-        let (index, entry) = table
-            .resolve(key.as_str())
-            .map_err(|error| text::property_error(key.as_str(), error))?;
+        let (index, entry) =
+            resolve(key.as_str()).map_err(|error| text::property_error(key.as_str(), error))?;
         let bit = 1_u128.checked_shl(index as u32).ok_or_else(|| {
             Error::new(
                 Code::InternalError,
@@ -2438,6 +2477,7 @@ fn stage_plans(
             | Plan::Preferences(_)
             | Plan::Tabs(..)
             | Plan::Ruler { .. }
+            | Plan::Member(_)
             | Plan::Element(_) => 1,
         })
         .sum::<usize>()
@@ -2504,7 +2544,8 @@ fn stage_plans(
             Plan::Ole(input) => input.stage(file, &mut edit, limits)?,
             Plan::Media(input) => input.stage(&mut edit)?,
             Plan::Picture(..) => {},
-            Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
+            Plan::Element(action) => table::stage(action, &mut edit)?,
+            Plan::Member(m) => m.stage(&mut edit)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
                     edit.set_shape_text(plan.target, text)

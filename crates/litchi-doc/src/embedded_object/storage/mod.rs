@@ -5,11 +5,12 @@
 
 use super::Limits;
 use super::codec::corrupted;
+use crate::document::Input;
 use crate::package::{Error as PackageError, Result};
 use litchi_cfb::consts::STGTY_STORAGE;
 use litchi_cfb::{OleError, OleFile, OleWriter};
 use litchi_ole_common::object::{Target, Targets};
-use std::io::{Cursor, Read, Seek};
+use std::io::Cursor;
 
 pub(in crate::embedded_object) const OBJECT_POOL: &str = "ObjectPool";
 
@@ -85,7 +86,7 @@ pub(crate) fn wrap_object_storage(
     }
     let mut budget = ObjectCopyBudget::default();
     copy_object_contents(
-        &mut source,
+        &mut Input::Reader(&mut source),
         &[],
         &[storage_name.to_owned()],
         &mut writer,
@@ -105,8 +106,36 @@ pub(in crate::embedded_object) fn add_wrapped_storage(
     wrap_object_storage(storage_name, compound_file, limits)
 }
 
+/// Promote a single storage to a standalone root, keeping its CLSID and
+/// the directory metadata of every stream and nested storage.
+pub(super) fn export(
+    file: &litchi_cfb::SharedOleFile,
+    entry: litchi_cfb::DirectoryEntry,
+) -> Result<Vec<u8>> {
+    let limits = Limits::default();
+    let mut writer = OleWriter::new();
+    if let Some(clsid) = parse_clsid(&entry.clsid) {
+        writer.set_root_clsid(clsid);
+    }
+    copy_object_contents(
+        &mut Input::Sealed(file),
+        &[OBJECT_POOL.to_owned(), entry.name],
+        &[],
+        &mut writer,
+        &mut ObjectCopyBudget::default(),
+        limits,
+    )?;
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output)?;
+    if output.get_ref().len() as u64 > limits.max_object_size {
+        return Err(corrupted("embedded object exceeds resource limit"));
+    }
+    Ok(output.into_inner())
+}
+
 #[derive(Default)]
 struct ObjectCopyBudget {
+    storages: usize,
     streams: usize,
     bytes: u64,
 }
@@ -130,20 +159,33 @@ impl ObjectCopyBudget {
     }
 }
 
-fn copy_object_contents<R: Read + Seek>(
-    source: &mut OleFile<R>,
+fn copy_object_contents(
+    source: &mut Input<'_, Cursor<Vec<u8>>>,
     source_path: &[String],
     destination_path: &[String],
     writer: &mut OleWriter,
     budget: &mut ObjectCopyBudget,
     limits: Limits,
 ) -> Result<()> {
-    let entries = source
-        .list_directory_entries(&path_refs(source_path))
-        .map_err(PackageError::from)?
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
+    let entries = match source {
+        Input::Reader(file) => file
+            .list_directory_entries(&path_refs(source_path))?
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>(),
+        Input::Sealed(file) => {
+            let mut entries = Vec::new();
+            file.visit_directory_entry_refs(
+                &path_refs(source_path),
+                limits.max_streams_per_object + limits.max_storage_depth,
+                |entry| {
+                    entries.push(entry.clone());
+                    Ok::<_, OleError>(())
+                },
+            )?;
+            entries
+        },
+    };
     for entry in entries {
         let mut source_child = source_path.to_vec();
         source_child.push(entry.name.clone());
@@ -165,6 +207,20 @@ fn copy_object_contents<R: Read + Seek>(
                         .set_storage_clsid(&destination_refs, clsid)
                         .map_err(PackageError::from)?;
                 }
+                if matches!(source, Input::Sealed(_)) {
+                    budget.storages += 1;
+                    if budget.storages > limits.max_storage_depth {
+                        return Err(corrupted(
+                            "embedded object storage count exceeds resource limit",
+                        ));
+                    }
+                    writer.set_storage_metadata(
+                        &destination_refs,
+                        entry.state_bits,
+                        entry.creation_time,
+                        entry.modified_time,
+                    )?;
+                }
                 copy_object_contents(
                     source,
                     &source_child,
@@ -178,6 +234,7 @@ fn copy_object_contents<R: Read + Seek>(
                 if entry.size > limits.max_stream_size {
                     return Err(corrupted("embedded object stream exceeds resource limit"));
                 }
+                budget.charge(entry.size, limits)?;
                 let data = source
                     .open_stream(&path_refs(&source_child))
                     .map_err(PackageError::from)?;
@@ -186,10 +243,16 @@ fn copy_object_contents<R: Read + Seek>(
                         "embedded object stream size changed during capture",
                     ));
                 }
-                budget.charge(entry.size, limits)?;
-                writer
-                    .create_stream_owned(&path_refs(&destination_child), data)
-                    .map_err(PackageError::from)?;
+                let destination_refs = path_refs(&destination_child);
+                writer.create_stream_owned(&destination_refs, data)?;
+                if matches!(source, Input::Sealed(_)) {
+                    writer.set_stream_metadata(
+                        &destination_refs,
+                        entry.state_bits,
+                        entry.creation_time,
+                        entry.modified_time,
+                    )?;
+                }
             },
             _ => {},
         }
