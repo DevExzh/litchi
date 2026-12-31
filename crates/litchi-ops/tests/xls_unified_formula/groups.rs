@@ -531,3 +531,37 @@ fn a_cache_collision_cannot_move_to_another_table() {
         );
     }
 }
+
+#[test]
+fn replacing_the_shared_anchor_retargets_every_surviving_pointer() {
+    for eager in [true, false] {
+        let book = open_owner(SHARED, eager);
+        for (range, peer) in [("B2", "B3"), ("B2:B4", "B5"), ("A12:C12", "D12")] {
+            let mut item = assign(range, "arrayformula", "A1");
+            item.path = Some(format!("/sheet[1]/{range}").into());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let step = book.batch([item.clone()], mode).unwrap();
+                let bytes = step.file().to_bytes().unwrap();
+                let saved = open_owner(&bytes, eager);
+                let at = format!("/sheet[1]/{}", range.split(':').next().unwrap());
+                assert_eq!(property(&saved, &at, "arrayref").as_deref(), Some(range));
+                for cell in [peer, if peer == "D12" { "H12" } else { "B8" }] {
+                    let path = format!("/sheet[1]/{cell}");
+                    for key in ["formula", "cachedValue"] {
+                        let expected = property(&book, &path, key).unwrap();
+                        assert_eq!(property(&saved, &path, key), Some(expected), "{path}");
+                    }
+                }
+                assert_eq!(
+                    step.patch()
+                        .inverse()
+                        .apply(step.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    SHARED
+                );
+            }
+        }
+    }
+}

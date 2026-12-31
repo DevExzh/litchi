@@ -2067,7 +2067,7 @@ fn rewrite_worksheet(
     let worksheet = workbook
         .get(start..end)
         .ok_or_else(|| Error::InvalidData("worksheet range is outside Workbook".into()))?;
-    let mut replacement = rebuild_sheet(
+    let replacement = rebuild_sheet(
         worksheet,
         start,
         sheet,
@@ -2076,7 +2076,6 @@ fn rewrite_worksheet(
         layout,
         shared_strings,
     )?;
-    anchors::retarget(&mut replacement, source, operations)?;
     replace_range_and_adjust_bounds(workbook, start, end, &replacement)
 }
 
@@ -2820,6 +2819,11 @@ fn rebuild_sheet(
     }
     apply_row_layout(&mut rows, layout)?;
     patch_row_extents(&mut rows)?;
+    if let RowEdit::Changes(source, changes, _) = edit {
+        // The array layout check must see shared peers pointing at their
+        // new owner before another array can claim their original anchor.
+        anchors::retarget(anchors::Cells::Rows(&mut rows), source, changes)?;
+    }
 
     // Without INDEX, the records from DEFCOLWIDTH on stand where the
     // records after INDEX stand.
@@ -3109,6 +3113,7 @@ fn replace_rowless_cells(
         });
     }
     output.extend_from_slice(&worksheet[copied..]);
+    anchors::retarget(anchors::Cells::Rowless(&mut output), source, operations)?;
     if top.iter().any(|(_, r)| r.kind == entry_cache::ENT_EX_U2) {
         let records = raw_records(&output)?;
         entry_cache::discard(&mut output, &records);
