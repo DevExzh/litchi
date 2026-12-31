@@ -58,6 +58,7 @@ pub(super) fn populate(
         .ok_or(Error::InvalidFormat("missing worksheet"))?
         .name();
     let mut owned = HashSet::new();
+    let mut unsupported: Option<PackURI> = None;
     for edge in old.rels().iter() {
         if edge.is_external() || edge.reltype() == crate::binary_index::BINARY_INDEX_RELATIONSHIP {
             continue;
@@ -67,15 +68,20 @@ pub(super) fn populate(
             crate::xml_maps::SINGLE_CELLS_REL | children::QUERY | children::STRICT_QUERY
         ) || !children::collect(&book.package, edge, &mut owned)?
         {
-            return Err(Error::GridDependency {
-                reason: format!(
-                    "copy the sheet with {} in Excel",
-                    edge.target_partname()?.as_str()
-                )
-                .into_boxed_str(),
-                placement: false,
-            });
+            let uri = edge.target_partname()?;
+            if unsupported
+                .as_ref()
+                .is_none_or(|prev| uri.as_str() < prev.as_str())
+            {
+                unsupported = Some(uri);
+            }
         }
+    }
+    if let Some(part) = unsupported {
+        return Err(Error::GridDependency {
+            reason: format!("copy the sheet with {part} in Excel").into_boxed_str(),
+            placement: false,
+        });
     }
 
     let limits = book.raw_limits_value();
