@@ -271,11 +271,15 @@ class Checklist:
         if label == "seed":
             file = self.fixture(fmt, "create()")
             if fmt in ("odt", "oth", "odm"):
-                # Match the ruby seed in the Rust checklist for all three package types.
+                # Match the revision and ruby seed in the Rust checklist for all three package types.
                 content = (
                     '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
                     'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">'
-                    "<office:body><office:text><text:p><text:ruby><text:ruby-base>山</text:ruby-base>"
+                    "<office:body><office:text>"
+                    '<text:tracked-changes><text:changed-region text:id="edit"><text:insertion>'
+                    "<office:change-info/></text:insertion></text:changed-region></text:tracked-changes>"
+                    '<text:p><text:change-start text:change-id="edit"/>new<text:change-end text:change-id="edit"/></text:p>'
+                    "<text:p><text:ruby><text:ruby-base>山</text:ruby-base>"
                     "<text:ruby-text>やま</text:ruby-text></text:ruby></text:p></office:text>"
                     "</office:body></office:document-content>"
                 )
