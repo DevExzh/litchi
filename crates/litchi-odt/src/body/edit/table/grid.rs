@@ -5,7 +5,7 @@ use super::super::{
     AuthoredXmlFragment as Fragment, Body, BodyEdits, Claim, Kind, MAX_GENERATED_CELLS,
     MAX_PACKAGE_BYTES, Node, NodeId, Ns, Result, Splice, apply_attribute,
     comment::structure::{Moves, check_copy},
-    direct_children, node, node_splices, xml,
+    node, node_splices, xml,
 };
 use super::{
     copies::Copies,
@@ -391,6 +391,12 @@ pub(in crate::body::edit) fn apply(
     Ok(())
 }
 
+/// Set a span or repeat, or remove the attribute for a single slot.
+fn resize(tag: &mut String, p: &super::super::Prefixes, key: &str, n: usize) {
+    let value = (n > 1).then(|| n.to_string());
+    apply_attribute(tag, p, Ns::Table, key, value.as_deref());
+}
+
 fn write_row(
     row: &Row<'_>,
     dest: std::ops::Range<usize>,
@@ -423,39 +429,13 @@ fn write_row(
         cursor = range.end;
         let fragment = if slot.source == NodeId::BODY {
             let mut tag = String::new();
-            p.tag(
-                &mut tag,
-                "<",
-                Ns::Table,
-                if slot.width == 0 {
-                    "covered-table-cell"
-                } else {
-                    "table-cell"
-                },
-                "",
-            );
-            if slot.width > 1 {
-                super::super::push_attribute(
-                    &mut tag,
-                    p,
-                    Ns::Table,
-                    WIDTH,
-                    &slot.width.to_string(),
-                );
-            }
-            if slot.height > 1 {
-                super::super::push_attribute(
-                    &mut tag,
-                    p,
-                    Ns::Table,
-                    HEIGHT,
-                    &slot.height.to_string(),
-                );
-            }
             if slot.width == 0 {
-                tag.push_str("/>");
+                p.tag(&mut tag, "<", Ns::Table, "covered-table-cell", "/>");
             } else {
-                p.tag(&mut tag, "><", Ns::Text, "p", "/>");
+                p.tag(&mut tag, "<", Ns::Table, "table-cell", ">");
+                resize(&mut tag, p, WIDTH, slot.width);
+                resize(&mut tag, p, HEIGHT, slot.height);
+                p.tag(&mut tag, "<", Ns::Text, "p", "/>");
                 p.tag(&mut tag, "</", Ns::Table, "table-cell", ">");
             }
             Fragment::markup(tag.into_bytes())?
@@ -492,14 +472,17 @@ fn write_row(
                 (COLS, run.len()),
             ] {
                 if count(cell, key)? != n {
-                    apply_attribute(
-                        &mut tag,
-                        p,
-                        Ns::Table,
-                        key,
-                        (n > 1).then(|| n.to_string()).as_deref(),
-                    );
+                    resize(&mut tag, p, key, n);
                 }
+            }
+            // The cell can come to a column with another default format.
+            if edits
+                .grid
+                .is_some_and(|(_, parent, _)| parent == row.source.id())
+                && cell.style_name().is_none()
+                && let Some(style) = cell.table_base()
+            {
+                apply_attribute(&mut tag, p, Ns::Table, "style-name", Some(&style));
             }
             // When the merge is cut, expose the placeholder's own formatting
             // and empty paragraphs. Only the element's name changes.
@@ -563,34 +546,11 @@ fn write_row(
 // default styles and unknown attributes travel with their declaration.
 fn columns(table: Node<'_>, width: usize, edit: GridEdit, out: &mut Vec<Splice>) -> Result<()> {
     let body = table.body();
-    let content = &body.content()[table.content_range()];
     let p = body.prefixes();
-    let mut ranges = Vec::new();
+    let ranges = super::declarations(table, width)?;
     let mut slots = Vec::new();
-    for (name, range) in direct_children(content)? {
-        if matches!(
-            p.resolve(name.as_bytes()),
-            Some((
-                Ns::Table,
-                b"table-columns" | b"table-header-columns" | b"table-column-group"
-            ))
-        ) {
-            return Err(unsupported(
-                "ungroup the column declarations in Writer before changing this grid",
-            ));
-        }
-        if !p.is(name.as_bytes(), Ns::Table, "table-column") {
-            continue;
-        }
-        let tag = &content[range.clone()];
-        let repeats = xml::attribute(tag, p, Ns::Table, COLS)
-            .map_or(Ok(1), |v| v.parse::<usize>())
-            .map_err(|_| grid_error())?;
-        if repeats == 0 || repeats > width.saturating_sub(slots.len()) {
-            return Err(grid_error());
-        }
-        slots.resize(slots.len() + repeats, ranges.len());
-        ranges.push(range);
+    for (i, (_, repeats)) in ranges.iter().enumerate() {
+        slots.resize(slots.len() + repeats, i);
     }
     if slots.is_empty() && matches!(edit, GridEdit::Insert(_)) {
         let at = table.content_range().start;
@@ -631,21 +591,17 @@ fn columns(table: Node<'_>, width: usize, edit: GridEdit, out: &mut Vec<Splice>)
         },
         _ => return Err(grid_error()),
     }
-    let base = table.content_range().start;
     let mut runs = slots.chunk_by(|a, b| a == b);
-    for (idx, range) in ranges.iter().enumerate() {
+    let last = ranges.len();
+    for (idx, (range, _)) in ranges.iter().enumerate() {
         let mut bytes = String::new();
         for run in runs.by_ref() {
-            let source = &content[ranges[run[0]].clone()];
+            let (source, repeats) = &ranges[run[0]];
+            let source = &body.content()[source.clone()];
             let end = xml::tag_end(source.as_bytes(), 0).ok_or_else(grid_error)?;
             let mut tag = source[..end].to_owned();
             let n = run.len();
-            if xml::attribute(&tag, p, Ns::Table, COLS)
-                .as_deref()
-                .unwrap_or("1")
-                .parse()
-                != Ok(n)
-            {
+            if *repeats != n {
                 apply_attribute(
                     &mut tag,
                     p,
@@ -656,12 +612,12 @@ fn columns(table: Node<'_>, width: usize, edit: GridEdit, out: &mut Vec<Splice>)
             }
             bytes.push_str(&tag);
             bytes.push_str(&source[end..]);
-            if idx + 1 < ranges.len() {
+            if idx + 1 < last {
                 break;
             }
         }
         out.push(Splice {
-            range: base + range.start..base + range.end,
+            range: range.clone(),
             bytes,
             start_tag: false,
         });
