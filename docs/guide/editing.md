@@ -319,6 +319,17 @@ Removing a worksheet also removes its pivot slicers. Views on other
 sheets keep their shared cache. Table slicers are read-only. A dump
 warns when it cannot recreate a slicer, including one resized in Excel.
 
+## Extended charts saved by Office
+
+Word and PowerPoint store some charts with a picture for older readers.
+Use `query` with `chart` to find the chart, including a funnel, waterfall,
+box-and-whisker chart, histogram, Pareto chart, treemap or sunburst.
+Use `title` to replace a literal title and `legend` to move the legend.
+Edit linked titles in Office. Removing a chart removes its fallback
+picture. After an edit, `stale_preview` means Office must save the file
+again to refresh the picture. A dump can recreate these charts using
+cached values and warns about omitted links and styling.
+
 ## Extended chart axes
 
 On a waterfall, box-and-whisker, histogram or Pareto chart in XLSX, DOCX

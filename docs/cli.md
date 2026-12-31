@@ -162,6 +162,7 @@ documents. A bare `-` is refused.
 
 ```sh
 litchi get slides.pptx '/slide[1]/picture[1]' --save photo.jpg
+litchi get slides.pptx '/slide[1]/chart[1]' --save chart.xml
 litchi get report.docx ole --save attachments
 litchi get budget.xlsx picture --save images --json
 ```
@@ -616,7 +617,7 @@ Protection, I/O and resource limits still abort both modes.
 | 6 | I/O | `file_not_found`, `file_locked`, `file_exists`, `file_required`, `io_error` |
 | 7 | Corrupt input | `corrupt_file`, `invalid_input` |
 | 8 | Protected | `document_protected` |
-| 9 | Partial | A selector extraction with skipped nodes, a `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT chart with a `stale_preview` warning |
+| 9 | Partial | A selector extraction with skipped nodes, a `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT, DOCX or PPTX chart with a `stale_preview` warning |
 
 The codes are described in [Errors and limits](guide/errors-and-limits.md#codes).
 
