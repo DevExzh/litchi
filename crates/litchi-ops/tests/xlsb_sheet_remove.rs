@@ -844,3 +844,44 @@ fn rename_the_only_chart_then_insert_a_worksheet() {
     let again = added.remove(SECOND).unwrap();
     assert_eq!(sheet_names(&again), ["Sales"]);
 }
+
+#[test]
+fn a_chart_sheet_can_go_beside_shared_and_array_formulas() {
+    use litchi_xlsb::builder::chart::{Anchor, Chart};
+    use litchi_xlsb::builder::{Builder, ChartSheet, Worksheet};
+    let mut data = Worksheet::new("Data");
+    data.set_shared_formula(0, 2, 1, 2, "B1+1").unwrap();
+    data.set_array_formula(0, 3, 1, 3, "B1:B2*2").unwrap();
+    let mut b = Builder::new();
+    b.add_worksheet(data);
+    let chart = Chart::bar_chart_with_cache(
+        "Plot",
+        "Data!$A$1:$A$2",
+        &["a", "b"],
+        "Data!$B$1:$B$2",
+        &[1., 2.],
+        Anchor::new(0, 0, 10, 20),
+    )
+    .unwrap();
+    b.add_chart_sheet(ChartSheet::new("Plot", chart)).unwrap();
+    let bytes = b.build().unwrap().to_bytes().unwrap();
+    let file = open_owner(&bytes, false);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch([remove_batch("/Plot")], mode).unwrap();
+        assert_eq!(sheet_names(edit.file()), ["Data"]);
+        let after = edit.file().to_bytes().unwrap();
+        assert_eq!(
+            part(&bytes, "/xl/worksheets/sheet1.bin"),
+            part(&after, "/xl/worksheets/sheet1.bin")
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

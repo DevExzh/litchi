@@ -3869,11 +3869,17 @@ fn removal_candidate(
         modeled_sheet_removal_parts(&workbook.package, &workbook_uri, &selected_rel_ids)?;
     let mut names = super::names::Scoped::new(workbook, &removed);
     let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed, &mut names)?;
+    let charts_only = workbook
+        .chart_sheets()
+        .iter()
+        .filter(|(pos, _)| removed[*pos])
+        .count()
+        == positions.len();
     reject_surviving_binary_sheet_dependencies(
         workbook,
         &modeled_parts,
         &dropped_tables,
-        workbook.raw_limits_value(),
+        charts_only,
         &mut names,
     )?;
     let mut replacements = sheet_xml_replacements(
@@ -3894,6 +3900,11 @@ fn removal_candidate(
         let snapshot = workbook.cell_values(ordinal.get())?;
         for cell in snapshot.cells() {
             if let Some(formula) = cell.formula() {
+                if charts_only
+                    && formula.tokens().first() == Some(&crate::formula::ptg_types::PTG_EXP)
+                {
+                    continue;
+                }
                 let tokens = Parser::with_extra(
                     formula.tokens(),
                     formula.ancillary(),
@@ -4245,9 +4256,10 @@ fn reject_surviving_binary_sheet_dependencies(
     workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     dropped_tables: &HashSet<u32>,
-    raw_limits: crate::raw::Limits,
+    charts_only: bool,
     names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
+    let raw_limits = workbook.raw_limits_value();
     let package = &workbook.package;
     let mut blocked = children::FormulaDependency::default();
     for part in package.iter_parts() {
@@ -4271,6 +4283,16 @@ fn reject_surviving_binary_sheet_dependencies(
                         names,
                         dropped_tables,
                     )? => {},
+                // A chart tab has no grid for a group to read. Its local
+                // names still need the same accounting as in a rule.
+                kind::ARR_FMLA | kind::SHR_FMLA if charts_only => {
+                    names.retain_rule(
+                        record.kind(),
+                        record.payload(),
+                        raw_limits,
+                        dropped_tables,
+                    )?;
+                },
                 kind::ARR_FMLA | kind::SHR_FMLA => {
                     let what = if record.kind() == kind::ARR_FMLA {
                         "array formula"
