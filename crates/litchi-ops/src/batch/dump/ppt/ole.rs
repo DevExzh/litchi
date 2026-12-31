@@ -119,6 +119,7 @@ impl Objects {
                 continue;
             };
             if history.retained() >= SemanticLimits::default().max_snapshot_bytes() {
+                losses.limited = true;
                 losses.add(Loss::Objects);
                 continue;
             }
@@ -168,9 +169,12 @@ impl Objects {
             } else {
                 losses.add(Loss::Previews);
             }
-            if size.div_ceil(3) * 4 + 2 * text + 65536 > maximum
-                || !history.object(slide, size, text, metadata)
-            {
+            if size.div_ceil(3) * 4 + 2 * text + 65536 > maximum {
+                losses.add(Loss::Objects);
+                continue;
+            }
+            if !history.object(slide, size, text, metadata) {
+                losses.limited = true;
                 losses.add(Loss::Objects);
                 continue;
             }
@@ -199,6 +203,7 @@ impl Objects {
                     > SemanticLimits::default().max_snapshot_bytes() / 2)
                 || !super::stack(out, history, slide, "ole", ordinal, z)
             {
+                losses.limited = true;
                 losses.add(Loss::Objects);
                 break;
             }
@@ -212,7 +217,10 @@ impl Objects {
                 &mut ranks,
                 false,
                 &|_, _| history.retained(),
-                &mut |_, _, _| losses.add(Loss::Objects),
+                &mut |_, _, _| {
+                    losses.limited = true;
+                    losses.add(Loss::Objects)
+                },
             );
             if metadata {
                 // The property edit stays last so its bytes only count once.

@@ -61,6 +61,10 @@ impl Pictures {
         });
     }
 
+    pub(super) fn restacks(&self) -> bool {
+        self.0.iter().any(|frame| frame.below.is_some())
+    }
+
     pub(super) fn on_slide(&self, slide: usize) -> bool {
         self.0.last().is_some_and(|frame| frame.slide == slide)
     }
@@ -130,6 +134,7 @@ impl Pictures {
                 );
             };
             if full || out.items.len() >= limits.max_operations() {
+                losses.limited = true;
                 omitted(out, Code::LimitExceeded);
                 continue;
             }
@@ -151,6 +156,7 @@ impl Pictures {
             };
             if let Some(below) = below {
                 if !complete_stack {
+                    losses.limited = true;
                     omitted(out, Code::LimitExceeded);
                     continue;
                 }
@@ -198,6 +204,7 @@ impl Pictures {
                     ),
             ) {
                 full = true;
+                losses.limited = true;
                 omitted(out, Code::LimitExceeded);
                 continue;
             }

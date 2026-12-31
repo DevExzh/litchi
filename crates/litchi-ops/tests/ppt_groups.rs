@@ -659,3 +659,80 @@ fn replay_keeps_groups_beside_plain_and_merged_tables() {
 
 #[path = "ppt_groups/adjustments.rs"]
 mod adjustments;
+
+#[test]
+fn replay_reserves_plain_and_merged_tables_before_group_revisions() {
+    let mut merge = BatchItem::new("set");
+    merge.path = Some("/slide[1]/table[2]/row[1]/cell[1]".into());
+    merge.props = Some(Props::from_wire([("colspan", "2")]));
+    let file = blank()
+        .batch(
+            [
+                drawings()[0].clone(),
+                drawings()[1].clone(),
+                add("group", &[("shapes", "1,2"), ("name", "Pair")]),
+                add("table", &[("data", "a,b;c,d")]),
+                add("table", &[("data", "e,;g,h")]),
+                merge,
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let dump = file.dump().unwrap();
+    // The group is independent of the later tables. At a history cutoff
+    // those grids and spans must already be part of the required prefix.
+    let kinds: Vec<_> = dump
+        .items()
+        .iter()
+        .filter_map(|item| item.kind.as_deref())
+        .filter(|k| matches!(*k, "group" | "table"))
+        .collect();
+    assert_eq!(kinds, ["table", "table", "group"]);
+    assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("group"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = litchi_ops::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(property(copy.file(), "/slide[1]/group[1]", "zorder"), "1");
+        assert_eq!(
+            property(copy.file(), "/slide[1]/table[2]/row[1]/cell[1]", "colspan"),
+            "2"
+        );
+    }
+}
+
+#[test]
+fn group_members_do_not_displace_earlier_tables_at_the_history_limit() {
+    use litchi_ppt::writer::{Builder, Table};
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    for _ in 0..48 {
+        writer
+            .add_table(slide, 5, 20, Table::new(2, 2).unwrap())
+            .unwrap();
+    }
+    writer
+        .begin_group(slide, 0, 0, 120, 30, 0, 0, 1524000, 381000)
+        .unwrap();
+    let text = "R".repeat(30000);
+    for i in 0..6 {
+        writer.add_textbox(slide, 20 * i, 0, 20, 30, &text).unwrap();
+    }
+    writer.end_group(slide).unwrap();
+    let file = litchi_ops::open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("table"))
+            .count(),
+        48
+    );
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("leaves out 1 group "))
+    );
+}

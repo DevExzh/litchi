@@ -83,6 +83,11 @@ static LABELS: [&str; 6] = [
 pub(super) struct Losses {
     kinds: u32,
     pub(super) groups: usize,
+    /// The merged grids passed a trial beyond the estimated history.
+    pub(super) uncertain: bool,
+    /// Higher priority content ran out of replay space.
+    pub(super) limited: bool,
+    pub(super) skip_groups: bool,
     /// The commands of each [`Kept`] that exceed the replay limits.
     excess: [usize; 6],
 }

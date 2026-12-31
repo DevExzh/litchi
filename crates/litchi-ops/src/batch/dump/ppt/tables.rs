@@ -171,16 +171,22 @@ impl Tables {
         self.write(plain, out, history, losses, None);
         if out.items.len() - start != planned {
             // A cut can change the ordinal of every later table on the slide.
+            losses.limited = true;
             self.merged.clear();
             return false;
         }
         for (slide, ordinal, z) in std::mem::take(&mut self.positions).into_iter().rev() {
             if !complete || !super::stack(out, history, slide, "table", ordinal, z) {
+                losses.limited = true;
                 losses.add(Loss::Tables);
                 return false;
             }
         }
         true
+    }
+
+    pub(super) fn restacks(&self) -> bool {
+        !self.positions.is_empty()
     }
 
     pub(super) fn has_merged(&self) -> bool {
@@ -210,6 +216,11 @@ impl Tables {
                 bytes += 256 + 4 * (key.as_str().len() + text);
             }
             if !history.revision(&[], 0, Some(bytes)) {
+                losses.uncertain = true;
+                if self.merged.is_empty() {
+                    return;
+                }
+                losses.limited = true;
                 losses.add(Loss::Shapes);
                 return;
             }
@@ -287,6 +298,7 @@ impl Tables {
         // publish each table edit as its own revision. Leave headroom
         // for compound-file sector and allocation-table rounding.
         if let Some(near) = merged {
+            losses.uncertain |= uncertain;
             let near = near || uncertain || history.retained() > limit - limit / 8;
             let keep = single.map_or_else(
                 || trial::settle_prefix(FileFormat::Ppt, &out.items, required, near),
@@ -295,6 +307,7 @@ impl Tables {
             if keep > required {
                 losses.add(Loss::MergedTables);
             }
+            losses.limited |= keep < out.items.len();
             for item in out.items.drain(keep..) {
                 losses.add(if item.path.is_some() {
                     Loss::Merges

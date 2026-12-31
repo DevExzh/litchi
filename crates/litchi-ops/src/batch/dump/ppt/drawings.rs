@@ -140,6 +140,9 @@ impl Drawings {
                         .or_else(|| records.iter().find(|s| s.id() == shape.id()))
                 });
                 if let Some(group) = shape.as_group() {
+                    if losses.skip_groups {
+                        continue;
+                    }
                     let Some(native) = native else {
                         losses.add(Loss::Shapes);
                         continue;
@@ -552,26 +555,35 @@ impl Drawings {
                 }
             }
         }
-        let mut prior = 0;
-        let mut pending = Vec::new();
-        for (slide, props) in self.groups {
-            if full || out.items.len() >= SemanticLimits::default().max_operations() {
-                losses.groups += 1;
-            } else if !pending.is_empty()
-                || !history.group(slide, 512 + 2 * text_bytes(&props), &mut prior)
-            {
-                pending.push((slide, props));
-            } else {
-                out.add(&format!("/slide[{slide}]"), ElementKind::Group, props);
-            }
+        if full {
+            losses.groups += self.groups.len();
+            (false, Vec::new())
+        } else {
+            (true, self.groups)
         }
-        (!full && pending.is_empty() && losses.groups == 0, pending)
     }
 }
 
+/// Emit the prefix covered by the history estimate. Leave the uncertain
+/// tail to the shared replay check once all higher priority items are known.
+pub(super) fn admit_groups(out: &mut Out, history: &mut History, groups: Groups) -> Groups {
+    let mut prior = 0;
+    let mut pending = Vec::new();
+    for (slide, props) in groups {
+        if !pending.is_empty()
+            || out.items.len() >= SemanticLimits::default().max_operations()
+            || !history.group(slide, 512 + 2 * text_bytes(&props), &mut prior)
+        {
+            pending.push((slide, props));
+        } else {
+            out.add(&format!("/slide[{slide}]"), ElementKind::Group, props);
+        }
+    }
+    pending
+}
+
 /// Only at the estimated history ceiling, try the remaining groups once
-/// the other commands have their places. The positions in each group
-/// precede all table and picture additions. Later commands use no stacking
+/// the other commands have their places. Later commands use no stacking
 /// indices when the drawing stack is incomplete.
 pub(super) fn finish_groups(out: &mut Out, start: usize, pending: Groups) {
     if pending.is_empty() {
@@ -808,6 +820,7 @@ fn a_conservative_history_estimate_keeps_groups_that_replay() {
     let mut losses = Losses::default();
     REPLAYS.set(0);
     let (_, pending) = drawings.write(&mut out, &mut history, &mut losses, &mut Default::default());
+    let pending = admit_groups(&mut out, &mut history, pending);
     let start = out.items.len();
     finish_groups(&mut out, start, pending);
     losses.warn(&mut out);
