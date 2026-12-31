@@ -39,7 +39,9 @@ impl Node<'_> {
         else {
             return Ok(None);
         };
-        Ok(u8::try_from(cell).ok().map(|col| (table, row as usize, col)))
+        Ok(u8::try_from(cell)
+            .ok()
+            .map(|col| (table, row as usize, col)))
     }
 }
 
