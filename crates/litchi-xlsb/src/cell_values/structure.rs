@@ -3526,6 +3526,13 @@ fn rewrite_workbook_insert(
                     "sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
             },
+            // Clearing structure protection leaves the record in place.
+            // Its password verifiers and window flags contain no tab indexes.
+            kind::BOOK_PROTECTION
+                if record.payload().len() == 6 && record.payload()[4] & 1 == 0 =>
+            {
+                output.extend_from_slice(raw);
+            },
             k if catalog::supported(k) => {
                 let rewritten = rewrite_workbook_record_insert(
                     raw,

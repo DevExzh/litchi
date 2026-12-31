@@ -514,3 +514,23 @@ fn warning_skips_only_the_copy_when_a_pivot_report_owns_the_data() {
         }
     }
 }
+
+#[test]
+fn copying_an_unlocked_excel_sheet_retains_validations_and_notes() {
+    use litchi_ops::Key;
+    let source = open_owner(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb"),
+        false,
+    );
+    let file = source
+        .set("/", props! {Key::wire("workbook.lockStructure")=>false})
+        .unwrap();
+    let copied = file.apply(copy(1)).unwrap();
+    let book = litchi_xlsb::Workbook::new(Cursor::new(copied.file().to_bytes().unwrap())).unwrap();
+    let new = book.worksheet(0).unwrap();
+    let old = book.worksheet(1).unwrap();
+    assert_eq!(new.data_validations().len(), 7);
+    assert_eq!(new.data_validations(), old.data_validations());
+    assert!(!new.comments().is_empty());
+    assert_eq!(new.comments(), old.comments());
+}
