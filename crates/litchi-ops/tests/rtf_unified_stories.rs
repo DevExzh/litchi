@@ -329,10 +329,10 @@ fn unsupported_story_writes_are_typed_refusals() {
             "{path} {key}"
         );
     }
-    assert_eq!(
-        refusal(source.remove("/body/tbl[1]/tr[1]/tc[1]")),
-        Code::UnsupportedCapability
-    );
+    let first = "/body/tbl[1]/tr[1]/tc[1]";
+    let short = source.remove(first).unwrap();
+    assert_eq!(text(&short, first), "B1");
+    assert_eq!(refusal(short.remove(first)), Code::UnsupportedCapability);
     let renamed = source
         .set(
             "/styles/Emph",
