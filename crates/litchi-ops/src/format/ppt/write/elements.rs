@@ -418,7 +418,7 @@ fn plan_cells(
             (node.native_shape_target(), node.element_item())
         else {
             return Err(unsupported_target(
-                "nested PPT group table writes are not integrated",
+                "set ungroup=true on the enclosing group before changing this member",
             ));
         };
         let row = Position::new(*row);
@@ -631,7 +631,7 @@ impl LinkOwner {
 /// The native owner of one hyperlink node, or of a shape or run parent.
 fn link_owner(node: &Node<'_>) -> Result<LinkOwner> {
     let target = node.native_shape_target().ok_or_else(|| {
-        unsupported_target("nested PPT group hyperlink writes are not integrated")
+        unsupported_target("set ungroup=true on the enclosing group before changing this member")
     })?;
     let range = match node.element_item() {
         Some(Element::Hyperlink { run, .. }) => *run,
@@ -1235,7 +1235,7 @@ fn plan_runs(
             (node.native_shape_target(), node.element_item())
         else {
             return Err(unsupported_target(
-                "nested PPT group run writes are not integrated",
+                "set ungroup=true on the enclosing group before changing this member",
             ));
         };
         let cf = &body.runs()[piece.format].format;

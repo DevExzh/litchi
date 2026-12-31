@@ -23,7 +23,11 @@ fn invalid() -> Error {
     .with_property_wire("background")
 }
 
-fn parse(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<SlideBackground> {
+fn parse(
+    value: Option<Scalar<'_>>,
+    limits: &SemanticLimits,
+    svg: &mut Option<Vec<u8>>,
+) -> Result<SlideBackground> {
     let Some(Scalar::Text(text)) = value else {
         return Ok(SlideBackground::None);
     };
@@ -38,7 +42,21 @@ fn parse(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<SlideBack
         .or_else(|| text.starts_with("data:").then_some(text))
     {
         let bytes = super::picture::read_source(src, limits.max_staged_bytes())?;
-        let format = litchi_pptx::ImageFormat::detect_from_bytes(&bytes).ok_or_else(invalid)?;
+        if litchi_ooxml_common::picture::svg_type(&bytes).is_some() {
+            *svg = Some(bytes);
+            return Ok(SlideBackground::picture(
+                litchi_ooxml_common::picture::TRANSPARENT_PNG.to_vec(),
+                litchi_pptx::ImageFormat::Png,
+                PictureStyle::Stretch,
+            ));
+        }
+        let format = litchi_pptx::ImageFormat::detect_from_bytes(&bytes).ok_or_else(|| {
+            Error::new(
+                Code::InvalidValue,
+                "use a recognized image or well-formed SVG without a DTD",
+            )
+            .with_property_wire("background")
+        })?;
         return Ok(SlideBackground::picture(
             bytes,
             format,
@@ -181,7 +199,7 @@ pub(super) fn assign(
                 let rgb = litchi_drawingml::color::Rgb::new(r, g, b);
                 edit.paint = color(Color::Rgb(rgb)).map(SlideBackground::solid);
             } else {
-                edit.paint = Some(parse(v, limits)?);
+                edit.paint = Some(parse(v, limits, &mut edit.svg)?);
                 edit.unscaled = matches!(v, Some(Scalar::Text(s)) if s.trim().ends_with(";scaled=0"))
                     && matches!(edit.paint, Some(SlideBackground::Gradient { .. }));
             }

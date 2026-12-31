@@ -182,3 +182,18 @@ pub(super) fn changed_links(before: &LinkedTabs, after: &LinkedTabs) -> Vec<u16>
     }
     changed
 }
+
+pub(super) fn title_error(error: litchi_ooxml_common::xml::sheet_name::Error) -> super::Error {
+    if matches!(
+        error,
+        litchi_ooxml_common::xml::sheet_name::Error::Blocked(_)
+    ) {
+        super::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "edit_sheet_catalog",
+            "the workbook groups its sheet titles separately or uses alternate markup. Change the sheets in Excel",
+        )
+    } else {
+        error.into()
+    }
+}

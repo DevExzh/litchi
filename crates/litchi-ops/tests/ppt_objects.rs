@@ -592,3 +592,44 @@ fn wmf_header_is_independent_of_the_frame_size() {
     };
     assert!(source("1in") == source("3in"));
 }
+
+#[test]
+fn picture_batches_keep_only_live_history_endpoints() {
+    let original = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    let mut picture = BatchItem::new("add");
+    picture.parent = Some(SLIDE.into());
+    picture.kind = Some("picture".into());
+    picture.props = Some(Props::from_wire([(
+        "src",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-data/equations/x-squared.png"
+        ),
+    )]));
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(12 * REAL.len())
+        .unwrap()
+        .build()
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let items = std::iter::repeat_n(&picture, 10);
+        let result = original
+            .batch_with_options(
+                items,
+                mode,
+                litchi_ops::EditOptions::new().semantic_limits(limits),
+            )
+            .unwrap();
+        assert!(result.file().get("/slide[1]/picture[10]").is_ok());
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            REAL
+        );
+    }
+}
