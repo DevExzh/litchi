@@ -22,6 +22,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod copy;
+pub(crate) use copy::copy_drawings;
 mod detach;
 mod drawing;
 pub(crate) use detach::detach_drawings;
@@ -33,7 +35,7 @@ pub use pictures::{PictureFormat, PictureFrame, Pictures};
 mod read;
 mod stream;
 pub(crate) use encode::{cond_fmt_header, ref8};
-pub(crate) use stream::{record, repair_legacy_index};
+pub(crate) use stream::{record, repair_legacy_index, splice};
 
 use crate::Package;
 
