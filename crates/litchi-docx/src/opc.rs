@@ -29,6 +29,8 @@
 //! # Ok::<(), litchi_docx::Error>(())
 //! ```
 
+mod annotations;
+
 use litchi_opc::OpcPackage;
 
 use crate::package::family::graph_family;
