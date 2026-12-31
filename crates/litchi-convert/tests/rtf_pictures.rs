@@ -104,11 +104,24 @@ fn pictures_keep_their_story_and_position() {
         assert_order(&part, &[left, "<w:drawing", extent, right]);
     }
     let out = convert(input.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
-    for kind in ["footnote", "endnote"] {
-        assert!(out.report.findings_in(litchi_convert::Category::Images).any(|f| {
-            matches!(f.reason,litchi_convert::Reason::StoryPicture{message} if message.contains(kind))
-        }));
+    let doc = litchi_doc::Package::from_bytes(&out.output)
+        .unwrap()
+        .document();
+    use litchi_doc::body_text::Story;
+    for (story, expected) in [
+        (Story::Footnote, "N1\u{1}N2"),
+        (Story::Endnote, "E1\u{1}E2"),
+    ] {
+        let paragraphs = doc.story_paragraphs(story).unwrap();
+        assert!(paragraphs[0].text().unwrap().ends_with(expected));
+        let runs = paragraphs[0].runs().unwrap();
+        assert_eq!(runs.iter().filter(|run| run.has_image()).count(), 1);
     }
+    assert!(
+        !out.report
+            .findings_in(litchi_convert::Category::Images)
+            .any(|f| { matches!(f.reason, litchi_convert::Reason::StoryPicture { .. }) })
+    );
     #[cfg(feature = "odt")]
     check_odt(&input);
 }
