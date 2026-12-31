@@ -35,6 +35,7 @@ impl<'a> Positions<'a> {
             blank: false,
             copy: None,
         };
+        let mut nested = Vec::new();
         for (table, source) in body.nodes().filter(|n| n.kind() == Kind::Table).enumerate() {
             let edit = edits.nodes.get(&source.id().0);
             map.renamed.push(edit.is_some_and(|e| {
@@ -44,8 +45,21 @@ impl<'a> Positions<'a> {
                         && v.as_deref() != source.raw_attribute(*ns, key).as_deref()
                 })
             }));
-            map.unresolved
-                .push(edit.is_some_and(|e| matches!(e.replacement, Some(Replacement::Remove))));
+            map.unresolved.push(false);
+            if edit.is_some_and(|e| matches!(e.replacement, Some(Replacement::Remove)))
+                && !edits
+                    .inserts
+                    .values()
+                    .flatten()
+                    .any(|f| matches!(f,Fragment::Copy(_, id) if *id == source.id()))
+            {
+                continue;
+            }
+            if let Some(parent) = std::iter::successors(source.parent(), |n| n.parent())
+                .find(|n| n.kind() == Kind::Cell)
+            {
+                nested.push((table, parent.id()));
+            }
             if let Some((id, parent, action)) = edits.grid
                 && id == source.id()
             {
@@ -80,8 +94,17 @@ impl<'a> Positions<'a> {
                         }
                     }
                 }
-            } else if !map.unresolved[table] {
+            } else {
                 map.rows(body, edits, table, source);
+            }
+        }
+        // A container can move into a later table. Resolve it after recording
+        // every destination, from the outermost tables inwards.
+        for (table, parent) in nested {
+            if map.destination(parent).is_none() {
+                for &id in grid.tables[table].rows.iter().flatten() {
+                    map.destinations[grid.place(id).expect("indexed cell")] = None;
+                }
             }
         }
         map
@@ -168,7 +191,9 @@ impl<'a> Positions<'a> {
         let owner = cell.id();
         let at = grid.address(owner).expect("indexed formula").first;
         let here = at.table;
-        let dest = self.destination(owner).map_or(here, |a| a.table);
+        let Some(dest) = self.destination(owner).map(|a| a.table) else {
+            return (None, true);
+        };
         let mut out = String::new();
         let mut cursor = 0;
         let mut valid = true;

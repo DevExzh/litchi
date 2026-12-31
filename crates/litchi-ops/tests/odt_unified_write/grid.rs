@@ -280,3 +280,25 @@ fn changing_a_vertical_span_and_its_formula_uses_one_cell_tag() {
     assert_eq!(prop(&promoted, CELL, "formula").as_deref(), Some("<B1>*2"));
     assert_eq!(text(&promoted, CELL), "60");
 }
+
+#[test]
+fn removing_the_container_breaks_links_to_a_nested_table() {
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell><table:table table:name="Inner"><table:table-column/><table:table-row><table:table-cell><text:p>10</text:p></table:table-cell></table:table-row></table:table></table:table-cell><table:table-cell/></table:table-row><table:table-row><table:table-cell/><table:table-cell table:formula="ooow:&lt;Inner.A1&gt;*2" office:value-type="float" office:value="20"><text:p>20</text:p></table:table-cell></table:table-row>"#,
+    );
+    for (remove, reader) in [
+        (ROW, "/body/tbl[1]/tr[1]/tc[2]"),
+        (CELL, "/body/tbl[1]/tr[2]/tc[2]"),
+        (COL, "/body/tbl[1]/tr[2]/tc[1]"),
+    ] {
+        let edited = reopen(&src.remove(remove).unwrap());
+        assert_eq!(
+            prop(&edited, reader, "formula").as_deref(),
+            Some("<Inner.?>*2")
+        );
+        assert_eq!(prop(&edited, reader, "value"), None);
+        assert_eq!(text(&edited, reader), "");
+    }
+}
