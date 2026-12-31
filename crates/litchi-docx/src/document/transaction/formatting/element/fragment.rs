@@ -393,6 +393,22 @@ impl Snapshot {
 }
 
 impl<P: Clone> crate::document::Edit<P> {
+    /// Insert at a direct body run boundary, keeping intervening wrappers
+    /// on the far side of an `After` anchor.
+    ///
+    /// # Errors
+    /// Returns the position, field and formatting errors of [`Self::insert_run`].
+    #[doc(hidden)]
+    pub fn insert_anchored_run(
+        &mut self,
+        paragraph: Position,
+        anchor: RunAnchor,
+        run: &NewRun,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_anchored_run(paragraph, anchor, run)
+    }
+
     /// Insert a run at a hyperlink child boundary, returning its position
     /// among the paragraph's addressable runs.
     ///

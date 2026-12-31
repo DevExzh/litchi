@@ -1457,23 +1457,12 @@ impl WorkEdit {
     pub(super) fn insert_run(
         &mut self,
         paragraph: Position,
-        run: Option<Position>,
+        at: litchi_docx::document::RunAnchor,
         new_run: &litchi_docx::document::NewRun,
     ) -> Result<Position> {
-        match self {
-            Self::Eager(edit) => match run {
-                Some(run) => edit
-                    .insert_run(paragraph, run, new_run)
-                    .map_err(Error::from),
-                None => edit.append_run(paragraph, new_run).map_err(Error::from),
-            },
-            Self::Source(edit) => match run {
-                Some(run) => edit
-                    .insert_run(paragraph, run, new_run)
-                    .map_err(Error::from),
-                None => edit.append_run(paragraph, new_run).map_err(Error::from),
-            },
-        }
+        both!(self, |edit| edit
+            .insert_anchored_run(paragraph, at, new_run))
+        .map_err(Error::from)
     }
 
     pub(super) fn remove_run(&mut self, paragraph: Position, run: Position) -> Result<()> {

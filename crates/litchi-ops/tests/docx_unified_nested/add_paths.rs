@@ -291,3 +291,59 @@ fn replay_remaps_every_grouped_numbering_id() {
         assert_eq!(property(done.file(), "/body/p[1]", "numId"), Some(id));
     }
 }
+
+#[test]
+fn relative_run_insertions_keep_the_named_side_of_a_wrapper() {
+    for (name, content) in [
+        ("ins", "<w:r><w:t>tracked</w:t></w:r>"),
+        ("del", "<w:r><w:delText>removed</w:delText></w:r>"),
+        ("moveFrom", "<w:r><w:t>old</w:t></w:r>"),
+        ("moveTo", "<w:r><w:t>new</w:t></w:r>"),
+        ("smartTag", "<w:r><w:t>tag</w:t></w:r>"),
+        ("customXml", "<w:r><w:t>custom</w:t></w:r>"),
+        (
+            "sdt",
+            "<w:sdtPr/><w:sdtContent><w:r><w:t>control</w:t></w:r></w:sdtContent>",
+        ),
+    ] {
+        let wrapper = format!(r#"<w:{name} w:id="3" w:author="Ann">{content}</w:{name}>"#);
+        let data = package(&format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>A</w:t></w:r>{wrapper}<w:r><w:t>B</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+        ));
+        for eager in [true, false] {
+            let file = open(eager, data.clone());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                for track in ["", r#","revision.author":"Bob""#] {
+                    let json = format!(
+                        r#"[{{"command":"add","parent":"/body/p[1]","type":"run","after":"/body/p[1]/r[1]","props":{{"text":"NEW"{track}}}}}]"#
+                    );
+                    let items = litchi_ops::batch::from_bytes(json.as_bytes(), &Default::default())
+                        .unwrap();
+                    let edit = file.batch(items, mode).unwrap();
+                    let ItemResult::Applied(added) = &edit.value()[0] else {
+                        panic!("{name} {track}")
+                    };
+                    let saved = reopen(edit.file(), eager);
+                    let path = added.path.as_ref().unwrap().to_string();
+                    assert_eq!(path, "/body/p[1]/r[2]", "{name} {track}");
+                    assert_eq!(text(&saved, &path), "NEW");
+                    let xml = super::document_xml(&saved);
+                    let (before, after) = xml.split_once(&wrapper).unwrap();
+                    assert!(
+                        before.contains(">A<") && before.contains(">NEW<") && after.contains(">B<"),
+                        "{xml}"
+                    );
+                    assert_eq!(
+                        edit.patch()
+                            .inverse()
+                            .apply(edit.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        data
+                    );
+                }
+            }
+        }
+    }
+}
