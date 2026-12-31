@@ -40,6 +40,7 @@ pub(super) fn replace(
     provenance: &TextProvenance,
     range: Range<usize>,
     mut text: &str,
+    source: Option<&[u8]>,
     edits: &mut Vec<Splice>,
 ) -> Result<bool, Error> {
     let mut terminal_table = false;
@@ -54,9 +55,20 @@ pub(super) fn replace(
         let line_end = mark.and_then(|_| text.split_once('\n'));
         let (mut line, next) = line_end.unwrap_or((text, ""));
         text = next;
-        let last = paragraph
-            .iter()
-            .rposition(|r| !r.hidden && !r.tracked)
+        // Without an object between the runs the text keeps the formatting
+        // of the first visible run.
+        let visible = |r: &StoryRun| !r.hidden && !r.tracked;
+        let first = paragraph.iter().position(visible);
+        let last = paragraph.iter().rposition(visible);
+        let between = first.zip(last).and_then(|(a, b)| {
+            source?.get(paragraph.get(a)?.range.end..paragraph.get(b)?.range.start)
+        });
+        let last = if between.is_some_and(|between| !holds_object(between)) {
+            first
+        } else {
+            last
+        };
+        let last = last
             .or_else(|| paragraph.iter().position(|r| r.range.is_empty()))
             .or_else(|| paragraph.iter().position(|r| !r.tracked));
         for (index, run) in paragraph.iter().enumerate() {
@@ -126,6 +138,41 @@ pub(super) fn replace(
         rest = after;
     }
     Ok(terminal_table)
+}
+
+/// The first paragraph mark that the replacement removes, unless the story
+/// holds a table or a tracked mark.
+fn first_removed_mark(provenance: &TextProvenance, edits: &[Splice]) -> Option<Range<usize>> {
+    let mut first = None;
+    for edit in edits.iter().filter(|e| e.bytes.is_empty()) {
+        let runs = &provenance.story_runs;
+        let run = runs.get(runs.partition_point(|r| r.range.start < edit.range.start))?;
+        if run.line && run.range == edit.range {
+            if run.tracked || run.before_table {
+                return None;
+            }
+            first.get_or_insert(run.range.clone());
+        }
+    }
+    first
+}
+
+/// Whether `source` holds content that must keep a paragraph of its own.
+fn holds_object(source: &[u8]) -> bool {
+    [
+        &br"\field"[..],
+        br"\pict",
+        br"\shp",
+        br"\object",
+        br"\mmath",
+        br"\do",
+        br"\trowd",
+        br"\bkmk",
+        br"\atn",
+        br"\chftn",
+    ]
+    .iter()
+    .any(|word| source.windows(word.len()).any(|w| w == *word))
 }
 
 impl crate::Package {
@@ -260,7 +307,10 @@ impl StoryPlaces {
             .or_else(|| last.text.as_ref().map(|r| r.end))
             .ok_or_else(missing)?;
         let mut edits = Vec::new();
-        let terminal_table = replace(p, start..end, text, &mut edits)?;
+        let transport = run_transport(source)?;
+        // The ranges are positions in the source only without a transport.
+        let plain = transport.is_none().then_some(source);
+        let terminal_table = replace(p, start..end, text, plain, &mut edits)?;
         if matches!(id, StoryId::HeaderFooter(..))
             && let Some(at) = last.terminator
         {
@@ -274,6 +324,19 @@ impl StoryPlaces {
                     range: mark.range.clone(),
                     bytes: Vec::new(),
                 });
+            } else if let Some(mark) = last_mark.filter(|m| !m.tracked)
+                && let Some(kept) = first_removed_mark(p, &edits)
+                && plain
+                    .and_then(|s| s.get(kept.end..mark.range.start))
+                    .is_some_and(|between| !holds_object(between))
+            {
+                // The new last line keeps its own mark, and with it the
+                // formatting of its paragraph.
+                edits.retain(|e| e.range != kept);
+                edits.push(Splice {
+                    range: mark.range.clone(),
+                    bytes: Vec::new(),
+                });
             } else if last_mark.is_none() && text.ends_with('\n') {
                 // One mark terminates the final empty paragraph.
                 edits.push(Splice {
@@ -282,7 +345,7 @@ impl StoryPlaces {
                 });
             }
         }
-        if let Some(input) = run_transport(source)? {
+        if let Some(input) = transport {
             byte_offsets(
                 &input,
                 edits

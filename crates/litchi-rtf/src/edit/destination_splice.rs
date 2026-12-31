@@ -141,7 +141,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             if let Some(range) = &story.text
                 && !story::between(provenance, range.start..end).is_empty()
             {
-                story::replace(provenance, range.start..end, after, &mut splices)?;
+                story::replace(provenance, range.start..end, after, None, &mut splices)?;
             } else {
                 // A table-only note can end immediately after a row,
                 // with the table flag still in force.
@@ -161,7 +161,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         ) && let Some(range) = &story.text
             && story::tracked(provenance, range.clone())
         {
-            story::replace(provenance, range.clone(), after, &mut splices)?;
+            story::replace(provenance, range.clone(), after, None, &mut splices)?;
             continue;
         }
         let located = locate(
@@ -182,7 +182,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             )
             && let Some(range) = &story.text
         {
-            story::replace(provenance, range.clone(), after, &mut splices)?;
+            story::replace(provenance, range.clone(), after, None, &mut splices)?;
         } else {
             splices.push(located?);
         }

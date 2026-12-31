@@ -1,6 +1,6 @@
 //! Editing retained headers, footers and notes without rebuilding their contents.
 
-use super::{BatchMode, bytes, commands, open, run, source, text};
+use super::{BatchMode, bytes, commands, open, prop, run, source, text};
 use litchi_ops::{Code, wire_props};
 
 const PIC: &str = r"{\pict\pngblip\picw1\pich1 89504e47}";
@@ -181,7 +181,7 @@ fn removing_unknown_controls_keeps_their_scope_and_neighbouring_format() {
         assert_eq!(text(&edited, "/body/p[2]"), "Other");
         assert_eq!(text(&edited, "/body/p[1]"), "One");
         assert_eq!(
-            super::prop(&edited, "/body/p[2]/r[1]", "bold").as_deref(),
+            prop(&edited, "/body/p[2]/r[1]", "bold").as_deref(),
             Some(if middle.starts_with(r"\b") {
                 "true"
             } else {
@@ -223,7 +223,7 @@ fn grouped_final_paragraph_can_be_placed_and_removed() {
                 let path = format!("/body/p[{}]", i + 1);
                 assert_eq!(text(out.file(), &path), *para, "{command}");
                 assert_eq!(
-                    super::prop(out.file(), &format!("{path}/r[1]"), "italic").as_deref(),
+                    prop(out.file(), &format!("{path}/r[1]"), "italic").as_deref(),
                     Some(if *para == "Two" { "true" } else { "false" })
                 );
             }
@@ -296,7 +296,7 @@ fn repeated_story_sets_use_staged_values_in_both_key_orders() {
                 let edited = file.batch(&commands(&input), mode).unwrap();
                 assert_eq!(text(edited.file(), &path), "First\nLast");
                 assert_eq!(
-                    super::prop(edited.file(), &path, "italic").as_deref(),
+                    prop(edited.file(), &path, "italic").as_deref(),
                     Some("true")
                 );
                 assert!(source(edited.file()).contains(PIC));
@@ -327,10 +327,7 @@ fn a_body_table_does_not_hide_the_header_count_or_receive_its_edits() {
     ]"#,
     );
     assert_eq!(text(&edited, "/header[1]"), "Last");
-    assert_eq!(
-        super::prop(&edited, "/header[1]", "bold").as_deref(),
-        Some("true")
-    );
+    assert_eq!(prop(&edited, "/header[1]", "bold").as_deref(), Some("true"));
     assert!(source(&edited).contains(ROW));
 }
 
@@ -342,5 +339,49 @@ fn unmarked_header_accepts_a_final_empty_paragraph() {
             .set("/header[1]", wire_props! {"text"=>"New\n"})
             .unwrap();
         assert_eq!(text(&changed, "/header[1]"), "New\n");
+    }
+}
+
+#[test]
+fn text_with_a_format_key_is_not_spread_over_the_old_runs() {
+    for kind in ["header", "footer", "footnote", "endnote"] {
+        let file = open(story(kind, r"A {\i it} end words").as_bytes());
+        let path = format!("/{kind}[1]");
+        for props in [r#""text":"NEW words""#, r#""text":"NEW words","bold":true"#] {
+            let edit = run(
+                &file,
+                &format!(r#"[{{"command":"set","path":"{path}","props":{{{props}}}}}]"#),
+            );
+            assert_eq!(text(&edit, &path), "NEW words");
+            let source = source(&edit);
+            assert!(source.contains("NEW words"), "{props}: {source}");
+        }
+    }
+}
+
+#[test]
+fn the_first_paragraph_of_a_story_keeps_its_formatting() {
+    for kind in ["header", "footer"] {
+        for rest in ["", "Second"] {
+            let file = open(story(kind, &format!(r"\qc Old\par\pard {rest}")).as_bytes());
+            let path = format!("/{kind}[1]");
+            assert_eq!(
+                prop(&file, &format!("{path}/p[1]"), "align").as_deref(),
+                Some("center")
+            );
+            for props in [r#""text":"NEW""#, r#""text":"NEW","bold":true"#] {
+                let edit = run(
+                    &file,
+                    &format!(r#"[{{"command":"set","path":"{path}","props":{{{props}}}}}]"#),
+                );
+                assert_eq!(text(&edit, &path), "NEW");
+                assert_eq!(
+                    prop(&edit, &format!("{path}/p[1]"), "align").as_deref(),
+                    Some("center"),
+                    "{props}: {}",
+                    source(&edit)
+                );
+            }
+        }
     }
 }
