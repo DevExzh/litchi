@@ -165,7 +165,7 @@ fn replay_after_inserting_beside_repeated_covered_cells() {
 }
 
 #[test]
-fn horizontal_merges_move_intact_but_rows_cannot_cross_into_a_vertical_merge() {
+fn horizontal_merges_move_intact_and_inserted_rows_split_a_vertical_merge() {
     let existing = open("odt/table-cell-column-span.odt");
     let saved = reopen(
         &existing
@@ -180,11 +180,18 @@ fn horizontal_merges_move_intact_but_rows_cannot_cross_into_a_vertical_merge() {
     let plain = r#"<table:table-row><table:table-cell table:number-columns-repeated="3"/></table:table-row>"#;
     let src = flat_table("", COLUMNS, &format!("{TOP}{BELOW}{BELOW}{plain}"));
     let last = "/body/tbl[1]/tr[4]";
-    assert!(
-        src.move_to(last, Placement::before(SECOND).unwrap())
-            .is_err()
-    );
-    assert!(src.move_to(last, Placement::after(ROW).unwrap()).is_err());
+    for place in [
+        Placement::before(SECOND).unwrap(),
+        Placement::after(ROW).unwrap(),
+    ] {
+        let moved = reopen(&src.move_to(last, place).unwrap());
+        assert_eq!(prop(&moved, CELL, "rowspan"), None);
+        assert_eq!(
+            prop(&moved, "/body/tbl[1]/tr[3]/tc[1]", "rowspan").as_deref(),
+            Some("2")
+        );
+        assert_eq!(flat_xml(&moved).matches("anchor").count(), 1);
+    }
     assert!(src.move_to(last, Placement::before(ROW).unwrap()).is_ok());
 }
 
@@ -203,4 +210,26 @@ fn promotion_cannot_rebind_a_producer_extension() {
     let src = flat_table("", COLUMNS, &format!("{top}{below}{BELOW}"));
     assert!(src.remove(ROW).is_err());
     assert!(flat_xml(&src).contains("<ext:tag/>anchor"));
+}
+
+#[test]
+fn first_row_promotion_keeps_the_space_between_runs_and_all_other_cells() {
+    let top = TOP.replace(
+        "anchor",
+        "<text:span>A</text:span> <text:span>B</text:span>",
+    );
+    let below = BELOW.replace(
+        "repeated=\"2\"/>",
+        "repeated=\"2\"><text:p text:style-name=\"Default\"/></table:covered-table-cell>",
+    );
+    let src = flat_table(
+        r#"<style:style style:name="Default" style:family="paragraph"/>"#,
+        COLUMNS,
+        &format!("{top}{below}{BELOW}"),
+    );
+    let file = reopen(&src.remove(ROW).unwrap());
+    assert!(text(&file, CELL).starts_with("A B"));
+    assert_eq!(prop(&file, CELL, "colspan").as_deref(), Some("2"));
+    assert_eq!(text(&file, &format!("{ROW}/tc[3]")), "below");
+    assert!(flat_xml(&file).contains("<text:span>A</text:span> <text:span>B</text:span>"));
 }

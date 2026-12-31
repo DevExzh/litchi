@@ -177,7 +177,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Pptx | FileFormat::Docx
         )
     {
-        return crate::format::chart::REFERENCE_ALIASES;
+        return crate::format::chart::CHART_ALIASES;
     }
     // These adapters share equation input normalization. The spelling
     // applies to writes only and does not alias spreadsheet cell formulas.

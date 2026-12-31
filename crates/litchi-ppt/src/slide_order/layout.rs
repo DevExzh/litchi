@@ -460,10 +460,14 @@ impl Transaction {
                 round_trip |= ty == RecordType::RoundTripContentMasterId12Atom.as_u16();
             }
             let old = atom.ok_or_else(ambiguous)?;
+            let override_layout = round_trip && geometry.is_some();
             let geometry = geometry.unwrap_or(old.geometry);
             let id = master_id.unwrap_or(old.master_id);
             if geometry == old.geometry && id == old.master_id {
-                return Ok(Replacement::default());
+                return Ok(Replacement {
+                    slide: if override_layout { without_binding(source)? } else { None },
+                    document: None,
+                });
             }
             if round_trip && old.master_id != id {
                 return Err(refuse(
@@ -551,13 +555,7 @@ impl Transaction {
             }
             output[28..32].copy_from_slice(&id.to_le_bytes());
             if round_trip {
-                // PowerPoint prefers its saved custom layout over the legacy
-                // hints. An explicit layout change supersedes that binding.
-                output = super::objects::filter(&output, &mut |child| {
-                    let binding = RecordType::RoundTripContentMasterId12Atom.as_u16();
-                    Ok((wire::record_type(child)? == binding).then(Vec::new))
-                })?
-                .ok_or_else(ambiguous)?;
+                output = without_binding(&output)?.ok_or_else(ambiguous)?;
             }
             Ok(Replacement {
                 slide: Some(output),
@@ -566,4 +564,13 @@ impl Transaction {
         })
         .map(drop)
     }
+}
+
+// PowerPoint prefers the saved custom layout even when the legacy hint
+// already says Blank. Only an explicit layout assignment supersedes it.
+fn without_binding(slide: &[u8]) -> Result<Option<Vec<u8>>> {
+    super::objects::filter(slide, &mut |child| {
+        let binding = RecordType::RoundTripContentMasterId12Atom.as_u16();
+        Ok((wire::record_type(child)? == binding).then(Vec::new))
+    })
 }

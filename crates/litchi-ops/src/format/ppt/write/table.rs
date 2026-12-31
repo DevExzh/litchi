@@ -22,6 +22,12 @@ pub(super) fn cell_text(text: String, current: Option<&str>) -> String {
     }
 }
 
+pub(super) fn hidden_appearance(key: &str) -> Error {
+    Error::new(Code::UnsupportedProperty,
+        "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint")
+        .with_format(FileFormat::Ppt).with_property_wire(key)
+}
+
 fn target(node: &Node<'_>) -> Result<super::NativeTarget> {
     node.native_shape_target()
         .ok_or_else(|| unsupported_target("select a top-level PPT table"))
@@ -230,17 +236,19 @@ pub(super) fn merge(nodes: &[Node<'_>], props: &crate::props::Props<'_>) -> Resu
         ));
     };
     let mut spans = [None, None];
+    let mut property = None;
+    let mut mixed = false;
     for (key, value) in props.iter() {
         let (_, entry) = CELL_WRITE_TABLE.resolve(key.as_str())?;
         let axis = match entry.spec.name {
             "rowspan" => 0,
             "colspan" => 1,
             _ => {
-                return Err(unsupported_target(
-                    "set table cell spans separately from content and formatting",
-                ));
+                mixed = true;
+                continue;
             },
         };
+        property.get_or_insert((entry.spec.name, key.as_str()));
         entry
             .prepare(Operation::Set, value, |_, scalar| {
                 let bad = || {
@@ -254,7 +262,7 @@ pub(super) fn merge(nodes: &[Node<'_>], props: &crate::props::Props<'_>) -> Resu
                     return Err(bad());
                 };
                 if spans[axis]
-                    .replace(usize::try_from(n).map_err(|_| bad())?)
+                    .replace(usize::try_from(n).ok().filter(|&n| n > 0).ok_or_else(bad)?)
                     .is_some()
                 {
                     return Err(bad());
@@ -263,11 +271,50 @@ pub(super) fn merge(nodes: &[Node<'_>], props: &crate::props::Props<'_>) -> Resu
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
+    let (property, spelling) = property.ok_or_else(|| unsupported_target("select a cell span"))?;
+    if mixed {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "set table cell spans separately from content and formatting",
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(spelling));
+    }
     let change = TableChange::Merge {
         row: Position::new(*row),
         column: Position::new(*column),
         rows: spans[0].unwrap_or(height),
         columns: spans[1].unwrap_or(width),
     };
-    Ok(vec![Plan::Element(Action::Table(target(node)?, change))])
+    Ok(vec![Plan::Element(Action::Table(
+        target(node)?,
+        change,
+        property,
+    ))])
+}
+
+/// Attribute a layout refusal to the size or span that requested it. A
+/// failed native operation still aborts this entire staging transaction.
+pub(super) fn stage(action: Action, edit: &mut litchi_ppt::package::edit::Edit) -> Result<()> {
+    use litchi_ppt::slide_order::DrawingChange;
+    let property = match &action {
+        Action::Table(_, _, key) => *key,
+        Action::Size(_, DrawingChange::ResizeRow(..)) => "height",
+        Action::Size(_, DrawingChange::ResizeColumn(..)) => "width",
+        _ => return action.stage(edit).map_err(super::native_edit_error),
+    };
+    action.stage(edit).map_err(|e| {
+        use litchi_ppt::{
+            package::edit::Error::Native,
+            slide_order::{Error::Refused, Refusal},
+        };
+        let code = match &e {
+            Native(Refused(Refusal::UnsupportedElement { .. })) => Code::UnsupportedProperty,
+            Native(Refused(Refusal::InvalidElementValue { .. })) => Code::InvalidValue,
+            _ => return super::native_edit_error(e),
+        };
+        super::native_edit_error(e)
+            .caused_by_argument(code)
+            .with_property_wire(property)
+    })
 }

@@ -6604,7 +6604,7 @@
     {
       "crate": "litchi-rtf",
       "target": "microsoft_office_native_tables",
-      "name": "native_nested_cell_edit_refuses_unproven_source_publication_without_mutating_input",
+      "name": "native_nested_cell_edit_splices_only_the_selected_text",
       "fixtures": [
         "word/word-tables-layout.rtf"
       ]

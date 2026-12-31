@@ -61,6 +61,14 @@ impl Notices {
         UNUSED.get() == Some(u8::MAX)
     }
 
+    // A target stretching the scale is a visible line, not an ignored setting.
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    pub(crate) fn ignored(&self) -> bool {
+        UNUSED
+            .get()
+            .is_some_and(|mask| mask & !bit(FormatKey::ReferenceLine) != 0)
+    }
+
     pub(crate) fn collect(
         &self,
         props: Option<&crate::Props<'_>>,

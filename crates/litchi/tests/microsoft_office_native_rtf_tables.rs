@@ -1,12 +1,7 @@
 //! Native nested-table ownership and the bounded RTF catalog/query surface.
 #![cfg(feature = "rtf")]
 
-use litchi::{
-    ElementKind, File, OpenOptions, SourceMode,
-    capabilities::{Subject, Verb},
-    props,
-    view::document::Table,
-};
+use litchi::{ElementKind, File, OpenOptions, SourceMode, props, view::document::Table};
 
 fn catalog(file: &File, fruit: &str) {
     let tables = file.document().unwrap().tables().unwrap();
@@ -56,8 +51,26 @@ fn catalog(file: &File, fruit: &str) {
         Some(litchi::rtf::TableCellMergeRole::Continuation)
     );
 
-    // The public query schema exposes outer cells. The detached format model
-    // above retains nested cells without pretending they have public query paths.
+    // A bare cell query keeps the outer table scope.
+    let inner = file
+        .query("tc > tbl > tr > tc")
+        .unwrap()
+        .collect::<litchi::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(inner.len(), 4);
+    assert_eq!(
+        inner[1].path().to_string(),
+        "/body/tbl[1]/tr[4]/tc[4]/tbl[1]/tr[1]/tc[2]"
+    );
+    assert_eq!(
+        file.get(inner[1].path().to_path())
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("N2")
+    );
     let cells = file
         .query("tc")
         .unwrap()
@@ -97,12 +110,6 @@ fn catalog(file: &File, fruit: &str) {
     assert_eq!(children[3].kind(), ElementKind::Table);
     assert_eq!(children[4].view().text().unwrap().as_deref(), Some(""));
     assert_eq!(children[4].path().to_string(), "/body/p[4]");
-    assert!(file.capabilities().gaps().any(|gap| gap.subject()
-        == Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
-            context: "nested-table-cells",
-        }));
 }
 
 #[test]
