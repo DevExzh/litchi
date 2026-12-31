@@ -115,25 +115,238 @@ fn empty_unicode_replacement_lets_equal_neighbors_join() {
     assert_eq!(source.to_bytes().unwrap(), bytes);
 }
 
+fn replace<'a>(path: &'a str, from: &'a str, to: &'a str) -> BatchItem<'a> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([("find", from), ("replace", to)]));
+    item
+}
+
 #[test]
-fn cell_find_and_replace_is_declared_as_a_body_only_operation() {
-    use litchi_ops::capabilities::Subject;
-    let f = open_bytes(br"{\rtf1\trowd\cellx1000\pard\intbl A\cell\row}".as_slice()).unwrap();
-    assert!(f.capabilities().gaps().any(|gap| matches!(
-        gap.subject(),
-        Subject::OperationWire {
-            context: "table-cell-find-replace",
-            ..
-        }
-    )));
-    for suffix in ["", "/p[1]", "/p[1]/r[1]"] {
-        let path = format!("/body/tbl[1]/tr[1]/tc[1]{suffix}");
-        let e = find(
-            &f,
-            &path,
-            Props::from_wire([("find", "A"), ("replace", "B")]),
-        )
-        .unwrap_err();
-        assert_eq!(e.code(), Code::UnsupportedType);
+fn cell_and_run_scopes_keep_word_boundaries_and_adjacent_bytes() {
+    let bytes = br"{\rtf1\ansi\trowd\cellx1200\cellx2400\pard\intbl Pre{\b fix} fi{\i x}\par fix\cell fix\cell\row\pard fix\par}";
+    let source = open_bytes(bytes.as_slice()).unwrap();
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    for (path, expected) in [
+        ("/", 5),
+        ("/body", 5),
+        ("/body/tbl[1]", 4),
+        ("/body/tbl[1]/tr[1]", 4),
+        (cell, 3),
+        ("/body/tbl[1]/tr[1]/tc[1]/p[1]", 2),
+        ("/body/tbl[1]/tr[1]/tc[1]/p[1]/r[2]", 1),
+    ] {
+        let result = source.apply(&replace(path, "fix", "ready")).unwrap();
+        assert_eq!(result.value().matched(), Some(expected), "{path}");
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
     }
+    let options = || {
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "FIX")
+            .with(litchi_ops::Key::wire("replace"), "中")
+            .with(litchi_ops::Key::wire("matchCase"), false)
+            .with(litchi_ops::Key::wire("wholeWord"), true)
+    };
+    let (after, n) = find(&source, cell, options()).unwrap();
+    assert_eq!(n, Some(2));
+    assert_eq!(text(&after, cell), "Prefix 中\n中");
+    let changed = String::from_utf8(after.to_bytes().unwrap()).unwrap();
+    assert!(changed.contains(r"Pre{\b fix}"));
+    assert!(changed.ends_with(r"\cell fix\cell\row\pard fix\par}"));
+    let (same, n) = find(&source, &format!("{cell}/p[1]/r[2]"), options()).unwrap();
+    assert_eq!(n, Some(0));
+    assert_eq!(same.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn all_stories_share_one_count_and_undo() {
+    let bytes = br"{\rtf1\ansi{\header dra{\b ft}\par}{\footer draft\par}\pard draft{\chftn{\footnote\chftn draft}}\par\trowd\cellx1800\pard\intbl draft\par\pard\intbl\itap2 draft\nestcell{\*\nesttableprops\trowd\cellx1700\nestrow}\pard\intbl\itap1 Tail\cell\row\pard End{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt draft}}}\par}";
+    let f = open_bytes(bytes.as_slice()).unwrap();
+    for (path, n) in [
+        ("/", 7),
+        ("/body", 4),
+        ("/header[1]", 1),
+        ("/footer[1]", 1),
+        ("/footnote[1]", 1),
+        ("/body/textbox[1]", 1),
+        ("/body/tbl[1]/tr[1]/tc[1]", 2),
+        ("/header[1]/p[1]", 1),
+    ] {
+        let result = f.apply(&replace(path, "draft", "final")).unwrap();
+        assert_eq!(result.value().matched(), Some(n), "{path}");
+        let bytes_out = result.file().to_bytes().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes_out).matches("final").count(),
+            n,
+            "{path}"
+        );
+        let reopened = open_bytes(bytes_out).unwrap();
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    let same = f.apply(&replace("/", "draft", "draft")).unwrap();
+    assert_eq!(same.value().matched(), Some(7));
+    assert_eq!(same.file().to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn word_nested_table_and_stories_round_trip_in_both_batch_modes() {
+    use litchi_ops::{BatchMode, ItemResult};
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-tables-layout.rtf");
+    let f = open_bytes(bytes.as_slice()).unwrap();
+    let items = [
+        replace("/", "HEADER_DEFAULT_002", "NewHead"),
+        replace("/", "FOOTER_PAGE_002", "NewFoot"),
+        replace("/endnote[1]", "ENDNOTE_TEXT_002", "NewNote"),
+        replace("/body/tbl[1]/tr[4]/tc[4]", "N1", "NewInner"),
+        replace("/body", "Apples", "Peaches"),
+        replace("/body", "Peaches", "Apples"),
+    ];
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = f.batch(&items, mode).unwrap();
+        for result in commit.value() {
+            let ItemResult::Applied(item) = result else {
+                panic!("{result:?}")
+            };
+            assert_eq!(item.matched(), Some(1));
+        }
+        let changed = commit.file().to_bytes().unwrap();
+        let raw = String::from_utf8_lossy(&changed);
+        for label in ["NewHead", "NewFoot", "NewNote", "NewInner", "Apples"] {
+            assert!(raw.contains(label), "{label}");
+        }
+        let next = open_bytes(changed).unwrap();
+        assert!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&next)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}
+
+#[test]
+fn shape_with_legacy_result_counts_once() {
+    let input = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.rtf");
+    let file = open_bytes(input.as_slice()).unwrap();
+    let edited = file
+        .apply(&replace("/", "SHAPE_TEXTBOX_007", "Replacement"))
+        .unwrap();
+    assert_eq!(edited.value().matched(), Some(1));
+    let raw = edited.file().to_bytes().unwrap();
+    let value = String::from_utf8_lossy(&raw);
+    assert_eq!(value.matches("Replacement").count(), 2);
+    assert!(!value.contains("SHAPE_TEXTBOX_007"));
+}
+
+#[test]
+fn unicode_shared_source_and_cell_selector() {
+    let bytes = br"{\rtf1\ansi\trowd\cellx1200\cellx2400\intbl \u233?clair\cell abc\cell\row}";
+    let source = open_bytes(bytes.as_slice()).unwrap();
+    for (target, pattern, expected) in [
+        ("/body/tbl[1]/tr[1]/tc[1]/p[1]/r[1]", "é", "Xclair"),
+        ("/body/tbl[1]/tr[1]/tc[1]/p[1]/r[2]", "clair", "éX"),
+        ("/body/tbl[1] tc > p > r", "éclair", "X"),
+    ] {
+        let result = source.apply(&replace(target, pattern, "X")).unwrap();
+        assert_eq!(result.value().matched(), Some(1), "{target}");
+        assert_eq!(text(result.file(), "/body/tbl[1]/tr[1]/tc[1]"), expected);
+    }
+}
+
+#[test]
+fn new_table_warn_keeps_replacement_replay_and_undo() {
+    use litchi_ops::{
+        BatchMode, ItemResult, NewNode,
+        batch::{Options, Unsupported},
+        create,
+    };
+    let blank = create(litchi_core::FileFormat::Rtf).unwrap();
+    let f = blank
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .with_props(Props::from_wire([("data", "Key,Value;Item,Key")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let path = "/body/tbl[1]";
+    let mut cmd = replace(path, "Key", "Name");
+    cmd.props = Some(
+        cmd.props
+            .take()
+            .unwrap()
+            .with(litchi_ops::Key::wire("BoLd"), true),
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let applied = f.apply_with(&cmd, &warn).unwrap();
+    assert_eq!(applied.value().matched(), Some(2));
+    assert_eq!(applied.value().warnings[0].property_wire(), Some("BoLd"));
+    let cell = "/body/tbl[1]/tr[2]/tc[2]";
+    assert_eq!(text(applied.file(), cell), "Name");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = f.batch_with([&cmd], &warn.mode(mode)).unwrap();
+        let ItemResult::Applied(item) = &result.value()[0] else {
+            panic!()
+        };
+        assert_eq!(item.matched(), Some(2));
+        assert_eq!(item.warnings[0].property_wire(), Some("BoLd"));
+        assert_eq!(text(result.file(), cell), "Name");
+        let dump = result.file().dump().unwrap();
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(text(replay.file(), cell), "Name");
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn matching_a_whole_word_across_runs_with_the_same_text_keeps_the_formatting() {
+    let bytes = br"{\rtf1\ansi\pard {\b a}{\i b}\par\trowd\cellx1000\intbl {\b a}{\i b}\cell\row}";
+    let f = open_bytes(bytes.as_slice()).unwrap();
+    let edit = f.apply(&replace("/", "ab", "ab")).unwrap();
+    assert_eq!(edit.value().matched(), Some(2));
+    assert_eq!(edit.file().to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn table_search_includes_a_text_box_in_that_cell_only() {
+    let bytes=br"{\rtf1\ansi\trowd\cellx1000\cellx2000\pard\intbl One{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt draft}}}\cell draft\cell\row\pard draft\par}";
+    let f = open_bytes(bytes.as_slice()).unwrap();
+    let edit = f
+        .apply(&replace("/body/tbl[1]/tr[1]/tc[1]", "draft", "final"))
+        .unwrap();
+    assert_eq!(edit.value().matched(), Some(1));
+    let raw = edit.file().to_bytes().unwrap();
+    assert!(raw.ends_with(br"\cell draft\cell\row\pard draft\par}"));
 }

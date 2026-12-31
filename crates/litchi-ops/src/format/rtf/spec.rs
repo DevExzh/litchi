@@ -1735,7 +1735,7 @@ const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 3] = [
     operation_gap(
         crate::Code::UnsupportedProperty,
         "set",
@@ -1751,14 +1751,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 4] = [
         "native-source-closure",
         PICTURE_EDITOR,
         "If tracked changes prevent picture removal, accept or reject them in Word first.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "set",
-        "cell",
-        "table-cell-find-replace",
-        TABLE_EDITOR,
-        "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly.",
     ),
     operation_gap(
         crate::Code::UnsupportedPath,
