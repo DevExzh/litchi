@@ -281,6 +281,7 @@ pub(crate) struct Cells {
     bodies: Option<Vec<CapturedRow>>,
     /// Whether the table's markup fills something with an image.
     images: std::sync::OnceLock<bool>,
+    merges: bool,
 }
 
 impl Cells {
@@ -759,14 +760,33 @@ fn shape_plan(
     if let Ok(Some(plan)) = &mut ordinary
         && let Some(format) = &mut plan.format
     {
-        // A merged border may be refused. Keep the caller's key available
-        // for warning mode, which retries the other cell properties.
-        if !format.values.borders.is_empty()
+        // Resolve aliases before checking overlap with pending cell writes.
+        // Keep a refused text or border key available to warning mode.
+        if let TextTarget::Cell { shape, .. } = format.target
+            && scene_cache
+                .as_ref()
+                .and_then(|(_, s)| s.cells.get(&shape.get()))
+                .is_some_and(|(c, _)| c.merges || !format.values.borders.is_empty())
             && let Some(node) = cached_cell(file, path, scene_cache)
             && let super::super::node::Item::Cell(cell) = node.item()
-            && cell.merge_markers()?[..2].iter().any(Option::is_some)
         {
-            return Ok(None);
+            if !format.values.borders.is_empty()
+                && cell.merge_markers()?.iter().any(Option::is_some)
+            {
+                return Ok(None);
+            }
+            if let Some(anchor) = cell.anchor()? {
+                if format.values.text().is_some() {
+                    return Ok(None);
+                }
+                let (r, c) = (anchor.row as usize, anchor.column as usize);
+                format.scope = Scope::Cell(r, c);
+                format.target = TextTarget::Cell {
+                    shape,
+                    row: Position::new(r),
+                    column: Position::new(c),
+                };
+            }
         }
         format.values.include_paragraph_mark = request.include_paragraph_mark;
     }
@@ -1931,6 +1951,7 @@ fn read_cells(
         index,
         bodies,
         images: Default::default(),
+        merges: memchr::memmem::find(handle.view().xml()?, b"Merge").is_some(),
     })))
 }
 

@@ -471,13 +471,13 @@ impl Pptx {
             return Ok(commit);
         }
         if let Some(commit) = self
-            .try_set_frame(&target, props, total, request)
+            .try_set_master(&target, props, limits)
             .map_err(|e| request::spelled(props, e))?
         {
             return Ok(commit);
         }
         if let Some(commit) = self
-            .try_set_master(&target, props, limits)
+            .try_set_frame(&target, props, total, request)
             .map_err(|e| request::spelled(props, e))?
         {
             return Ok(commit);

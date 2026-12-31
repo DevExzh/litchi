@@ -1053,7 +1053,7 @@ impl Edit {
         self.stage(1, |inner| inner.set_slide_background(position, rgb))
     }
 
-    /// Insert or remove a row or column, or merge cells in a native table.
+    /// Insert or remove a row or column, or merge or split cells in a native table.
     ///
     /// # Errors
     ///

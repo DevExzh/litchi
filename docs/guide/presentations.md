@@ -246,11 +246,23 @@ is covered, the whole `text` assignment is skipped.
 
 Removing a row or column shortens a merge. Deleting the row or column
 that holds its first cell clears its text and resets the exposed cell’s
-formatting. Each remaining row and column must still have a cell starting
-there. PowerPoint opens a rotated binary table as a
-group of shapes. Remove rotations and flips and ungroup the table
-before editing its grid. If PowerPoint stored a second copy of the grid
-inside the table, edit that table in PowerPoint.
+formatting. These edits also work on tables saved by PowerPoint with a
+second copy of the grid. Remove rotations and flips and ungroup the
+table before editing its grid.
+
+To merge cells in a PPT table, set `rowspan` and `colspan` on the
+top-left cell, for example `/slide[1]/table[1]/tr[1]/tc[1]`. Nonempty
+cells become successive paragraphs in row order. Set either span back
+to `1` to split along the existing grid lines on that axis. The first
+cell keeps the text. Set spans separately from text and formatting.
+If merges hide a whole row or column boundary, split them before
+formatting cells. You can still edit text and sizes without splitting.
+While a boundary is hidden, PowerPoint may shrink text throughout the
+table if an edited cell needs more room.
+
+To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
+one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and
+columns keep their sizes.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
@@ -1213,6 +1225,13 @@ byte count. For a video, `/slide[1]/picture[1]` describes the poster
 image and `/slide[1]/video[1]` describes the clip. The `audio` and `media`
 paths also describe the clip. Only embedded files have a type and size.
 
+On a slide, slide master or layout, setting text or formatting on a shape
+creates its text body if needed. For a line, put a text box beside it.
+Set `margin`, `wrap`, `autoFit`, `valign` or `columns` on a placeholder such
+as `/slideMaster[1]/shape[1]` or `/slideLayout[1]/placeholder[1]`.
+PowerPoint inherits each setting through the layout unless the slide
+overrides it. The writable properties show local settings.
+
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
 `autoFit=normal` can be combined with `fontScale=80%`.
@@ -1237,7 +1256,10 @@ top-left cell. For example, `colspan=3` and `rowspan=2` cover six cells.
 The same rectangle can be set with `merge.right=2` and `merge.down=2`.
 The first counts neighbors to the right and the second counts rows including
 the first. Setting one span preserves the other. Set both spans to 1 to
-split the rectangle. PowerPoint displays the anchor text. Each covered cell
+split the rectangle. PowerPoint displays the top-left cell. Formatting a
+covered cell changes that visible cell. Reads also show the visible format
+except for borders, which describe each physical edge. To replace the
+visible text, address the top-left cell directly. Each covered cell
 keeps its own text, which is visible again after a split. Inserting a row or
 column inside a merge expands it, and removing one shrinks it. Merges
 cannot overlap. To change a merged border, set it on the table or split
