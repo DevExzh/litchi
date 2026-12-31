@@ -95,7 +95,23 @@ fn require_workbook(file: &Xls, path: &PathArg<'_>) -> Result<()> {
     }
 }
 
-/// Add one empty worksheet tab and return its canonical path.
+pub(super) fn tab_color_target(file: &Xls, position: usize, key: &str) -> Result<()> {
+    if file.owner().workbook().sheet(position)?.is_some_and(|tab| {
+        matches!(
+            tab.kind(),
+            litchi_xls::SheetKind::ChartSheet | litchi_xls::SheetKind::MacroSheet
+        )
+    }) {
+        return Err(refusal(
+            Code::UnsupportedProperty,
+            "change the color of a chart or macro tab in Excel",
+        )
+        .with_property_wire(key));
+    }
+    Ok(())
+}
+
+/// Add a worksheet or copy a tab and return its canonical path.
 pub(crate) fn add_sheet(
     file: &Xls,
     parent: &PathArg<'_>,
@@ -209,6 +225,14 @@ pub(crate) fn add_sheet(
         .map_err(native_edit_error)?;
     if let Some(path) = node.copy_source() {
         let source = resolve_sheet(file, &PathArg::parse(path)?)?;
+        if color.flatten().is_some()
+            && let Some((key, _)) = node
+                .props()
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("tabColor"))
+        {
+            tab_color_target(file, source, key.as_str())?;
+        }
         edit.copy_sheet(Position::new(source), Position::new(position), &name)
     } else {
         edit.insert_sheet(Position::new(position), &name)

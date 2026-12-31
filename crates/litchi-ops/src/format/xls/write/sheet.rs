@@ -141,6 +141,16 @@ pub(super) fn set_sheet_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    if let Some(pair) = props
+        .as_slice()
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("tabColor"))
+    {
+        admit_sheet_property(std::slice::from_ref(pair), limits)?;
+        for index in resolve_sheet_targets(file, &target, limits)? {
+            super::super::structure::tab_color_target(file, index, pair.0.as_str())?;
+        }
+    }
     // Keep the resolved position across a rename, including for a query
     // whose spelling or visibility would no longer match the changed tab.
     if let [a, b] = props.as_slice() {

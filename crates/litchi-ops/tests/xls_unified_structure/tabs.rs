@@ -138,3 +138,19 @@ fn an_xlm_tab_without_vba_allows_adding_and_copying_a_worksheet() {
         );
     }
 }
+
+#[test]
+fn non_grid_tab_color_reports_the_callers_key_and_remedy() {
+    for name in ["excel-legacy-sheets.xls", "excel-values-formulas-chart.xls"] {
+        let source = open_owner(
+            &test_data(&format!("../../microsoft-office/excel/{name}")),
+            true,
+        );
+        let error = source
+            .set("/sheet[1]", Props::from_wire([("taBColor", "123456")]))
+            .unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("taBColor"));
+        assert!(error.message().contains("Excel"));
+    }
+}
