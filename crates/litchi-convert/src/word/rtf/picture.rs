@@ -157,10 +157,11 @@ pub(super) fn collect(
         .flatten()
         .any(|edge| edge != 0)
     {
-        let message = if let Some(size) = crop::render(pic, &mut image, &rec.options().image_limits)
+        let message = if let Some(size) =
+            crop::render(pic, &mut image, &rec.options().image_limits, budget)
         {
             (width, height) = size;
-            "An RTF picture was cropped to the visible area. Its crop can no longer be edited."
+            "An RTF picture was cropped to its visible area. The new file does not contain the hidden parts."
         } else {
             "An RTF picture crop could not be applied. The picture was left uncropped."
         };

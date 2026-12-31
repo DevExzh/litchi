@@ -208,3 +208,50 @@ fn a_macintosh_picture_with_a_bitmap_fallback_needs_no_transcoding() {
         assert!(xml.contains(r#"cx="50800""#), "{xml}");
     }
 }
+
+#[test]
+fn a_cropped_photograph_stays_small_and_keeps_its_color_profile() {
+    use image::ImageEncoder;
+    use std::fmt::Write;
+    let mut seed = 1u32;
+    let pixels = image::RgbImage::from_fn(160, 120, |x, y| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = (seed >> 28) as u8;
+        image::Rgb([x as u8 + noise, y as u8 + noise, 90 + noise])
+    });
+    let mut profile = vec![0; 128];
+    profile[16..20].copy_from_slice(b"RGB ");
+    let mut bytes = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80);
+    encoder.set_icc_profile(profile.clone()).unwrap();
+    encoder
+        .write_image(&pixels, 160, 120, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    let mut hex = String::new();
+    for b in &bytes {
+        write!(hex, "{b:02x}").unwrap();
+    }
+    let source =
+        format!(r"{{\rtf1 A{{\pict\jpegblip\picwgoal1600\pichgoal1200\piccropl160 {hex}}}B}}");
+    let out = convert(source.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    let names = ["/word/media/image1.jpeg", "/word/media/image1.jpg"];
+    let data = names
+        .iter()
+        .find_map(|name| package.part_xml(name).ok().flatten())
+        .unwrap();
+    assert!(
+        data.len() < bytes.len() * 2,
+        "{} {}",
+        data.len(),
+        bytes.len()
+    );
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(&data[..]))
+        .with_guessed_format()
+        .unwrap()
+        .into_decoder()
+        .unwrap();
+    use image::ImageDecoder;
+    assert_eq!(decoder.dimensions(), (144, 120));
+    assert_eq!(decoder.icc_profile().unwrap(), Some(profile));
+}
