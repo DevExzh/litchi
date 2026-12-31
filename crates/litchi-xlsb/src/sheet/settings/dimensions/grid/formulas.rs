@@ -154,6 +154,8 @@ impl Shift<'_> {
                     || (area && read_u16_le_at(data, cols + 2)? & flag != 0);
                 // Offsets in shared formulas and rules belong to a base cell.
                 // Moving only the base or only some dependents needs rebasing.
+                // A BrtListTrFmla stores the total cell's ordinary coordinates.
+                // Only PtgRefN and PtgAreaN there use offsets from a base.
                 if relative
                     && (applies || local)
                     && (matches!(data[start] & 0x1f, 12 | 13)
@@ -165,7 +167,6 @@ impl Shift<'_> {
                                 | kind::CFVO
                                 | kind::SHR_FMLA
                                 | kind::LIST_CC_FMLA
-                                | kind::LIST_TR_FMLA
                         ))
                 {
                     return Err(refused(

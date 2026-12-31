@@ -385,3 +385,37 @@ fn cell_edits_replace_the_binary_total_and_preserve_the_other_columns() {
         );
     }
 }
+
+#[test]
+fn shifting_a_table_moves_both_copies_of_the_total_formula() {
+    use litchi_xlsb::package::formula::text::Compiler;
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("table")
+                .prop(Key::wire("ref"), "A3:B6")
+                .prop(Key::wire("columns"), "Name,Amount")
+                .prop(Key::wire("totalRow"), true),
+        )
+        .unwrap()
+        .file
+        .set(
+            "/Sheet1/B6",
+            props! { Key::wire("formula") => "SUM(B4:B5)" },
+        )
+        .unwrap();
+    let mut remove = litchi_ops::BatchItem::new("remove");
+    remove.path = Some("/Sheet1/row[2]".into());
+    let moved = file.apply(remove).unwrap().into_file();
+    let expected = "SUM(B3:B4)";
+    assert_eq!(
+        prop(&moved, "/Sheet1/B5", "formula").as_deref(),
+        Some(expected)
+    );
+    let native = litchi_xlsb::Package::from_bytes(&moved.to_bytes().unwrap()).unwrap();
+    let columns = &native.workbook().unwrap().structured_tables()[0].1.columns;
+    assert_eq!(
+        columns[1].totals_row_formula.as_ref().unwrap().tokens,
+        Compiler::compile(expected).unwrap().rgce
+    );
+}
