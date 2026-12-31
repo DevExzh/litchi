@@ -45,6 +45,20 @@ pub(crate) struct Nav<'f> {
     stories: bool,
 }
 
+fn names_story(bits: u128) -> bool {
+    let kinds = KindSet::from_bits(bits);
+    [
+        Kind::Header,
+        Kind::Footer,
+        Kind::Footnote,
+        Kind::Endnote,
+        Kind::Footnotes,
+        Kind::Endnotes,
+    ]
+    .iter()
+    .any(|&kind| kinds == KindSet::of(kind))
+}
+
 impl<'f> Nav<'f> {
     pub(crate) const fn new(docx: &'f Docx) -> Self {
         Self {
@@ -68,19 +82,7 @@ impl<'f> Nav<'f> {
             .any(|c| KindSet::from_bits(c.kinds).contains(Kind::Sdt));
         // An unscoped paragraph or run query stays in the main story.
         self.stories = KindSet::from_bits(plan.wanted).contains(Kind::Hyperlink)
-            || plan.compounds.iter().any(|compound| {
-                let kinds = KindSet::from_bits(compound.kinds);
-                [
-                    Kind::Header,
-                    Kind::Footer,
-                    Kind::Footnote,
-                    Kind::Endnote,
-                    Kind::Footnotes,
-                    Kind::Endnotes,
-                ]
-                .iter()
-                .any(|&kind| kinds == KindSet::of(kind))
-            });
+            || plan.compounds.iter().any(|c| names_story(c.kinds));
         crate::query::walk::Walk::new(self, plan)
     }
 }
@@ -827,6 +829,35 @@ impl<'f> Inspect<'f> for Nav<'f> {
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind
+    }
+
+    fn in_alternative(
+        &self,
+        node: &Node<'f>,
+        plan: &crate::query::Plan<'_>,
+        chain: &crate::query::plan::Chain,
+    ) -> bool {
+        if node.kind == Kind::Hyperlink
+            || !self.stories
+            || plan.is_scoped()
+            || !node.address.steps().first().is_some_and(|root| {
+                matches!(
+                    root.kind,
+                    Kind::Header
+                        | Kind::Footer
+                        | Kind::Footnotes
+                        | Kind::Endnotes
+                        | Kind::Footnote
+                        | Kind::Endnote
+                )
+            })
+        {
+            return true;
+        }
+        // Apply the story restriction before counting positional matches.
+        plan.links[chain.first as usize..][..chain.len as usize]
+            .iter()
+            .any(|link| names_story(plan.compounds[link.compound as usize].kinds))
     }
 
     fn childless(&self, node: &Node<'f>, kinds: KindSet<Kind>) -> bool {
