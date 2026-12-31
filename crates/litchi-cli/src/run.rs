@@ -230,7 +230,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                     || (exported.target == litchi_core::FileFormat::Pptx
                         && f.category == Category::Hyperlinks))
                     && matches!(f.reason, Reason::UnmappedSourceItem { .. }))
-                    || matches!(f.reason, Reason::UnresolvedDeletion { .. })
+                    || matches!(
+                        f.reason,
+                        Reason::UnresolvedDeletion { .. } | Reason::OmittedEquations { .. }
+                    )
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
@@ -240,7 +243,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                         Category::DataValidation | Category::ConditionalFormatting
                     ) && f.reason == Reason::FormulaNotTranslatable)
             })
-            .map(|finding| (finding, 1)),
+            .map(|finding| match finding.reason {
+                Reason::OmittedEquations { count, .. } => (finding, count as u64),
+                _ => (finding, 1),
+            }),
     );
     let warnings = warnings.chain(accepted.iter().map(|f| (f, 1)));
     let findings_retained = exported.report.findings().len();
@@ -283,8 +289,12 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         }
         .map_err(|error| render::io(&error))?;
         for (warning, count) in warnings {
-            writeln!(out, "warning {warning} (count {count})")
-                .map_err(|error| render::io(&error))?;
+            if matches!(warning.reason, Reason::OmittedEquations { .. }) {
+                writeln!(out, "warning {warning}")
+            } else {
+                writeln!(out, "warning {warning} (count {count})")
+            }
+            .map_err(|error| render::io(&error))?;
         }
         if args.upgrade_biff8 {
             for finding in exported.report.findings() {
@@ -352,7 +362,15 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     let mut path = args.file.clone();
     let extension = path.extension().and_then(|s| s.to_str());
     let (file, kind) = if let Some(source) = &args.from {
-        let (file, required) = File::from_template(source)?;
+        let (file, required) = File::from_template(source).map_err(|error| {
+            if error.code() == Code::DocumentProtected {
+                error.with_suggestion(
+                    "save an unsigned, unencrypted copy in Office and use that copy with --from",
+                )
+            } else {
+                error
+            }
+        })?;
         if extension.is_some_and(|ext| !ext.eq_ignore_ascii_case(required)) {
             return Err(Error::new(
                 Code::InvalidArgument,
@@ -397,6 +415,16 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     if path.extension().is_none() {
         path.set_extension(&kind);
     }
+    if let Some(source) = &args.from
+        && path.try_exists()?
+        && litchi_core::atomic::same_file(source, &path)?
+    {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "the template and destination refer to the same file",
+        )
+        .with_suggestion("choose a different destination for the new document"));
+    }
     let overwrite = if args.force {
         Overwrite::Replace
     } else {
@@ -413,10 +441,22 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     let (file, warnings) = initial.as_ref().map_or((&file, &[][..]), |commit| {
         (commit.file(), commit.value().warnings.as_ref())
     });
-    let saved = file.save_with(
-        SaveTo::Path(&path),
-        &crate::limits::save_options().overwrite(overwrite),
-    )?;
+    let saved = file
+        .save_with(
+            SaveTo::Path(&path),
+            &crate::limits::save_options().overwrite(overwrite),
+        )
+        .map_err(|error| match error.code() {
+            Code::FileExists => Error::new(
+                Code::FileExists,
+                format!("destination already exists: {}", path.display()),
+            ),
+            Code::FileNotFound => Error::new(
+                Code::FileNotFound,
+                format!("destination folder does not exist for {}", path.display()),
+            ),
+            _ => error,
+        })?;
     if json {
         let mut result = serde_json::json!({
             "path": saved.path.display().to_string(),
@@ -443,18 +483,19 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     })
 }
 
-// Worksheet effects and ODT labels add several lines per node.
+// RTF cell paragraphs, worksheet effects and ODT labels add several lines per node.
 // Keep their properties together when writing to line-buffered stdout.
 fn node_output<'a, W: Write>(
     out: &'a mut W,
     node: Option<&litchi_ops::node::Node<'_>>,
 ) -> std::io::BufWriter<&'a mut W> {
     let buffered = node.is_some_and(|n| {
-        n.as_odt().is_some()
-            && matches!(
-                n.kind(),
-                litchi_ops::ElementKind::Paragraph | litchi_ops::ElementKind::Heading
-            )
+        n.as_rtf().is_some() && n.kind() == litchi_ops::ElementKind::Cell
+            || n.as_odt().is_some()
+                && matches!(
+                    n.kind(),
+                    litchi_ops::ElementKind::Paragraph | litchi_ops::ElementKind::Heading
+                )
             || n.as_xlsx().is_some()
                 && matches!(
                     n.kind(),
@@ -551,6 +592,16 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
     }
     let options = ViewOptions::default().depth(args.depth);
     let nodes = matches.collect::<Result<Vec<_>>>()?;
+    if nodes.is_empty()
+        && matches!(&file, File::Pptx(_))
+        && ["model3d", "3dmodel", "glb", "model"]
+            .iter()
+            .any(|name| args.selector.trim().eq_ignore_ascii_case(name))
+    {
+        eprintln!(
+            "hint: model3d lists top-level models only. Ungroup grouped models in PowerPoint to address them individually."
+        );
+    }
     let mut out = node_output(out, nodes.first());
     if json {
         if matches!(&file, File::Pages(_) | File::Keynote(_) | File::Numbers(_)) {
@@ -667,6 +718,12 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
             .with_suggestion("use text, annotated, outline, stats or issues")
     })?;
     let file = crate::limits::open(&args.file)?;
+    if matches!(mode, Mode::Text | Mode::Annotated)
+        && let File::Rtf(rtf) = &file
+        && let Some(warning) = rtf.equation_warning()
+    {
+        render::warnings(&[warning]);
+    }
     if json {
         let mut buffer = std::io::BufWriter::new(out);
         file.view_json(mode)?
@@ -800,7 +857,9 @@ fn publish(file: &File, changed: bool, output: &cli::Output) -> Result<Option<Pa
 // commands can still carry advisory warnings for ignored chart defaults.
 fn partial(policy: cli::UnsupportedArg, warnings: &[Error]) -> bool {
     warnings.iter().any(|warning| {
-        policy == cli::UnsupportedArg::Warn || warning.code() != Code::UnsupportedProperty
+        // A sort using a prior result did apply the requested ordering.
+        warning.code() != Code::RefreshFailed
+            && (policy == cli::UnsupportedArg::Warn || warning.code() != Code::UnsupportedProperty)
     })
 }
 
@@ -976,4 +1035,18 @@ fn odt_label_properties_share_the_paragraph_output_buffer() {
             .unwrap()
             .contains("listStyle=ordered")
     );
+}
+
+#[test]
+fn rtf_cell_properties_share_the_output_buffer_with_their_paragraph() {
+    let doc =
+        litchi_ops::open_bytes(br"{\rtf1\trowd\cellx1234\intbl A\cell\row}".as_slice()).unwrap();
+    let cell = doc.get("/body/tbl[1]/tr[1]/tc[1]").unwrap();
+    let mut bytes = Vec::new();
+    let mut out = node_output(&mut bytes, Some(&cell));
+    render::node_text(&mut out, &cell.view(), 0).unwrap();
+    assert!(out.get_ref().is_empty());
+    out.flush().unwrap();
+    drop(out);
+    assert!(String::from_utf8(bytes).unwrap().contains("align=left"));
 }

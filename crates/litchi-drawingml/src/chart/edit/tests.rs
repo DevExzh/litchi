@@ -1,5 +1,7 @@
 //! Focused source-preserving chart transaction tests.
 
+mod negative_fill;
+
 use super::{DataLabelFlag, Package};
 use crate::Error;
 use crate::chart::data::TitleText;

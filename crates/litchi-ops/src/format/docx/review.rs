@@ -19,6 +19,7 @@ mod bulk;
 pub(super) mod selection;
 pub(super) mod stories;
 mod structural;
+pub(super) use structural::tables::Grid;
 fn unsupported(message: &'static str) -> Error {
     super::element::refusal(message)
 }
@@ -162,6 +163,24 @@ impl Docx {
                 };
                 Ok((after, stories))
             },
+        )
+    }
+
+    pub(super) fn review_table(
+        &self,
+        xml: &Arc<Vec<u8>>,
+        selected: &HashMap<usize, R>,
+        accept: bool,
+        budget: usize,
+    ) -> Result<Arc<Vec<u8>>> {
+        structural::apply(
+            self,
+            xml,
+            selected,
+            &HashSet::new(),
+            accept,
+            Vec::new(),
+            &mut bulk::Trial::new(budget),
         )
     }
 

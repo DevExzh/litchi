@@ -420,8 +420,8 @@ impl Edit<Package> {
     /// whether anything changed.
     ///
     /// A new image is staged as a new part under `media/` with an `image`
-    /// relationship, and the picture's `a:blip` names it; the previous
-    /// image part stays in the package, as a removed picture's does.
+    /// relationship. The previous media leaves the package when its
+    /// last reference goes away.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -512,6 +512,7 @@ impl Edit<Package> {
             )?;
         }
         if let (Some(data), Some(format)) = (&change.image, format) {
+            let old = self.referenced_main_relationships()?;
             // This finds the picture before the part is staged.
             self.inner_mut()?.rewrite_picture_at(
                 paragraph,
@@ -542,6 +543,7 @@ impl Edit<Package> {
                     ..PictureRewrite::default()
                 }),
             )?;
+            self.drop_released_relationships(&old)?;
             changed = true;
         }
         Ok(changed)
@@ -561,6 +563,21 @@ impl Edit<Package> {
         self.inner_mut()?
             .rewrite_picture_at(paragraph, picture, None)?;
         self.drop_released_relationships(&before)
+    }
+}
+
+impl Edit<crate::source_backed::Package> {
+    /// Stage just the drawing removal. The caller reconciles relationships
+    /// against the complete main part after all selections have been edited.
+    #[doc(hidden)]
+    pub fn remove_picture_markup(
+        &mut self,
+        paragraph: &ElementPath,
+        picture: Position,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .rewrite_picture_at(paragraph, picture, None)?;
+        Ok(())
     }
 }
 

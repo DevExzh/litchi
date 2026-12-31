@@ -60,7 +60,7 @@ fn unsupported(f: &litchi_ops::File, path: &str) {
 }
 
 #[test]
-fn native_scalar_edits_leave_caches_distinct_from_computed_values() {
+fn native_scalar_edits_recompute_invalidated_results_before_and_after_reopening() {
     for extension in ["xls", "xlsx", "xlsb"] {
         for mode in [SourceMode::Auto, SourceMode::Eager] {
             let f = native("excel-values-formulas-chart", extension, mode);
@@ -82,10 +82,11 @@ fn native_scalar_edits_leave_caches_distinct_from_computed_values() {
                 .set("Sheet1!B2", props! {litchi_ops::Key::wire("value") => 4})
                 .unwrap();
             let before_eval = changed.to_bytes().unwrap();
-            let cached = changed.evaluate("Sheet1!D2", &Options::new()).unwrap();
+            let expected = (Value::Number(5.), Origin::Computed);
+            let current = changed.evaluate("Sheet1!D2", &Options::new()).unwrap();
             assert_eq!(
-                (cached.value(), cached.origin()),
-                (&Value::Number(3.75), Origin::Cached)
+                (current.value(), current.origin()),
+                (&expected.0, expected.1)
             );
             let computed = changed
                 .evaluate("Sheet1!D2", &Options::new().recalculate(true))
@@ -112,7 +113,7 @@ fn native_scalar_edits_leave_caches_distinct_from_computed_values() {
                     .evaluate("Sheet1!D2", &Options::new())
                     .unwrap()
                     .value(),
-                &Value::Number(3.75)
+                &expected.0
             );
             assert_eq!(
                 reopened
@@ -290,8 +291,7 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
             assert!(f.to_bytes().unwrap() == before);
         }
         // An explicitly library-authored derivative, not a native NOW specimen.
-        // XLSB keeps the existing formula owner and its cache because its
-        // native calculation chain forbids introducing a new formula cell.
+        // Replacing an existing XLSB formula must discard its former result.
         let target = if extension == "xlsb" {
             "Sheet1!A7"
         } else {
@@ -302,25 +302,12 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
             .unwrap_or_else(|e| panic!("{extension}: {e}; {:?}", e.leaf()));
         let source = derivative.to_bytes().unwrap();
         let result = derivative.evaluate(target, &Options::new().recalculate(true));
-        // A cached value is preferred even when recalculation is requested:
-        // XLSB retains the old one, and a new XLS formula stores an empty
-        // text. The uncached XLSX derivative refuses a clock read.
-        if extension != "xlsx" {
-            let result = result.unwrap();
-            assert_eq!(result.origin(), Origin::Cached);
-            let cached = match extension {
-                "xlsb" => Value::Number(30.0),
-                _ => Value::Text("".into()),
-            };
-            assert_eq!(result.value(), &cached);
-        } else {
-            let e = result.unwrap_err();
-            assert_eq!(e.code(), Code::UnsupportedCapability);
-            assert!(matches!(
-                e.leaf(),
-                litchi_ops::error::Source::Calc(Error::Volatile)
-            ));
-        }
+        let e = result.unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedCapability);
+        assert!(matches!(
+            e.leaf(),
+            litchi_ops::error::Source::Calc(Error::Volatile)
+        ));
         let report = derivative.recalculate(&Options::new()).unwrap();
         assert_eq!(report.volatile(), 1);
         assert!(derivative.to_bytes().unwrap() == source);

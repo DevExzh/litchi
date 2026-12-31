@@ -65,7 +65,7 @@ mod chart;
 mod children;
 pub(crate) mod create;
 mod dimension_write;
-pub(crate) use dimension_write::row_batch;
+pub(crate) use dimension_write::layout_batch;
 pub(crate) type Outcomes = Vec<(bool, Option<Box<crate::path::Path<'static>>>)>;
 /// The cursor names the first uncommitted command on a staging failure.
 /// The run length means all commands staged but publication failed.
@@ -797,6 +797,15 @@ impl Xlsx {
             Signature::Signed if allow_signed => self.unsigned_workbook(),
             Signature::Signed => unreachable!("signed handles return before source fencing"),
         }
+        .map(|book| book.track_sort_keys(self.0.grouped))
+    }
+
+    pub(crate) fn sort_batch(&self, active: bool) -> Self {
+        let file = Self(self.0.with_group(active));
+        if !active && let XlsxOwner::Eager(package) = &file.0.owner {
+            return file.adopt_workbook(package.clone().track_sort_keys(false));
+        }
+        file
     }
 
     /// Promote a source-backed owner once and return a native snapshot clone.

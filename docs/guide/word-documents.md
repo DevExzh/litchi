@@ -13,6 +13,11 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 The document view lists paragraphs and tables through `elements()`.
 DOC, DOCX, RTF and ODT keep them in body order. RTF numbers paragraphs and
 tables independently, so the first table is always `/body/tbl[1]`.
+When you add, move, copy or swap an RTF paragraph or table, positions
+count both kinds in reading order. For example, if a table follows
+`/body/p[1]`, placing a paragraph after that path puts it before the table.
+Use `NewNode::copy_from("/body/tbl[1]")` to copy a whole table, including
+its nested rows. Set properties on the copy in a separate edit.
 [Pages](iwork.md) lists paragraphs first, then tables.
 Runs carry their direct formatting.
 
@@ -123,8 +128,8 @@ paragraph and make it bold, use
 `litchi move report.docx '/body/p[1]/r[1]' --to '/body/p[2]' --before '/body/p[2]/r[1]' --prop bold=true`.
 A batch uses `to`, `before` or `after`, and `props`. A failed move leaves
 the element and its properties unchanged, even in a best-effort batch.
-To track a run's text replacement, move the run first and use a separate
-`set` so the insertion and deletion stay together.
+A move cannot be tracked. To track a run's text replacement, move the run
+first and use a separate `set` so the insertion and deletion stay together.
 
 In a DOCX, `swap` exchanges two paragraphs or two runs, including those
 in table cells and rich text content controls. For example, swapping
@@ -199,10 +204,11 @@ that several elements share is refused.
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
-In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
-cell, a field result and a line break do not take run numbers. You can
-change text or formatting, insert or remove a run, and move or swap runs
-within or between body paragraphs. The runs must stay within the same
+In RTF, a body run such as `/body/p[2]/r[1]` counts only text in that
+body paragraph. Table cells, field results and line breaks take no body
+run numbers. Each cell numbers its own runs within each paragraph.
+You can change text or formatting, insert or remove a run, and move or
+swap runs within or between body paragraphs. The runs must stay within the same
 bookmark and comment ranges. Choose paragraphs with the same style so the
 run keeps its inherited formatting.
 
@@ -223,6 +229,23 @@ Body edits preserve the transport of compressed RTF documents.
 Cell, header and note text can span several character formatting groups.
 Replacement text takes the first group's formatting.
 
+In an RTF table, each cell numbers its own paragraphs and runs. Use
+`tc > p > r` to query cell runs. A bare `r` still searches the body.
+You can read, edit, add and remove paragraphs and runs by path.
+Find and replace searches only the body, so use `text` to change cell
+contents. Removing the last paragraph clears its text and keeps the cell mark.
+
+```sh
+litchi query report.rtf 'tc > p > r[bold=true]'
+litchi set report.rtf '/body/tbl[1]/tr[1]/tc[2]/p[1]/r[1]' --prop text=Total
+litchi add report.rtf '/body/tbl[1]/tr[1]/tc[2]' --type paragraph --prop text=Tax
+```
+
+You can replace cell text across paragraph resets and format merged cells
+and the outer rows of a table that contains another table. Use Word to
+edit the contents of a cell that holds a nested table. A dump keeps
+paragraph breaks in cell text and warns when it omits formatting.
+
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
 as on a paragraph or run. For example, `fill` sets paragraph shading on
@@ -234,7 +257,7 @@ Removing an unlocked non-default style
 leaves the direct formatting in place. Detach dependent styles in Word
 before removing their parent.
 
-On a body run, `rStyle` selects a character style by name. Set `rStyle` to
+On a body or cell run, `rStyle` selects a character style by name. Set `rStyle` to
 an empty string to clear it. Explicit run settings in the same command
 take precedence.
 
@@ -347,9 +370,9 @@ and `tcPrChange` respectively with the same three suffixes. Their prefixed
 IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
-To track a DOCX insertion, add a paragraph to `/body` or a run to a
+To track a DOCX text insertion, add a paragraph to `/body` or a run to a
 direct body paragraph without hyperlinks. A tracked addition cannot go
-inside a smart tag. Tracked additions are unavailable in cells,
+inside a smart tag. Tracked text additions are unavailable in cells,
 headers, footers, notes and content controls. Supply `revision.author`
 alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
@@ -381,9 +404,12 @@ restores the previous paragraph formatting.
 Add one paragraph per command. If an intervening block, pending change
 or new list definition prevents tracking, insert before the last paragraph
 or settle the pending change first. Explicitly tracked insertions also work
-when the document's Track Changes setting is on. Use the default strict
-mode if the addition must be tracked. With `--unsupported warn`, a command
-that can still add the text without tracking warns when it does so.
+when the document's Track Changes setting is on.
+
+With `--unsupported warn`, Litchi treats the revision properties as a group.
+If it cannot track the edit, it reports each revision property and leaves the
+document unchanged. It still skips independent unsupported properties when
+it can apply the rest of the edit with tracking.
 
 When the new final paragraph has different formatting, Word 2024 can
 leave a formatting revision pending after Reject All removes the inserted
@@ -410,13 +436,37 @@ to the first new marker. Read run paths again after replacing text.
 Formatting changes keep the previous properties for rejection.
 `revision.type=format` is optional for formatting alone.
 
+A tracked search can replace text beside fields and content controls.
+If a match inside a simple field or control blocks the edit, the error
+identifies its location. Narrow the search to an editable paragraph.
 A search at `/` also examines other stories. If a match lies in a header,
 footer or note, use `/body` to track just the main document. Review another
-author's insertion or pending formatting change before editing it. With
-`--unsupported warn`, a skipped tracking property can leave an ordinary
-edit. Use strict mode when tracking is required.
+author's insertion or pending formatting change before editing it. Tracking
+is unavailable in headers, footers, notes and directly addressed text boxes,
+even with `--unsupported warn`.
 
-To track a removal, supply revision metadata on a direct body paragraph
+Use the same revision metadata for table edits in the main document.
+These commands append a row and mark the second row for deletion.
+
+```sh
+litchi add draft.docx '/body/tbl[1]' --type row --prop revision.author=Ada
+litchi remove draft.docx '/body/tbl[1]/tr[2]' --prop revision.author=Ada
+```
+
+Pending deletions occupy their positions until acceptance. Removing your own
+pending insertion cancels it. Review any changes by other authors inside
+the row or cell first. Review a pending deletion before editing its contents.
+
+To mark one cell for deletion, use its path, such as
+`/body/tbl[1]/tr[1]/tc[2]`. On acceptance, a neighbouring cell usually
+spans the vacated columns. You can track adding a cell at the end of a
+row when the last cell spans two columns and its preferred width still
+matches the first of them, as after accepting a deletion. This requires
+another row in the table. Omit the new cell's width or match the final
+column. If the edit would widen the grid, shift a merge or change skipped
+columns, edit the whole row or make the cell edit without tracking.
+
+To track a text removal, supply revision metadata on a direct body paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
 and list Ada's deletions.
 
@@ -459,8 +509,10 @@ keeping its paragraph, remove the picture directly, for example with
 While a deletion is pending, the package keeps its pictures and notes so
 you can reject it. Accepting the deletion removes pictures and notes that
 lose their last reference. Converting a DOCX to binary DOC keeps pending
-deletions as tracked deletions. Deleted table rows are left out instead,
-with a warning.
+deletions of text in the body and its tables as tracked deletions. Deleted
+table rows, pictures and notes, and deleted text in headers, footers, notes
+and comments, are left out with a warning. Review pending table edits before
+conversion if you want to choose which rows and cells to keep.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change. The unfiltered `/revision` command also reviews
@@ -751,8 +803,9 @@ Adjacent runs with identical formatting can merge. The returned path
 identifies the saved run containing the inserted text.
 
 On a DOC run, `font.ascii` and `font.hAnsi` select the two Latin faces
-separately. Use a name in the document’s font table. Set `font.hint` to
-`default`, `eastAsia` or `cs` for characters shared by multiple scripts.
+separately. With `set`, use a name in the document’s font table. Adding a run
+registers a missing name. Set `font.hint` to `default`, `eastAsia` or `cs`
+for characters shared by multiple scripts.
 The language keys `lang.latin`, `lang.ea` and `lang.cs` take Windows language
 tags such as `en-US`, `ja-JP` and `ar-SA`. Horizontal `scale` takes an integer
 percentage from 1 to 600. Set `em` to `dot`, `comma`, `circle`, `underDot`
@@ -1069,6 +1122,36 @@ an end marker without its start.
 
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
+
+## Inline pictures in binary Word documents
+
+Add a `picture` to a paragraph in the body, a table cell, a header, a footer
+or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG
+and TIFF keep their encoding. Litchi embeds compatible bottom-up RGB,
+RLE8 and 16-bit bitfield BMPs with a 40-byte header as DIBs. It converts
+other BMPs and the first frame of a GIF to PNG so Word can display them.
+
+```sh
+litchi add report.doc '/header[1]/p[1]' --type picture --prop src=logo.png --prop width=3cm --prop alt="Company logo"
+```
+
+Set both `width` and `height` to choose the display size, or one to keep the
+aspect ratio. Each dimension must fit in 1 to 32,767 twips. Without a size,
+Litchi uses 96 pixels per inch and shrinks the picture to fit inside the page
+margins and the available width of a table cell. Supply a size when a header
+or note has no single page layout. Use `crop=5` to trim 5% on every side or
+`crop=10,0,5,0` for separate left, top, right and bottom percentages.
+You can also specify individual edges with `cropLeft`, `cropTop`,
+`cropRight` and `cropBottom`. Read the result at a path such as
+`/header[1]/p[1]/picture[1]`.
+
+A DOC dump keeps inline pictures it can replay. If pictures would displace
+tables or comments, the dump keeps those first. A warning gives the number
+of skipped pictures and the first affected location.
+
+You cannot remove an inline picture directly. Replacing its bitmap with
+`set` and `src` requires the same image format and encoded byte length.
+Word pictures with unsupported storage layouts cannot be replaced this way.
 
 ## DOCX pictures
 
@@ -1578,6 +1661,13 @@ DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt
 LibreOffice can display the same stored page-number format differently when importing DOC and DOCX. For example, Litchi preserves `decimalZero` as DOC format code 22, but LibreOffice can display page seven as `07` in DOCX and `7` in DOC. Check the printed page numbers in the application that will render the document.
 
 ## Equations
+
+Use `litchi query report.rtf equation` to read native Word equations,
+including those in links, tables, notes, headers, text boxes and comments.
+The first equation is `/equation[1]`. RTF keeps unrecognized equations
+in the file and reports an `error` on the corresponding read-only node.
+Markdown includes supported body equations as LaTeX and warns about
+omissions. Text views, dumps and document conversions warn too.
 
 When you add or set an equation, `formula` is another spelling of `latex`.
 Giving both with different values is refused. Reading an equation returns

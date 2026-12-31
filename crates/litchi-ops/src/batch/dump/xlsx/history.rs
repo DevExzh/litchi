@@ -169,6 +169,7 @@ struct Run {
     between: bool,
     start: usize,
     rules: bool,
+    columns: bool,
 }
 
 impl Run {
@@ -364,6 +365,7 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
     total.add(2048);
     for item in items {
         let Some(props) = item.props.as_ref() else {
+            run.columns = false;
             continue;
         };
         let path = item
@@ -399,6 +401,15 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
         let row = row_sheet(path).is_some();
         let cell = kind.is_none() && !row && at.is_some_and(|s| !s.contains(['[', ':']));
         let plain = cell && matches!(delta, [(k, _)] if matches!(k.as_str(), "formula" | "value"));
+        // Dumps emit each column once per sheet. Single-column layout
+        // commands share an edit, while bands and number formats do not.
+        let column = kind.is_none()
+            && at.is_some_and(|a| a.starts_with("col["))
+            && props.iter().all(|(key, _)| {
+                crate::format::xlsx::COLUMN_WRITE_TABLE
+                    .lookup(key.as_str())
+                    .is_some()
+            });
         let rule = kind == Some("conditionalFormatting") && props.get(Key::wire("type")).is_some();
         // A delayed band can follow cells on its own rows. The row
         // writer cannot move it ahead of those cells in a shared edit.
@@ -419,7 +430,7 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
             total.atomic = total.atomic.saturating_add(2 * run.start);
         }
         let group = if (row && !delayed) || plain {
-            if run.rules {
+            if run.rules || run.columns {
                 run.finish(&mut total, edit);
             }
             let joined = run.cells + run.rows != 0;
@@ -433,11 +444,12 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                 run.gap += 1;
             }
             joined
-        } else if rule && run.rules {
+        } else if (rule && run.rules) || (column && run.columns) {
             true
         } else {
             run.finish(&mut total, edit);
             run.rules = rule;
+            run.columns = column;
             false
         };
         if !group {
@@ -536,6 +548,24 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                             .filter(|(k, _)| k.as_str().ends_with(".values"))
                             .count();
                         more += 12 * 1024 + 1024 * series + 32 * len;
+                        // The target value occurs once in the command and
+                        // once per category in the literal line series.
+                        if let Some(line) = props
+                            .get(Key::wire("referenceline"))
+                            .and_then(PropValue::as_text)
+                        {
+                            let width = line.split(':').next().unwrap_or_default().len();
+                            let count = delta
+                                .iter()
+                                .filter(|(k, _)| {
+                                    k.as_str().ends_with(".values") || k.as_str() == "categories"
+                                })
+                                .filter_map(|(_, v)| v.as_text())
+                                .map(|s| 1 + memchr::memchr_iter(b',', s.as_bytes()).count())
+                                .max()
+                                .unwrap_or_default();
+                            more += 1024 + (48 + width) * count;
+                        }
                     },
                     Some("hyperlink") => n += 1536,
                     Some("namedrange") => n += 256,

@@ -713,7 +713,13 @@ impl Decoder<'_> {
                         Target::Error
                     },
                 };
-                self.push_reference(scope, target)
+                // A deleted sheet consumes the entire operand, including
+                // any stale coordinates or reference error in the token.
+                if scope == SheetScope::Deleted {
+                    self.push(Expr::Error(ErrorValue::Ref))
+                } else {
+                    self.push_reference(scope, target)
+                }
             },
             _ => Err(DecodeError::Invalid),
         }
@@ -1644,12 +1650,17 @@ mod tests {
                             };
                             let decoded =
                                 decode(&encoded.rgce, &encoded.extra, (0, 0), &book).unwrap();
-                            let reparsed = text::parse(&text::print(&decoded)).unwrap();
-                            assert_eq!(
-                                encode(&reparsed, Root::Cell, &mut book).unwrap(),
-                                encoded,
-                                "{formula}"
-                            );
+                            let printed = text::print(&decoded);
+                            let reparsed = text::parse(&printed).unwrap();
+                            let again = encode(&reparsed, Root::Cell, &mut book).unwrap();
+                            if again != encoded {
+                                // A reference into a deleted sheet is read as `#REF!`
+                                // without the coordinates it still stores.
+                                assert!(formula.contains("#REF!"), "{formula}");
+                                let decoded =
+                                    decode(&again.rgce, &again.extra, (0, 0), &book).unwrap();
+                                assert_eq!(text::print(&decoded), printed, "{formula}");
+                            }
                             typed += 1;
                         }
                     }

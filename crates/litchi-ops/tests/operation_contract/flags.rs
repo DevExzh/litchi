@@ -182,7 +182,10 @@ impl Checks {
         if fmt == Doc {
             self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             let edits = fixture("unified-ops/acceptance-fixtures/edits.doc");
-            self.check("picture",&edits,"/body/p[2]/picture[1]",&[],"src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC");
+            // DOC replacement needs a bitmap with the same encoded size.
+            let red = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC";
+            let green = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
+            self.check("picture", &two, P, &[red], green);
             self.check("revision", &edits, "/revision[1]", &[], "action=accept");
             return;
         }
@@ -500,6 +503,17 @@ impl Checks {
             return;
         }
         self.check("zoom", &two_slides, S, &["target=2"], "name=Details");
+        self.check(
+            "model3d",
+            &deck,
+            S,
+            &[concat!(
+                "src=",
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/microsoft-office/assets/colored-triangle-007.glb"
+            )],
+            "rotation=30,45,0",
+        );
         let thread = self.check(
             "modernComment",
             &deck,

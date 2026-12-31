@@ -5,7 +5,7 @@ use std::ops::Range;
 
 /// One lexical item of the byte scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Item {
+pub(super) enum Item {
     Open,
     Close,
     /// A control word; `word` indexes its letters.
@@ -20,14 +20,14 @@ enum Item {
 /// A forward RTF byte scanner: braces, control words (with their
 /// parameter and delimiter), control symbols, `\'hh` escapes and `\binN`
 /// payloads.
-struct Scanner<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+pub(super) struct Scanner<'a> {
+    pub(super) bytes: &'a [u8],
+    pub(super) pos: usize,
 }
 
 impl Scanner<'_> {
     /// The next item and its byte range.
-    fn next(&mut self) -> Option<(Item, Range<usize>)> {
+    pub(super) fn next(&mut self) -> Option<(Item, Range<usize>)> {
         let start = self.pos;
         let first = *self.bytes.get(start)?;
         let item = match first {

@@ -32,6 +32,8 @@ mod ppt_chart;
 mod ppt_navigation;
 #[path = "cli/ppt_titles.rs"]
 mod ppt_titles;
+#[path = "cli/pptx_model.rs"]
+mod pptx_model;
 #[path = "cli/property_reset.rs"]
 mod property_reset;
 #[path = "cli/templates.rs"]
@@ -50,6 +52,8 @@ mod xlsb_conversion;
 mod xlsb_formula;
 #[path = "cli/xlsx_overrides.rs"]
 mod xlsx_overrides;
+#[path = "cli/xlsx_sort.rs"]
+mod xlsx_sort;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 

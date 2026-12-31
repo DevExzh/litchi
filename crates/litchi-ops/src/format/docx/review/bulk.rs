@@ -14,6 +14,17 @@ pub(super) struct Trial {
     pub collect: bool,
 }
 
+impl Trial {
+    pub(super) fn new(budget: usize) -> Self {
+        Self {
+            budget,
+            boxes: Vec::new(),
+            blocked: Vec::new(),
+            collect: false,
+        }
+    }
+}
+
 pub(super) struct Review<'a> {
     pub(super) doc: &'a Docx,
     pub(super) hidden: Vec<usize>,
@@ -50,12 +61,7 @@ impl<'a> Review<'a> {
         part: &str,
     ) -> Result<Arc<Vec<u8>>> {
         let doc = self.doc;
-        let mut trial = Trial {
-            budget,
-            boxes: Vec::new(),
-            blocked: Vec::new(),
-            collect: false,
-        };
+        let mut trial = Trial::new(budget);
         let prepared = super::boxes::settle(
             self,
             before,

@@ -83,6 +83,10 @@ enum State<'f> {
         doc: &'f super::Rtf,
         body: Body<'f>,
     },
+    CellText {
+        parent: Node<'f>,
+        count: usize,
+    },
     Paragraph {
         doc: &'f super::Rtf,
         /// The path of the paragraph.
@@ -139,6 +143,10 @@ impl<'f> Children<'f> {
             Kind::Body => State::Body {
                 doc: parent.doc,
                 body: Body::new(parent.doc),
+            },
+            Kind::Cell | Kind::Paragraph if parent.cell_text_count().is_some() => State::CellText {
+                parent: *parent,
+                count: parent.cell_text_count().unwrap_or_default(),
             },
             Kind::Paragraph => match paragraph.or_else(|| parent.story_paragraph()) {
                 Some((doc, paragraph)) => {
@@ -197,6 +205,7 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
+            (State::CellText { .. }, _) => return None,
             (State::Body { doc, body }, Kind::Paragraph) => {
                 if !self.filter.contains(Kind::Table) {
                     return Some(Node::paragraph(doc, position, body.paragraphs.next()?));
@@ -467,6 +476,8 @@ impl<'f> Children<'f> {
                         position,
                     )
                 }),
+            (Kind::Document, Kind::Equation) => (self.ordinal < package.equation_count())
+                .then(|| Node::top(doc, kind, Item::Equation(self.ordinal), position)),
             (Kind::Document, kind @ (Kind::Field | Kind::Toc)) => {
                 let index = super::parts::fields(doc, kind == Kind::Toc).nth(self.ordinal)?;
                 package
@@ -491,6 +502,19 @@ impl<'f> Iterator for Children<'f> {
     type Item = Result<Node<'f>>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let State::CellText { parent, count } = &self.state {
+            let kind = if self.kind == Kind::Cell {
+                Kind::Paragraph
+            } else {
+                Kind::Run
+            };
+            if self.ordinal >= *count || !self.filter.contains(kind) {
+                return None;
+            }
+            let i = self.ordinal;
+            self.ordinal += 1;
+            return Some(parent.cell_child(i));
+        }
         while let Some(kind) = self.kinds().get(usize::from(self.phase)).copied() {
             if self.filter.contains(kind)
                 && let Some(node) = self.produce(kind)

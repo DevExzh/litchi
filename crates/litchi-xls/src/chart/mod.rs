@@ -12,6 +12,8 @@ mod codec;
 mod fonts;
 pub(crate) use fonts::visit_fonts;
 mod inventory;
+mod removal;
+pub(crate) use removal::RemovedSources;
 pub(crate) mod model;
 mod package;
 pub(crate) mod wire;

@@ -314,12 +314,16 @@ fn sheets_are_added_renamed_moved_swapped_and_removed() {
 
 #[test]
 fn rows_are_inserted_moved_and_removed() {
-    // LibreOffice files carry view settings (`settings.xml`) that name row
-    // positions; the leaf's logical row editor refuses to shift rows under
-    // them, a typed refusal.
     let producer = open_bytes("odf/corpus/calc-two-sheets.ods");
-    let error = producer.remove("/sheet1/row[2]").unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let cut = producer.remove("/sheet1/row[2]").must();
+    assert_eq!(text(&cut, "/sheet1/A2"), "a text");
+    let insert = producer
+        .add(
+            "/sheet1",
+            NewNode::wire("row").at(Placement::Position(litchi_core::Position::new(1))),
+        )
+        .must();
+    assert_eq!(text(&insert.file, "/sheet1/A3"), "1");
 
     let file = litchi_ops::create(FileFormat::Ods)
         .must()

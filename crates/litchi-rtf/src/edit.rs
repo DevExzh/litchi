@@ -39,6 +39,7 @@ mod paragraph_format;
 mod paragraph_layout;
 mod picture_payload;
 mod producer_paragraphs;
+pub use producer_paragraphs::order::BodyChange;
 mod resources;
 mod run_boundary;
 mod run_fields;
@@ -584,6 +585,8 @@ impl HeaderFooterParagraph {
 pub enum Error {
     /// A bookmark already owns the requested name in this document.
     DuplicateBookmark,
+    /// A block edit would leave this bookmark without its closing marker.
+    SplitBookmark(String),
     /// Failure associated with a zero-based input in a native update batch.
     Update { index: usize, source: Box<Self> },
     /// A well-formed request cannot be carried through this edit route.
@@ -763,6 +766,10 @@ impl fmt::Display for Error {
         match self {
             Self::Refused(refusal) => refusal.fmt(formatter),
             Self::DuplicateBookmark => formatter.write_str("a bookmark with this name exists"),
+            Self::SplitBookmark(name) => write!(
+                formatter,
+                "this edit would separate the markers of bookmark {name:?}, move both ends together in Word"
+            ),
             Self::PictureCrop { reason, .. } => formatter.write_str(reason),
             Self::Internal(reason) => write!(formatter, "internal RTF edit error: {reason}"),
             Self::Limit {
@@ -4053,7 +4060,11 @@ impl Edit {
 
         // Exercise the retained model's dependency validation before staging.
         let mut candidate = table_cell(&self.source, &path)?.clone();
-        candidate.set_text(Cow::Owned(after.clone()))?;
+        candidate
+            .set_text(Cow::Owned(after.clone()))
+            .map_err(|error| {
+                destination_splice::cell_error(&self.source, &path, &candidate, &after, error)
+            })?;
         self.charge_replacement(after.len())?;
         self.operations.push(Operation::TableCellText {
             path,
@@ -8313,6 +8324,8 @@ fn ordinary_run_group_is_destination(
                 | crate::lexer::ControlWord::Footnote
                 | crate::lexer::ControlWord::Endnote
                 | crate::lexer::ControlWord::Annotation
+                | crate::lexer::ControlWord::MathZoneInline
+                | crate::lexer::ControlWord::MathZoneDisplay
                 | crate::lexer::ControlWord::Field
                 | crate::lexer::ControlWord::FieldInstruction
                 | crate::lexer::ControlWord::FieldResult
@@ -8384,9 +8397,15 @@ fn scan_run_sources(
         return Err(Error::unsupported_source("missing RTF root boundary"));
     }
     let root_end = spans.pop().ok_or(Error::PatchConflict)?.start;
-    let mut separators = source
-        .model()
-        .text_provenance()
+    let provenance = source.model().text_provenance();
+    let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
+    let mut prefixes = provenance
+        .table_starts
+        .iter()
+        .filter_map(|t| t.leading_text)
+        .flat_map(|s| s.token..s.end)
+        .peekable();
+    let mut separators = provenance
         .table_starts
         .iter()
         .filter_map(|table| table.separator)
@@ -8457,6 +8476,8 @@ fn scan_run_sources(
         if ignored_before != 0
             || ignored_group_depth != 0
             || separators.next_if_eq(&token_index).is_some()
+            || deleted.next_if_eq(&token_index).is_some()
+            || prefixes.next_if_eq(&token_index).is_some()
             || cell.skip(token)
         {
             token_index = token_index.saturating_add(1);

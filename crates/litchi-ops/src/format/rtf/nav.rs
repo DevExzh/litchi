@@ -33,11 +33,46 @@ pub(super) fn style_path<'p>(target: &crate::target::TargetArg<'p>) -> Result<Op
 #[derive(Clone, Copy)]
 pub(crate) struct Nav<'f> {
     doc: &'f Rtf,
+    cells: bool,
+    skip_tables: bool,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(doc: &'f Rtf) -> Self {
-        Self { doc }
+        Self {
+            doc,
+            cells: false,
+            skip_tables: false,
+        }
+    }
+
+    /// A bare paragraph or run query keeps its body scope.
+    pub(crate) fn query<'q>(
+        mut self,
+        selector: crate::query::QueryArg<'q>,
+    ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
+        let plan = selector.into_plan::<Self>()?;
+        let named = |k: Kind| 1_u128 << k as u8;
+        let table_scope = matches!(&plan.scope, crate::query::plan::ScopePlan::Path(path)
+            if path.steps().iter().any(|step| step.name().eq_ignore_ascii_case("tbl") || step.name().eq_ignore_ascii_case("table")));
+        let tables = named(Kind::Table) | named(Kind::Row) | named(Kind::Cell);
+        // In a union like `p,tbl`, the table is another result, not
+        // an ancestor of the requested paragraphs.
+        self.cells = table_scope
+            || plan.chains.iter().any(|chain| {
+                let start = chain.first as usize;
+                let end = start + chain.len as usize;
+                plan.links[start..end].iter().enumerate().any(|(i, link)| {
+                    let test = &plan.compounds[link.compound as usize];
+                    !test.any
+                        && test.kinds & tables != 0
+                        && (!test.has.is_empty()
+                            || i > 0
+                                && chain.kinds & (named(Kind::Paragraph) | named(Kind::Run)) != 0)
+                })
+            });
+        self.skip_tables = !table_scope && plan.compounds.iter().all(|c| c.kinds & tables == 0);
+        crate::query::walk::Walk::new(self, plan)
     }
 }
 
@@ -206,7 +241,16 @@ impl<'f> Navigate<'f> for Nav<'f> {
                         .map(|paragraph| Node::paragraph(doc, Position::new(position), paragraph))
                 })))
             },
+            (Kind::Cell, Kind::Paragraph) | (Kind::Paragraph, Kind::Run)
+                if parent.cell_text_count().is_some() =>
+            {
+                let Some(index) = pick(select, parent.cell_text_count().unwrap_or_default()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.map(|i| parent.cell_child(i)).transpose()?))
+            },
             (Kind::Paragraph, Kind::Run) => {
+                let doc = parent.doc;
                 let paragraph = parent.body_paragraph().map(|p| (doc, p));
                 let Some((doc, paragraph)) = paragraph.or_else(|| parent.story_paragraph()) else {
                     return Ok(Lookup::NotApplicable);
@@ -223,6 +267,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
                         Node::under(doc, steps, Kind::Run, item, Position::new(position))
                     })
                 })))
+            },
+            (Kind::Paragraph, _) if matches!(parent.item, Item::CellParagraph(..)) => {
+                Ok(Lookup::NotApplicable)
             },
             (Kind::Paragraph, kind @ (Kind::Hyperlink | Kind::Picture)) => {
                 let paragraph = parent.body_paragraph().map(|p| (doc, p));
@@ -494,6 +541,19 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, Kind::Equation) => {
+                let Some(index) = pick(select, package.equation_count()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.map(|index| {
+                    Node::top(
+                        doc,
+                        Kind::Equation,
+                        Item::Equation(index),
+                        Position::new(index),
+                    )
+                })))
+            },
             (Kind::Document, kind @ (Kind::Field | Kind::Toc)) => {
                 let indexes: Vec<usize> = super::parts::fields(doc, kind == Kind::Toc).collect();
                 let Some(ordinal) = pick(select, indexes.len()) else {
@@ -577,6 +637,11 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Self::Node, kinds: KindSet<Self::Kind>) -> Result<Self::Children> {
+        if parent.kind == Kind::Cell && !self.cells
+            || parent.kind == Kind::Table && self.skip_tables
+        {
+            return Ok(Children::empty());
+        }
         let wanted = SPEC.elements[parent.kind as usize]
             .children
             .iter()

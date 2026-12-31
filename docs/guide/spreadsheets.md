@@ -32,8 +32,17 @@ with ordinary values or formulas, select its entire output range, such as
 Selecting only part of the group reports the range to use.
 
 Removing a formula without shifting cells leaves references to that address
-in place. Excel recalculates dependent formulas when it opens the workbook.
-Litchi keeps unrelated stored results.
+in place. When you change an XLS value, formula or defined name, Litchi
+clears stored results that may be out of date and keeps unrelated results.
+For example, changing A5 clears the result of `A5*2` in B5 and the total
+`SUM(B1:B10)`. Changing the date system also clears calendar results.
+Hiding a row affects `SUBTOTAL(109,A1:A3)` when the row is in the range,
+while `SUBTOTAL(9,A1:A3)` still includes it.
+
+For a formula with no saved result, `get` reports `evaluated=false` and
+omits `cachedValue`. Use `query` with `cell[evaluated=false]` to find these
+cells. Excel recalculates them on open with automatic calculation enabled.
+In manual mode, recalculate the workbook in Excel.
 
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
@@ -165,6 +174,25 @@ a sheet that supplies data to a chart on another sheet. To duplicate a sheet
 that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
 
+Inserting a blank row or column inside a merged range extends the merge.
+Removing a covered line shortens it. Unmerge the cells first if the edit
+would separate the top-left cell from the rest of the merge. Sheets padded
+to the grid limit use the trailing blank rows or columns to make room.
+If the last line contains data, clear or move that data first.
+
+Cell notes move with their cells. When a note has a saved position, litchi
+uses the visible row heights or column widths to shift its caption.
+Hidden and filtered lines take up no space when moved or removed.
+If a size cannot be determined, set an explicit height or width first.
+Removing a row or column also removes pictures, shapes and groups anchored
+in it. The CLI and batch results identify the removed drawings by path or
+anchor cell in a warning.
+
+When a row or column removal deletes the entire input of a cell formula,
+litchi replaces that reference with `#REF!`. For example, deleting row 2
+changes `IFERROR([.B2];0)` to `IFERROR([.#REF!];0)`. A range with surviving
+cells shrinks to cover those cells.
+
 Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
@@ -203,6 +231,26 @@ outer groups before their children and add `!` after a collapsed group.
 For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
+
+## Moving and removing XLS sheets
+
+A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
+endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
+Mar leaves Jan’s former neighbour at the start of the range. Removing an
+endpoint also shortens the range.
+
+Removing a sheet turns a reference to that sheet alone into `#REF!`.
+In a surviving chart, Excel replaces each lost value or category range
+with one point of value 1 and linked text with `#REF!`, keeping typed labels.
+Internal hyperlinks keep their destination text. Excel can follow them
+again if you recreate the sheet. A local name used by a surviving formula
+becomes a workbook name. If a workbook name already has that spelling,
+the formula uses its definition. Other local names disappear with the sheet.
+
+Use Excel for removals involving pivot connections, embedded objects,
+shared drawing resources or a VBA project. Unlock the workbook structure
+before changing the tab order. If Excel is tracking changes, stop sharing
+the workbook in Excel before removing a sheet.
 
 ## XLS worksheet tables
 
@@ -352,9 +400,17 @@ accents. Punctuation and locale-specific ordering can differ from Excel.
 Blanks come last in either direction. If a formula used as a key has no
 cached result, recalculate and save the workbook before sorting.
 
-Values, styles, cached results, notes, comment threads, hyperlinks and
+If an earlier command in the same batch cleared a key's result, the sort
+can use the last saved result for that formula. It follows the cell through
+row and column edits, shifts, sheet renames and earlier sorts. Replacing the
+formula or its cell discards the key. Litchi warns when it uses a saved key.
+The result stays cleared.
+To order rows by the updated values, recalculate before sorting.
+
+Values, styles, notes, comment threads, hyperlinks and
 validation rules follow their cells. Relative references in moved formulas
-adjust to the new location. Row heights move only when the selection covers
+adjust to the new location. Formulas that may give a different result lose
+their saved value. Row heights move only when the selection covers
 all stored cells in those rows. Cell-bound pictures, shapes and charts that
 fit in one row follow it. The command warns once if a drawing spans rows or
 its anchor cannot move safely.
@@ -1196,6 +1252,14 @@ fn main() -> litchi::Result<()> {
 
 ## Formulas
 
+When a cell value changes in XLSX or XLSB, Litchi clears saved results
+that may depend on it and asks Excel to recalculate on open. This includes
+formulas on other worksheets and formulas whose inputs cannot be determined,
+such as an unresolved name. In XLSX, inserting or deleting rows and columns
+also clears results that depend on a changed position or range. For example,
+a moved `ROW()` needs a new result, while `=A1*2` can keep its result when the
+reference follows the same input.
+
 With the `eval` feature, `File::evaluate` returns one cell's value: its
 cached formula result, or a computed result when there is no cache or
 `recalculate(true)` is set. `File::recalculate` evaluates every formula and
@@ -1231,8 +1295,8 @@ A formula the engine cannot evaluate, or a volatile formula (`NOW`, `RAND`,
 cached values (see [Editing](editing.md#refreshing-derived-content)).
 Spreadsheet errors such as `#DIV/0!` are valid results. If a calculation
 needs an unresolved name, an unavailable function or an unsupported array
-operation, refresh preserves the saved results for that cell and its
-dependents. To include a newly calculated value in Markdown, export the
+operation, refresh skips that calculation. In XLSX a changed input can
+clear a dependent result even when refresh cannot calculate it. To include a newly calculated value in Markdown, export the
 file returned by the refresh.
 
 Numbers can export simple arithmetic such as `B2*C2` as an XLSX array
@@ -1252,7 +1316,7 @@ exactly its own cell and the inputs can be evaluated as follows.
   followed by two rates.
 
 Arrays covering multiple output cells and expressions that combine two
-ranges element by element keep their saved results. In XLSX, recalculation
+ranges element by element need Excel to calculate new results. In XLSX, recalculation
 also skips formulas that read a secondary result of an array or what-if
 table. For example, if an array in `A4` fills `A4:B6`, refresh preserves the
 cached result of `SUM(B4:B6)`. Refresh also preserves the date attached to

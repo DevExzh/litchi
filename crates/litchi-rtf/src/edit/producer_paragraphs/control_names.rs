@@ -56,7 +56,7 @@ pub(super) fn produces_content(word: &[u8]) -> bool {
     )
 }
 
-static DESTINATIONS: [[u8; 18]; 47] = [
+static DESTINATIONS: [[u8; 18]; 51] = [
     key(b"annotation"),
     key(b"atnid"),
     key(b"bkmkend"),
@@ -85,7 +85,11 @@ static DESTINATIONS: [[u8; 18]; 47] = [
     key(b"latentstyles"),
     key(b"listoverridetable"),
     key(b"listtable"),
+    key(b"mmath"),
+    key(b"mmathPara"),
     key(b"mmathPr"),
+    key(b"moMath"),
+    key(b"moMathPara"),
     key(b"nonshppict"),
     key(b"object"),
     key(b"pgdsctbl"),

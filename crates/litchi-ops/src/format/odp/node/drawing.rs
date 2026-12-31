@@ -143,6 +143,8 @@ pub(super) fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a
             text(object.description().or(object.title()))
         },
         "alt" => text(object.title().or(object.description())),
+        "title" if object.editable_labels()[0] => text(object.title()),
+        "description" if object.editable_labels()[1] => text(object.description()),
         "shapeType" => Some(Value::Text(Cow::Borrowed(shape_type(object)))),
         "placeholderType" => text(object.class()),
         "isTitle" => Some(Value::Bool(object.class() == Some("title"))),

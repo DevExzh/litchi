@@ -6,21 +6,9 @@ pub(crate) use changes::{Input, independent, refresh, stable_tabs};
 
 use super::{Action, Change, Grid, Result, Splice, TABLE, put, sf};
 use crate::codec::formula::pieces::pieces;
-use litchi_core::sheet::shift::{Sensitivity, sensitivity};
-use std::collections::{BTreeMap, HashMap};
-
-#[derive(Clone, Copy, Default)]
-struct Area {
-    sheet: usize,
-    lo: [u32; 2],
-    hi: [u32; 2],
-}
-
-impl Area {
-    fn overlaps(self, b: Self) -> bool {
-        self.sheet == b.sheet && (0..2).all(|i| self.lo[i] <= b.hi[i] && b.lo[i] <= self.hi[i])
-    }
-}
+use litchi_core::sheet::shift::readers::{Area, Readers};
+use litchi_core::sheet::shift::{self, Sensitivity, sensitivity};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 enum Scan {
@@ -49,48 +37,6 @@ struct Lookup {
     result: Option<[u32; 2]>,
 }
 
-type Block = (usize, [u32; 2], [u32; 2]);
-
-// A range occupies at most four blocks at its own scale. A notification
-// checks only occupied blocks, even for a million repeated rows.
-#[derive(Default)]
-struct Readers {
-    scales: Vec<[u32; 2]>,
-    blocks: BTreeMap<Block, Vec<(Area, usize)>>,
-}
-
-impl Readers {
-    fn add(&mut self, area: Area, index: usize) {
-        let scale = [0, 1].map(|i| (area.hi[i] - area.lo[i] + 1).next_power_of_two());
-        if !self.scales.contains(&scale) {
-            self.scales.push(scale);
-        }
-        for r in area.lo[0] / scale[0]..=area.hi[0] / scale[0] {
-            for c in area.lo[1] / scale[1]..=area.hi[1] / scale[1] {
-                self.blocks
-                    .entry((area.sheet, scale, [r, c]))
-                    .or_default()
-                    .push((area, index));
-            }
-        }
-    }
-
-    fn visit(&mut self, at: Area, pending: &mut Vec<usize>) {
-        for &scale in &self.scales {
-            let key = |p: [u32; 2]| (at.sheet, scale, [p[0] / scale[0], p[1] / scale[1]]);
-            for (_, block) in self.blocks.range_mut(key(at.lo)..=key(at.hi)) {
-                block.retain(|&(a, i)| {
-                    let hit = a.overlaps(at);
-                    if hit {
-                        pending.push(i);
-                    }
-                    !hit
-                });
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Results<'a> {
     sheets: HashMap<String, usize>,
@@ -113,6 +59,13 @@ pub(super) struct Results<'a> {
 }
 
 impl Results<'_> {
+    /// A repeated formula may stand for different relative references.
+    pub(super) fn single_cell(&self, index: usize) -> bool {
+        self.formulas
+            .last()
+            .is_some_and(|f| f.span == index && !f.named && !f.repeated && !f.matrix)
+    }
+
     pub(super) fn database(
         &mut self,
         span: usize,
@@ -494,14 +447,10 @@ impl Results<'_> {
                 {
                     let function = token.to_ascii_uppercase();
                     let short_name = function.rsplit('.').next();
-                    lookup = match short_name {
-                        Some("LOOKUP") => Some(Lookup::default()),
-                        Some("SUMIF" | "AVERAGEIF") => Some(Lookup {
-                            conditional: true,
-                            ..Lookup::default()
-                        }),
-                        _ => None,
-                    };
+                    lookup = short_name.and_then(shift::search_range).map(|arg| Lookup {
+                        conditional: arg == 0,
+                        ..Lookup::default()
+                    });
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
                     if matches!(scan, Scan::Sheets)
@@ -671,7 +620,7 @@ impl Results<'_> {
                             && change.rows().is_none()
                             && let Some(size) = lookup.search
                         {
-                            area.hi = [0, 1].map(|d| area.lo[d] + size[d]);
+                            area.hi = shift::result_end(area.lo, size);
                             lookup.result = Some(size);
                         }
                     }
@@ -804,7 +753,7 @@ impl Results<'_> {
             &mut dynamic,
         );
         // FORMULA reads the expression even when its value stays the same.
-        if !expressions.scales.is_empty() {
+        if !expressions.is_empty() {
             for f in &self.formulas {
                 let span = &grid.spans[f.span];
                 if span.local == "table-cell"

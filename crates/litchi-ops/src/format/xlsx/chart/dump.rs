@@ -150,7 +150,7 @@ fn classic(key: Option<FormatKey>, skip_palette: bool, details: bool) -> bool {
     match key {
         Some(K::Colors) => !skip_palette,
         Some(K::Detail(_) | K::MarkerSize | K::Series(0) | K::VaryColors) => details,
-        None | Some(K::ComboTypes | K::RadarStyle | K::LegendOverlay) => true,
+        None | Some(K::ReferenceLine | K::ComboTypes | K::RadarStyle | K::LegendOverlay) => true,
         Some(K::Formatting(Field::PlotLayout | Field::TitleLayout | Field::LegendLayout)) => false,
         Some(K::Formatting(
             Field::TitleBold

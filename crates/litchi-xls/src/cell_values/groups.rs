@@ -204,7 +204,7 @@ impl Edit {
         let data = &self.source.inner.sheets[sheet];
         let cell = &data.entries[data.unique_entry_index(new)?.ok_or_else(invalid)?].cell;
         let value = if caches.cleared(sheet, new) {
-            bytes[10..18].copy_from_slice(&super::encode_formula_cache(&FormulaCache::Empty));
+            bytes[10..18].copy_from_slice(&crate::records::PENDING_RESULT[..8]);
             bytes[18] |= 1;
             Value::FormulaCache(FormulaCache::Empty)
         } else {

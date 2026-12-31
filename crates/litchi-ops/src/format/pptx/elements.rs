@@ -25,10 +25,12 @@ pub(super) fn walk_children(file: &Pptx, parent: &Item, kinds: KindSet<Kind>) ->
     if matches!(parent, Item::Presentation) && kinds.contains(Kind::Section) {
         out.extend(file.section_items()?);
     }
-    if kinds.contains(Kind::Zoom)
-        && let Item::Slide(slide) = parent
-    {
-        out.extend(super::zoom::items(file, slide.position)?);
+    if let Item::Slide(slide) = parent {
+        for kind in [Kind::Zoom, Kind::Model3d] {
+            if kinds.contains(kind) {
+                out.extend(super::zoom::items(file, slide.position, kind)?);
+            }
+        }
     }
     if kinds.contains(Kind::Animation)
         && let Item::Slide(slide) = parent
