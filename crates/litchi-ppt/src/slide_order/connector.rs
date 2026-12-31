@@ -5,7 +5,9 @@ use geometry::Frame;
 use litchi_odraw::rule::{self, Connector, Rule};
 use std::collections::{BTreeSet, HashMap};
 
+mod adjustments;
 mod geometry;
+mod group;
 
 const DRAWING: &[u16] = &[RecordType::PPDrawing as u16, 0xf002];
 const SOLVER: u16 = 0xf005;
@@ -52,6 +54,38 @@ fn fixed(reason: &'static str) -> Error {
 }
 
 const ANIMATED: &str = "remove the animations or links targeting this drawing in PowerPoint first";
+
+fn targets_timing(slide: &[u8], selected: &dyn Fn(u32) -> bool) -> Result<bool> {
+    // BuildAtom and VisualShapeAtom both carry the shape ID at
+    // offset 8 in their payload. Do not refuse unrelated animations.
+    let mentions_target = |records: &[u8]| {
+        records.windows(20).any(|w| {
+            matches!(
+                RecordType::from(u16::from_le_bytes([w[2], w[3]])),
+                RecordType::VisualShapeAtom | RecordType::BuildAtom
+            ) && selected(u32::from_le_bytes([w[16], w[17], w[18], w[19]]))
+        })
+    };
+    for child in wire::children(slide)? {
+        let child = child?;
+        match RecordType::from(wire::record_type(child)?) {
+            RecordType::BuildList if mentions_target(child) => return Ok(true),
+            RecordType::ProgTags => {
+                for tag in wire::children(child)? {
+                    let tag = tag?;
+                    if wire::record_type(tag)? == RecordType::ProgBinaryTag.as_u16()
+                        && super::objects::tag_version(wire::payload(tag)?) == Some(10)
+                        && mentions_target(tag)
+                    {
+                        return Ok(true);
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(false)
+}
 
 fn drawing(slide: &[u8]) -> Result<&[u8]> {
     blank::find_nested(slide, DRAWING)?.ok_or_else(unsupported)
@@ -256,6 +290,14 @@ impl Transaction {
     }
 
     pub(crate) fn remove_drawing(&mut self, slide: Position, id: u32) -> Result<()> {
+        self.remove_frame(slide, id, false)
+    }
+
+    pub(crate) fn ungroup(&mut self, slide: Position, id: u32) -> Result<()> {
+        self.remove_frame(slide, id, true)
+    }
+
+    fn remove_frame(&mut self, slide: Position, id: u32, promote: bool) -> Result<()> {
         let (reader, pos) = self.located(slide)?;
         let page = reader.slide_at(pos)?.ok_or_else(unsupported)?;
         use crate::shapes::ShapeEnum;
@@ -267,6 +309,23 @@ impl Transaction {
             return Err(unsupported());
         };
         let grouped = matches!(shape, ShapeEnum::Group(_) | ShapeEnum::Table(_));
+        if promote && shape.as_group().is_none() {
+            return Err(fixed("select a group directly on the slide"));
+        }
+        let art = if promote {
+            page.officeart_drawing()?
+        } else {
+            None
+        };
+        let parent = if promote {
+            Some(
+                art.as_ref()
+                    .and_then(|d| d.shapes().iter().find(|s| s.id() == id))
+                    .ok_or_else(unsupported)?,
+            )
+        } else {
+            None
+        };
         let picture = shape
             .as_picture()
             .is_some_and(|p| p.frame_kind() == crate::shapes::PictureFrameKind::Picture);
@@ -304,7 +363,7 @@ impl Transaction {
             let old = without_playback.as_deref().unwrap_or(old);
             let mut removed = BTreeSet::new();
             let next = if grouped {
-                without_group(old, id, view.snapshot.limits, &mut removed)?
+                without_group(old, id, view.snapshot.limits, &mut removed, parent)?
             } else {
                 removed.insert(id);
                 crate::hyperlink::edit::rewrite_slide_shape(old, id, &mut |_| Ok(Vec::new()))?
@@ -318,33 +377,8 @@ impl Transaction {
             {
                 return Err(fixed(ANIMATED));
             }
-            // BuildAtom and VisualShapeAtom both carry the shape ID at
-            // offset 8 in their payload. Do not refuse unrelated animations.
-            let mentions_target = |records: &[u8]| {
-                records.windows(20).any(|w| {
-                    matches!(
-                        RecordType::from(u16::from_le_bytes([w[2], w[3]])),
-                        RecordType::VisualShapeAtom | RecordType::BuildAtom
-                    ) && removed.contains(&u32::from_le_bytes([w[16], w[17], w[18], w[19]]))
-                })
-            };
-            for child in wire::children(old)? {
-                let child = child?;
-                match RecordType::from(wire::record_type(child)?) {
-                    RecordType::BuildList if mentions_target(child) => return Err(fixed(ANIMATED)),
-                    RecordType::ProgTags => {
-                        for tag in wire::children(child)? {
-                            let tag = tag?;
-                            if wire::record_type(tag)? == RecordType::ProgBinaryTag.as_u16()
-                                && super::objects::tag_version(wire::payload(tag)?) == Some(10)
-                                && mentions_target(tag)
-                            {
-                                return Err(fixed(ANIMATED));
-                            }
-                        }
-                    },
-                    _ => {},
-                }
+            if targets_timing(old, &|id| removed.contains(&id))? {
+                return Err(fixed(ANIMATED));
             }
             let dg = drawing(old)?;
             let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;
@@ -499,6 +533,7 @@ fn without_group(
     id: u32,
     limits: crate::SourceLimits,
     removed: &mut BTreeSet<u32>,
+    promote: Option<&odraw::Shape<'_>>,
 ) -> Result<Vec<u8>> {
     let path = &[DRAWING[0], DRAWING[1], 0xf003];
     let root = blank::find_nested(slide, path)?.ok_or_else(unsupported)?;
@@ -506,6 +541,11 @@ fn without_group(
     for record in wire::children(root)? {
         let record = record?;
         if wire::record_type(record)? == 0xf003 && super::stacking::identity(record)?.0 == id {
+            if let Some(group) = promote {
+                removed.insert(id);
+                group::promote(record, group, &mut out)?;
+                continue;
+            }
             records::inspect_shape_atoms(record, limits, |sp| {
                 if !removed.insert(super::read_payload_u32(sp, 8)?) {
                     return Err(fixed("the group contains duplicate drawing IDs"));
