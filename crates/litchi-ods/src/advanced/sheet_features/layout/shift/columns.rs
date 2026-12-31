@@ -59,13 +59,29 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         refs,
         &mut edits,
     )?;
+    let mut remaining = super::uncover::MAX_CONTENT_XML_BYTES;
     for row in sf::row_runs(xml, &spans, table)? {
         let cells = sf::cell_runs(xml, &spans, row.span)?;
+        let uncover = inserts.uncover.column_end(&row)?;
+        if let (Action::Remove(at), Some(end)) = (action, uncover)
+            && super::uncover::rewrite(
+                &grid,
+                &row,
+                &cells,
+                &[(at, end, super::MAX_ROWS)],
+                Some(at),
+                &mut remaining,
+                &mut edits,
+            )?
+        {
+            continue;
+        }
         grid.lines(
             &cells,
             action,
             Runs::Cells {
                 covered: inserts.covered.column(&row)?,
+                uncover: uncover.map(|_| &row),
             },
             spans[row.span].close_start,
             refs,
@@ -88,9 +104,12 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
 }
 
 pub(super) enum Runs<'a> {
-    Rows,
+    Rows(&'a super::uncover::Uncover),
     Columns(Option<&'a str>),
-    Cells { covered: bool },
+    Cells {
+        covered: bool,
+        uncover: Option<&'a RowRun>,
+    },
 }
 
 impl Grid<'_> {
@@ -150,13 +169,13 @@ impl Grid<'_> {
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
         let Self { xml, spans, .. } = *self;
-        let rows = matches!(kind, Runs::Rows);
+        let rows = matches!(kind, Runs::Rows(_));
         let columns = matches!(kind, Runs::Columns(_));
         let blank = match kind {
-            Runs::Rows => "",
+            Runs::Rows(_) => "",
             Runs::Columns(_) => "<table:table-column/>",
-            Runs::Cells { covered: true } => "<table:covered-table-cell/>",
-            Runs::Cells { covered: false } => "<table:table-cell/>",
+            Runs::Cells { covered: true, .. } => "<table:covered-table-cell/>",
+            Runs::Cells { covered: false, .. } => "<table:table-cell/>",
         };
         let repeat = if rows {
             "table:number-rows-repeated"
@@ -191,6 +210,27 @@ impl Grid<'_> {
             let first = cut == Some(r.first);
             let inner = nested(s, &mut edits[..refs]);
             if put.is_some_and(|i| i >= r.first && i <= r.first.saturating_add(r.repeat)) {
+                // Adjacent merges can share a covered run. The extracted
+                // cell becomes ordinary even when it stays inside that run.
+                if let (
+                    Runs::Cells {
+                        uncover: Some(row), ..
+                    },
+                    Action::Move { to, .. },
+                ) = (kind, action)
+                {
+                    let mut remaining = super::uncover::MAX_CONTENT_XML_BYTES;
+                    super::uncover::rewrite(
+                        self,
+                        row,
+                        std::slice::from_ref(r),
+                        &[(to, to + 1, super::MAX_ROWS)],
+                        None,
+                        &mut remaining,
+                        edits,
+                    )?;
+                    return Ok(());
+                }
                 // A move within identical data can still move its sole object.
                 if let Some(at) = action.point(r.first)
                     && at != r.first
@@ -206,8 +246,25 @@ impl Grid<'_> {
                 }
                 return Ok(());
             }
-            if put.is_some() {
-                data = fragment(r, 1, inner, first)?;
+            if let Action::Move { from, .. } = action {
+                data = match kind {
+                    Runs::Rows(open) if open.end().is_some() => {
+                        // Only the extracted copy changes its merge membership.
+                        let mut moved = inner.to_vec();
+                        let one = RowRun {
+                            first: from,
+                            repeat: 1,
+                            ..*r
+                        };
+                        open.rows(self, &[one], &mut moved)?;
+                        sf::sort_edits(&mut moved);
+                        fragment(r, 1, &moved, first)?
+                    },
+                    Runs::Cells {
+                        uncover: Some(_), ..
+                    } => super::uncover::ordinary(fragment(r, 1, inner, first)?)?,
+                    _ => fragment(r, 1, inner, first)?,
+                };
             }
             let replacement = if r.repeat > 1 {
                 compact(fragment(r, r.repeat - 1, inner, !first)?)?
