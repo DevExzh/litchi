@@ -413,11 +413,7 @@ impl Cell {
                     .as_ref()?
                     .render(u16::try_from(self.row).ok()?, u16::try_from(self.col).ok()?),
                 FormulaBytes::Tokens(_, context) | FormulaBytes::Short { context, .. } => {
-                    let pending = matches!(&self.value,CellValue::String(v) if v.is_empty())
-                        && parts
-                            .metadata
-                            .as_ref()
-                            .is_some_and(Metadata::always_calculate);
+                    let pending = parts.metadata.as_ref().is_some_and(|m| m.pending_result);
                     render_cell_result(self.formula_bytes()?, context.as_deref(), pending)
                 },
             })
@@ -504,12 +500,17 @@ pub(crate) fn value_from_record(
             BoolErrValue::Error(value) => CellValue::Error(error_text(*value)),
         },
         CellRecord::LabelSst { .. } => return None,
-        CellRecord::Formula { value, .. } => match value {
+        CellRecord::Formula {
+            value, metadata, ..
+        } => match value {
             FormulaValue::Number(value) => CellValue::Float(*value),
             FormulaValue::StringPending => CellValue::Empty,
             FormulaValue::String(value) => CellValue::String(value.clone()),
             FormulaValue::Bool(value) => CellValue::Bool(*value),
             FormulaValue::Error(value) => CellValue::Error(error_text(*value)),
+            // The BIFF8 recalculation marker has no String companion.
+            // An ordinary saved result of ="" is still text.
+            FormulaValue::Empty if metadata.pending_result => CellValue::Empty,
             FormulaValue::Empty => CellValue::String(String::new()),
         },
     };

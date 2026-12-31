@@ -3084,6 +3084,16 @@ pub enum FormulaValue {
     Empty,
 }
 
+// fAlwaysCalc alone also describes a calculated volatile formula. Tag
+// only our pending values in the four unused bytes of the inline empty
+// string. Excel overwrites those bytes when it saves a calculated result.
+// The last byte is the low option byte, with only fAlwaysCalc set.
+pub(crate) const PENDING_RESULT: [u8; 9] = *b"\x03\0LCHI\xff\xff\x01";
+
+pub(crate) fn formula_is_pending(payload: &[u8]) -> bool {
+    payload.len() >= 15 && payload[6..14] == PENDING_RESULT[..8] && payload[14] & 1 != 0
+}
+
 /// Whether a `Formula` payload stores the recalculation placeholder some
 /// producers write in front of a `String` record that holds the result.
 ///

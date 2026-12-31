@@ -126,9 +126,23 @@ impl<'f> SheetHandle<'f> {
     /// Text views need the same cells in the same order, but retain only
     /// their cached values. An empty cell still establishes a stored row.
     pub(super) fn text_cells(&self) -> Result<Vec<Positioned<CellValue>>> {
+        // Like XLSX, text views include the address of a formula whose
+        // result has not yet been calculated. A formatted blank has no text.
         self.cells::<false, _>(
-            litchi_xls::SourceBackedCell::into_value,
-            |cell| cell.value().clone(),
+            |cell| {
+                if cell.is_formula() && matches!(cell.value(), CellValue::Empty) {
+                    CellValue::String(String::new())
+                } else {
+                    cell.into_value()
+                }
+            },
+            |cell| {
+                if cell.is_formula() && matches!(cell.value(), CellValue::Empty) {
+                    CellValue::String(String::new())
+                } else {
+                    cell.value().clone()
+                }
+            },
             |_, _| {},
         )
     }

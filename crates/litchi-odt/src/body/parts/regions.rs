@@ -70,16 +70,33 @@ fn formatting_node<'a>(body: Body<'a>, index: usize, until: &mut usize) -> Optio
 }
 
 impl<'a> Region<'a> {
+    fn node_range(self, body: Body<'a>) -> Range<usize> {
+        let span = self.data().span;
+        let nodes = &body.tree.nodes;
+        nodes.partition_point(|n| n.start < span.open_end)
+            ..nodes.partition_point(|n| n.start < span.close_start)
+    }
+
+    /// Sections in this header or footer, including nested sections.
+    #[doc(hidden)]
+    pub fn sections(self) -> Option<impl Iterator<Item = Node<'a>>> {
+        let body = self.view.stories()?;
+        Some(
+            self.node_range(body)
+                .filter_map(move |i| body.node(NodeId(i as u32)))
+                .filter(|n| n.kind() == Kind::Section),
+        )
+    }
+
     /// Direct paragraphs and their styled runs, in order. A nested frame,
     /// table, note or annotation owns its text independently.
     pub fn formatting_nodes(self) -> Option<impl Iterator<Item = Node<'a>>> {
         let body = self.view.stories()?;
-        let span = self.data().span;
-        let nodes = &body.tree.nodes;
-        let first = nodes.partition_point(|n| n.start < span.open_end);
-        let end = nodes.partition_point(|n| n.start < span.close_start);
         let mut until = 0;
-        Some((first..end).filter_map(move |index| formatting_node(body, index, &mut until)))
+        Some(
+            self.node_range(body)
+                .filter_map(move |index| formatting_node(body, index, &mut until)),
+        )
     }
 
     /// Whether the region holds tracked changes, tables or lists, whose own
