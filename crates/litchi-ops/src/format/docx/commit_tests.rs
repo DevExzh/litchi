@@ -368,10 +368,13 @@ fn empty_assignments_do_not_bypass_target_admission() {
             .set(&"/body".into_target().unwrap(), props! {})
             .unwrap_err();
         assert_eq!(error.code(), crate::Code::UnsupportedElement);
-        let error = original
+        let (unchanged, patch, diagnostics) = original
             .set(&"/body/p, r".into_target().unwrap(), props! {})
-            .unwrap_err();
-        assert_eq!(error.code(), crate::Code::UnsupportedCapability);
+            .unwrap()
+            .into_parts();
+        assert!(patch.is_noop());
+        assert_eq!(diagnostics.operations(), 0);
+        assert_eq!(File::Docx(unchanged).to_bytes().unwrap(), bytes());
         assert_eq!(File::Docx(original).to_bytes().unwrap(), bytes());
     }
 }
