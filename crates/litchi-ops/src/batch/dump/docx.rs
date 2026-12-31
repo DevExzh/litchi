@@ -142,33 +142,7 @@ pub(super) fn finish(
     }
     // Display blocks already receive their own skipped-element warning.
     if has_element(out, body, &[b"oMath"], &[b"oMathPara", b"del", b"moveFrom"]) {
-        // Inline math leaves the surrounding text. A plain first run can
-        // share the paragraph add without moving subsequent run addresses.
-        // Headers and notes need up to two operations of their own.
-        let stories = out
-            .docx_stories
-            .as_ref()
-            .map_or(0, |stories| stories.operations());
-        if out.items.len() + stories
-            > crate::transaction::SemanticLimits::default().max_operations()
-        {
-            out.items.dedup_by(|run, paragraph| {
-                if paragraph.kind.as_deref() == Some("paragraph")
-                    && paragraph.parent.as_deref() == Some("/body")
-                    && paragraph.props.is_none()
-                    && run.kind.as_deref() == Some("run")
-                    && run
-                        .props
-                        .as_ref()
-                        .is_some_and(|p| p.len() == 1 && p.get(Key::wire("text")).is_some())
-                {
-                    paragraph.props = run.props.take();
-                    true
-                } else {
-                    false
-                }
-            });
-        }
+        compact_paragraphs(out);
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped inline math in the DOCX body",
@@ -177,6 +151,35 @@ pub(super) fn finish(
     Lists::finish(out, docx)?;
     shading.emit(out);
     Ok(())
+}
+
+// A plain first run can share its paragraph add without moving any
+// subsequent addresses. Reserve the final import and document settings.
+fn compact_paragraphs(out: &mut Out) {
+    let stories = out
+        .docx_stories
+        .as_ref()
+        .map_or(0, |stories| stories.operations());
+    if out.items.len() + stories > crate::transaction::SemanticLimits::default().max_operations() {
+        out.items.dedup_by(|run, paragraph| {
+            if paragraph.kind.as_deref() == Some("paragraph")
+                && paragraph.parent.as_deref() == Some("/body")
+                && paragraph.props.is_none()
+                && run.kind.as_deref() == Some("run")
+                && run.props.as_ref().is_some_and(|p| {
+                    p.len() == 1
+                        && p.get(Key::wire("text"))
+                            .and_then(|v| v.as_text())
+                            .is_some_and(|t| !t.is_empty() && !t.contains(['\r', '\n']))
+                })
+            {
+                paragraph.props = run.props.take();
+                true
+            } else {
+                false
+            }
+        });
+    }
 }
 
 #[derive(Default)]
@@ -683,6 +686,7 @@ fn packed(
     prepare(&mut packed, doc, selection)?;
     if packed.docx_stories.is_some() {
         super::document(&mut packed, root, out.format)?;
+        compact_paragraphs(&mut packed);
         if history::packed_fits(&packed) && crate::batch::execute::permits_stories(&packed.items) {
             *out = packed;
             return Ok(true);

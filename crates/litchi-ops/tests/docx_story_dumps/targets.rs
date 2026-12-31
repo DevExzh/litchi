@@ -298,3 +298,23 @@ fn implicit_word_mode_is_twelve_when_settings_exist() {
         );
     }
 }
+
+#[test]
+fn plain_text_in_a_long_styled_report_fits_the_batch_limit() {
+    let source = modify(&super::styles::styled(), MAIN, |s| {
+        s.replace(
+            "<w:body>",
+            &format!(
+                "<w:body>{}",
+                "<w:p><w:r><w:t>TAIL</w:t></w:r></w:p>".repeat(9000)
+            ),
+        )
+    });
+    let dump = source.dump().unwrap();
+    assert!(dump.items().len() <= 10000);
+    for mode in BOTH {
+        let (copy, _) = checked(&blank(), dump.items(), mode);
+        assert_eq!(xml(&copy, MAIN).matches("TAIL").count(), 9000);
+        assert_eq!(xml(&copy, MAIN).matches("</w:tbl>").count(), 2);
+    }
+}
