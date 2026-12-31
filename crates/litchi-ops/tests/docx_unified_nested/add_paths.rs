@@ -361,6 +361,10 @@ fn inline_objects_stay_next_to_their_anchor() {
         let file = open(eager, bytes.clone());
         for node in [
             NewNode::wire("equation").prop(Key::wire("omml"), math),
+            NewNode::wire("bookmark")
+                .prop(Key::wire("name"), "NEW")
+                .prop(Key::wire("text"), "NEW"),
+            NewNode::wire("break").prop(Key::wire("type"), "column"),
             NewNode::wire("field")
                 .prop(Key::wire("fieldType"), "PAGE")
                 .prop(Key::wire("text"), "NEW"),
@@ -379,7 +383,12 @@ fn inline_objects_stay_next_to_their_anchor() {
                 let result = reopen(&added.file, eager);
                 let xml = super::document_xml(&result);
                 let (before, _) = xml.split_once(control).unwrap();
-                let inserted = before.find("NEW").unwrap_or_else(|| panic!("{xml}"));
+                let token = if node.kind_name() == "break" {
+                    "<w:br"
+                } else {
+                    "NEW"
+                };
+                let inserted = before.find(token).unwrap_or_else(|| panic!("{xml}"));
                 assert_eq!(before.find(">A<").unwrap() < inserted, after, "{xml}");
                 result.get(added.path.to_string().as_str()).unwrap();
             }
