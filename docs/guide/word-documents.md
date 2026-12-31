@@ -486,9 +486,10 @@ keeping its paragraph, remove the picture directly, for example with
 While a deletion is pending, the package keeps its pictures and notes so
 you can reject it. Accepting the deletion removes pictures and notes that
 lose their last reference. Converting a DOCX to binary DOC keeps pending
-deletions as tracked deletions. Deleted table rows are left out instead,
-with a warning. Review pending table edits before conversion if you want to
-choose which rows and cells to keep.
+deletions of text in the body and its tables as tracked deletions. Deleted
+table rows, pictures and notes, and deleted text in headers, footers, notes
+and comments, are left out with a warning. Review pending table edits before
+conversion if you want to choose which rows and cells to keep.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change. The unfiltered `/revision` command also reviews

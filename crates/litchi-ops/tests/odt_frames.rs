@@ -517,3 +517,40 @@ fn a_batch_can_return_every_value_to_the_present_one() {
         }
     }
 }
+
+#[test]
+fn a_picture_dropped_from_a_section_is_not_reused_by_a_heading() {
+    let source = package(
+        "",
+        &format!(
+            r#"<text:section text:name="Long">{}</text:section><text:h text:outline-level="1">Heading</text:h>"#,
+            "<text:p>Sample</text:p>".repeat(2000)
+        ),
+    );
+    let first = source
+        .add(
+            "/body/section[1]/p[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .unwrap();
+    let member = value(
+        &first.file,
+        "/body/section[1]/p[1]/frame[1]/picture[1]",
+        "src",
+    );
+    let next = first
+        .file
+        .add(
+            "/body/h[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), format!("odf:{member}")),
+        )
+        .unwrap();
+    let dump = next.file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        copy.file().get("/body/h[1]/frame[1]/picture[1]").unwrap();
+    }
+}
