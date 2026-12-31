@@ -1,6 +1,17 @@
 //! Character formatting and runs inside native math.
 use super::{ControlWord, Cow, Parser, Token, ceiling};
 
+// Only errors while decoding or appending loose characters are local.
+// Explicit runs, nesting, protection and document limits stay strict.
+fn loose_limit(error: crate::Error) -> crate::Error {
+    match error {
+        crate::Error::LimitExceeded { .. } => {
+            crate::Error::UnsupportedContent("oversize ungrouped math run")
+        },
+        _ => error,
+    }
+}
+
 impl<'a> Parser<'a> {
     /// Native Word groups character formatting around mr and structure
     /// destinations. Decode children in order, scope Unicode fallback,
@@ -43,7 +54,8 @@ impl<'a> Parser<'a> {
                     _ => false,
                 }
             {
-                self.push_ungrouped_run(content, std::mem::take(&mut text))?;
+                self.push_ungrouped_run(content, std::mem::take(&mut text))
+                    .map_err(loose_limit)?;
             }
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
@@ -51,12 +63,14 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
-                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
+                Some(Token::OpenBrace) if self.is_math_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) => self.append_math_content_group(content, depth + 1)?,
                 Some(Token::Control(control)) if Self::math_character_control(control) => {
                     let control = *control;
                     let state = self.current_state_mut()?;
                     match control {
+                        ControlWord::Bold(on) => state.formatting.bold = on,
+                        ControlWord::Italic(on) => state.formatting.italic = on,
                         ControlWord::Deleted(on) => {
                             state.revision_type = on.then_some(crate::RevisionType::Deletion);
                         },
@@ -93,20 +107,25 @@ impl<'a> Parser<'a> {
                     let state = self.current_state()?;
                     let font = state.formatting.font_ref;
                     let mut unicode_skip = state.unicode_skip.max(0).cast_unsigned() as usize;
-                    if !self.consume_destination_text_token_bounded(
-                        &mut text,
-                        &mut unicode_skip,
-                        &mut fallback_skip,
-                        crate::math::MAX_MATH_RUN_TEXT_BYTES,
-                        "RTF math run text",
-                        Some(font),
-                    )? || text.chars().any(char::is_alphabetic)
+                    let start = text.len();
+                    if !self
+                        .consume_destination_text_token_bounded(
+                            &mut text,
+                            &mut unicode_skip,
+                            &mut fallback_skip,
+                            crate::math::MAX_MATH_RUN_TEXT_BYTES,
+                            "RTF math run text",
+                            Some(font),
+                        )
+                        .map_err(loose_limit)?
+                        || text
+                            .get(start..)
+                            .is_none_or(|s| s.chars().any(char::is_alphabetic))
                     {
                         return Err(crate::Error::MalformedDocument(
                             "RTF math formatting group contains non-formatting content".to_string(),
                         ));
                     }
-                    ceiling::MATH_RUN_TEXT.check(text.len())?;
                 },
             }
         }
@@ -119,7 +138,19 @@ impl<'a> Parser<'a> {
     ) -> crate::Result<()> {
         ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
         let deleted = self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
-        if let Some(run) = self.finish_math_run(text, None, false, deleted)? {
+        let format = self.current_state()?.formatting;
+        let props = if format.bold {
+            Some(crate::MathProperties::new(
+                crate::MathPropertiesKind::Run,
+                vec![crate::MathProperty::new(
+                    crate::MathPropertyName::Style,
+                    Cow::Borrowed(if format.italic { "bi" } else { "b" }),
+                )?],
+            )?)
+        } else {
+            None
+        };
+        if let Some(run) = self.finish_math_run(text, props, false, deleted)? {
             content.push(run);
         }
         Ok(())
@@ -177,6 +208,17 @@ impl<'a> Parser<'a> {
                 | ControlWord::DeletedRevisionDate(_)
                 | ControlWord::Strike(_)
                 | ControlWord::DoubleStrike(_)
+                | ControlWord::Superscript(_)
+                | ControlWord::Subscript(_)
+                | ControlWord::NoSuperSub(_)
+                | ControlWord::SmallCaps(_)
+                | ControlWord::AllCaps(_)
+                | ControlWord::Outline(_)
+                | ControlWord::Shadow(_)
+                | ControlWord::Emboss(_)
+                | ControlWord::Imprint(_)
+                | ControlWord::EmphasisMark(..)
+                | ControlWord::Unknown("webhidden" | "twoinone", _)
                 | ControlWord::BaselineUp(_)
                 | ControlWord::BaselineDown(_)
                 | ControlWord::Hidden(_)
@@ -238,7 +280,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 },
-                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
+                Some(Token::OpenBrace) if self.is_math_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) if self.deleted_math_fragment() => {
                     self.skip_group()?;
                     removed = true;
@@ -275,6 +317,18 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
                 Some(Token::Control(
+                    control @ (ControlWord::MathPropertyLiteral(_)
+                    | ControlWord::MathPropertyAlign(_)
+                    | ControlWord::MathPropertyBreak(_)),
+                )) => {
+                    if let Some((name, value)) = Self::math_property_name(control) {
+                        ceiling::MATH_PROPERTY_COUNT.check(letters.len() + 1)?;
+                        let value = value.map_or(Cow::Borrowed("1"), |v| Cow::Owned(v.to_string()));
+                        letters.push(crate::MathProperty::new(name, value)?);
+                    }
+                    self.pos += 1;
+                },
+                Some(Token::Control(
                     control @ (ControlWord::MathPropertyScript(_)
                     | ControlWord::MathPropertyStyle(_)),
                 )) => {
@@ -282,8 +336,8 @@ impl<'a> Parser<'a> {
                     // Word writes numeric selectors directly in mr. Omit
                     // the ordinary defaults exactly as in its DOCX runs.
                     let pair = match control {
-                        ControlWord::MathPropertyScript(Some(0))
-                        | ControlWord::MathPropertyStyle(Some(2)) => None,
+                        ControlWord::MathPropertyScript(Some(-1 | 0))
+                        | ControlWord::MathPropertyStyle(Some(-1 | 2)) => None,
                         ControlWord::MathPropertyScript(Some(n @ 1..=5)) => {
                             static SCRIPT: [&str; 5] = [
                                 "script",
