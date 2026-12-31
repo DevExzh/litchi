@@ -356,3 +356,35 @@ fn read_only_elements_refuse_writes() {
         );
     }
 }
+
+#[test]
+fn dump_names_unwritable_objects_once_per_slide() {
+    let deck = parts();
+    let dump = deck.dump().unwrap();
+    for what in [
+        "chart type, data, titles, colours and position",
+        "audio and video",
+    ] {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|warning| {
+                    warning.message().contains(what) && warning.message().contains("/slide[1]")
+                })
+                .count(),
+            1,
+            "{what}"
+        );
+    }
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [
+        litchi_ops::BatchMode::Atomic,
+        litchi_ops::BatchMode::BestEffort,
+    ] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            text(replay.file(), "/slide[1]/shape[1]"),
+            text(&deck, "/slide[1]/shape[1]")
+        );
+    }
+}

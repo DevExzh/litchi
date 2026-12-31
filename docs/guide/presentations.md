@@ -711,7 +711,8 @@ labels belong to the frame, so changing them leaves the chart data intact.
 
 A shape’s read-only `alt` shows its title and falls back to its description.
 On pictures, set `title` and use `alt` for the description. Replay restores
-labels on top-level shapes, connectors and groups it can recreate.
+labels on shapes, connectors, pictures and groups, including members of
+nested groups it can recreate.
 
 Replacing a shape’s visible `text` uses the first run’s character style for
 each new line. Set a property such as `size` in the same command to override
@@ -828,8 +829,9 @@ with a path such as `/slide[1]/group[1]/shape[1]`. Set `ungroup=true`
 on its own to dissolve a plain group. Grouping refuses drawings wrapped
 in hyperlinks because PowerPoint drops those members. A group with its
 own title, description, listener or glue point cannot be dissolved safely.
-A dump can recreate plain groups
-of text boxes.
+A dump can recreate groups of text boxes, connectors and pictures. It warns
+when the group has extra content it cannot restore. A transform on the
+group itself can prevent replay of the group.
 
 To reorder existing drawings, set `zorder` on shapes and connectors or
 move a drawing before or after another drawing on the slide.
@@ -852,6 +854,12 @@ Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or
 base64 data URI. Without a size, the picture uses its pixel dimensions and
 resolution (96 dpi if unspecified). Supplying only `width` or `height` keeps
 its aspect ratio.
+
+A dump embeds supported pictures with their crop within the replay limits. Repeated uses
+share the first copy. For example, `src=odf:Pictures/image1.png` refers to
+an image already embedded in the destination ODP. Keep the picture commands
+in order when replaying the dump. Linked files are never fetched. A dump
+warns about omitted pictures, charts, audio and video.
 
 Use source-image lengths for `crop`, for example `1cm,2mm,0cm,2mm` for the
 left, top, right and bottom edges. A single length applies to every edge.

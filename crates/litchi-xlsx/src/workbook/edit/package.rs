@@ -68,7 +68,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
             .sheets
             .get(*position)
             .ok_or_else(|| invalid("removed worksheet position disappeared"))?;
-        if sheet.kind != WorksheetKind::Worksheet {
+        if !matches!(sheet.kind, WorksheetKind::Worksheet | WorksheetKind::Chart) {
             return Err(Error::NotWorksheet {
                 sheet: sheet.name.clone(),
             });
@@ -277,7 +277,12 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     property_parts.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     for uri in property_parts {
         compose_part_optional(&mut parts, &base, &uri, |content| {
-            raw::properties_edit::remove_sheets(content, &existing_titles, &removed_positions)
+            raw::properties_edit::remove_sheets(
+                content,
+                &existing_titles,
+                &removed_positions,
+                &|i| base.inner.sheets[i].kind == WorksheetKind::Chart,
+            )
         })?;
     }
 
@@ -367,6 +372,9 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     )?;
     for position in &removed {
         let sheet = &base.inner.sheets[*position];
+        if sheet.kind == WorksheetKind::Chart {
+            continue;
+        }
         strings.worksheet(
             Some(base.inner.package.get_part(&sheet.part_uri)?.blob()),
             None,
