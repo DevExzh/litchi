@@ -826,6 +826,7 @@ impl Scanner<'_> {
             object.object.href = href;
         }
         match content {
+            FrameContent::Object => Ok(Frame::Opaque),
             FrameContent::TextBox => {
                 if let Some(story) = self.stories.last_mut() {
                     story.start = Some(end);

@@ -1,5 +1,7 @@
 //! Source-preserving edits to existing PresentationML properties.
 #![cfg(feature = "pptx")]
+#[path = "pptx_property_roundtrip/text_bodies.rs"]
+mod text_bodies;
 
 use std::path::Path;
 

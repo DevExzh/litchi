@@ -1054,9 +1054,9 @@ fn parse_document_statistics(
         let decoded = attribute
             .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
             .map_err(metadata_xml_error)?;
-        // Word uses -1 for an unknown character count. Keep the original
-        // statistic in meta.xml when patching unrelated properties.
-        if decoded == "-1" && local_name.as_ref() == b"character-count" {
+        // A producer can mark an unknown count with -1. Leave it unset
+        // in the model and preserve the original attribute on edits.
+        if decoded == "-1" {
             continue;
         }
         if decoded.is_empty() || !decoded.bytes().all(|byte| byte.is_ascii_digit()) {

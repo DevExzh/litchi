@@ -4,11 +4,17 @@
 use super::{Frame, fixed};
 use crate::odraw::ShapeExt as _;
 use crate::odraw::{self, Flags, Shape, prop::Id};
+use crate::shapes::{
+    GroupTransform,
+    shape_enum::{GroupShape, TableShape},
+};
 use crate::slide_order::{
     DrawingChange, Error, Position, Result, Transaction, add_shape, blank, drawing, records,
     stacking::identity,
 };
 use crate::{RecordType, record_wire as wire, writer::escher};
+
+pub(super) mod member;
 
 const ROOT: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 
@@ -26,6 +32,7 @@ fn relocate(
     anchor: &[u8],
     mirrors: Flags,
     rotation: Option<(i32, Vec<DrawingChange>)>,
+    resize: Option<(&TableShape, crate::Anchor)>,
 ) -> Result<Vec<u8>> {
     let group = wire::record_type(record)? == 0xf003;
     let header = if group {
@@ -43,7 +50,7 @@ fn relocate(
         match wire::record_type(field)? {
             0xf00a => {
                 let mut flags = shape.flags() ^ mirrors;
-                flags.set(Flags::CHILD, rotation.is_none());
+                flags.set(Flags::CHILD, wire::record_type(anchor)? == 0xf00f);
                 data.extend_from_slice(&field[..12]);
                 data.extend_from_slice(&flags.bits().to_le_bytes());
             },
@@ -81,6 +88,9 @@ fn relocate(
         }
     }
     wire::finish_drawing_edit(header, &mut moved, 0)?;
+    if let Some((table, after)) = resize {
+        moved = crate::slide_order::table::metro::resize_header(&moved, table, after)?;
+    }
     if group {
         moved.extend_from_slice(&wire::payload(record)?[header.len()..]);
         moved = wire::rebuild(record, &moved)?;
@@ -88,7 +98,13 @@ fn relocate(
     Ok(moved)
 }
 
-pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) -> Result<()> {
+pub(super) fn promote(
+    record: &[u8],
+    group: &Shape<'_>,
+    projected: &GroupShape<'static>,
+    lone: Option<Lone>,
+    output: &mut Vec<u8>,
+) -> Result<()> {
     if !group.interactions()?.is_empty() {
         return Err(fixed(
             "remove the link or action on the group in PowerPoint before ungrouping",
@@ -98,11 +114,16 @@ pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) ->
     let bounds = group.group_bounds().ok_or_else(ambiguous)?;
     // Each physical record must agree with the projected child ID.
     let mut members = group.children().iter();
+    let mut tables = projected
+        .children()
+        .iter()
+        .filter_map(crate::shapes::ShapeEnum::as_table)
+        .peekable();
     let mut seen = std::collections::BTreeSet::new();
     if members.len() == 0 {
         return Err(ambiguous());
     }
-    for child in wire::children(record)?.skip(1) {
+    for (index, child) in wire::children(record)?.skip(1).enumerate() {
         let child = child?;
         let id = identity(child)?.0;
         if !seen.insert(id) {
@@ -112,19 +133,65 @@ pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) ->
             .next()
             .filter(|s| s.id() == id)
             .ok_or_else(ambiguous)?;
+        if lone.is_some_and(|l| l.removed == id) {
+            continue;
+        }
         let (anchor, angle, flips) = frame.promote(bounds, shape)?;
+        let anchor = match lone {
+            Some(l) if group.flags().contains(Flags::CHILD) => l.place(shape, angle)?,
+            _ => anchor,
+        };
+        // A scaled table now uses slide coordinates. Match its original
+        // child index and ID even when the reader omitted another member.
+        let resize = tables
+            .next_if(|t| t.source_index() == Some(index) && t.id() == id)
+            .filter(|t| {
+                t.embedded_grid.is_some()
+                    && (i64::from(t.width()) != anchor.width()
+                        || i64::from(t.height()) != anchor.height())
+            })
+            .map(|t| (t, anchor));
+        let anchor = if lone.is_some() && group.flags().contains(Flags::CHILD) {
+            wire::encode(0xf00f, 0, 0, &anchor.data().to_bytes())?
+        } else {
+            anchor.to_bytes()
+        };
         output.extend_from_slice(&relocate(
             child,
             shape,
-            &anchor.to_bytes(),
+            &anchor,
             flips,
             Some((angle, DrawingChange::member_adjustments(group, shape)?)),
+            resize,
         )?);
     }
     if members.next().is_some() {
         return Err(ambiguous());
     }
     Ok(())
+}
+
+/// The member left when all others are gone, and the coordinates of the
+/// dissolving group and of its parent.
+#[derive(Clone, Copy)]
+pub(super) struct Lone {
+    removed: u32,
+    outer: GroupTransform,
+    inner: GroupTransform,
+}
+
+impl Lone {
+    // Unequal parent scales do not commute with the dissolving group's
+    // turn, so go through the member's box on the slide.
+    fn place(self, shape: &Shape<'_>, angle: i32) -> Result<crate::Anchor> {
+        let a = odraw::logical_anchor(shape)?.ok_or_else(ambiguous)?;
+        let before = shape.props().get_int(Id::Rotation).unwrap_or_default();
+        let slide = self.inner.project(
+            [a.left(), a.top(), a.width(), a.height()].map(f64::from),
+            before,
+        );
+        member::stored(self.outer.local(slide, angle), angle)
+    }
 }
 
 impl Transaction {
@@ -215,7 +282,14 @@ impl Transaction {
                 let rect =
                     crate::Anchor::full(a.left(), a.top(), a.right(), a.bottom())?.to_bytes();
                 let anchor = wire::encode(0xf00f, 0, 0, wire::payload(&rect)?)?;
-                children.extend_from_slice(&relocate(record, s, &anchor, Flags::empty(), None)?);
+                children.extend_from_slice(&relocate(
+                    record,
+                    s,
+                    &anchor,
+                    Flags::empty(),
+                    None,
+                    None,
+                )?);
                 if remaining == 0 {
                     // A row of horizontal lines can have zero height.
                     // Give its coordinate space one unit on that axis

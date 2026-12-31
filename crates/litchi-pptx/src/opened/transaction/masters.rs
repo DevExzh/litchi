@@ -67,8 +67,8 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns an error for a missing master or shape, a shape without a
-    /// text body, or text XML cannot carry, and a refusal for a shape inside alternate
+    /// Returns an error for a missing master or shape, a drawing that cannot
+    /// carry text, or text XML cannot carry, and a refusal for a shape inside alternate
     /// content or containing an Office Math equation.
     pub fn set_master_shape_text<'k>(
         &mut self,
@@ -92,8 +92,8 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns an error for a missing master, layout or shape, a shape
-    /// without a text body, or text XML cannot carry, and a refusal for a
+    /// Returns an error for a missing master, layout or shape, a drawing
+    /// that cannot carry text, or text XML cannot carry, and a refusal for a
     /// shape inside alternate content or containing an Office Math equation.
     pub fn set_layout_shape_text<'k>(
         &mut self,
@@ -165,7 +165,7 @@ impl Edit {
         Ok(true)
     }
 
-    fn set_part_shape_text(
+    pub(super) fn set_part_shape_text(
         &mut self,
         part: &PackURI,
         content_type: &str,
@@ -182,7 +182,25 @@ impl Edit {
             return Ok(false);
         }
         if selected.common().text().is_none() {
-            return Err(invalid("the selected shape has no text body"));
+            use crate::opened::{TextAssignment, TextProperties, TextTarget};
+            let edit = TextAssignment::new(
+                TextTarget::Shape {
+                    shape: Position::new(selected.common().index()),
+                },
+                TextProperties::default().with_text(text),
+            );
+            let (xml, changed) = super::super::stage_text_properties_with_limits(
+                owner.blob(),
+                &[edit],
+                self.source_ref()?.limits.max_text_bytes(),
+                shape_limits.output_bytes(),
+                shape_limits,
+            )?;
+            if let Some(xml) = xml {
+                self.working.get_part_mut(part)?.set_blob(xml);
+                self.note_scene_read(part);
+            }
+            return Ok(changed != 0);
         }
         let span = crate::tag::shape::selected_raw_span_for_shape(owner.blob(), &scene, selected)?;
         super::check_shape_text_owner(
@@ -207,6 +225,7 @@ impl Edit {
             return Err(invalid("the shape text did not round-trip semantically"));
         }
         self.working.get_part_mut(part)?.set_blob(xml);
+        self.note_scene_read(part);
         Ok(true)
     }
 }

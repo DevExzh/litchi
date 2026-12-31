@@ -1,5 +1,7 @@
 //! One function per verb, each a direct call into `litchi-ops`.
 
+mod equations;
+
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write};
 use std::path::{Path, PathBuf};
@@ -180,6 +182,20 @@ struct ConvertWarning<'a> {
     count: u64,
 }
 
+/// Each picture sentence once, with the number of pictures or boxes it is about.
+fn story_pictures(findings: &[Finding]) -> Vec<(&Finding, u64)> {
+    let mut found: Vec<(&Finding, u64)> = Vec::new();
+    for finding in findings {
+        if matches!(finding.reason, Reason::StoryPicture { .. }) {
+            match found.iter_mut().find(|(f, _)| f.reason == finding.reason) {
+                Some((_, count)) => *count += 1,
+                None => found.push((finding, 1)),
+            }
+        }
+    }
+    found
+}
+
 fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.input)?;
     let options = litchi_ops::conversion::Options::new()
@@ -220,6 +236,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 Reason::FormattingProperty { name, count },
             )
         });
+    let failed = equations::summary(exported.target, exported.report.findings());
     let warnings = exported.report.xlsb_warnings().chain(
         exported
             .report
@@ -234,7 +251,9 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                         f.reason,
                         Reason::UnresolvedDeletion { .. } | Reason::OmittedEquations { .. }
                     )
-                    || (f.category == Category::Equations && f.severity == Severity::Dropped)
+                    || (f.category == Category::Equations
+                        && f.severity == Severity::Dropped
+                        && !(failed.is_some() && equations::failed(f)))
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
@@ -249,7 +268,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 _ => (finding, 1),
             }),
     );
-    let warnings = warnings.chain(accepted.iter().map(|f| (f, 1)));
+    let warnings = warnings
+        .chain(failed)
+        .chain(story_pictures(exported.report.findings()))
+        .chain(accepted.iter().map(|f| (f, 1)));
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
     if json {
@@ -290,7 +312,14 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         }
         .map_err(|error| render::io(&error))?;
         for (warning, count) in warnings {
-            if matches!(warning.reason, Reason::OmittedEquations { .. }) {
+            if failed.is_some() && equations::failed(warning) {
+                equations::write(out, warning, count)
+            } else if count > 1 && matches!(warning.reason, Reason::StoryPicture { .. }) {
+                writeln!(out, "warning {warning} ({count} times)")
+            } else if matches!(
+                warning.reason,
+                Reason::OmittedEquations { .. } | Reason::StoryPicture { .. }
+            ) {
                 writeln!(out, "warning {warning}")
             } else {
                 writeln!(out, "warning {warning} (count {count})")
@@ -726,12 +755,7 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
         render::warnings(&[warning]);
     }
     if json {
-        let mut buffer = std::io::BufWriter::new(out);
-        file.view_json(mode)?
-            .write_pretty(&mut buffer)
-            .and_then(|()| writeln!(buffer))
-            .and_then(|()| buffer.flush())
-            .map_err(|error| render::io(&error))?;
+        render::document_json(out, &file.view_json(mode)?)?;
     } else {
         let text = file.view(mode)?;
         out.write_all(text.as_bytes())

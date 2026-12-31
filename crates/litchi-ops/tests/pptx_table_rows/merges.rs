@@ -93,6 +93,13 @@ fn contradictory_cells_refuse_grid_edits_without_partial_changes() {
     ] {
         let file = marked(data);
         let before = file.to_bytes().unwrap();
+        assert!(
+            file.set(
+                "/slide[1]/table[1]/tr[1]/tc[2]",
+                Props::from_wire([("fill", "123456")])
+            )
+            .is_err()
+        );
         for axis in ["tr", "col"] {
             let error = file.add(TABLE, insert(axis)).unwrap_err();
             assert_eq!(error.code(), Code::UnsupportedType, "{error}");
@@ -217,5 +224,87 @@ fn an_unmarked_continuation_cannot_start_an_overlapping_merge() {
         assert_eq!(err.code(), Code::UnsupportedProperty);
         assert_eq!(err.property_wire(), Some(key));
         assert!(file.to_bytes().unwrap() == before);
+    }
+}
+
+#[test]
+fn covered_formats_follow_the_anchor_and_leave_hidden_text_alone() {
+    use litchi_ops::{BatchMode, ItemResult};
+    let first = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let last = "/slide[1]/table[1]/tr[2]/tc[2]";
+    let set = |path: &'static str, fill: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([("fill", fill)]));
+        item
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = open(&fixture(), mode == BatchMode::Atomic)
+            .set(last, Props::from_wire([("fill", "0000FF")]))
+            .unwrap()
+            .set(
+                first,
+                Props::from_wire([("fill", "FF0000"), ("colspan", "2"), ("rowspan", "2")]),
+            )
+            .unwrap();
+        let bytes = file.to_bytes().unwrap();
+        assert_eq!(prop(&file, first, "fill"), prop(&file, last, "fill"));
+        assert!(
+            file.apply(set(last, "FF0000"))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+        let blue = file.apply(set(last, "0000FF")).unwrap();
+        assert_eq!(prop(blue.file(), first, "fill").as_deref(), Some("#0000FF"));
+        assert!(
+            blue.patch()
+                .inverse()
+                .apply(blue.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+        for (a, b) in [(first, last), (last, first)] {
+            let batch = file
+                .batch([set(a, "0000FF"), set(b, "FF0000")], mode)
+                .unwrap();
+            assert_eq!(
+                prop(batch.file(), first, "fill"),
+                prop(&file, first, "fill")
+            );
+            assert_eq!(text(batch.file(), last), "b2");
+        }
+        let mut mixed = set(last, "00FF00");
+        mixed.props = Some(Props::from_wire([("TeXt", "hidden"), ("fill", "00FF00")]));
+        let result = file
+            .batch_with(
+                [mixed],
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        let ItemResult::Applied(applied) = &result.value()[0] else {
+            panic!("format should apply")
+        };
+        assert_eq!(applied.warnings[0].property_wire(), Some("TeXt"));
+        assert_ne!(
+            prop(result.file(), first, "fill"),
+            prop(&file, first, "fill")
+        );
+        assert_eq!(
+            prop(result.file(), last, "fill"),
+            prop(result.file(), first, "fill")
+        );
+        let split = result
+            .file()
+            .set(
+                first,
+                Props::from_wire([("colspan", "1"), ("rowspan", "1")]),
+            )
+            .unwrap();
+        assert_eq!(prop(&split, last, "fill").as_deref(), Some("#0000FF"));
     }
 }

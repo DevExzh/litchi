@@ -338,3 +338,49 @@ pub(super) fn set(
         limits,
     )
 }
+
+pub(super) fn inner(
+    file: &Rtf,
+    id: usize,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let path = file.inner().target(id);
+    let mut patch = TableFormat::default();
+    let mut text = None;
+    let mut first = None;
+    for (key, value) in props.iter() {
+        let name = key.as_str();
+        let (index, entry) = spec::CELL_PROPS
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.access.set && name.eq_ignore_ascii_case(s.name))
+            .ok_or_else(|| {
+                super::appearance::unsupported(name, "this RTF cell property cannot be edited")
+            })?;
+        if index == 0 {
+            text = Some(
+                value
+                    .as_text()
+                    .ok_or_else(|| invalid().with_property_wire(name))?,
+            );
+            continue;
+        }
+        first.get_or_insert(name);
+        value
+            .with_coerced(entry.ty, |v| {
+                assign(
+                    file,
+                    &mut patch,
+                    &[Target::Cell(usize::MAX, 0, 0)],
+                    index,
+                    v.ok_or_else(invalid)?,
+                )
+            })
+            .map_err(|e| super::scripts::named_refusal(Some(name), e.with_property_wire(name)))?;
+    }
+    let native = super::native_edit(file, limits)?
+        .commit_inner_cell(path, &patch, text)
+        .map_err(|e| super::scripts::named_refusal(first, e.into()))?;
+    destination::finish(file, native, limits)
+}
