@@ -38,6 +38,7 @@ use super::Iwork;
 use super::tree::{At, Item};
 #[cfg(any(feature = "keynote", feature = "pages"))]
 use super::tree::{ROOT, Tree};
+use crate::view::Mode;
 
 /// One lazily built part.
 pub(crate) enum Part {
@@ -606,14 +607,15 @@ impl Iwork {
     /// Every item in document order, with its place: each item followed by
     /// the items of the part holding its children, then every part's
     /// deferred items (Keynote character runs), part by part, if requested.
-    pub(crate) fn ordered(&self, include_runs: bool) -> Vec<(At, &Item)> {
+    pub(crate) fn ordered(&self, mode: Mode) -> Vec<(At, &Item)> {
+        let include_runs = mode != Mode::Text;
         if include_runs || self.format() != litchi_core::FileFormat::Keynote {
             self.expand_all();
         }
         let tree = self.tree();
         let mut items = Vec::with_capacity(tree.len());
         for (index, item) in (0_u32..).zip(tree.items()) {
-            self.push_ordered(At::new(0, index), item, &mut items);
+            self.push_ordered(At::new(0, index), item, mode, &mut items);
         }
         if !include_runs {
             return items;
@@ -633,7 +635,13 @@ impl Iwork {
     /// Push `item` and, after it, the items of the part holding its
     /// children (a part's deferred items excepted). A table's stand-in
     /// pushes the table, then its rows and cells.
-    fn push_ordered<'f>(&'f self, at: At, item: &'f Item, items: &mut Vec<(At, &'f Item)>) {
+    fn push_ordered<'f>(
+        &'f self,
+        at: At,
+        item: &'f Item,
+        _mode: Mode,
+        items: &mut Vec<(At, &'f Item)>,
+    ) {
         #[cfg(any(feature = "keynote", feature = "pages"))]
         if let Some((contents, base)) = self.held(at, item) {
             let tree = self.contents(contents, item);
@@ -653,19 +661,25 @@ impl Iwork {
             #[cfg(feature = "keynote")]
             Part::Slides(ref slides) => {
                 for slot in 0..slides.len() {
-                    self.push_ordered(At::new(part, slot), slides.item(self, slot), items);
+                    self.push_ordered(At::new(part, slot), slides.item(self, slot), _mode, items);
                 }
             },
             #[cfg(feature = "keynote")]
             Part::Slide(ref whole) => {
                 let tree = self.whole(whole);
                 for index in 1..tree.deferred() {
-                    self.push_ordered(At::new(part, index), tree.item(index), items);
+                    self.push_ordered(At::new(part, index), tree.item(index), _mode, items);
                 }
             },
             #[cfg(feature = "numbers")]
             Part::Table(ref cells) => {
-                for slot in 0..cells.len() {
+                // Only cells carry text. Visiting rows and columns here would
+                // materialize their paths and sizes for the entire grid.
+                let end = match _mode {
+                    Mode::Text | Mode::Annotated => cells.cell_count(),
+                    _ => cells.len(),
+                };
+                for slot in 0..end {
                     items.push((At::new(part, slot), cells.item(self, slot)));
                 }
             },
@@ -793,6 +807,18 @@ mod tests {
                 "slide+runs"
             ]
         );
+    }
+
+    #[cfg(feature = "numbers")]
+    #[test]
+    fn numbers_text_views_leave_dimensions_unread() {
+        let file = open("numbers/basic.numbers");
+        for mode in [crate::view::Mode::Text, crate::view::Mode::Annotated] {
+            file.view(mode).expect("text");
+            assert_eq!(states(&file), ["cells 2/2"]);
+        }
+        file.view(crate::view::Mode::Outline).expect("outline");
+        assert_eq!(states(&file), ["cells 2/2+axes"]);
     }
 
     #[cfg(feature = "numbers")]

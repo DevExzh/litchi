@@ -114,10 +114,18 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
                 )
                 .with_property_wire(name));
             }
-            let normalized=cell.writer_formula(&expr).ok_or_else(||refusal(
-                Code::UnsupportedProperty,
-                "use arithmetic on existing Writer cells such as <A1>+<B1> or SUM <A1:B1> without referring to the result cell",
-            ).with_property_wire(name))?;
+            // After a deletion or rename a reference may no longer resolve.
+            // Allow an exact repeat, never a new result for a broken link.
+            let normalized = cell.writer_formula(&expr).or_else(|| {
+                (!props.iter().any(|(k, _)| k.eq_ignore_ascii_case("value"))
+                    && cell.cell_formula().as_deref() == Some(expr.as_str()))
+                    .then_some(expr)
+            }).ok_or_else(|| {
+                refusal(
+                    Code::UnsupportedProperty,
+                    "use arithmetic on existing Writer cells such as <A1>+<B1> or SUM <A1:B1> without referring to the result cell",
+                ).with_property_wire(name)
+            })?;
             formula.replace((name, normalized)).is_some()
         } else if name.eq_ignore_ascii_case("text") {
             std::mem::replace(&mut text, true)

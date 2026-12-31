@@ -156,6 +156,12 @@ empty cells matter. In Pages, text boxes and shapes with their own text
 appear at their body anchors. For edits, the native section text still
 contains the original object markers.
 
+In Numbers, set `height` on `/sheet[1]/table[1]/row[2]` or `width` on
+`/sheet[1]/table[1]/col[2]` to resize a row or column. Both take a positive
+length. A bare number means points. For example, `width=144` and
+`width=2in` set the same width. Set the property to JSON `null` to restore
+the table default. `get` and `query` report only explicit overrides.
+
 Pages body tables and Keynote slide tables can be omitted from text
 and Markdown when their cell lists share segments with another table
 or have more than eight segment references in total. A missing table
