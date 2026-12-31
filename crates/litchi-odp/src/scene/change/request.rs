@@ -51,6 +51,17 @@ pub enum Change {
         /// Changes to its endpoints or label.
         connector: Box<Connector>,
     },
+    /// Insert, delete or reorder elements of a framed table.
+    EditGrid {
+        /// Table frame.
+        table: ObjectRef,
+        /// Ordered siblings to change.
+        axis: super::GridAxis,
+        /// Zero-based source or insertion index.
+        index: usize,
+        /// The structural change.
+        edit: super::GridEdit,
+    },
     /// Combine a rectangular region without discarding the covered cells' content.
     MergeCells {
         /// Upper left cell.
@@ -168,6 +179,24 @@ pub enum Change {
         /// The properties to set.
         properties: TextPropertyUpdate,
     },
+    /// Reorder or copy a paragraph or run with its original markup.
+    TransferText {
+        /// The element to transfer.
+        from: super::TextPosition,
+        /// The destination element or insertion position.
+        to: super::TextPosition,
+        /// Whether to move, exchange or copy the element.
+        action: super::TextAction,
+    },
+    /// Insert a paragraph in the following paragraph's list context.
+    InsertParagraphBefore {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based position of the following paragraph.
+        index: usize,
+        /// The text.
+        text: String,
+    },
     /// Insert a paragraph at a final position, styled like its neighbour.
     InsertParagraph {
         /// The story.
@@ -184,8 +213,17 @@ pub enum Change {
         /// Zero-based paragraph position.
         paragraph: usize,
     },
-    /// Remove one run.
+    /// Remove a run and allow adjacent character data to join.
     RemoveRun {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based paragraph position.
+        paragraph: usize,
+        /// Zero-based run position.
+        run: usize,
+    },
+    /// Remove a run and keep the neighbouring runs independently addressable.
+    RemoveRunKeepingBoundaries {
         /// The story.
         story: StoryRef,
         /// Zero-based paragraph position.
@@ -469,6 +507,12 @@ impl<'a> Planner<'a> {
                 Ok(())
             },
             Change::InsertNotes { page, text } => self.insert_notes(*page, text),
+            Change::EditGrid {
+                table,
+                axis,
+                index,
+                edit,
+            } => self.edit_grid(table, *axis, *index, edit),
             Change::MergeCells { target, span } => self.merge_cells(target, *span),
             Change::InsertRun {
                 story,
@@ -502,7 +546,11 @@ impl<'a> Planner<'a> {
                 properties,
             } => self.set_text_properties(story, *paragraph, *run, properties),
             Change::InsertParagraph { story, index, text } => {
-                self.insert_paragraph(story, *index, text)
+                self.insert_paragraph(story, *index, false, text, None)
+            },
+            Change::TransferText { from, to, action } => self.transfer_text(from, to, *action),
+            Change::InsertParagraphBefore { story, index, text } => {
+                self.insert_paragraph(story, *index, true, text, None)
             },
             Change::RemoveParagraph { story, paragraph } => {
                 let removal = self.paragraph(story, *paragraph)?.removal.clone();
@@ -513,7 +561,15 @@ impl<'a> Planner<'a> {
                 story,
                 paragraph,
                 run,
+            }
+            | Change::RemoveRunKeepingBoundaries {
+                story,
+                paragraph,
+                run,
             } => {
+                if matches!(change, Change::RemoveRunKeepingBoundaries { .. }) {
+                    self.separate_runs(story, *paragraph, *run)?;
+                }
                 let paragraph = self.paragraph(story, *paragraph)?;
                 let run = paragraph.runs.get(*run).ok_or_else(|| missing("run"))?;
                 self.push(run.range.clone(), Fragment::Delete);

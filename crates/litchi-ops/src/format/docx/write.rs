@@ -171,6 +171,23 @@ impl Commit {
         }
     }
 
+    pub(super) fn with_related_bytes(mut self, bytes: usize) -> Self {
+        if bytes != 0
+            && let StepPatch::Main {
+                after,
+                parts,
+                story_bytes,
+                ..
+            } = &mut self.patch
+        {
+            let mut changes = litchi_docx::document::Changes::main(after.clone(), after.clone());
+            changes.record_graph_change();
+            *parts = Some(Box::new(changes));
+            *story_bytes += bytes;
+        }
+        self
+    }
+
     pub(super) fn with_stories(mut self, stories: Vec<super::review::stories::StoryEdit>) -> Self {
         if !stories.is_empty()
             && let StepPatch::Main {

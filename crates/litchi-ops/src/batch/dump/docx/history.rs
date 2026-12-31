@@ -8,7 +8,7 @@
 //! once in the mode concerned.
 use super::super::{BatchItem, trial};
 use super::Selection;
-use crate::batch::execute::{BatchOp, Verb, admit};
+use crate::batch::execute::{BatchOp, Verb, admit, continues_append, shared_appends};
 use crate::batch::{BatchMode, ItemResult};
 use crate::format::docx::append::{Item, cell::Cell};
 use crate::transaction::SemanticLimits;
@@ -18,8 +18,12 @@ use litchi_docx::document::AppendSize;
 
 /// The main part of a new document, rounded up.
 const BLANK: usize = 2048;
-/// An empty paragraph, which gets an end tag with its first run.
+/// A new document has a 1,547-byte main part. Keep the coarser reserve
+/// above for optional layout and frame selection.
+const APPEND_BLANK: usize = 1600;
+/// The first run expands a self-closing paragraph to two tags.
 const EMPTY: &str = "<w:p/>";
+const END_TAG: usize = "<w:p></w:p>".len() - EMPTY.len();
 /// What the import writes to the main part beside its own text: a reference
 /// from the section for every header and footer, and their declarations.
 const REFERENCES: usize = 64 * 1024;
@@ -140,19 +144,26 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
     (main, spent)
 }
 
-/// A final property edit also retains a pair of main parts.
-pub(in crate::batch::dump) fn metadata_near(items: &[BatchItem<'static>], reserve: usize) -> bool {
-    let (main, spent) = charge((BLANK, 0), items);
-    let overhead = reserve
-        .saturating_add(main.saturating_mul(2))
-        .saturating_add(REFERENCES);
+/// The property edit retains a pair of main parts. A story import follows
+/// it, so charge its encoded payload only there, outside the append groups.
+pub(in crate::batch::dump) fn metadata_near(
+    items: &[BatchItem<'static>],
+    reserve: usize,
+    imports: usize,
+    stories: usize,
+) -> bool {
+    let overhead = |main| reserve.saturating_add(import(main, imports + 1, stories));
     let limit = SemanticLimits::default().max_snapshot_bytes();
-    if spent.saturating_add(overhead) <= limit {
+    let (main, spent) = charge((BLANK, 0), items);
+    if spent.saturating_add(overhead(main)) <= limit {
         return false;
     }
     let steps = steps(items);
-    let (_, separate) = separate(&steps);
-    separate.max(atomic(&steps)).saturating_add(overhead) > limit
+    let (main, _) = ungrouped(&steps);
+    let extra = overhead(main);
+    grouped(&steps, BatchMode::Atomic).saturating_add(extra) > limit
+        || (grouped(&steps, BatchMode::BestEffort).saturating_add(extra) > limit
+            && least_best(&steps) <= limit)
 }
 
 /// Charge the ordinary commands once. Commit each optional table only if
@@ -183,13 +194,15 @@ pub(super) fn room_for_tables(
     }
 }
 
-/// How the replay commits an item.
+/// How the replay commits an item. `joins` means the best-effort buffer
+/// has kept it with the preceding command. The native writer can still
+/// close the run, for example when the target paragraph changes.
 #[derive(Clone, Copy)]
 enum Kind {
     /// A paragraph that starts an append run or joins the open one.
-    Paragraph,
+    Paragraph { joins: bool },
     /// A run that joins the open append run behind this paragraph.
-    Run(Position),
+    Run { at: Position, joins: bool },
     /// A paragraph or run from the ordinary writer or a cell run. After the
     /// first step it keeps just the bytes it inserts (`Edit::add_docx`).
     Inserts,
@@ -206,12 +219,50 @@ struct Step {
     most: AppendSize,
     /// What it adds, never too much.
     least: usize,
+    /// The most it can take away; `None` if it may replace text.
+    takes: Option<usize>,
+}
+
+/// The most that a step of its own can take away from the main part. A new
+/// table only adds, and a cell removed for a merge is still empty. A
+/// setting replaces at most the element that states the same property.
+fn taken(item: &BatchItem<'_>) -> Option<usize> {
+    const ELEMENT: usize = 256;
+    if is(item, &["table"]) {
+        return Some(0);
+    }
+    let path = item.path.as_deref()?;
+    let last = path.rsplit('/').next()?;
+    if !path.starts_with("/body/tbl[") {
+        return None;
+    }
+    if item.command == "remove" {
+        return last.starts_with("tc[").then_some(ELEMENT);
+    }
+    let props = item.props.as_ref()?;
+    let setting = |key: &str| match last.split('[').next() {
+        // Every other key of a paragraph in a dump is a format.
+        Some("p") => key != "text",
+        Some("tbl") => key == "align",
+        Some("tr") => key == "header",
+        Some("tc") => {
+            matches!(
+                key,
+                "valign" | "width" | "shd" | "fill" | "textDirection" | "snapToGrid"
+            ) || key.starts_with("padding.")
+        },
+        _ => false,
+    };
+    (item.command == "set"
+        && !crate::find::requested(props)
+        && props.iter().all(|(key, _)| setting(key.as_str())))
+    .then(|| ELEMENT * props.len())
 }
 
 /// The table writer creates a grid and an empty paragraph in every cell.
 /// In a new document the default widths have at most four decimal digits.
 /// Recurring single-property edits then add just their own markup.
-fn table_markup(item: &BatchItem<'_>) -> Option<usize> {
+fn table_markup(item: &BatchItem<'_>) -> Option<(usize, usize)> {
     use crate::{Key, PropValue};
     let props = item.props.as_ref()?;
     if is(item, &["table"]) && props.len() == 2 {
@@ -226,20 +277,30 @@ fn table_markup(item: &BatchItem<'_>) -> Option<usize> {
             .len()
             .checked_mul(cols)?
             .checked_add("<w:tr></w:tr>".len())?;
-        return 1024usize
+        // The default table wrapper, automatic width and six borders.
+        let most = 485usize
             .checked_add(grid.len().checked_mul(cols)?)?
-            .checked_add(row.checked_mul(rows)?);
+            .checked_add(row.checked_mul(rows)?)?;
+        // The 9360-twip grid has four-digit widths through nine columns.
+        // Narrower columns have at least one digit.
+        let least = match cols {
+            _ if item.parent.as_deref() != Some("/body") => 0,
+            1..=9 => most,
+            _ => most.saturating_sub(3 * cols * (rows + 1)),
+        };
+        return Some((least, most));
     }
     if item.command == "set" && props.len() == 1 && item.path.as_deref()?.contains("/tc[") {
         if let Some(value) = props.get(Key::wire("valign"))
             && matches!(value.as_text(), Some("center" | "top" | "bottom"))
         {
-            return Some(r#"<w:vAlign w:val="center"/>"#.len());
+            return Some((0, r#"<w:vAlign w:val="center"/>"#.len()));
         }
         if matches!(props.get(Key::wire("snapToGrid")), Some(PropValue::Bool(_))) {
-            return Some(
+            return Some((
+                0,
                 r#"<w:p><w:pPr><w:snapToGrid w:val="0"/></w:pPr></w:p>"#.len() - EMPTY.len(),
-            );
+            ));
         }
     }
     None
@@ -247,10 +308,12 @@ fn table_markup(item: &BatchItem<'_>) -> Option<usize> {
 
 fn steps(items: &[BatchItem<'_>]) -> Vec<Step> {
     let mut formatted = None;
+    let replay = items.first().is_some_and(|i| i.dump_version == Some(2));
+    let mut room = 0;
     items
         .iter()
         .map(|item| {
-            let mut step = Step::read(item);
+            let mut step = Step::read(item, replay && continues_append(item, &mut room));
             // The first run can turn <w:p/> into a pair of tags unless a
             // preceding paragraph edit has already paid for the end tag.
             if is(item, &["run"])
@@ -260,7 +323,7 @@ fn steps(items: &[BatchItem<'_>]) -> Vec<Step> {
                     .as_deref()
                     .is_some_and(|path| path.contains("/tc["))
             {
-                step.most = step.most.plus(AppendSize::at_most(0, 0, EMPTY.len()));
+                step.most = step.most.plus(AppendSize::at_most(0, 0, END_TAG));
             }
             formatted = item.path.as_deref();
             step
@@ -269,19 +332,31 @@ fn steps(items: &[BatchItem<'_>]) -> Vec<Step> {
 }
 
 impl Step {
+    fn joins(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Paragraph { joins: true } | Kind::Run { joins: true, .. }
+        )
+    }
+
     /// The conditions and the markup of the append code itself: [`Item`] and
     /// [`Cell`] decide what joins a run, and the size is that of the native
     /// content they return.
-    fn read(item: &BatchItem<'_>) -> Self {
+    fn read(item: &BatchItem<'_>, joins: bool) -> Self {
         let mut step = Self {
             kind: Kind::Whole,
             paragraphs: Some(0),
             most: AppendSize::default(),
             least: 0,
+            takes: taken(item),
         };
         if !is(item, &["paragraph", "run"]) {
-            step.most =
-                table_markup(item).map_or_else(|| added(item), |n| AppendSize::at_most(0, 0, n));
+            if let Some((least, most)) = table_markup(item) {
+                step.least = least;
+                step.most = AppendSize::at_most(0, 0, most);
+            } else {
+                step.most = added(item);
+            }
             return step;
         }
         step.kind = Kind::Inserts;
@@ -302,12 +377,12 @@ impl Step {
             };
             exact = match Item::parse(&parent, &node, true, last) {
                 Some(Item::Plain(paragraph) | Item::Formatted(paragraph)) => {
-                    step.kind = Kind::Paragraph;
+                    step.kind = Kind::Paragraph { joins };
                     AppendSize::of_paragraph(&paragraph)
                 },
                 Some(Item::Run(run)) => {
                     if let Some(last) = last {
-                        step.kind = Kind::Run(last);
+                        step.kind = Kind::Run { at: last, joins };
                     }
                     AppendSize::of_run(&run)
                 },
@@ -318,7 +393,7 @@ impl Step {
             step.least = size.bytes();
             step.most = size;
             if size.bytes() == EMPTY.len() {
-                step.most = size.plus(AppendSize::at_most(0, 0, EMPTY.len()));
+                step.most = size.plus(AppendSize::at_most(0, 0, END_TAG));
             }
         } else {
             // Line ends can be shorter in the file than in the command.
@@ -335,13 +410,13 @@ impl Step {
 }
 
 /// At least the history of a replay that commits every item on its own.
-fn separate(steps: &[Step]) -> (usize, usize) {
+fn ungrouped(steps: &[Step]) -> (usize, usize) {
     let (mut main, mut spent) = (BLANK, 0_usize);
     for step in steps {
         let added = step.most.bytes();
         main = main.saturating_add(added);
         // Without an open append run the ordinary writer adds a run.
-        let inserts = spent != 0 && matches!(step.kind, Kind::Inserts | Kind::Run(_));
+        let inserts = spent != 0 && matches!(step.kind, Kind::Inserts | Kind::Run { .. });
         spent = spent.saturating_add(if inserts {
             added
         } else {
@@ -351,54 +426,83 @@ fn separate(steps: &[Step]) -> (usize, usize) {
     (main, spent)
 }
 
-/// At least the history of an atomic replay, where consecutive additions at
-/// the end of the body share one step.
+/// Charge the main part twice at the start of each append group. Atomic
+/// replay can keep a group open across list references, while best effort
+/// also commits at each staging window boundary.
 ///
 /// Such a run ends at an item that does not join it, and when it cannot prove
 /// that the document stays within the limits of its publication;
 /// [`AppendSize::shares_session`] excludes that for the whole document. The
 /// step keeps the main part before the run and after it, so each addition
 /// beyond the first costs what it adds.
-fn atomic(steps: &[Step]) -> usize {
+fn grouped(steps: &[Step], mode: BatchMode) -> usize {
     let blank = AppendSize::at_most(0, 0, BLANK);
     let total = steps.iter().fold(blank, |sum, step| sum.plus(step.most));
     if !total.shares_session() {
-        return usize::MAX;
+        // Without a proof that native appends stay together, keep the
+        // conservative per-item estimate for best effort.
+        return match mode {
+            BatchMode::Atomic => usize::MAX,
+            BatchMode::BestEffort => ungrouped(steps).1,
+        };
     }
-    let (mut main, mut spent) = (BLANK, 0_usize);
+    let (mut main, mut spent) = (APPEND_BLANK, 0_usize);
     let mut paragraphs = Some(0);
     // The paragraph that the open run appended last.
     let mut last = None;
     for step in steps {
+        if mode == BatchMode::BestEffort && !step.joins() {
+            last = None;
+        }
         let added = step.most.bytes();
-        main = main.saturating_add(added);
         let whole = match step.kind {
-            Kind::Paragraph => last.is_none(),
+            Kind::Paragraph { .. } => last.is_none(),
             Kind::Whole => true,
-            Kind::Run(_) | Kind::Inserts => spent == 0,
+            // A run with no open paragraph goes through add_docx_parsed,
+            // which retains only its insertion after the first snapshot.
+            Kind::Run { .. } | Kind::Inserts => spent == 0,
         };
-        spent = spent.saturating_add(if whole { main.saturating_mul(2) } else { added });
+        if whole {
+            spent = spent.saturating_add(main.saturating_mul(2));
+        }
+        main = main.saturating_add(added);
+        spent = spent.saturating_add(added);
         let position = paragraphs;
         paragraphs = position.and_then(|n: usize| Some(n + step.paragraphs?));
         last = match step.kind {
             // Without the number, no later run counts as joining.
-            Kind::Paragraph => Some(Position::new(position.unwrap_or(usize::MAX))),
-            Kind::Run(at) if last == Some(at) => last,
+            Kind::Paragraph { .. } => Some(Position::new(position.unwrap_or(usize::MAX))),
+            Kind::Run { at, .. } if last == Some(at) => last,
             _ => None,
         };
     }
     spent
 }
 
-/// At most the history of a replay that commits every item on its own: all
-/// the text before an item twice, where its step keeps the whole main part.
-fn least_separate(steps: &[Step]) -> usize {
+/// Only independent steps necessarily keep all the text before them twice.
+/// A paragraph eligible for grouping can share an earlier snapshot.
+fn least_best(steps: &[Step]) -> usize {
     let (mut main, mut spent) = (0_usize, 0_usize);
+    let mut open = false;
     for step in steps {
         let before = main;
+        if main != 0
+            && matches!(step.kind, Kind::Whole)
+            && step.least == 0
+            && step.most.bytes() != 0
+        {
+            // A later edit may replace earlier text. Use only the known
+            // additions before it when proving that a prefix cannot fit.
+            let Some(takes) = step.takes else { break };
+            main = main.saturating_sub(takes);
+        }
         main += step.least;
-        // A style or a list, which adds nothing here, counts as free.
-        let whole = matches!(step.kind, Kind::Paragraph | Kind::Whole);
+        // A buffer boundary definitely ends the preceding group.
+        // A run at an unknown position may leave the group open.
+        open &= step.joins();
+        let whole = matches!(step.kind, Kind::Whole)
+            || (matches!(step.kind, Kind::Paragraph { .. }) && !open);
+        open |= matches!(step.kind, Kind::Paragraph { .. });
         if whole && step.most.bytes() != 0 {
             spent = spent.saturating_add(before + main);
         }
@@ -410,42 +514,48 @@ fn least_separate(steps: &[Step]) -> usize {
 /// particular, if the required prefix already exceeds the best-effort
 /// limit, the import cannot affect that result.
 pub(super) fn fits(
-    items: &mut Vec<BatchItem<'static>>,
+    out: &mut super::Out,
     ordinary: usize,
     stories: usize,
     selection: Selection,
 ) -> bool {
-    fits_with_optional(items, ordinary, stories, selection, items.len() - 1)
+    fits_with_optional(out, ordinary, stories, selection, out.items.len() - 1)
 }
 
 /// Only the named command may be dropped. A language edit, for example,
 /// can sit immediately before an already admitted story import.
 pub(super) fn fits_with_optional(
-    items: &mut Vec<BatchItem<'static>>,
+    out: &mut super::Out,
     ordinary: usize,
     stories: usize,
     selection: Selection,
     optional: usize,
 ) -> bool {
+    let items = &mut out.items;
     let limit = SemanticLimits::default().max_snapshot_bytes();
     if ceiling(items, ordinary, stories) <= limit {
         return true;
     }
     let steps = steps(&items[..ordinary]);
-    let (main, alone) = separate(&steps);
-    let together = atomic(&steps);
+    let (main, _) = ungrouped(&steps);
+    let together = grouped(&steps, BatchMode::Atomic);
+    let best = grouped(&steps, BatchMode::BestEffort);
     let count = items.len();
     let extra = import(main, count - ordinary, stories);
+    let atomic = together.saturating_add(extra) > limit;
     let near = trial::Uncertain {
-        atomic: together.saturating_add(extra) > limit,
-        best_effort: alone.saturating_add(extra) > limit && least_separate(&steps) <= limit,
+        atomic,
+        best_effort: best.saturating_add(extra) > limit
+            && least_best(&steps) <= limit
+            // Reuse an atomic trial only for identical publication steps.
+            && !(atomic && shared_appends(&items[..ordinary])),
     };
     if !near.atomic && !near.best_effort {
         return true;
     }
     if selection == Selection::Anchors {
-        return (!near.atomic || replays(items, ordinary, BatchMode::Atomic))
-            && (!near.best_effort || replays(items, ordinary, BatchMode::BestEffort));
+        return (!near.atomic || replays(out, ordinary, BatchMode::Atomic))
+            && (!near.best_effort || replays(out, ordinary, BatchMode::BestEffort));
     }
     // After an atomic refusal a mixed import would need another trial
     // for the original anchors at different positions. Spend that trial
@@ -467,14 +577,11 @@ pub(super) fn fits_with_optional(
             // settings and import need the additional history bound.
             let len = items.count();
             let spent = if len < ordinary {
-                match replay.mode {
-                    BatchMode::Atomic => atomic(&steps[..len]),
-                    BatchMode::BestEffort => separate(&steps[..len]).1,
-                }
+                grouped(&steps[..len], replay.mode)
             } else {
                 match replay.mode {
                     BatchMode::Atomic => together,
-                    BatchMode::BestEffort => alone,
+                    BatchMode::BestEffort => best,
                 }
             };
             if !replay.stopped && (len == count || (optional + 1 < count && len > ordinary)) {
@@ -491,17 +598,26 @@ pub(super) fn fits_with_optional(
 }
 
 /// Run the items as the replay does and see whether the import succeeds.
-fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
+fn replays(out: &mut super::Out, ordinary: usize, mode: BatchMode) -> bool {
     let Ok(blank) = crate::create(FileFormat::Docx) else {
         return false;
     };
-    match blank.batch(items, mode) {
+    #[cfg(test)]
+    trial::REPLAYS.set(trial::REPLAYS.get() + 1);
+    match blank.batch(&out.items, mode) {
         Ok(commit) => {
             let failed = |result: &ItemResult| matches!(result, ItemResult::Failed(_));
             let (before, import) = commit.value().split_at(ordinary);
             !import.iter().any(failed) || before.iter().any(failed)
         },
-        Err(error) => error.item().is_some_and(|item| item < ordinary),
+        Err(error) => {
+            let prefix = error.item().is_some_and(|item| item < ordinary);
+            // A later metadata set cannot change the failed prefix.
+            if prefix && mode == BatchMode::Atomic && error.code() == crate::Code::LimitExceeded {
+                out.docx_prefix_full = true;
+            }
+            prefix
+        },
     }
 }
 
@@ -521,18 +637,23 @@ pub(super) fn frames_fit(items: &[BatchItem<'static>], ordinary: usize, stories:
         return true;
     }
     let steps = steps(&items[..ordinary]);
-    let (main, alone) = separate(&steps);
+    let (main, alone) = ungrouped(&steps);
+    // Keep the existing cutoff for optional frames even when the body
+    // qualifies for grouped replay. It applies before choosing a trial.
+    if trial::far(alone, limit) {
+        return false;
+    }
     let extra = import(main, items.len() - ordinary, stories);
-    let together = atomic(&steps);
-    if alone.saturating_add(extra) <= limit && together.saturating_add(extra) <= limit {
+    let together = grouped(&steps, BatchMode::Atomic);
+    let best = grouped(&steps, BatchMode::BestEffort);
+    if together.saturating_add(extra) <= limit && best.saturating_add(extra) <= limit {
         return true;
     }
-    if least_separate(&steps) > limit || trial::far(alone, limit) {
+    if least_best(&steps) > limit {
         return false;
     }
     crate::create(FileFormat::Docx).is_ok_and(|blank| {
-        (alone.saturating_add(extra) <= limit
-            || trial::passes(&blank, items, BatchMode::BestEffort))
+        (best.saturating_add(extra) <= limit || trial::passes(&blank, items, BatchMode::BestEffort))
             && (together.saturating_add(extra) <= limit
                 || trial::passes(&blank, items, BatchMode::Atomic))
     })

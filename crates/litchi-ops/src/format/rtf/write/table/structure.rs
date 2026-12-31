@@ -92,12 +92,19 @@ impl Seed<'_> {
 
 fn table(
     file: &Rtf,
+    at: Option<usize>,
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<litchi_rtf::edit::Commit> {
     let mut resources = RunTables::new(&file.0.package);
     let seed = seed(file, props, limits, &mut resources)?;
     Ok(resources.commit(native_edit(file, limits)?, |edit| {
+        if let Some(index) = at {
+            return edit.commit_body_change(
+                Position::new(index),
+                &litchi_rtf::edit::BodyChange::Table(seed.change(), &seed.position),
+            );
+        }
         edit.commit_table_with_position(
             seed.change(),
             seed.position.alignment,
@@ -349,10 +356,13 @@ pub(in crate::format::rtf::write) fn add(
     let end = matches!(placement, None | Some(Placement::End));
     let props = node.props();
     let (native, target) = match (kind, parent.item) {
-        (Kind::Table, Item::Bare) if end && parent.element_kind() == Kind::Body => (
-            table(file, props, limits)?,
-            Target::Table(file.0.package.tables().len()),
-        ),
+        (Kind::Table, Item::Bare) if parent.element_kind() == Kind::Body => {
+            let place = super::super::body::place(file, placement, None)?;
+            let at = (place.index
+                < file.package().paragraph_count() + file.package().tables().len())
+            .then_some(place.index);
+            (table(file, at, props, limits)?, Target::Table(place.table))
+        },
         (Kind::Row, Item::Table { table, value }) => {
             let count = value.row_count();
             let at = match placement {

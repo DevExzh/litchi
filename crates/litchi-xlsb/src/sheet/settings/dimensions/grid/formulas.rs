@@ -67,6 +67,40 @@ impl Shift<'_> {
         }
     }
 
+    // Offsets in a shared definition are applied to every member. Keep
+    // the template when an insertion follows the members and all their
+    // targets. A deletion or move may invalidate other cells they read,
+    // so the result dependency walk needs the individual references.
+    fn before_insertion(&self, data: &[u8], loc: usize, cols: usize, area: bool) -> Result<bool> {
+        if self.action != Action::Insert {
+            return Ok(false);
+        }
+        let axis = if self.rows { 0 } else { 8 };
+        let first = get(data, axis)?;
+        let last = get(data, axis + 4)?;
+        if first > last || last >= self.at {
+            return Ok(false);
+        }
+        for i in 0..=usize::from(area) {
+            let col = read_u16_le_at(data, cols + 2 * i)?;
+            let (offset, relative) = if self.rows {
+                (get(data, loc + 4 * i)?, col & 0x8000 != 0)
+            } else {
+                (u32::from(col & 0x3fff), col & 0x4000 != 0)
+            };
+            let end = if relative {
+                let low = first.wrapping_add(offset) % self.limit();
+                low + (last - first)
+            } else {
+                offset
+            };
+            if end >= self.at {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Shift the references of a record. `still` tells that the cell with the
     /// formula keeps its address. Returns what that does to its formula.
     pub(super) fn formulas(
@@ -169,6 +203,17 @@ impl Shift<'_> {
                                 | kind::LIST_CC_FMLA
                         ))
                 {
+                    if k == kind::SHR_FMLA
+                        && local
+                        && matches!(data[start] & 0x1f, 12 | 13)
+                        && self.before_insertion(data, loc, cols, area)?
+                    {
+                        if let Some(usage) = uses.last_mut() {
+                            usage.applies = true;
+                            usage.area = area;
+                        }
+                        continue;
+                    }
                     return Err(refused(
                         "cannot shift a relative defined name, shared formula or rule",
                     ));

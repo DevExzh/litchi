@@ -12,6 +12,7 @@ mod date;
 use crate::format::workbook::date::DateFormat;
 
 use cell::admit_cell_properties;
+pub(crate) use cell::table_arguments;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Write};
 use std::mem::size_of;
@@ -1392,6 +1393,15 @@ fn set_cells_with_limits(
         None => cell_assignments(file, props, limits)?,
     };
     check_cell_limits(targets.len(), &assignments, limits)?;
+    let inputs = assignments
+        .formula
+        .as_deref()
+        .and_then(table_arguments)
+        .map(cell::table_inputs)
+        .transpose()?;
+    if inputs.is_some() {
+        assignments.formula = None;
+    }
 
     // Complete target grouping is still admission work: it must finish before
     // the native package owner is materialized. Every target in one worksheet
@@ -1440,7 +1450,12 @@ fn set_cells_with_limits(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
-        if targets.len() > 1 && (assignments.value.is_some() || assignments.formula.is_some()) {
+        if let Some([row, column]) = inputs {
+            edit.set_table_inputs(&mut targets.iter().map(|t| t.reference), row, column)
+                .map_err(|e| cell::assignment_error(e, key.unwrap_or("formula")))?;
+        } else if targets.len() > 1
+            && (assignments.value.is_some() || assignments.formula.is_some())
+        {
             edit.clear_result_groups(&mut targets.iter().map(|t| Ok(t.reference)))
                 .map_err(|e| cell::assignment_error(e, key.unwrap_or("value")))?;
         }
@@ -2299,6 +2314,12 @@ fn allocation(resource: &'static str) -> Error {
 
 #[cold]
 pub(super) fn native_error(error: litchi_xlsb::package::PackageError) -> Error {
+    if let litchi_xlsb::package::PackageError::Refused(reason) = &error
+        && reason.operation() == "edit_formula_group"
+    {
+        return Error::new(Code::UnsupportedCapability, reason.reason())
+            .with_format(FileFormat::Xlsb);
+    }
     Error::from(error).with_format(FileFormat::Xlsb)
 }
 

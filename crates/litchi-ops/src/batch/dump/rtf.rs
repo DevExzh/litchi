@@ -15,6 +15,7 @@ pub(super) struct Tables {
     pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
     bytes: usize,
     warned: bool,
+    warned_nested: bool,
     warned_indent: bool,
     lists: std::collections::HashMap<i32, (&'static str, u8, i32)>,
     custom_numbering: bool,
@@ -183,6 +184,16 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
             data.push(';');
         }
         for (i, c) in row.cells().iter().enumerate() {
+            if !out.rtf_tables.warned_nested && !c.nested_tables().is_empty() {
+                out.rtf_tables.warned_nested = true;
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedElement,
+                        "dump omits nested RTF tables and their cell text",
+                    )
+                    .with_format(FileFormat::Rtf),
+                );
+            }
             exact &= c.merge() == Default::default()
                 && c.story_events().is_empty()
                 && c.picture_references().is_empty()

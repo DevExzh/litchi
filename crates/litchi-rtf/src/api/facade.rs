@@ -102,7 +102,9 @@ impl Package {
 
     /// The open policy retained for edits and candidate admission.
     pub fn open_options(&self) -> OpenOptions {
-        self.inner.options
+        let mut options = self.inner.options;
+        options.cell_edits = false;
+        options
     }
 
     /// Borrow the advanced retained model without mutable access.
@@ -753,7 +755,14 @@ impl Package {
     /// Edits re-read their spliced output under the same options, so a
     /// document opened through an opt-in repair stays editable.
     pub(crate) fn options(&self) -> OpenOptions {
-        self.inner.options
+        let mut options = self.inner.options;
+        options.cell_edits |= self
+            .model()
+            .text_provenance()
+            .grid
+            .as_deref()
+            .is_some_and(|grid| grid.has_edit_index());
+        options
     }
 
     pub(crate) fn source_bytes(&self) -> Option<&[u8]> {
