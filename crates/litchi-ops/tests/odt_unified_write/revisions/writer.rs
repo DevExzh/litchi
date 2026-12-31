@@ -158,3 +158,57 @@ fn restored_leading_space_does_not_merge_with_the_live_prefix() {
         "Alpha  one two"
     );
 }
+
+#[test]
+fn rejecting_list_deletions_restores_siblings_in_the_live_list() {
+    for (last, tail) in [("<text:p>Delta</text:p>", "Delta"), ("<text:p/>", "")] {
+        let file = document(
+            "",
+            &format!(
+                r#"<text:tracked-changes><text:changed-region text:id="d"><text:deletion><office:change-info/><text:list><text:list-item><text:p>four</text:p></text:list-item><text:list-item><text:p>Gamma</text:p></text:list-item><text:list-item>{last}</text:list-item></text:list></text:deletion></text:changed-region></text:tracked-changes><text:list><text:list-item><text:p>Beta <text:change text:change-id="d"/><text:s/>ten</text:p></text:list-item></text:list>"#
+            ),
+        );
+        let result = review(&file, "/revision", "reject");
+        assert_eq!(result.query("list").unwrap().count(), 1);
+        assert_eq!(result.query("listItem").unwrap().count(), 3);
+        let lines = result
+            .query("p")
+            .unwrap()
+            .map(|n| n.unwrap().view().text().unwrap().unwrap().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(lines, ["Beta four", "Gamma", &format!("{tail} ten")]);
+    }
+}
+
+#[test]
+fn rejecting_an_inserted_list_item_keeps_the_original_suffix() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes><text:changed-region text:id="a"><text:insertion><office:change-info/></text:insertion></text:changed-region></text:tracked-changes><text:list><text:list-item><text:p>Gamma<text:change-start text:change-id="a"/></text:p></text:list-item><text:list-item><text:p>item<text:change-end text:change-id="a"/> seven</text:p></text:list-item></text:list>"#,
+    );
+    let result = review(&file, "/revision", "reject");
+    assert_eq!(result.query("listItem").unwrap().count(), 1);
+    assert_eq!(
+        result.view(litchi_ops::view::Mode::Text).unwrap().trim(),
+        "Gamma seven"
+    );
+}
+
+#[test]
+fn refusal_identifies_the_change_that_blocked_all() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes xmlns:dc="http://purl.org/dc/elements/1.1/"><text:changed-region text:id="plain"><text:insertion><office:change-info/></text:insertion></text:changed-region><text:changed-region text:id="lost"><text:deletion><office:change-info><dc:creator>Ada</dc:creator></office:change-info><text:list><text:list-item><text:p>one</text:p></text:list-item></text:list></text:deletion></text:changed-region></text:tracked-changes><text:p><text:change-start text:change-id="plain"/>text<text:change-end text:change-id="plain"/><text:change text:change-id="lost"/></text:p>"#,
+    );
+    let err = file
+        .set(
+            "/revision",
+            litchi_ops::Props::from_wire([("AcTion", "reject")]),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("AcTion"));
+    for word in ["Ada", "lost", "deletion", "/revision[2]"] {
+        assert!(err.message().contains(word), "{}", err.message());
+    }
+}

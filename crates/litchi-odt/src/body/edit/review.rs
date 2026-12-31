@@ -1,4 +1,5 @@
 //! Review selected declarations and their live markers together.
+mod lists;
 mod spaces;
 
 use super::{AuthoredXmlFragment, Claim, NodeId, toc::split};
@@ -103,6 +104,15 @@ fn restore(deletion: &str, parent: Node<'_>) -> Result<String> {
             return Ok(inner[first.start..last.end].into());
         }
         return Err(unsupported());
+    }
+    if blocks
+        .iter()
+        .any(|(name, _)| p.is(name.as_bytes(), Ns::Text, "list"))
+    {
+        if first != last {
+            return Err(unsupported());
+        }
+        return lists::restore(parent, &inner[first.clone()]);
     }
     let mut out = String::new();
     let (tag, _) = split(&inner[first.clone()]);
@@ -241,6 +251,42 @@ impl BodyEdits {
 
     #[inline(never)]
     pub(crate) fn review(&mut self, body: Body<'_>, ids: &[&str], reject: bool) -> Result<()> {
+        let mut blocked = 0;
+        self.apply_review(body, ids, reject, &mut blocked)
+            .map_err(|error| {
+                let Error::Unsupported(reason) = error else {
+                    return error;
+                };
+                if let Some(&id) = ids.get(blocked)
+                    && let Ok(changes) = body.revisions()
+                    && let Some((i, change)) = changes.iter().enumerate().find(|(_, c)| c.id == id)
+                {
+                    let kind = match change.change_type {
+                        ChangeType::Insertion => "insertion",
+                        ChangeType::Deletion => "deletion",
+                        ChangeType::FormatChange => "format change",
+                    };
+                    let author = change
+                        .author
+                        .as_deref()
+                        .filter(|a| !a.is_empty())
+                        .unwrap_or("unknown author");
+                    return Error::Unsupported(format!(
+                        "/revision[{}] ({kind} {id} by {author}) — {reason}",
+                        i + 1
+                    ));
+                }
+                Error::Unsupported(reason)
+            })
+    }
+
+    fn apply_review(
+        &mut self,
+        body: Body<'_>,
+        ids: &[&str],
+        reject: bool,
+        blocked: &mut usize,
+    ) -> Result<()> {
         let index = body.tree().revisions.as_ref().ok_or_else(unsupported)?;
         let xml = body.content();
         let prefixes = body.prefixes();
@@ -267,6 +313,7 @@ impl BodyEdits {
                 .or_else(|| xml::attribute(tag, prefixes, Ns::Xml, "id"))
                 .ok_or_else(unsupported)?;
             if let Some(&i) = positions.get(id.as_ref()) {
+                *blocked = i;
                 let mut children = direct_children(inner)?.into_iter();
                 let (name, range) = children.next().ok_or_else(unsupported)?;
                 let deleted = children
@@ -334,6 +381,7 @@ impl BodyEdits {
                     return Err(unsupported());
                 }
             }
+            *blocked = i;
             let change = selected[i].as_mut().ok_or_else(unsupported)?;
             // Some Writer files keep deleted text in the body. Accepting
             // that range removes it, just like rejecting an insertion.
@@ -389,7 +437,8 @@ impl BodyEdits {
                         }
                         if paragraph(first)
                             && paragraph(parent)
-                            && first.parent().map(|p| p.id()) == parent.parent().map(|p| p.id())
+                            && (first.parent().map(|p| p.id()) == parent.parent().map(|p| p.id())
+                                || lists::siblings(first, parent))
                         {
                             if xml::tag_name(first.start_tag()) != xml::tag_name(parent.start_tag())
                             {
@@ -433,7 +482,12 @@ impl BodyEdits {
             };
             self.replace_revision(body, span, &replacement)?;
         }
-        if open.is_some() || selected.iter().any(|v| v.as_ref().is_none_or(|c| !c.found)) {
+        if let Some(i) = open.map(|(i, _, _)| i).or_else(|| {
+            selected
+                .iter()
+                .position(|v| v.as_ref().is_none_or(|c| !c.found))
+        }) {
+            *blocked = i;
             return Err(unsupported());
         }
         spaces::protect(self, body, first_marker)
