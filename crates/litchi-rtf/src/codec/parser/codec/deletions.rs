@@ -56,6 +56,7 @@ impl Deletion {
         runs: &mut Vec<DeletedRun>,
         position: usize,
         preceding_events: usize,
+        preceding_equations: usize,
         text: &str,
     ) {
         // Rejecting a deletion of an insertion also rejects the insertion.
@@ -65,6 +66,7 @@ impl Deletion {
         if let Some(last) = runs.last_mut()
             && last.position == position
             && last.preceding_events == preceding_events
+            && last.preceding_equations == preceding_equations
             && last.format == self.format
             && last.author == self.author
             && last.date == self.date
@@ -74,6 +76,7 @@ impl Deletion {
             runs.push(DeletedRun {
                 position,
                 preceding_events,
+                preceding_equations,
                 format: self.format,
                 author: self.author,
                 date: self.date,
@@ -135,7 +138,13 @@ impl Parser<'_> {
             },
             _ => return Ok(false),
         };
-        deletion.record(runs, position, events, text);
+        deletion.record(
+            runs,
+            position,
+            events,
+            self.text_provenance.equations.len(),
+            text,
+        );
         Ok(true)
     }
 }

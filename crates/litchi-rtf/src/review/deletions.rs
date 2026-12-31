@@ -55,6 +55,9 @@ pub struct DeletedRun {
     pub position: usize,
     /// Number of preceding events, distinguishing adjacent fields at the same offset.
     pub preceding_events: usize,
+    /// Number of equations read before this run, including in other stories.
+    #[doc(hidden)]
+    pub preceding_equations: usize,
     /// Index in the revision author table, if supplied.
     pub author: Option<i32>,
     /// Packed RTF date and time.

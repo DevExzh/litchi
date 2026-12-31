@@ -698,11 +698,12 @@ pub(super) fn lower(
         for event in revisions::events(source, DeletionStory::Note(note_index), &note.story_events)
         {
             if let StoryItem::Deleted(run) = event {
+                equations.append(n, run.preceding_equations, &mut links, budget)?;
                 budget.reserve(&mut links, 1)?;
                 links.push(revisions::removed(source, run, &styles, rec, budget)?);
                 continue;
             }
-            equations.append(n, &mut links, budget)?;
+            equations.append(n, usize::MAX, &mut links, budget)?;
             n += 1;
             if let StoryItem::Event(r::StoryEvent::Field(f)) = event
                 && source
@@ -719,7 +720,7 @@ pub(super) fn lower(
                 ));
             }
         }
-        equations.append(note.story_events.len(), &mut links, budget)?;
+        equations.append(n, usize::MAX, &mut links, budget)?;
         if unmapped != 0 {
             unsupported(rec, Category::FootnotesEndnotes)?;
         }
@@ -1940,8 +1941,10 @@ fn section_props(
             DeletionStory::HeaderFooter(index, slot_index),
             &hf.story_events,
         ) {
-            if matches!(e, StoryItem::Event(_)) {
-                equations.append(n, &mut additions, budget)?;
+            if let StoryItem::Deleted(run) = e {
+                equations.append(n, run.preceding_equations, &mut additions, budget)?;
+            } else {
+                equations.append(n, usize::MAX, &mut additions, budget)?;
                 n += 1;
             }
             budget.reserve(&mut additions, 1)?;
@@ -1970,7 +1973,7 @@ fn section_props(
                 StoryItem::Event(r::StoryEvent::Drawing(_)) => unsupported(rec, Category::Shapes)?,
             }
         }
-        equations.append(hf.story_events.len(), &mut additions, budget)?;
+        equations.append(n, usize::MAX, &mut additions, budget)?;
         let mut additions = additions.into_iter().peekable();
         for p in &hf.paragraphs {
             let props = styles.run(&p.formatting, raw);

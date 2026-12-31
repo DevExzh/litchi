@@ -619,7 +619,13 @@ impl Parser<'_> {
                                             .ok_or_else(parser_classification_error)?,
                                     )
                                     .map_err(|_| parser_classification_error())?;
-                                    deletion.record(&mut deletions, before, events, text);
+                                    deletion.record(
+                                        &mut deletions,
+                                        before,
+                                        events,
+                                        self.text_provenance.equations.len(),
+                                        text,
+                                    );
                                 }
                                 result.truncate(before);
                                 if line_breaks.last() == Some(&before) {

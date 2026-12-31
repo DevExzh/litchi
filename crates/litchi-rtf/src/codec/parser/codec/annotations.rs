@@ -79,6 +79,7 @@ impl Parser<'_> {
                     &mut deletions,
                     observed_len,
                     story_events.len(),
+                    self.text_provenance.equations.len(),
                     text.get(observed_len..)
                         .ok_or_else(super::parser_classification_error)?,
                 );

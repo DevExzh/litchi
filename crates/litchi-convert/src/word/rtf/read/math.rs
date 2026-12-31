@@ -142,10 +142,18 @@ impl Cursor<'_> {
     pub(super) fn append(
         &mut self,
         n: usize,
+        before_equation: usize,
         events: &mut Vec<(usize, Vec<Inline>)>,
         budget: &mut Budget,
     ) -> Result<()> {
-        while let Some((at, item)) = self.next(n) {
+        // Deleted runs consume no native story event. Their source order
+        // still distinguishes equations at the same visible text offset.
+        while self
+            .entries
+            .peek()
+            .is_some_and(|e| e.index < before_equation)
+            && let Some((at, item)) = self.next(n)
+        {
             budget.reserve(events, 1)?;
             budget.charge(size_of::<Inline>())?;
             events.push((at, vec![item]));
