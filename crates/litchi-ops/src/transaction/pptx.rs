@@ -30,6 +30,38 @@ impl Edit {
         matches!(&self.current, File::Pptx(base) if base.starts_shape_group(item, &self.limits))
     }
 
+    pub(crate) fn pptx_remove_slides(
+        &mut self,
+        positions: &[usize],
+    ) -> Result<Option<Vec<Vec<String>>>> {
+        self.flush_pending()?;
+        let File::Pptx(base) = &self.current else {
+            return Ok(None);
+        };
+        if self.limits != SemanticLimits::default()
+            || positions.len() > self.limits.max_expanded_targets()
+            || positions.len() > self.limits.max_operations().saturating_sub(self.operations)
+        {
+            return Ok(None);
+        }
+        let budget = self
+            .limits
+            .max_snapshot_bytes()
+            .saturating_sub(self.snapshot_bytes);
+        let Some((commit, warnings)) =
+            base.remove_linked_slides(positions, &self.limits.with_snapshot_budget(budget))
+        else {
+            return Ok(None);
+        };
+        if commit.snapshot_bytes() > budget {
+            return Ok(None);
+        }
+        let (step, ()) = wrap_pptx(base, commit, ())?;
+        self.admit_published(step, Vec::new())?;
+        self.operations += positions.len();
+        Ok(Some(warnings))
+    }
+
     pub(crate) fn pptx_shapes(
         &mut self,
         ops: &[BatchItem<'_>],
