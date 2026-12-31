@@ -38,22 +38,35 @@ impl<'a> Parser<'a> {
         let state = self.current_state()?;
         let level = state.table_nesting_level;
         let in_table = state.in_table;
-        // A picture can precede the first nested cell, or an itap control
-        // can occur without a table. Only table controls and text start rows.
-        if level >= 2
-            && let Some(cell) = self.nested_table_builders.get_mut(usize::from(level - 2))
-        {
-            cell.cell_drawings.pictures.push(crate::CellStoryReference {
-                index,
-                position: cell.cell_text.len(),
-            });
-        } else if level >= 2 || in_table {
-            self.current_cell_drawings
-                .pictures
-                .push(crate::CellStoryReference {
-                    index,
-                    position: self.current_cell_text.len(),
-                });
+        if level < 2 && !in_table {
+            return Ok(());
+        }
+        // A picture can be the first item in a nested cell. With no
+        // matching row, keep the existing unplaced-picture fallback.
+        let cell = if level >= 2 {
+            self.nested_table_builders.get_mut(usize::from(level - 2))
+        } else {
+            None
+        };
+        let (drawings, position, before) = if let Some(cell) = cell {
+            (
+                &mut cell.cell_drawings,
+                cell.cell_text.len(),
+                cell.cell_story_events.len(),
+            )
+        } else {
+            (
+                &mut self.current_cell_drawings,
+                self.current_cell_text.len(),
+                self.current_cell_story_events.len(),
+            )
+        };
+        drawings
+            .pictures
+            .push(crate::CellStoryReference { index, position });
+        if let Some(p) = self.text_provenance.placements.as_deref_mut() {
+            p.cells
+                .push((index, before, self.text_provenance.equations.len()));
         }
         Ok(())
     }

@@ -636,7 +636,10 @@ pub(super) fn lower(
                     explicit_left,
                     rec,
                     budget,
-                    stories.has_cells().then_some((i, &mut stories)),
+                    (
+                        stories.has_cells().then_some((i, &mut stories)),
+                        &mut doc.images,
+                    ),
                 )?),
             ),
             budget,
@@ -645,7 +648,7 @@ pub(super) fn lower(
     let mut wrappers = raw.picture_compatibility_records().iter().peekable();
     for (i, pic) in source.pictures().iter().enumerate() {
         let wrapper = wrappers.next_if(|record| record.picture_index == i);
-        if source.picture_is_alternate(i) {
+        if source.picture_is_alternate(i) || source.cell_picture_order(i).is_some() {
             continue;
         }
         let at = wrapper
@@ -1662,7 +1665,7 @@ fn table(
     explicit_left: bool,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
-    mut items: Option<(usize, &mut stories::Stories)>,
+    (mut items, images): (Option<(usize, &mut stories::Stories)>, &mut Vec<ImageData>),
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
@@ -1771,10 +1774,36 @@ fn table(
             let mut items = items.as_mut().map(|(i, stories)| {
                 stories.story(Owner::Text(stories::Story::Cell(*i, idx, column)))
             });
-            for (n, e) in c.story_events().iter().enumerate() {
-                if let Some(eq) = &mut items {
-                    eq.cell(n, &mut events, budget)?;
+            let mut pictures = c.picture_references().iter().peekable();
+            for n in 0..=c.story_events().len() {
+                while let Some(pic) = pictures.peek() {
+                    let Some((before, equations)) = source.cell_picture_order(pic.index) else {
+                        break;
+                    };
+                    if before > n {
+                        break;
+                    }
+                    if let Some(eq) = &mut items {
+                        eq.cell(n, equations, &mut events, budget)?;
+                    }
+                    if !source.picture_is_alternate(pic.index)
+                        && let Some(data) = source.pictures().get(pic.index)
+                    {
+                        let picture = picture::collect(data, images, rec, budget)?;
+                        push_event(
+                            &mut events,
+                            (pic.position, Event::Inline(picture.inline())),
+                            budget,
+                        )?;
+                    }
+                    pictures.next();
                 }
+                if let Some(eq) = &mut items {
+                    eq.cell(n, usize::MAX, &mut events, budget)?;
+                }
+                let Some(e) = c.story_events().get(n) else {
+                    break;
+                };
                 match *e {
                     CellStoryEvent::NestedTable(i) => {
                         if let Some(v) = c.nested_tables().get(i) {
@@ -1789,7 +1818,7 @@ fn table(
                                         explicit_left,
                                         rec,
                                         budget,
-                                        None,
+                                        (None, images),
                                     )?),
                                 ),
                                 budget,
@@ -1828,9 +1857,6 @@ fn table(
                     )?,
                     _ => unsupported(rec, Category::Tables)?,
                 }
-            }
-            if let Some(eq) = &mut items {
-                eq.cell(c.story_events().len(), &mut events, budget)?;
             }
             let mut events = events.into_iter().peekable();
             for index in 0..c.paragraphs().len().max(1) {

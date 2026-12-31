@@ -124,3 +124,35 @@ fn text_box_and_comment_pictures_are_not_body_duplicates() {
         assert_order(&data, &[left, "<w:drawing", right]);
     }
 }
+
+#[test]
+fn single_and_paired_cell_pictures_stay_between_their_runs() {
+    let input = format!(
+        r"{{\rtf1\trowd\cellx2400\cellx4800\pard\intbl A{}B\cell C{}D\cell\row\pard End}}",
+        pair(),
+        picture(300)
+    );
+    let data = xml(&input, "document");
+    assert_eq!(data.matches("<w:drawing").count(), 2);
+    assert_order(
+        &data,
+        &[
+            ">A<",
+            "<w:drawing",
+            ">B<",
+            "</w:tc>",
+            ">C<",
+            "<w:drawing",
+            ">D<",
+            "</w:tc>",
+            "End",
+        ],
+    );
+    let out = convert(input.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let doc = litchi_doc::Package::from_bytes(&out.output).unwrap();
+    let paragraphs = doc.document().paragraphs().unwrap();
+    for (index, text) in ["A\u{1}B", "C\u{1}D"].into_iter().enumerate() {
+        assert_eq!(paragraphs[index].text().unwrap(), text);
+        assert_eq!(paragraphs[index].properties().table_depth(), 1);
+    }
+}

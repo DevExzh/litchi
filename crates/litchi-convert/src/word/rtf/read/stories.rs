@@ -288,10 +288,13 @@ impl Cursor<'_> {
     pub(super) fn cell(
         &mut self,
         n: usize,
+        equations: usize,
         events: &mut Vec<(usize, Event)>,
         budget: &mut Budget,
     ) -> Result<()> {
-        while let Some((at, item)) = self.next(n) {
+        while self.entries.peek().is_some_and(|e| e.index < equations)
+            && let Some((at, item)) = self.next(n)
+        {
             budget.reserve(events, 1)?;
             events.push((at, Event::Inline(item)));
         }
