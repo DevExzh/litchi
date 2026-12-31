@@ -1,5 +1,7 @@
 //! Attach exact byte ranges to the active run while the parser still
 //! knows which tokens are text and which belong to another destination.
+mod embedded;
+
 use super::{ControlWord as C, Parser, Token, ceiling, control_symbol_text};
 use crate::review::{
     RevisionKind as Kind, TrackedChange,

@@ -156,7 +156,7 @@ impl crate::Package {
             .tracking
             .iter()
             .flat_map(|tracking| &tracking.parts)
-            .filter(|part| part.role != Role::Text)
+            .filter(|part| matches!(part.role, Role::Mark | Role::Previous))
             .map(|part| part.bytes.clone())
             .collect();
         listed.sort_unstable_by_key(|range| range.start);

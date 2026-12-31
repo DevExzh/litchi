@@ -465,26 +465,10 @@ fn a_bulk_review_warns_once_about_changes_that_stay() {
     let all = [&link, &field, &equation, &text_box, paragraph, row].concat();
 
     for (body, path, expected) in [
-        (
-            link.as_str(),
-            "/revision",
-            Some("1 tracked change stays in the document: 1 in links."),
-        ),
-        (
-            &field,
-            "/revision",
-            Some("1 tracked change stays in the document: 1 in fields."),
-        ),
-        (
-            &equation,
-            "/revision",
-            Some("1 tracked change stays in the document: 1 in equations."),
-        ),
-        (
-            &text_box,
-            "/revision",
-            Some("2 tracked changes stay in the document: 2 in text boxes."),
-        ),
+        (link.as_str(), "/revision", None),
+        (&field, "/revision", None),
+        (&equation, "/revision", None),
+        (&text_box, "/revision", None),
         (
             paragraph,
             "/revision",
@@ -499,15 +483,13 @@ fn a_bulk_review_warns_once_about_changes_that_stay() {
             &all,
             "/revision",
             Some(
-                "7 tracked changes stay in the document: 1 in links, 1 in fields, 1 in equations, 2 in text boxes, 1 in paragraph formatting, 1 in table formatting.",
+                "2 tracked changes stay in the document: 1 in paragraph formatting, 1 in table formatting.",
             ),
         ),
         (
             &all,
             "/revision[@author=Ada][@type=ins]",
-            Some(
-                "4 tracked changes stay in the document: 1 in links, 1 in equations, 1 in text boxes, 1 in table formatting.",
-            ),
+            Some("1 tracked change stays in the document: 1 in table formatting."),
         ),
         // One path reviews what it names, and nothing stays here.
         (&all, "/revision[1]", None),
@@ -558,9 +540,90 @@ fn a_bulk_review_warns_once_about_changes_that_stay() {
         }
     }
 
-    let source = format!(r"{{\rtf1\ansi\pard A{field}\par}}");
+    let source = format!(r"{{\rtf1\ansi\pard A{row}\par}}");
     let file = open_bytes(source.into_bytes()).unwrap();
     let error = file.apply(item("/revision", "accept")).unwrap_err();
     assert_eq!(error.code(), Code::PathNotFound);
-    assert!(error.suggestion().unwrap().contains("1 in fields"));
+    assert!(
+        error
+            .suggestion()
+            .unwrap()
+            .contains("1 in table formatting")
+    );
+}
+
+#[test]
+fn review_displayed_runs_without_touching_their_containers() {
+    let source = concat!(
+        r"{\rtf1\ansi{\*\revtbl {Unknown;}{Ada;}{Bob;}}\pard A",
+        r#"{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt label{\deleted\revauthdel2 old}}}"#,
+        r"{\field{\*\fldinst PAGE}{\fldrslt {\revised\revauth1 7}}}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \pard box{\deleted\revauthdel2 \u945?{\b !}}\par}}}",
+        r"{\mmath{\*\moMath{\mr\mscr0\msty2 x}{\revised\revauth1 {\mr\mscr0\msty2 y}}}}",
+        r"{\*\vendor saved}Z\par}"
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 4);
+    for (i, text) in ["old", "7", "α!", "y"].iter().enumerate() {
+        assert_eq!(prop(&file, &format!("/revision[{}]", i + 1), "text"), *text);
+    }
+    for (action, accept) in [("accept", true), ("reject", false)] {
+        let result = file.apply(item("/revision", action)).unwrap();
+        assert!(result.value().warnings.is_empty());
+        let bytes = result.file().to_bytes().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(text.contains(r#"HYPERLINK "https://example.org""#));
+        assert!(text.contains(r"\fldinst PAGE") && text.contains(r"{\*\vendor saved}Z"));
+        assert_eq!(text.contains("old"), !accept);
+        assert_eq!(text.contains('7'), accept);
+        assert_eq!(text.contains(r"\u945?"), !accept);
+        assert_eq!(text.contains(" y"), accept);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch([item("/revision", action)], mode).unwrap();
+            assert_eq!(batch.file().to_bytes().unwrap(), bytes);
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_marked_field_instruction_and_its_cache_are_one_change() {
+    let source=br#"{\rtf1\ansi A{\field{\*\fldinst {\revised\revauth0 HYPERLINK "https://example.org"}}{\fldrslt {\revised\revauth0 one}{\b\revised\revauth0 two}}}B}"#;
+    let file = open_bytes(source.as_slice()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 1);
+    assert_eq!(prop(&file, "/revision[1]", "text"), "onetwo");
+    let discard = file.apply(item("/revision[1]", "reject")).unwrap();
+    assert_eq!(discard.file().to_bytes().unwrap(), br"{\rtf1\ansi AB}");
+    let keep = file.apply(item("/revision[1]", "accept")).unwrap();
+    assert_eq!(keep.file().query("revision").unwrap().count(), 0);
+    assert!(keep.file().text().unwrap().contains("onetwo"));
+}
+
+#[test]
+fn word_math_runs_are_ordered_with_body_revisions() {
+    let source = include_bytes!("../../../test-data/equations/word/tracked.rtf");
+    let file = open_bytes(source.as_slice()).unwrap();
+    let words: Vec<_> = file
+        .query("revision")
+        .unwrap()
+        .map(|node| node.unwrap().view().text().unwrap().unwrap().into_owned())
+        .collect();
+    assert_eq!(words, ["new", "insword ", "gone", "delword ", "b", "c"]);
+    for action in ["accept", "reject"] {
+        let edited = file.apply(item("/revision", action)).unwrap();
+        assert!(edited.value().warnings.is_empty());
+        assert_eq!(edited.file().query("revision").unwrap().count(), 0);
+        let raw = String::from_utf8(edited.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(raw.contains("msty2 new"), action == "accept");
+        assert_eq!(raw.contains("msty2 gone"), action == "reject");
+    }
 }

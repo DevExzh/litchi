@@ -92,7 +92,7 @@ impl Edit {
         }
         self.ensure_operation_room_for(count)?;
         let bytes = package.source_bytes().ok_or(Error::PatchConflict)?;
-        let mut edits = Vec::new();
+        let mut edits: Vec<(std::ops::Range<usize>, Vec<u8>)> = Vec::new();
         for part in &tracking.parts {
             if selected.get(part.owner as usize) != Some(&true) {
                 continue;
@@ -102,7 +102,18 @@ impl Edit {
                 .ok_or(Error::PatchConflict)?;
             let mut replacement = Vec::new();
             match part.role {
-                Role::Text if keeps_text(change.kind, accept) => continue,
+                Role::Text | Role::Field if keeps_text(change.kind, accept) => continue,
+                Role::Drawing => continue,
+                Role::Field => {
+                    // The field ends after its instruction and cached result.
+                    // Discard the whole group instead of editing its contents.
+                    while edits
+                        .last()
+                        .is_some_and(|(range, _)| range.start >= part.bytes.start)
+                    {
+                        edits.pop();
+                    }
+                },
                 Role::Previous if !accept => {
                     let Some(Detail::Previous(old)) = change.detail.as_deref() else {
                         return Err(Error::PatchConflict);
@@ -216,6 +227,11 @@ fn check_discarded(
         .collect();
     marks.sort_unstable();
     let mut marks = marks.into_iter().peekable();
+    let mut drawings = tracking
+        .parts
+        .iter()
+        .filter(|p| p.role == Role::Drawing)
+        .peekable();
     let (mut stack, mut inside, mut found) = (Vec::new(), false, 0);
     for (i, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         while let Some((_, discard)) = marks.next_if(|(at, _)| *at <= span.start) {
@@ -224,6 +240,9 @@ fn check_discarded(
         match token {
             Token::OpenBrace => {
                 stack.push(inside);
+                if drawings.next_if(|p| p.bytes.start == span.start).is_some() {
+                    inside = false;
+                }
                 let next = i
                     + 1
                     + usize::from(matches!(

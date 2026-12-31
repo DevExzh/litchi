@@ -63,6 +63,8 @@ impl crate::Package {
 pub(crate) struct Tracking {
     pub changes: Vec<TrackedChange>,
     pub parts: Vec<Part>,
+    /// End of the outer field, equation or drawing already visited.
+    pub embedded_end: usize,
     pub open_move: Option<usize>,
     /// Body rows ending inside a change: owner, then table and row.
     pub rows: Vec<(u32, (usize, usize))>,
@@ -75,6 +77,8 @@ pub(crate) enum Role {
     Mark,
     Text,
     Previous,
+    Field,
+    Drawing,
 }
 
 #[derive(Clone, Debug)]
