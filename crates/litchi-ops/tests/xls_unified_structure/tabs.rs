@@ -79,3 +79,42 @@ fn chart_and_macro_tab_toggles_rename_and_removal_use_the_catalog_position() {
         }
     }
 }
+
+#[test]
+fn warning_about_the_last_visible_macro_tab_keeps_the_rename() {
+    use litchi_ops::batch::{ItemResult, Options, Unsupported};
+    use litchi_ops::{BatchItem, BatchMode, Code};
+    let book = open_owner(
+        &test_data("../../microsoft-office/excel/excel-legacy-sheets.xls"),
+        false,
+    )
+    .set("/Sheet1", Props::from_wire([("hidden", true)]))
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for mut props in [
+            [("nAme", "Budget"), ("hIdDen", "true")],
+            [("vIsibility", "hidden"), ("name", "Budget")],
+        ] {
+            let key = props
+                .iter()
+                .find(|(k, _)| !k.eq_ignore_ascii_case("name"))
+                .unwrap()
+                .0;
+            for _ in 0..2 {
+                let mut item = BatchItem::new("set");
+                item.path = Some("/Macro_016".into());
+                item.props = Some(Props::from_wire(props));
+                let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let commit = book.batch_with(&[item], &options).unwrap();
+                let ItemResult::Applied(a) = &commit.value()[0] else {
+                    panic!("expected a rename")
+                };
+                assert_eq!(a.warnings.len(), 1);
+                assert_eq!(a.warnings[0].code(), Code::UnsupportedProperty);
+                assert_eq!(a.warnings[0].property_wire(), Some(key));
+                assert_eq!(names(commit.file())[0], "Budget");
+                props.reverse();
+            }
+        }
+    }
+}

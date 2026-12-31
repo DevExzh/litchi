@@ -282,7 +282,21 @@ pub(super) fn set_sheet_with_limits(
                 )
                 .map_err(native_value_error)?;
             }
-            let native = edit.commit().map_err(native_value_error)?;
+            // The visibility value has already parsed. At commit the
+            // workbook must still have at least one visible tab.
+            let native = edit.commit().map_err(|error| {
+                if let litchi_xls::Error::Refused(refusal) = &error
+                    && refusal.kind() == litchi_core::edit::RefusalKind::InvalidValue
+                {
+                    return Error::new(
+                        Code::UnsupportedProperty,
+                        "show another tab before hiding the last visible XLS tab",
+                    )
+                    .with_format(FileFormat::Xls)
+                    .with_property_wire(props.as_slice()[0].0.as_str());
+                }
+                native_value_error(error)
+            })?;
             let (package, patch) = native.into_parts();
             if patch.is_noop() {
                 return no_op(file, limits);
