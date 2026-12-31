@@ -285,6 +285,14 @@ fn frames_never_displace_paragraphs_near_the_history_limit() {
     assert_eq!(json.matches("keepNext").count(), 1500);
     assert_eq!(json.matches(&text).count(), 1500);
     assert!(!json.contains("framePr."));
+    let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        let xml = main_document_xml(replay.file());
+        assert_eq!(xml.matches(&text).count(), 1500);
+        assert_eq!(xml.matches("<w:keepNext").count(), 1500);
+        assert!(!xml.contains("<w:framePr"));
+    }
 }
 
 #[test]

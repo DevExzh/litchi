@@ -2593,28 +2593,29 @@ impl Dependencies {
 }
 
 /// Range markers and the family that pairs them, by local name.
+#[inline(never)]
 fn range_marker(local: &[u8]) -> Option<(&'static str, bool)> {
-    Some(match local {
-        b"bookmarkStart" => ("bookmark", true),
-        b"bookmarkEnd" => ("bookmark", false),
-        b"commentRangeStart" => ("comment", true),
-        b"commentRangeEnd" => ("comment", false),
-        b"moveFromRangeStart" => ("moveFrom", true),
-        b"moveFromRangeEnd" => ("moveFrom", false),
-        b"moveToRangeStart" => ("moveTo", true),
-        b"moveToRangeEnd" => ("moveTo", false),
-        b"permStart" => ("perm", true),
-        b"permEnd" => ("perm", false),
-        b"customXmlInsRangeStart" => ("customXmlIns", true),
-        b"customXmlInsRangeEnd" => ("customXmlIns", false),
-        b"customXmlDelRangeStart" => ("customXmlDel", true),
-        b"customXmlDelRangeEnd" => ("customXmlDel", false),
-        b"customXmlMoveFromRangeStart" => ("customXmlMoveFrom", true),
-        b"customXmlMoveFromRangeEnd" => ("customXmlMoveFrom", false),
-        b"customXmlMoveToRangeStart" => ("customXmlMoveTo", true),
-        b"customXmlMoveToRangeEnd" => ("customXmlMoveTo", false),
-        _ => return None,
-    })
+    static FAMILIES: &[&str] = &[
+        "bookmark",
+        "commentRange",
+        "perm",
+        "moveFromRange",
+        "moveToRange",
+        "customXmlInsRange",
+        "customXmlDelRange",
+        "customXmlMoveFromRange",
+        "customXmlMoveToRange",
+    ];
+    let (base, start) = if let Some(base) = local.strip_suffix(b"Start") {
+        (base, true)
+    } else {
+        (local.strip_suffix(b"End")?, false)
+    };
+    FAMILIES
+        .iter()
+        .copied()
+        .find(|name| name.as_bytes() == base)
+        .map(|family| (family.strip_suffix("Range").unwrap_or(family), start))
 }
 
 /// Scan a paragraph for what its removal or move must not break.

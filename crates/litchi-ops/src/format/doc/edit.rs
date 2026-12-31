@@ -1503,6 +1503,7 @@ impl Doc {
             .and_then(|count| start.checked_add(count))
             .ok_or_else(effect_target_error)?;
         let mut edit = self.native_edit(limits)?;
+        story_text::fonts(&mut edit, &assignment.formats)?;
         edit.insert_run(slot, start, text)?;
         let span = slot.span(start, end);
         for format in &assignment.formats {
@@ -1652,7 +1653,9 @@ impl Doc {
             let mut edit = self.native_edit(limits)?;
             for target in &targets {
                 match target {
-                    Target::Paragraph { slot, .. } => edit.remove_paragraph(*slot)?,
+                    Target::Paragraph { slot, .. } => edit
+                        .remove_paragraph(*slot)
+                        .map_err(super::marks_write::table::rows::failure)?,
                     Target::Run { run, .. } => edit
                         .replace_text(target.leaf(), "")
                         .map_err(|e| tracked::removal_error(self, run, e))?,
@@ -1689,7 +1692,8 @@ impl Doc {
             let to = move_destination(self, from, count, &placement)?;
             limit(LimitKind::Operations, 1, limits.max_operations())?;
             let mut edit = self.native_edit(limits)?;
-            edit.move_paragraph(self.slot(Position::new(from))?, to)?;
+            edit.move_paragraph(self.slot(Position::new(from))?, to)
+                .map_err(super::marks_write::table::rows::failure)?;
             self.publish(edit, 1, limits)
         })();
         self.check_source()?;
@@ -1721,7 +1725,8 @@ impl Doc {
             edit.swap_paragraphs(
                 self.slot(Position::new(left))?,
                 self.slot(Position::new(right))?,
-            )?;
+            )
+            .map_err(super::marks_write::table::rows::failure)?;
             self.publish(edit, 2, limits)
         })();
         self.check_source()?;

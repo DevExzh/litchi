@@ -85,6 +85,17 @@ impl Update {
         Ok(changes)
     }
 
+    pub(super) fn invalidate_dates(self, package: &Package, stage: &mut Staged) -> Result<()> {
+        if self.date_1904.is_some() {
+            crate::workbook::edit::arrays::invalidate_settings(
+                package.workbook_ref(),
+                stage,
+                crate::workbook::edit::arrays::Event::DateSystem,
+            )?;
+        }
+        Ok(())
+    }
+
     fn edits(
         self,
         layout: &guard::Layout,
@@ -214,6 +225,7 @@ impl Package {
         if changes != Update::default() {
             let xml = splice(main.blob(), changes.edits(&layout, Calculation::default())?)?;
             staged.replace_blob(main.partname(), xml)?;
+            changes.invalidate_dates(self, &mut staged)?;
         }
         let commit = Commit::new(staged.commit()?);
         if update.changes(commit.package())? != Update::default() {
@@ -230,11 +242,12 @@ impl Package {
         if patch.is_noop() {
             return Ok(self.clone());
         }
-        let part = patch
-            .0
-            .single_part_name()
-            .ok_or(Error::Internal("expected a single settings part"))?;
         let opc = self.opc();
+        // A date-system change can also discard dependent worksheet results.
+        let part = match patch.0.single_part_name() {
+            Some(part) => part,
+            None => opc.main_document_part()?.partname(),
+        };
         if opc.main_document_part()?.partname() != part {
             let source = Snapshot::read(opc, Host::Excel).map_err(property_error)?;
             let expected = source

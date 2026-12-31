@@ -114,3 +114,26 @@ fn empty_unicode_replacement_lets_equal_neighbors_join() {
     assert_eq!(file.query("r[bold=true]").unwrap().count(), 1);
     assert_eq!(source.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn cell_find_and_replace_is_declared_as_a_body_only_operation() {
+    use litchi_ops::capabilities::Subject;
+    let f = open_bytes(br"{\rtf1\trowd\cellx1000\pard\intbl A\cell\row}".as_slice()).unwrap();
+    assert!(f.capabilities().gaps().any(|gap| matches!(
+        gap.subject(),
+        Subject::OperationWire {
+            context: "table-cell-find-replace",
+            ..
+        }
+    )));
+    for suffix in ["", "/p[1]", "/p[1]/r[1]"] {
+        let path = format!("/body/tbl[1]/tr[1]/tc[1]{suffix}");
+        let e = find(
+            &f,
+            &path,
+            Props::from_wire([("find", "A"), ("replace", "B")]),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedType);
+    }
+}

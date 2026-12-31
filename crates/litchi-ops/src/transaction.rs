@@ -1047,7 +1047,7 @@ impl Edit {
                 #[cfg(feature = "xlsx")]
                 File::Xlsx(handle) => wrap_xlsx(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_reporting(target, props, &operation_limits, _warnings)?,
                     (),
                 ),
                 #[cfg(feature = "xlsb")]

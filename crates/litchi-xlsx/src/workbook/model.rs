@@ -6,6 +6,7 @@ use std::convert::Infallible;
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use super::edit::arrays::BatchKeys;
 use super::worksheet;
 use super::{codec, package};
 use litchi_core::Selector as CoreSelector;
@@ -115,7 +116,7 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
-    pub(super) has_arrays: OnceLock<bool>,
+    pub(super) has_formulas: OnceLock<bool>,
     inline_runs: OnceCell<InlinePositions>,
     pub(super) scalar_rows: OnceLock<Option<Box<raw::worksheet::scalar::RowIndex>>>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
@@ -362,7 +363,7 @@ fn sheet_caches(
     if let Some(sheet) = source
         && Arc::ptr_eq(&sheet.page_breaks.source, &blob)
     {
-        return Ok((Arc::clone(&sheet.page_breaks), sheet.has_arrays.clone()));
+        return Ok((Arc::clone(&sheet.page_breaks), sheet.has_formulas.clone()));
     }
     Ok((
         Arc::new(PageBreakProjection::new(Arc::clone(cache), blob)),
@@ -523,9 +524,12 @@ pub struct Workbook {
     pub(super) policy: Option<Arc<Policy>>,
 }
 
-/// The semantic budgets and encryption provenance of a workbook snapshot.
-#[derive(Debug, Clone, Copy)]
+/// Optional snapshot state shared by clones and inherited by derived packages.
+#[derive(Debug, Clone)]
 pub(super) struct Policy {
+    sort_keys: BatchKeys,
+    // A batch by itself installs no persistent limits or provenance.
+    pub(super) batch_only: bool,
     semantic_limits: crate::SemanticLimits,
     #[cfg(feature = "encryption")]
     encryption: PackageEncryption,
@@ -568,21 +572,48 @@ impl Workbook {
             })
     }
 
+    fn policy_mut(&mut self) -> &mut Policy {
+        Arc::make_mut(self.policy.get_or_insert_with(|| {
+            Arc::new(Policy {
+                sort_keys: BatchKeys::default(),
+                batch_only: true,
+                semantic_limits: self.inner.options.semantic_limits,
+                #[cfg(feature = "encryption")]
+                encryption: PackageEncryption::plain(),
+                #[cfg(feature = "encryption")]
+                encryption_limits: crate::encryption::Limits::DEFAULT,
+            })
+        }))
+    }
+
+    pub(crate) fn sort_keys(&self) -> BatchKeys {
+        self.policy
+            .as_ref()
+            .map_or_else(BatchKeys::default, |p| p.sort_keys.clone())
+    }
+
+    pub(crate) fn set_sort_keys(&mut self, keys: BatchKeys) {
+        if !keys.enabled() {
+            let Some(policy) = &self.policy else { return };
+            if policy.batch_only {
+                self.policy = None;
+                return;
+            }
+            if !policy.sort_keys.enabled() {
+                return;
+            }
+        }
+        self.policy_mut().sort_keys = keys;
+    }
+
     /// This snapshot under the semantic budgets `limits`; the state is
     /// shared.
     pub(crate) fn with_semantic_limits(&self, limits: crate::SemanticLimits) -> Self {
-        let mut policy = self.policy.as_deref().copied().unwrap_or_else(|| Policy {
-            semantic_limits: self.inner.options.semantic_limits,
-            #[cfg(feature = "encryption")]
-            encryption: PackageEncryption::plain(),
-            #[cfg(feature = "encryption")]
-            encryption_limits: crate::encryption::Limits::DEFAULT,
-        });
+        let mut snapshot = self.clone();
+        let policy = snapshot.policy_mut();
+        policy.batch_only = false;
         policy.semantic_limits = limits;
-        Self {
-            inner: Arc::clone(&self.inner),
-            policy: Some(Arc::new(policy)),
-        }
+        snapshot
     }
 
     #[cfg(feature = "encryption")]
@@ -614,6 +645,8 @@ impl Workbook {
         let mut workbook =
             Self::open_package(package, None, WorkbookOptions::from_open_options(&options))?;
         workbook.policy = Some(Arc::new(Policy {
+            sort_keys: BatchKeys::default(),
+            batch_only: false,
             encryption,
             encryption_limits: options.encryption_limits,
             semantic_limits: workbook.semantic_limits().to_owned(),
@@ -726,7 +759,7 @@ impl Workbook {
             .map(|(position, (sheet, part))| {
                 let name_key = crate::sheet::key(&sheet.name);
                 let part_uri = part.uri;
-                let (page_breaks, has_arrays) = sheet_caches(
+                let (page_breaks, has_formulas) = sheet_caches(
                     source_sheets.get(&part_uri).copied(),
                     &package,
                     &part_uri,
@@ -740,7 +773,7 @@ impl Workbook {
                     visibility: codec::visibility(sheet.visibility),
                     part_uri,
                     cells: OnceLock::new(),
-                    has_arrays,
+                    has_formulas,
                     inline_runs: OnceCell::new(),
                     scalar_rows: OnceLock::new(),
                     web_bindings: OnceCell::new(),
@@ -767,6 +800,8 @@ impl Workbook {
                 let semantic_limits = options.semantic_limits;
                 (semantic_limits != crate::SemanticLimits::default()).then(|| {
                     Arc::new(Policy {
+                        sort_keys: BatchKeys::default(),
+                        batch_only: false,
                         semantic_limits,
                         #[cfg(feature = "encryption")]
                         encryption: PackageEncryption::plain(),

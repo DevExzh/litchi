@@ -32,6 +32,11 @@ fn ordinary_text_does_not_materialize_an_unedited_sheet() {
         let sheet = source.sheet(1usize).unwrap().unwrap();
         assert!(sheet.data.cells.get().is_none());
         let after = change_input(&source, 97);
+        assert_eq!(
+            after.inner.sheets[1].has_formulas.get(),
+            Some(&false),
+            "{text}"
+        );
         assert!(sheet.data.cells.get().is_none(), "{text}");
         let _ = change_input(&after, 98);
         assert!(after.inner.sheets[1].cells.get().is_none(), "{text}");
@@ -77,9 +82,9 @@ fn presence_follows_unchanged_xml_and_expires_on_replacement() {
         .number_format("A3", Some("0.00"))
         .unwrap();
     let styled = formatting.commit().unwrap().into_package();
-    assert_eq!(styled.inner.sheets[1].has_arrays.get(), None);
+    assert_eq!(styled.inner.sheets[1].has_formulas.get(), None);
     let after = change_input(&styled, 97);
-    assert_eq!(after.inner.sheets[1].has_arrays.get(), Some(&false));
+    assert_eq!(after.inner.sheets[1].has_formulas.get(), Some(&false));
 
     let mut edit = after.edit().unwrap();
     edit.sheet(1usize)
@@ -93,7 +98,7 @@ fn presence_follows_unchanged_xml_and_expires_on_replacement() {
         )
         .unwrap();
     let updated = edit.commit().unwrap().into_package();
-    assert_eq!(updated.inner.sheets[1].has_arrays.get(), None);
+    assert_eq!(updated.inner.sheets[1].has_formulas.get(), None);
     let changed = change_input(&updated, 98);
     let sheet = changed.sheet(1usize).unwrap().unwrap();
     let Some(Cell::Formula(f)) = sheet.cell("B1").unwrap().stored() else {

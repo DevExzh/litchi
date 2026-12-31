@@ -213,7 +213,7 @@ impl Docx {
         Ok(defaults)
     }
 
-    fn property_package(&self) -> Result<litchi_docx::Package> {
+    pub(super) fn property_package(&self) -> Result<litchi_docx::Package> {
         if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
             return self.unsigned_package();
         }

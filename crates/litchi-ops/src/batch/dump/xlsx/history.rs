@@ -44,28 +44,19 @@ impl Bound {
             return None;
         }
         let limit = SemanticLimits::default().max_snapshot_bytes();
-        let atomic = || {
-            (!self.publication && self.atomic <= limit)
-                || Modes::Atomic.accepts(out.format, &out.items)
-        };
-        let best = || {
-            (!self.publication && self.best <= limit)
-                || Modes::BestEffort.accepts(out.format, &out.items)
-        };
-        // A row stage can make best effort more expensive than the
-        // streamed atomic edit. Try the uncertain mode first.
-        let (a, b) = if self.best > self.atomic {
-            let b = best();
-            (atomic(), b)
-        } else {
-            (atomic(), best())
-        };
-        match (a, b) {
-            (true, true) => Some(Modes::Both),
-            (true, false) => Some(Modes::Atomic),
-            (false, true) => Some(Modes::BestEffort),
-            (false, false) => None,
+        if self.publication || self.atomic.min(self.best) > limit {
+            return Modes::of(out.format, &out.items);
         }
+        let (known, uncertain) = if self.best > limit {
+            (Modes::Atomic, Modes::BestEffort)
+        } else {
+            (Modes::BestEffort, Modes::Atomic)
+        };
+        Some(if uncertain.accepts(out.format, &out.items) {
+            Modes::Both
+        } else {
+            known
+        })
     }
 }
 
@@ -586,17 +577,20 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                                 .unwrap_or_default();
                             more += 1024 + (48 + width) * count;
                         }
-                        // The worksheet is already included in edit. Even
-                        // replacing every existing drawing and relationship
-                        // would retain at most the rest of the book twice.
-                        additional += 2 * book + 4 * (more + n);
                     },
                     Some("hyperlink") => n += 1536,
                     Some("namedrange") => n += 256,
                     _ => {},
                 }
-                if !rule && kind != Some("chart") {
-                    additional += 2 * edit + 4 * n;
+                if !rule {
+                    // When the chart parts or the pivot cache and output
+                    // have been priced, only existing companion parts remain.
+                    // Their before and after images cost at most twice the book
+                    // in addition to the worksheet already included in edit.
+                    let priced = kind == Some("chart")
+                        || growth != 0 && matches!(kind, Some("pivottable" | "slicer"));
+                    let parts = if priced { book } else { edit };
+                    additional += 2 * parts + 4 * (more + n);
                 }
                 n
             },

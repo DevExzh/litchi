@@ -6,6 +6,7 @@
 //! change of length moves every later CP of that space, the CPs relative to
 //! the edited story, and the length the FIB records for it.
 
+mod anchors;
 mod comments;
 mod review;
 mod rows;
@@ -285,20 +286,7 @@ impl RevisionEditor {
     /// fields and no drawing, note mark, page number character or edge of
     /// another range.
     pub(crate) fn story_range_is_free(&self, start: u32, end: u32) -> Result<bool> {
-        let mut depth = 0u32;
-        for (cp, unit) in (start..end).zip(read_units(&self.word, &self.pieces, start, end)?) {
-            match unit {
-                0x13 => depth += 1,
-                0x15 if depth > 0 => depth -= 1,
-                // Word keeps the target of a link or page reference in a
-                // character of its field. It goes with the whole field.
-                0x01 if depth > 0 && self.is_field_data(cp)? => {},
-                0x01 | 0x02 | 0x05 | 0x08 => return Ok(false),
-                0x00 | 0x03 | 0x04 | 0x14 | 0x15 if depth == 0 => return Ok(false),
-                _ => {},
-            }
-        }
-        Ok(depth == 0
+        Ok(self.safe_markers(start, end, false)?
             && !self.cp_tables.iter().any(|t| {
                 t.index != PLCFFLD_MOM
                     && !super::advisory::is_advisory(t.index)
@@ -698,6 +686,26 @@ impl RevisionEditor {
             return Err(corrupted("the text holds an anchored range"));
         }
         let mut output = StoryText::default();
+        self.capture_text(&mut output, start, end)?;
+        for slot in [StorySlot::Footnote, StorySlot::Header, StorySlot::Endnote] {
+            let (first, limit) = self.story_range(slot as usize)?;
+            if start < first || end > limit {
+                continue;
+            }
+            if let Some(table) = parse_cp_table(&self.word, &self.table, slot.fields(), 2)? {
+                for (cp, record) in table.cps.iter().zip(table.records.chunks_exact(2)) {
+                    let cp = first + cp;
+                    if start <= cp && cp < end {
+                        output.fields.push((cp - start, [record[0], record[1]]));
+                    }
+                }
+            }
+        }
+        Ok(output)
+    }
+
+    fn capture_text(&self, output: &mut StoryText, start: u32, end: u32) -> Result<()> {
+        let base = output.len()?;
         let text = self.decode_text_range(start, end)?;
         let mut begin = start;
         for (cp, unit) in (start..end).zip(text.encode_utf16()) {
@@ -716,22 +724,8 @@ impl RevisionEditor {
                 begin = cp + 1;
             }
         }
-        output.closed = begin - start;
-        for slot in [StorySlot::Footnote, StorySlot::Header, StorySlot::Endnote] {
-            let (first, limit) = self.story_range(slot as usize)?;
-            if start < first || end > limit {
-                continue;
-            }
-            if let Some(table) = parse_cp_table(&self.word, &self.table, slot.fields(), 2)? {
-                for (cp, record) in table.cps.iter().zip(table.records.chunks_exact(2)) {
-                    let cp = first + cp;
-                    if start <= cp && cp < end {
-                        output.fields.push((cp - start, [record[0], record[1]]));
-                    }
-                }
-            }
-        }
-        Ok(output)
+        output.closed = base + begin - start;
+        Ok(())
     }
 
     /// Remove a header or note document when none of its parts has text, with

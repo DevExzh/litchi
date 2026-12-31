@@ -118,7 +118,7 @@ impl Docx {
             review || !stories.is_empty(),
             stories,
             budget,
-            Some(&source),
+            (None, Some(&source)),
         )
     }
 
@@ -181,24 +181,27 @@ impl Docx {
             false,
             Vec::new(),
             budget.unwrap_or(usize::MAX),
-            None,
+            (None, None),
         )
         .map(Some)
     }
 
     // Keep the OPC graph publication shared across the different edit closures.
     #[inline(never)]
-    fn publish_parts(
+    pub(super) fn publish_parts(
         &self,
         (before, after): (Arc<Vec<u8>>, Arc<Vec<u8>>),
         operations: usize,
         review: bool,
         stories: Vec<StoryEdit>,
         budget: usize,
-        pending: Option<&litchi_docx::document::Snapshot>,
+        (graph, pending): (
+            Option<litchi_docx::opc::Edit>,
+            Option<&litchi_docx::document::Snapshot>,
+        ),
     ) -> Result<Commit> {
-        // Pending deletions still own their content. Promote a source
-        // only when an edit actually discards an object or note reference.
+        // Pending deletions still own their content. A copy has already
+        // prepared its new parts and can only add anchors.
         let released_stories: Vec<_> = stories
             .iter()
             .filter(|part| released(&part.before, &part.after))
@@ -206,8 +209,8 @@ impl Docx {
             .collect();
         // Native removals have already established the loss and tried
         // their committed XML. Only a pending edit needs that work here.
-        let release =
-            pending.is_none() || !released_stories.is_empty() || released(&before, &after);
+        let release = graph.is_none()
+            && (pending.is_none() || !released_stories.is_empty() || released(&before, &after));
         if release
             && stories.is_empty()
             && let Some(source) = pending
@@ -229,7 +232,8 @@ impl Docx {
         let mut cleanup = None;
         let next = match self.owner() {
             DocxOwner::Source(package)
-                if !release
+                if graph.is_none()
+                    && !release
                     && self.signature()
                         != crate::format::signature::Signature::RemovalAuthorized =>
             {
@@ -249,20 +253,12 @@ impl Docx {
                 }
                 self.adopt_source_package(package.with_prepared_topology(changed)?)?
             },
-            owner => {
-                let package =
-                    if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
-                        self.unsigned_package()?
-                    } else {
-                        match owner {
-                            DocxOwner::Eager(package) => package.clone(),
-                            DocxOwner::Source(source) => self.promoted(source)?,
-                        }
-                    };
+            _ => {
+                let package = self.property_package()?;
                 if !review {
                     package.check_document_edit_policy()?;
                 }
-                let mut edit = package.edit_opc();
+                let mut edit = graph.unwrap_or_else(|| package.edit_opc());
                 let main = edit.package().main_document_part()?.partname().clone();
                 if before != after {
                     edit.package_mut()

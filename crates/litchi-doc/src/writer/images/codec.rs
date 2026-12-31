@@ -178,11 +178,11 @@ fn write_picf(out: &mut Vec<u8>, picture: &Picture, lcb: u32) {
 
 /// Append the `OfficeArtSpContainer` describing the inline picture shape.
 ///
-/// The shape is a picture frame whose single `pib` property references the
+/// The shape is a picture frame whose `pib` property references the
 /// BSE that follows inside the same drawing block. Inline pictures carry an
 /// empty `ClientAnchor` record, as Word writes for 0x0001-anchored pictures.
-fn write_shape_container(out: &mut Vec<u8>, shape_id: u32) {
-    let container_payload_len = SHAPE_CONTAINER_LEN - RECORD_HEADER_LEN as u32;
+fn write_shape_container(out: &mut Vec<u8>, shape_id: u32, alt: &str, crop: [i32; 4], extra: u32) {
+    let container_payload_len = SHAPE_CONTAINER_LEN - RECORD_HEADER_LEN as u32 + extra;
 
     write_record_header(
         out,
@@ -201,10 +201,22 @@ fn write_shape_container(out: &mut Vec<u8>, shape_id: u32) {
     );
     out.extend_from_slice(&shape_id.to_le_bytes());
     out.extend_from_slice(&(SP_FLAG_HAVE_ANCHOR | SP_FLAG_HAVE_SHAPE_TYPE).to_le_bytes());
-    // OfficeArtOPT: pib referencing the adjacent BSE (1-based index).
-    write_record_header(out, VERSION_OPT, 1, RECORD_OPT, OPT_PAYLOAD_LEN);
+    // OfficeArtOPT properties are sorted by id, with complex data last.
+    let count = 1 + crop.iter().filter(|v| **v != 0).count() as u16 + u16::from(!alt.is_empty());
+    write_record_header(out, VERSION_OPT, count, RECORD_OPT, OPT_PAYLOAD_LEN + extra);
+    for (id, edge) in [(0x100u16, 1), (0x101, 3), (0x102, 0), (0x103, 2)] {
+        if crop[edge] != 0 {
+            out.extend(id.to_le_bytes());
+            out.extend(crop[edge].to_le_bytes());
+        }
+    }
     out.extend_from_slice(&OPT_PIB_BLIP_INDEX.to_le_bytes());
     out.extend_from_slice(&OPT_PIB_FIRST_BSE.to_le_bytes());
+    if !alt.is_empty() {
+        out.extend(0xc381u16.to_le_bytes()); // wzDescription
+        out.extend((OPT_PAYLOAD_LEN + extra - u32::from(count) * 6).to_le_bytes());
+        out.extend(alt.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
     // OfficeArtClientAnchor: empty for inline pictures.
     write_record_header(
         out,
@@ -315,6 +327,25 @@ pub(crate) fn write_picture_block(
     out: &mut Vec<u8>,
     limits: ImageLimits,
 ) -> Result<(), WriteError> {
+    write_inline_block(picture, shape_id, "", [0; 4], out, limits)
+}
+
+/// Crop edges are signed 16.16 fractions in left, top, right, bottom order.
+pub(crate) fn write_inline_block(
+    picture: &Picture,
+    shape_id: u32,
+    alt: &str,
+    crop: [i32; 4],
+    out: &mut Vec<u8>,
+    limits: ImageLimits,
+) -> Result<(), WriteError> {
+    let description = if alt.is_empty() {
+        0
+    } else {
+        8 + alt.encode_utf16().count() * 2
+    };
+    let extra = u32::try_from(description + 6 * crop.iter().filter(|v| **v != 0).count())
+        .map_err(|_| WriteError::InvalidData("DOC picture description is too long".to_owned()))?;
     let blip_record_len = picture_blip(picture)?.wire_len()?;
     let bse_payload_len = u32::try_from(BSE_HEADER_LEN)
         .ok()
@@ -326,11 +357,12 @@ pub(crate) fn write_picture_block(
     let lcb = u32::try_from(PICF_HEADER_LEN)
         .ok()
         .and_then(|value| value.checked_add(SHAPE_CONTAINER_LEN))
+        .and_then(|value| value.checked_add(extra))
         .and_then(|value| value.checked_add(RECORD_HEADER_LEN as u32))
         .and_then(|value| value.checked_add(bse_payload_len))
         .ok_or_else(|| WriteError::InvalidData("DOC picture block exceeds u32".to_string()))?;
     write_picf(out, picture, lcb);
-    write_shape_container(out, shape_id);
+    write_shape_container(out, shape_id, alt, crop, extra);
     write_bse_with_embedded_blip(out, picture, limits)?;
 
     let actual = out
