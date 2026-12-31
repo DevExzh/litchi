@@ -100,3 +100,21 @@ impl super::Segments {
         Ok(kept)
     }
 }
+
+// The picture reader records one unknown-syntax marker for the entire
+// starred \picprop group even when it also read the shape properties.
+// Only those markers may disappear with their enclosing pictures.
+pub(super) fn removed_picture_properties(before: &Package, after: &Package) -> usize {
+    let properties = |package: &Package| {
+        package
+            .pictures()
+            .iter()
+            .filter(|picture| picture.shape_properties.is_some())
+            .count()
+    };
+    if before.pictures().len() > after.pictures().len() {
+        properties(before).saturating_sub(properties(after))
+    } else {
+        0
+    }
+}

@@ -854,30 +854,37 @@ fn inherited_runs_keep_the_original_paragraph_splice() {
 
 #[test]
 fn an_object_before_a_deleted_mark_never_leaves_its_visible_paragraph() {
-    let picture = r"{\pict\pngblip\picw1\pich1\picwgoal20\pichgoal20 89504e470d0a1a0a}";
-    let note = r"{\super\chftn{\footnote\pard\plain {\super\chftn} Kept note}}";
-    for (object, kept) in [(picture, "89504e47"), (note, "Kept note")] {
-        let source = format!(
-            r"{{\rtf1\ansi{{\*\revtbl{{Unknown;}}{{Author;}}}}\pard Aa\par\pard {object}{{\deleted\revauthdel1\par}}\pard Bb\par\pard Cc\par}}"
-        );
-        let file = open_bytes(source.as_bytes()).unwrap();
-        let mut remove = BatchItem::new("remove");
-        remove.path = Some("/body/p[2]".into());
-        let mut mov = BatchItem::new("move");
-        mov.path = Some("/body/p[2]".into());
-        mov.after = Some("/body/p[3]".into());
-        for (item, removes) in [(remove, true), (mov, false)] {
-            // Either the object goes with its paragraph or nothing changes.
-            let Ok(edited) = file.apply(&item) else {
-                continue;
-            };
-            let bytes = edited.file().to_bytes().unwrap();
-            let text = String::from_utf8_lossy(&bytes);
-            let object_at = text.find(kept);
-            if removes {
-                assert_eq!(object_at, None, "{text}");
-            } else {
-                assert!(object_at.unwrap() > text.find("Cc").unwrap(), "{text}");
+    let row = r"\trowd\cellx2000\pard\intbl Cell\cell\row";
+    let mark = r"{\deleted\revauthdel1\par}";
+    for object in [
+        r"{\pict\pngblip\picw1\pich1\picwgoal20\pichgoal20 89504e470d0a1a0a}",
+        r"{\*\shppict{\pict{\*\picprop\shplid1025{\sp{\sn shapeType}{\sv 75}}}\pngblip 89504e470d0a1a0a}}",
+        r"{\super\chftn{\footnote\pard\plain {\super\chftn} Kept note}}",
+        r#"{\field{\*\fldinst QUOTE "quoted"}{\fldrslt quoted}}"#,
+        r"{\mmath{\*\moMath {\mr x}}}",
+    ] {
+        for (before, prefix) in [("", "Aa\n"), (row, "Aa\nCell\n")] {
+            let head =
+                format!(r"{{\rtf1\ansi{{\*\revtbl{{Unknown;}}{{Author;}}}}\pard Aa\par{before}");
+            let joined = format!(r"\pard {object}{mark}\pard Bb\par");
+            let last = r"\pard Cc\par";
+            let source = format!("{head}{joined}{last}}}");
+            let file = open_bytes(source.as_bytes()).unwrap();
+            let mut remove = BatchItem::new("remove");
+            remove.path = Some("/body/p[2]".into());
+            let mut mov = BatchItem::new("move");
+            mov.path = remove.path.clone();
+            mov.after = Some("/body/p[3]".into());
+            for (item, tail, expected) in [
+                (remove, String::new(), "Cc\n"),
+                (mov, joined.clone(), "Cc\nBb\n"),
+            ] {
+                check(&file, item.clone(), &format!("{prefix}{expected}"));
+                assert_eq!(
+                    file.apply(&item).unwrap().file().to_bytes().unwrap(),
+                    format!("{head}{last}{tail}}}").as_bytes(),
+                    "{source}"
+                );
             }
         }
     }
@@ -907,3 +914,21 @@ fn a_deleted_field_and_a_deleted_mark_before_a_table_survive_paragraph_moves() {
     let xml = std::str::from_utf8(&part).unwrap();
     assert!(!xml.contains("instrText") && xml.contains("<w:delText>77</w:delText>"));
 }
+
+#[test]
+fn consecutive_deleted_marks_keep_the_first_object_with_its_text() {
+    let mark = r"{\deleted\par}";
+    let picture = r"{\pict\pngblip 89504e470d0a1a0a}";
+    for lead in ["", r"\pard "] {
+        let first = format!(r"{lead}{picture}{mark}{mark}\pard First\par");
+        let src = format!(r"{{\rtf1\ansi{first}\pard Second\par}}");
+        let file = open_bytes(src.as_bytes()).unwrap();
+        assert_eq!(
+            file.remove("/body/p[1]").unwrap().to_bytes().unwrap(),
+            br"{\rtf1\ansi\pard Second\par}"
+        );
+    }
+}
+
+#[path = "rtf_edit_positions/row_marks.rs"]
+mod row_marks;

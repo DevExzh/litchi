@@ -75,6 +75,8 @@ pub enum Kind {
     Equation,
     /// An inline or floating picture of a paragraph.
     Picture,
+    /// An embedded or linked object field.
+    Ole,
     /// A main-story tracked text or formatting range.
     Revision,
     /// A stored legacy text, check box or drop-down form field.
@@ -124,6 +126,7 @@ impl Kind {
             Self::Shape => "shape",
             Self::Equation => "equation",
             Self::Picture => "picture",
+            Self::Ole => "ole",
             Self::Revision => "revision",
             Self::FormField => "formfield",
         }
@@ -132,9 +135,9 @@ impl Kind {
     /// Whether the kind is one of the main-story structure kinds the generic
     /// views list. The parts and marks (styles, numbering, hyperlinks,
     /// bookmarks, fields, sections, tab stops, text boxes and shapes) are
-    /// reached by path and query only, so every view stays as it was.
+    /// reached by path and query only, alongside the structural kinds.
     pub(crate) const fn is_structural(self) -> bool {
-        (self as u8) <= (Self::Comment as u8)
+        (self as u8) <= (Self::Comment as u8) || matches!(self, Self::Ole)
     }
 }
 
@@ -173,6 +176,7 @@ impl ElementKind for Kind {
             "break" | "br" | "pagebreak" => Some(Self::Break),
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
+            "embed" | "object" | "ole" | "oleobject" => Some(Self::Ole),
             "picture" | "img" | "image" => Some(Self::Picture),
             "revision" => Some(Self::Revision),
             "formfield" => Some(Self::FormField),
@@ -214,6 +218,7 @@ impl ElementKind for Kind {
             Self::Shape => "shape",
             Self::Equation => "equation",
             Self::Picture => "picture",
+            Self::Ole => "ole",
             Self::Revision => "revision",
             Self::FormField => "formfield",
         }
@@ -647,6 +652,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
         Kind::Break,
         Kind::Equation,
         Kind::Picture,
+        Kind::Ole,
     ],
     identities: &[],
     paths: &[
@@ -1091,6 +1097,16 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         SHAPE,
         EQUATION,
         PICTURE,
+        element(
+            Kind::Ole,
+            "ole",
+            &["embed", "object", "ole", "oleobject"],
+            &[Kind::Paragraph],
+            &[],
+            &[],
+            &["/body/p[N]/ole[M]"],
+            super::ole::PROPS,
+        ),
         REVISION,
         FORM_FIELD,
         table::COLUMN,
@@ -1109,7 +1125,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "DOC EQ fields as `equation` nodes",
             reason: "legacy EQ field equations are read as fields, not projected as equation nodes",
         },
-        element_gap("ole", "DOC embedded objects as `ole` nodes"),
         element_gap("watermark", "the DOC header WordArt watermark"),
         GapSpec {
             subject: Subject::ElementWire("sdt"),
@@ -1234,6 +1249,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "ole",
     "picture",
     "comment",
     "comments",

@@ -10,6 +10,8 @@
 //! reparsed with the source's open policy and compared with the source on
 //! every retained story before it is published.
 
+mod nested;
+use nested::nested_matches;
 mod story;
 pub(super) use story::header_text;
 
@@ -33,10 +35,8 @@ pub(super) fn supports(operations: &[Operation]) -> bool {
         && operations.iter().all(|operation| {
             matches!(
                 operation,
-                Operation::TableCellText { path, .. } if path.nested.is_empty()
-            ) || matches!(
-                operation,
-                Operation::HeaderFooterText { .. }
+                Operation::TableCellText { .. }
+                    | Operation::HeaderFooterText { .. }
                     | Operation::NoteText { .. }
                     | Operation::AnnotationText { .. }
             )
@@ -83,12 +83,10 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             continue;
         }
         let (story, after) = match operation {
+            Operation::TableCellText { path, after, .. } if !path.nested.is_empty() => {
+                (super::table::inner::story(source, path), after.as_str())
+            },
             Operation::TableCellText { path, after, .. } => {
-                if !path.nested.is_empty() {
-                    return Err(Error::unsupported_source(
-                        "nested table cells have no exact source provenance",
-                    ));
-                }
                 let key = (
                     path.root.table_index,
                     path.root.row_index,
@@ -669,6 +667,7 @@ pub(super) fn encode_text(text: &str, paragraphs: bool, output: &mut Vec<u8>) ->
 #[derive(Default)]
 struct Overrides<'a> {
     cells: HashMap<(usize, usize, usize), &'a str>,
+    nested: HashMap<usize, &'a str>,
     moved_fields: Vec<usize>,
     stories: HashMap<(usize, usize, usize), &'a str>,
     notes: HashMap<usize, &'a str>,
@@ -689,6 +688,13 @@ impl<'a> Overrides<'a> {
                         ),
                         after.as_str(),
                     );
+                },
+                Operation::TableCellText { path, after, .. } => {
+                    if let Some(mark) =
+                        super::table::inner::story(source, path).and_then(|c| c.terminator)
+                    {
+                        overrides.nested.insert(mark, after);
+                    }
                 },
                 Operation::HeaderFooterText { target, after, .. } => {
                     if let Some(story) =
@@ -757,17 +763,18 @@ pub(super) fn verify_cell(
     verify(source, candidate, &targets)
 }
 
-fn same_cell_format(
+pub(super) fn same_cell_format(
     source: &Package,
     candidate: &Package,
     (t, r, c): crate::model::provenance::CellKey,
+    dest: usize,
     count: usize,
 ) -> bool {
     (0..count).all(|i| {
         let Some(a) = source.cell_paragraph(t, r, c, i) else {
             return false;
         };
-        let Some(b) = candidate.cell_paragraph(t, r, c, i) else {
+        let Some(b) = candidate.cell_paragraph(t, r, dest, i) else {
             return false;
         };
         a.format().raw() == b.format().raw()
@@ -812,9 +819,11 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
                                 source,
                                 candidate,
                                 (table_index, row_index, cell_index),
+                                cell_index,
                                 left.paragraphs().len(),
                             )))
                     || left.nested_tables().len() != right.nested_tables().len()
+                    || (!overrides.nested.is_empty() && !nested_matches(left, right, overrides))
                     || left.right_boundary() != right.right_boundary()
                     || left.merge() != right.merge()
                 {

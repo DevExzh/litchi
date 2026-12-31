@@ -118,6 +118,7 @@ impl Story {
 #[derive(Clone)]
 pub(crate) enum Item<'f> {
     Picture(Arc<super::objects::Picture>),
+    Ole(Arc<super::ole::Object>),
     Revision(Arc<litchi_doc::Revision>),
     FormField(Arc<litchi_doc::LegacyFormField>),
     /// The root, the body or the comment collection.
@@ -603,6 +604,7 @@ impl<'f> Node<'f> {
             },
             Item::Hyperlink(link) => (spec::HYPERLINK_PROPS, NodeProps::Hyperlink { doc, link }),
             Item::Bookmark(bookmark) => (spec::BOOKMARK_PROPS, NodeProps::Bookmark(bookmark)),
+            Item::Ole(obj) => (super::ole::PROPS, NodeProps::Ole(obj)),
             Item::Picture(pic) => (spec::PICTURE_PROPS, NodeProps::Picture(pic)),
             Item::FormField(form) => (spec::FORM_PROPS, NodeProps::FormField(form)),
             Item::Revision(rev) => {
@@ -640,6 +642,7 @@ impl<'f> Node<'f> {
 pub(crate) enum NodeProps<'a> {
     Document(&'a Doc),
     Picture(&'a super::objects::Picture),
+    Ole(&'a super::ole::Object),
     Revision(&'a Doc, &'a litchi_doc::Revision),
     FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
@@ -865,6 +868,7 @@ impl<'a> NodeProps<'a> {
             Self::Tab(stop) => super::marks::tab_value(stop, index),
             Self::Break(mark) => super::marks::break_value(mark, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
+            Self::Ole(obj) => obj.value(index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),
             Self::FormField(form) => super::objects::form_value(form, index),
             Self::Revision(doc, rev) => super::objects::revision_value(doc, rev, index),
@@ -926,9 +930,12 @@ impl<'f> Project<'f> for Node<'f> {
                 Kind::Comments => self.doc.reader()?.comment_count(),
                 _ => Children::of(self).count(),
             },
-            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => self
-                .native_paragraph()?
-                .map_or(0, |p| super::tracked::run_count(self.doc, p)),
+            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
+                match self.native_paragraph()? {
+                    Some(p) => super::tracked::run_count(self.doc, p) + super::ole::count(self, p)?,
+                    None => 0,
+                }
+            },
             Item::Run { .. } | Item::Column(..) => 0,
             Item::Table(table) => table.row_count()?,
             Item::Row(row) => row.cell_count()?,
@@ -946,6 +953,7 @@ impl<'f> Project<'f> for Node<'f> {
             | Item::Break(..)
             | Item::TextBox(_)
             | Item::Shape(_)
+            | Item::Ole(_)
             | Item::Picture(_)
             | Item::Revision(..)
             | Item::FormField(_)
