@@ -2298,7 +2298,7 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     saw_content_before_selector = true;
-                    Self::append_style_name(&mut name, &decoded, &mut name_complete);
+                    self.append_style_text(&mut name, &decoded, &mut name_complete);
                 },
                 Some(Token::Control(ControlWord::Unicode(first))) if !name_complete => {
                     saw_content_before_selector = true;

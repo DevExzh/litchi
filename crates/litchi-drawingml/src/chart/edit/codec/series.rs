@@ -354,10 +354,28 @@ impl Update<'_> {
                     } else {
                         None
                     };
+                    let alternate = if negative
+                        && parent == ser
+                        && invert != Some(false)
+                        && matches!(family, b"barChart" | b"bar3DChart")
+                        && matches!(change, F::PointLine(..))
+                    {
+                        self.negative_fill(ser)?
+                    } else {
+                        None
+                    };
+                    // Expanding an empty shape twice would overlap the two insertions.
+                    let template =
+                        template.filter(|&i| alternate.is_none() || !self.doc.node(i).is_empty());
                     point.new = Some(point::NewPoint {
                         index,
                         before: if slice { None } else { before },
-                        invert,
+                        invert: if alternate.is_some() {
+                            Some(false)
+                        } else {
+                            invert
+                        },
+                        alternate,
                         template,
                         target: (parent != ser).then_some(parent),
                     });
@@ -685,6 +703,11 @@ impl Update<'_> {
                 } else {
                     drawing
                 };
+                if tag == "spPr"
+                    && let Some(fill) = point.new.as_ref().and_then(|p| p.alternate.as_deref())
+                {
+                    body.insert_str(0, fill);
+                }
                 body = if body.is_empty() && matches!(tag, "prstDash" | "symbol" | "size") {
                     self.leaf(prefix, tag, &attributes)
                 } else {

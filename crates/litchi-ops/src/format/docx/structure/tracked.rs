@@ -26,6 +26,7 @@ use std::collections::HashSet;
 pub(in crate::format::docx) mod change;
 mod deletion;
 mod mark;
+pub(in crate::format::docx) mod table;
 
 pub(in crate::format::docx) struct Insertion<'a> {
     pub(in crate::format::docx) props: Props<'a>,
