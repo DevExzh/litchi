@@ -5,7 +5,7 @@ use super::{Docx, DocxEditor, Node, marks::MarkValue, node::Value, write::Commit
 use crate::{Code, Error, Result, props::Props, registry::Operation, value::Scalar};
 use litchi_docx::revision::{
     Reader, RevisionType as R,
-    authoring::{Disposition, content_splices},
+    authoring::{Disposition, content_splices_with_boxes},
 };
 use quick_xml::name::ResolveResult;
 use std::{
@@ -14,10 +14,12 @@ use std::{
     sync::Arc,
 };
 
+pub(super) mod boxes;
 mod bulk;
 pub(super) mod selection;
 pub(super) mod stories;
 mod structural;
+pub(super) use structural::tables::Grid;
 fn unsupported(message: &'static str) -> Error {
     super::element::refusal(message)
 }
@@ -59,7 +61,12 @@ impl Docx {
             }
         }
         let review = accept.is_some() && !nodes.is_empty();
-        let mut bulk = bulk::Review::new(self, props, all, warnings);
+        let mut bulk = bulk::Review::new(
+            self,
+            props,
+            all,
+            warnings.filter(|_| all || nodes.len() > 1),
+        );
         self.publish_stories(
             editor,
             budget,
@@ -77,19 +84,38 @@ impl Docx {
                         p.document()?.part().xml_bytes() == before.as_slice()
                     },
                 };
+                let origin = litchi_core::xml::ReaderOrigin::of(before);
                 let physical = if matches_source {
                     None
                 } else {
                     let mut raw = Reader::new(limits.revisions_value()).main_xml(before)?;
                     raw.retain(|r| !r.is_historical());
                     let visible = super::objects::revisions(self)?;
+                    bulk.boxes = boxes::possible(before, &raw);
+                    if bulk.boxes {
+                        let active = boxes::active(before, &raw)?;
+                        raw.retain(|r| {
+                            let Some(at) = r.source_offset().and_then(|n| origin.offset(n as u64))
+                            else {
+                                return false;
+                            };
+                            let keep = active.binary_search(&(at as u32)).is_ok();
+                            if !keep && all {
+                                bulk.hidden.push(at);
+                            }
+                            keep
+                        });
+                    }
                     if raw.len() != visible.len()
                         || !raw.iter().zip(visible).all(|(r, v)| {
                             r.revision_type() == v.revision_type()
                                 && r.id() == v.id()
                                 && r.author() == v.author()
                                 && r.date() == v.date()
-                                && r.text() == v.text()
+                                // An enclosing run contributes both stories to the raw
+                                // text but only the active copy to the projection. Its
+                                // physical offset was proved by branch selection above.
+                                && (r.text() == v.text() || bulk.boxes && r.contains_text_box())
                                 && r.original_numbering() == v.original_numbering()
                         })
                     {
@@ -100,7 +126,6 @@ impl Docx {
                     Some(raw)
                 };
                 let mut selected = HashMap::with_capacity(nodes.len());
-                let origin = litchi_core::xml::ReaderOrigin::of(before);
                 for node in nodes {
                     let Value::Mark(mark) = &node.value else {
                         return Err(unsupported("expected a revision"));
@@ -138,6 +163,24 @@ impl Docx {
                 };
                 Ok((after, stories))
             },
+        )
+    }
+
+    pub(super) fn review_table(
+        &self,
+        xml: &Arc<Vec<u8>>,
+        selected: &HashMap<usize, R>,
+        accept: bool,
+        budget: usize,
+    ) -> Result<Arc<Vec<u8>>> {
+        structural::apply(
+            self,
+            xml,
+            selected,
+            &HashSet::new(),
+            accept,
+            Vec::new(),
+            &mut bulk::Trial::new(budget),
         )
     }
 
@@ -183,12 +226,13 @@ impl Docx {
             } else {
                 Disposition::Reject
             };
-            let result = content_splices(
+            let result = content_splices_with_boxes(
                 before,
                 &content,
                 moves,
                 action,
                 limits.tracked_revisions_value(),
+                &trial.boxes,
             );
             let owner = if moves {
                 "tracked move"

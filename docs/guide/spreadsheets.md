@@ -18,8 +18,15 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
-In XLS, you can change or remove any cell in a shared formula. The other
-cells keep their formulas. To replace an array or a what-if data table
+In XLS and XLSB, you can change or remove one cell in a shared formula.
+The other cells keep their formulas, even in shared columns with more
+than 255 cells.
+
+In XLS, when you shift cells through a shared formula, surviving formulas
+follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
+for that reference.
+
+In XLS and XLSB, to replace an array or a what-if data table
 with ordinary values or formulas, select its entire output range, such as
 `/Sheet1/C4:C7`. Use the same range to clear or remove the results.
 Selecting only part of the group reports the range to use.
@@ -158,6 +165,25 @@ a sheet that supplies data to a chart on another sheet. To duplicate a sheet
 that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
 
+Inserting a blank row or column inside a merged range extends the merge.
+Removing a covered line shortens it. Unmerge the cells first if the edit
+would separate the top-left cell from the rest of the merge. Sheets padded
+to the grid limit use the trailing blank rows or columns to make room.
+If the last line contains data, clear or move that data first.
+
+Cell notes move with their cells. When a note has a saved position, litchi
+uses the visible row heights or column widths to shift its caption.
+Hidden and filtered lines take up no space when moved or removed.
+If a size cannot be determined, set an explicit height or width first.
+Removing a row or column also removes pictures, shapes and groups anchored
+in it. The CLI and batch results identify the removed drawings by path or
+anchor cell in a warning.
+
+When a row or column removal deletes the entire input of a cell formula,
+litchi replaces that reference with `#REF!`. For example, deleting row 2
+changes `IFERROR([.B2];0)` to `IFERROR([.#REF!];0)`. A range with surviving
+cells shrinks to cover those cells.
+
 Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
@@ -196,6 +222,26 @@ outer groups before their children and add `!` after a collapsed group.
 For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
+
+## Moving and removing XLS sheets
+
+A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
+endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
+Mar leaves Jan’s former neighbour at the start of the range. Removing an
+endpoint also shortens the range.
+
+Removing a sheet turns a reference to that sheet alone into `#REF!`.
+In a surviving chart, Excel replaces each lost value or category range
+with one point of value 1 and linked text with `#REF!`, keeping typed labels.
+Internal hyperlinks keep their destination text. Excel can follow them
+again if you recreate the sheet. A local name used by a surviving formula
+becomes a workbook name. If a workbook name already has that spelling,
+the formula uses its definition. Other local names disappear with the sheet.
+
+Use Excel for removals involving pivot connections, embedded objects,
+shared drawing resources or a VBA project. Unlock the workbook structure
+before changing the tab order. If Excel is tracking changes, stop sharing
+the workbook in Excel before removing a sheet.
 
 ## XLS worksheet tables
 
@@ -290,6 +336,18 @@ Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
 to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
+
+## Moving XLSX sheets
+
+`SUM(Jan:Mar!A1)` includes every sheet from Jan through Mar in tab order.
+With Jan, Feb and Mar in that order, moving Jan after Mar changes the
+formula to `SUM(Feb:Mar!A1)`. Moving Mar before Jan instead gives
+`SUM(Jan:Feb!A1)`. Swapping Jan and Mar keeps both endpoints.
+
+Inserting a sheet between the endpoints includes it in the range.
+Removing an endpoint shortens the range to the remaining sheets.
+Excel recalculates changed ranges when it opens the workbook.
+New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
 
 ## Shifting XLSX cells
 
@@ -397,21 +455,30 @@ clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 
 ## Editing sheets and formulas in XLSB
 
-Adding, moving, swapping or removing a sheet and deleting an ordinary
-formula cell discard Excel’s optional calculation chain. Rebuilding the chain
-alone does not recalculate cached results. Deleting a formula also requests
-a full calculation when Excel next opens the workbook, even if it had no
-chain. Deleting a value cell keeps the chain.
-Shared formulas, array formulas and data tables still block cell removal.
+For an array in C4:C7, select `/Sheet1/C4:C7` or a larger range containing
+all four cells. Use `clear=true` to keep cell formats or `remove` to delete
+the selected cells. An ordinary `formula` or `value` replaces the group
+with individual cells. The same rule applies to the output of a what-if
+table. Each batch command and each import must cover the whole output.
+
+Changing formulas or removing a group discards Excel’s optional calculation
+chain. Excel recalculates on opening the workbook. Removing a plain value
+keeps the chain. Adding, moving, swapping or removing a sheet discards it.
+
+A dump writes the cells individually and warns about array ranges and
+what-if tables that it cannot recreate.
 
 Moving or swapping sheets preserves VBA modules. To add or remove a sheet
 in a workbook with VBA, use Excel so it can update the sheet modules.
 Connections, the data model, slicers and timelines can stay in place when
 you insert or reorder sheets.
 
-Removing a sheet also removes its own printer settings, notes and simple
-drawings, including charts with no further dependencies. If another sheet
-uses one of those parts or the sheet owns a table, detach it in Excel first.
+Removing a sheet also removes its own printer settings, notes, pictures
+and simple charts. Pictures and printer settings used by another sheet stay
+in the workbook. You can remove a sheet with an unreferenced table, including
+a table backed by a query. The workbook keeps its connections. Use Excel
+for standalone queries, connections with cell parameters and tables that
+other formulas still use.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
@@ -422,8 +489,11 @@ endpoint shortens the span to the remaining tabs. Excel recalculates affected re
 Removing a sheet leaves references to its cells in formulas and workbook
 names as `#REF!`, with the original addresses. Unused local names and print
 areas disappear with the sheet. A local name still needed by a formula
-becomes a workbook name if its spelling is available. Redirect chart
-formulas and internal hyperlinks before removing their target sheet.
+becomes a workbook name if its spelling is available. If a workbook name
+already has that spelling, the formula uses the existing workbook definition.
+Internal hyperlinks keep their original destination text, so a link to a
+deleted sheet stops working. Redirect chart formulas before removing their
+target sheet.
 
 An XLSB dump warns when a formula needs sheet links or defined names that
 replay cannot create. It keeps the cached value when available.

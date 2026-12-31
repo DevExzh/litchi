@@ -37,8 +37,8 @@ pub(crate) use model::{
 };
 
 pub(crate) use codec::{
-    EscherBuilder, append_dg_container_with_charts_and_groups, build_client_textbox,
-    build_client_textbox_formatted_with_interactions, build_dgg_container,
+    EscherBuilder, append_background, append_dg_container_with_charts_and_groups,
+    build_client_textbox, build_client_textbox_formatted_with_interactions, build_dgg_container,
     create_blank_dg_container, create_dg_container_with_shapes, create_group_member_container,
     interaction_data,
 };

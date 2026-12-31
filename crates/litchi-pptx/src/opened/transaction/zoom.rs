@@ -1,5 +1,5 @@
 //! Edit a slide zoom and its linked fallback in one package transaction.
-use super::{Edit, Working, invalid, links::escape_attribute, picture::unqualified_value};
+use super::{Edit, Working, invalid, links::escape_attribute, model3d, picture::unqualified_value};
 use crate::{
     Error, Result,
     opened::xml,
@@ -119,9 +119,44 @@ fn patch(
     change: &Change,
     jump: Option<&Jump>,
     image: Option<&str>,
+    model: Option<(&crate::model3d::Change, Option<(&str, crate::model3d::Fit)>)>,
     edits: &mut Vec<(Range<usize>, Vec<u8>)>,
 ) -> Result<()> {
     use Tag::*;
+    let refused = |key| {
+        if model.is_some() {
+            model3d::refused(key)
+        } else {
+            refused(key)
+        }
+    };
+    // Office saves a neutral orientation either as an empty rot or by
+    // omitting it between scale and postTrans.
+    let has_rotation = site.tags.iter().any(|(tag, _)| *tag == Rotation);
+    if !has_rotation
+        && let Some((change, _)) = model
+        && change.rotation.iter().flatten().any(|&v| v != 0)
+    {
+        let at = site.rotation_at.ok_or_else(|| refused("rotation"))?;
+        let [x, y, z] = change.rotation.map(Option::unwrap_or_default);
+        let uri = crate::model3d::GRAPHIC_URI;
+        edits.push((
+            at..at,
+            format!(r#"<m:rot xmlns:m="{uri}" ax="{x}" ay="{y}" az="{z}"/>"#).into_bytes(),
+        ));
+    }
+    if let Some((change, _)) = model
+        && change.alt == Some(None)
+    {
+        for (tag, span) in &site.tags {
+            if matches!(tag, Name | PicName)
+                && let Some((_, _, range)) =
+                    super::picture::unqualified_attribute(&xml[span.clone()], b"descr")
+            {
+                edits.push((span.start + range.start..span.start + range.end, Vec::new()));
+            }
+        }
+    }
     let mut set = |tag: Tag, key: &[u8], value: &str, prop: &'static str| -> Result<()> {
         let span = &site
             .tags
@@ -156,15 +191,48 @@ fn patch(
         }
         Ok(())
     };
+    if let Some((model, asset)) = model {
+        let [_, _, w, h] = site.frame.bounds;
+        let width = change.bounds[2].unwrap_or(w);
+        let height = change.bounds[3].unwrap_or(h);
+        let old = site.model.as_ref().and_then(|m| m.viewport);
+        if let Some(viewport) = crate::model3d::resize_viewport(old, [w, h], [width, height])? {
+            set(Viewport, b"viewportSz", &viewport.to_string(), "viewportSz")?;
+        }
+        if let Some(Some(alt)) = &model.alt {
+            set(Name, b"descr", alt, "alt")?;
+            set(PicName, b"descr", alt, "alt")?;
+        }
+        if let Some((asset, fit)) = asset
+            && site.model.as_ref().and_then(|m| m.asset.as_deref()) != Some(asset)
+        {
+            set(Model, &site.model_key, asset, "src")?;
+            set(Units, b"n", &fit.numerator.to_string(), "src")?;
+            set(Units, b"d", &fit.denominator.to_string(), "src")?;
+            for (key, value) in [b"dx", b"dy", b"dz"].into_iter().zip(fit.offset) {
+                set(Center, key, &value.to_string(), "src")?;
+            }
+            set(Position, b"z", &fit.distance.to_string(), "src")?;
+        }
+        for (axis, key) in [b"ax", b"ay", b"az"].iter().enumerate() {
+            if has_rotation
+                && let Some(angle) = model.rotation[axis]
+                && site.model.as_ref().and_then(|m| m.rotation[axis]) != Some(angle)
+            {
+                set(Rotation, *key, &angle.to_string(), "rotation")?;
+            }
+        }
+    }
     if let Some(image) = image {
+        let prop = if model.is_some() { "preview" } else { "target" };
         for (tag, key) in [PreviewImage, PictureImage]
             .into_iter()
             .zip(&site.image_keys)
         {
             if key.is_empty() {
-                return Err(refused("target"));
+                return Err(refused(prop));
             }
-            set(tag, key, image, "target")?;
+            set(tag, key, image, prop)?;
         }
     }
     if let Some(jump) = jump {
@@ -223,7 +291,7 @@ impl Edit {
     /// # Errors
     /// Each frame needs four coordinates and an existing destination.
     pub fn append_slide_zooms(&mut self, slide: usize, changes: &[Change]) -> Result<()> {
-        self.write_zooms(slide, &BTreeSet::new(), changes)
+        self.write_frames(slide, &BTreeSet::new(), changes, None)
     }
 
     /// Modify slide zooms by shape ID, or remove them when `change` is absent.
@@ -240,15 +308,28 @@ impl Edit {
         if ids.is_empty() {
             return Ok(());
         }
-        self.write_zooms(slide, ids, change.map_or(&[], std::slice::from_ref))
+        self.write_frames(slide, ids, change.map_or(&[], std::slice::from_ref), None)
     }
 
-    fn write_zooms(&mut self, slide: usize, ids: &BTreeSet<u32>, changes: &[Change]) -> Result<()> {
+    pub(super) fn write_frames(
+        &mut self,
+        slide: usize,
+        ids: &BTreeSet<u32>,
+        changes: &[Change],
+        models: Option<&[crate::model3d::Change]>,
+    ) -> Result<()> {
+        let refused = |key| {
+            if models.is_some() {
+                model3d::refused("model3d")
+            } else {
+                refused(key)
+            }
+        };
         self.ensure_ready()?;
         let owner = &self
             .slides
             .get(slide)
-            .ok_or_else(|| invalid("missing zoom slide"))?
+            .ok_or_else(|| invalid("missing graphic frame slide"))?
             .part_name;
         let mut candidate = self.working.clone();
         let limits = self.semantic_limits().shape();
@@ -259,6 +340,7 @@ impl Edit {
             candidate.read_limits(),
         )?;
         let ns = super::conformance_namespaces(conformance);
+        let image_rel = super::conformance_image_relationship(conformance);
         let mut jumps = std::collections::HashMap::new();
         let mut fragments = String::new();
         let mut image = String::new();
@@ -268,22 +350,27 @@ impl Edit {
             if changes.is_empty() {
                 return Ok(());
             }
-            image = preview(
-                &mut candidate,
-                owner,
-                super::conformance_image_relationship(conformance),
-            )?;
+            if models.is_none() {
+                image = preview(&mut candidate, owner, image_rel)?;
+            }
             super::max_shape_reference_id(source)?
                 .unwrap_or(1)
                 .checked_add(1)
                 .ok_or_else(crate::opened::mixed::exhausted)?
         };
         for (ordinal, c) in changes.iter().enumerate() {
+            if let Some(Some(alt)) = models.and_then(|ms| ms[ordinal].alt.as_ref()) {
+                super::validate_shape_text(alt, self.source_ref()?.limits, "model3d alt")?;
+            }
             if let Some(name) = c.name.as_deref() {
-                super::validate_shape_text(name, self.source_ref()?.limits, "zoom")?;
+                super::validate_shape_text(
+                    name,
+                    self.source_ref()?.limits,
+                    if models.is_some() { "model3d" } else { "zoom" },
+                )?;
             }
             if c.bounds[2..].iter().flatten().any(|x| *x <= 0) {
-                return Err(invalid("zoom extents must be positive"));
+                return Err(invalid("graphic frame extents must be positive"));
             }
             if let Some(index) = c.target
                 && let std::collections::hash_map::Entry::Vacant(entry) = jumps.entry(index)
@@ -313,19 +400,38 @@ impl Edit {
             }
             if ids.is_empty() {
                 if c.bounds.iter().any(Option::is_none) {
-                    return Err(invalid("missing zoom bounds"));
+                    return Err(invalid("missing graphic frame bounds"));
                 }
-                let jump = c
-                    .target
-                    .and_then(|i| jumps.get(&i))
-                    .ok_or_else(|| invalid("missing zoom target"))?;
                 let shape = u32::try_from(ordinal)
                     .ok()
                     .and_then(|n| first.checked_add(n))
                     .ok_or_else(crate::opened::mixed::exhausted)?;
-                fragments.push_str(&render(c, shape, jump, &image, ns));
+                if let Some(models) = models {
+                    let m = &models[ordinal];
+                    let src = m.src.as_ref().ok_or_else(|| invalid("missing GLB"))?;
+                    let asset = model3d::attach(
+                        &mut candidate,
+                        owner,
+                        src,
+                        crate::model3d::MODEL_RELATIONSHIP,
+                        None,
+                    )?;
+                    let preview = if let Some(p) = &m.preview {
+                        model3d::attach(&mut candidate, owner, p, image_rel, None)?
+                    } else {
+                        preview(&mut candidate, owner, image_rel)?
+                    };
+                    let fit = model3d::fit(&mut self.model_fits, &candidate, owner, &asset)?;
+                    fragments.push_str(&model3d::render(m, fit, shape, &asset, &preview, ns));
+                } else {
+                    let jump = c
+                        .target
+                        .and_then(|i| jumps.get(&i))
+                        .ok_or_else(|| invalid("missing zoom target"))?;
+                    fragments.push_str(&render(c, shape, jump, &image, ns));
+                }
                 if fragments.len() > limits.output_bytes() {
-                    return Err(invalid("zoom frames exceed the slide output limit"));
+                    return Err(invalid("graphic frames exceed the slide output limit"));
                 }
             }
         }
@@ -339,7 +445,10 @@ impl Edit {
                 if !ids.contains(&site.frame.id) {
                     return Ok(());
                 }
-                if site.frame.kind != "slide" || site.ambiguous || !matched.insert(site.frame.id) {
+                if site.frame.kind != (if models.is_some() { "model3d" } else { "slide" })
+                    || site.ambiguous
+                    || !matched.insert(site.frame.id)
+                {
                     return Err(refused("zoom"));
                 }
                 if let Some(c) = changes.first() {
@@ -354,12 +463,23 @@ impl Edit {
                             super::conformance_image_relationship(conformance),
                         )?;
                     }
+                    let model = models.and_then(|ms| ms.first());
+                    let [asset, picture] = if let Some(m) = model {
+                        model3d::replace(&mut candidate, owner, m, &site, image_rel)?
+                    } else {
+                        [None, None]
+                    };
+                    let fit = asset
+                        .as_deref()
+                        .map(|id| model3d::fit(&mut self.model_fits, &candidate, owner, id))
+                        .transpose()?;
                     patch(
                         before,
                         &site,
                         c,
                         jump,
-                        refresh.then_some(image.as_str()),
+                        picture.as_deref().or(refresh.then_some(image.as_str())),
+                        model.map(|m| (m, asset.as_deref().zip(fit))),
                         &mut edits,
                     )?;
                     for (_, replacement) in &edits[start..] {
@@ -383,8 +503,22 @@ impl Edit {
                 return Err(refused("zoom"));
             }
             let next = super::action_extras::splice(before, edits)?;
-            if changes.is_empty() {
-                xml::validate_shape_removal_dependencies(&next, ids)?;
+            if changes.is_empty()
+                && let Err(error) = xml::validate_shape_removal_dependencies(&next, ids)
+            {
+                if error.refusal().is_some() {
+                    let references = xml::shape_reference_ids(&next)?;
+                    frame::scan(before, &mut |site| {
+                        if ids.contains(&site.frame.id) && references.contains(&site.frame.id) {
+                            return Err(Error::ReferencedZoom {
+                                slide: slide + 1,
+                                name: site.frame.name,
+                            });
+                        }
+                        Ok(())
+                    })?;
+                }
+                return Err(error);
             }
             next
         } else {
@@ -418,7 +552,10 @@ impl Edit {
         }
         let part = candidate.get_part_mut(owner)?;
         let mut roots = Vec::new();
-        if !ids.is_empty() && source != next && (changes.is_empty() || !jumps.is_empty()) {
+        if !ids.is_empty()
+            && source != next
+            && (changes.is_empty() || !jumps.is_empty() || models.is_some())
+        {
             let before = super::shape_relationship_ids(source, part.rels())?;
             let after = super::shape_relationship_ids(&next, part.rels())?;
             for old in before.difference(&after) {
@@ -427,10 +564,17 @@ impl Edit {
                 let Some(rel) = part.rels_mut().remove(old) else {
                     continue;
                 };
-                if !rel.is_external() && matches!(rel.reltype(), rt::IMAGE | rt::STRICT_IMAGE) {
+                if !rel.is_external()
+                    && (matches!(rel.reltype(), rt::IMAGE | rt::STRICT_IMAGE)
+                        || (models.is_some()
+                            && rel.reltype() == crate::model3d::MODEL_RELATIONSHIP))
+                {
                     roots.push(rel.target_partname()?);
                 }
             }
+        }
+        if models.is_some() && source == next {
+            return Ok(());
         }
         part.set_blob(next);
         super::remove_unreferenced_dependencies(&mut candidate, roots)?;

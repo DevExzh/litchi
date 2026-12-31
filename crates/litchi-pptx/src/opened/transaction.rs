@@ -14,6 +14,7 @@ mod grouping;
 mod links;
 mod masters;
 mod media;
+mod model3d;
 mod modern_comments;
 mod notes;
 mod ole;
@@ -25,6 +26,7 @@ mod picture_fill;
 mod placeholders;
 mod settings;
 pub(super) mod shape_batch;
+mod slide_links;
 mod smartart;
 mod splice;
 mod table;
@@ -97,6 +99,7 @@ pub struct Edit {
     /// disassociates weak references). Commit consults it to avoid reading
     /// the same bytes as a scene a second time; a miss is the ordinary read.
     scene_read: HashMap<PackURI, SceneRead>,
+    model_fits: Option<Box<model3d::Fits>>,
     /// The published snapshot and generic patch of a staged slide plan that
     /// was this edit's first change. Commit publishes them directly while the
     /// staged graph is still exactly the plan's candidate.
@@ -217,6 +220,7 @@ impl Edit {
             design: None,
             state_ready: false,
             scene_read: HashMap::new(),
+            model_fits: None,
             planned: None,
             source: Some(source),
             lazy: None,
@@ -241,6 +245,7 @@ impl Edit {
             design: None,
             state_ready: false,
             scene_read: HashMap::new(),
+            model_fits: None,
             planned: None,
             source: None,
             lazy: Some(LazySource {

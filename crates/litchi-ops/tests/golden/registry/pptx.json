@@ -4780,6 +4780,16 @@
           "set": true,
           "get": false
         },
+        "referenceline": {
+          "type": "string",
+          "aliases": [
+            "refline",
+            "targetline"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "catAxisVisible": {
           "type": "bool",
           "add": true,
@@ -8720,25 +8730,134 @@
       "element": "model3d",
       "parent": "slide",
       "elementAliases": [
-        "3dmodel"
+        "3dmodel",
+        "glb",
+        "model"
       ],
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "positional": [
           "/slide[N]/model3d[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+      "properties": {
+        "x": {
+          "type": "length",
+          "aliases": [
+            "left"
+          ],
+          "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "aliases": [
+            "top"
+          ],
+          "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "string",
+          "aliases": [
+            "rotx",
+            "roty",
+            "rotz"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "alt": {
+          "type": "string",
+          "aliases": [
+            "altText",
+            "description"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "viewportSz": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": true,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -10336,42 +10455,6 @@
       "code": "unsupported_property",
       "followUp": "PPTX creation options",
       "reason": "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "dependency-topology",
-      "code": "unsupported_capability",
-      "followUp": "PPTX dependency-aware slide removal",
-      "reason": "A slide targeted by a jump cannot be removed, so redirect or remove the jump first."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "canonical-target",
-      "code": "unsupported_capability",
-      "followUp": "PPTX equivalent relationship-target spellings",
-      "reason": "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first."
     },
     {
       "subject": "operation",

@@ -1,5 +1,5 @@
 //! A size command closes a normal cell run. Join consecutive sizes and
-//! the scalar commands between them on the same sheet. Leave a trailing
+//! the cell commands between them on the same sheet. Leave a trailing
 //! atomic cell run intact if another command could extend it.
 
 mod reads;
@@ -27,9 +27,13 @@ pub(super) struct Groups<'i> {
     // Each item can be in one original attempt and one prefix or suffix
     // retry. A repeatedly failing worksheet must not rescan every suffix.
     retry: bool,
+    formats: bool,
 }
 
-fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, usize, Option<Cell>)> {
+fn candidate<'a>(
+    item: &'a BatchItem<'_>,
+    formats: bool,
+) -> Option<(&'a str, usize, Option<Cell>, bool)> {
     if Verb::of(item) != Verb::Set {
         return None;
     }
@@ -47,6 +51,7 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, usize, Option<Cell
         .and_then(|s| s.split_once('['))
         .unwrap_or_default();
     let numeric = number.parse::<u32>().ok().filter(|&i| i != 0);
+    let mut format = false;
     let address = match key.as_str() {
         "height"
             if kind.eq_ignore_ascii_case("row")
@@ -61,20 +66,34 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, usize, Option<Cell
         {
             None
         },
-        "value" => Some(Cell::from_a1(last).ok()?),
+        "value" | "formula" => Some(Cell::from_a1(last).ok()?),
+        key if formats => {
+            let (_, entry) = crate::format::xlsb::CELL_WRITE_TABLE.lookup(key)?;
+            if matches!(
+                entry.spec.name,
+                "value" | "formula" | "clear" | "type" | "runs"
+            ) {
+                return None;
+            }
+            format = true;
+            Some(Cell::from_a1(last).ok()?)
+        },
         _ => return None,
     };
     Some((
         sheet,
         size_of::<Indexed<'_>>() + path.len() + value.as_text().map_or(0, str::len),
         address,
+        format,
     ))
 }
 
 fn cell(item: &BatchItem<'_>) -> bool {
-    item.props
-        .as_ref()
-        .is_some_and(|props| props.iter().any(|(k, _)| k.as_str() == "value"))
+    item.props.as_ref().is_some_and(|props| {
+        props
+            .iter()
+            .any(|(k, _)| matches!(k.as_str(), "value" | "formula"))
+    })
 }
 
 impl<'i> Groups<'i> {
@@ -194,7 +213,7 @@ impl<'i> Groups<'i> {
                     self.items = group.into_iter();
                     return Ok(self.items.next());
                 }
-                let Some((sheet, bytes, first_cell)) = candidate(&first.1) else {
+                let Some((sheet, bytes, first_cell, formats)) = candidate(&first.1, !atomic) else {
                     return Ok(Some(first));
                 };
                 let mut budget = limits.max_staged_bytes().saturating_sub(bytes);
@@ -205,10 +224,10 @@ impl<'i> Groups<'i> {
                     if *i >= limits.max_operations() {
                         break;
                     }
-                    let Some((parent, bytes, address)) = candidate(item) else {
+                    let Some((parent, bytes, address, style)) = candidate(item, formats) else {
                         break;
                     };
-                    if sheet != parent || bytes > budget {
+                    if style != formats || sheet != parent || bytes > budget {
                         break;
                     }
                     // A repeated cell would flush the native edit inside
@@ -227,6 +246,7 @@ impl<'i> Groups<'i> {
                 }
                 group.insert(0, first);
                 self.retry = false;
+                self.formats = formats;
                 self.pending.push(group.len());
                 self.items = group.into_iter();
                 continue;
@@ -255,7 +275,24 @@ impl<'i> Groups<'i> {
             results
                 .try_reserve(n)
                 .map_err(|source| TransactionError::Allocation { source })?;
-            match edit.isolated(|edit| edit.xlsb_group(&items[..n], options.mode)) {
+            match edit.isolated(|edit| {
+                if !self.formats {
+                    return edit.xlsb_group(&items[..n], options.mode);
+                }
+                // Use the atomic format run inside the same rollback and
+                // ordered retry boundary as an isolated group of sizes.
+                let mut changes = Vec::with_capacity(n);
+                for (index, item) in &items[..n] {
+                    item.validate()?;
+                    let (path, props) = set_fields(item)?;
+                    let changed = edit
+                        .coalesce_set_with_policy(path, props, *index, options.unsupported)
+                        .map_err(|e| e.with_item(*index))?
+                        .ok_or_else(|| super::pending("format requires individual execution"))?;
+                    changes.push(Ok(changed));
+                }
+                Ok(changes)
+            }) {
                 Ok((changes, _)) => {
                     let accepted = changes.len();
                     if accepted < n {

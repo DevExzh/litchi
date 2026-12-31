@@ -344,7 +344,15 @@ fn append_dg_container_children(
         },
     )?;
 
-    // PowerPoint keeps the background shape outside the root SpgrContainer.
+    append_background(output, bg_spid, background)
+}
+
+/// A slide's background is a sibling of the root SpgrContainer.
+pub(crate) fn append_background(
+    output: &mut Vec<u8>,
+    bg_spid: u32,
+    background: Option<&FillStyle>,
+) -> Result<(), Error> {
     let mut background_container =
         EscherBuilder::new(header_version::CONTAINER, 0, record_type::SP_CONTAINER);
     let mut background_shape =

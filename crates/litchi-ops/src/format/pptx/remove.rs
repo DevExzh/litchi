@@ -61,8 +61,10 @@ impl Pptx {
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
         self.admit_remove_owner()?;
-        if super::write::request::target_kind(&target) == Some(super::spec::Kind::Zoom) {
-            return self.edit_zoom(&target, None, limits);
+        if let Some(kind @ (super::spec::Kind::Zoom | super::spec::Kind::Model3d)) =
+            super::write::request::target_kind(&target)
+        {
+            return self.edit_frame(&target, kind, None, limits);
         }
         if super::write::request::target_kind(&target) == Some(super::spec::Kind::Animation) {
             return self.edit_animation(&target, None, limits);
@@ -97,13 +99,24 @@ impl Pptx {
         // descending order keeps every remaining position valid while one
         // native edit preserves atomic failure and patch ownership.
         positions.sort_unstable();
+        let plan = dependencies::Dependencies::collect(self, &positions)?;
+        self.remove_resolved(&positions, plan, limits, false)
+    }
+
+    fn remove_resolved(
+        &self,
+        positions: &[Target],
+        mut plan: dependencies::Dependencies,
+        limits: &SemanticLimits,
+        whole_package: bool,
+    ) -> Result<Commit> {
         let operations = positions.len();
         let source = self.editable_owner()?;
         let native_limit = native_snapshot_budget(limits);
-        let plan = dependencies::Dependencies::collect(self, &positions)?;
         let (target, proof, changed) = match &source {
             Editable::Source(package)
-                if plan.connectors.is_empty()
+                if !whole_package
+                    && plan.connectors.is_empty()
                     && positions.iter().all(
                         |t| !matches!(t, Target::Shape {owner,..} if owner.slide().is_none()),
                     ) =>
@@ -111,10 +124,19 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
+                let mut sections = Vec::new();
                 for position in positions.iter().rev().copied() {
                     match position {
                         Target::Slide(slide) => {
-                            edit.remove_slide(Position::new(slide))?;
+                            sections.extend(edit.slide_section_warning(slide)?);
+                            if let Err(e) = edit.remove_slide(Position::new(slide)) {
+                                if e.needs_slide_removal_patch() {
+                                    // Restart from the original selection. The opened patch
+                                    // can also retain the original relationship spellings.
+                                    return self.remove_resolved(positions, plan, limits, true);
+                                }
+                                return Err(e.into());
+                            }
                         },
                         Target::Shape { owner, position } => {
                             let slide = owner.slide().ok_or_else(|| {
@@ -149,6 +171,7 @@ impl Pptx {
                         },
                     }
                 }
+                plan.warnings.extend(sections);
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();
                 (Editable::Source(target), Proof::Source(patch), changed)
@@ -162,7 +185,7 @@ impl Pptx {
                 for position in positions.iter().rev().copied() {
                     match position {
                         Target::Slide(slide) => {
-                            edit.remove_slide(Position::new(slide))?;
+                            plan.warnings.extend(edit.remove_slide_with_links(slide)?);
                         },
                         Target::Shape { owner, position } => {
                             let selected = owner.select(&mut edit)?;

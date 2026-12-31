@@ -83,6 +83,7 @@ impl Docx {
             }
             // Direct setters have no warning channel. They only publish
             // a secondary part when its entire selection can be reviewed.
+            bulk.boxes = super::boxes::possible(&before, &records);
             let after = match bulk.apply(&before, limits, selected, accept, budget, name) {
                 Ok(after) => after,
                 Err(error)

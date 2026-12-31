@@ -11,6 +11,7 @@ pub(super) mod layout;
 mod order;
 mod paint;
 pub(super) mod plot;
+pub(super) mod reference;
 pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;

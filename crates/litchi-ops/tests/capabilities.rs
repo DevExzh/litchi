@@ -425,6 +425,13 @@ fn ordinary_reports_hide_native_selection_fields() {
             } else if element.name() == "hyperlink" && property.name() == "tooltip" {
                 // The screen tip is added and set.
                 assert!(property.get() && property.set() && property.add());
+            } else if matches!(element.name(), "row" | "cell")
+                && matches!(
+                    property.name(),
+                    "revision.author" | "revision.date" | "revision.id" | "revision.type"
+                )
+            {
+                assert!(property.add() && !property.set() && !property.get());
             } else if element.name() == "cell" {
                 let name = property.name();
                 assert_eq!(
@@ -1598,6 +1605,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         return true;
     }
     match element {
+        "model3d" => matches!(property, "src" | "preview"),
         "ole" => matches!(property, "src" | "preview" | "embedExt" | "oleKind"),
         "paragraph" => {
             matches!(
@@ -1708,6 +1716,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 element.name() == "metadata" || text_write
                     || shape_geometry_write
                     || animation
+                    || (element.name() == "model3d" && property.name() != "viewportSz")
                     || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "shape" && property.name() == "animation")
                     || pptx_text_format_set(element.name(), property.name())
@@ -1766,6 +1775,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 slide_add
                     || group_add
                     || animation
+                    || element.name() == "model3d"
                     || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "connector"
                         && pptx_text_format_set("connector", property.name()))
@@ -1890,6 +1900,10 @@ fn pptx_reports_selection_and_structural_writes() {
     for (verb, element, context) in [
         ("add", "shape", "non-append-placement"),
         ("remove", "shape", "dependency-topology"),
+        ("remove", "slide", "dependency-topology"),
+        ("remove", "slide", "canonical-target"),
+        ("move", "slide", "positional-owner"),
+        ("swap", "slide", "positional-owner"),
         ("remove", "shape", "master-or-layout"),
         ("add", "shape", "non-slide-parent"),
         ("set", "table", "merged-table-dividers"),
@@ -1903,25 +1917,6 @@ fn pptx_reports_selection_and_structural_writes() {
                 }
         }));
     }
-    for (verb, context) in [("move", "positional-owner"), ("swap", "positional-owner")] {
-        let gap = caps
-            .gaps()
-            .find(|gap| {
-                gap.subject()
-                    == litchi_ops::capabilities::Subject::OperationWire {
-                        verb,
-                        element: "slide",
-                        context,
-                    }
-            })
-            .unwrap_or_else(|| panic!("source-backed slide {verb} remains an explicit gap"));
-        assert_eq!(gap.code(), Code::UnsupportedCapability);
-        assert_eq!(gap.follow_up(), "PPTX positional-owner slide ordering");
-        assert_eq!(
-            gap.reason(),
-            "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-        );
-    }
     assert!(
         caps.gaps()
             .find(|gap| {
@@ -1934,33 +1929,6 @@ fn pptx_reports_selection_and_structural_writes() {
             })
             .is_none()
     );
-    for (context, follow_up, reason) in [
-        (
-            "dependency-topology",
-            "PPTX dependency-aware slide removal",
-            "A slide targeted by a jump cannot be removed, so redirect or remove the jump first.",
-        ),
-        (
-            "canonical-target",
-            "PPTX equivalent relationship-target spellings",
-            "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
-        ),
-    ] {
-        let gap = caps
-            .gaps()
-            .find(|gap| {
-                gap.subject()
-                    == litchi_ops::capabilities::Subject::OperationWire {
-                        verb: "remove",
-                        element: "slide",
-                        context,
-                    }
-            })
-            .unwrap_or_else(|| panic!("slide removal gap {context} is missing"));
-        assert_eq!(gap.code(), Code::UnsupportedCapability);
-        assert_eq!(gap.follow_up(), follow_up);
-        assert_eq!(gap.reason(), reason);
-    }
 }
 
 #[cfg(feature = "ppt")]
@@ -2253,6 +2221,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "reply"
                     | "animation"
                     | "zoom"
+                    | "model3d"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
@@ -2313,6 +2282,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "reply"
                     | "animation"
                     | "zoom"
+                    | "model3d"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()

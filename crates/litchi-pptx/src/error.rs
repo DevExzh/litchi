@@ -654,6 +654,17 @@ pub enum Error {
     #[error("PPTX OPC error: {0}")]
     Opc(#[from] litchi_opc::OpcError),
 
+    /// A retained connector or animation targets a zoom being removed.
+    #[error(
+        "Zoom {name:?} on slide {slide} is still in use. Remove its animation or detach its connector first."
+    )]
+    ReferencedZoom {
+        /// One-based position of the slide containing the zoom.
+        slide: usize,
+        /// Name of the zoom frame.
+        name: String,
+    },
+
     /// The XML stream is not well formed or cannot be decoded safely.
     #[error("invalid PresentationML XML: {0}")]
     Xml(String),
@@ -661,6 +672,17 @@ pub enum Error {
     /// The document violates a `PresentationML` structural or value invariant.
     #[error("invalid PresentationML: {0}")]
     Invalid(String),
+
+    /// A supplied model resource cannot be embedded.
+    #[error("invalid model {property}: {reason}")]
+    ModelInput {
+        /// The affected media property.
+        property: &'static str,
+        /// Why this resource cannot be used.
+        reason: String,
+        /// A well-formed resource that PowerPoint cannot display or export.
+        unsupported: bool,
+    },
 
     /// A background color or gradient value failed its typed domain check.
     #[error("invalid PresentationML background color: {0}")]

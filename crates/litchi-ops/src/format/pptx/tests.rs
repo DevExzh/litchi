@@ -1134,19 +1134,17 @@ fn unknown_pres_props_extension_fixture() -> Vec<u8> {
 }
 
 #[test]
-fn unknown_presentation_properties_extension_remains_refused() {
-    let source = open_source_package(unknown_pres_props_extension_fixture());
-    let error = match crate::File::Pptx(source).move_to("/slide[1]", crate::Placement::End) {
-        Ok(_) => panic!("unknown presentation-properties extension was silently rewritten"),
-        Err(error) => error,
-    };
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert!(matches!(
-        error.leaf(),
-        Source::Pptx(pptx::Error::Refused(refusal))
-            if refusal.kind() == pptx::SlideOrderRefusal::PresentationProperties.kind()
-                && refusal.operation() == "slide_order"
-    ));
+fn unknown_presentation_properties_extension_is_preserved() {
+    let file = crate::File::Pptx(open_source_package(unknown_pres_props_extension_fixture()));
+    let moved = file.move_to("/slide[1]", crate::Placement::End).unwrap();
+    let package =
+        opc::OpcPackage::from_bytes(&moved.to_bytes().unwrap(), Default::default()).unwrap();
+    let uri = opc::PackURI::new("/ppt/presProps.xml").unwrap();
+    assert!(
+        std::str::from_utf8(package.get_part(&uri).unwrap().blob())
+            .unwrap()
+            .contains("urn:litchi:test:unknown")
+    );
 }
 
 #[test]

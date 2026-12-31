@@ -189,10 +189,16 @@ fn grouped_appends_match_individual_edits_and_report_the_conflicting_item() {
             let ItemResult::Applied(applied) = &partial.value()[1] else {
                 panic!("valid properties were lost");
             };
-            assert_eq!(applied.warnings.len(), 1);
-            assert_eq!(applied.warnings[0].property_wire(), Some("Revision.ID"));
-            assert_eq!(applied.warnings[0].item(), Some(1));
-            assert_eq!(partial.file().text().unwrap(), expected.text().unwrap());
+            assert!(!applied.changed);
+            assert_eq!(applied.warnings.len(), 2);
+            assert_eq!(applied.warnings[0].property_wire(), Some("revision.author"));
+            assert_eq!(applied.warnings[1].property_wire(), Some("Revision.ID"));
+            assert!(applied.warnings.iter().all(|w| w.item() == Some(1)));
+            let two = source.batch([&item, &item], mode).unwrap();
+            assert_eq!(
+                partial.file().to_bytes().unwrap(),
+                two.file().to_bytes().unwrap()
+            );
         }
     }
 }
