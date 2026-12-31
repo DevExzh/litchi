@@ -492,3 +492,24 @@ fn whole_table_height_scales_the_native_minimum_heights() {
     assert_eq!(&data[18..], &600i32.to_le_bytes().repeat(4));
     same(&next, path, &["height=300pt"]);
 }
+
+#[test]
+fn a_frame_only_resize_needs_one_repair_even_if_the_height_matches() {
+    let path = "/slide[2]/table[1]";
+    let resized = set(&open(GRIDS), path, &["height=300pt"]);
+    let rows = properties(&resized, 2, None);
+    let mut bytes = resized.to_bytes().unwrap();
+    let at = bytes.windows(rows.len()).rposition(|r| r == rows).unwrap();
+    // Restore just the old row minimums, leaving the frame at 300 pt.
+    bytes[at + 18..at + rows.len()].copy_from_slice(&315i32.to_le_bytes().repeat(4));
+    let stale = litchi_ops::open_bytes(bytes).unwrap();
+    assert_ne!(properties(&stale, 2, None), rows);
+    for fields in [
+        ["name=Repaired", "height=300pt"],
+        ["height=300pt", "name=Repaired"],
+    ] {
+        let next = set(&stale, path, &fields);
+        assert_eq!(properties(&next, 2, None), rows);
+        same(&next, path, &fields);
+    }
+}

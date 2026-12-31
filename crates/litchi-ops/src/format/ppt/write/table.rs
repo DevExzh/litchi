@@ -28,6 +28,61 @@ pub(super) fn hidden_appearance(key: &str) -> Error {
         .with_format(FileFormat::Ppt).with_property_wire(key)
 }
 
+// Older frame-only resizes left the native row minimums in child space.
+// PowerPoint uses those minimums even if the slide anchor is already right.
+pub(super) fn stale_row(node: &Node<'_>) -> Result<Option<litchi_ppt::slide_order::DrawingChange>> {
+    use litchi_ppt::odraw::{
+        Limits, RecordKind,
+        prop::{Id, Props},
+    };
+    let Some(target) = node.native_shape_target() else {
+        return Ok(None);
+    };
+    let table = table(node)?;
+    let reader = node.file().reader()?;
+    let Some(page) = reader.slide_at(target.slide().get())? else {
+        return Ok(None);
+    };
+    let Some(art) = page.officeart_drawing()? else {
+        return Ok(None);
+    };
+    let Some(shape) = art.shapes().iter().find(|s| s.id() == table.id()) else {
+        return Ok(None);
+    };
+    if shape
+        .group_bounds()
+        .is_none_or(|b| b.bottom.checked_sub(b.top) == Some(table.height()))
+    {
+        return Ok(None);
+    }
+    let Some(opt) = shape
+        .meta()
+        .find(RecordKind::TertiaryOpt)
+        .map_err(litchi_ppt::Error::from)?
+    else {
+        return Ok(None);
+    };
+    if opt.instance() != 2 {
+        return Ok(None);
+    }
+    let props = Props::parse_with_duplicate_ids(&opt, Limits::default())
+        .map_err(litchi_ppt::Error::from)?;
+    if let Some(rows) = props.get_array(Id::GroupTableRowProperties)
+        && rows.element_size() == 4
+        && usize::from(rows.element_count()) == table.rows()
+    {
+        for (i, (value, expected)) in rows.elements().zip(table.row_heights()).enumerate() {
+            if value != expected.to_le_bytes() {
+                return Ok(Some(litchi_ppt::slide_order::DrawingChange::ResizeRow(
+                    Position::new(i),
+                    expected,
+                )));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn local_size(node: &Node<'_>, row: bool, n: i32) -> Result<i32> {
     let scale = super::super::elements::band_scale(node, row)
         .ok_or_else(|| unsupported_target("repair the missing group bounds in PowerPoint"))?;

@@ -1004,7 +1004,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
                     .unwrap_or(false)
                     || requested.as_text().is_some_and(|s| s == value.to_string())
             });
-        if !equal || (spec.name == "gradient" && super::styles::stale_shade(node)?) {
+        if !equal
+            || (spec.name == "gradient" && super::styles::stale_shade(node)?)
+            || (kind == Kind::Table && spec.name == "height" && table::stale_row(node)?.is_some())
+        {
             mask |= 1 << i;
         }
     }
@@ -1540,10 +1543,19 @@ fn build_plans(
             if let Some(source) = &values.source {
                 plans.push(Plan::Picture(target, source.clone()));
             }
+            let mut drawing = values.drawing.clone();
+            if node.element() == Kind::Table
+                && let Some(height) = values.geometry[3]
+                && i64::from(super::elements::table(&node)?.height())
+                    == master_from_emu(height, "height")?
+                && let Some(row) = table::stale_row(&node)?
+            {
+                drawing.push(row);
+            }
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
-                drawing: values.drawing.clone(),
+                drawing,
                 flips: if connected { [None; 2] } else { values.flips },
                 anchor,
             }));

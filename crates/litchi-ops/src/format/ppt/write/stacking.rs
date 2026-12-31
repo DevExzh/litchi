@@ -110,7 +110,11 @@ fn member(
         ));
     }
     const FRAME: [&str; 7] = ["x", "y", "width", "height", "rotation", "flipH", "flipV"];
-    let frame_key = first(&|k| any(k, &FRAME));
+    let frame_key = if kind == Kind::Table {
+        first(&|k| any(k, &["rowHeight", "colWidths"])).or_else(|| first(&|k| any(k, &FRAME)))
+    } else {
+        first(&|k| any(k, &FRAME))
+    };
     let preset_key = first(&|k| !any(k, &FRAME[..4]) && !any(k, &["zorder"]));
     let mut text_key = first(&|k| kind == Kind::Shape && spec::is_character_key(k));
     let body = if text_key.is_some() {

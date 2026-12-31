@@ -256,7 +256,7 @@ impl<'a> Grid<'a> {
             _ => return Err(unsupported()),
         };
         let kind = wire::record_type(anchor)?;
-        if word(shape, 12)? & 0xc0 != 0 {
+        if shape.len() == 16 && word(shape, 12)? & 0xc0 != 0 {
             return Err(transformed());
         }
         if wire::record_type(header)? != SHAPE
@@ -332,7 +332,7 @@ impl<'a> Grid<'a> {
             .next()
             .transpose()?
             .ok_or_else(unsupported)?;
-        if word(sp, 12)? & 0xc0 != 0 {
+        if sp.len() == 16 && word(sp, 12)? & 0xc0 != 0 {
             return Err(transformed());
         }
         if wire::record_type(sp)? != FSP || sp.len() != 16 || word(sp, 12)? != 0xa02 {
@@ -739,14 +739,12 @@ fn format_at(
     let mut borders = [None; 6];
     let mut header = grid.header.to_vec();
     let mut resized = [None, None];
-    let mut requested_size = false;
     let mut remaining = 0;
     let mut direct = Vec::new();
     for change in changes {
         let (edge, stroke) = match change {
             DrawingChange::TableBorder(edge, stroke) => (edge, stroke),
             DrawingChange::ResizeRow(pos, n) | DrawingChange::ResizeColumn(pos, n) => {
-                requested_size = true;
                 let row = matches!(change, DrawingChange::ResizeRow(..));
                 let sizes = if row {
                     &mut grid.heights
@@ -754,7 +752,15 @@ fn format_at(
                     &mut grid.widths
                 };
                 let current = sizes.get_mut(pos.get()).ok_or_else(invalid)?;
-                if *current != *n {
+                if *current == *n && row && !grid.mirror {
+                    let data = wire::payload(unique(&header, &[0xf122])?)?;
+                    let at = data.as_ptr() as usize - header.as_ptr() as usize + 18;
+                    if word(data, 18 + pos.get() * 4)? as i32 != *n {
+                        for (dst, height) in header[at..].chunks_exact_mut(4).zip(&grid.heights) {
+                            dst.copy_from_slice(&height.to_le_bytes());
+                        }
+                    }
+                } else if *current != *n {
                     *current = *n;
                     let axis = usize::from(row);
                     resized[axis] = Some(resize_axis(&mut header, grid.anchor, axis, sizes)?);
@@ -762,7 +768,6 @@ fn format_at(
                 continue;
             },
             DrawingChange::ColumnWidths(widths) => {
-                requested_size = true;
                 if widths.len() != cols {
                     return Err(invalid());
                 }
@@ -773,7 +778,6 @@ fn format_at(
                 continue;
             },
             DrawingChange::RowHeight(height) => {
-                requested_size = true;
                 if grid.heights.iter().any(|n| n != height) {
                     grid.heights.fill(*height);
                     resized[1] = Some(resize_axis(&mut header, grid.anchor, 1, &grid.heights)?);
@@ -806,6 +810,7 @@ fn format_at(
     }
     let start = original.as_ptr() as usize - slide.as_ptr() as usize;
     let mut out = slide[..start + wire::HEADER_LEN].to_vec();
+    let requested_size = resized.iter().any(Option::is_some);
     if grid.mirror && requested_size && !table.has_hidden_edges() && site.parents.is_empty() {
         wire::drop_metro_blob(&mut header, 0)?;
     } else if grid.mirror && requested_size {
