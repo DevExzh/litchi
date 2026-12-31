@@ -1484,8 +1484,8 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
                 spec = spec.with_category_axis_title(title);
             }
         } else if let Some(scaling) = axis.child("valScaling") {
-            if axis.child("units").is_some() {
-                // The Pareto chart's percentage axis.
+            if kind == Kind::Pareto && axis.child("units").is_some() {
+                // The percentage axis. Other charts can have display units.
                 continue;
             }
             appearance.axis_max = number(scaling, "max");

@@ -307,3 +307,86 @@ fn linked_value_title_does_not_block_the_category_title() {
     assert_eq!(edit.value().warnings[0].property_wire(), Some("AxisFONT"));
     assert_eq!(read(edit.file(), "axisMin"), "1");
 }
+
+#[test]
+fn display_units_do_not_hide_the_value_axis() {
+    let file = source::alter(&excel(), source::PART, |s| {
+        let title = "<cx:title><cx:tx><cx:txData><cx:v>Cost</cx:v></cx:txData></cx:tx></cx:title>";
+        s.replace(
+            "<cx:valScaling /><cx:majorGridlines /><cx:tickLabels />",
+            &format!(
+                r#"<cx:valScaling max="9000"/>{title}<cx:units unit="thousands"/><cx:minorGridlines/><cx:tickLabels/><cx:numFmt formatCode="0.0"/>"#
+            ),
+        )
+    });
+    let path = "/Sheet1/chart[1]/axis[2]";
+    for (key, value) in [
+        ("title", "Cost"),
+        ("max", "9000"),
+        ("format", "0.0"),
+        ("majorGridlines", "false"),
+        ("minorGridlines", "true"),
+    ] {
+        assert_eq!(axis(&file, path, key), value);
+    }
+    let plain = file
+        .set(
+            path,
+            litchi_ops::props! {
+                Key::wire("title") => "none",
+                Key::wire("minorGridlines") => false
+            },
+        )
+        .unwrap();
+    let xml = source::xml(&plain);
+    assert!(!xml.contains("Cost") && !xml.contains("minorGridlines"));
+    assert!(xml.contains(r#"<cx:units unit="thousands"/>"#));
+}
+
+#[test]
+fn a_new_axis_font_reaches_the_tick_labels_and_keeps_the_color_of_the_title() {
+    let file = source::alter(&excel(), source::PART, |s| {
+        let run = r#"<a:r><a:rPr sz="1400"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:rPr><a:t>Cost</a:t></a:r>"#;
+        let labels = r#"<cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="900"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:pPr></a:p></cx:txPr>"#;
+        s.replace("<cx:tickLabels />", &format!("<cx:tickLabels />{labels}")).replace(
+            "<cx:valScaling />",
+            &format!("<cx:valScaling /><cx:title><cx:tx><cx:rich><a:bodyPr/><a:p>{run}</a:p></cx:rich></cx:tx></cx:title>"),
+        )
+    });
+    let edit = file
+        .apply(&set(Props::from_wire([("axisFont", "12")])))
+        .unwrap();
+    let xml = source::xml(edit.file());
+    assert!(xml.contains(r#"<a:rPr sz="1200"><a:solidFill><a:schemeClr val="accent2"/>"#));
+    assert_eq!(
+        xml.matches(r#"<a:defRPr sz="1200"><a:solidFill><a:schemeClr val="tx1"/>"#)
+            .count(),
+        2
+    );
+    // Office takes the font of the tick labels from here.
+    assert_eq!(
+        xml.matches(r#"<a:endParaRPr sz="1200"><a:solidFill><a:schemeClr val="tx1"/>"#)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn the_percentage_axis_of_a_pareto_chart_takes_the_axis_font() {
+    let node = NewNode::wire("chart")
+        .prop(Key::wire("chartType"), "pareto")
+        .prop(Key::wire("data"), "A:10,20,30");
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .add("/Sheet1", node)
+        .unwrap()
+        .file;
+    // The comment keeps the chart from being rebuilt.
+    let file = source::alter(&file, source::PART, |s| {
+        s.replace("<cx:plotArea>", "<!-- kept --><cx:plotArea>")
+    });
+    let change = set(Props::from_wire([("axisFont", "12:112233:Arial")]));
+    let edit = file.apply(&change).unwrap();
+    assert_eq!(read(edit.file(), "axisFont"), "12:112233:Arial");
+    assert!(!edit.file().apply(&change).unwrap().value().changed);
+}

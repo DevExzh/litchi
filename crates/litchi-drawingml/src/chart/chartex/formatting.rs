@@ -2,7 +2,7 @@
 use std::fmt::Write as _;
 
 use super::{BoundedXml, Escaped, Node, Spec};
-use crate::chart::authoring::{Line, line_xml};
+use crate::chart::authoring::{Kind, Line, line_xml};
 use crate::chart::edit::formatting::Font;
 use crate::color::Rgb;
 use crate::text::TextSize;
@@ -91,7 +91,10 @@ pub(super) fn end_axis(xml: &mut BoundedXml, spec: &Spec, numeric: bool) {
         if text.axis != Font::default() {
             xml.push_str("<cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr");
             properties(xml, &text.axis);
-            xml.push_str("</a:defRPr></a:pPr></a:p></cx:txPr>");
+            // Office takes the tick label font from the end of the paragraph.
+            xml.push_str("</a:defRPr></a:pPr><a:endParaRPr");
+            properties(xml, &text.axis);
+            xml.push_str("</a:endParaRPr></a:p></cx:txPr>");
         }
     }
     xml.push_str("</cx:axis>");
@@ -117,7 +120,7 @@ fn font(parent: &Node) -> Option<Font> {
                 .peekable();
             let empty = text.peek().is_none() && parent.name != "title";
             text.map(move |r| r.drawing_child("rPr").or(defaults))
-                .chain(empty.then_some(defaults))
+                .chain(empty.then(|| p.drawing_child("endParaRPr").or(defaults)))
                 .map(move |run| run.map(|r| run_font(r, defaults)))
         });
     let mut font = runs.next()??;
@@ -207,9 +210,10 @@ pub(super) fn read(spec: &mut Spec, chart: &Node, plot: &Node) {
     {
         spec.extended_text_mut().axis = first;
     }
+    let pareto = spec.variant().kind == Kind::Pareto;
     if let Some(fmt) = plot
         .all("axis")
-        .find(|a| a.child("valScaling").is_some() && a.child("units").is_none())
+        .find(|a| a.child("valScaling").is_some() && !(pareto && a.child("units").is_some()))
         .and_then(|a| a.child("numFmt"))
         && let Some(code) = fmt.attribute("formatCode")
     {

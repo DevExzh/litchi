@@ -89,6 +89,17 @@ impl Settings {
     }
 }
 
+impl Font {
+    fn changed_from(&self, old: &Self) -> Self {
+        Self {
+            size: self.size.filter(|v| old.size != Some(*v)),
+            color: self.color.filter(|v| old.color != Some(*v)),
+            bold: self.bold.filter(|v| old.bold != Some(*v)),
+            name: self.name.clone().filter(|v| old.name.as_ref() != Some(v)),
+        }
+    }
+}
+
 impl Patch {
     fn extended(xml: &[u8]) -> Result<Self> {
         let mut doc = Document::parse(xml)?;
@@ -153,15 +164,19 @@ impl Spec {
         let default = Settings::default();
         let before = old.extended_settings().unwrap_or(&default);
         let after = self.extended_settings().unwrap_or(&default);
-        let font = &after.text.axis;
-        let style = *font != before.text.axis;
+        // The stored font describes the tick labels. Titles can have their
+        // own, so only write the parts that change.
+        let font = &after.text.axis.changed_from(&before.text.axis);
+        let style = *font != Font::default();
         let mut axes = [None; 2];
+        let mut percentage = None;
         for id in patch.doc.children(plot, b"axis", Chart) {
             let numeric = patch.doc.child(id, b"valScaling", Chart)?.is_some();
             if numeric
                 && self.variant().kind == Kind::Pareto
                 && patch.doc.child(id, b"units", Chart)?.is_some()
             {
+                percentage = Some(id);
                 continue;
             }
             if numeric == patch.doc.child(id, b"catScaling", Chart)?.is_some()
@@ -171,11 +186,16 @@ impl Spec {
             }
         }
         // Editing a subtree can change every subsequent node index.
-        let mut ordered = [(axes[0], 0), (axes[1], 1)];
-        if ordered[0].0 < ordered[1].0 {
-            ordered.swap(0, 1);
-        }
+        let mut ordered = [(axes[0], 0), (axes[1], 1), (percentage, 2)];
+        ordered.sort_unstable_by_key(|&(id, _)| std::cmp::Reverse(id));
         for (id, i) in ordered {
+            if i == 2 {
+                // It shares only the font with the primary axes.
+                if style && let Some(id) = id {
+                    patch.font(id, &after.text.axis)?;
+                }
+                continue;
+            }
             if i == 1 && self.variant().kind == Kind::Funnel {
                 continue;
             }
@@ -197,7 +217,7 @@ impl Spec {
                 (old.value_axis_title(), self.value_axis_title())
             };
             if style {
-                patch.font(id, font)?;
+                patch.font(id, &after.text.axis)?;
             }
             if to.is_none() && from.is_some() {
                 let title = patch.child(id, "title")?;
