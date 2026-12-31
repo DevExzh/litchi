@@ -556,6 +556,7 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
                 ROW_BEFORE_2,
                 &Default::default(),
                 None,
+                None,
             );
             if formula.starts_with('\'') {
                 let message = result.unwrap_err().to_string();
