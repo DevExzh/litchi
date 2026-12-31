@@ -60,7 +60,7 @@ pub(super) fn add_text_props<'a>(
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     if format == Some(FileFormat::Ppt)
-        && ["slide", "shape", "textbox"]
+        && ["slide", "shape", "textbox", "col", "column"]
             .iter()
             .any(|name| kind.eq_ignore_ascii_case(name))
     {

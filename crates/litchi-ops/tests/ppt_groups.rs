@@ -334,15 +334,13 @@ fn older_groups_can_have_compact_client_anchors_on_their_members() {
 }
 
 #[test]
-fn grouping_errors_identify_the_member_or_missing_drawing() {
+fn member_renames_and_missing_drawing_numbers() {
     let file = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
-    let e = file
-        .set(
-            "/slide[5]/group[1]/shape[1]",
-            Props::from_wire([("name", "New")]),
-        )
-        .unwrap_err();
-    assert!(e.message().contains("ungroup=true"), "{e}");
+    let member = "/slide[5]/group[1]/shape[1]";
+    let renamed = file
+        .set(member, Props::from_wire([("name", "New")]))
+        .unwrap();
+    assert_eq!(property(&renamed, member, "name"), "New");
     let e = file
         .add(
             "/slide[5]",
@@ -797,3 +795,45 @@ fn replay_interleaves_clips_and_attachments_around_a_group() {
         }
     }
 }
+
+#[test]
+fn duplicated_groups_and_playback_use_independent_drawing_ids() {
+    let file = blank()
+        .batch(
+            drawings().into_iter().chain([
+                group(),
+                add("video", &[("src", "first.avi"), ("autoStart", "true")]),
+            ]),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let copy = file
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), 1),
+        )
+        .unwrap()
+        .file;
+    for item in ["group[1]", "group[1]/shape[1]", "video[1]"] {
+        let id = |n| {
+            copy.get(format!("/slide[{n}]/{item}").as_str())
+                .unwrap()
+                .as_ppt()
+                .unwrap()
+                .shape()
+                .unwrap()
+                .id()
+        };
+        assert_ne!(id(1), id(2));
+    }
+    for n in [1, 2] {
+        assert_eq!(
+            property(&copy, &format!("/slide[{n}]/video[1]"), "autoPlay"),
+            "true"
+        );
+    }
+}
+
+#[path = "ppt_groups/members.rs"]
+mod members;

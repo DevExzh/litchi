@@ -2191,11 +2191,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 subject: Subject::OperationWire {
                     verb: "set",
                     element: "paragraph/run",
-                    context: "mixed-paragraph-run-fanout",
+                    context: "overlapping-paragraph-run-text",
                 },
-                code: Code::UnsupportedCapability,
-                follow_up: "homogeneous mutation fanout",
-                reason: "A single edit cannot mix paragraphs and runs, so use a separate set for each kind.",
+                code: Code::UnsupportedProperty,
+                follow_up: "separate text selections",
+                reason: "Replacing a paragraph's text can remove its runs. Select the paragraph or its runs separately.",
             },
             GapSpec {
                 subject: Subject::OperationWire {

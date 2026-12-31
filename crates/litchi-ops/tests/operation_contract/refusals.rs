@@ -84,7 +84,7 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         )
     };
     match (verb, element, context) {
-        ("set", _, "mixed-paragraph-run-fanout") => change(&b, "/body/p, r", &["align=center"]),
+        ("set", _, "overlapping-paragraph-run-text") => change(&b, "/body/p, r", &["text=Other"]),
         ("set", _, "complex-leaf-content") => {
             let file =
                 fixture("libreoffice-core/sw/qa/extras/layout/data/inline-textbox-position.docx");
@@ -244,11 +244,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             change(&shapes(), "/slide[1]/table[1]/tr[1]/tc[1]", &["colspan=2"])
         },
         ("set", "native-visibility-record") => change(&deck, s, &["transitionSpeed=fast"]),
-        ("set", "native-shape-preservation") => change(
-            &fixture("microsoft-office/powerpoint/powerpoint-visual-objects.ppt"),
-            "/slide[5]/group[1]/shape[1]",
-            &["x=1in"],
-        ),
         _ => panic!("PPT {element} {verb} {context}"),
     }
 }

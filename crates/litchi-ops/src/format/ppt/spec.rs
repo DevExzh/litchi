@@ -893,7 +893,7 @@ const fn add_only(mut spec: PropSpec) -> crate::registry::Entry<usize> {
 const fn row_entries() -> [crate::registry::Entry<usize>; ROW_PROPS.len() + 1] {
     let mut entries = [add_only(PropSpec::new("cols", ValueType::Int)); ROW_PROPS.len() + 1];
     entries[0] = crate::registry::Entry::read(ROW_PROPS[0]);
-    entries[0].access = crate::registry::Access::Add(0);
+    entries[0].access = crate::registry::Access::SetAndAdd(0);
     let mut index = 1;
     while index < ROW_PROPS.len() {
         entries[index] = crate::registry::Entry::read(ROW_PROPS[index]);
@@ -907,7 +907,7 @@ pub(super) const ROW_WRITE_TABLE: crate::registry::Table<usize, { ROW_PROPS.len(
 
 pub(super) const COLUMN_WRITE_TABLE: crate::registry::Table<usize, 2, 0> = {
     let mut width = crate::registry::Entry::read(COLUMN_PROPS[0]);
-    width.access = crate::registry::Access::Add(0);
+    width.access = crate::registry::Access::SetAndAdd(0);
     crate::registry::Table::new(
         [width, add_only(PropSpec::new("text", ValueType::Text))],
         [],

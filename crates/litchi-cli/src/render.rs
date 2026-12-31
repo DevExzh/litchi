@@ -553,7 +553,13 @@ fn warning_summary(line: &mut String, item: &ItemJson<'_>, label: &str) {
         }
         line.push(')');
     }
-    let advisory = |warning: &ErrorJson<'_>| warning.code == Code::RefreshFailed.as_str();
+    let advisory = |warning: &ErrorJson<'_>| {
+        warning.code == Code::RefreshFailed.as_str()
+            || (warning.code == Code::UnsupportedElement.as_str()
+                && warning
+                    .property
+                    .is_some_and(|key| key.eq_ignore_ascii_case("merge")))
+    };
     let mut skipped = warnings
         .iter()
         .filter(|warning| !advisory(warning))

@@ -50,6 +50,8 @@ mod xls_string_index;
 mod xlsb_conversion;
 #[path = "cli/xlsb_formula.rs"]
 mod xlsb_formula;
+#[path = "cli/xlsx_merge.rs"]
+mod xlsx_merge;
 #[path = "cli/xlsx_overrides.rs"]
 mod xlsx_overrides;
 #[path = "cli/xlsx_sort.rs"]

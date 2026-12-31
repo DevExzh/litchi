@@ -49,6 +49,15 @@ pub(crate) fn replace_shape_anchors(
             return Err(Error::Refused(Refusal::UnsupportedDependency));
         }
         let record = rewrite_anchor(&record, shape_id, &old.to_bytes(), &after.to_bytes())?;
+        let record = if let Some(table) = shape.as_table()
+            && table.embedded_grid.is_some()
+            && (old.width() != after.width() || old.height() != after.height())
+        {
+            crate::slide_order::table::metro::resize(&record, table, after)
+                .map_err(|_| Error::Refused(Refusal::UnsupportedDependency))?
+        } else {
+            record
+        };
         let record =
             crate::slide_order::connector::follow(record, shape_id, source.source_limits());
         editor.replace_persisted_record(slide.persist_id(), record)?;
