@@ -4,6 +4,45 @@
 use litchi_convert::{Category, FileFormat, Options, convert};
 use std::path::Path;
 
+#[path = "xlsb/formula_groups.rs"]
+mod formula_groups;
+#[path = "xlsb/table_formulas.rs"]
+mod table_formulas;
+
+#[test]
+fn table_losses_name_the_owning_tab_and_distinguish_cached_results() {
+    use litchi_convert::{Location, Reason};
+    let owners =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    let pivot =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb");
+    for (input, category, sheet, reason) in [
+        (
+            owners.as_slice(),
+            Category::Formulas,
+            0,
+            Reason::CachedValueOnly,
+        ),
+        // A chart sheet precedes the worksheets in this workbook.
+        (
+            pivot.as_slice(),
+            Category::WorksheetTables,
+            2,
+            Reason::NotYetSupported,
+        ),
+    ] {
+        let result = convert(input, FileFormat::Xlsx, &Options::new()).unwrap();
+        let mut sheets = result
+            .report
+            .findings_in(category)
+            .filter(|f| matches!(f.location, Location::Sheet { .. }));
+        let loss = sheets.next().unwrap();
+        assert_eq!(loss.location, Location::Sheet { sheet });
+        assert_eq!(loss.reason, reason);
+        assert!(sheets.next().is_none());
+    }
+}
+
 #[test]
 fn styled_comparisons_and_icons_keep_their_priorities() {
     for source in [

@@ -715,7 +715,13 @@ impl Parser<'_> {
                 Ok(true)
             },
             Some(Token::Control(control)) if control_symbol_text(&control).is_some() => {
-                let text = control_symbol_text(&control).unwrap_or_default();
+                // Inside math, Word maps these two controls to the non-joiner
+                // and joiner. Other destinations keep their break semantics.
+                let text = match (font, control) {
+                    (Some(_), ControlWord::ZeroWidthBreakOpportunity) => "\u{200c}",
+                    (Some(_), ControlWord::ZeroWidthNoBreakOpportunity) => "\u{200d}",
+                    _ => control_symbol_text(&control).unwrap_or_default(),
+                };
                 Self::ensure_destination_text_capacity(
                     value.len(),
                     text.len(),

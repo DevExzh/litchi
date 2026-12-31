@@ -38,7 +38,8 @@ fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static 
             &["Sheet1!B2: formula", "Sheet1!B3: formula"]
         },
         ("excel-values-formulas-chart", _, FileFormat::Xlsb) => &["Sheet2!B4: formula"],
-        ("excel-values-formulas-chart", FileFormat::Xlsb, FileFormat::Xls) => {
+        // Both exports omit Table1 and retain the result of SUM(Table1[Quantity]).
+        ("excel-values-formulas-chart", FileFormat::Xlsb, FileFormat::Xls | FileFormat::Xlsx) => {
             &["Sheet2!B4: formula"]
         },
         // The XLSB reader renders no external references.
