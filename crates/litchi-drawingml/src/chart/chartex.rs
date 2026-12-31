@@ -425,6 +425,13 @@ fn write_axes(xml: &mut BoundedXml, spec: &Spec) {
     if matches!(kind, Kind::Treemap | Kind::Sunburst) {
         return;
     }
+    let hidden = |index: usize| {
+        if spec.extended_settings().is_some_and(|s| s.hidden[index]) {
+            r#" hidden="1""#
+        } else {
+            ""
+        }
+    };
     let default_gap = match kind {
         Kind::Funnel => 6,
         Kind::Waterfall => 50,
@@ -433,7 +440,8 @@ fn write_axes(xml: &mut BoundedXml, spec: &Spec) {
     };
     let _ = write!(
         xml,
-        r#"<cx:axis id="0"><cx:catScaling gapWidth="{}"/>"#,
+        r#"<cx:axis id="0"{}><cx:catScaling gapWidth="{}"/>"#,
+        hidden(0),
         gap(appearance.gap_width.unwrap_or(default_gap))
     );
     if let Some(title) = spec.category_axis_title() {
@@ -443,7 +451,7 @@ fn write_axes(xml: &mut BoundedXml, spec: &Spec) {
     if kind == Kind::Funnel {
         return;
     }
-    xml.push_str(r#"<cx:axis id="1"><cx:valScaling"#);
+    let _ = write!(xml, r#"<cx:axis id="1"{}><cx:valScaling"#, hidden(1));
     if let Some(max) = appearance.axis_max {
         let _ = write!(xml, r#" max="{max}""#);
     }
@@ -452,6 +460,9 @@ fn write_axes(xml: &mut BoundedXml, spec: &Spec) {
     }
     if let Some(unit) = appearance.major_unit {
         let _ = write!(xml, r#" majorUnit="{unit}""#);
+    }
+    if let Some(unit) = spec.extended_settings().and_then(Settings::minor_unit) {
+        let _ = write!(xml, r#" minorUnit="{unit}""#);
     }
     xml.push_str("/>");
     if let Some(title) = spec.value_axis_title() {
@@ -1444,7 +1455,11 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
         read_point_colors(&points, &series[0].values, kind, &mut appearance);
     }
     for axis in plot_area.all("axis") {
+        let hidden = matches!(axis.attribute("hidden"), Some("1" | "true"));
         if let Some(scaling) = axis.child("catScaling") {
+            if hidden {
+                spec.extended_settings_mut().hidden[0] = true;
+            }
             if let Some(gap) = number(scaling, "gapWidth") {
                 appearance.gap_width = Some((gap * 100.0).round() as u32);
             }
@@ -1457,13 +1472,19 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
                 spec = spec.with_category_axis_title(title);
             }
         } else if let Some(scaling) = axis.child("valScaling") {
-            if axis.child("units").is_some() {
-                // The Pareto chart's percentage axis.
+            if kind == Kind::Pareto && axis.child("units").is_some() {
+                // The percentage axis. Other charts can have display units.
                 continue;
             }
             appearance.axis_max = number(scaling, "max");
             appearance.axis_min = number(scaling, "min");
             appearance.major_unit = number(scaling, "majorUnit");
+            if hidden {
+                spec.extended_settings_mut().hidden[1] = true;
+            }
+            if let Some(unit) = number(scaling, "minorUnit").filter(|n| *n > 0.0) {
+                spec.extended_settings_mut().set_minor_unit(unit)?;
+            }
             appearance.hide_gridlines = axis.child("majorGridlines").is_none();
             appearance.gridlines = axis
                 .child("majorGridlines")

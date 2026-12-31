@@ -1,6 +1,9 @@
 //! Exercise disagreements between the layout, drawing and text owners.
 #![cfg(feature = "ppt")]
 
+#[path = "ppt_slide_ownership/notes.rs"]
+mod notes;
+
 use litchi_ops::{Code, OpenOptions, SourceMode, props::wire_entries};
 use litchi_ppt::{Package, slide_order::Position};
 use std::io::Cursor;

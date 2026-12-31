@@ -226,9 +226,6 @@ impl File {
         #[cfg(feature = "rtf")]
         let warnings = if let Self::Rtf(rtf) = self {
             let mut warnings = warnings;
-            if let Some(message) = rtf.package().deletion_warning() {
-                warnings.push(unrepresentable(message));
-            }
             if let Some((count, index)) = budget.warnings.omitted_math.get()
                 && let Some(first) = rtf.document().equation_location(index)
             {

@@ -11719,7 +11719,7 @@
     {
       "format": "docx",
       "element": "chart",
-      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.",
+      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Waterfall, boxWhisker, histogram and pareto support axis titles, font, visibility, value bounds, units, gridlines and number format. Funnel has only a category axis.",
       "parent": [
         "paragraph",
         "document"

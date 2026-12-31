@@ -266,6 +266,9 @@ impl Xlsb {
         } else {
             None
         };
+        if last.is_some() && item.summary()?.extended {
+            CHART_TABLE.check_extended_duplicates(props, false)?;
+        }
         let props = last.as_ref().unwrap_or(props);
         let sheet = node.sheet_position();
         let host = Book::new(self, sheet);
@@ -315,9 +318,7 @@ impl Xlsb {
             let anchor = geometry.resolve(current.as_ref(), FileFormat::Xlsb)?;
             edit.move_chart(sheet, index, &anchor).map_err(native)?;
         }
-        let formatting = !change.formats.is_empty()
-            || !change.sources.is_empty()
-            || !change.axis_changes.is_empty();
+        let formatting = item.part.classic_formatting(&change)?;
         change.resolve_theme(|| host.has_theme())?;
         let xml = edit.chart(sheet, index).map_err(native)?.to_vec();
         if let Some(edited) = change.apply(xml, false)? {
