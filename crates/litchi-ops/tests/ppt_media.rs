@@ -399,3 +399,33 @@ fn volume_on_legacy_animation_slides_is_named_and_skippable() {
         );
     }
 }
+
+#[test]
+fn wave_samples_do_not_use_the_review_metadata_budget() {
+    let size = 10 * 1024 * 1024;
+    let mut wave = WAV[..44].to_vec();
+    assert_eq!(&wave[36..40], b"data");
+    wave[4..8].copy_from_slice(&(size + 36u32).to_le_bytes());
+    wave[40..44].copy_from_slice(&size.to_le_bytes());
+    wave.resize(44 + size as usize, 0);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.wav");
+    std::fs::write(&path, &wave).unwrap();
+    let deck = blank();
+    let clip = deck.apply(add("audio", path.to_str().unwrap())).unwrap();
+    let renamed = clip
+        .file()
+        .set(CLIP, Props::from_wire([("name", "long")]))
+        .unwrap();
+    let view = litchi_ppt::Package::from_bytes(&renamed.to_bytes().unwrap())
+        .unwrap()
+        .presentation()
+        .unwrap();
+    assert_eq!(
+        view.sound_inventory().unwrap().unwrap().sounds[0]
+            .data
+            .len(),
+        wave.len()
+    );
+    assert!(renamed.remove(CLIP).unwrap().get(CLIP).is_err());
+}

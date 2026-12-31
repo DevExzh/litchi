@@ -923,18 +923,16 @@ impl Snapshot {
         // that MS-PPT 2.4.20 does not describe exactly: a `DiffTree10` record
         // the strict codec cannot read still proves that review history
         // exists. Other damage to the review payload keeps its own error.
-        let has_review_history = match presentation
-            .document_comparison()
-            .and_then(|comparison| comparison.review())
-        {
-            Ok(review) => review.diff_tree_count() != 0,
-            Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
-                if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
-            {
-                true
-            },
-            Err(error) => return Err(error.into()),
-        };
+        let has_review_history =
+            match crate::document_comparison::package::slide_review(document.record()) {
+                Ok(review) => review.diff_tree_count() != 0,
+                Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
+                    if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
+                {
+                    true
+                },
+                Err(error) => return Err(error.into()),
+            };
         let has_slide_grid = document.slides().iter().any(|slide| {
             let offset = presentation
                 .inner
