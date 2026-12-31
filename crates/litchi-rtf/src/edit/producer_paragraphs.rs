@@ -90,7 +90,10 @@ enum Reset {
 ///   where the group closes back to the root; only whitespace may come first.
 ///
 /// ```text
-/// Normal  --root \trowd or \intbl------------> Row
+/// Normal  --root \trowd----------------------> Row
+/// Normal  --root \intbl----------------------> CellDefaults
+/// CellDefaults --root \pard------------------> Normal
+/// CellDefaults --content or row definition---> Row
 /// Row     --root \row------------------------> Normal
 /// Row     --\row inside a formatting group---> AwaitingGroupClose { ends_row: true }
 /// Normal  --\par inside a formatting group---> AwaitingGroupClose { ends_row: false }
@@ -106,6 +109,7 @@ enum Reset {
 enum RootState {
     Normal,
     Row,
+    CellDefaults,
     Section,
     AwaitingGroupClose { ends_row: bool },
 }
@@ -190,13 +194,13 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
             // and deleted marks as well as the byte offsets of cells.
             let provenance = source.model().text_provenance();
             let anchors = if !provenance.deleted_body_fields.is_empty()
-                || !source.tables().is_empty()
+                || !provenance.deleted_table_marks.is_empty()
+                || (!source.tables().is_empty()
                     && (mode == Cut::Body
-                        || !provenance.deleted_table_marks.is_empty()
                         || provenance
                             .table_starts
                             .iter()
-                            .any(|t| t.separator.is_some()))
+                            .any(|t| t.separator.is_some())))
             {
                 Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
             } else {
@@ -2441,14 +2445,25 @@ fn segment_tokens(
         if depth == 1 {
             match token {
                 Token::OpenBrace => {
-                    let after = bytes.get(span.end..).unwrap_or_default().trim_ascii_start();
-                    marker = (after.starts_with(br"\listtext") || after.starts_with(br"\pntext"))
+                    marker = labels::opens_marker(bytes.get(span.start..).unwrap_or_default())
                         .then_some((span.start, None));
                 },
                 Token::Control(ControlWord::Pard) => {},
                 Token::Text(text) if text.trim().is_empty() => {},
                 _ => marker = None,
             }
+        }
+        // Replaying a font inherited from a cell can include its \intbl
+        // followed by a body \pard. Only actual cell content starts a row.
+        if state == RootState::CellDefaults && depth == 1 && !matches!(marker, Some((_, None))) {
+            state = match token {
+                Token::Control(ControlWord::Pard) => RootState::Normal,
+                Token::Control(ControlWord::TableRowDefaults) => RootState::Row,
+                Token::Control(_) if sets_state(bytes.get(span.clone()).unwrap_or_default()) => {
+                    RootState::CellDefaults
+                },
+                _ => RootState::Row,
+            };
         }
         if depth == 1
             && let Token::Control(control) = token
@@ -2480,9 +2495,10 @@ fn segment_tokens(
                 // Word writes the direction of the following row at the end
                 // of the group that holds the preceding paragraph or row.
                 Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
-                    if mode == Cut::Body
+                    if ends_row
+                        || mode == Cut::Body
                         || (mode == Cut::Paragraph
-                            && (ends_row || !provenance.deleted_table_marks.is_empty())) =>
+                            && !provenance.deleted_table_marks.is_empty()) =>
                 {
                     continue;
                 },
@@ -2546,7 +2562,11 @@ fn segment_tokens(
                             && matches!(tokens.get(index - 1), Some(Token::OpenBrace))
                             && matches!(token, Token::Control(ControlWord::TableRowDefaults)))) =>
             {
-                state = RootState::Row;
+                state = if matches!(token, Token::Control(ControlWord::InTable)) {
+                    RootState::CellDefaults
+                } else {
+                    RootState::Row
+                };
                 if boundaries.is_empty() && first_start.is_none() {
                     first_start = Some(match marker {
                         Some((start, Some(_))) => start,
@@ -2673,7 +2693,9 @@ fn segment_tokens(
         range.start >= first_start || matches!(kind, Reset::Character | Reset::CharacterProperty)
     });
     match state {
-        RootState::Row | RootState::AwaitingGroupClose { ends_row: true } => {
+        RootState::Row
+        | RootState::CellDefaults
+        | RootState::AwaitingGroupClose { ends_row: true } => {
             return Err(Error::unsupported_source(
                 "a table row of the body has no \\row of its own",
             ));
@@ -2801,7 +2823,14 @@ fn split_paragraph_groups(source: &Package, input: &str) -> Result<Option<String
                     }
                 }
             },
-            Token::Control(ControlWord::Par) if depth == 2 && open.is_some() => {
+            // Word can put the next item's label in the group ending
+            // the previous paragraph or the last row of a table.
+            Token::Control(ControlWord::Par | ControlWord::TableRow)
+                if depth == 2
+                    && open.is_some()
+                    && (matches!(token, Token::Control(ControlWord::Par))
+                        || labels::opens_marker(bytes.get(span.end..).unwrap_or_default())) =>
+            {
                 if let Some(group) = &mut open {
                     group
                         .cuts
@@ -2895,7 +2924,7 @@ fn push_piece(
     if !first {
         let trimmed = piece.trim_start();
         let leading = piece.get(..piece.len() - trimmed.len()).unwrap_or_default();
-        if (trimmed.starts_with("{\\listtext") || trimmed.starts_with("{\\pntext"))
+        if labels::opens_marker(trimmed.as_bytes())
             && let Some(end) = group_end(trimmed.as_bytes())
             && let (Some(marker), Some(after)) = (trimmed.get(..end), trimmed.get(end..))
         {

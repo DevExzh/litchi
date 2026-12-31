@@ -2036,6 +2036,8 @@ pub(crate) struct Parser<'a> {
     body_paragraph_breaks: usize,
     /// UTF-8 position immediately after the last accepted paragraph break.
     body_after_last_paragraph_break: usize,
+    /// Body events before the current physical paragraph.
+    paragraph_events: usize,
     /// Structural paragraph and line breaks retained independently from text.
     body_boundaries: Vec<crate::story::Boundary>,
     /// Stable source order for SmartTag ranges.
