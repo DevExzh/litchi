@@ -1542,30 +1542,7 @@ impl Edit {
         let selected = self.drawing_part(slide.into())?;
         validate_bounds(bounds, "picture")?;
         validate_shape_text(name.as_ref(), self.source_ref()?.limits, "picture name")?;
-        if resource.data.is_empty() {
-            return Err(invalid(
-                "opened-presentation picture resource cannot be empty",
-            ));
-        }
-        if resource.data.len() > self.source_ref()?.limits.max_patch_bytes() {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::PatchBytes,
-                observed: resource.data.len(),
-                maximum: self.source_ref()?.limits.max_patch_bytes(),
-            });
-        }
-        if !resource.content_type.starts_with("image/") {
-            return Err(invalid(
-                "opened-presentation picture resource must use an image content type",
-            ));
-        }
-        let preferred = PackURI::new(&resource.part_name)
-            .map_err(|_error| invalid("opened-presentation resource part name is invalid"))?;
-        if !preferred.as_str().starts_with("/ppt/media/") {
-            return Err(invalid(
-                "opened-presentation picture resource must use a /ppt/media/ part name",
-            ));
-        }
+        let preferred = self.picture_name(resource)?;
         self.insert_picture(selected, name.as_ref(), preferred, Some(resource), bounds)
     }
 
@@ -1587,24 +1564,13 @@ impl Edit {
             self.working.read_limits(),
         )?;
         let mut candidate = self.working.clone();
-        let part_name = if let Some(resource) = resource {
-            let name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
-            candidate.try_add_part(Box::new(BlobPart::new(
-                name.clone(),
-                resource.content_type.clone(),
-                resource.data.as_slice().to_vec(),
-            )))?;
-            name
-        } else {
-            preferred
-        };
-        let target = part_name.relative_ref(selected.part_name.base_uri());
-        let relationship_id = candidate
-            .get_part_mut(&selected.part_name)?
-            .relate_to(&target, conformance_image_relationship(conformance));
-        let svg =
-            candidate.get_part(&part_name)?.content_type() == litchi_ooxml_common::picture::SVG;
-        let preview = picture::preview(&mut candidate, &selected.part_name, conformance, svg)?;
+        let (relationship_id, preview) = picture::install(
+            &mut candidate,
+            &selected.part_name,
+            preferred,
+            resource,
+            conformance,
+        )?;
         let fragment = picture_fragment(
             name,
             bounds,

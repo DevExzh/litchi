@@ -96,7 +96,65 @@ fn attribute_matching(
     }
 }
 
+// Insertion and replacement allocate image and preview relationships together.
+#[inline(never)]
+pub(super) fn install(
+    candidate: &mut litchi_opc::OpcPackage,
+    owner: &PackURI,
+    preferred: PackURI,
+    resource: Option<&crate::media_parts::Resource>,
+    conformance: crate::media_parts::Conformance,
+) -> Result<(String, Option<String>)> {
+    let part_name = if let Some(resource) = resource {
+        let name = available_transfer_name(&preferred, &transfer_reservations(candidate))?;
+        candidate.try_add_part(Box::new(BlobPart::new(
+            name.clone(),
+            resource.content_type.clone(),
+            resource.data.as_slice().to_vec(),
+        )))?;
+        name
+    } else {
+        preferred
+    };
+    let target = part_name.relative_ref(owner.base_uri());
+    let relationship_id = candidate
+        .get_part_mut(owner)?
+        .relate_to(&target, conformance_image_relationship(conformance));
+    let svg = candidate.get_part(&part_name)?.content_type() == litchi_ooxml_common::picture::SVG;
+    let preview = preview(candidate, owner, conformance, svg)?;
+    Ok((relationship_id, preview))
+}
+
 impl Edit {
+    pub(super) fn picture_name(&self, resource: &crate::media_parts::Resource) -> Result<PackURI> {
+        if resource.data.is_empty() {
+            return Err(invalid(
+                "opened-presentation picture resource cannot be empty",
+            ));
+        }
+        let max_patch_bytes = self.source_ref()?.limits.max_patch_bytes();
+        if resource.data.len() > max_patch_bytes {
+            return Err(Error::Limit {
+                kind: crate::opened::LimitKind::PatchBytes,
+                observed: resource.data.len(),
+                maximum: max_patch_bytes,
+            });
+        }
+        if !resource.content_type.starts_with("image/") {
+            return Err(invalid(
+                "opened-presentation picture resource must use an image content type",
+            ));
+        }
+        let preferred = PackURI::new(&resource.part_name)
+            .map_err(|_error| invalid("opened-presentation resource part name is invalid"))?;
+        if !preferred.as_str().starts_with("/ppt/media/") {
+            return Err(invalid(
+                "opened-presentation picture resource must use a /ppt/media/ part name",
+            ));
+        }
+        Ok(preferred)
+    }
+
     /// Add a picture referencing an image already stored in this presentation.
     ///
     /// # Errors
@@ -142,31 +200,7 @@ impl Edit {
         resource: &crate::media_parts::Resource,
     ) -> Result<bool> {
         let selected = self.resolve_slide(slide.into())?;
-        if resource.data.is_empty() {
-            return Err(invalid(
-                "opened-presentation picture resource cannot be empty",
-            ));
-        }
-        let max_patch_bytes = self.source_ref()?.limits.max_patch_bytes();
-        if resource.data.len() > max_patch_bytes {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::PatchBytes,
-                observed: resource.data.len(),
-                maximum: max_patch_bytes,
-            });
-        }
-        if !resource.content_type.starts_with("image/") {
-            return Err(invalid(
-                "opened-presentation picture resource must use an image content type",
-            ));
-        }
-        let preferred = PackURI::new(&resource.part_name)
-            .map_err(|_error| invalid("opened-presentation resource part name is invalid"))?;
-        if !preferred.as_str().starts_with("/ppt/media/") {
-            return Err(invalid(
-                "opened-presentation picture resource must use a /ppt/media/ part name",
-            ));
-        }
+        let preferred = self.picture_name(resource)?;
         let key = shape.into();
         let owner = self.working.get_part(&selected.part_name)?;
         let xml = owner.blob();
@@ -206,18 +240,14 @@ impl Edit {
             self.semantic_limits().media_parts(),
             self.working.read_limits(),
         )?;
-        let part_name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
         let mut candidate = self.working.clone();
-        candidate.try_add_part(Box::new(BlobPart::new(
-            part_name.clone(),
-            resource.content_type.clone(),
-            resource.data.as_slice().to_vec(),
-        )))?;
-        let target = part_name.relative_ref(selected.part_name.base_uri());
-        let new_id = candidate
-            .get_part_mut(&selected.part_name)?
-            .relate_to(&target, conformance_image_relationship(conformance));
-        let preview = preview(&mut candidate, &selected.part_name, conformance, svg)?;
+        let (new_id, preview) = install(
+            &mut candidate,
+            &selected.part_name,
+            preferred,
+            Some(resource),
+            conformance,
+        )?;
         let raster = preview.as_deref().unwrap_or(&new_id);
         let vector = svg.then_some(new_id.as_str());
         let next = blip.replace(
