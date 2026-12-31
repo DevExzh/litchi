@@ -14,6 +14,7 @@ pub(super) struct Admitted<'a> {
     pub blocks: Vec<Option<(&'a str, Cow<'a, str>)>>,
     pub section: Option<Cow<'a, str>>,
     pub warnings: Vec<Error>,
+    pub merged: usize,
 }
 
 #[cold]
@@ -31,9 +32,11 @@ pub(super) fn check<'a>(
     mut opc: Option<&mut OpcPackage>,
     document: &PackURI,
     lists: Option<&std::collections::HashMap<i64, i64>>,
+    append: bool,
 ) -> Result<Admitted<'a>> {
     let mut seen = HashSet::new();
     let mut warnings = Vec::new();
+    let mut merged = 0;
     let mut label = None;
     let mut used_label = false;
     let mut bytes = 0;
@@ -80,11 +83,19 @@ pub(super) fn check<'a>(
             "styles" | "theme" | "settings"
                 if key == kind && value == "absent" && seen.contains("styles") =>
             {
-                super::styles::install(opc.as_deref_mut(), key, None, &mut warnings)?;
+                if !append {
+                    super::styles::install(opc.as_deref_mut(), key, None, &mut warnings, false)?;
+                }
             },
             "styles" | "theme" if key == kind && seen.contains("styles") => {
                 let xml = graph.check(key, value, lists)?;
-                super::styles::install(opc.as_deref_mut(), key, Some(&xml), &mut warnings)?;
+                merged += super::styles::install(
+                    opc.as_deref_mut(),
+                    key,
+                    Some(&xml),
+                    &mut warnings,
+                    append,
+                )?;
             },
             "block" | "section" => {
                 if !value.starts_with('<') || value.starts_with("<?") {
@@ -280,6 +291,7 @@ pub(super) fn check<'a>(
         blocks,
         section,
         warnings,
+        merged,
     })
 }
 

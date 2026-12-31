@@ -122,3 +122,91 @@ fn missing_defaults_are_copied_but_a_custom_theme_is_preserved() {
         assert!(parts(&target, "word/theme/theme1.xml") == parts(&copy, "word/theme/theme1.xml"));
     }
 }
+
+#[test]
+fn existing_text_precedes_the_appended_mail_merge_table() {
+    let target = blank()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Existing"),
+        )
+        .unwrap()
+        .file;
+    let source = sample("microsoft-office/word/word-mailmerge-source.docx");
+    let dump = source.dump().unwrap();
+    for mode in BOTH {
+        let (copy, _) = checked(&target, dump.items(), mode);
+        let main = xml(&copy, MAIN);
+        assert!(main.find("Existing").unwrap() < main.find("<w:tbl ").unwrap());
+        assert_eq!(
+            main.matches("</w:tc>").count(),
+            xml(&source, MAIN).matches("</w:tc>").count()
+        );
+    }
+}
+
+#[test]
+fn a_tableless_layout_import_does_not_overwrite_the_existing_section() {
+    let file = blank()
+        .set("/", Props::from_wire([("marginLeft", "1cm")]))
+        .unwrap();
+    let target = file
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Prefix"),
+        )
+        .unwrap()
+        .file;
+    let source = blank()
+        .set("/", Props::from_wire([("marginLeft", "2cm")]))
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Added"),
+        )
+        .unwrap()
+        .file;
+    for mode in BOTH {
+        let (copy, _) = checked(&target, source.dump().unwrap().items(), mode);
+        let main = xml(&copy, MAIN);
+        assert_eq!(
+            xml(&target, MAIN).split_once("<w:sectPr").unwrap().1,
+            main.split_once("<w:sectPr").unwrap().1
+        );
+        assert!(main.split_once("</w:p>").unwrap().0.contains("Prefix"));
+        assert!(main.split_once("</w:p>").unwrap().1.contains("Added"));
+    }
+}
+
+#[test]
+fn appended_run_addresses_survive_a_small_staging_window_and_wrapped_blocks() {
+    let prefix = r#"<w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>Control</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:t>Prefix</w:t></w:r></w:p>"#;
+    let file = modify(&blank(), MAIN, |s| {
+        s.replace("<w:body>", &format!("<w:body>{prefix}"))
+    });
+    let source = modify(&super::styles::styled(), MAIN, |s| {
+        s.replace(
+            "<w:body>",
+            &format!("<w:body>{}", super::paragraph("Added").repeat(60)),
+        )
+    });
+    let dump = source.dump().unwrap();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_staged_bytes(4096)
+        .unwrap()
+        .build()
+        .unwrap();
+    for mode in BOTH {
+        let edit = file
+            .batch_with_options(
+                dump.items(),
+                mode,
+                litchi_ops::EditOptions::new().semantic_limits(limits),
+            )
+            .unwrap();
+        let xml = xml(edit.file(), MAIN);
+        assert!(xml.contains(prefix));
+        assert_eq!(xml.matches(">Added<").count(), 60);
+        assert_eq!(xml.matches("</w:tbl>").count(), 2);
+    }
+}

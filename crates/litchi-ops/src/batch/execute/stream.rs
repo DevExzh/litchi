@@ -41,6 +41,19 @@ impl File {
         source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
         options: &Options,
     ) -> Result<BatchCommit> {
+        #[cfg(feature = "docx")]
+        if let File::Docx(doc) = self {
+            return docx::batch(self, doc, source, options);
+        }
+        self.run_stream(source, options)
+    }
+
+    #[inline(never)]
+    pub(super) fn run_stream<'i>(
+        &self,
+        source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
+        options: &Options,
+    ) -> Result<BatchCommit> {
         let Options {
             mode,
             unsupported,

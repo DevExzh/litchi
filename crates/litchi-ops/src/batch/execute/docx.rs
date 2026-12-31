@@ -84,7 +84,8 @@ impl Lists {
                                 matches!(
                                     k.as_str(),
                                     "evenAndOddHeaders" | "locale" | "compatibility.mode"
-                                )
+                                ) || k.as_str().starts_with("docDefaults.")
+                                    || k.as_str().starts_with("theme.")
                             })
                         })
             },
@@ -324,8 +325,64 @@ pub(super) fn apply(
     Ok(())
 }
 
-/// The self-contained XML stories of a v2 dump need a blank DOCX as
-/// their starting point. They never replace a user's existing stories.
+/// A dump addresses new paragraphs and tables starting at one. Translate
+/// their descendants before grouping commands, including when the list of
+/// commands is longer than the staging window. Plain batches are absolute.
+pub(super) fn batch<'i>(
+    file: &crate::File,
+    doc: &crate::format::docx::Docx,
+    source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
+    options: &Options,
+) -> Result<super::BatchCommit> {
+    let mut source = source.peekable();
+    if source.peek().is_none_or(|(_, i)| i.dump_version != Some(2)) {
+        return file.run_stream(&mut source, options);
+    }
+    let Ok((paragraphs, tables)) = doc.dump_offsets() else {
+        return file.run_stream(&mut source, options);
+    };
+    if paragraphs == 0 && tables == 0 {
+        return file.run_stream(&mut source, options);
+    }
+    let mut added = [0, 0];
+    let mut appended = source.map(|(index, mut item)| {
+        if item.command == "add" && item.parent.as_deref() == Some("/body") {
+            match item.kind.as_deref() {
+                Some("paragraph") => added[0] += 1,
+                Some("table") => added[1] += 1,
+                _ => {},
+            }
+        } else if matches!(item.command.as_str(), "add" | "set" | "remove") {
+            for path in [&mut item.parent, &mut item.path].into_iter().flatten() {
+                let (head, offset, count) = if path.starts_with("/body/tbl[") {
+                    ("/body/tbl[", tables, added[1])
+                } else {
+                    ("/body/p[", paragraphs, added[0])
+                };
+                if offset != 0
+                    && let Some((n, tail)) = path.strip_prefix(head).and_then(|s| s.split_once(']'))
+                    && let Ok(n) = n.parse::<usize>()
+                    && (1..=count).contains(&n)
+                {
+                    *path = format!("{head}{}]{tail}", n + offset).into();
+                }
+            }
+        }
+        (index, item)
+    });
+    file.run_stream(&mut appended, options)
+}
+
+fn appendable(props: &crate::Props<'_>) -> bool {
+    props.get(crate::Key::wire("styles")).is_some()
+        && props.iter().all(|(k, _)| {
+            matches!(k.as_str(), "styles" | "theme" | "settings" | "section")
+                || k.as_str().starts_with("block/")
+        })
+}
+
+/// A related story graph still requires a blank document. A dump that
+/// only packs formatting and independent blocks can append to an existing body.
 pub(super) fn stories(
     original: &crate::format::docx::Docx,
     edit: &mut Edit,
@@ -338,16 +395,17 @@ pub(super) fn stories(
         ));
     }
     fields(item, &["path", "type", "props"])?;
-    if item.path.as_deref() != Some("/") || !original.blank_body()? {
-        return Err(super::pending(
-            "DOCX story import requires a blank document",
-        ));
-    }
     let props = item
         .props
         .as_ref()
         .ok_or_else(|| super::missing("missing Word stories"))?;
-    let (warnings, changed) = edit.isolated(|edit| edit.docx_stories(props, &lists.ids))?;
+    let prefix = original.story_prefix()?;
+    if item.path.as_deref() != Some("/") || prefix.is_some() && !appendable(props) {
+        return Err(super::pending(
+            "To replay linked Word stories, create a blank DOCX first",
+        ));
+    }
+    let (warnings, changed) = edit.isolated(|edit| edit.docx_stories(props, &lists.ids, prefix))?;
     Ok(Applied {
         path: None,
         changed,

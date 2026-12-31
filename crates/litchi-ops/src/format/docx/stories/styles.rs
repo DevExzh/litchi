@@ -136,7 +136,9 @@ pub(super) fn install(
     key: &str,
     xml: Option<&str>,
     warnings: &mut Vec<crate::Error>,
-) -> Result<()> {
+    append: bool,
+) -> Result<usize> {
+    let mut merged_bytes = 0;
     let mut data = xml.map(|s| Arc::new(s.as_bytes().to_vec()));
     let mut styles = None;
     let (name, relation) = match key {
@@ -159,7 +161,7 @@ pub(super) fn install(
         },
         _ => ("settings.xml", rt::SETTINGS),
     };
-    let Some(opc) = opc else { return Ok(()) };
+    let Some(opc) = opc else { return Ok(0) };
     let fresh = litchi_docx::Package::new()?;
     let original = fresh.opc_package().get_part(&part(name)?)?;
     let changed = || {
@@ -176,10 +178,11 @@ pub(super) fn install(
             if opc.contains_part(&target) {
                 return Err(changed());
             }
+            merged_bytes = data.len();
             opc.try_add_owned_xml_part_bytes(target, original.content_type().to_owned(), data)?;
             opc.get_part_mut(&owner)?.relate_to(name, relation);
         }
-        return Ok(());
+        return Ok(merged_bytes);
     }
     let rel = main
         .rels()
@@ -187,18 +190,20 @@ pub(super) fn install(
         .map_err(|_| changed())?;
     let target = rel.target_partname().map_err(|_| changed())?;
     let current = opc.get_part(&target)?;
-    if target != *original.partname()
+    if append
+        || target != *original.partname()
         || current.content_type() != original.content_type()
         || current.blob() != original.blob()
         || !current.rels().is_empty()
     {
         // Existing settings, themes and defaults take precedence. The
         // document may refer to new styles, so retain those definitions.
-        let Some(source) = styles else { return Ok(()) };
+        let Some(source) = styles else { return Ok(0) };
         let existing = Catalog::from_xml(current.blob_arc()).map_err(|_| changed())?;
         let Some(merged) = merge::missing(&existing, &source, warnings)? else {
-            return Ok(());
+            return Ok(0);
         };
+        merged_bytes = merged.len();
         data = Some(Arc::new(merged));
     }
     if let Some(data) = data {
@@ -215,5 +220,5 @@ pub(super) fn install(
             opc.remove_part(&target);
         }
     }
-    Ok(())
+    Ok(merged_bytes)
 }

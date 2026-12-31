@@ -96,7 +96,13 @@ impl Stories {
         // ordinary commands are written.
         if let Some(stories) = &mut stories {
             stories.preferences(doc, losses, selection)?;
-            super::admission::check(&stories.props, None, &super::part("document.xml")?, None)?;
+            super::admission::check(
+                &stories.props,
+                None,
+                &super::part("document.xml")?,
+                None,
+                false,
+            )?;
         }
         Ok(stories)
     }

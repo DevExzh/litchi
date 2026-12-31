@@ -91,6 +91,7 @@ impl Docx {
         &self,
         props: &Props<'_>,
         lists: &std::collections::HashMap<i64, i64>,
+        prefix: Option<usize>,
     ) -> Result<(Commit, Vec<Error>)> {
         self.edit_policy()?;
         let package = match self.owner() {
@@ -98,7 +99,7 @@ impl Docx {
             DocxOwner::Source(p) => self.promoted(p)?,
         };
         package.check_document_edit_policy()?;
-        if !package.story_parts()?.is_empty() {
+        if prefix.is_none() && !package.story_parts()?.is_empty() {
             return Err(Error::new(
                 Code::InvalidValue,
                 "the staged DOCX already contains stories",
@@ -109,31 +110,36 @@ impl Docx {
         let main = opc.main_document_part()?;
         let before = main.blob_arc();
         let document = main.partname().clone();
-        let admitted = admission::check(props, Some(opc), &document, Some(lists))?;
+        let admitted =
+            admission::check(props, Some(opc), &document, Some(lists), prefix.is_some())?;
         let after = Arc::new(insert(
             &before,
             &admitted.blocks,
-            admitted.section.as_deref(),
+            admitted.section.as_deref().filter(|_| prefix.is_none()),
+            prefix.unwrap_or(0),
         )?);
-        if after == before {
+        if after == before && prefix.is_none() {
             return Err(admission::error("section", "empty story edit"));
         }
         opc.get_part_mut(&document)?
             .set_blob_shared(Arc::clone(&after));
         let changed = edit.commit()?.into_package();
         Ok((
-            Commit::from_main(self.adopt_eager_package(changed), before, after, 1),
+            Commit::from_main(self.adopt_eager_package(changed), before, after, 1)
+                .with_related_bytes(admitted.merged),
             admitted.warnings,
         ))
     }
 }
 
 /// Merge the ordered, one-based positions into the body in a single pass.
-/// The input comes from the paragraph and table writers on a new document.
+/// Positions exclude the original body. Skip that prefix before inserting
+/// any block or inspecting the last section.
 fn insert(
     before: &[u8],
     blocks: &[Option<(&str, std::borrow::Cow<'_, str>)>],
     section: Option<&str>,
+    mut prefix: usize,
 ) -> Result<Vec<u8>> {
     let mut reader = quick_xml::Reader::from_reader(before);
     let mut out = Vec::with_capacity(before.len());
@@ -141,22 +147,28 @@ fn insert(
     let mut at = 0;
     let mut depth = 0;
     let mut replaced = false;
+    let mut final_section = false;
     loop {
         let start = reader.buffer_position() as usize;
         let event = reader.read_event().map_err(|_| invalid())?;
+        let block = depth == 2 && matches!(event, Event::Start(_) | Event::Empty(_));
+        let tail = depth == 2 && !final_section && matches!(event, Event::End(_));
+        if (block || tail) && prefix == 0 {
+            while let Some(Some((_, xml))) = blocks.get(at) {
+                out.extend_from_slice(&before[copied..start]);
+                copied = start;
+                out.extend_from_slice(xml.as_bytes());
+                at += 1;
+            }
+            at += 1;
+        }
         match &event {
             Event::Start(tag) | Event::Empty(tag) => {
-                if depth == 2 {
-                    while let Some(Some((_, xml))) = blocks.get(at) {
-                        out.extend_from_slice(&before[copied..start]);
-                        copied = start;
-                        out.extend_from_slice(xml.as_bytes());
-                        at += 1;
-                    }
-                    at += 1;
-                    if tag.name().as_ref() == b"w:sectPr"
-                        && let Some(xml) = section
-                    {
+                if block && prefix != 0 {
+                    prefix -= 1;
+                } else if block && tag.local_name().as_ref() == b"sectPr" {
+                    final_section = true;
+                    if let Some(xml) = section {
                         if replaced {
                             return Err(invalid());
                         }
@@ -197,14 +209,26 @@ fn insert(
 }
 
 impl Docx {
-    pub(crate) fn blank_body(&self) -> Result<bool> {
+    pub(crate) fn dump_offsets(&self) -> Result<(usize, usize)> {
+        let body = super::nav::load_body(self)?;
+        Ok((
+            body.count(litchi_docx::BlockKind::Paragraph),
+            body.count(litchi_docx::BlockKind::Table),
+        ))
+    }
+
+    pub(crate) fn story_prefix(&self) -> Result<Option<usize>> {
         let template = litchi_docx::Package::new()?;
         let blank = template.document()?.body_blocks()?;
         let blocks = super::nav::load_body(self)?;
-        Ok(blocks.len() == blank.len()
+        let fresh = blocks.len() == blank.len()
             && blocks
                 .iter()
                 .zip(blank.iter())
-                .all(|(a, b)| a.xml_bytes() == b.xml_bytes()))
+                .all(|(a, b)| a.xml_bytes() == b.xml_bytes());
+        Ok(
+            (!fresh)
+                .then(|| blocks.len() - blocks.count(litchi_docx::BlockKind::SectionProperties)),
+        )
     }
 }
