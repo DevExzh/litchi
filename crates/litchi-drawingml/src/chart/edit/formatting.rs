@@ -336,7 +336,9 @@ impl crate::chart::Lines {
 }
 
 impl Font {
-    pub(super) fn read(text: &crate::chart::TextProperties) -> Option<Self> {
+    /// Read the paragraph defaults and first run of chart text.
+    #[doc(hidden)]
+    pub fn read(text: &crate::chart::TextProperties) -> Option<Self> {
         Self::paragraph(&mut fragment(text.as_xml())?)
     }
 

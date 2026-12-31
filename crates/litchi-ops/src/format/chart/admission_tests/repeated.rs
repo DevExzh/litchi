@@ -48,6 +48,7 @@ fn values(format: FileFormat, prop: &Property) -> (&'static str, &'static str) {
         _ => sample(key, prop.value_type()),
     };
     let first = match last {
+        "1:112233:445566" => "2:FF0000:0000FF",
         "line" => "bar",
         "0.1,0.2,0.7,0.6" => "0.1,0.2,0.4,0.4",
         "0.2" => "0.1",
@@ -164,7 +165,7 @@ fn repeated_chart_values_follow_the_property_contract() {
                         Options::new().unsupported(Unsupported::Warn),
                     ] {
                         let result = added.file.apply_with(&set, &options);
-                        if matches!(key, "preset" | "referenceline")
+                        if matches!(key, "preset" | "referenceline" | "colorrule")
                             || super::super::layout::is_layout_key(key)
                             || key.starts_with("point")
                             || key.ends_with(".marker")

@@ -388,7 +388,41 @@ litchi query sales.xlsx 'chart[point2.explosion=20]'
 
 Use `get` or `query` to read explicit settings. Worksheet dumps include
 charts with these settings when the add command reproduces the original
-chart markup. Word and PowerPoint dumps skip embedded charts.
+chart markup. DOCX and PPTX dumps rebuild charts from cached data in
+their paragraph or slide. They include titles, axes, legends, colors
+and target lines where the chart add command can express them. A warning
+names skipped charts or settings that cannot be reproduced. Replay
+appends the charts after the other content in their parent.
+
+## Color columns and bars by value
+
+Use `colorRule` or `conditionalcolor` on a chart in DOCX, PPTX, XLSX or
+XLSB. The first color applies below the threshold. The second applies
+at and above it. This example colors losses red and other values green.
+
+```sh
+litchi add sales.xlsx /Sheet1 --type chart --prop chartType=column \
+  --prop categories=Jan,Feb,Mar --prop data=Net:-20,0,40 \
+  --prop colorRule=0:CC1122:008755
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop conditionalcolor=10:CC1122:008755
+```
+
+The rule applies to each bar or column series with cached values.
+Use fixed colors such as `red`, `#RRGGBBAA` or `AARRGGBB`. Set individual
+point fills in a separate command. Office displays ordinary point fills.
+The rule is write-only. Use `get` to read the point fills. Changing chart
+values in Litchi reapplies the rule, replacing manual point colors.
+For a chart linked to worksheet cells, Excel displays the cell values,
+which can differ from the cache used to color the points. Editing those
+cells in Excel does not run the rule.
+
+Remove the rule and its matching fills with `--clear colorRule` or
+`--prop colorRule=none` before switching to a chart type without bars
+or columns. Points with different manual colors keep them.
+
+```sh
+litchi set sales.xlsx '/Sheet1/chart[1]' --clear colorRule
+```
 
 ## Chart presets
 
