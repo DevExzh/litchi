@@ -332,19 +332,18 @@ impl Edit {
             .editor
             .main_units(start_cp + 1, separator)
             .map_err(Error::Invalid)?;
-        if !matches!(
-            keyword_of(&String::from_utf16_lossy(&instruction)).as_deref(),
-            Some("EMBED" | "LINK")
-        ) || !self
+        if instruction.contains(&0x13)
+            || !matches!(
+                keyword_of(&String::from_utf16_lossy(&instruction)).as_deref(),
+                Some("EMBED" | "LINK")
+            )
+        {
+            return Err(Error::Refused(Refusal::ComplexField));
+        }
+        if !self
             .editor
-            .is_object_preview(separator)
+            .owns_object(separator, id)
             .map_err(Error::Invalid)?
-            || self
-                .editor
-                .picture_location_at_cp(separator)
-                .map_err(Error::Invalid)?
-                != id
-            || !self.editor.object_storage_ids().contains(&id)
         {
             return Err(Error::Refused(Refusal::ResourceNotFound { storage_id: id }));
         }

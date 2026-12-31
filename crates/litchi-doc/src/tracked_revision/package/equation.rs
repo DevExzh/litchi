@@ -234,6 +234,41 @@ impl RevisionEditor {
         Ok(())
     }
 
+    pub(crate) fn owns_object(&self, separator: u32, id: u32) -> Result<bool> {
+        Ok(self.picture_character_is_object(separator)?
+            && self.picture_location_at_cp(separator)? == id
+            && self.object_storage_ids().contains(&id))
+    }
+
+    /// Word sometimes anchors a point bookmark on the object separator.
+    /// Keep the point at the splice, preserving the bookmark's name and flags.
+    fn move_separator_points(&mut self, start: u32, separator: u32) -> Result<()> {
+        if !self
+            .cp_tables
+            .iter()
+            .any(|t| t.index == super::PLCFBKF && t.cps.contains(&separator))
+        {
+            return Ok(());
+        }
+        if self
+            .bookmark_ranges()?
+            .iter()
+            .any(|b| (b.start == separator) != (b.end == separator))
+        {
+            return Ok(());
+        }
+        for table in &mut self.cp_tables {
+            if matches!(table.index, super::PLCFBKF | super::PLCFBKL) {
+                for cp in &mut table.cps {
+                    if *cp == separator {
+                        *cp = start;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Remove the object field `start..end` (its end mark included), its
     /// storage `_<storage_id>` and, when `picture_cp` names its picture
     /// character, its preview block.
@@ -253,6 +288,9 @@ impl RevisionEditor {
         if let Some(offset) = offset {
             candidate.release_picture_block(offset)?;
         }
+        if let Some(separator) = picture_cp.and_then(|cp| cp.checked_sub(1)) {
+            candidate.move_separator_points(start, separator)?;
+        }
         candidate.delete_range_with_fields(start, end)?;
         if candidate
             .cp_tables
@@ -268,9 +306,20 @@ impl RevisionEditor {
             candidate.commit()?;
         }
         if !shared {
-            candidate
-                .package
-                .remove_storage_at(&storage_path(storage_id))?;
+            let mut path = storage_path(storage_id);
+            let pool = object_pool_path();
+            let mut matches = self.package.child_storage_paths(&pool).filter(|p| {
+                p.last()
+                    .and_then(|s| s.strip_prefix('_')?.parse::<u32>().ok())
+                    == Some(storage_id)
+            });
+            if let Some(actual) = matches.next() {
+                if matches.next().is_some() {
+                    return Err(corrupted("ambiguous ObjectPool storage number"));
+                }
+                path = actual.to_vec();
+            }
+            candidate.package.remove_storage_at(&path)?;
         }
         // The package changed after the last stream publication; a render
         // retained by that publication no longer shows it.
@@ -476,9 +525,10 @@ impl RevisionEditor {
         let mut count = 0usize;
         for FcRun { start, end, grpprl } in &self.chpx {
             let sprms = strict_sprms(grpprl)?;
-            let is_ole = sprms
-                .iter()
-                .any(|sprm| sprm.opcode == SPRM_C_F_OLE2 && sprm.operand_bytes() != [0]);
+            let is_ole = sprms.iter().any(|sprm| {
+                (sprm.opcode == SPRM_C_F_OLE2 || ole && sprm.opcode == SPRM_C_F_OBJ)
+                    && sprm.operand_bytes() != [0]
+            });
             let located = sprms
                 .iter()
                 .rev()

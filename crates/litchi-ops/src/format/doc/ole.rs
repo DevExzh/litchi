@@ -45,7 +45,7 @@ impl Object {
             4 => Value::Text(if info.icon? { "icon" } else { "content" }.into()),
             5 => Value::Length(Length::from_twips(self.extent?.0)),
             6 => Value::Length(Length::from_twips(self.extent?.1)),
-            7 if !info.linked => Value::Int(i64::try_from(info.package_size?).ok()?),
+            7 if !info.linked => Value::Int(i64::try_from(info.payload_size?).ok()?),
             _ => return None,
         })
     }
@@ -66,6 +66,9 @@ fn fields<'a>(parent: &Node<'a>, p: &Paragraph) -> Result<(u32, &'a [litchi_doc:
     let (Some(table), Some(range)) = (reader.fields_table(), p.cp_range()) else {
         return Ok((0, &[]));
     };
+    if !p.text()?.contains('\x13') {
+        return Ok((0, &[]));
+    }
     let (story, field_story) = match parent.top_kind() {
         Some(Kind::Body) => (Story::Main, FieldStory::Main),
         Some(Kind::Header | Kind::Footer) => (Story::Header, FieldStory::Header),

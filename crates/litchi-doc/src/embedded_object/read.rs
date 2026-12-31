@@ -4,7 +4,7 @@ use super::codec::{OBJ_INFO_STREAM, corrupted};
 use super::storage::OBJECT_POOL;
 use super::{CompObj, Info, Limits, Ole};
 use crate::package::{Package, Result};
-use litchi_cfb::OleFile;
+use litchi_cfb::{OleFile, SharedOleFile};
 use litchi_ole_common::object::{Target, Targets, discover};
 
 /// Descriptive streams of one embedded or linked object.
@@ -17,8 +17,32 @@ pub struct Description {
     pub icon: Option<bool>,
     /// True if either object stream identifies a link.
     pub linked: bool,
-    /// Length of the stored package, when present.
-    pub package_size: Option<u64>,
+    /// Stored size of the package or the native object’s main data stream.
+    pub payload_size: Option<u64>,
+}
+
+// The separator stores a number. Some producers pad its directory name
+// with zeros. Never substitute a different object when that number is absent.
+fn storage_name(file: &SharedOleFile, id: u32) -> Result<String> {
+    let canonical = format!("_{id}");
+    if file.exists(&[OBJECT_POOL, &canonical]) || !file.exists(&[OBJECT_POOL]) {
+        return Ok(canonical);
+    }
+    let mut name = None;
+    file.visit_directory_entry_refs(&[OBJECT_POOL], file.directory_entry_count(), |entry| {
+        if entry.entry_type == litchi_cfb::consts::STGTY_STORAGE
+            && entry
+                .name
+                .strip_prefix('_')
+                .and_then(|n| n.parse::<u32>().ok())
+                == Some(id)
+            && name.replace(entry.name.clone()).is_some()
+        {
+            return Err(corrupted("ambiguous ObjectPool storage number"));
+        }
+        Ok(())
+    })?;
+    Ok(name.unwrap_or(canonical))
 }
 
 impl Package {
@@ -29,7 +53,10 @@ impl Package {
     /// Returns the source error if the directory or a stream cannot be read.
     pub fn object_description(&self, id: u32) -> Result<Description> {
         let file = self.shared_source();
-        let storage = format!("_{id}");
+        let storage = storage_name(&file, id)?;
+        if !file.exists(&[OBJECT_POOL, &storage]) {
+            return Ok(Description::default());
+        }
         let read = |name: &str, maximum: u64| -> Result<Option<Vec<u8>>> {
             let path = [OBJECT_POOL, &storage, name];
             if !file.exists(&path) || file.stream_len(&path)? > maximum {
@@ -51,16 +78,29 @@ impl Package {
             || read("\x01Ole", 65536)?
                 .and_then(|bytes| Ole::read(bytes.into()).ok())
                 .is_some_and(|o| o.kind().is_linked());
-        let package = [OBJECT_POOL, &storage, "Package"];
+        let mut payload_size = None;
+        for stream in [
+            "Package",
+            "package_stream",
+            "Workbook",
+            "WordDocument",
+            "PowerPoint Document",
+            "Equation Native",
+        ] {
+            let path = [OBJECT_POOL, &storage, stream];
+            if file.exists(&path) {
+                payload_size = Some(file.stream_len(&path)?);
+                break;
+            }
+        }
         Ok(Description {
             name,
-            icon: info.map(|i| i.display_as_icon),
+            icon: info.map(|i| i.display_as_icon).or_else(|| {
+                (!file.exists(&[OBJECT_POOL, &storage, OBJ_INFO_STREAM]))
+                .then_some(false)
+            }),
             linked,
-            package_size: if file.exists(&package) {
-                Some(file.stream_len(&package)?)
-            } else {
-                None
-            },
+            payload_size,
         })
     }
 
@@ -80,7 +120,7 @@ impl Package {
             },
         };
         let mut file = OleFile::open_slice(bytes, Default::default())?;
-        let target = Target::from_path([OBJECT_POOL.to_owned(), format!("_{id}")])?;
+        let target = Target::from_path([OBJECT_POOL.to_owned(), storage_name(&shared, id)?])?;
         let objects = discover(&mut file, &Targets::one(target), Limits::default())?;
         let object = objects
             .at(0)
