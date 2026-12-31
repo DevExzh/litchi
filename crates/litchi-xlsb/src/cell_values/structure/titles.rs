@@ -48,6 +48,36 @@ impl<'a> Titles<'a> {
         })
     }
 
+    /// A rename only needs to match the existing title text. Leave alternate
+    /// content to the reference scanner, which checks the affected names
+    /// individually. Only try a grouped catalog when tab order didn't match.
+    pub(super) fn rename(
+        xml: &'a [u8],
+        tabs: &[Tab<'a>],
+        renames: &[sheet_name::Rename<'_>],
+    ) -> Result<Option<Vec<u8>>> {
+        let names = tabs.iter().map(Tab::name).collect::<Vec<_>>();
+        let result = sheet_name::rewrite(xml, renames, &names, super::excel_name_eq);
+        if matches!(
+            result,
+            Err(sheet_name::Error::Blocked(
+                sheet_name::BlockReason::UnmodeledReference
+            ))
+        ) && tabs.iter().any(|tab| tab.kind() == Kind::Chart)
+        {
+            let grouped = Self::from_tabs(xml, tabs)?;
+            if !grouped.slots.is_empty() {
+                return Ok(sheet_name::rewrite(
+                    xml,
+                    renames,
+                    &grouped.names,
+                    super::excel_name_eq,
+                )?);
+            }
+        }
+        Ok(result?)
+    }
+
     pub(super) fn insertion(&self, position: usize) -> usize {
         if self.slots.is_empty() {
             return position;

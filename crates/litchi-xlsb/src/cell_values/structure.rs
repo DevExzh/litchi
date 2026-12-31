@@ -6176,25 +6176,22 @@ fn collect_sheet_name_dependency_replacements(
             }
             continue;
         }
-        let titles;
-        let Some(payload) = litchi_ooxml_common::xml::sheet_name::rewrite(
-            part.blob(),
-            &renames,
-            if part
-                .content_type()
-                .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
-            {
-                titles = titles::Titles::from_tabs(part.blob(), tabs)?;
-                &titles.names
-            } else {
-                &[]
-            },
-            excel_name_eq,
-        )?
-        else {
-            continue;
+        let payload = if part
+            .content_type()
+            .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
+        {
+            titles::Titles::rename(part.blob(), tabs, &renames)?
+        } else {
+            litchi_ooxml_common::xml::sheet_name::rewrite(
+                part.blob(),
+                &renames,
+                &[],
+                excel_name_eq,
+            )?
         };
-        replacements.push((partname, payload));
+        if let Some(payload) = payload {
+            replacements.push((partname, payload));
+        }
     }
     Ok(replacements)
 }
