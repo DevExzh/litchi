@@ -1,5 +1,6 @@
-//! Header and frame checks for embedded raster pictures without pixel buffers.
+//! Frame checks and preparation of embedded raster pictures.
 
+mod bmp;
 mod jpeg;
 
 fn gif(data: &[u8]) -> bool {
@@ -76,6 +77,52 @@ fn gif_end(data: &[u8]) -> Option<()> {
             }
         }
     }
+}
+
+/// Prepare a bitmap for an OfficeArt host. PNG and JPEG retain their
+/// encoding. Word keeps compatible bottom-up RGB, RLE8 and 16-bit bitfield
+/// DIBs. Other BMPs and the first GIF frame become PNG.
+/// PNG rows and TIFF strips must decode under the image limits.
+/// Returns `None` for an unreadable image or a limit violation.
+#[must_use]
+pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
+    use std::borrow::Cow;
+    let limits = crate::Limits::default();
+    if data.len() > maximum.min(limits.max_encoded_bytes) {
+        return None;
+    }
+    let format = if gif(data) {
+        complete(data).then_some(image::ImageFormat::Gif)?
+    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
+        image::ImageFormat::Tiff
+    } else if data.starts_with(b"\x89PNG") {
+        complete(data).then_some(image::ImageFormat::Png)?
+    } else if data.starts_with(b"\xff\xd8") {
+        return (dimensions(data).is_some() && complete(data)).then_some(Cow::Borrowed(data));
+    } else {
+        return bmp::prepare(data, maximum);
+    };
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
+    let mut bound = image::Limits::default();
+    bound.max_alloc = Some(limits.max_pixels * 4);
+    bound.max_image_width = Some(limits.max_width);
+    bound.max_image_height = Some(limits.max_height);
+    reader.limits(bound);
+    let bitmap = reader.decode().ok()?;
+    if format != image::ImageFormat::Gif {
+        return Some(Cow::Borrowed(data));
+    }
+    as_png(&bitmap, maximum)
+}
+
+fn as_png(image: &image::DynamicImage, maximum: usize) -> Option<std::borrow::Cow<'static, [u8]>> {
+    crate::codec::encode(
+        image,
+        image::ImageFormat::Png,
+        maximum.min(crate::Limits::default().max_output_bytes),
+    )
+    .ok()
+    .map(std::borrow::Cow::Owned)
 }
 
 #[cfg(test)]
