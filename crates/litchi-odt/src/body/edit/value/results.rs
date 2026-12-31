@@ -1,6 +1,7 @@
 //! Invalidate Writer formula results in dependency order.
 
-use super::super::{Fragment, Replacement};
+use super::super::{Fragment, table::grid::Row};
+use super::formula::positions::Positions;
 use super::{Body, BodyEdits, Kind, Node, NodeId, Ns, Result, formula::Grid};
 
 fn owner(mut node: Node<'_>) -> Option<Node<'_>> {
@@ -45,58 +46,11 @@ impl BodyEdits {
         }
     }
 
-    // Compare the original row order with the order the splice writer
-    // will publish. A move stops shifting addresses at its second edge.
-    fn shifted(&self, body: Body<'_>, renamed: &mut Vec<bool>) -> Vec<(usize, usize)> {
-        let mut changed = Vec::new();
-        let tables = body.nodes().filter(|n| n.kind() == Kind::Table);
-        for (place, table) in tables.enumerate() {
-            let edit = self.nodes.get(&table.id().0);
-            let removed = edit.is_some_and(|e| matches!(e.replacement, Some(Replacement::Remove)));
-            // A local reference still names the same row after a table rename.
-            renamed.push(edit.is_some_and(|e| {
-                e.attributes.iter().any(|(ns, key, v)| {
-                    *ns == Ns::Table
-                        && *key == "name"
-                        && v.as_deref() != table.raw_attribute(*ns, key).as_deref()
-                })
-            }));
-            let mut before = table.content_range().start;
-            let mut offset = 0isize;
-            for (index, row) in table
-                .children()
-                .filter(|n| n.kind() == Kind::Row)
-                .enumerate()
-            {
-                for (_, items) in self.inserts.range(before..=row.range().start) {
-                    offset += items
-                        .iter()
-                        .filter(|f| matches!(f, Fragment::Row(_) | Fragment::Copy(_)))
-                        .count() as isize;
-                }
-                let replacement = self
-                    .nodes
-                    .get(&row.id().0)
-                    .and_then(|edit| edit.replacement.as_ref());
-                if removed
-                    || replacement.is_some()
-                    || offset != 0
-                    || self.grid.is_some_and(|(id, parent, action)| {
-                        id == table.id() && action.shifts(parent, table.id(), row.id(), index)
-                    })
-                {
-                    changed.push((place, index));
-                }
-                if matches!(replacement, Some(Replacement::Remove)) {
-                    offset -= 1;
-                }
-                before = row.range().end;
-            }
-        }
-        changed
-    }
-
-    pub(in crate::body::edit) fn refresh_results(&mut self, body: Body<'_>) -> Result<()> {
+    pub(in crate::body::edit) fn refresh_results(
+        &mut self,
+        body: Body<'_>,
+        rows: &[Row<'_>],
+    ) -> Result<()> {
         let structure = self.grid.is_some()
             || self.nodes.iter().any(|(&id, e)| {
                 (e.replacement.is_some() || !e.attributes.is_empty())
@@ -132,13 +86,8 @@ impl BodyEdits {
         {
             return Ok(());
         }
-        let mut renamed = Vec::new();
-        let shifted = if structure {
-            self.shifted(body, &mut renamed)
-        } else {
-            Vec::new()
-        };
         let grid = Grid::of(body);
+        let positions = structure.then(|| Positions::new(grid, body, self, rows));
         // The ranges that formulas with a kept result read. Each is dropped
         // when a cell in it changes.
         let mut readers = Vec::new();
@@ -170,24 +119,32 @@ impl BodyEdits {
                 continue;
             };
 
-            for token in expr.split('<').skip(1) {
-                if let Some((reference, _)) = token.split_once('>')
-                    && let Some(area) = grid.area(at.first.table, reference)
+            if let Some(positions) = &positions {
+                let start = readers.len();
+                let (formula, valid) = positions.follow(id, &expr, &mut readers);
+                let writer = expr.starts_with("ooow:") && cell.accepts_writer_formula();
+                if (!valid || formula.is_some() && !writer) && mark(id) {
+                    readers.truncate(start);
+                    changes.push((usize::MAX, id));
+                }
+                if let Some(formula) = formula
+                    && writer
                 {
-                    let next =
-                        shifted.partition_point(|&row| row < (area.first.table, area.first.row));
-                    if renamed.get(area.first.table) == Some(&true) && reference.contains('.')
-                        || shifted
-                            .get(next)
-                            .is_some_and(|&row| row <= (area.last.table, area.last.row))
-                            && self
-                                .grid
-                                .is_none_or(|(_, _, action)| area.last.col >= action.first_column())
-                    {
-                        if mark(id) {
-                            changes.push((usize::MAX, id));
-                        }
+                    let copied = self.copied(cell);
+                    let edit = self.edit_mut(id);
+                    edit.copied_result = copied;
+                    edit.shifted_formula = true;
+                    if let Some(value) = edit.cell_value.as_mut() {
+                        value.formula = Some(formula);
                     } else {
+                        edit.attributes.push((Ns::Table, "formula", Some(formula)));
+                    }
+                }
+            } else {
+                for token in expr.split('<').skip(1) {
+                    if let Some((reference, _)) = token.split_once('>')
+                        && let Some(area) = grid.area(at.first.table, reference)
+                    {
                         readers.push((area, id));
                     }
                 }
@@ -219,11 +176,7 @@ impl BodyEdits {
         }
         for id in stale {
             let cell = body.node(id).expect("indexed formula");
-            let copied = std::iter::successors(cell.parent(), |n| n.parent()).any(|p| {
-                self.nodes
-                    .get(&p.id().0)
-                    .is_some_and(|e| e.replacement.is_some())
-            });
+            let copied = self.copied(cell);
             let edit = self.edit_mut(id);
             edit.copied_result = copied;
             edit.kept = crate::body::kept::plan(cell)?;
@@ -231,5 +184,13 @@ impl BodyEdits {
             edit.stale = true;
         }
         Ok(())
+    }
+
+    fn copied(&self, cell: Node<'_>) -> bool {
+        std::iter::successors(cell.parent(), |n| n.parent()).any(|p| {
+            self.nodes
+                .get(&p.id().0)
+                .is_some_and(|e| e.replacement.is_some())
+        })
     }
 }

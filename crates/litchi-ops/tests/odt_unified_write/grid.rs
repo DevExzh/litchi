@@ -41,7 +41,7 @@ fn editing_a_column_changes_every_row_and_repairs_merges() {
 }
 
 #[test]
-fn cell_shifts_leave_other_rows_alone_and_invalidate_formula_readers() {
+fn cell_shifts_update_references_from_other_rows() {
     let file = open("corpus/writer-table.odt");
     let total = format!("{SECOND}/tc[2]");
     let file = file
@@ -64,12 +64,16 @@ fn cell_shifts_leave_other_rows_alone_and_invalidate_formula_readers() {
     );
     assert_eq!(text(&file, CELL), "Label");
     assert_eq!(text(&file, &format!("{ROW}/tc[2]")), first);
-    assert_eq!(prop(&file, &total, "value"), None);
+    assert_eq!(prop(&file, &total, "formula").as_deref(), Some("<B1>+1"));
+    assert_eq!(prop(&file, &total, "value").as_deref(), Some("3"));
     let file = reopen(&file.move_to(CELL, Placement::End).unwrap());
     assert_eq!(text(&file, CELL), first);
+    assert_eq!(prop(&file, &total, "formula").as_deref(), Some("<A1>+1"));
     let file = reopen(&file.remove(CELL).unwrap());
     assert_eq!(text(&file, &format!("{ROW}/tc[2]")), "Label");
     assert_eq!(text(&file, &format!("{SECOND}/tc[1]")), "Cell 3 (bold)");
+    assert_eq!(prop(&file, &total, "value"), None);
+    assert_eq!(prop(&file, &total, "formula").as_deref(), Some("<?>+1"));
     let file = reopen(&merged().remove(CELL).unwrap());
     assert_eq!(text(&file, CELL), "A B");
 }
@@ -161,7 +165,9 @@ fn nested_formula_tracks_the_outer_cell_and_an_unrelated_result_stays() {
             .unwrap(),
     );
     let inner = format!("{ROW}/tc[2]/tbl[1]/tr[1]");
-    assert_eq!(prop(&moved, &format!("{inner}/tc[1]"), "value"), None);
+    let first = format!("{inner}/tc[1]");
+    assert_eq!(prop(&moved, &first, "value").as_deref(), Some("4"));
+    assert_eq!(prop(&moved, &first, "formula").as_deref(), Some("<T.C1>"));
     assert_eq!(
         prop(&moved, &format!("{inner}/tc[2]"), "value").as_deref(),
         Some("2")
@@ -250,6 +256,6 @@ fn a_promoted_formula_does_not_show_the_removed_rows_result() {
     let edited = reopen(&src.remove(ROW).unwrap());
     assert_eq!(text(&edited, CELL), "");
     assert_eq!(prop(&edited, CELL, "value"), None);
-    assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<B1>*2"));
+    assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<?>*2"));
     assert_eq!(text(&edited, &format!("{ROW}/tc[2]")), "30");
 }

@@ -1,0 +1,280 @@
+//! Follow the original cell identities through Writer table edits. The result
+//! cache depends on the cells read, not on the spelling of their addresses.
+
+use super::{Address, Area, Body, Grid, Kind, Node, NodeId, Ns};
+use crate::body::edit::{
+    BodyEdits, Fragment, Replacement,
+    table::grid::{GridEdit, Row},
+};
+use std::fmt::Write;
+
+pub(in crate::body::edit::value) struct Positions<'a> {
+    grid: &'a Grid,
+    destinations: Vec<Option<Address>>,
+    renamed: Vec<bool>,
+    single: Option<(usize, usize, GridEdit)>,
+    blank: bool,
+}
+
+impl<'a> Positions<'a> {
+    pub(in crate::body::edit::value) fn new(
+        grid: &'a Grid,
+        body: Body<'_>,
+        edits: &BodyEdits,
+        rows: &[Row<'_>],
+    ) -> Self {
+        let mut map = Self {
+            grid,
+            destinations: vec![None; grid.cells.len()],
+            renamed: Vec::new(),
+            single: None,
+            blank: false,
+        };
+        for (table, source) in body.nodes().filter(|n| n.kind() == Kind::Table).enumerate() {
+            let edit = edits.nodes.get(&source.id().0);
+            map.renamed.push(edit.is_some_and(|e| {
+                e.attributes.iter().any(|(ns, key, v)| {
+                    *ns == Ns::Table
+                        && *key == "name"
+                        && v.as_deref() != source.raw_attribute(*ns, key).as_deref()
+                })
+            }));
+            if let Some((id, parent, action)) = edits.grid
+                && id == source.id()
+            {
+                if parent != id {
+                    let index = source
+                        .children()
+                        .filter(|n| n.kind() == Kind::Row)
+                        .position(|n| n.id() == parent);
+                    map.single = index.map(|row| (table, row, action));
+                }
+                map.blank = matches!(action, GridEdit::Insert(_));
+                for (row, line) in rows.iter().enumerate() {
+                    for (col, cell) in line.addresses() {
+                        if let Some(i) = grid.place(cell) {
+                            map.destinations[i] = Some(Address { table, row, col });
+                        }
+                    }
+                }
+            } else if !edit.is_some_and(|e| matches!(e.replacement, Some(Replacement::Remove))) {
+                map.rows(body, edits, table, source);
+            }
+        }
+        map
+    }
+
+    // Walk the same insertion boundaries and replacements as the splice
+    // writer, including a row moved to the very end of another table.
+    fn rows(&mut self, body: Body<'_>, edits: &BodyEdits, table: usize, source: Node<'_>) {
+        let mut row = 0;
+        let mut before = source.content_range().start;
+        let end = source.content_range().end;
+        for target in source
+            .children()
+            .filter(|n| n.kind() == Kind::Row)
+            .map(Some)
+            .chain([None])
+        {
+            let start = target.map_or(end, |n| n.range().start);
+            for (_, items) in edits.inserts.range(before..=start) {
+                for item in items {
+                    match item {
+                        Fragment::Row(_) => self.blank = true,
+                        Fragment::Copy(_, id)
+                            if body.node(*id).is_some_and(|n| n.kind() == Kind::Row) =>
+                        {
+                            self.row(body, *id, table, row, false)
+                        },
+                        _ => continue,
+                    }
+                    row += 1;
+                }
+            }
+            let Some(target) = target else { break };
+            before = target.range().end;
+            match edits
+                .nodes
+                .get(&target.id().0)
+                .and_then(|e| e.replacement.as_ref())
+            {
+                Some(Replacement::Remove) => {
+                    // A vertical merge survives in the next row.
+                    self.row(body, target.id(), table, row, true);
+                    continue;
+                },
+                Some(Replacement::Bytes(_, id)) => self.row(body, *id, table, row, false),
+                None => self.row(body, target.id(), table, row, false),
+            }
+            row += 1;
+        }
+    }
+
+    fn row(&mut self, body: Body<'_>, id: NodeId, table: usize, row: usize, removed: bool) {
+        let Some(at) = body
+            .node(id)
+            .and_then(|n| n.children().find_map(|c| self.grid.address(c.id())))
+        else {
+            return;
+        };
+        for (col, &id) in self.grid.tables[at.first.table].rows[at.first.row]
+            .iter()
+            .enumerate()
+        {
+            let i = self.grid.place(id).expect("indexed cell");
+            let area = self.grid.cells[i].0;
+            if !removed || area.last.row > area.first.row {
+                self.destinations[i] = Some(Address { table, row, col });
+            }
+        }
+    }
+
+    fn destination(&self, id: NodeId) -> Option<Address> {
+        self.destinations[self.grid.place(id)?]
+    }
+
+    // Return whether a result still reads the same inputs. Write only tokens
+    // that changed, retaining whitespace, operators and qualified endpoints.
+    pub(in crate::body::edit::value) fn follow(
+        &self,
+        owner: NodeId,
+        expr: &str,
+        readers: &mut Vec<(Area, NodeId)>,
+    ) -> (Option<String>, bool) {
+        let grid = self.grid;
+        let here = grid.address(owner).expect("indexed formula").first.table;
+        let dest = self.destination(owner).map_or(here, |a| a.table);
+        let mut out = String::new();
+        let mut cursor = 0;
+        let mut valid = true;
+        let mut quoted = false;
+        let mut tokens = expr.split('<');
+        let mut before = tokens.next().unwrap_or_default();
+        let mut start = 0;
+        for token in tokens {
+            quoted ^= before.matches('"').count() % 2 != 0;
+            start += before.len() + 1;
+            let sum = before
+                .trim_end()
+                .as_bytes()
+                .last_chunk::<3>()
+                .is_some_and(|op| op.eq_ignore_ascii_case(b"SUM"));
+            before = token;
+            if quoted {
+                continue;
+            }
+            let Some((reference, _)) = token.split_once('>') else {
+                continue;
+            };
+            let Some([a, b]) = grid.points(here, reference) else {
+                continue;
+            };
+            let (Some(first), Some(last)) = (grid.cell(a), grid.cell(b)) else {
+                continue;
+            };
+            let Some(area) = grid.bounds([first, last]) else {
+                continue;
+            };
+            readers.push((area, owner));
+            // Writer keeps the old qualifier on rename and invalidates the result.
+            if self.renamed[a.table] && reference.contains('.') {
+                valid = false;
+                continue;
+            }
+            let (left, right) = (self.destination(first), self.destination(last));
+            if let (Some(l), Some(r)) = (left, right) {
+                if l.table != r.table {
+                    valid = false;
+                    continue;
+                }
+                if a != b {
+                    valid &= self.same_range(area, [a, b], [l, r], sum);
+                }
+            } else {
+                valid = false;
+            }
+            if left == Some(a) && right == Some(b) && here == dest {
+                continue;
+            }
+            let table = left.or(right).map_or(a.table, |p| p.table);
+            let qualified = reference.contains('.') || table != dest;
+            let name = &grid.tables[table].name;
+            if qualified && (name.is_empty() || self.renamed[table]) {
+                valid = false;
+                continue;
+            }
+            out.push_str(&expr[cursor..start]);
+            if qualified {
+                out.push_str(name);
+                out.push('.');
+            }
+            point(&mut out, left);
+            if let Some((_, tail)) = reference.split_once(':') {
+                out.push(':');
+                if tail.contains('.') {
+                    out.push_str(name);
+                    out.push('.');
+                }
+                point(&mut out, right);
+            }
+            cursor = start + reference.len();
+        }
+        if cursor == 0 {
+            return (None, valid);
+        }
+        out.push_str(&expr[cursor..]);
+        (Some(out), valid)
+    }
+
+    fn same_range(
+        &self,
+        area: Area,
+        [a, b]: [Address; 2],
+        [l, r]: [Address; 2],
+        sum: bool,
+    ) -> bool {
+        // A shift in just one row may change the middle of a rectangle
+        // without moving either endpoint.
+        if let Some((table, row, edit)) = self.single
+            && table == a.table
+            && a.row != b.row
+            && (area.first.row..=area.last.row).contains(&row)
+        {
+            return match edit {
+                GridEdit::Insert(i) | GridEdit::Remove(i) => i > area.last.col,
+                GridEdit::Move { from, to } => {
+                    from.min(to) > area.last.col || from.max(to) < area.first.col
+                },
+                _ => false,
+            };
+        }
+        let same = |x: usize, y: usize, u: usize, v: usize| (x == v && y == u) || x + v == y + u;
+        // Empty slots count as zero in Writer. Only a sum can safely
+        // absorb them regardless of the existing values.
+        same(a.row, b.row, l.row, r.row) && same(a.col, b.col, l.col, r.col)
+            || self.blank
+                && sum
+                && l.row.abs_diff(r.row) >= a.row.abs_diff(b.row)
+                && l.col.abs_diff(r.col) >= a.col.abs_diff(b.col)
+    }
+}
+
+fn point(out: &mut String, address: Option<Address>) {
+    let Some(a) = address else {
+        out.push('?');
+        return;
+    };
+    fn letters(out: &mut String, i: usize) {
+        if i >= 52 {
+            letters(out, i / 52 - 1);
+        }
+        let digit = (i % 52) as u8;
+        out.push(char::from(if digit < 26 {
+            b'A' + digit
+        } else {
+            b'a' + digit - 26
+        }));
+    }
+    letters(out, a.col);
+    let _ = write!(out, "{}", a.row + 1);
+}

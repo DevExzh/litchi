@@ -113,3 +113,107 @@ fn renaming_a_table_only_invalidates_named_references() {
         );
     }
 }
+
+#[test]
+fn inserting_a_blank_preserves_a_sum_but_changes_a_mean_and_its_readers() {
+    use litchi_ops::{NewNode, Placement};
+    let total = "/body/tbl[1]/tr[2]/tc[1]";
+    let second = "/body/tbl[1]/tr[2]/tc[2]";
+    let remote = "/body/tbl[2]/tr[1]/tc[1]";
+    for operation in ["SUM", "MEAN"] {
+        let file = super::linked()
+            .set(
+                total,
+                super::cli([
+                    ("formula", &*format!("{operation} <B1:A1>")),
+                    ("value", if operation == "SUM" { "30" } else { "15" }),
+                ]),
+            )
+            .unwrap();
+        let add = NewNode::wire("column").at(Placement::before("/body/tbl[1]/col[2]").unwrap());
+        let file = file.add("/body/tbl[1]", add).unwrap().file;
+        let formula = format!("{operation} <C1:A1>");
+        check(&file, total, &[("formula", &formula)]);
+        let shifted = "/body/tbl[1]/tr[2]/tc[3]";
+        check(&file, shifted, &[("formula", "<A2>*2")]);
+        check(&file, remote, &[("formula", "<T.C2>*2")]);
+        for (path, value) in [(total, "30"), (shifted, "60"), (remote, "120")] {
+            assert_eq!(
+                prop(&file, path, "value").as_deref(),
+                (operation == "SUM").then_some(value)
+            );
+        }
+        let restored = file.remove("/body/tbl[1]/col[2]").unwrap();
+        check(&restored, second, &[("formula", "<A2>*2")]);
+        assert_eq!(prop(&restored, total, "value"), None);
+    }
+}
+
+#[test]
+fn moved_rows_keep_their_own_references_through_undo_and_replay() {
+    use litchi_ops::{BatchItem, create};
+    let src = super::linked();
+    for mode in MODES {
+        let mut mv = BatchItem::new("move");
+        mv.path = Some("/body/tbl[1]/tr[2]".into());
+        mv.index = Some(0);
+        let edit = src.batch([mv], mode).unwrap();
+        let file = edit.file();
+        let replay = create(super::FileFormat::Odt)
+            .unwrap()
+            .batch(file.dump().unwrap().items(), mode)
+            .unwrap();
+        for current in [file, replay.file()] {
+            check(
+                current,
+                CELL,
+                &[("formula", "SUM <A2:B2>"), ("value", "30")],
+            );
+            check(
+                current,
+                super::SECOND,
+                &[("formula", "<A1>*2"), ("value", "60")],
+            );
+            check(
+                current,
+                "/body/tbl[2]/tr[1]/tc[1]",
+                &[("formula", "<T.B1>*2"), ("value", "120")],
+            );
+        }
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(file)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            src.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn writer_columns_use_lowercase_after_z_and_preserve_quoted_text() {
+    use litchi_ops::{NewNode, Placement};
+    let formula = r#"<table:table-cell table:formula="ooow:IF &quot;&lt;Z1&gt;&quot; EQ &quot;X&quot; THEN &lt;Z1&gt; ELSE &lt;z1&gt;" office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell>"#;
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="52"/>"#,
+        &format!(
+            "<table:table-row>{formula}{}</table:table-row>",
+            "<table:table-cell/>".repeat(51)
+        ),
+    );
+    let file = src
+        .add("/body/tbl[1]", NewNode::wire("column").at(Placement::Start))
+        .unwrap()
+        .file;
+    check(
+        &file,
+        super::SECOND,
+        &[
+            ("formula", r#"IF "<Z1>" EQ "X" THEN <a1> ELSE <AA1>"#),
+            ("value", "7"),
+        ],
+    );
+}

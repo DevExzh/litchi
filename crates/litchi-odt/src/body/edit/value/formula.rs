@@ -1,6 +1,8 @@
 //! Writer uses angled references and a space after an aggregate name.
 //! Resolve both endpoints against the original table, once per document.
 
+pub(super) mod positions;
+
 use super::{Body, Kind, Node, NodeId, Ns};
 
 #[derive(Debug, Default)]
@@ -155,13 +157,19 @@ impl Grid {
         } else {
             (table, s)
         };
-        let n = local.bytes().take_while(u8::is_ascii_uppercase).count();
+        let n = local.bytes().take_while(u8::is_ascii_alphabetic).count();
         let (col, row) = local.split_at(n);
         if col.is_empty() || row.starts_with('0') || !row.bytes().all(|c| c.is_ascii_digit()) {
             return None;
         }
         let col = col.bytes().try_fold(0usize, |a, b| {
-            a.checked_mul(26)?.checked_add(usize::from(b - b'A' + 1))
+            // Writer uses A..Z, a..z, AA..AZ, Aa..Az.
+            let digit = if b.is_ascii_uppercase() {
+                b - b'A' + 1
+            } else {
+                b - b'a' + 27
+            };
+            a.checked_mul(52)?.checked_add(usize::from(digit))
         })?;
         Some(Address {
             table,
@@ -169,7 +177,7 @@ impl Grid {
             col: col - 1,
         })
     }
-    fn endpoints(&self, table: usize, text: &str) -> Option<[NodeId; 2]> {
+    fn points(&self, table: usize, text: &str) -> Option<[Address; 2]> {
         let (from, to) = text
             .split_once(':')
             .map_or((text, None), |(a, b)| (a, Some(b)));
@@ -182,6 +190,11 @@ impl Grid {
         if first.table != last.table {
             return None;
         }
+        Some([first, last])
+    }
+
+    fn endpoints(&self, table: usize, text: &str) -> Option<[NodeId; 2]> {
+        let [first, last] = self.points(table, text)?;
         Some([self.cell(first)?, self.cell(last)?])
     }
 
