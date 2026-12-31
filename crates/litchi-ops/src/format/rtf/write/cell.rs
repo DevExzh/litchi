@@ -12,6 +12,7 @@ pub(super) enum Change<'a> {
     Set(&'a Props<'a>),
     Add(&'a NewNode<'a>, bool),
     Remove,
+    Find(&'a crate::find::Spec<'a>, &'a mut usize),
 }
 
 pub(super) fn applies(path: &PathArg<'_>, add: bool) -> bool {
@@ -91,6 +92,11 @@ pub(super) fn edit(
         let target = inner(path);
         let mut added = None;
         let commit = match change {
+            Change::Find(spec, count) => {
+                let (commit, matches) = doc.find_replace(&target.into_target()?, spec, limits)?;
+                *count = matches;
+                commit
+            },
             Change::Set(props) => {
                 super::set_properties(&doc, target.into_target()?, props.clone(), limits)?
             },

@@ -612,7 +612,7 @@ pub const DISP_BLANKS_AS: PropKey<Text> = PropKey::new("dispBlanksAs");
 /// `dispUnits` (string): axis, chart in docx, pptx, xlsb, xlsx.
 pub const DISP_UNITS: PropKey<Text> = PropKey::new("dispUnits");
 
-/// `display` (string): cell, hyperlink, layer, math, ole in docx, odf, odg, ods, xls, xlsb, xlsx.
+/// `display` (string): cell, hyperlink, layer, math, ole in doc, docx, odf, odg, ods, xls, xlsb, xlsx.
 pub const DISPLAY: PropKey<Text> = PropKey::new("display");
 
 /// `displayBackgroundShape` (bool): document in doc, docx.
@@ -762,7 +762,7 @@ pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 /// `fieldType` (string): field in doc, docx, odm, odt, oth, rtf.
 pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-/// `fileSize` (int, read only): audio, media, ole, picture, video in docx, ods, pptx, xls, xlsb, xlsx.
+/// `fileSize` (int, read only): audio, media, ole, picture, video in doc, docx, ods, pptx, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
 /// `fill` (color | string): cell, conditionalFormatting, heading, paragraph, placeholder, range, run, shape, style, tc, textbox in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -1428,7 +1428,7 @@ pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
 /// `objectId` (int, read only): chart in ppt.
 pub const OBJECT_ID: PropKey<i64> = PropKey::new("objectId");
 
-/// `objectType` (string, read only): ole in docx, pptx, xlsx.
+/// `objectType` (string, read only): ole in doc, docx, pptx, xlsx.
 pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
 /// `objects` (int, read only): paragraph in pages.
@@ -4141,7 +4141,7 @@ pub mod column {
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `text` (string), scoped to the `column` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `typeName` (string, read only), scoped to the `column` element.
@@ -4149,7 +4149,7 @@ pub mod column {
     pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
 
     /// `width` (length | number | string), scoped to the `column` element.
-    /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
 }
 
@@ -8018,7 +8018,7 @@ pub mod ole {
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
     /// `display` (string, read only), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DISPLAY: PropKey<Text> = PropKey::new("display");
 
     /// `embedExt` (string), scoped to the `ole` element.
@@ -8026,7 +8026,7 @@ pub mod ole {
     pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
 
     /// `fileSize` (int, read only), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by doc, docx, pptx, xlsx.
     pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
     /// `flipH` (bool, read only), scoped to the `ole` element.
@@ -8038,19 +8038,19 @@ pub mod ole {
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `height` (int | length), scoped to the `ole` element.
-    /// Declared by docx, odp, ppt, pptx, xlsx.
+    /// Declared by doc, docx, odp, ppt, pptx, xlsx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `linked` (bool, read only), scoped to the `ole` element.
-    /// Declared by ppt.
+    /// Declared by doc, ppt.
     pub const LINKED: PropKey<bool> = PropKey::new("linked");
 
     /// `name` (string), scoped to the `ole` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by doc, odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `objectType` (string, read only), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by doc, docx, pptx, xlsx.
     pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
     /// `oleKind` (enum), scoped to the `ole` element.
@@ -8070,7 +8070,7 @@ pub mod ole {
     pub const PREVIEW_PART: PropKey<Text> = PropKey::new("previewPart");
 
     /// `progId` (string), scoped to the `ole` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by doc, docx, ppt, pptx, xlsx.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
 
     /// `relId` (string, read only), scoped to the `ole` element.
@@ -8098,7 +8098,7 @@ pub mod ole {
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `width` (int | length), scoped to the `ole` element.
-    /// Declared by docx, odp, ppt, pptx, xlsx.
+    /// Declared by doc, docx, odp, ppt, pptx, xlsx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `x` (int | length), scoped to the `ole` element.
@@ -16368,6 +16368,12 @@ pub mod rtf {
         /// `border.top` in `rtf`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const TOP: PropKey<Text> = PropKey::new("border.top");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `rtf`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
     }
     pub mod paragraph {
         use super::super::*;
