@@ -1455,13 +1455,19 @@ label. It leaves out deleted text.
 
 Ordinary reads show the current text, including in field results, table
 cells, headers, footers, notes, comments and text boxes. Saving an RTF file
-preserves its change history. A dump replays the current text.
+preserves its change history. A dump omits deleted fields and their link
+addresses. It warns when it skips a text box.
 
-Word conversions can keep deletions as revisions that a reader can reject.
-Text boxes are converted with their current text. If a whole note reference
-was deleted, keep the original RTF to recover the note. Binary DOC also
-omits revision history in headers, footers, notes and comments. Restoring
-deleted text in another format can lose some character formatting.
+DOC and DOCX conversions can keep deleted text as revisions. When a field
+was deleted, rejecting the deletion can restore its saved text. Keep the
+original RTF to recover the field instruction, its pictures or objects, or
+a deleted note or comment. A word marked both inserted and deleted stays
+out of the text on either review decision.
+
+Conversions use the current text of text boxes. They can lose character
+formatting and insertion marks in field results and secondary stories.
+Binary DOC also omits deletion history in headers, footers, notes and
+comments.
 
 ## Headers and footers in RTF documents
 
