@@ -81,6 +81,34 @@ impl Shift<'_> {
         error
     }
 
+    fn translation(self, area: Rect) -> Option<i64> {
+        let (first, last, x, y) = if self.rows {
+            (
+                area.start().row().get(),
+                area.end().0 - 1,
+                area.start().column().get(),
+                area.end().1 - 1,
+            )
+        } else {
+            (
+                area.start().column().get(),
+                area.end().1 - 1,
+                area.start().row().get(),
+                area.end().0 - 1,
+            )
+        };
+        if last < self.at || self.bounds().is_some_and(|(lo, hi)| y < lo || x > hi) {
+            return Some(0);
+        }
+        if self.bounds().is_some_and(|(lo, hi)| x < lo || y > hi)
+            || first != last && last == self.limit() - 1
+        {
+            return None;
+        }
+        let (a, b) = self.interval(first, last)?;
+        (b - a == last - first).then_some(i64::from(a) - i64::from(first))
+    }
+
     fn move_attachment(self, anchor: &mut OleObjectAnchor) -> Result<()> {
         let resizing = anchor.size_with_cells == Some(true);
         let (first, last, offset) = if self.rows {
@@ -270,6 +298,15 @@ impl Package {
         } else if !exclusively_owned(self.opc(), [owner])? {
             return Err(unsupported("shared worksheet ownership"));
         }
+        if let Some(chart) = sheets
+            .iter()
+            .find(|s| s.kind == crate::WorksheetKind::Chart)
+        {
+            return Err(crate::Error::GridDependency {
+                part: format!("chart sheet {:?}", chart.name),
+                reason: "use Excel for this shift because Litchi cannot update chart references",
+            });
+        }
         let rels = self.opc().get_part(owner)?.rels();
         let objects = embedded::present(rels);
         let drawing = if objects {
@@ -318,20 +355,19 @@ impl Package {
         markup::check_parts(self.opc(), sheets, sheet, shift, &parts, drawing.as_ref())?;
         let mut changed = (band.is_some() || objects)
             && shift.related(self, &mut staged, owner, name, &mut parts)?;
-        // Remove stale results at their source coordinates. The shift may
-        // move the whole array and put unrelated cells in its old place.
-        let invalidated = if let Some(area) = band {
-            let (top, left) = (area.start().row().get(), area.start().column().get());
-            let (bottom, right) = area.end();
-            let moved = if rows {
-                Rect::at(at, left, ROWS, right)?
-            } else {
-                Rect::at(top, at, bottom, COLUMNS)?
-            };
-            crate::workbook::edit::arrays::invalidate_region(book, &mut staged, sheet, &[moved])?
-        } else {
-            false
-        };
+        // Read formulas at their old coordinates. A pure translation does
+        // not change a value, but a resized or partly erased input can.
+        use crate::workbook::edit::arrays;
+        let invalidated = arrays::invalidate_parts(
+            book,
+            &mut staged,
+            arrays::Event::Shift {
+                sheet,
+                rows,
+                insert,
+                translation: &|area| shift.translation(area),
+            },
+        )?;
         for ws in sheets {
             if ws.kind != crate::workbook::WorksheetKind::Worksheet {
                 return Err(unsupported("cannot shift a non-worksheet tab"));

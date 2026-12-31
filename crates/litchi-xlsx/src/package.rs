@@ -57,10 +57,21 @@ use litchi_ooxml_common::package_encryption::PackageEncryption;
 /// [`Self::workbook`].
 #[derive(Debug, Clone)]
 pub struct Package {
-    workbook: Workbook,
+    pub(crate) workbook: Workbook,
 }
 
 impl Package {
+    /// Keep discarded results for sort keys only within a command list.
+    #[doc(hidden)]
+    pub fn track_sort_keys(mut self, enabled: bool) -> Self {
+        let mut keys = self.workbook.sort_keys();
+        if keys.enabled() != enabled {
+            keys.enable(enabled);
+            self.workbook.set_sort_keys(keys);
+        }
+        self
+    }
+
     /// Create a deterministic minimal workbook package with one visible
     /// worksheet.
     pub fn new() -> Result<Self> {
