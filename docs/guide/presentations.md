@@ -107,6 +107,13 @@ title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
 manual line break (a vertical tab).
 
+Add `notes` under `/slide[1]` with `text` set to one nonempty line without
+surrounding whitespace. Litchi creates the notes master if the presentation
+has none. Use `set` on `/slide[1]/notes` to edit an existing page.
+If two slides reference the same page, removing it from one slide
+leaves the page and its text attached to the other. A PPT dump restores
+single-line speaker notes as plain text.
+
 Use `duplicateFrom=1` to copy the first slide. You can also supply
 `layout`, `title` and `text` to change the copy’s layout, title
 and first body or subtitle. On a Blank or Title Only copy without a body

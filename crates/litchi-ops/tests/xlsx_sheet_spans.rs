@@ -42,8 +42,7 @@ fn source() -> Vec<u8> {
     bytes
 }
 
-fn check(item: BatchItem<'_>) -> OpcPackage {
-    let before = source();
+fn apply_with_undo(before: Vec<u8>, item: BatchItem<'_>) -> Vec<u8> {
     let file = open_bytes(before.clone()).unwrap();
     let after = file.apply(item.clone()).unwrap().file().to_bytes().unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
@@ -56,10 +55,44 @@ fn check(item: BatchItem<'_>) -> OpcPackage {
             after
         );
     }
+    after
+}
+
+fn check(item: BatchItem<'_>) -> OpcPackage {
+    let after = apply_with_undo(source(), item);
     let result = litchi_xlsx::Package::from_bytes(&after).unwrap();
     let calc = result.workbook_ref().calculation_metadata().unwrap();
     assert!(calc.properties().unwrap().full_calculation_on_load());
     OpcPackage::from_bytes(&after, Default::default()).unwrap()
+}
+
+#[test]
+fn removing_a_sheet_keeps_unmarked_power_query_xml_byte_exact() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-connections.xlsx");
+    use std::io::{Cursor, Read as _, Write as _};
+    const QUERY: &str = "customXml/item1.xml";
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut original = Vec::new();
+    for i in 0..input.len() {
+        let mut part = input.by_index(i).unwrap();
+        if part.name().unwrap() == QUERY {
+            part.read_to_end(&mut original).unwrap();
+            out.start_file(QUERY, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(original.strip_prefix(b"\xff\xfe").unwrap())
+                .unwrap();
+        } else {
+            out.raw_copy_file(part).unwrap();
+        }
+    }
+    let before = out.finish().unwrap().into_inner();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/Sheet1".into());
+    let after = apply_with_undo(before, remove);
+    let saved = OpcPackage::from_bytes(&after, Default::default()).unwrap();
+    let query = PackURI::new(format!("/{QUERY}")).unwrap();
+    assert_eq!(saved.get_part(&query).unwrap().blob(), &original[2..]);
 }
 
 #[test]

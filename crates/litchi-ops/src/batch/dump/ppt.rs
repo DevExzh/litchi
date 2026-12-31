@@ -5,6 +5,7 @@ mod drawings;
 mod history;
 mod losses;
 mod media;
+mod notes;
 mod ole;
 mod pictures;
 mod placeholder;
@@ -88,6 +89,7 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
     let mut drawings = None;
     let mut tables = tables::Tables::default();
     let mut pictures = pictures::Pictures::default();
+    let mut notes = notes::Notes::default();
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
             continue;
@@ -104,7 +106,7 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
                 losses.add(Loss::Name);
             }
         }
-        losses.slide(&page);
+        let has_notes = losses.slide(&page);
         let mut bodies = bodies(
             reader,
             &page,
@@ -134,6 +136,9 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
         let item = out.items.len();
         out.add("/", ElementKind::Slide, props);
         replayed += 1;
+        if has_notes {
+            notes.collect(&page, replayed);
+        }
         if native.is_some_and(|l| !l.master_background) {
             match background(reader, &page) {
                 Some(value) => commands.push((
@@ -371,6 +376,12 @@ fn plan(out: &mut Out, source: &File, skip_groups: bool) -> Result<bool> {
         }
         drawings::finish_groups(out, &history, out.items.len(), pending);
     }
+    notes.write(
+        out,
+        &mut history,
+        replayed,
+        losses.limited || losses.uncertain,
+    );
     file.check_source()?;
     Ok(grouped_drawings && losses.limited)
 }
