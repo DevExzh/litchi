@@ -148,6 +148,21 @@ fn payload(opcode: u16, data: &Operand) -> &[u8] {
 }
 
 impl SectionValue {
+    pub(crate) fn apply_page_setup(sepx: &mut Vec<u8>, values: &[Self]) -> Result<()> {
+        // The writer has already prefixed this SEPX with its two-byte length.
+        let before = sepx
+            .get(2..)
+            .ok_or_else(|| invalid("missing DOC section length"))?;
+        if let Some(bytes) = encode_layout(before, values, Origin::Authored)? {
+            let length = i16::try_from(bytes.len())
+                .map_err(|_overflow| invalid("DOC section is too long"))?;
+            sepx.clear();
+            sepx.extend_from_slice(&length.to_le_bytes());
+            sepx.extend_from_slice(&bytes);
+        }
+        Ok(())
+    }
+
     /// Largest interoperable page restart for a Word 97–2003 section.
     /// [MS-DOC] 2.6.4 specifies a 16-bit sprmSPgnStart97 operand and
     /// recommends values through 32766. The later 32-bit sprmSPgnStart

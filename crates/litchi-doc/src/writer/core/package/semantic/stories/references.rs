@@ -20,6 +20,7 @@ impl Builder {
         let cp = (fc - start) / 2;
         let missing = || WriteError::InvalidData(format!("missing DOC reference target {id:?}"));
         let (symbol, format, end) = match id {
+            ReferenceId::Equation(_) => return Err(missing()),
             ReferenceId::Comment(index) => {
                 let (_, end) = self.comments.get(index).ok_or_else(missing)?;
                 stream.comments.push((index, cp));
