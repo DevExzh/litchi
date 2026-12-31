@@ -390,3 +390,49 @@ fn removing_one_shared_picture_keeps_the_survivors_decoded_references() {
         }
     }
 }
+
+#[test]
+fn word_releases_a_shared_svg_only_after_the_last_copy_goes() {
+    let file = create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Logo"),
+        )
+        .unwrap()
+        .into_file()
+        .add(
+            "/body/p[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), src(SVG)),
+        )
+        .unwrap()
+        .into_file();
+    // Word can reuse both image relationships when copying a paragraph.
+    let name = "/word/document.xml";
+    let xml = member(&file, name);
+    let (before, after) = xml.split_once("</w:p>").unwrap();
+    let (_, paragraph) = before.rsplit_once("<w:p>").unwrap();
+    let copy = paragraph.replace("wp:docPr id=\"1\"", "wp:docPr id=\"2\"");
+    let xml = format!("{before}</w:p><w:p>{copy}</w:p>{after}");
+    let file = with_part(&file, name, xml.into_bytes());
+    let paths = ["/body/p[1]/picture[1]", "/body/p[2]/picture[1]"];
+    for index in [0, 1] {
+        let changed = file
+            .set(paths[index], props! {Key::wire("src")=>src(PNG)})
+            .unwrap();
+        assert_eq!(image(&changed, paths[index]), PNG);
+        assert_eq!(image(&changed, paths[1 - index]), SVG);
+        let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        let removed = reopened.remove(paths[1 - index]).unwrap();
+        assert_eq!(image(&removed, paths[index]), PNG);
+        let bytes = removed.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        assert_eq!(
+            package
+                .iter_parts()
+                .filter(|part| part.content_type().starts_with("image/"))
+                .count(),
+            1
+        );
+    }
+}

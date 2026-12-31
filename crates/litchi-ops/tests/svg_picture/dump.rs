@@ -247,3 +247,50 @@ fn an_upgraded_worksheet_picture_releases_its_preview_for_a_later_picture() {
         }
     }
 }
+
+#[test]
+fn a_model_and_vector_sharing_preview_bytes_use_separate_replay_references() {
+    let blank = create(FileFormat::Pptx).unwrap();
+    let slide = "/slide[1]";
+    let mut file = blank
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .into_file();
+    let glb = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/assets/colored-triangle-007.glb"
+    );
+    for _ in 0..2 {
+        file = file
+            .add(
+                slide,
+                NewNode::wire("picture").prop(Key::wire("src"), src(SVG)),
+            )
+            .unwrap()
+            .into_file();
+    }
+    for _ in 0..2 {
+        file = file
+            .add(
+                slide,
+                NewNode::wire("model3d").prop(Key::wire("src"), glb).prop(
+                    Key::wire("preview"),
+                    src(litchi_ooxml_common::picture::TRANSPARENT_PNG),
+                ),
+            )
+            .unwrap()
+            .into_file();
+    }
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        let file = replay.file();
+        assert_eq!(file.query("model3d").unwrap().count(), 2);
+        for path in ["/slide[1]/picture[1]", "/slide[1]/picture[2]"] {
+            assert_eq!(image(file, path), SVG);
+        }
+    }
+}
