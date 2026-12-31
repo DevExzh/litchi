@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In DOC, read, rotate or remove existing WordArt and picture watermarks across headers, and change the text, font and colour of WordArt watermarks.
 - In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
 - In XLSX, XLSB, DOCX and PPTX, edit axis titles, fonts and visibility on extended charts and set bounds, major and minor units, gridlines and number formats on their value axes.
 - In Numbers, read and set row heights and column widths or clear them to restore the table defaults.

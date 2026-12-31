@@ -26,7 +26,7 @@ impl DrawingSource {
             anchors: [OnceLock::new(), OnceLock::new()],
         }
     }
-    fn bytes(&self) -> Result<&[u8], ImageError> {
+    pub(crate) fn bytes(&self) -> Result<&[u8], ImageError> {
         self.bytes
             .as_ref()
             .map_err(|e| ImageError::InvalidDrawing(e.clone()))?
@@ -285,7 +285,9 @@ impl Index {
 }
 
 /// The `spid` and FSP atom of one shape container.
-fn shape_identity<'data>(record: &Record<'data>) -> Result<(u32, Record<'data>), String> {
+pub(crate) fn shape_identity<'data>(
+    record: &Record<'data>,
+) -> Result<(u32, Record<'data>), String> {
     let container = Container::try_new(record.clone()).map_err(|e| e.to_string())?;
     let atom = container
         .find(RecordKind::Sp)

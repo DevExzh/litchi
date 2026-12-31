@@ -8,6 +8,20 @@ use litchi_core::Position;
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Apply an update to all named watermarks in the staged document.
+    /// Passing `None` removes the watermarks and their anchor characters.
+    ///
+    /// # Errors
+    /// Returns an error when a shape cannot be changed independently.
+    pub fn change_watermarks(
+        &mut self,
+        update: Option<&crate::shape::WatermarkUpdate>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .change_watermarks(update)
+            .map_err(Error::from)
+    }
+
     /// Remove a main-story OLE field and release its unshared preview and storage.
     ///
     /// # Errors
