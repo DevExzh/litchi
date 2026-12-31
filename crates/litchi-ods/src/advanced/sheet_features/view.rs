@@ -67,7 +67,7 @@ pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> 
             .map_err(|_| invalid_error("invalid ODS settings encoding"))?
     } else {
         format!(
-            r#"<office:document-settings xmlns:office="{OFFICE}" xmlns:config="{CONFIG}" xmlns:ooo="http://openoffice.org/2004/office" office:version="1.3"><office:settings></office:settings></office:document-settings>"#
+            r#"<office:document-settings xmlns:office="{OFFICE}" xmlns:config="{CONFIG}" xmlns:ooo="http://openoffice.org/2004/office" office:version="1.3"><office:settings xmlns:office="{OFFICE}"></office:settings></office:document-settings>"#
         )
     };
     let spans = scan(&xml)?;
@@ -116,7 +116,9 @@ pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> 
         for (key, i) in &existing {
             if key == name {
                 let span = &spans[*i];
-                edits.push((span.start..span.end, item.as_bytes().to_vec()));
+                if span.tag_end == span.end || xml[span.tag_end..span.close_start].trim() != value {
+                    edits.push((span.start..span.end, item.as_bytes().to_vec()));
+                }
                 found = true;
             }
         }
@@ -160,6 +162,9 @@ pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> 
         } else {
             edits.push((owner.close_start..owner.close_start, extra.into_bytes()));
         }
+    }
+    if edits.is_empty() {
+        return Ok(source.to_vec());
     }
     splice_part(source, path, edits, max)
 }

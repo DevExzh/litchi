@@ -295,14 +295,24 @@ impl Ods {
         }
     }
 
-    /// Named ranges and named expressions in document order. A flat
-    /// spreadsheet's definitions are not projected by its leaf owner.
+    /// Named ranges and named expressions in document order.
     pub(crate) fn definitions(&self) -> Result<&[Definition]> {
         match self.owner() {
             OdsOwner::Eager { workbook, .. } => Ok(workbook.definitions()),
             #[cfg(any(unix, windows))]
             OdsOwner::Source { spreadsheet, .. } => spreadsheet.definitions().map_err(odf_error),
-            OdsOwner::Flat(_) => Ok(&[]),
+            OdsOwner::Flat(flat) => self
+                .cache()
+                .flat_names
+                .get_or_init(|| {
+                    let xml = flat.projection_xml();
+                    if !xml.contains("named-expressions") {
+                        return Ok(Vec::new());
+                    }
+                    litchi_ods::definitions::from_content(&xml).map_err(core_error)
+                })
+                .as_deref()
+                .map_err(Clone::clone),
         }
     }
 

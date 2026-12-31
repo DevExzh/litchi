@@ -490,6 +490,9 @@ pub(crate) fn set(
             (pos..pos, markup.into_bytes())
         }
     };
+    if matches!(target, Target::Row(_)) {
+        shift::notes::resize(&xml, &spans, &runs, at, changes, &mut edits)?;
+    }
     edits.push(item);
     splice_sheet(source, edits, max)
 }

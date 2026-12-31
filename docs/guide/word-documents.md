@@ -113,8 +113,13 @@ fn main() -> litchi::Result<()> {
 ```
 
 Use `litchi add report.docx /body --from '/body/p[1]'` to copy a DOCX
-paragraph with its formatting. You can also copy tables and unbound block
-content controls to the body, runs to paragraphs and rows within their table.
+paragraph with its formatting. Bookmarks stay on the original. You can copy
+paragraphs and tables between the body, table cells, headers, footers,
+editable rich text controls, footnotes, endnotes and text boxes. For example,
+`litchi add report.docx '/header[1]' --from '/body/tbl[1]'` copies the first
+table into an existing header, including its inline pictures and links.
+You can also copy unbound block controls to the body, runs to paragraphs
+and rows within their table.
 If the copy would touch another table, Litchi inserts an empty paragraph
 between them so Word keeps the tables separate. This shifts the paragraph
 numbers in later commands. For a vertical merge, copy the whole table.
@@ -132,8 +137,8 @@ boxes, copy a block containing the entire chain. A copied subdocument
 link still points to the same file.
 
 Copy a paragraph with its footnotes, endnotes or complete comment threads
-to give the copy its own annotations. Use Word for partial comments, notes
-with embedded objects, other range marks, tracked changes, complex fields,
+within the main story to give the copy its own annotations. Use Word for
+partial comments, notes with embedded objects, permission ranges, tracked changes, complex fields,
 section breaks and data-bound controls.
 
 In DOCX a move can set properties on the element it moves. If you specify
