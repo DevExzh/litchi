@@ -1250,6 +1250,9 @@ overrides it. The writable properties show local settings.
 Setting character or paragraph formatting on a title or body placeholder
 of a slide master also changes the defaults for slides that inherit that
 style. Set the formatting on a layout placeholder to limit it to that layout.
+A new body setting applies across outline levels. Reapplying the displayed
+value preserves level-specific differences such as deeper indentation,
+unless the first level explicitly specifies a conflicting value.
 Formatting an empty text box sets the paragraph mark for future text.
 
 For a text frame, `margin` takes

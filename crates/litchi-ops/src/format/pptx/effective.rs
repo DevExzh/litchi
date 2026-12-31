@@ -353,8 +353,9 @@ pub(super) fn different_default(
         TreeContainer::Layout { .. } => &shape.local,
         _ => return false,
     };
-    // Compare only explicit settings of this owner. A missing layout
-    // property must keep following future changes to the master.
+    // The projection describes the first level. A deeper level can
+    // intentionally have a different indent. A missing layout property
+    // must keep following future changes to the master.
     let default = style.paragraphs(0).find_map(|p| {
         if let Some(key) = run {
             text::run_value(p.default_run.as_deref()?, key)
