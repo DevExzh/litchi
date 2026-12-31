@@ -257,8 +257,16 @@ impl Band {
                         return Err(refused("shift cannot preserve a pivot table data source"));
                     }
                 },
-                pivots::TABLE_11 | pivots::TABLE_12 if local => {
-                    changed |= self.move_list(p, &records[i..], &name, None)?;
+                pivots::TABLE_11 | pivots::TABLE_12 => {
+                    if local {
+                        changed |= self.move_list(p, &records[i..], &name, None)?;
+                    }
+                    for range in crate::list_object::total_tokens(p, k) {
+                        let tokens = &mut p[range];
+                        let old = (!changed).then(|| tokens.to_vec());
+                        self.tokens(tokens, &xti, tab, local, k, None, &mut results)?;
+                        changed |= old.is_some_and(|before| before != tokens);
+                    }
                 },
                 TABLE if local => changed |= self.shift_table(p)?,
                 0x009e | 0x009d if local => {

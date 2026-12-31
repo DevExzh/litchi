@@ -8,6 +8,19 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Edit one position in a Writer table or row.
+    ///
+    /// # Errors
+    /// Fails for overlapping edits or a parent of the wrong kind.
+    #[doc(hidden)]
+    pub fn edit_grid(
+        &mut self,
+        parent: crate::body::NodeId,
+        edit: crate::body::GridEdit,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.edit_grid(body, parent, edit))
+    }
+
     /// Set a Writer cell value together with its displayed text and number format.
     ///
     /// # Errors

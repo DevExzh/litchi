@@ -299,8 +299,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
-                    docx::prepare(&mut out, docx, doc_sections)?;
-                    document(&mut out, &root, format)
+                    docx::document(&mut out, docx, &root, doc_sections)
                 };
                 owner.ensure_current()?;
                 result?;
@@ -313,8 +312,11 @@ impl File {
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                 {
-                    docx::prepare(&mut out, docx, doc_sections)?;
+                    docx::document(&mut out, docx, &root, doc_sections)?;
+                } else {
+                    document(&mut out, &root, format)?;
                 }
+                #[cfg(not(feature = "docx"))]
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "odt")]
                 while let Some(cache) = out.marks.retry.take() {
@@ -2510,12 +2512,17 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                     props.push(key, value);
                 }
             }
+            let width = crate::Key::wire("defaultColWidth");
+            let needs_width = layout.needs_default_width || props.get(width.clone()).is_some();
             let settings = crate::format::xls::write::dump_sheet_settings(
                 &mut blank_sheet,
                 props,
                 &path,
                 &mut out.warnings,
             )?;
+            if needs_width && settings.get(width).is_none() {
+                out.xls_runs.widths.omit(sheets);
+            }
             if !settings.is_empty() {
                 sheet_settings.push((path, settings));
             }
@@ -2593,6 +2600,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let filters = xls::filters::emit(out, book, filters, source);
         xls::names::emit(out, book, source);
         xls::tables::emit(out, book, source, &filters);
+        xls::widths::emit(out, book, source)?;
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
