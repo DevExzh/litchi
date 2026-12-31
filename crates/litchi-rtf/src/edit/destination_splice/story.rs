@@ -57,10 +57,10 @@ pub(super) fn replace(
         let last = paragraph
             .iter()
             .rposition(|r| !r.hidden && !r.tracked)
-            .or_else(|| paragraph.iter().position(|r| !r.hidden))
-            .unwrap_or(0);
+            .or_else(|| paragraph.iter().position(|r| r.range.is_empty()))
+            .or_else(|| paragraph.iter().position(|r| !r.tracked));
         for (index, run) in paragraph.iter().enumerate() {
-            let end = if index == last {
+            let end = if Some(index) == last {
                 line.len()
             } else if run.hidden || run.tracked {
                 0
@@ -73,10 +73,8 @@ pub(super) fn replace(
             line = remaining;
             let mut bytes = Vec::new();
             if !part.is_empty() {
-                if run.tracked {
-                    // A paragraph made entirely of revised text has no
-                    // ordinary slot. Cancel both flags only inside this group.
-                    bytes.extend_from_slice(br"{\revised0\deleted0\v0 ");
+                if run.range.is_empty() {
+                    bytes.extend_from_slice(if run.hidden { br"{\v0 " } else { b"{" });
                 } else if run.hidden {
                     bytes.extend_from_slice(br"{\v0 ");
                 } else if run.delimiter {
@@ -96,10 +94,12 @@ pub(super) fn replace(
             // Empty paragraphs take their text immediately before their
             // own terminator, after any preceding table.
             let at = mark.map_or(range.end, |r| r.range.start);
-            let mut bytes = vec![b'{'];
-            if mark.is_some_and(|r| r.tracked) {
-                bytes.extend_from_slice(br"\revised0\deleted0 ");
+            if mark.is_some_and(|r| r.tracked) || !paragraph.is_empty() {
+                return Err(Error::unsupported_source(
+                    "tracked changes span this paragraph, accept or reject them in Word before editing it",
+                ));
             }
+            let mut bytes = vec![b'{'];
             encode_text(line, true, &mut bytes)?;
             bytes.push(b'}');
             edits.push(Splice {

@@ -209,3 +209,22 @@ fn two_tables_require_a_boundary_or_a_precise_refusal() {
         }
     }
 }
+
+#[test]
+fn wholly_revised_text_is_written_before_the_revision_marker() {
+    for kind in ["header", "footer", "footnote", "endnote"] {
+        for command in [r"\revised", r"\deleted"] {
+            for content in ["Old", ""] {
+                let input = story(kind, &format!(r"{{{command} {content}}}"));
+                let path = format!("/{kind}[1]");
+                let file = open(input.as_bytes());
+                let next = file
+                    .set(path.as_str(), litchi_ops::wire_props! {"text"=>"New"})
+                    .unwrap();
+                let saved = source(&next);
+                assert_eq!(text(&next, &path), "New");
+                assert!(saved.contains(&format!(r"{{New}}{command}")), "{saved}");
+            }
+        }
+    }
+}

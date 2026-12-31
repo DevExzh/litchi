@@ -104,6 +104,31 @@ impl Parser<'_> {
         &mut self,
         header: Option<super::table::HeaderBuffer<'_>>,
     ) -> crate::Result<bool> {
+        if matches!(
+            self.tokens.get(self.pos),
+            Some(Token::Control(C::Revised(true) | C::Deleted(true)))
+        ) && !self.current_state()?.in_table
+            && let Some(span) = self.token_spans.and_then(|s| s.get(self.pos))
+        {
+            // Word still tracks text nested inside a revision even when the
+            // inner group clears the flag. Keep a zero-width insertion point
+            // outside the revision for a fully tracked paragraph.
+            let tokens = if header.is_some() {
+                &mut self.current_hf_text_tokens
+            } else {
+                &mut self.current_note_text_tokens
+            };
+            tokens.get_or_insert(self.pos..self.pos + 1);
+            self.text_provenance.story_runs.push(StoryRun {
+                range: span.start..span.start,
+                chars: 0,
+                tracked: true,
+                hidden: self.current_state()?.formatting.hidden,
+                delimiter: false,
+                line: false,
+                before_table: false,
+            });
+        }
         // Without this mark Word puts the preceding text in the first cell.
         if matches!(
             self.tokens.get(self.pos),
