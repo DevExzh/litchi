@@ -4045,8 +4045,16 @@ fn apply_cell_change(
                 return insert_packed_rk(rows, reference, after);
             }
             if let Some(bytes) = records {
-                let end = cell_group_end(&row.cell_records, index)?;
-                row.cell_records.splice(index..end, split_group(bytes)?);
+                // A packed member shares its record with its neighbours.
+                let span = if matches!(record_kind(&row.cell_records[index])?, MUL_BLANK | MUL_RK) {
+                    let left = cell_column(&row.cell_records[index])? < reference.column();
+                    remove_cell_record(&mut row.cell_records, index, reference)?;
+                    let start = index + usize::from(left);
+                    start..start
+                } else {
+                    index..cell_group_end(&row.cell_records, index)?
+                };
+                row.cell_records.splice(span, split_group(bytes)?);
             } else if expected.0 == Storage::Formula
                 && after.0 == Storage::Formula
                 && !super::values_equal(&expected.1, &after.1)

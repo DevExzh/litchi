@@ -23,6 +23,7 @@
 mod format;
 mod formula_links;
 mod groups;
+pub use groups::FormulaGroup;
 mod layout;
 mod patch_size;
 mod publication;
