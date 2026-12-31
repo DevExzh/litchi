@@ -412,7 +412,7 @@ impl<'f> Project<'f> for Node<'f> {
 
     fn child_count(&self, options: &ViewOptions) -> Result<Option<u32>> {
         let count = match (self.kind, self.target) {
-            (Kind::Document, _) if options.depth > 0 => 3 + self.odt.body()?.revision_count(),
+            (Kind::Document, _) if options.depth > 0 => 3 + self.odt.revisions()?.len(),
             (Kind::Document, _) => 3,
             (Kind::Styles, _) => self.odt.body()?.common_styles().count(),
             (_, Target::Body(..) | Target::Part(_)) => Children::view(self)?.count(),

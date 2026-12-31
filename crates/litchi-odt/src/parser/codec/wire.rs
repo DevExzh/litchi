@@ -23,13 +23,14 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 
-pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges> {
+pub(crate) fn parse_change_declarations(content: &str, stacked: bool) -> Result<TrackedChanges> {
     let mut reader = NsReader::from_str(content);
     let mut buffer = Vec::new();
     let mut document_depth = 0usize;
     let mut tracked_depth = 0usize;
     let mut tracked_changes_seen = false;
     let mut active: Option<ActiveTrackedChange> = None;
+    let mut outer = None;
     let mut changes = Vec::new();
     let mut ids = HashMap::new();
     let mut tracked = TrackedChanges::default();
@@ -61,6 +62,20 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                 } else {
                     tracked_depth = checked_semantic_depth(tracked_depth, "tracked change")?;
                     if let Some(change) = active.as_mut() {
+                        if stacked
+                            && change.depth == 1
+                            && change.change_type.is_some()
+                            && text_element
+                            && matches!(
+                                element.local_name().as_ref(),
+                                b"insertion" | b"deletion" | b"format-change"
+                            )
+                        {
+                            let next =
+                                ActiveTrackedChange::new(change.id.clone(), change.xml_id.clone());
+                            let previous = std::mem::replace(change, next).finish()?;
+                            outer.get_or_insert(previous);
+                        }
                         change.depth = checked_semantic_depth(change.depth, "changed region")?;
                         process_change_declaration_start(
                             &reader,
@@ -187,16 +202,24 @@ pub(crate) fn parse_change_declarations(content: &str) -> Result<TrackedChanges>
                             Error::InvalidFormat("changed-region stack underflow".to_string())
                         })?;
                         if change.depth == 0 {
-                            changes.push(
-                                active
-                                    .take()
-                                    .ok_or_else(|| {
-                                        Error::InvalidFormat(
-                                            "missing completed tracked change".to_string(),
-                                        )
-                                    })?
-                                    .finish()?,
-                            );
+                            let last = active
+                                .take()
+                                .ok_or_else(|| {
+                                    Error::InvalidFormat(
+                                        "missing completed tracked change".to_string(),
+                                    )
+                                })?
+                                .finish()?;
+                            // Writer shows the first declaration, but its
+                            // text may be stored by the underlying deletion.
+                            changes.push(if let Some(mut first) = outer.take() {
+                                if first.content.is_empty() {
+                                    first.content = last.content;
+                                }
+                                first
+                            } else {
+                                last
+                            });
                         }
                     }
                     tracked_depth = tracked_depth.checked_sub(1).ok_or_else(|| {
@@ -515,7 +538,10 @@ fn append_change_declaration_text(change: &mut ActiveTrackedChange, value: &str)
     }
 }
 
-pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]) -> Result<()> {
+pub(crate) fn correlate_change_ranges(
+    content: &str,
+    changes: &mut Vec<TrackChange>,
+) -> Result<Option<String>> {
     let change_types: HashMap<String, ChangeType> = changes
         .iter()
         .map(|change| (change.id.clone(), change.change_type))
@@ -668,10 +694,13 @@ pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]
             "incomplete change-range XML structure".to_string(),
         ));
     }
-    if let Some(id) = ranges.pending.keys().min() {
-        return Err(Error::InvalidFormat(format!(
-            "unclosed text:change-start for '{id}'"
-        )));
+    let incomplete = ranges
+        .pending
+        .keys()
+        .min()
+        .map(|id| format!("unclosed text:change-start for '{id}'"));
+    if incomplete.is_some() {
+        changes.retain(|c| !ranges.pending.contains_key(&c.id));
     }
     for change in changes {
         if (change.change_type != ChangeType::Deletion || change.content.is_empty())
@@ -686,7 +715,7 @@ pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]
             }
         }
     }
-    Ok(())
+    Ok(incomplete)
 }
 
 fn enter_change_paragraph(

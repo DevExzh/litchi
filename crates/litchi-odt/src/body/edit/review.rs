@@ -152,6 +152,7 @@ fn unformat(parent: Node<'_>, range: &str, declaration: &str) -> Result<String> 
 struct Selected<'a> {
     kind: ChangeType,
     declaration: &'a str,
+    deleted: Option<&'a str>,
     found: bool,
 }
 
@@ -211,6 +212,11 @@ impl BodyEdits {
         let xml = body.content();
         let prefixes = body.prefixes();
         let changes = index.read(xml)?;
+        if let Some(message) = body.revision_warning() {
+            return Err(Error::Unsupported(format!(
+                "{message}. Repair the incomplete revision in Writer before reviewing changes"
+            )));
+        }
         if changes.protection_key.is_some() {
             return Err(Error::Unsupported(
                 "turn off tracked-change protection in Writer before reviewing changes".into(),
@@ -228,8 +234,11 @@ impl BodyEdits {
                 .or_else(|| xml::attribute(tag, prefixes, Ns::Xml, "id"))
                 .ok_or_else(unsupported)?;
             if let Some(&i) = positions.get(id.as_ref()) {
-                let mut children = direct_children(inner)?;
-                let (name, range) = children.pop().ok_or_else(unsupported)?;
+                let mut children = direct_children(inner)?.into_iter();
+                let (name, range) = children.next().ok_or_else(unsupported)?;
+                let deleted = children
+                    .find(|(n, _)| prefixes.is(n.as_bytes(), Ns::Text, "deletion"))
+                    .map(|(_, r)| &inner[r]);
                 let kind = match prefixes.resolve(name.as_bytes()) {
                     Some((Ns::Text, b"insertion")) => ChangeType::Insertion,
                     Some((Ns::Text, b"deletion")) => ChangeType::Deletion,
@@ -240,6 +249,7 @@ impl BodyEdits {
                 selected[i] = Some(Selected {
                     kind,
                     declaration,
+                    deleted,
                     found: false,
                 });
                 self.replace_revision(body, span, "")?;
@@ -304,6 +314,19 @@ impl BodyEdits {
                 return Err(unsupported());
             }
             change.found = true;
+            if kind == ChangeType::FormatChange
+                && local == b"change"
+                && let Some(deletion) = change.deleted
+            {
+                let parent = body.node(*parent).ok_or_else(unsupported)?;
+                let mut restored = restore(deletion, parent)?;
+                if reject {
+                    restored = unformat(parent, &restored, change.declaration)?;
+                }
+                self.changed_input(parent);
+                self.replace_revision(body, span, &restored)?;
+                continue;
+            }
             if reject == ranged {
                 self.replace_revision(body, span, "")?;
                 continue;

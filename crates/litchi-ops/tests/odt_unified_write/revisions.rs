@@ -322,3 +322,6 @@ fn writer_can_store_a_deletion_as_a_live_range() {
         assert_eq!(result.query("revision").unwrap().count(), 0);
     }
 }
+
+#[path = "revisions/writer.rs"]
+mod writer;
