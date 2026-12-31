@@ -45,7 +45,7 @@ impl Edit {
         let registered = presentation.slide_layouts().ok()?;
         let layouts: HashSet<_> = registered
             .iter()
-            .map(|layout| layout.part().part().partname())
+            .map(|layout| layout.part().part().partname().as_str())
             .collect();
         // Check source payloads before cloning the working graph. Commit
         // admits the exact patch, including relationship and metadata bytes.
@@ -64,7 +64,7 @@ impl Edit {
             crate::parts::validate_content_type(part, super::ct::PML_SLIDE).ok()?;
             remove_plan::validate_removal_slide_surface(part.blob()).ok()?;
             let layout = remove_plan::dependency_free_layout(package, part).ok()?;
-            if !layouts.contains(&layout) {
+            if !layouts.contains(layout.as_str()) {
                 return None;
             }
             dependents |= owned_parts::may_own(part.rels());

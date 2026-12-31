@@ -34,7 +34,8 @@ pub(in crate::opened) fn defaults(
     let levels = if family == "body" { 9 } else { 1 };
     props.strict = strict_part(xml)?;
     let mut splices = Splices::new();
-    let master = root(xml)?.local(xml) == b"sldMaster";
+    let owner = root(xml)?;
+    let master = owner.local(xml) == b"sldMaster";
     let style = match family {
         "title" => Some("titleStyle"),
         "body" => Some("bodyStyle"),
@@ -42,13 +43,13 @@ pub(in crate::opened) fn defaults(
     };
     if master && let Some(style) = style {
         let updated = update(
-            xml,
+            &xml[owner.span.clone()],
             &NamespaceResolver::default(),
             &["txStyles", style],
             levels,
             &props,
         )?;
-        splices.replace(root(xml)?.span, updated);
+        splices.replace(owner.span, updated);
     } else {
         // Layouts and e.g. footer placeholders have their own list style.
         // Changing otherStyle would also change unrelated text boxes.
@@ -86,12 +87,10 @@ fn update(
 ) -> Result<Vec<u8>> {
     let node = root(xml)?;
     let scope = element_scope(xml, &node, inherited)?;
-    let xml = &xml[node.span];
-    let node = root(xml)?;
     let Some((&name, rest)) = path.split_first() else {
         return list(xml, &scope, levels, props);
     };
-    let drawing = name == "lstStyle";
+    let drawing = matches!(name, "lstStyle" | "defRPr");
     let kids = guard::filter_consumed(
         xml,
         &node,
@@ -100,18 +99,31 @@ fn update(
         if drawing { Drawing } else { Presentation },
         guard::Consumed::Only(&[name.as_bytes()]),
     )?;
-    let mut changes = Splices::new();
-    if let Some(existing) = child(xml, &kids, name.as_bytes()) {
-        let bytes = update(&xml[existing.span.clone()], &scope, rest, levels, props)?;
-        changes.replace(existing.span.clone(), bytes);
+    let current = child(xml, &kids, name.as_bytes());
+    let empty;
+    let before = if let Some(existing) = current {
+        &xml[existing.span.clone()]
     } else {
-        let empty = if drawing {
-            format!(r#"<a:lstStyle xmlns:a="{}"/>"#, dml(props))
+        empty = if name == "lstStyle" {
+            format!(r#"<a:lstStyle xmlns:a="{}"/>"#, dml(props)).into_bytes()
         } else {
             let tag = super::qualified(node.prefix(xml), name);
-            format!("<{}/>", String::from_utf8_lossy(&tag))
+            [b"<", tag.as_slice(), b"/>"].concat()
         };
-        let bytes = update(empty.as_bytes(), &scope, rest, levels, props)?;
+        &empty
+    };
+    let bytes = if name == "defRPr" {
+        super::rewrite_scoped_rpr(before, node.prefix(xml), props, Some(&scope))?
+    } else {
+        update(before, &scope, rest, levels, props)?
+    };
+    if before == bytes {
+        return Ok(xml.to_vec());
+    }
+    let mut changes = Splices::new();
+    if let Some(existing) = current {
+        changes.replace(existing.span.clone(), bytes);
+    } else {
         if node.empty {
             return expand_and_insert(xml, &node, &changes, bytes);
         }
@@ -158,7 +170,7 @@ fn list(
         let prefix = root(before)?.prefix(before);
         let after = paragraph_format::rewrite(before, prefix, props, Some(scope))?;
         let after = if props.has_run_properties() {
-            default_run(&after, scope, props)?
+            update(&after, scope, &["defRPr"], levels, props)?
         } else {
             after
         };
@@ -181,40 +193,4 @@ fn list(
     } else {
         changes.apply(xml)
     }
-}
-
-fn default_run(
-    xml: &[u8],
-    inherited: &NamespaceResolver,
-    props: &TextProperties<'_>,
-) -> Result<Vec<u8>> {
-    let node = root(xml)?;
-    let scope = element_scope(xml, &node, inherited)?;
-    let kids = guard::filter_scoped(
-        xml,
-        &node,
-        &children(xml, &node)?,
-        Some(&scope),
-        Drawing,
-        guard::Consumed::Only(&[b"defRPr"]),
-    )?;
-    let current = child(xml, &kids, b"defRPr");
-    let prefix = node.prefix(xml);
-    let tag = super::qualified(prefix, "defRPr");
-    let empty = [b"<", tag.as_slice(), b"/>"].concat();
-    let before = current.map_or(empty.as_slice(), |n| &xml[n.span.clone()]);
-    let after = super::rewrite_scoped_rpr(before, prefix, props, Some(&scope))?;
-    if before == after {
-        return Ok(xml.to_vec());
-    }
-    let mut changes = Splices::new();
-    if let Some(old) = current {
-        changes.replace(old.span.clone(), after);
-    } else if node.empty {
-        return expand_and_insert(xml, &node, &changes, after);
-    } else {
-        let at = child(xml, &kids, b"extLst").map_or(node.close_start, |n| n.span.start);
-        changes.insert(at, after);
-    }
-    changes.apply(xml)
 }

@@ -250,6 +250,28 @@ impl TextValues {
         drawing.is_none_or(|drawing| *drawing == DrawingFormat::default())
     }
 
+    // Compare only independent cell formatting. Picture, style and
+    // paragraph edits still need the ordinary publication barrier.
+    pub(super) fn repeats_cell_format(&self, other: &Self) -> bool {
+        !self.has_extended_format()
+            && !other.has_extended_format()
+            && self.text.is_none()
+            && other.text.is_none()
+            && self.fill == other.fill
+            && self.valign == other.valign
+            && self.margins == other.margins
+            && self.bold == other.bold
+            && self.italic == other.italic
+            && self.size == other.size
+            && self.color == other.color
+            && self.font == other.font
+            && self.latin == other.latin
+            && self.align == other.align
+            && self.underline == other.underline
+            && self.strike == other.strike
+            && self.include_paragraph_mark == other.include_paragraph_mark
+    }
+
     fn has_extended_format(&self) -> bool {
         self.has_separate_format() || self.has_paragraph_or_language()
     }

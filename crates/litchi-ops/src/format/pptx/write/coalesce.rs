@@ -445,10 +445,7 @@ impl Run {
             && previous.plan.key() == plan.key()
             && let Some(last) = &previous.plan.format
             && last.scope == current.scope
-            && current.values.text().is_none()
-            && current.values.borders.is_empty()
-            && !current.values.edits_images_of(|| false)
-            && last.values.properties() == current.values.properties()
+            && last.values.repeats_cell_format(&current.values)
         {
             return false;
         }

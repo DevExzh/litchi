@@ -195,7 +195,9 @@ impl Pptx {
                                     edit.target(),
                                     values.format.properties().with_empty_paragraph_mark(),
                                 );
-                                if native.clone().set_text_properties(part, &[single]).is_err() {
+                                let mut probe = self.native_edit(&source, limits)?;
+                                let parent = owner.select(&mut probe)?;
+                                if probe.set_text_properties(parent, &[single]).is_err() {
                                     return Err(error.with_property_wire(key.as_str()));
                                 }
                             }
