@@ -15,7 +15,6 @@ impl super::Drawings {
         }
         let eager = std::cell::OnceCell::new();
         let parts = book.picture_parts(&eager);
-        let mut removed = false;
         for group in self.pictures.chunk_by(|a, b| a.0 == b.0) {
             let sheet = group[0].0;
             let mut skipped = false;
@@ -27,7 +26,6 @@ impl super::Drawings {
                 }) else {
                     *props = super::Props::new();
                     skipped = true;
-                    removed = true;
                     continue;
                 };
                 props.retain(&mut |k, _| k != "src");
@@ -49,11 +47,6 @@ impl super::Drawings {
                     format!("dump skipped pictures on /sheet[{sheet}]"),
                 ));
             }
-        }
-        if removed {
-            self.items.retain(|(_, kind, props)| {
-                *kind != super::ElementKind::Picture || !props.is_empty()
-            });
         }
     }
 }

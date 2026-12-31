@@ -265,24 +265,8 @@ impl Node<'_> {
             Some((result, protected))
         };
         let uri = PackURI::new(path).ok()?;
-        match &self.file().0.owner {
-            XlsxOwner::Source(book) => encode(
-                book.source_backed_package()
-                    .ok()?
-                    .part(&uri)
-                    .ok()?
-                    .data()
-                    .ok()?
-                    .as_bytes(),
-            ),
-            XlsxOwner::Eager(book) => encode(
-                eager
-                    .get_or_init(|| book.clone().into_plain_opc())
-                    .get_part(&uri)
-                    .ok()?
-                    .blob(),
-            ),
-        }
+        let parts = self.picture_parts(eager)?;
+        encode(parts.image(&uri, MAX_MEDIA)?.bytes())
     }
 }
 

@@ -319,8 +319,11 @@ impl Blip {
         let mut out = Vec::with_capacity(
             xml.len() + first.1.len() + second.as_ref().map_or(0, |(_, text)| text.len()),
         );
-        let mut at = 0;
-        for (span, text) in [Some(first), second].into_iter().flatten() {
+        let (span, text) = first;
+        out.extend_from_slice(&xml[..span.start]);
+        out.extend_from_slice(text.as_bytes());
+        let mut at = span.end;
+        if let Some((span, text)) = second {
             out.extend_from_slice(&xml[at..span.start]);
             out.extend_from_slice(text.as_bytes());
             at = span.end;

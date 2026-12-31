@@ -617,6 +617,9 @@ impl Sheets {
         }
         out.xlsx_drawings.select_sources(book, &mut out.warnings);
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
+            if kind == ElementKind::Picture && props.is_empty() {
+                continue;
+            }
             self.add(
                 index,
                 match kind {
