@@ -208,6 +208,14 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "revision",
+          "pathSegment": "revision"
+        },
+        {
+          "element": "permStart",
+          "pathSegment": "permStart"
         }
       ],
       "properties": {
@@ -4143,6 +4151,108 @@
     },
     {
       "format": "rtf",
+      "element": "revision",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/revision",
+          "/revision[@type=X]"
+        ],
+        "positional": [
+          "/revision[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "action": {
+          "type": "enum",
+          "values": [
+            "accept",
+            "reject"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
+      "element": "permStart",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/permStart[N]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4319,13 +4429,6 @@
     },
     {
       "subject": "element",
-      "element": "revision",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: RTF revision nodes and accept/reject",
-      "reason": "RTF revision marks are read by the native model but not yet projected"
-    },
-    {
-      "subject": "element",
       "element": "sdt",
       "code": "unsupported_path",
       "followUp": "none: content controls are DOCX-only",
@@ -4368,13 +4471,6 @@
     },
     {
       "subject": "element",
-      "element": "permStart",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "RTF editing-permission ranges are not projected as nodes"
-    },
-    {
-      "subject": "element",
       "element": "ptab",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
@@ -4408,25 +4504,7 @@
       "context": "native-source-closure",
       "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "picture",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
-      "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "nested-table-find-replace",
-      "code": "unsupported_type",
-      "followUp": "Search within an inner table.",
-      "reason": "Find and replace needs an exact outer cell, paragraph or run path, so set inner cell text directly."
+      "reason": "Keep the custom note mark in its original run when replacing paragraph text, or edit the runs beside it separately."
     },
     {
       "subject": "view",

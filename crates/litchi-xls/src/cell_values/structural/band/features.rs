@@ -85,6 +85,14 @@ impl Band {
                 members = rest;
                 continue;
             }
+            if let Some(shift) = self.line
+                && let Some(replacement) = lines::layout(k, p, shift)?
+            {
+                output.extend_from_slice(&sheet[start..r.start]);
+                output.extend(replacement);
+                start = r.end;
+                continue;
+            }
             if k == DVAL {
                 if p.len() < 18 {
                     return Err(refused("invalid XLS validation header"));

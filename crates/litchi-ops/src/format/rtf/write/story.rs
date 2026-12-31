@@ -481,6 +481,20 @@ impl Stories {
         })
     }
 
+    pub(super) fn replace(
+        mut self,
+        path: &PathArg<'_>,
+        spec: &crate::find::Spec<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, usize)> {
+        let index = self.find(path)?;
+        let document = self.document(index)?;
+        let (commit, count) = document.find_replace(&inner(path).into_target()?, spec, limits)?;
+        self.operations = commit.operations;
+        self.keep(index, commit, limits)?;
+        Ok((self.commit(limits, false)?, count))
+    }
+
     pub(super) fn set(
         &mut self,
         path: &PathArg<'_>,

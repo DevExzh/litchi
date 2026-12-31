@@ -380,7 +380,7 @@ pub(crate) struct ItemJson<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<&'a BatchItem<'a>>,
     #[serde(skip)]
-    review: Option<&'static str>,
+    review: Option<Review>,
     /// Item warnings, including skipped properties and stale previews.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<ErrorJson<'a>>,
@@ -410,9 +410,16 @@ impl<'a> ItemJson<'a> {
             suggestion: None,
             property: None,
             item: None,
-            review: review.filter(|_| {
-                applied.warnings.iter().any(|w| {
-                    w.format() == Some(FileFormat::Docx) && w.property_wire().is_some_and(action)
+            review: review.and_then(|verb| {
+                let mut warnings = applied.warnings.iter();
+                let warning = warnings.find(|w| {
+                    matches!(w.format(), Some(FileFormat::Docx | FileFormat::Rtf))
+                        && w.property_wire().is_some_and(action)
+                })?;
+                Some(Review {
+                    verb,
+                    // RTF sums up all places in one warning.
+                    by_location: warning.format() == Some(FileFormat::Docx),
                 })
             }),
             warnings: applied.warnings.iter().map(ErrorJson::of).collect(),
@@ -508,6 +515,14 @@ pub(crate) struct Report<'a> {
     pub(crate) summary: Summary,
 }
 
+/// A review of tracked changes that left some of them behind.
+#[derive(Clone, Copy)]
+struct Review {
+    verb: &'static str,
+    /// Whether each warning names one place.
+    by_location: bool,
+}
+
 fn action(key: &str) -> bool {
     key.eq_ignore_ascii_case("action") || key.eq_ignore_ascii_case("revision.action")
 }
@@ -537,17 +552,21 @@ pub(crate) fn review_action(item: &BatchItem<'_>) -> Option<&'static str> {
 
 fn warning_summary(line: &mut String, item: &ItemJson<'_>, label: &str) {
     let warnings = &item.warnings;
-    if let Some(verb) = item.review {
-        let pending = warnings
-            .iter()
-            .filter(|w| w.property.is_some_and(action))
-            .count();
-        let noun = if pending == 1 {
-            "location"
+    if let Some(Review { verb, by_location }) = item.review {
+        if by_location {
+            let pending = warnings
+                .iter()
+                .filter(|w| w.property.is_some_and(action))
+                .count();
+            let noun = if pending == 1 {
+                "location"
+            } else {
+                "locations"
+            };
+            line.push_str(&format!(" (pending at {pending} {noun}"));
         } else {
-            "locations"
-        };
-        line.push_str(&format!(" (pending at {pending} {noun}"));
+            line.push_str(" (some changes stay tracked");
+        }
         if item.changed == Some(true) {
             line.push_str(&format!(", other changes {verb}"));
         }

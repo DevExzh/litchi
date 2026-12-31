@@ -18,7 +18,7 @@ pub(super) fn shift(path: &'static str, direction: &'static str) -> BatchItem<'s
     item
 }
 
-fn property(file: &File, path: &str, key: &str) -> Option<String> {
+pub(super) fn property(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()
         .view()
@@ -385,7 +385,7 @@ fn intact_shared_formulas_rebase_the_mixed_reference() {
     }
 }
 
-fn with_rule(kind: &'static str, target: &str, expression: &str) -> File {
+pub(super) fn with_rule(kind: &'static str, target: &str, expression: &str) -> File {
     let node = if kind == "cf" {
         NewNode::wire("cf")
             .prop(Key::wire("type"), "expression")
