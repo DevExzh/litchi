@@ -12,102 +12,71 @@ use std::collections::BTreeMap;
 impl SemanticPatch {
     pub(in crate::cell_values) fn from_tab_change(change: &tabs::TabChange) -> Result<Self> {
         let limits = semantic_patch_limits();
-        let names = |names: &[String]| {
-            serde_json::Value::Array(
-                names
-                    .iter()
-                    .cloned()
-                    .map(serde_json::Value::String)
-                    .collect(),
-            )
-        };
-        let preconditions = |names_value: serde_json::Value| {
+        let preconditions = |names: &[String]| {
             let mut map = BTreeMap::new();
-            map.insert("tab_names".to_string(), names_value);
+            map.insert(
+                "tab_names".to_string(),
+                serde_json::Value::Array(
+                    names
+                        .iter()
+                        .cloned()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                ),
+            );
             map
         };
-        let (forward, inverse) = match &change.kind {
-            tabs::TabChangeKind::Reorder { order, movement } => {
-                let mut inverse_order = vec![0_usize; order.len()];
+        let mut before = preconditions(&change.source_names);
+        let mut after = preconditions(&change.target_names);
+        let mut inverse_order = Vec::new();
+        let (target, op, value, undo, restore) = match &change.kind {
+            tabs::TabChangeKind::Reorder { order, .. } => {
+                inverse_order.resize(order.len(), 0_usize);
                 for (new, old) in order.iter().enumerate() {
                     inverse_order[*old] = new;
                 }
-                let mut forward = PatchOperation::new(
-                    limits,
-                    "sheet.reorder",
+                (
                     tabs::SEMANTIC_TARGET.to_string(),
-                    preconditions(names(&change.source_names)),
+                    "sheet.reorder",
                     serde_json::json!(order),
-                )
-                .map_err(patch_error)?;
-                let mut inverse = PatchOperation::new(
-                    limits,
                     "sheet.reorder",
-                    tabs::SEMANTIC_TARGET.to_string(),
-                    preconditions(names(&change.target_names)),
                     serde_json::json!(inverse_order),
                 )
-                .map_err(patch_error)?;
-                movement.write(&mut forward, &mut inverse, &inverse_order);
-                (Ok(forward), Ok(inverse))
             },
             tabs::TabChangeKind::Rename {
                 position,
                 name,
                 links,
-            } => {
-                let target = tabs::semantic_tab_target(*position);
-                let op = "tab.rename";
-                (
-                    PatchOperation::new(
-                        limits,
-                        op,
-                        target.clone(),
-                        preconditions(names(&change.source_names)),
-                        rename::value(name, &links.restore),
-                    ),
-                    PatchOperation::new(
-                        limits,
-                        op,
-                        target,
-                        preconditions(names(&change.target_names)),
-                        rename::value(&change.source_names[*position], &links.source),
-                    ),
-                )
-            },
+            } => (
+                tabs::semantic_tab_target(*position),
+                "tab.rename",
+                rename::value(name, &links.restore),
+                "tab.rename",
+                rename::value(&change.source_names[*position], &links.source),
+            ),
             tabs::TabChangeKind::Insert {
                 position,
                 name,
                 copy,
             } => {
-                let target = tabs::semantic_tab_target(*position);
-                let mut inverse_preconditions = preconditions(names(&change.target_names));
-                let mut value = serde_json::json!({ "name": name });
+                let restore = serde_json::json!({ "name": name });
+                let mut value = restore.clone();
                 if let Some(from) = copy {
                     value["from"] = (*from).into();
                     let catalog = tabs::catalog(&change.workbook)?;
-                    inverse_preconditions.insert(
+                    after.insert(
                         "fingerprint".into(),
                         tabs::fingerprint(&change.workbook, &catalog[*position]).into(),
                     );
                 } else {
-                    inverse_preconditions.insert("empty".into(), true.into());
+                    after.insert("empty".into(), true.into());
                 }
                 (
-                    PatchOperation::new(
-                        limits,
-                        "sheet.insert",
-                        target.clone(),
-                        preconditions(names(&change.source_names)),
-                        value,
-                    ),
-                    PatchOperation::new(
-                        limits,
-                        "sheet.remove",
-                        target,
-                        inverse_preconditions,
-                        serde_json::json!({ "name": name }),
-                    ),
+                    tabs::semantic_tab_target(*position),
+                    "sheet.insert",
+                    value,
+                    "sheet.remove",
+                    restore,
                 )
             },
             tabs::TabChangeKind::Remove {
@@ -116,32 +85,24 @@ impl SemanticPatch {
                 fingerprint,
                 ..
             } => {
-                let target = tabs::semantic_tab_target(*position);
-                let mut forward_preconditions = preconditions(names(&change.source_names));
-                forward_preconditions.insert(
-                    "fingerprint".to_string(),
-                    serde_json::Value::String(fingerprint.clone()),
-                );
+                before.insert("fingerprint".into(), fingerprint.clone().into());
                 (
-                    PatchOperation::new(
-                        limits,
-                        "sheet.remove",
-                        target.clone(),
-                        forward_preconditions,
-                        serde_json::json!({ "name": name }),
-                    ),
-                    PatchOperation::new(
-                        limits,
-                        "sheet.restore",
-                        target,
-                        preconditions(names(&change.target_names)),
-                        serde_json::json!({ "name": name, "fingerprint": fingerprint }),
-                    ),
+                    tabs::semantic_tab_target(*position),
+                    "sheet.remove",
+                    serde_json::json!({ "name": name }),
+                    "sheet.restore",
+                    serde_json::json!({ "name": name, "fingerprint": fingerprint }),
                 )
             },
         };
-        let mut pair =
-            ReversibleOperation::new(forward.map_err(patch_error)?, inverse.map_err(patch_error)?);
+        let mut forward =
+            PatchOperation::new(limits, op, target.clone(), before, value).map_err(patch_error)?;
+        let mut inverse =
+            PatchOperation::new(limits, undo, target, after, restore).map_err(patch_error)?;
+        if let tabs::TabChangeKind::Reorder { movement, .. } = &change.kind {
+            movement.write(&mut forward, &mut inverse, &inverse_order);
+        }
+        let mut pair = ReversibleOperation::new(forward, inverse);
         change.caches.attach(&mut pair);
         let operations = vec![pair];
         let inner = CorePatch::<Reversible>::new(

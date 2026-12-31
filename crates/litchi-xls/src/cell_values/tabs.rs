@@ -606,9 +606,13 @@ pub(super) fn rewrite(
     }
 
     let mut charts = crate::chart::RemovedSources::new(&movement.deleted, &internal_books);
+    let mut inserted_at = 0;
     for (slot, planned) in plan.iter().enumerate() {
         let start = output.len();
         charts.append(&mut output, planned.stream)?;
+        if planned.source.is_none() {
+            inserted_at = start;
+        }
         if planned.source.is_none()
             && template.is_some()
             && let Some(sheet) = tabs.iter().find(|tab| tab.kind == 0)
@@ -665,10 +669,14 @@ pub(super) fn rewrite(
         ..
     } = kind
     {
+        let tab = &plan[*position];
         copy::finish(
             &mut output,
             *from + usize::from(*position <= *from),
             *position,
+            tab.body[5],
+            inserted_at,
+            tab.stream.len(),
         )?;
     }
     output.extend_from_slice(padding);

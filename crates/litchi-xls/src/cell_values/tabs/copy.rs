@@ -3,8 +3,8 @@
 
 use super::{
     BOF, EOF, EXTERN_SHEET, Error, LBL, MSO_DRAWING, OBJ, RefusalKind, Result, SST, SX_VIEW,
-    WINDOW2, WINDOW2_PAGED, WINDOW2_SELECTED, binary, catalog, internal_sup_books,
-    raw_records_until_eof, record_bytes, window_offsets,
+    WINDOW2, WINDOW2_PAGED, WINDOW2_SELECTED, binary, internal_sup_books, raw_records_until_eof,
+    record_bytes, window_offsets,
 };
 use crate::cell_values::structural::name_refs::{self, Link};
 use crate::sheet_features::{self, edit::name_companion, splice};
@@ -13,23 +13,28 @@ fn unsupported(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedTarget, "copy sheet", reason)
 }
 
-pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result<()> {
-    let tabs = catalog(book)?;
-    let tab = &tabs[target];
+pub(super) fn finish(
+    book: &mut Vec<u8>,
+    source: usize,
+    target: usize,
+    kind: u8,
+    start: usize,
+    len: usize,
+) -> Result<()> {
     let mut drawings = false;
     let mut tables = false;
     let mut labels = 0_u32;
     let mut depth = 0usize;
     let mut end = None;
     for item in
-        litchi_biff::Records::new(&book[tab.start..tab.end], litchi_biff::Limits::default())?
+        litchi_biff::Records::new(&book[start..start + len], litchi_biff::Limits::default())?
     {
         let r = item?;
         match r.kind().get() {
             BOF => {
                 if depth == 0
                     && !matches!(
-                        (tab.kind, binary::read_u16_le_at(r.payload(), 2)?),
+                        (kind, binary::read_u16_le_at(r.payload(), 2)?),
                         (0, super::WORKSHEET_SUBSTREAM) | (2, 0x0020)
                     )
                 {
@@ -42,7 +47,7 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
             EOF => {
                 depth = depth.checked_sub(1).ok_or(Error::Eof("sheet BOF"))?;
                 if depth == 0 {
-                    end = Some(tab.start + r.offset() + 4);
+                    end = Some(start + r.offset() + 4);
                     break;
                 }
             },
@@ -63,12 +68,12 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
         }
     }
     let end = end.ok_or(Error::Eof("copied sheet EOF"))?;
-    let mask = if tab.kind == 2 {
+    let mask = if kind == 2 {
         WINDOW2_SELECTED
     } else {
         WINDOW2_SELECTED | WINDOW2_PAGED
     };
-    for at in window_offsets(book, tab.start, WINDOW2)? {
+    for at in window_offsets(book, start, WINDOW2)? {
         let flags = binary::read_u16_le_at(book, at)? & !mask;
         book[at..at + 2].copy_from_slice(&flags.to_le_bytes());
     }
@@ -85,21 +90,20 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
             })?;
         book[sst.start + 4..sst.start + 8].copy_from_slice(&count.to_le_bytes());
     }
-    if drawings {
-        sheet_features::copy_drawings(book, tab.start..end)?;
-    }
+    // Each splice below changes only the globals. The copied stream
+    // moves by the exact length added to the workbook.
+    let suffix = book.len() - start;
+    let length = end - start;
     if records.iter().any(|r| matches!(r.kind, LBL | EXTERN_SHEET)) {
-        let tab = &catalog(book)?[target];
-        bindings(
-            book,
-            source,
-            target,
-            tab.start..tab.start + (end - tabs[target].start),
-        )?;
+        bindings(book, &records, source, target, start..end)?;
+    }
+    if drawings {
+        let at = book.len() - suffix;
+        sheet_features::copy_drawings(book, at..at + length)?;
     }
     if tables {
-        let tab = &catalog(book)?[target];
-        crate::list_object::copy_tables(book, tab.start..tab.end)?;
+        let at = book.len() - suffix;
+        crate::list_object::copy_tables(book, at..at + length)?;
     }
     Ok(())
 }
@@ -110,12 +114,12 @@ fn uncertain() -> Error {
 
 fn bindings(
     book: &mut Vec<u8>,
+    globals: &[super::RawRecord],
     source: usize,
     target: usize,
     sheet: std::ops::Range<usize>,
 ) -> Result<()> {
-    let globals = raw_records_until_eof(book)?;
-    let internal = internal_sup_books(book, &globals)?;
+    let internal = internal_sup_books(book, globals)?;
     // The directory rewrite has already checked each XTI count and
     // remapped both endpoints of every multi-sheet range. Only references
     // to the source tab alone are self-references in the copy.
