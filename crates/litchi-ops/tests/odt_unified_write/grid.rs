@@ -239,3 +239,17 @@ fn a_copy_can_start_at_the_same_offset_as_an_indented_row_that_loses_a_merge() {
     assert_eq!(text(&saved, &format!("{SECOND}/tc[1]")), "E");
     assert_eq!(text(&saved, "/body/tbl[1]/tr[3]/tc[3]"), "D");
 }
+
+#[test]
+fn a_promoted_formula_does_not_show_the_removed_rows_result() {
+    let src = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell table:number-rows-spanned="2" table:formula="ooow:&lt;B1&gt;*2" office:value-type="float" office:value="20"><text:p>20</text:p></table:table-cell><table:table-cell><text:p>10</text:p></table:table-cell></table:table-row><table:table-row><table:covered-table-cell/><table:table-cell><text:p>30</text:p></table:table-cell></table:table-row>"#,
+    );
+    let edited = reopen(&src.remove(ROW).unwrap());
+    assert_eq!(text(&edited, CELL), "");
+    assert_eq!(prop(&edited, CELL, "value"), None);
+    assert_eq!(prop(&edited, CELL, "formula").as_deref(), Some("<B1>*2"));
+    assert_eq!(text(&edited, &format!("{ROW}/tc[2]")), "30");
+}

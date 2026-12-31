@@ -128,6 +128,7 @@ pub(super) fn check_placeholder(cell: Node<'_>) -> Result<()> {
 fn promote(
     table: Node<'_>,
     mut changes: Vec<Merge<'_>>,
+    edits: &BTreeMap<u32, NodeEdit>,
     proofs: &mut Copies,
     splices: &mut Vec<Splice>,
     moves: &mut Moves,
@@ -172,9 +173,37 @@ fn promote(
                     unsupported("the ODT merge crosses different namespace bindings. Unmerge it before removing the first row")
                 })?;
             }
-            let tag = resized(origin, HEIGHT, merge.kept);
-            let at = fragment.bytes().len() + tag.len();
-            fragment.append(proofs.cell(origin, tag)?);
+            let at = fragment.bytes().len();
+            let promoted = if let Some(edit) = edits.get(&origin.id().0).filter(|e| e.stale) {
+                // The whole formula cell is replaced when its result is cleared.
+                // A content-only relocation cannot carry the edited start tag.
+                let mut result = Vec::new();
+                super::super::node_splices(
+                    origin.body(),
+                    origin,
+                    edit,
+                    None,
+                    &mut super::super::StyleAllocator::default(),
+                    &mut result,
+                    moves,
+                )?;
+                let mut xml = result.pop().ok_or_else(grid_error)?.bytes;
+                let end = xml::tag_end(xml.as_bytes(), 0).ok_or_else(grid_error)?;
+                let mut tag = xml[..end].to_owned();
+                apply_attribute(
+                    &mut tag,
+                    origin.body().prefixes(),
+                    Ns::Table,
+                    HEIGHT,
+                    (merge.kept > 1).then(|| merge.kept.to_string()).as_deref(),
+                );
+                xml.replace_range(..end, &tag);
+                super::super::AuthoredXmlFragment::markup(xml.into_bytes())?
+            } else {
+                proofs.cell(origin, resized(origin, HEIGHT, merge.kept))?
+            };
+            let at = at + xml::tag_end(promoted.bytes(), 0).ok_or_else(grid_error)?;
+            fragment.append(promoted);
             // Record the copied content at its new position, after the
             // shortened start tag. The rest of the old row is still gone.
             let content = origin.content_range();
@@ -313,7 +342,7 @@ pub(in crate::body::edit) fn repair(
     if !active.is_empty() {
         return Err(grid_error());
     }
-    promote(table, changes, proofs, out, moves, inserts)
+    promote(table, changes, edits, proofs, out, moves, inserts)
 }
 
 /// At an insertion point the active intervals are exactly the cells
