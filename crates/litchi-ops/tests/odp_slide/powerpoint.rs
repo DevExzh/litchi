@@ -271,3 +271,56 @@ fn both_replay_modes_publish_consecutive_labels_together() {
     }
     assert!(best.diagnostics().snapshot_bytes() <= 2 * atomic.diagnostics().snapshot_bytes());
 }
+
+#[test]
+fn replacement_keeps_the_first_run_style_and_explicit_overrides() {
+    let events = r#"<office:event-listeners><p:event-listener script:event-name="dom:click" p:action="show" xlink:href="https://example.org/"/></office:event-listeners>"#;
+    let data = deck(r#"<text:p><text:span text:style-name="large" xml:id="r1">A</text:span><text:span text:style-name="small">B</text:span></text:p>"#)
+        .replace("<p:notes><d:custom-shape>", &format!("<p:notes><d:custom-shape>{events}"))
+        .replace("</office:automatic-styles>", concat!(
+            r##"<style:style style:name="large" style:family="text"><style:text-properties fo:font-size="44pt" fo:color="#558811"/></style:style>"##,
+            r#"<style:style style:name="small" style:family="text"><style:text-properties fo:font-size="9pt"/></style:style></office:automatic-styles>"#));
+    for file in presentations(&data) {
+        let same = file.apply(set(&[("text", "AB")])).unwrap();
+        assert_eq!(same.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+        for (props, size) in [
+            (&[("text", "One\nTwo")][..], "44pt"),
+            (&[("size", "16pt"), ("text", "One\nTwo")], "16pt"),
+            (&[("text", "One\nTwo"), ("size", "16pt")], "16pt"),
+        ] {
+            let edit = file.apply(set(props)).unwrap();
+            let out = edit.file();
+            check(out, SHAPE, "size", size);
+            check(out, SHAPE, "color", "#558811");
+            assert!(xml(out).contains(events));
+            assert!(!xml(out).contains("r1\""));
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(out)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file
+                    .batch(&[set(props), set(&[("text", "AB")])], mode)
+                    .unwrap();
+                check(batch.file(), SHAPE, "size", size);
+                check(batch.file(), SHAPE, "color", "#558811");
+                assert_eq!(
+                    batch
+                        .file()
+                        .get(SHAPE)
+                        .unwrap()
+                        .view()
+                        .text()
+                        .unwrap()
+                        .as_deref(),
+                    Some("AB")
+                );
+            }
+        }
+    }
+}

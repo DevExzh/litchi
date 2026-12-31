@@ -49,6 +49,17 @@ pub(crate) fn plan_set(
             // The mirror of a picture belongs to its style.
             values.reads_style |= values.placement.is_some() && *kind == Kind::Picture;
         }
+        // A second whole-shape replacement takes the first span from the
+        // staged story, even if it restores the original wording.
+        if values.text.is_some()
+            && node.element() == Kind::Shape
+            && node
+                .object()
+                .and_then(|o| o.story())
+                .is_some_and(|s| s.first_run_style().is_some())
+        {
+            values.reads_style = true;
+        }
         // Only direct positional sets join a pending run. A suppressed
         // equal-value set still depends on the original style.
         if values.reads_style && nodes.len() == 1 {

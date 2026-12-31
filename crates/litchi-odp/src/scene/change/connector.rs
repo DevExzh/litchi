@@ -251,7 +251,7 @@ impl Planner<'_> {
             if !self.scene.can_label_connector(object) {
                 return Err(unsupported("cannot replace mixed connector text"));
             }
-            self.story_markup(story, text, None)?
+            self.story_markup(story, text, None, None)?
         } else {
             String::new()
         };
