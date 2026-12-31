@@ -235,7 +235,7 @@ fn plan_node(
                     value: Some(role),
                 });
             }
-            if *kind == Kind::Picture {
+            if *kind == Kind::Picture && values.labels[0].is_some() {
                 // Picture alt text is the SVG description. Insert both
                 // labels in one splice, even if neither existed before.
                 values.labels[1] = values.alt.take();
@@ -266,6 +266,13 @@ fn plan_node(
                 plan.staged = plan.staged.saturating_add(link.len());
                 plan.changes
                     .push(shape_click_change(node.file(), object, &link)?);
+            }
+            if let Some(alt) = values.alt {
+                plan.staged = plan.staged.saturating_add(alt.len());
+                plan.changes.push(Change::SetPictureAlt {
+                    object: object.clone(),
+                    alt,
+                });
             }
             if let Some(text) = values.text {
                 if *kind != Kind::Shape || node.own_story().is_none() {
