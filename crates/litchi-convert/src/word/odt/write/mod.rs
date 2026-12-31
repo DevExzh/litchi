@@ -122,7 +122,11 @@ fn package_bytes(
         }
         for (index, image) in w.media.iter().enumerate() {
             if let Some(image) = image {
-                pkg.add_media(&image.path(index), &image.bytes, image.mime)?;
+                pkg.add_media(
+                    &image.path(extra.picture_crops.media_index(index)),
+                    &image.bytes,
+                    image.mime,
+                )?;
             }
         }
         Ok(())

@@ -328,7 +328,8 @@ impl Writer<'_, '_> {
                 return Ok(None);
             },
         };
-        let target = format!("media/image{}.{extension}", index + 1);
+        let number = self.resources.picture_crops.media_index(index) + 1;
+        let target = format!("media/image{number}.{extension}");
         self.parts.push(PendingPart {
             name: format!("/word/{target}"),
             content_type: content_type.to_owned(),

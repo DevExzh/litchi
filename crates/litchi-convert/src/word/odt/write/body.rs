@@ -383,7 +383,7 @@ impl Writer<'_, '_, '_> {
             Inline::Picture(p) => {
                 let (index, crop) = self.extra.picture_crops.resolve(p.image);
                 if let Some(Some(image)) = self.media.get(index) {
-                    let path = image.path(index);
+                    let path = image.path(self.extra.picture_crops.media_index(index));
                     let mut drawing = element(
                         "draw:image",
                         &format!(

@@ -58,6 +58,8 @@ fn one_metafile_can_have_several_different_crops() {
             })
         })
         .collect();
+    // The next image must still receive the second media part name.
+    assert_eq!(extra.picture_crops.media_index(doc.images.len()), 1);
     doc.body.push(Block::Paragraph(Paragraph {
         inlines,
         ..Default::default()
