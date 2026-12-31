@@ -168,3 +168,64 @@ pub(super) fn collect(
         height,
     })
 }
+
+// The parser flattens these destinations to text. Keep the context across
+// formatting groups and picture wrappers, including a paired fallback.
+#[derive(Clone, Copy, Default)]
+pub(super) enum Context {
+    #[default]
+    None,
+    Field,
+    LegacyBox,
+    Object,
+}
+
+#[derive(Default)]
+pub(super) struct Omissions {
+    field: bool,
+    legacy_box: bool,
+    object: bool,
+}
+
+impl Omissions {
+    pub(super) fn enter(
+        &mut self,
+        context: &mut Context,
+        name: &str,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        match name {
+            "fldrslt" => *context = Context::Field,
+            "dptxbxtext" => *context = Context::LegacyBox,
+            "result" => *context = Context::Object,
+            "fldinst" | "objdata" => *context = Context::None,
+            "pict" => {
+                let (seen, message) = match context {
+                    Context::None => return Ok(()),
+                    Context::Field => (
+                        &mut self.field,
+                        "Pictures in RTF field results, including hyperlinks and INCLUDEPICTURE fields, were left out.",
+                    ),
+                    Context::LegacyBox => (
+                        &mut self.legacy_box,
+                        "Pictures in old-style RTF text boxes were left out.",
+                    ),
+                    Context::Object => (
+                        &mut self.object,
+                        "RTF object preview pictures were left out.",
+                    ),
+                };
+                if !*seen {
+                    *seen = true;
+                    rec.dropped(
+                        Category::Images,
+                        Location::Document,
+                        Reason::StoryPicture { message },
+                    )?;
+                }
+            },
+            _ => {},
+        }
+        Ok(())
+    }
+}

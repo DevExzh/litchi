@@ -111,3 +111,24 @@ fn an_unrepresentable_crop_retains_the_image_and_warns() {
         assert_eq!(embedded_png(out.output, target).len(), PNG.len() / 2);
     }
 }
+
+#[test]
+fn one_warning_per_omitted_context_including_paired_pictures() {
+    let pic = format!(r"{{\pict\pngblip\picwgoal720\pichgoal720 {PNG}}}");
+    let pair = format!(r"{{\*\shppict{pic}}}{{\nonshppict{pic}}}");
+    let link = format!(
+        r#"{{\field{{\*\fldinst HYPERLINK "https://example.org"}}{{\fldrslt {{\b {pair}}}}}}}"#
+    );
+    let include =
+        format!(r#"{{\field{{\*\fldinst INCLUDEPICTURE "local.png"}}{{\fldrslt {pic}}}}}"#);
+    let text = format!(r"{{\*\do\dptxbx{{\dptxbxtext before{pic}after}}}}");
+    let source = format!(r"{{\rtf1 A{link}{include}{text}B{pic}}}");
+    for target in targets() {
+        let messages = warnings(&source, target);
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages[0].contains("hyperlinks") && messages[0].contains("INCLUDEPICTURE"));
+        assert!(messages[1].contains("text boxes"));
+        let plain = format!(r"{{\rtf1 A{{\*\do\dptxbx{{\dptxbxtext plain}}}}{pair}B}}");
+        assert!(warnings(&plain, target).is_empty());
+    }
+}
