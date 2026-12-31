@@ -197,7 +197,8 @@ pub(in crate::slide_order) fn rewrite(
         &empty
     };
     let (record, _) = crate::Record::parse(root, 0, &Default::default())?;
-    let parsed = crate::animation::parse_extended_time_node(&record).map_err(|_| conflict())?;
+    let parsed = crate::animation::parse_extended_time_node(&record)
+        .map_err(|_|unsupported("the slide's timing tree cannot be read. Resave it in PowerPoint before editing playback"))?;
     let target = |movie| TimeVisualElement::Shape {
         kind: if movie {
             TimeVisualElementKind::Video

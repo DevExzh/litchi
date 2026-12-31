@@ -311,3 +311,20 @@ fn equal_wave_keeps_the_producers_duration() {
 
 #[path = "ppt_media/timing.rs"]
 mod timing;
+
+#[test]
+fn add_on_writer_transition_slides() {
+    for bytes in [
+        &include_bytes!("../../../test-data/poi/test-data/slideshow/WithLinks.ppt")[..],
+        &include_bytes!("../../../test-data/poi/test-data/slideshow/44770.ppt")[..],
+    ] {
+        let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        let result = file.apply(add("video", "movie.avi")).unwrap();
+        assert_eq!(read(result.file(), MOVIE, "volume"), "35");
+        let click = result
+            .file()
+            .set(MOVIE, Props::from_wire([("autoPlay", "false")]))
+            .unwrap();
+        assert_eq!(read(&click, MOVIE, "autoPlay"), "false");
+    }
+}
