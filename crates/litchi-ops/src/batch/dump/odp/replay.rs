@@ -267,6 +267,11 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
         (
             700,
             false,
+            r#"<draw:line svg:x1="1cm" svg:y1="1cm" svg:x2="4cm" svg:y2="4cm"><svg:title>Route</svg:title></draw:line>"#,
+        ),
+        (
+            700,
+            false,
             r#"<draw:custom-shape svg:x="1cm" svg:y="2cm" svg:width="6cm" svg:height="4cm"><svg:title>Arrow</svg:title><svg:desc>Next</svg:desc><draw:enhanced-geometry/></draw:custom-shape>"#,
         ),
         (
@@ -301,7 +306,7 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
         let dump = file.dump().unwrap();
         assert_eq!(
             dump.items().len(),
-            n + 2 + usize::from(extra.contains("custom-shape"))
+            n + 2 + usize::from(extra.contains("<svg:title>"))
         );
         assert_eq!(trial::REPLAYS.get(), 0);
         if paint {

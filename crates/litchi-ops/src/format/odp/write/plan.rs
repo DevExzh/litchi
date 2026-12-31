@@ -49,6 +49,17 @@ pub(crate) fn plan_set(
             // The mirror of a picture belongs to its style.
             values.reads_style |= values.placement.is_some() && *kind == Kind::Picture;
         }
+        // A second whole-shape replacement takes the first span from the
+        // staged story, even if it restores the original wording.
+        if values.text.is_some()
+            && node.element() == Kind::Shape
+            && node
+                .object()
+                .and_then(|o| o.story())
+                .is_some_and(|s| s.first_run_style().is_some())
+        {
+            values.reads_style = true;
+        }
         // Only direct positional sets join a pending run. A suppressed
         // equal-value set still depends on the original style.
         if values.reads_style && nodes.len() == 1 {
@@ -224,11 +235,19 @@ fn plan_node(
                     value: Some(role),
                 });
             }
+            if *kind == Kind::Picture && values.labels[0].is_some() {
+                // Picture alt text is the SVG description. Insert both
+                // labels in one splice, even if neither existed before.
+                values.labels[1] = values.alt.take();
+            }
             if values.labels.iter().any(Option::is_some) {
                 for value in values.labels.iter().flatten() {
                     plan.staged = plan.staged.saturating_add(value.len());
                 }
                 let shape = node.object().expect("shape label target");
+                let connector_first = matches!(plan.cell_text.last(),
+                    Some(Change::SetConnector { object: owner, .. } | Change::SetMemberSites { object: owner, .. })
+                        if owner == object);
                 let change = Change::SetShapeLabels {
                     object: object.clone(),
                     labels: values.labels,
@@ -236,7 +255,7 @@ fn plan_node(
                 // Expand an empty drawing before editing its start tag.
                 // A new click listener is positioned relative to the labels.
                 if values.link.is_some()
-                    || node.file().content_xml()?[shape.range()].ends_with("/>")
+                    || !connector_first && node.file().content_xml()?[shape.range()].ends_with("/>")
                 {
                     plan.cell_text.push(change);
                 } else {
