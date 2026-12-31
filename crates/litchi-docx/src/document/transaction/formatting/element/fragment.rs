@@ -232,7 +232,7 @@ impl Snapshot {
         };
         let (start, view) = self.raw_paragraph(paragraph)?;
         let (run, _) = view
-            .structural_run(ordinal, false)
+            .structural_run(ordinal, None)
             .map_err(super::Error::Document)?
             .ok_or_else(|| refusal(Refusal::ComplexContent))?;
         let span = start + run.start..start + run.end;
@@ -331,6 +331,19 @@ impl Snapshot {
         self.relative_slot(paragraph, anchor, false)
     }
 
+    /// Locate a new run immediately before a visible run, within the
+    /// same tracked insertion, smart tag, custom XML or hyperlink.
+    ///
+    /// # Errors
+    /// As for [`Self::adjacent_run_slot`].
+    pub fn before_paragraph_run(
+        &self,
+        paragraph: &ElementPath,
+        run: Position,
+    ) -> Result<(usize, Position)> {
+        self.relative_slot(paragraph, RunAnchor::Before(run), true)
+    }
+
     /// Locate an insertion under a paragraph after a visible run. The last
     /// run of a hyperlink anchors the insertion outside the link.
     ///
@@ -348,7 +361,7 @@ impl Snapshot {
         &self,
         paragraph: &ElementPath,
         anchor: RunAnchor,
-        paragraph_after: bool,
+        inserting: bool,
     ) -> Result<(usize, Position)> {
         let Some(&ElementStep::Paragraph(owner)) = paragraph.steps().last() else {
             return Err(not_found());
@@ -358,7 +371,7 @@ impl Snapshot {
             return Err(not_found());
         };
         let (span, after) = view
-            .structural_run(ordinal, paragraph_after)
+            .structural_run(ordinal, inserting.then_some(anchor))
             .map_err(super::Error::Document)?
             .ok_or_else(|| refused(owner)(Refusal::ComplexContent))?;
         let (at, position) = if matches!(anchor, RunAnchor::After(_)) {

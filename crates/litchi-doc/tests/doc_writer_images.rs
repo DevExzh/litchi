@@ -223,7 +223,13 @@ fn native_officeart_picture_family_round_trips_without_reencoding() {
             .unwrap_or_else(|error| panic!("{name} failed validation: {error}"));
         assert_eq!(picture.kind(), format);
         assert_eq!((picture.width_twips(), picture.height_twips()), dimensions);
-        expected.push((blip_type, bytes));
+        // The file wrapper supplies the bounds, outside the native BLIP.
+        let payload = if format == PictureKind::Wmf {
+            bytes[22..].to_vec()
+        } else {
+            bytes
+        };
+        expected.push((blip_type, payload));
         writer.insert_picture(picture).unwrap();
     }
 

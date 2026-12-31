@@ -46,7 +46,7 @@ static MESSAGES: [&str; 24] = [
     "PPT dump leaves out fills, lines, margins, rotations and the stacking order of placeholders",
     "PPT dump leaves out picture backgrounds",
     "PPT dump leaves out slide masters with their fonts, colors and objects. A replay uses the master of a new presentation",
-    "PPT dump leaves out speaker notes",
+    "PPT dump restores single-line speaker notes as plain text. It leaves out other notes, formatting and notes-page drawings",
     "PPT dump leaves out transitions, animations, timings and hidden slides",
     "PPT dump leaves out comments",
     "PPT dump leaves out headers and footers",
@@ -137,13 +137,15 @@ impl Losses {
         }
     }
 
-    pub(super) fn slide(&mut self, page: &Slide<'_>) {
+    pub(super) fn slide(&mut self, page: &Slide<'_>) -> bool {
+        let mut notes = false;
         for record in &page.record().children {
             let data: &[u8] = &record.data;
             match record.record_type {
                 // The notes page, by its nonzero reference.
                 RecordType::SlideAtom if data.get(16..20).is_some_and(|id| id != [0; 4]) => {
                     self.add(Loss::Notes);
+                    notes = true;
                 },
                 RecordType::SSSlideInfoAtom => self.add(Loss::Timing),
                 RecordType::HeadersFooters => self.add(Loss::Footers),
@@ -168,6 +170,7 @@ impl Losses {
         {
             self.add(Loss::Design);
         }
+        notes
     }
 
     pub(super) fn warn(&self, out: &mut Out) {
