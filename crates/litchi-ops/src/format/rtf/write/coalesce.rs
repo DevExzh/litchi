@@ -618,7 +618,7 @@ impl Run {
             None
         };
         let mut run_text_key = *b"text";
-        if matches!(plan.family, Family::RunText)
+        if matches!(plan.family, Family::RunText | Family::Destination)
             && let Some(key) = super::formatting::text_key(props)
             && let Ok(bytes) = key.as_bytes().try_into()
         {

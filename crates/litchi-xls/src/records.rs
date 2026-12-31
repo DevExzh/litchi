@@ -700,8 +700,7 @@ impl SharedStringTable {
             ));
         }
 
-        cursor.check_reference_count(total_count, unique_count);
-        let unique_count = unique_count as usize;
+        let unique_count = cursor.unique_count(total_count, unique_count) as usize;
         if unique_count > cursor.remaining_total() / 3 {
             return Err(Error::InvalidData(format!(
                 "SST declares {unique_count} strings but its records are too short"
@@ -997,11 +996,17 @@ struct SstPosition {
 }
 
 impl<'a> SstCursor<'a> {
-    fn check_reference_count(&mut self, total: u32, unique: u32) {
+    fn unique_count(&mut self, total: u32, unique: u32) -> u32 {
         if total < unique {
             self.repairs
                 .record(WorkbookDefect::SharedStringReferenceCount, 0, total);
+            // Excel accepts a stale unique count on a header-only SST with
+            // zero uses. Never shorten a populated or partially written table.
+            if total == 0 && self.remaining_total() == 0 {
+                return 0;
+            }
         }
+        unique
     }
 
     fn new(segments: &'a [&'a [u8]]) -> Self {
@@ -1757,7 +1762,7 @@ fn scan_shared_string_records_as<T: SharedStringText>(
             "SST counts must be non-negative signed integers".to_owned(),
         ));
     }
-    cursor.check_reference_count(total_count, unique_count);
+    let unique_count = cursor.unique_count(total_count, unique_count);
     let unique_count = usize::try_from(unique_count).map_err(|_| {
         SharedStringScanError::Invalid("SST unique count does not fit in usize".to_owned())
     })?;
@@ -2538,7 +2543,7 @@ mod sst_measure_tests {
     fn the_sst_index_over_the_corpus_is_pinned() {
         // Includes the native corpus under `test-data/microsoft-office`, and
         // POI's two date-windowing workbooks, whose container now opens.
-        const CORPUS_DIGEST: u64 = 0xb924_aa78_1b63_2f06;
+        const CORPUS_DIGEST: u64 = 0x6c93_bbee_f506_bba5;
 
         let root = test_data_root();
         let mut fixtures = Vec::new();

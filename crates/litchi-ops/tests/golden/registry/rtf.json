@@ -64,6 +64,10 @@
         {
           "element": "toc",
           "pathSegment": "toc"
+        },
+        {
+          "element": "equation",
+          "pathSegment": "equation"
         }
       ],
       "properties": {
@@ -4030,6 +4034,66 @@
     },
     {
       "format": "rtf",
+      "element": "equation",
+      "parent": "document",
+      "elementAliases": [
+        "math",
+        "omath",
+        "omathpara"
+      ],
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/equation[N]"
+        ]
+      },
+      "properties": {
+        "mode": {
+          "type": "enum",
+          "values": [
+            "display",
+            "inline"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "error": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "latex": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "propertyGaps": {
+        "eqField": {
+          "code": "unsupported_capability",
+          "followUp": "List legacy EQ fields as equations.",
+          "reason": "Read legacy RTF equations stored in EQ fields with /field[N]."
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4195,13 +4259,6 @@
       "code": "unsupported_capability",
       "followUp": "unified RTF retained-node projection",
       "reason": "this native RTF concept is not yet integrated into generic paths and queries"
-    },
-    {
-      "subject": "element",
-      "element": "equation",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: RTF EQ fields and math zones as equation nodes",
-      "reason": "RTF equation fields and math zones are read by the native model but not yet projected"
     },
     {
       "subject": "element",

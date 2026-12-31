@@ -785,3 +785,40 @@ fn allocation_error(resource: &'static str, requested: usize) -> Error {
         requested,
     })
 }
+
+/// A nested table is anchored in the outer cell's original text. Its
+/// position may cease to exist only in the proposed replacement.
+pub(super) fn cell_error(
+    source: &Package,
+    path: &super::TableCellPath,
+    cell: &crate::Cell<'_>,
+    text: &str,
+    error: crate::Error,
+) -> Error {
+    if path.nested.is_empty()
+        && cell
+            .nested_tables()
+            .iter()
+            .any(|table| !text.is_char_boundary(table.text_offset))
+    {
+        let key = (
+            path.root.table_index,
+            path.root.row_index,
+            path.root.cell_index,
+        );
+        let math =
+            source.model().text_provenance().equations.iter().any(
+                |eq| matches!(eq.place, crate::math::Place::Cell(owner, true) if owner == key),
+            );
+        return Error::Refused(super::Refusal::new(
+            super::RefusalKind::UnsupportedProperty,
+            "text",
+            if math {
+                "the replacement would displace a nested table containing an equation, edit the text beside the table in Word"
+            } else {
+                "the replacement would displace a nested table, edit the text beside it in Word"
+            },
+        ));
+    }
+    error.into()
+}

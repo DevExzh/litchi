@@ -26,6 +26,9 @@ impl Anchors {
             b"pict" | b"shppict" | b"nonshppict" => {
                 "cannot isolate text around the picture, set the runs on each side separately"
             },
+            b"mmath" | b"mmathPara" | b"moMath" | b"moMathPara" => {
+                "cannot isolate text around the equation, set the runs on each side separately"
+            },
             b"field" => {
                 "cannot isolate text around the field, set the runs on each side separately"
             },

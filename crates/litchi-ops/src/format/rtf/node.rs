@@ -115,6 +115,7 @@ pub(crate) enum Item<'f> {
     },
     /// A main-story `HYPERLINK` field.
     Hyperlink(usize),
+    Equation(usize),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -383,6 +384,7 @@ impl<'f> Node<'f> {
             | Item::Table { .. }
             | Item::Row { .. }
             | Item::Picture { .. }
+            | Item::Equation(_)
             | Item::Style(_)
             | Item::AbstractNum(_)
             | Item::Num(_)
@@ -512,6 +514,7 @@ impl<'f> Node<'f> {
             ),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
             Item::Hyperlink(index) => (spec::HYPERLINK_PROPS, Props::Hyperlink(self.doc, index)),
+            Item::Equation(index) => (super::equation::PROPS, Props::Equation(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
                 spec::STYLE_PROPS,
@@ -577,6 +580,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Section => "section",
         Kind::Bookmark => "bookmark",
         Kind::Field => "field",
+        Kind::Equation => "equation",
         Kind::Toc => "toc",
         Kind::Break => "break",
         Kind::Tab => "tab",
@@ -622,6 +626,7 @@ pub(crate) enum Props<'a> {
     },
     Comment(&'a Annotation<'a>),
     Hyperlink(&'a Rtf, usize),
+    Equation(&'a Rtf, usize),
     Picture(&'a Picture<'a>),
     Style {
         doc: &'a Rtf,
@@ -830,6 +835,7 @@ impl<'a> Props<'a> {
                 _ => None,
             },
             Self::Hyperlink(file, i) => super::links::get(file, i, index),
+            Self::Equation(file, i) => super::equation::get(file.package(), i, index),
             Self::Picture(picture) => match index {
                 0 | 1 => picture.display_twips()[index]
                     .map(Length::from_twips)
