@@ -2169,7 +2169,12 @@ impl RevisionEditor {
                 "captured paragraph range is outside the main story",
             ));
         }
-        let units = read_units(&self.word, &self.pieces, start, end)?;
+        // The destination is UTF-16 even when the source contains
+        // compressed Windows-1252 punctuation.
+        let units = self
+            .decode_text_range(start, end)?
+            .encode_utf16()
+            .collect::<Vec<_>>();
         if units.last() != Some(&0x000D) {
             return Err(corrupted(
                 "captured range does not end with a paragraph mark",
