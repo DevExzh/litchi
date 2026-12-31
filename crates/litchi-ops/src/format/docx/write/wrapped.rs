@@ -18,8 +18,16 @@ impl Docx {
         assignments: &[Assignment<'_>],
         command: bool,
         budget: usize,
+        count: usize,
     ) -> Result<Commit> {
-        self.change_main(editor, budget, targets.len(), |before, _, source, edit| {
+        self.change_main(editor, budget, count, |before, _, source, edit| {
+            let projected;
+            let before = if count > targets.len() {
+                projected = both!(edit, |e| e.projected())?.shared_xml()?;
+                &projected
+            } else {
+                before
+            };
             let mut replacements = Vec::with_capacity(targets.len());
             for target in targets {
                 let range = match &target.selection {

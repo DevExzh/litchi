@@ -2,8 +2,9 @@
 
 use super::super::{nav, nested, node};
 use super::{
-    Code, Error, Few, FileFormat, Kind, Node, Position, Result, Selection, Target, TargetKind,
-    element,
+    Assignment, Code, Commit, Docx, DocxEditor, Error, Few, FileFormat, Kind, Node, Position,
+    Props, Result, Selection, Target, TargetKind, WorkEdit, admit_assignments, element,
+    paragraph_runs, property_error,
 };
 
 pub(super) fn admit_targets(nodes: &[Node<'_>]) -> Result<Few<Target>> {
@@ -72,7 +73,11 @@ pub(super) fn admit_targets(nodes: &[Node<'_>]) -> Result<Few<Target>> {
         targets.push(Target { selection, kind });
     }
     let first = targets[0].kind;
-    if targets.iter().any(|target| target.kind != first) {
+    if targets.iter().any(|target| target.kind != first)
+        && !targets
+            .iter()
+            .all(|t| matches!(t.kind, TargetKind::Paragraph | TargetKind::Run))
+    {
         return Err(Error::new(
             Code::UnsupportedCapability,
             "one DOCX mutation cannot mix target kinds",
@@ -80,4 +85,120 @@ pub(super) fn admit_targets(nodes: &[Node<'_>]) -> Result<Few<Target>> {
         .with_format(FileFormat::Docx));
     }
     Ok(targets)
+}
+
+/// A selector walks in document order. Resolve the run keys independently
+/// of the paragraph keys (e.g. direction writes rtl on a run and bidi on
+/// a paragraph). The ordinary setter will admit the paragraph keys.
+pub(super) fn mixed_runs<'a>(
+    doc: &Docx,
+    nodes: &mut Few<Node<'_>>,
+    props: &'a Props<'_>,
+) -> Result<Option<Vec<Assignment<'a>>>> {
+    let Few::Many(nodes) = nodes else {
+        return Ok(None);
+    };
+    if !nodes
+        .iter()
+        .all(|node| matches!(node.kind, Kind::Paragraph | Kind::Run))
+        || nodes.iter().all(|node| node.kind == nodes[0].kind)
+    {
+        return Ok(None);
+    }
+    let mut runs = admit_assignments(TargetKind::Run, props)?;
+    let paragraphs = admit_assignments(TargetKind::Paragraph, props)?;
+    for assignments in [&runs, &paragraphs] {
+        for (i, a) in assignments.iter().enumerate() {
+            if assignments[..i]
+                .iter()
+                .any(|b| b.entry.spec.name == a.entry.spec.name)
+            {
+                return Err(property_error(
+                    Error::new(Code::InvalidValue, "supply each DOCX property once"),
+                    &a.key,
+                ));
+            }
+        }
+    }
+    // Paragraph-wide character formatting already includes its own runs.
+    // Only discard a descendant when every assignment covers it.
+    let covered = paragraphs.iter().all(|a| {
+        a.setter().paragraph_run()
+            && runs
+                .iter()
+                .any(|b| b.setter() == a.setter() && b.key == a.key)
+    });
+    let text = runs.iter().find(|a| a.setter().is_text());
+    if covered || text.is_some() {
+        let mut parent = None;
+        let mut overlap = false;
+        nodes.retain(|node| {
+            if node.kind == Kind::Paragraph {
+                parent = Some(node.address.clone());
+            } else if parent
+                .as_ref()
+                .is_some_and(|p| node.address.steps().starts_with(p.steps()))
+            {
+                overlap = true;
+                return !covered;
+            }
+            true
+        });
+        if overlap && let Some(a) = text {
+            return Err(property_error(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "replacing a paragraph's text can remove its runs. Select the paragraph or its runs separately",
+                ),
+                &a.key,
+            ));
+        }
+        if nodes.iter().all(|n| n.kind == Kind::Paragraph) {
+            return Ok(None);
+        }
+    }
+    doc.resolve_effects(nodes, &mut runs, None)?;
+    doc.resolve_style_names(&mut runs)?;
+    Ok(Some(runs.into_iter().collect()))
+}
+
+impl Docx {
+    pub(super) fn set_mixed(
+        &self,
+        editor: DocxEditor,
+        targets: &[Target],
+        paragraphs: &[Assignment<'_>],
+        runs: &[Assignment<'_>],
+        command: bool,
+        budget: usize,
+    ) -> Result<Commit> {
+        self.owner().check_source()?;
+        let mut edit = WorkEdit::from(editor)?;
+        let mut wrapped = Vec::new();
+        for target in targets {
+            if matches!(target.selection, Selection::Wrapped(..)) {
+                wrapped.push(target.clone());
+                continue;
+            }
+            let keys = if target.kind == TargetKind::Paragraph {
+                paragraphs
+            } else {
+                runs
+            };
+            for a in keys {
+                edit.apply_with_policy(target, a, command)
+                    .map_err(|e| paragraph_runs::refused(e, a))?;
+            }
+        }
+        if wrapped.is_empty() {
+            return edit.commit(self);
+        }
+        // The wrapped-run editor splices the projected XML. It publishes
+        // that and the ordinary edits as a single change of the main part.
+        let editor = match edit {
+            WorkEdit::Source(e) => DocxEditor::Source(e),
+            WorkEdit::Eager(e) => DocxEditor::Edit(e),
+        };
+        self.set_wrapped_runs(editor, &wrapped, runs, command, budget, targets.len())
+    }
 }

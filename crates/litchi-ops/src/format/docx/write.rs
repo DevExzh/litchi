@@ -483,7 +483,7 @@ impl Docx {
             Err(props)
         };
         let editor = self.edit_for_write_with_snapshot_budget(snapshot_budget)?;
-        let nodes = match super::review::selection::select(self, target)? {
+        let mut nodes = match super::review::selection::select(self, target)? {
             Some(nodes) => nodes,
             None => self.resolve_targets(target)?,
         };
@@ -504,6 +504,12 @@ impl Docx {
                 .map(O::from_commit);
         }
         let revision = tracked::request(&nodes, &props)?;
+        let run_keys = targets::mixed_runs(
+            self,
+            &mut nodes,
+            revision.as_ref().map_or(&props, |r| &r.props),
+        )?;
+        let runs = run_keys.as_deref();
         if let Some(request) = &revision
             && let Some(meta) = &request.metadata
             && nodes
@@ -511,7 +517,7 @@ impl Docx {
                 .any(super::structure::tracked::stories::secondary)
         {
             return self
-                .set_tracked_story(editor, &nodes, &request.props, snapshot_budget, meta)
+                .set_tracked_story(editor, &nodes, &request.props, runs, snapshot_budget, meta)
                 .map_err(|e| meta.refusal(e))
                 .map(O::from_commit);
         }
@@ -579,7 +585,7 @@ impl Docx {
             Err(editor) => editor,
         };
         // Header, footer and note paragraphs and runs.
-        let editor = match self.try_set_story(editor, &nodes, &props)? {
+        let editor = match self.try_set_story(editor, &nodes, &props, runs)? {
             Ok(commit) => return Ok(O::from_commit(commit)),
             Err(editor) => editor,
         };
@@ -597,7 +603,12 @@ impl Docx {
             .with_format(FileFormat::Docx));
         }
         let targets = admit_targets(&nodes)?;
-        let props = if controls && matches!(targets[0].kind, TargetKind::Paragraph) {
+        let kind = if runs.is_some() {
+            TargetKind::Paragraph
+        } else {
+            targets[0].kind
+        };
+        let props = if controls && matches!(kind, TargetKind::Paragraph) {
             crate::batch::inline_text_props(props)
         } else {
             std::borrow::Cow::Borrowed(props)
@@ -606,7 +617,7 @@ impl Docx {
         if props.is_empty() {
             return O::publish(WorkEdit::from(editor)?, self);
         }
-        let mut assignments = admit_assignments(targets[0].kind, &props)?;
+        let mut assignments = admit_assignments(kind, &props)?;
         self.resolve_effects(&nodes, &mut assignments, None)?;
         if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell) {
             let cell = targets[0].kind == TargetKind::Cell;
@@ -647,10 +658,22 @@ impl Docx {
                 .set_tracked(
                     editor,
                     &targets,
-                    &assignments,
+                    (&assignments, runs),
                     command_text,
                     snapshot_budget,
                     meta,
+                )
+                .map(O::from_commit);
+        }
+        if let Some(runs) = runs {
+            return self
+                .set_mixed(
+                    editor,
+                    &targets,
+                    &assignments,
+                    runs,
+                    command_text,
+                    snapshot_budget,
                 )
                 .map(O::from_commit);
         }
@@ -665,6 +688,7 @@ impl Docx {
                     &assignments,
                     command_text,
                     snapshot_budget,
+                    targets.len(),
                 )
                 .map(O::from_commit);
         }
@@ -748,6 +772,7 @@ impl Docx {
         editor: DocxEditor,
         nodes: &[Node<'_>],
         props: &Props<'_>,
+        runs: Option<&[Assignment<'_>]>,
     ) -> Result<std::result::Result<Commit, DocxEditor>> {
         let mut stories = Vec::with_capacity(nodes.len());
         for node in nodes {
@@ -766,7 +791,11 @@ impl Docx {
                 "one set writes story elements or main-story elements, not both",
             ));
         }
-        let kind = match stories[0].1 {
+        let kind = match if runs.is_some() {
+            Kind::Paragraph
+        } else {
+            stories[0].1
+        } {
             Kind::Paragraph => TargetKind::Paragraph,
             Kind::Run => TargetKind::Run,
             Kind::Table => TargetKind::Table,
@@ -774,7 +803,7 @@ impl Docx {
             Kind::Cell => TargetKind::Cell,
             _ => return Err(unsupported("this story element cannot be formatted")),
         };
-        if stories.iter().any(|(_, other)| *other != stories[0].1) {
+        if runs.is_none() && stories.iter().any(|(_, other)| *other != stories[0].1) {
             return Err(unsupported("one DOCX mutation cannot mix target kinds"));
         }
         let mut assignments = admit_assignments(kind, props)?;
@@ -811,12 +840,16 @@ impl Docx {
                     .count();
             let group = &stories[index..end];
             eager.edit_story(super::story::target(&key), |story| -> Result<()> {
-                for ((_, path), _) in group {
+                for ((_, path), node) in group {
+                    let (kind, assignments) = match (node, runs) {
+                        (Kind::Run, Some(runs)) => (TargetKind::Run, runs),
+                        _ => (kind, &assignments[..]),
+                    };
                     if matches!(kind, TargetKind::Table | TargetKind::Row | TargetKind::Cell) {
-                        table::format_story(story, path, kind, &assignments, props)?;
+                        table::format_story(story, path, kind, assignments, props)?;
                         continue;
                     }
-                    for assignment in &assignments {
+                    for assignment in assignments {
                         apply_story(story, path, kind, assignment).map_err(|error| {
                             if kind == TargetKind::Paragraph && assignment.setter().paragraph_run()
                             {
