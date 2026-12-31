@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX and PPTX dumps restore supported embedded charts, and `colorRule` colors columns and bars by value in DOCX, PPTX, XLSX and XLSB.
 - Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
 - XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
 - DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
