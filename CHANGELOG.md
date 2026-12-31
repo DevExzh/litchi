@@ -10,9 +10,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSB row and column edits can split shared formulas and move entire arrays and what-if tables. Set `formula=TABLE(,H5)` on a table’s output range to change its column input.
+- DOCX copies keep pictures, charts, embedded files, linked text boxes, links, notes and comments. Moving or swapping a whole paragraph carries its bookmark, comment and permission ranges with it.
 - You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
 - In XLSX, XLSB, DOCX and PPTX, `referenceline` draws a target across all categories on 2D column, line and area charts, and outlined negative columns keep their alternate fill.
 - In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
+- DOC paragraph, row and table edits keep comments, notes, fields and pictures with their text, preserve enclosing bookmarks on swaps and respect section boundaries. Copied floating pictures can be replaced independently, and deleting the last reference removes the embedded object.
 - ODS row and column edits use blank space at the grid edge, keep notes aligned across hidden and filtered lines, resize merged ranges, keep formulas with `#REF!` for deleted inputs and warn when drawings or groups lose their anchors.
 - XLS sheet edits update 3-D ranges and preserve saved reorders. Removing a sheet clears its cached chart data, keeps links and visible tabs, and marks deleted references with `#REF!`. Stop sharing in Excel first if change tracking is on.
 - You can query and edit RTF cell paragraphs and runs without changing neighbouring cells. You can also adjust list spacing, replace text across paragraph resets and format merged cells and outer tables.
@@ -29,6 +32,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
 - In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
+- In binary PPT files, you can add, replace, remove and replay embedded WAV sounds and linked audio and video with posters and playback settings. Saving clears the data of sounds and attachments after their last use is removed.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
 - In top-level native PPT tables, inserting or removing rows and columns adjusts merged cells. Dumps restore grid sizes and text and warn when merges must be omitted or stacking order can change.
 - In XLSB, you can edit one shared formula cell at a time and replace, clear or remove array and what-if table results by selecting their entire output range.

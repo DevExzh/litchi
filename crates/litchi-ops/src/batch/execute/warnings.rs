@@ -158,6 +158,7 @@ pub(super) fn apply_item(
         });
     }
     #[cfg(any(
+        feature = "doc",
         feature = "ppt",
         feature = "xls",
         feature = "xlsb",
@@ -288,6 +289,7 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 
 /// What the latest native edit could not do although it succeeded.
 #[cfg(any(
+    feature = "doc",
     feature = "ppt",
     feature = "xls",
     feature = "xlsb",
@@ -296,6 +298,11 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
     feature = "rtf"
 ))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "doc")]
+    if edit.retained_doc_object() {
+        return Some(Error::new(Code::UnsupportedElement,
+            "The DOC ObjectPool may still contain embedded data because the removed object's owner could not be verified. Inspect the file in Word before sharing it.").with_format(litchi_core::FileFormat::Doc));
+    }
     #[cfg(feature = "odt")]
     if edit.kept_index_entries() {
         return Some(Error::new(
@@ -321,6 +328,13 @@ fn step_warning(edit: &Edit) -> Option<Error> {
         return Some(
             Error::new(Code::UnsupportedCapability, message)
                 .with_format(litchi_core::FileFormat::Ods),
+        );
+    }
+    #[cfg(feature = "ppt")]
+    if let Some(message) = edit.attachment_notice() {
+        return Some(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Ppt),
         );
     }
     #[cfg(feature = "ppt")]
@@ -725,6 +739,14 @@ fn formula_warning(
     };
     let valid = |text: &str| {
         use litchi_sheet::formula::Expr;
+        // TABLE has its own input-cell grammar. A general expression
+        // parser would also accept missing or out-of-grid inputs.
+        #[cfg(feature = "xlsb")]
+        if format == litchi_core::FileFormat::Xlsb
+            && crate::format::xlsb::write::table_arguments(text.trim_start()).is_some()
+        {
+            return false;
+        }
         let text = crate::format::workbook::formula_input::expression(text);
         !text.starts_with('=')
             && text.encode_utf16().count() <= 8192

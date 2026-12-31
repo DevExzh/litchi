@@ -1,0 +1,102 @@
+//! Cutting a paragraph leaves partial ranges anchored to the remaining content.
+use super::super::{XML, bytes_with_xml, main_document_xml};
+use super::{BatchMode, Code, check, failed, items};
+
+#[test]
+fn split_bookmarks_and_permissions_stay_at_the_cut() {
+    for (start, end, attr) in [
+        ("bookmarkStart", "bookmarkEnd", r#"w:name="test""#),
+        ("permStart", "permEnd", r#"w:edGrp="everyone""#),
+    ] {
+        let xml = XML
+            .replace(
+                "FIRST_PRIVATE</w:t></w:r>",
+                &format!(r#"FIRST_PRIVATE</w:t></w:r><w:{start} w:id="23" {attr}/>"#),
+            )
+            .replace(
+                "second</w:t></w:r>",
+                &format!(r#"second</w:t></w:r><w:{end} w:id="23"/>"#),
+            )
+            .replace(
+                "<w:sectPr/>",
+                "<w:p><w:r><w:t>last</w:t></w:r></w:p><w:sectPr/>",
+            );
+        let source = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        for placement in [
+            r#""index":0"#,
+            r#""before":"/body/p[2]""#,
+            r#""after":"/body/p[1]""#,
+        ] {
+            let json = format!(r#"[{{"command":"move","path":"/body/p[1]",{placement}}}]"#);
+            let edit = source.apply(&items(&json)[0]).unwrap();
+            assert!(!edit.value().changed);
+            assert_eq!(source.to_bytes().unwrap(), edit.file().to_bytes().unwrap());
+        }
+        let chain = items(
+            r#"[
+             {"command":"move","path":"/body/p[1]","index":2},
+             {"command":"move","path":"/body/p[2]","index":1}
+        ]"#,
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch(&chain, mode).unwrap();
+            assert!(super::applied(&commit.value()[0]).changed);
+            assert!(!super::applied(&commit.value()[1]).changed);
+        }
+        for command in [
+            r#"[{"command":"move","path":"/body/p[1]","after":"/body/p[3]"}]"#,
+            r#"[{"command":"swap","path":"/body/p[1]","path2":"/body/p[3]"}]"#,
+            r#"[{"command":"move","path":"/body/p[1]","index":2}]"#,
+        ] {
+            let copy = check(&source, command);
+            let xml = main_document_xml(&copy);
+            let pos = |s| xml.find(s).unwrap();
+            assert!(pos("last") < pos("FIRST_PRIVATE"), "{xml}");
+            assert!(
+                pos(start) < pos("second")
+                    && pos("second") < pos(end)
+                    && pos(end) < pos("FIRST_PRIVATE"),
+                "{xml}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cutting_the_comment_end_moves_its_reference_and_collapses_the_range() {
+    let xml = XML
+        .replace("<w:body><w:p>", r#"<w:body><w:p><w:commentRangeStart w:id="7"/>"#)
+        .replace("</w:p><w:sectPr/>", r#"<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r></w:p><w:sectPr/>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let moved = check(
+        &file,
+        r#"[{"command":"move","path":"/body/p[2]","before":"/body/p[1]"}]"#,
+    );
+    let result = main_document_xml(&moved);
+    let mut cursor = 0;
+    for marker in [
+        "second",
+        "commentRangeStart",
+        "commentRangeEnd",
+        "commentReference",
+        "FIRST_PRIVATE",
+    ] {
+        cursor += result[cursor..].find(marker).unwrap();
+    }
+}
+
+#[test]
+fn unsafe_range_moves_name_the_obstacle_and_discard_the_override() {
+    let xml = XML
+        .replace("<w:body><w:p>", r#"<w:body><w:p><w:bookmarkStart w:name="Kept" w:id="3" w:colFirst="0" w:colLast="1"/>"#)
+        .replace("</w:p><w:sectPr/>",r#"<w:bookmarkEnd w:id="3"/></w:p><w:sectPr/>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let input = items(
+        r#"[{"command":"move","path":"/body/p[1]","after":"/body/p[2]","props":{"align":"center"}}]"#,
+    );
+    let error = file.apply(&input[0]).unwrap_err();
+    assert!(error.to_string().contains("bookmark"), "{error}");
+    let commit = file.batch(input, BatchMode::BestEffort).unwrap();
+    failed(&commit.value()[0], 0, Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
+}
