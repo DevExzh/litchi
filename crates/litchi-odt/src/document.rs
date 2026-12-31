@@ -7,6 +7,7 @@
 mod catalog;
 mod codec;
 mod model;
+mod objects;
 mod open_parse;
 mod package;
 mod semantic;
