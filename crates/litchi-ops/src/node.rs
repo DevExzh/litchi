@@ -121,6 +121,9 @@ pub mod raw {
         super::PathStep::identity(name, key, value)
     }
 }
+#[cfg(feature = "rtf")]
+#[doc(hidden)]
+pub use serialize::RtfTableFormats;
 pub use serialize::SerializeError;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) use value::integral;

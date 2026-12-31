@@ -445,6 +445,7 @@ PropertyKey: TypeAlias = Literal[
     "autoReverse",
     "autoSpaceDE",
     "autoSpaceDN",
+    "autoStart",
     "autoTitleDeleted",
     "autofit",
     "axis",
@@ -1280,6 +1281,7 @@ PropertyKey: TypeAlias = Literal[
     "height.exact",
     "height.rule",
     "hidden",
+    "hide",
     "hideMark",
     "highMarkerColor",
     "highPoint",
@@ -1789,6 +1791,7 @@ PropertyKey: TypeAlias = Literal[
     "placeholder",
     "placeholderText",
     "placeholderType",
+    "playAcrossSlides",
     "plotArea.h",
     "plotArea.layoutTarget",
     "plotArea.w",
@@ -1906,6 +1909,7 @@ PropertyKey: TypeAlias = Literal[
     "revision.id",
     "revision.type",
     "revisionNumber",
+    "rewind",
     "richtext",
     "rightChars",
     "rightIndent",
@@ -2138,6 +2142,7 @@ PropertyKey: TypeAlias = Literal[
     "startSide",
     "status",
     "stdDev",
+    "stopAfterSlides",
     "stopIfTrue",
     "strike",
     "strikethrough",
@@ -2637,12 +2642,19 @@ AnimationProps = TypedDict(
 AudioProps = TypedDict(
     "AudioProps",
     {
+        "alt": str,
         "autoPlay": bool,
+        "autoStart": bool,
         "height": Union[int, float, str, Length],
+        "hide": bool,
         "loop": bool,
         "name": str,
+        "path": str,
+        "playAcrossSlides": bool,
         "poster": str,
+        "rewind": bool,
         "src": str,
+        "stopAfterSlides": int,
         "trimEnd": str,
         "trimStart": str,
         "volume": Union[int, float],
@@ -3906,12 +3918,19 @@ MathProps = TypedDict("MathProps", {}, total=False)
 MediaProps = TypedDict(
     "MediaProps",
     {
+        "alt": str,
         "autoPlay": bool,
+        "autoStart": bool,
         "height": Union[int, float, str, Length],
+        "hide": bool,
         "loop": bool,
         "name": str,
+        "path": str,
+        "playAcrossSlides": bool,
         "poster": str,
+        "rewind": bool,
         "src": str,
+        "stopAfterSlides": int,
         "trimEnd": str,
         "trimStart": str,
         "volume": Union[int, float],
@@ -5417,7 +5436,13 @@ TableProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Table``."""
 
-TcProps = TypedDict("TcProps", {}, total=False)
+TcProps = TypedDict(
+    "TcProps",
+    {
+        "text": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Tc``."""
 
 TextboxProps = TypedDict(
@@ -5511,12 +5536,19 @@ TrProps = TypedDict(
 VideoProps = TypedDict(
     "VideoProps",
     {
+        "alt": str,
         "autoPlay": bool,
+        "autoStart": bool,
         "height": Union[int, float, str, Length],
+        "hide": bool,
         "loop": bool,
         "name": str,
+        "path": str,
+        "playAcrossSlides": bool,
         "poster": str,
+        "rewind": bool,
         "src": str,
+        "stopAfterSlides": int,
         "trimEnd": str,
         "trimStart": str,
         "volume": Union[int, float],

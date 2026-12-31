@@ -474,14 +474,14 @@ impl Checks {
                 "name=Heading",
             );
             let sound = fixture("poi/test-data/slideshow/sound.ppt");
-            self.check("audio", &sound, "/slide[1]/audio[1]", &[], "x=1in");
-            self.check("media", &sound, "/slide[1]/media[1]", &[], "x=1in");
+            self.check("audio", &sound, S, &["src=music.mp3"], "x=2in");
+            self.check("media", &sound, S, &["src=movie.mp4"], "volume=35");
             self.check(
                 "video",
                 &fixture("unified-ops/acceptance-fixtures/video.ppt"),
-                "/slide[1]/video[1]",
-                &[],
-                "x=1in",
+                S,
+                &["src=movie.avi"],
+                "loop=true",
             );
             let elements = fixture("unified-ops/acceptance-fixtures/elements.ppt");
             self.check("tr", &elements, GRID, &[], "c1=New");

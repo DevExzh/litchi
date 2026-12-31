@@ -93,7 +93,26 @@ fn attach_swap_reopen_and_undo() {
             .unwrap();
         check(&swapped, PATH, "from", "b");
         check(&swapped, PATH, "to", "lc0_2");
-        assert!(swapped.remove("/slide[1]/shape[2]").is_err());
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/slide[1]/shape[2]".into());
+        let detached = swapped.apply(&remove).unwrap();
+        assert_eq!(detached.value().warnings.len(), 1);
+        assert!(detached.value().warnings[0].message().contains("connector"));
+        let reopened = litchi_ops::open_bytes(detached.file().to_bytes().unwrap()).unwrap();
+        check(&reopened, PATH, "from", "b");
+        let raw = xml(&reopened);
+        assert!(!raw.contains("end-shape") && !raw.contains("end-glue-point"));
+        assert!(raw.contains("start-glue-point"));
+        assert_eq!(
+            detached
+                .patch()
+                .inverse()
+                .apply(detached.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            swapped.to_bytes().unwrap()
+        );
         let renamed = swapped
             .set("/slide[1]/shape[2]", Props::from_wire([("name", "New")]))
             .unwrap();
@@ -326,7 +345,13 @@ fn line_promotion_splices_around_opaque_children_and_respects_decoded_references
         <d:line svg:x1="1cm" svg:y1="2cm" svg:x2="3cm" svg:y2="4cm">{extra}<text:p>Original</text:p></d:line>
         <d:connector d:end-shape='&#98;' svg:x1="1cm" svg:y1="1cm" svg:x2="2cm" svg:y2="2cm"/><p:notes>"#));
     for file in presentations(&source) {
-        assert!(file.remove("/slide[1]/shape[3]").is_err());
+        let detached = file.remove("/slide[1]/shape[3]").unwrap();
+        let raw = xml(&detached);
+        assert!(!raw.contains("end-shape"));
+        assert!(
+            raw.contains(r#"<d:connector svg:x1="1cm" svg:y1="1cm" svg:x2="2cm" svg:y2="2cm"/>"#)
+        );
+        assert!(raw.contains(extra));
         let result = file
             .set(
                 PATH,

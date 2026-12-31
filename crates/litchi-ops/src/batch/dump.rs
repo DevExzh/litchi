@@ -379,7 +379,7 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        {
+        let stories = {
             let stories = out.docx_stories.as_ref().map(|s| s.bytes());
             if let Some(keep_anchors) = docx::publish(&mut out) {
                 return self.dump_with(doc_styles, keep_anchors.then_some(0));
@@ -387,7 +387,8 @@ impl File {
             if let File::Docx(doc) = self {
                 docx::locale(&mut out, doc, stories)?;
             }
-        }
+            stories.unwrap_or(0)
+        };
         #[cfg(any(
             feature = "doc",
             feature = "docx",
@@ -400,7 +401,9 @@ impl File {
             feature = "odp"
         ))]
         if format != FileFormat::Ppt {
-            metadata::emit(&mut out, self, 0);
+            #[cfg(not(feature = "docx"))]
+            let stories = 0;
+            metadata::emit(&mut out, self, stories);
         }
         Ok(Dump {
             #[cfg(feature = "doc")]
@@ -527,6 +530,9 @@ struct Out {
     /// Whether footnotes and endnotes travel or are in a warning already.
     #[cfg(feature = "docx")]
     docx_notes: [bool; 2],
+    /// An atomic story trial exhausted history before its final settings.
+    #[cfg(feature = "docx")]
+    docx_prefix_full: bool,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -631,6 +637,8 @@ impl Out {
             docx_stories: None,
             #[cfg(feature = "docx")]
             docx_notes: [false; 2],
+            #[cfg(feature = "docx")]
+            docx_prefix_full: false,
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]

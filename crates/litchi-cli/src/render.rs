@@ -138,8 +138,10 @@ struct Views<'a, 'f> {
 impl Serialize for Views<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(self.nodes.len()))?;
+        let formats = litchi_ops::node::RtfTableFormats::new(self.nodes, self.options);
         for node in self.nodes {
             seq.serialize_element(&OneView {
+                formats: formats.as_ref(),
                 view: node.view_with(self.options),
                 failure: self.failure,
             })?;
@@ -149,23 +151,26 @@ impl Serialize for Views<'_, '_> {
 }
 
 struct OneView<'a, 'n, 'f> {
+    formats: Option<&'a litchi_ops::node::RtfTableFormats<'f>>,
     view: View<'n, 'f>,
     failure: &'a RefCell<Option<Error>>,
 }
 
 impl Serialize for OneView<'_, '_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        self.view
-            .serialize_into(serializer)
-            .map_err(|error| match error {
-                SerializeError::View(error) => {
-                    let custom = S::Error::custom(&error);
-                    *self.failure.borrow_mut() = Some(error);
-                    custom
-                },
-                SerializeError::Serializer(error) => error,
-                _ => S::Error::custom("serializing the node view failed"),
-            })
+        match self.formats {
+            Some(formats) => formats.write(&self.view, serializer),
+            None => self.view.serialize_into(serializer),
+        }
+        .map_err(|error| match error {
+            SerializeError::View(error) => {
+                let custom = S::Error::custom(&error);
+                *self.failure.borrow_mut() = Some(error);
+                custom
+            },
+            SerializeError::Serializer(error) => error,
+            _ => S::Error::custom("serializing the node view failed"),
+        })
     }
 }
 
@@ -651,4 +656,38 @@ impl Report<'_> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn rtf_table_query_reuses_only_identical_property_maps() {
+    let plain = r"\trowd\cellx1000\cellx2000\pard\intbl A\cell B\cell\row";
+    let different =
+        r"\trowd\cellx1300\clvertalb\cellx2300\pard\intbl\qr C\cell\pard\intbl D\par E\cell\row";
+    let doc =
+        litchi_ops::open_bytes(format!(r"{{\rtf1{}{different}}}", plain.repeat(20)).into_bytes())
+            .unwrap();
+    let nodes = doc
+        .query("tc")
+        .unwrap()
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+    let options = ViewOptions::default();
+    let mut all = Vec::new();
+    nodes_json(&mut all, &nodes, options).unwrap();
+    let mut expected = String::from("{\n  \"matches\": 42,\n  \"results\": [\n");
+    for (i, node) in nodes.iter().enumerate() {
+        if i != 0 {
+            expected.push_str(",\n");
+        }
+        expected.push_str("    ");
+        expected.push_str(
+            &serde_json::to_string_pretty(&node.view_with(options))
+                .unwrap()
+                .replace('\n', "\n    "),
+        );
+    }
+    expected.push_str("\n  ]\n}\n");
+    assert_eq!(String::from_utf8(all).unwrap(), expected);
+    let error = nodes_json(&mut Vec::new(), &nodes, options.max_nodes(1)).unwrap_err();
+    assert_eq!(error.code(), Code::OutputTooLarge);
 }
