@@ -649,8 +649,8 @@ pub(super) fn prepare(
     for message in omitted {
         warn(out, message);
     }
-    out.embedded.unseen = losses.charts();
     out.docx_notes = losses.notes();
+    out.embedded.unseen = losses.charts;
     Ok(())
 }
 

@@ -2009,24 +2009,7 @@ fn paragraph(
     }
     #[cfg(feature = "docx")]
     if out.format == FileFormat::Docx {
-        if out.embedded.unseen != 0
-            && let Some(p) = node.as_docx()
-        {
-            p.dump_charts(&mut |chart,moved| {
-                if moved {
-                    out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump places the chart at the end of {path} instead of its original position")));
-                }
-                out.embedded.unseen = out.embedded.unseen.saturating_sub(1);
-                // Story imports restore the original positions of the
-                // paragraphs they carry before the charts are added.
-                if out.docx_stories.is_some() {
-                    out.embedded
-                        .record(&node.positional_path().to_string(), chart);
-                } else {
-                    out.embedded.record(path, chart);
-                }
-            });
-        }
+        embedded::paragraph(out, node, path);
         out.docx_frames.defer(path, existing);
     }
     if doc.runs {

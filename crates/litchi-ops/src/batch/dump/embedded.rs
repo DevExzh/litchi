@@ -8,7 +8,9 @@ use crate::format::chart::dump::Embedded;
 pub(super) struct Charts {
     pending: Vec<(String, Embedded)>,
     #[cfg(feature = "docx")]
-    pub(super) unseen: usize,
+    pub(super) unseen: Vec<(usize, &'static str, usize)>,
+    #[cfg(feature = "docx")]
+    block: usize,
 }
 
 impl Charts {
@@ -17,16 +19,48 @@ impl Charts {
     }
 }
 
+#[cfg(feature = "docx")]
+pub(super) fn paragraph(out: &mut Out, node: &super::Node<'_>, path: &str) {
+    if out.embedded.block < out.embedded.unseen.len()
+        && let Some(p) = node.as_docx()
+    {
+        p.dump_charts(&mut |chart, moved, unit, ordinal| {
+            if moved {
+                let message = format!("dump moved the chart to the end of {path}");
+                out.warnings
+                    .push(Error::new(Code::UnsupportedProperty, message));
+            }
+            // The source block identifies the warning even when a
+            // preceding block travelled in the final story import.
+            let charts = &mut out.embedded;
+            while let Some((left, name, index)) = charts.unseen.get_mut(charts.block) {
+                if *name == unit && *index == ordinal {
+                    *left = left.saturating_sub(1);
+                    charts.block += usize::from(*left == 0);
+                    break;
+                }
+                charts.block += 1;
+            }
+            // Story imports restore the original positions of the
+            // paragraphs they carry before the charts are added.
+            if out.docx_stories.is_some() {
+                out.embedded
+                    .record(&node.positional_path().to_string(), chart);
+            } else {
+                out.embedded.record(path, chart);
+            }
+        });
+    }
+}
+
 pub(super) fn finish(out: &mut Out) {
     let charts = std::mem::take(&mut out.embedded);
     #[cfg(feature = "docx")]
-    if charts.unseen != 0 {
+    if let Some(&(_, unit, index)) = charts.unseen.iter().find(|c| c.0 != 0) {
+        let count: usize = charts.unseen.iter().map(|c| c.0).sum();
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            format!(
-                "dump skipped {} DOCX charts in unsupported drawings or imported blocks",
-                charts.unseen
-            ),
+            format!("dump skipped {count} of the DOCX charts, starting at /body/{unit}[{index}]"),
         ));
     }
     if charts.pending.is_empty() {
@@ -38,7 +72,11 @@ pub(super) fn finish(out: &mut Out) {
     let mut large = false;
     for (i, (path, chart)) in charts.pending.into_iter().enumerate() {
         if !chart.exact {
-            out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump uses cached chart data at {path} and omits source links, custom styles and unrecognized chart markup")));
+            let message = format!(
+                "dump uses cached chart data at {path} and omits source links, custom styles and unrecognized chart markup"
+            );
+            out.warnings
+                .push(Error::new(Code::UnsupportedProperty, message));
         }
         // The host estimate counts the growing parent part. Add the new
         // chart and embedded sheet, style parts, relationships, repeated

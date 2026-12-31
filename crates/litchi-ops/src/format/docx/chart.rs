@@ -496,7 +496,10 @@ pub(super) fn chart_value(
 }
 
 impl Node<'_> {
-    pub(crate) fn dump_charts(&self, emit: &mut dyn FnMut(shared::dump::Embedded, bool)) {
+    pub(crate) fn dump_charts(
+        &self,
+        emit: &mut dyn FnMut(shared::dump::Embedded, bool, &str, usize),
+    ) {
         let Value::Paragraph { paragraph, block } = &self.value else {
             return;
         };
@@ -510,10 +513,18 @@ impl Node<'_> {
         // The chart add command places a new inline run at the end.
         let followed = memchr::memmem::find(&xml[at..], b":t>").is_some()
             || memchr::memmem::find(&xml[at..], b":t ").is_some();
+        let Some(owner) = self.address.steps().get(1) else {
+            return;
+        };
         if let Ok(charts) = paragraph.charts() {
             for frame in charts {
                 if let Some(chart) = self.dump_chart(&frame) {
-                    emit(chart, followed || !frame.is_inline());
+                    emit(
+                        chart,
+                        followed || !frame.is_inline(),
+                        owner.name(Some(Kind::Body)),
+                        owner.ordinal as usize + 1,
+                    );
                 }
             }
         }
