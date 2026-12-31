@@ -670,19 +670,20 @@ pub(super) fn number_format(file: &Xls, xf: u16) -> Option<crate::node::Value<'s
 impl super::Node<'_> {
     /// Send each item with a flag for layout outside populated rows. These
     /// items can be omitted when the complete batch would exceed its budget.
-    /// Report omitted empty heights, column layout, array ranges and pivot views.
+    /// Report omitted empty heights, column layout, array ranges and pivot views,
+    /// plus fitted rows that rely on a nonstandard default width.
     pub(crate) fn dump_layout(
         &self,
         index: usize,
         set: &mut dyn FnMut(&str, crate::Props<'static>, bool),
-    ) -> Result<[bool; 4]> {
+    ) -> Result<[bool; 5]> {
         use crate::value::{Length, LengthStyle};
         use crate::{Key, Props};
         let super::node::Item::Sheet(sheet) = self.item() else {
-            return Ok([false; 4]);
+            return Ok([false; 5]);
         };
         if !sheet.handle.is_grid() {
-            return Ok([false; 4]);
+            return Ok([false; 5]);
         }
         let flags = |hidden: bool, level: u8, collapsed: bool| {
             let mut props = Props::new();
@@ -699,12 +700,13 @@ impl super::Node<'_> {
         };
         self.file().finish(|| {
             let worksheet = sheet.handle.eager_worksheet()?;
-            let omissions = |heights, columns| {
+            let omissions = |heights, columns, fitted| {
                 [
                     heights,
                     columns,
                     worksheet.array_formulas().len() != 0,
                     worksheet.source_pivot_table_count() != 0,
+                    fitted && worksheet.layout().default_column_width_chars() != 8,
                 ]
             };
             let default_height = worksheet.layout().default_row_height_twips();
@@ -716,6 +718,7 @@ impl super::Node<'_> {
                     .row_layouts()
                     .filter(|row| {
                         row.first_cell_column() == row.last_cell_column_exclusive()
+                            && row.has_custom_height()
                             && row.height_twips() != default_height
                             && (2..=8180).contains(&row.height_twips())
                             && row.outline_level() == 0
@@ -725,18 +728,25 @@ impl super::Node<'_> {
                     .take(limit)
                     .count()
                     == limit;
+            let mut fitted = false;
             for row in worksheet.row_layouts() {
                 let mut props = flags(row.is_hidden(), row.outline_level(), row.is_collapsed());
                 let height = row.height_twips();
-                // Populated rows carry their heights in the dump. An empty
-                // summary row needs only its outline unless it was resized.
+                // A fitted height is an estimate. Replaying it in points
+                // would switch off Excel's automatic sizing.
                 let populated = row.first_cell_column() < row.last_cell_column_exclusive();
                 if !populated && skip_heights && props.is_empty() {
                     continue;
                 }
-                if (populated || height != default_height) && (2..=8180).contains(&height) {
+                if row.has_custom_height()
+                    && (populated || height != default_height)
+                    && (2..=8180).contains(&height)
+                {
                     let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
                     props.push(Key::wire("height"), length.to_string());
+                } else if populated && !row.has_custom_height() && (2..=8180).contains(&height) {
+                    fitted = true;
+                    props.push(Key::wire("height"), "auto");
                 }
                 if !props.is_empty() {
                     set(
@@ -746,8 +756,7 @@ impl super::Node<'_> {
                     );
                 }
             }
-            // Inspect the existing ColInfo spans once. Most sheets have
-            // no outlines or column formats and need no per-column lookup.
+            // Only expand spans that include a setting to replay.
             let default_width = worksheet
                 .layout()
                 .default_column_width_chars()
@@ -760,26 +769,23 @@ impl super::Node<'_> {
                 }
                 if span.outline_level() > 0
                     || span.is_collapsed()
+                    || span.is_hidden()
+                    || span.is_user_set()
+                    || span.width_256ths() != default_width
                     || dump_number_format(self.file(), span.format_index()).is_some()
                 {
                     has_column_edits = true;
-                } else {
-                    omitted |= span.is_hidden()
-                        || span.is_user_set()
-                        || span.width_256ths() != default_width;
+                    break;
                 }
             }
             if !has_column_edits {
-                return Ok(omissions(skip_heights, omitted));
+                return Ok(omissions(skip_heights, omitted, fitted));
             }
             for column in 0..=u8::MAX {
                 let Some(layout) = worksheet.column_layout(column) else {
                     continue;
                 };
                 let format = dump_number_format(self.file(), layout.format_index());
-                if layout.outline_level() == 0 && !layout.is_collapsed() && format.is_none() {
-                    continue;
-                }
                 let mut props = flags(
                     layout.is_hidden(),
                     layout.outline_level(),
@@ -788,15 +794,20 @@ impl super::Node<'_> {
                 if let Some(code) = format {
                     props.push(Key::wire("numberformat"), code);
                 }
-                if (layout.is_user_set() || layout.width_256ths() != default_width)
-                    && layout.width_256ths() <= 255 * 256
-                {
-                    props.push(Key::wire("width"), f64::from(layout.width_256ths()) / 256.0);
+                if layout.is_user_set() || layout.width_256ths() != default_width {
+                    if layout.width_256ths() <= 255 * 256 {
+                        props.push(Key::wire("width"), f64::from(layout.width_256ths()) / 256.0);
+                    } else {
+                        omitted = true;
+                    }
+                }
+                if props.is_empty() {
+                    continue;
                 }
                 let step = crate::node::PathStep::column("col", u32::from(column));
                 set(&format!("/sheet[{index}]/{step}"), props, true);
             }
-            Ok(omissions(skip_heights, omitted))
+            Ok(omissions(skip_heights, omitted, fitted))
         })
     }
 }

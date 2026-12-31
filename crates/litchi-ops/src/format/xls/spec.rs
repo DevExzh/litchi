@@ -481,28 +481,16 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
 pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
     root: workbook::SPEC.root,
     elements: &ELEMENTS,
-    gaps: &[
-        GapSpec {
-            subject: Subject::OperationWire {
-                verb: "query",
-                element: "row",
-                context: "header-column-predicates",
-            },
-            code: Code::UnsupportedCapability,
-            follow_up: "not supported yet",
-            reason: "Row predicates cannot use header names, so query cells by column instead.",
+    gaps: &[GapSpec {
+        subject: Subject::OperationWire {
+            verb: "get",
+            element: "cell",
+            context: "non-worksheet-tab",
         },
-        GapSpec {
-            subject: Subject::OperationWire {
-                verb: "get",
-                element: "cell",
-                context: "non-worksheet-tab",
-            },
-            code: Code::UnsupportedCapability,
-            follow_up: "not supported yet",
-            reason: "Chart and macro tabs have no worksheet grid, so select an ordinary worksheet to read cells.",
-        },
-    ],
+        code: Code::UnsupportedCapability,
+        follow_up: "not supported yet",
+        reason: "Chart and macro tabs have no worksheet grid, so select an ordinary worksheet to read cells.",
+    }],
 };
 
 check_format_spec!(SPEC);
