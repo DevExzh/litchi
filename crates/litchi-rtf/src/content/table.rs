@@ -960,13 +960,30 @@ impl TableEdgeDistances {
 }
 
 /// A table in an RTF document.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Table<'a> {
     pub(crate) inner_rows: Vec<crate::model::provenance::InnerRow>,
     /// Table rows
     rows: Vec<Row<'a>>,
     /// Explicit table direction from `\taprtl` or `\taprtl0`.
     direction: Option<TextDirection>,
+}
+
+// Body and mark edits compare the debug representation of retained
+// tables. Inserting text before a table moves its source ranges without
+// changing any of its content or formatting.
+impl std::fmt::Debug for Table<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            rows,
+            direction,
+            inner_rows: _,
+        } = self;
+        f.debug_struct("Table")
+            .field("rows", rows)
+            .field("direction", direction)
+            .finish()
+    }
 }
 
 impl<'a> Table<'a> {
