@@ -231,7 +231,7 @@ struct RunBuilder {
     children: u8,
     child: Option<Child>,
     direct_text: bool,
-    inline_styles: Vec<String>,
+    inline_styles: Vec<super::NestedStyle>,
 }
 
 /// The first direct child element of a run.

@@ -75,7 +75,7 @@ pub(super) fn format_story(
         }
         return Ok(());
     }
-    if paragraphs.is_empty() && node.element() == super::Kind::Notes {
+    if paragraphs.is_empty() && matches!(node.element(), super::Kind::Notes | super::Kind::Shape) {
         plan.cell_text.push(Change::InsertParagraph {
             story: story.clone(),
             index: 0,
@@ -91,11 +91,6 @@ pub(super) fn format_story(
     }
     let styles = node.file().automatic_styles()?;
     let common = node.file().common_styles()?;
-    if paragraphs.is_empty() && node.element() == super::Kind::Shape {
-        return Err(unsupported_target(
-            "the ODP text story has no paragraphs to format",
-        ));
-    }
     let (start, count) = only.map_or((0, paragraphs.len()), |i| (i, 1));
     for (index, paragraph) in paragraphs.iter().enumerate().skip(start).take(count) {
         plan.changes.push(Change::SetTextProperties {
@@ -109,12 +104,13 @@ pub(super) fn format_story(
         }
         for (run, item) in paragraph.runs().iter().enumerate() {
             let link = item.kind() == litchi_odp::scene::RunKind::Link;
-            if (link && !item.accepts_link_edit())
-                || (!link && styles.nested_override(common, item, &character))
-            {
-                return Err(nested_error(node, item, props, limits)?);
+            if link && !item.accepts_link_edit() {
+                return Err(link_error(node, props, limits)?);
             }
-            if link || overrides(&styles.resolve_run(common, item), &character) {
+            if link
+                || styles.nested_override(common, item, &character)
+                || overrides(&styles.resolve_run(common, item), &character)
+            {
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: index,
@@ -273,18 +269,14 @@ pub(super) fn add_notes(
     Ok((commit, super::owned_path(child.steps())))
 }
 
-// Only on a conflict, isolate the original assignment against the same
-// nested run. Whole-story setters can reach the same conflict as run sets.
+// Isolate the original character assignment for warning mode.
 #[cold]
-pub(super) fn nested_error(
+fn link_error(
     node: &Node<'_>,
-    run: &litchi_odp::scene::Run,
     props: &crate::Props<'_>,
     limits: &super::SemanticLimits,
 ) -> Result<crate::Error> {
     let file = node.file();
-    let styles = file.automatic_styles()?;
-    let common = file.common_styles()?;
     for (key, value) in props.iter() {
         if key.eq_ignore_ascii_case("text") {
             continue;
@@ -292,23 +284,38 @@ pub(super) fn nested_error(
         let mut single = crate::Props::new();
         single.push(key.reborrow(), value.reborrow());
         let one = super::admit(file, Some(node), node.element(), &single, limits)?;
-        if run.kind() == litchi_odp::scene::RunKind::Link && !run.accepts_link_edit() {
-            let mut format = one.format;
-            format.align = None;
-            format.attributes.retain(|(key, _)| !key.paragraph());
-            if !format.is_empty() {
-                return Ok(super::protected_link(key.as_str()));
-            }
-        } else if styles.nested_override(common, run, &one.format) {
-            return Ok(crate::Error::new(
-                crate::Code::UnsupportedProperty,
-                "the ODP run contains a conflicting nested text style",
-            )
-            .with_format(litchi_core::FileFormat::Odp)
-            .with_property_wire(key.as_str()));
+        let mut format = one.format;
+        format.align = None;
+        format.attributes.retain(|(key, _)| !key.paragraph());
+        if !format.is_empty() {
+            return Ok(super::protected_link(key.as_str()));
         }
     }
     Ok(unsupported_target(
-        "the ODP run contains nested text styles",
+        "this hyperlink contains unsupported inline content",
     ))
+}
+
+// Report the blocked key during admission so warning mode can apply
+// independent formatting without removing an inline object.
+pub(super) fn check_replacement(node: &Node<'_>, text: &str) -> Result<()> {
+    let blocked = match node.item() {
+        super::Item::Object(_, super::Kind::Shape) => node
+            .object()
+            .and_then(|o| o.story())
+            .is_some_and(|s| s.has_non_text_content() && s.text() != text),
+        super::Item::Paragraph(owner, index) => node
+            .scene()
+            .story(owner)
+            .and_then(|s| s.paragraphs().get(*index))
+            .is_some_and(|p| p.has_inline_objects() && p.text() != text),
+        _ => false,
+    };
+    if blocked {
+        return Err(crate::Error::new(
+            crate::Code::UnsupportedProperty,
+            "Replacing this text would remove a field, link or embedded object. Edit the surrounding runs instead.",
+        ));
+    }
+    Ok(())
 }

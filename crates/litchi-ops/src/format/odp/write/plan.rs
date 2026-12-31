@@ -1,5 +1,4 @@
 //! Assemble a property set on the addressed nodes.
-use super::text;
 use super::{
     Attribute, Change, Code, Error, FileFormat, Item, Kind, LimitKind, Node, Plan, Props, Result,
     SemanticLimits, StoryRef, Values, admit, bound, connector, format_story, shape_click_change,
@@ -373,21 +372,6 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                if let Some(item) = node
-                    .scene()
-                    .story(story)
-                    .and_then(|s| s.paragraphs().get(*paragraph))
-                    .and_then(|p| p.runs().get(*run))
-                    && item.kind() != litchi_odp::scene::RunKind::Link
-                    && item.has_nested_styles()
-                    && node.file().automatic_styles()?.nested_override(
-                        node.file().common_styles()?,
-                        item,
-                        &values.format,
-                    )
-                {
-                    return Err(text::nested_error(node, item, props, limits)?);
-                }
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: *paragraph,

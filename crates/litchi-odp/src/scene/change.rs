@@ -215,7 +215,7 @@ struct Planner<'a> {
     /// New page names chosen in this plan.
     names: Vec<String>,
     /// Character formatting staged per formatted node.
-    formats: Formats,
+    formats: Formats<'a>,
     links: std::collections::HashMap<usize, links::Edit<'a>>,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
@@ -624,6 +624,9 @@ impl<'a> Planner<'a> {
         if selected.kind == RunKind::Link {
             self.link_edit(selected)?.replacement = Some(text);
             return Ok(());
+        }
+        if selected.has_nested_styles() {
+            self.formats.replaced.insert(selected.start_tag.start);
         }
         let content = &selected.content;
         if let Some((_, name)) = paragraph

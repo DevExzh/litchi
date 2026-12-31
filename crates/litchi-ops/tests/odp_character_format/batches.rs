@@ -142,20 +142,21 @@ fn agreeing_inner_spans_allow_a_uniform_edit() {
             changed.set(target, edit()).unwrap().to_bytes().unwrap(),
             changed.to_bytes().unwrap()
         );
-        assert_eq!(
-            file.set(
+        let changed = file
+            .set(
                 target,
-                props! {Key::wire("italic")=>true,Key::wire("color")=>"00FF00"}
+                props! {Key::wire("italic")=>true,Key::wire("color")=>"00FF00"},
             )
-            .unwrap_err()
-            .code(),
-            Code::UnsupportedProperty
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&changed), FIRST, "color").as_deref(),
+            Some("#00FF00")
         );
     }
 }
 
 #[test]
-fn new_text_removes_the_reason_for_a_refusal_within_a_batch() {
+fn formatting_in_a_batch_sees_the_replaced_text() {
     let nested = r#"<text:p><text:span>outer <text:span text:style-name="It">inner</text:span></text:span></text:p>"#;
     let paragraph = format!("{BOX}/p[1]");
     for (paragraphs, edits) in [
@@ -169,10 +170,18 @@ fn new_text_removes_the_reason_for_a_refusal_within_a_batch() {
             let [(first, text), (second, _)] = edits;
             let new_text = || props! {Key::wire("text")=>text};
             let format = || props! {Key::wire("italic")=>false};
-            assert!(
-                file.set(second, format()).is_err(),
-                "{second} needs the new text"
-            );
+            if second.ends_with("/p[2]") {
+                assert!(
+                    file.set(second, format()).is_err(),
+                    "{second} needs the new text"
+                );
+            } else {
+                let styled = file.set(second, format()).unwrap();
+                assert_eq!(
+                    prop(&reopen(&styled), second, "italic").as_deref(),
+                    Some("false")
+                );
+            }
             let batch = file
                 .edit(|tx| {
                     tx.set(first, new_text())?;
@@ -234,4 +243,63 @@ fn general_font_covers_all_scripts_and_respects_explicit_faces() {
         prop(&edited, FIRST, "font.ea").as_deref(),
         Some("Noto Serif")
     );
+}
+
+#[test]
+fn nested_formatting_keeps_private_markup_and_the_other_style_users() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let body = r#"<text:p><text:span>first<text:span xmlns:q="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="urn:ext" x:style-name='keep' q:style-name="It">second<q:span q:style-name="It">third</q:span></text:span></text:span></text:p><text:p><text:span text:style-name="It">control</text:span></text:p>"#;
+    for file in presentations("lr-tb", body) {
+        let mut fields = [("italic", "false"), ("bold", "true"), ("color", "14622A")];
+        for _ in 0..2 {
+            let mut item = BatchItem::new("set");
+            item.path = Some(FIRST.into());
+            item.props = Some(Props::from_wire(fields));
+            let single = file.apply(&item).unwrap();
+            let saved = reopen(single.file());
+            let bytes = saved.to_bytes().unwrap();
+            let xml = if bytes.starts_with(b"PK") {
+                super::content(&saved)
+            } else {
+                String::from_utf8(bytes).unwrap()
+            };
+            assert!(xml.contains("x:style-name='keep' q:style-name="));
+            assert_eq!(
+                prop(&saved, "/slide[1]/shape[1]/p[2]/r[1]", "italic").as_deref(),
+                Some("true")
+            );
+            for (k, v) in [("italic", "false"), ("bold", "true"), ("color", "#14622A")] {
+                assert_eq!(prop(&saved, FIRST, k).as_deref(), Some(v));
+            }
+            assert_eq!(
+                saved.apply(&item).unwrap().file().to_bytes().unwrap(),
+                saved.to_bytes().unwrap()
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch(std::slice::from_ref(&item), mode).unwrap();
+                assert_eq!(batch.file().to_bytes().unwrap(), saved.to_bytes().unwrap());
+                assert_eq!(
+                    batch
+                        .patch()
+                        .inverse()
+                        .apply(batch.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    file.to_bytes().unwrap()
+                );
+            }
+            fields.reverse();
+        }
+        let new = file
+            .set(
+                FIRST,
+                props! {Key::wire("text")=>"new", Key::wire("italic")=>false},
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&new), FIRST, "italic").as_deref(),
+            Some("false")
+        );
+    }
 }
