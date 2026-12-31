@@ -279,6 +279,20 @@ pub(super) fn children<'f>(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Ve
     let odt = parent.odt;
     let mut out = Vec::new();
     let wants = |kind: Kind| kinds.contains(kind);
+    let control = match parent.kind {
+        Kind::Document => Some(Kind::FormField),
+        Kind::Paragraph | Kind::Heading => Some(Kind::Sdt),
+        _ => None,
+    };
+    if let Some(kind) = control.filter(|k| wants(*k)) {
+        let range = odt
+            .body()?
+            .control_range(parent.id().unwrap_or(NodeId::BODY))
+            .map_err(core_error)?;
+        for (ordinal, i) in range.enumerate() {
+            out.push(node(parent, kind, Part::Control(count(i)), ordinal));
+        }
+    }
     match (parent.kind, parent.target) {
         (Kind::Document, _) => {
             for (kind, header) in [(Kind::Header, true), (Kind::Footer, false)] {
@@ -414,6 +428,7 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
             Kind::Field,
             Kind::Toc,
             Kind::Ruby,
+            Kind::FormField,
         ]
         .iter()
         .any(|kind| kinds.contains(*kind)),
@@ -423,7 +438,9 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
                 || kinds.contains(Kind::Chart)
                 || kinds.contains(Kind::Ole)
         },
-        Kind::Paragraph | Kind::Heading => kinds.contains(Kind::Tab) || kinds.contains(Kind::Break),
+        Kind::Paragraph | Kind::Heading => {
+            kinds.contains(Kind::Tab) || kinds.contains(Kind::Break) || kinds.contains(Kind::Sdt)
+        },
         Kind::Table => kinds.contains(Kind::Column),
         Kind::Numbering => kinds.contains(Kind::AbstractNum) || kinds.contains(Kind::Num),
         Kind::AbstractNum => kinds.contains(Kind::Level),
@@ -434,9 +451,17 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
 /// The text of a part node: a region's, a field's displayed text, a table
 /// of contents' index body, a shape's or an equation's text.
 pub(super) fn text<'f>(odt: &'f Odt, part: Part) -> Result<Option<Cow<'f, str>>> {
+    if let Part::Control(i) = part {
+        return Ok(odt
+            .body()?
+            .controls()
+            .map_err(core_error)?
+            .get(i as usize)
+            .map(|c| Cow::Borrowed(c.text.as_str())));
+    }
     let (body, view, index) = view(odt)?;
     Ok(match part {
-        Part::Break(..) | Part::Object(_) => None,
+        Part::Break(..) | Part::Object(_) | Part::Control(_) => None,
         Part::Region(region) => match view.regions().nth(region as usize) {
             Some(region) => Some(Cow::Owned(region.text().map_err(core_error)?)),
             None => None,
@@ -493,6 +518,10 @@ fn color(raw: Option<&str>) -> Option<Value<'static>> {
 
 /// The value at `index` of a part's property table.
 pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> Option<Value<'f>> {
+    if let Part::Control(i) = part {
+        let control = odt.body().ok()?.controls().ok()?.get(i as usize)?;
+        return super::spec::controls::value(control, kind, index);
+    }
     if let Part::Break(_, _, column) = part {
         return (index == 0).then_some(Value::Token(if column { "column" } else { "page" }));
     }

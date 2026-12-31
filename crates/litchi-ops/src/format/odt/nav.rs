@@ -191,8 +191,10 @@ impl<'f> Navigate<'f> for Nav<'f> {
             return Ok(());
         }
         let mut counts = [0usize; Kind::COUNT];
-        // Missing-path suggestions must not trigger the optional ruby parser.
-        let kinds = KindSet::from_bits(!(1 << Kind::Ruby as u8));
+        // Missing-path suggestions must not trigger optional control or ruby parsing.
+        let kinds = KindSet::from_bits(
+            !((1 << Kind::Ruby as u8) | (1 << Kind::FormField as u8) | (1 << Kind::Sdt as u8)),
+        );
         for child in Children::of(parent, kinds)? {
             counts[child?.kind as usize] += 1;
         }
@@ -319,6 +321,34 @@ impl<'f> Nav<'f> {
                 };
                 found(index, &|index| Part::Level(list, count(index)))
             },
+            (_, _, Kind::FormField | Kind::Sdt) => {
+                let body = odt.body()?;
+                let range = body
+                    .control_range(parent.id().unwrap_or(NodeId::BODY))
+                    .map_err(super::core_error)?;
+                let index = match select {
+                    Select::Name { name, .. } if kind == Kind::FormField => Some(name),
+                    _ if kind == Kind::FormField => identity(select, "name").flatten(),
+                    _ => None,
+                };
+                let ordinal = if let Some(name) = index {
+                    let mut matches = body.controls().map_err(super::core_error)?[range.clone()]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.name.as_deref() == Some(name));
+                    let first = matches.next().map(|(i, _)| i);
+                    if matches.next().is_some() {
+                        return Ok(Lookup::Ambiguous(2));
+                    }
+                    first
+                } else {
+                    let Some(index) = pick(select, range.len()) else {
+                        return Ok(Lookup::NotApplicable);
+                    };
+                    index
+                };
+                found(ordinal, &|i| Part::Control(count(range.start + i)))
+            },
             (Kind::Document, _, Kind::Ruby) => {
                 let Some(index) = pick(select, parts::rubies(odt)?.annotations().len()) else {
                     return Ok(Lookup::NotApplicable);
@@ -398,7 +428,7 @@ impl<'f> Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
-    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::Ruby];
+    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::Ruby, Kind::FormField, Kind::Sdt];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind
