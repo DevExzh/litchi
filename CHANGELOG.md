@@ -11,7 +11,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In RTF, find and replace now covers nested tables, headers, footers, notes and text boxes. Paragraph edits can preserve a custom note mark in its original run, and you can remove inline pictures beside tracked changes.
+- In XLSX, XLSB, DOCX and PPTX, edit axis titles, fonts and visibility on extended charts and set bounds, major and minor units, gridlines and number formats on their value axes.
 - In Numbers, read and set row heights and column widths or clear them to restore the table defaults.
+- In ODT, list, inspect, extract and remove packaged charts and embedded files with `/body/chart[N]` and `/body/ole[N]`.
 - In PPT, add speaker notes without a notes master, detach one of two slides from a shared notes page, and replay single-line notes from a dump.
 - In ODS, deleting the first row or column of a merged range unmerges the remaining cells. Moving a covered row or column out of the range shortens the merge.
 - In PPT, edit text and formatting inside nested groups. Group frames follow as you move, resize, add or remove drawings. Setting a slide or its copy to Blank now clears an overriding PowerPoint layout.
@@ -22,6 +24,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX and PPTX dumps restore supported charts and warn when they skip a chart with missing points. In DOCX, PPTX, XLSX and XLSB, use `colorRule` to color columns and bars by value and `--clear colorRule` to remove the rule.
 - In XLSB workbooks with chart sheets, insert worksheets and rename, move, swap or remove tabs. Removing a worksheet with XML-mapped cells keeps the workbook’s XML map.
 - XLS sheet copies preserve formulas and drawings and give workbook names that refer only to the source sheet a local scope on the copy. You can rename and hide chart and macro tabs and query rows by heading. Table edits keep totals in sync. Dumps restore column widths or keep the saved row heights.
+- ODT and FODT table formulas follow cells through grid edits and row copies, keep valid results and mark broken references with `?`.
 - ODT and FODT tables support inserting, removing and moving cells and columns, copying rows, and moving rows across merged cells. Grid edits clear affected formula results.
 - In DOC, resize, crop, replace, move, copy or remove inline pictures and change alt text or remove independently anchored floating pictures. DOCX and PPTX keep BMPs with unused alpha channels visible.
 - Removing an XLSB sheet now updates table formulas, chart ranges and XML map bindings, removes unused query connections and keeps shared text editable.

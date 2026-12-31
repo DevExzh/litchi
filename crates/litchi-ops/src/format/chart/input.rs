@@ -155,7 +155,7 @@ impl ChartSetter {
                     .with_format(format)
                     .with_property_wire(name)
                 })?;
-                edit.axis_titles.push((axis.id, text(scalar)));
+                edit.axis_title(axis, text(scalar))?;
             },
             ChartSetter::Numbered(n) => {
                 edit.numbered_set(&*summary()?, n, text(scalar).unwrap_or_default())?

@@ -318,6 +318,17 @@ fn payload(
     node: &Node<'_>,
     #[cfg(feature = "xlsx")] workbook: &std::cell::OnceCell<litchi_opc::OpcPackage>,
 ) -> Result<Content> {
+    #[cfg(feature = "odt")]
+    if let Node::Odt(n) = node
+        && node.kind() == ElementKind::Chart
+    {
+        return n.content()?.ok_or_else(|| {
+            Error::new(
+                Code::UnsupportedElement,
+                "the ODT chart has no embedded document",
+            )
+        });
+    }
     if !matches!(node.kind(), ElementKind::Picture | ElementKind::Ole) {
         return Err(Error::new(
             Code::UnsupportedElement,

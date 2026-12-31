@@ -22,7 +22,7 @@ element_kinds! {
     Break => "break",
     /// The `cell` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Cell => "cell",
-    /// The `chart` element (docx, keynote, numbers, odc, odp, ods, pages, ppt, pptx, xls, xlsb, xlsx).
+    /// The `chart` element (docx, keynote, numbers, odc, odm, odp, ods, odt, oth, pages, ppt, pptx, xls, xlsb, xlsx).
     Chart => "chart",
     /// The `col` element (numbers, odp, ppt, pptx).
     Col => "col",
@@ -116,7 +116,7 @@ element_kinds! {
     Num => "num",
     /// The `numbering` element (doc, docx, odm, odt, oth, rtf).
     Numbering => "numbering",
-    /// The `ole` element (doc, docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx).
+    /// The `ole` element (doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Ole => "ole",
     /// The `page` element (odg).
     Page => "page",

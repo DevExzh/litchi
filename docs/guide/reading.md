@@ -263,7 +263,9 @@ for issue in images.skipped.iter().chain(&images.stopped) {
 - DOCX, PPTX, XLSX, PPT, RTF and ODP can expose embedded files as `ole` nodes. Office
   files keep their bytes. Windows Package objects yield the enclosed file.
   Other compound files use `.cfb` when their type is unknown. Links and
-  OpenDocument objects stored as directories have no single file to save.
+  ODP objects stored as directories have no single file to save.
+- ODT exposes [packaged charts and objects](word-documents.md#embedded-objects-in-odt)
+  as `chart` and `ole`. Saving a subdocument includes its package members.
 
 Use a private directory. Litchi strips folders from stored names and
 generates a name from the node path and detected type when needed.
