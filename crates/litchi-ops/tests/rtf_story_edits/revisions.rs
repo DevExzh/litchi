@@ -35,3 +35,54 @@ fn replacement_is_outside_tracked_changes() {
         }
     }
 }
+#[test]
+fn number_survives_word_line_wrapping() {
+    for alt in ["", r"\ftnalt"] {
+        let path = if alt.is_empty() {
+            "/footnote[1]"
+        } else {
+            "/endnote[1]"
+        };
+        let input = format!(
+            "{{\\rtf1\\ansi\\pard Body{{\\super\\chftn{{\\footnote{alt}\\pard\\plain\r\n{{\\super\r\n\\chftn }}First\\par {{\\b Second}}}}}}\\par}}"
+        );
+        let file = open(input.as_bytes());
+        for command in [
+            format!(r#"{{"command":"remove","path":"{path}/p[1]"}}"#),
+            format!(
+                r#"{{"command":"add","parent":"{path}","type":"p","props":{{"text":"New"}},"index":0}}"#
+            ),
+            format!(r#"{{"command":"move","path":"{path}/p[1]","index":1}}"#),
+        ] {
+            let edited = run(&file, &format!("[{command}]"));
+            let s = source(&edited);
+            let note = s.split_once(r"\footnote").unwrap().1;
+            assert_eq!(note.matches(r"\chftn").count(), 1, "{s}");
+            let before = note.split_once(r"\chftn").unwrap().0;
+            assert!(!before.contains("New") && !before.contains("Second"), "{s}");
+            assert!(note.contains("{\\super\r\n\\chftn }"), "{s}");
+        }
+    }
+}
+
+#[test]
+fn word_delimited_note_mark_does_not_add_a_paragraph() {
+    let input = super::rich::story("footnote", r"{\b First\par }{\i Second}");
+    let file = open(input.as_bytes());
+    let edited = run(
+        &file,
+        r#"[{"command":"swap","path":"/footnote[1]/p[1]","path2":"/footnote[1]/p[2]"}]"#,
+    );
+    let p = litchi_rtf::Package::from_bytes(&super::bytes(&edited)).unwrap();
+    assert_eq!(p.notes()[0].content, "Second\nFirst");
+}
+
+#[test]
+fn a_note_ending_in_a_literal_control_keeps_its_text() {
+    let input = story("footnote", r"First\par Last\\par");
+    let edited = run(
+        &open(input.as_bytes()),
+        r#"[{"command":"set","path":"/footnote[1]/p[1]","props":{"text":"New"}}]"#,
+    );
+    assert_eq!(text(&edited, "/footnote[1]"), "New\nLast\\par");
+}

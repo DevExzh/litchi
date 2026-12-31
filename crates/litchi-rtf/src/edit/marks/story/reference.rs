@@ -2,6 +2,11 @@
 
 use super::{Bump, ControlWord, Error, LOOK, Package, Range, Token, control_name, inline};
 
+/// Whether a token is only a line end between controls.
+fn line_end(bytes: &[u8]) -> bool {
+    bytes.iter().all(|b| matches!(b, b'\r' | b'\n'))
+}
+
 fn number(package: &Package, bytes: &[u8]) -> Result<Option<(Range<usize>, bool)>, Error> {
     let view = crate::edit::producer_paragraphs::syntax(bytes);
     let arena = Bump::new();
@@ -21,7 +26,7 @@ fn number(package: &Package, bytes: &[u8]) -> Result<Option<(Range<usize>, bool)
                         prefix.iter().all(|s| {
                             bytes
                                 .get(s.clone())
-                                .is_some_and(|b| LOOK.contains(&control_name(b)))
+                                .is_some_and(|b| line_end(b) || LOOK.contains(&control_name(b)))
                         })
                     })
                     && let (Some(start), Some(end)) = (spans.get(open), spans.get(i + 1))
@@ -30,6 +35,8 @@ fn number(package: &Package, bytes: &[u8]) -> Result<Option<(Range<usize>, bool)
                 }
                 return Ok(Some((span.clone(), leading)));
             },
+            // Line ends between controls are not text.
+            Token::Text(_) if bytes.get(span.clone()).is_some_and(line_end) => {},
             Token::Text(_)
             | Token::Control(
                 ControlWord::Par | ControlWord::Line | ControlWord::Tab | ControlWord::Unicode(_),
@@ -51,18 +58,16 @@ pub(super) fn retain(package: &Package, before: &[u8], content: &mut Vec<u8>) ->
         Some((_, true)) => return Ok(()),
         Some((moved, false)) => {
             let space = !inline::delimiters(content, std::slice::from_ref(&moved)).is_empty();
-            content.splice(moved, space.then_some(b' '));
+            if space && let Some(first) = content.get_mut(moved.start) {
+                *first = b' ';
+            }
+            content.drain(moved.start + usize::from(space)..moved.end);
         },
         None => {},
     }
     let mark = before.get(original).ok_or(Error::PatchConflict)?;
-    if mark.starts_with(b"{") {
-        content.splice(0..0, mark.iter().copied());
-    } else {
-        content.splice(
-            0..0,
-            [b'{'].into_iter().chain(mark.iter().copied()).chain([b'}']),
-        );
-    }
+    let group = mark.starts_with(b"{");
+    let (open, close): (&[u8], &[u8]) = if group { (b"", b"") } else { (b"{", b"}") };
+    *content = [open, mark, close, content.as_slice()].concat();
     Ok(())
 }

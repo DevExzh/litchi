@@ -705,13 +705,18 @@ impl Edit {
                 }
                 // The end of a note ends its last paragraph.
                 if slot.1.is_none() && !slot.2.ends_with('\n') {
-                    let braced = content.ends_with(b"}");
-                    let end = content.len() - usize::from(braced);
-                    if content
-                        .get(..end)
-                        .is_some_and(|open| open.ends_with(br"\par"))
+                    // Word closes the groups of the text after the mark.
+                    let end = content
+                        .iter()
+                        .rposition(|b| !matches!(b, b'}' | b'\r' | b'\n'))
+                        .map_or(0, |at| at + 1);
+                    let open = content.get(..end).unwrap_or_default();
+                    let open = open.strip_suffix(b" ").unwrap_or(open);
+                    if let Some(kept) = open.strip_suffix(br"\par")
+                        && kept.iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0
                     {
-                        content.drain(end - br"\par".len()..end);
+                        let start = kept.len();
+                        content.drain(start..end);
                     }
                 }
                 let before = bytes.get(..place.start).and_then(<[u8]>::last);
