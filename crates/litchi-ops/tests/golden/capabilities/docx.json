@@ -949,7 +949,10 @@
           "/body/sdt[N]/p[M]",
           "/body/textbox[N]/p[M]",
           "/header[N]/p[M]",
-          "/footnote[N]/p[M]"
+          "/footer[N]/p[M]",
+          "/footnote[N]/p[M]",
+          "/endnote[N]/p[M]",
+          "/comments/comment[N]/p[M]"
         ]
       },
       "children": [
@@ -2542,7 +2545,13 @@
       },
       "paths": {
         "positional": [
-          "/body/p[N]/r[M]"
+          "/body/p[N]/r[M]",
+          "/body/textbox[N]/p[M]/r[K]",
+          "/header[N]/p[M]/r[K]",
+          "/footer[N]/p[M]/r[K]",
+          "/footnote[N]/p[M]/r[K]",
+          "/endnote[N]/p[M]/r[K]",
+          "/comments/comment[N]/p[M]/r[K]"
         ]
       },
       "properties": {
