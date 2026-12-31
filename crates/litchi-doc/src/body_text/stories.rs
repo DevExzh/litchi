@@ -451,6 +451,51 @@ impl Edit {
         self.adopt_stories(candidate, work, added)
     }
 
+    /// Insert a picture at the character position of its new marker. Write
+    /// the marker and its Data block on the same candidate as the CP tables.
+    pub(crate) fn insert_inline_picture(
+        &mut self,
+        at: u32,
+        picture: &crate::writer::Picture,
+        alt: &str,
+        crop: [i32; 4],
+    ) -> Result<()> {
+        if alt.contains('\0')
+            || alt.encode_utf16().count() > 32767
+            || crop[0].saturating_add(crop[2]) >= 65536
+            || crop[1].saturating_add(crop[3]) >= 65536
+        {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let (slot, part) = self.story_at(at)?;
+        if self
+            .editor
+            .is_inside_field(slot, at)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::ComplexField));
+        }
+        self.ensure_replacement_capacity(1)?;
+        self.ensure_operation_capacity()?;
+        self.refuse_erasure(at, at)?;
+        let mut candidate = self.editor.clone();
+        let offset = candidate
+            .append_picture(picture, alt, crop)
+            .map_err(Error::Invalid)?;
+        let mut chpx = self.formatting_at(at)?;
+        chpx.extend(SPRM_C_PIC_LOCATION.to_le_bytes());
+        chpx.extend(offset.to_le_bytes());
+        chpx.extend(SPRM_C_F_SPEC.to_le_bytes());
+        chpx.push(1);
+        let mut content = StoryText::default();
+        content.text("\u{1}", &chpx);
+        let mut work = Splices::default();
+        candidate
+            .splice_story(&mut work, slot, part, (at, at), &content)
+            .map_err(anchored)?;
+        self.adopt_stories(candidate, work, 1)
+    }
+
     /// The formatting new text at `at` continues: that of the ordinary
     /// text before it in its paragraph, else of the text after it.
     pub(super) fn formatting_at(&self, at: u32) -> Result<Vec<u8>> {
