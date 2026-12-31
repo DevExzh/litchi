@@ -47,12 +47,47 @@ impl Used {
 
     fn record(&mut self, kind: u16, data: &[u8]) {
         match kind {
-            stream::CF => {
-                let Ok(rule) = crate::conditional_format::parse_cf(data, None) else {
+            stream::CF | stream::CF12 | stream::CF_EX => {
+                // Only the DXFN contains packed color indices. Its adjacent
+                // formula tokens can contain any byte sequence.
+                let block = if kind == stream::CF {
+                    data.get(6..)
+                } else {
+                    let at = if kind == stream::CF12 {
+                        18
+                    } else if data.get(25) == Some(&1) {
+                        26
+                    } else {
+                        return;
+                    };
+                    let size = stream::u32_at(data, at) as usize;
+                    if size == 0 {
+                        if matches!(data.get(12), Some(3 | 4)) {
+                            for color in data.windows(16) {
+                                if stream::u32_at(color, 0) == 1 {
+                                    self.reserve(u16_at(color, 4));
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    data.get(at + 4..).and_then(|p| p.get(..size))
+                };
+                let Some((style, len)) =
+                    block.and_then(|p| crate::conditional_format::parse_style(p).ok())
+                else {
                     self.0 = u64::MAX;
                     return;
                 };
-                let style = rule.style();
+                if kind != stream::CF
+                    && let Some(extra) = block.and_then(|p| p.get(len..))
+                {
+                    for color in extra.windows(16) {
+                        if u16_at(color, 0) == 1 {
+                            self.reserve(u16_at(color, 4));
+                        }
+                    }
+                }
                 if let Some(crate::conditional_format::ConditionalNumberFormat::Custom(code)) =
                     style.number_format()
                 {
@@ -105,7 +140,7 @@ impl Used {
                 }
             },
             // Differential formats can pack adjacent 7-bit fill and border colors.
-            stream::CF12 | stream::CF_EX | stream::AUTO_FILTER12 | 0x0872 | 0x0878 => {
+            stream::AUTO_FILTER12 | 0x0872 | 0x0878 => {
                 for w in data.windows(2) {
                     let bits = u16_at(w, 0);
                     for shift in [0, 6, 7] {
@@ -212,6 +247,7 @@ impl Styles {
         for color in colors
             .into_iter()
             .flatten()
+            .chain(change.format.border_color.flatten())
             .chain(change.format.border_colors.into_iter().flatten().flatten())
         {
             if let Some(i) = self

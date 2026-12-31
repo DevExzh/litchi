@@ -184,7 +184,7 @@ fn parse_font(data: &[u8]) -> Result<Font> {
     })
 }
 
-fn parse_style(data: &[u8]) -> Result<(Style, usize)> {
+pub(crate) fn parse_style(data: &[u8]) -> Result<(Style, usize)> {
     if data.len() < 6 {
         return Err(invalid(
             CF_RECORD_TYPE,

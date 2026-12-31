@@ -166,3 +166,23 @@ fn chart_and_picture_bytes_do_not_exhaust_the_palette() {
         );
     }
 }
+
+#[test]
+fn the_same_call_can_claim_a_free_slot_for_an_aggregate_border() {
+    let book = open_owner(&fixture(), true);
+    for entries in [
+        [("fill", "#123456"), ("border.color", "#333333")],
+        [("border.color", "#333333"), ("fill", "#123456")],
+    ] {
+        let change = Props::from_wire(entries).with(Key::wire("border"), "thin");
+        let file = book.set("/Data/A1", change).unwrap();
+        assert_eq!(
+            property(&file, "/Data/A1", "fill").as_deref(),
+            Some("#123456")
+        );
+        assert_eq!(
+            property(&file, "/Data/A1", "border.left.color").as_deref(),
+            Some("#333333")
+        );
+    }
+}
