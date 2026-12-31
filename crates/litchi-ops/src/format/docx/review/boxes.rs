@@ -50,22 +50,34 @@ pub(in crate::format::docx) struct Story {
 impl Story {
     // The existing reviewer accepts a stand-alone Word story. Give it
     // exactly the bindings at txbxContent and publish only the interior.
-    fn read(
+    pub(in crate::format::docx) fn read(
         reader: &mut NsReader<&[u8]>,
         tag: &BytesStart<'_>,
         source: &[u8],
         empty: bool,
+        writing: bool,
     ) -> Result<Self> {
         let scope =
             mce::InScopeNamespaces::from_declarations(in_scope_declarations(reader.resolver()));
         let qname = tag.name();
-        let prefix = &qname.as_ref()[..qname.as_ref().len() - b"txbxContent".len()];
-        let name = [prefix, b"hdr"].concat();
+        let prefix = &qname.as_ref()[..qname.as_ref().len() - tag.local_name().as_ref().len()];
+        let name = [
+            prefix,
+            if writing {
+                b"document".as_slice()
+            } else {
+                b"hdr"
+            },
+        ]
+        .concat();
         let header = [b"<".as_slice(), &name, b">"].concat();
         let mut xml = scope
             .make_self_contained(&header, &Default::default())
             .map_err(litchi_docx::Error::from)?
             .into_owned();
+        if writing {
+            xml.extend_from_slice(&[b"<".as_slice(), prefix, b"body>"].concat());
+        }
         let head = xml.len();
         let span = if empty {
             reader.buffer_position()..reader.buffer_position()
@@ -75,15 +87,30 @@ impl Story {
         let bom = ReaderOrigin::of(source).skipped();
         let span = span.start as usize + bom..span.end as usize + bom;
         xml.extend_from_slice(&source[span.clone()]);
+        let tail = xml.len();
+        if writing {
+            xml.extend_from_slice(&[b"</".as_slice(), prefix, b"body>"].concat());
+        }
         xml.extend_from_slice(b"</");
         xml.extend_from_slice(&name);
         xml.push(b'>');
+        let tail = xml.len() - tail;
         Ok(Self {
             span,
             xml: Arc::new(xml),
             head,
-            tail: name.len() + 3,
+            tail,
         })
+    }
+
+    pub(in crate::format::docx) fn interior<'a>(&self, result: &'a [u8]) -> Result<&'a [u8]> {
+        if result.len() < self.head + self.tail
+            || !result.starts_with(&self.xml[..self.head])
+            || !result.ends_with(&self.xml[self.xml.len() - self.tail..])
+        {
+            return Err(unsupported("the edit crossed a story boundary"));
+        }
+        Ok(&result[self.head..result.len() - self.tail])
     }
 
     fn original(&self, at: usize) -> usize {
@@ -190,6 +217,7 @@ pub(in crate::format::docx) fn pair(
     selected: &Selection,
 ) -> Result<[Selection; 2]> {
     let mut ranges = Ranges::default();
+    let mut text = false;
     let mut left = NsReader::from_reader(a.xml.as_slice());
     let mut right = NsReader::from_reader(b.xml.as_slice());
     left.read_event().map_err(bad_xml)?;
@@ -214,9 +242,15 @@ pub(in crate::format::docx) fn pair(
                         &a.xml[left.buffer_position() as usize..],
                     ) =>
             {
-                if let Some(&kind) = selected
-                    .get(&a.original(i))
-                    .or_else(|| selected.get(&b.original(j)))
+                text = matches!(l, Event::Start(_))
+                    && matches!(
+                        t.local_name().as_ref(),
+                        b"t" | b"delText" | b"instrText" | b"delInstrText"
+                    );
+                if !selected.is_empty()
+                    && let Some(&kind) = selected
+                        .get(&a.original(i))
+                        .or_else(|| selected.get(&b.original(j)))
                 {
                     x.insert(i, kind);
                     y.insert(j, kind);
@@ -226,6 +260,13 @@ pub(in crate::format::docx) fn pair(
                 return Ok([x, y]);
             },
             (Event::Start(_) | Event::Empty(_), _) => break,
+            // Pretty-printed choices and fallbacks can have different
+            // indentation. Preserve whitespace in actual text nodes.
+            (Event::Text(x), Event::Text(y))
+                if !text
+                    && x.iter().all(u8::is_ascii_whitespace)
+                    && y.iter().all(u8::is_ascii_whitespace) => {},
+            (Event::End(x), Event::End(y)) if x == y => text = false,
             _ if l == r => {},
             _ => break,
         }
@@ -248,6 +289,7 @@ pub(in crate::format::docx) struct Pair<'a> {
 /// Unequal counts make the whole group ambiguous. Never pair a partial prefix.
 pub(in crate::format::docx) fn for_each_pair(
     source: &[u8],
+    writing: bool,
     visit: &mut dyn FnMut(Pair<'_>) -> Result<()>,
 ) -> Result<()> {
     let mut reader = NsReader::from_reader(source);
@@ -281,17 +323,29 @@ pub(in crate::format::docx) fn for_each_pair(
                 }
                 continue;
             }
-            if depth != 0
+            if (depth != 0 || writing)
                 && local.as_ref() == b"txbxContent"
                 && word(ns)
                 && let Event::Start(t) | Event::Empty(t) = &e
             {
-                stories.push(Story::read(
+                let story = Story::read(
                     &mut reader,
                     t,
                     source,
                     matches!(e, Event::Empty(_)),
-                )?);
+                    writing,
+                )?;
+                if depth == 0 {
+                    visit(Pair {
+                        number: 0,
+                        copies: std::slice::from_ref(&story),
+                        paired: false,
+                        start: at,
+                        owners: &owners,
+                    })?;
+                } else {
+                    stories.push(story);
+                }
             }
             continue;
         }
@@ -376,7 +430,7 @@ pub(super) fn settle(
         &positions[from..positions.partition_point(|&p| p < s.span.end)]
     };
     let mut boxes = Vec::new();
-    for_each_pair(source, &mut |group| {
+    for_each_pair(source, false, &mut |group| {
         let Pair {
             number,
             copies,
