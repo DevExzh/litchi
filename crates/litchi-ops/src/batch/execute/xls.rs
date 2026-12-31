@@ -1,8 +1,8 @@
 //! Group XLS row insertions and independent scalar edits. Preserve the original
 //! commands for warning-mode retries and exact failure attribution.
 use super::{
-    Applied, BatchItem, BatchMode, Edit, FileFormat, ItemResult, Options, Result, Verb, apply_item,
-    fatal, fields, set_fields,
+    Applied, BatchItem, Edit, FileFormat, ItemResult, Options, Result, Verb, best_effort, fields,
+    set_fields,
 };
 
 #[cfg(feature = "xlsx")]
@@ -111,24 +111,14 @@ fn single(
     options: &Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
-    let index = results.len();
-    results.push(
-        match apply_item(
-            Some(FileFormat::Xls),
-            edit,
-            Verb::of(item),
-            item,
-            options.unsupported,
-            index,
-        ) {
-            Ok(item) => ItemResult::Applied(item),
-            Err(e) if options.mode == BatchMode::BestEffort && !fatal(&e) => {
-                ItemResult::Failed(e.with_item(index))
-            },
-            Err(e) => return Err(e.with_item(index)),
-        },
-    );
-    Ok(())
+    best_effort::single(
+        FileFormat::Xls,
+        edit,
+        item,
+        options.mode,
+        options.unsupported,
+        results,
+    )
 }
 
 fn input<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, &'a crate::Props<'a>, usize)> {
