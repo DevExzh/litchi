@@ -1631,6 +1631,27 @@ impl<W: Write> PackageWriter<W> {
         self.write_file(path, content, media_type, PayloadOrigin::ExactSource)
     }
 
+    /// Add a part of an embedded document with its producer's exact bytes.
+    ///
+    /// The manifest takes the version that `content.xml` states, or states
+    /// none: `LibreOffice` refuses a package whose manifest names another
+    /// version than its documents.
+    #[doc(hidden)]
+    pub fn add_embedded_part(
+        &mut self,
+        path: &str,
+        content: &[u8],
+        media_type: &str,
+    ) -> Result<()> {
+        if path == "content.xml" {
+            self.manifest_version = None;
+            if let Some(version) = crate::metadata::stated_version(content)? {
+                self.use_content_version(&version);
+            }
+        }
+        self.write_exact_source_file(path, content, media_type)
+    }
+
     /// Add a provenance-bearing, individually audited XML splice publication.
     ///
     /// # Errors

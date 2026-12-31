@@ -174,34 +174,40 @@ fn promote(
                 })?;
             }
             let at = fragment.bytes().len();
-            let promoted = if let Some(edit) = edits.get(&origin.id().0).filter(|e| e.stale) {
-                // The whole formula cell is replaced when its result is cleared.
-                // A content-only relocation cannot carry the edited start tag.
-                let mut result = Vec::new();
-                super::super::node_splices(
-                    origin.body(),
-                    origin,
-                    edit,
-                    None,
-                    &mut super::super::StyleAllocator::default(),
-                    &mut result,
-                    moves,
-                )?;
-                let mut xml = result.pop().ok_or_else(grid_error)?.bytes;
-                let end = xml::tag_end(xml.as_bytes(), 0).ok_or_else(grid_error)?;
-                let mut tag = xml[..end].to_owned();
-                apply_attribute(
-                    &mut tag,
-                    origin.body().prefixes(),
-                    Ns::Table,
-                    HEIGHT,
-                    (merge.kept > 1).then(|| merge.kept.to_string()).as_deref(),
-                );
-                xml.replace_range(..end, &tag);
-                super::super::AuthoredXmlFragment::markup(xml.into_bytes())?
-            } else {
-                proofs.cell(origin, resized(origin, HEIGHT, merge.kept))?
-            };
+            let promoted =
+                if let Some(edit) = edits.get(&origin.id().0).filter(|e| e.formula_edit()) {
+                    // The whole formula cell is replaced when its result is cleared.
+                    // A content-only relocation cannot carry the edited start tag.
+                    let mut result = Vec::new();
+                    super::super::node_splices(
+                        origin.body(),
+                        origin,
+                        edit,
+                        None,
+                        &mut super::super::StyleAllocator::default(),
+                        &mut result,
+                        moves,
+                    )?;
+                    let change = result.pop().ok_or_else(grid_error)?;
+                    let mut xml = change.bytes;
+                    let end = xml::tag_end(xml.as_bytes(), 0).ok_or_else(grid_error)?;
+                    let mut tag = xml[..end].to_owned();
+                    apply_attribute(
+                        &mut tag,
+                        origin.body().prefixes(),
+                        Ns::Table,
+                        HEIGHT,
+                        (merge.kept > 1).then(|| merge.kept.to_string()).as_deref(),
+                    );
+                    if change.start_tag {
+                        proofs.cell(origin, tag)?
+                    } else {
+                        xml.replace_range(..end, &tag);
+                        super::super::AuthoredXmlFragment::markup(xml.into_bytes())?
+                    }
+                } else {
+                    proofs.cell(origin, resized(origin, HEIGHT, merge.kept))?
+                };
             let at = at + xml::tag_end(promoted.bytes(), 0).ok_or_else(grid_error)?;
             fragment.append(promoted);
             // Record the copied content at its new position, after the
@@ -233,7 +239,7 @@ fn promote(
 
 pub(in crate::body::edit) fn repair(
     table: Node<'_>,
-    edits: &BTreeMap<u32, NodeEdit>,
+    edits: &mut BTreeMap<u32, NodeEdit>,
     inserts: &mut BTreeMap<usize, Vec<Fragment>>,
     proofs: &mut Copies,
     out: &mut Vec<Splice>,
@@ -254,7 +260,7 @@ pub(in crate::body::edit) fn repair(
                 for item in items {
                     match item {
                         Fragment::Row(markup) => extend(table, markup, &mut active)?,
-                        Fragment::Copy(_) => {
+                        Fragment::Copy(..) => {
                             return Err(unsupported(
                                 "the destination cuts through a vertical ODT merge. Move the row before or after the merge",
                             ));
@@ -295,11 +301,23 @@ pub(in crate::body::edit) fn repair(
                     } else if merge.promote.is_some() {
                         changes.push(merge);
                     } else if merge.kept != 0 && merge.kept != count(merge.origin, HEIGHT)? {
-                        out.push(Splice {
-                            range: start_tag_range(merge.origin),
-                            bytes: resized(merge.origin, HEIGHT, merge.kept),
-                            start_tag: !merge.origin.is_empty_element(),
-                        });
+                        // A shifted formula can change the same start tag.
+                        if let Some(edit) = edits
+                            .get_mut(&merge.origin.id().0)
+                            .filter(|e| e.formula_edit())
+                        {
+                            edit.attributes.push((
+                                Ns::Table,
+                                HEIGHT,
+                                (merge.kept > 1).then(|| merge.kept.to_string()),
+                            ));
+                        } else {
+                            out.push(Splice {
+                                range: start_tag_range(merge.origin),
+                                bytes: resized(merge.origin, HEIGHT, merge.kept),
+                                start_tag: !merge.origin.is_empty_element(),
+                            });
+                        }
                     }
                 }
                 if covered_until < end {

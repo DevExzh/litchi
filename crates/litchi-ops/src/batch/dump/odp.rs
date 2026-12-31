@@ -2,6 +2,7 @@
 //! slide's positions, since its XML identifiers are allocated on attachment.
 mod content;
 mod fallback;
+mod pictures;
 pub(super) mod replay;
 mod stack;
 use super::{Code, ElementKind, Error, Out, Props, Result};
@@ -12,7 +13,7 @@ use crate::{
     value::{Length, compare::DIMENSION_TOLERANCE},
 };
 use fallback::Fallback;
-use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
+use litchi_odp::scene::{FrameContent, Object, ObjectKind, parts::ConnectorRouting};
 use std::collections::HashMap;
 
 #[inline(never)]
@@ -64,10 +65,12 @@ impl<'a> Targets<'a> {
     }
 }
 
-// The corners of the box before its turn. Only shapes that a new text box
-// can stand for: no group, table or linked content.
-fn turned_box(object: &Object) -> Option<[i64; 4]> {
-    if !object.children().is_empty() || object.table().is_some() || object.href().is_some() {
+// The corners of the box before its turn.
+fn turned_box(object: &Object, picture: bool) -> Option<[i64; 4]> {
+    if !object.children().is_empty()
+        || object.table().is_some()
+        || !picture && object.href().is_some()
+    {
         return None;
     }
     let [x, y] = placement::turned_position(object)?.map(Length::emu);
@@ -119,6 +122,7 @@ fn project(
     root: &Node<'_>,
     mut fallback: Option<&mut Fallback>,
     content: &mut content::Content,
+    extend: bool,
 ) -> Result<()> {
     let base = fallback.is_some();
     let file = root.file();
@@ -132,6 +136,11 @@ fn project(
         return file.check_source();
     }
     let xml = file.content_xml()?;
+    let mut pictures = if content.only_sizes {
+        pictures::Pictures::sizes()
+    } else {
+        pictures::Pictures::default()
+    };
     let mut names = std::collections::HashSet::new();
     // One overflow item proves the full list cannot fit. It is discarded
     // together with the rest of that projection before building the fallback.
@@ -154,10 +163,12 @@ fn project(
         let mut paint = Props::new();
         let mut omitted = page.style_name().is_some();
         let mut placeholders = false;
+        let mut missing = Missing::default();
+        let mut picture_text = false;
+        let mut lost_crop = false;
         let role_start = content.items.len();
         let label_start = content.labels.len();
         let mut lost_labels = false;
-        let mut shapes = 0;
         let mut inherited = false;
         let mut props = Props::new();
         if let Some(name) = page
@@ -187,7 +198,8 @@ fn project(
             out.add("/", ElementKind::Slide, props)
         }
         let mut targets = Targets::default();
-        let mut stack = stack::Stack::new(scene, xml, page.objects(), base);
+        let mut stack = stack::Stack::new(scene, xml, page.objects(), base, extend, &path, content);
+        let group_labels = content.labels.len() - label_start;
         if let Some(plan) = &fallback
             && stack.fit_groups(limit.saturating_sub(out.items.len() + plan.additions.len()))
         {
@@ -226,7 +238,8 @@ fn project(
             } else {
                 break;
             };
-            let (object, grouped) = stack.leaves[i];
+            let (object, owner) = stack.leaves[i];
+            let grouped = owner != 0;
             let required = base && !grouped;
             if base && grouped {
                 group_start.get_or_insert(out.items.len());
@@ -253,6 +266,14 @@ fn project(
                         })
                     });
 
+            if matches!(
+                object.content(),
+                FrameContent::Object | FrameContent::Plugin
+            ) || !object.children().is_empty()
+            {
+                missing.note(root, xml, object);
+            }
+            let picture = object.content() == FrameContent::Image;
             let line = is_connector(object);
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
@@ -306,13 +327,15 @@ fn project(
                 Some(coords)
             } else if object.children().is_empty()
                 && object.table().is_none()
-                && object.href().is_none()
+                && (object.href().is_none() || extend && picture)
             {
                 connector::rectangle(object)
             } else {
                 None
             };
-            let turned = (!line).then(|| turned_box(object)).flatten();
+            let turned = (!line)
+                .then(|| turned_box(object, extend && picture))
+                .flatten();
             let bounds = turned.or(points).and_then(connector::bounds);
             let bounds = if let Some(bounds) = bounds {
                 bounds
@@ -339,6 +362,7 @@ fn project(
                     [cm, 5 * cm, 22 * cm, 12 * cm]
                 }
             } else {
+                missing.pictures |= picture;
                 placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
@@ -347,10 +371,36 @@ fn project(
             if object.transform().is_some() && turned.is_none()
                 || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
             {
+                missing.pictures |= picture;
                 placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
                 continue;
+            }
+            if picture {
+                // Impress can draw a paragraph over the raster. Check the
+                // indexed frame only, including paragraphs inside draw:image.
+                picture_text |= object.story().is_some_and(|s| !s.paragraphs().is_empty())
+                    || xml[object.range()].contains(":p>");
+                if extend && let Some(props) = pictures.props(root, object, bounds, &mut lost_crop)
+                {
+                    number += 1;
+                    prefix[i + 1] = 1;
+                    if let (Some(id), Some(rect)) = (object.id(), points) {
+                        targets.insert(id, number, rect);
+                    }
+                    out.add(&path, ElementKind::Picture, props);
+                    content.extended = true;
+                    content.pictures = true;
+                    stack.record(owner, stack::PICTURE, object, content);
+                    styled_shape |= shape_style;
+                    continue;
+                }
+                missing.pictures = true;
+                // Preserve the old text-box projection of inline frames.
+                if object.href().is_some() {
+                    continue;
+                }
             }
             let direct = if object.style_name().or(object.text_style_name()).is_some()
                 && let (outlines, fills) = *paint_flags.get_or_insert_with(|| {
@@ -525,31 +575,21 @@ fn project(
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
                 out.add(&path, ElementKind::Shape, props);
-                if !grouped {
-                    shapes += 1;
-                }
-                if object.title().is_some() || object.description().is_some() {
-                    lost_labels |=
-                        grouped || base || !content.labels(&path, "shape", shapes, object);
-                }
+                let shapes = stack.record(owner, stack::SHAPE, object, content);
                 if let Some(class) = object.class() {
                     placeholders |= grouped || !content.role(&path, shapes, class);
                 }
             }
         }
         // A deferred connector regains its original position before
-        // grouping. Count only emitted lines that stay at slide level.
-        let mut lines = 0;
+        // grouping. Count lines in their final sibling order.
         for i in 0..len {
-            let (object, grouped) = stack.leaves[i];
+            let (object, owner) = stack.leaves[i];
             if is_connector(object) {
-                let emitted = prefix[i + 1] != 0;
-                lines += usize::from(emitted && !grouped);
-                if object.title().is_some() || object.description().is_some() {
-                    lost_labels |= base
-                        || grouped
-                        || !emitted
-                        || !content.labels(&path, "connector", lines, object);
+                if prefix[i + 1] != 0 {
+                    stack.record(owner, stack::CONNECTOR, object, content);
+                } else {
+                    lost_labels |= object.title().is_some() || object.description().is_some();
                 }
             }
             prefix[i + 1] += prefix[i];
@@ -566,7 +606,13 @@ fn project(
             item.index = Some(prefix[i] as i32);
             out.items.push(item);
         }
-        if !base && stack.keep_indices(&prefix) {
+        // Picture indices are read-only. Reapplying only their neighbours'
+        // indices could reorder a mixed slide in Impress.
+        let has_pictures = stack.has_pictures();
+        if has_pictures && stack.indexed {
+            warn(out, "explicit stacking indices", &path);
+        }
+        if !base && !has_pictures && stack.keep_indices(&prefix) {
             // Publish explicit indices only after every insertion and move.
             // An index on an earlier add could change later member positions.
             let mut counts = [0; 2];
@@ -592,7 +638,10 @@ fn project(
                 );
             }
         }
-        lost_labels |= stack.group_labels(content, &path, base);
+        // Keep the established priority of top-level labels at a limit.
+        content.labels[label_start..].rotate_left(group_labels);
+        lost_labels |= stack.lost_labels;
+        let wrapper = stack.wrapper;
         let incomplete = stack.close(&path, &prefix, out, limit);
         if let (Some(plan), Some(start)) = (&mut fallback, group_start) {
             plan.groups(out, start, index, incomplete);
@@ -615,6 +664,10 @@ fn project(
         // An incomplete group leaves its children among the top-level
         // shapes. Its later siblings no longer have their projected slots.
         if incomplete && !base {
+            content.retry |= !content.skip_wrappers
+                && wrapper
+                && extend
+                && (content.items.len() != role_start || content.labels.len() != label_start);
             placeholders |= content.items.len() != role_start;
             content.items.truncate(role_start);
             lost_labels |= content.labels.len() != label_start;
@@ -625,6 +678,16 @@ fn project(
         // generic warning for every page that also carries a drawing style.
         let mut what = String::new();
         for (lost, label) in [
+            (
+                missing.charts,
+                "chart type, data, titles, colours and position",
+            ),
+            (missing.embedded, "embedded objects"),
+            (missing.media, "audio and video data and position"),
+            (missing.pictures, "pictures"),
+            (picture_text, "picture text"),
+            (lost_crop, "picture crop"),
+            (wrapper, "extra group wrapper content"),
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
             (lost_fill, "fills"),
@@ -646,6 +709,33 @@ fn project(
     }
     content.finish();
     file.check_source()
+}
+
+#[derive(Default)]
+struct Missing {
+    charts: bool,
+    embedded: bool,
+    media: bool,
+    pictures: bool,
+}
+
+impl Missing {
+    fn note(&mut self, root: &Node<'_>, xml: &str, object: &Object) {
+        match object.content() {
+            FrameContent::Object if root.file().chart_frame(xml, object) == Some(true) => {
+                self.charts = true
+            },
+            FrameContent::Object => self.embedded = true,
+            FrameContent::Plugin => self.media = true,
+            FrameContent::Image => self.pictures = true,
+            _ => {},
+        }
+        // A group on the leaf list could not be opened for replay. Its
+        // children will not pass through the main drawing loop.
+        for child in object.children() {
+            self.note(root, xml, child);
+        }
+    }
 }
 
 #[inline(never)]

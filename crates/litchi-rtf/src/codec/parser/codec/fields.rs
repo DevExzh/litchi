@@ -1,5 +1,7 @@
 pub(super) mod links;
+mod review;
 mod tables;
+mod values;
 use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, DrawingStoryCapture, FormFieldBuilder, ParsedBodyStoryEvent,
@@ -13,6 +15,17 @@ impl Parser<'_> {
     /// Fields in RTF have the format:
     /// {\field{\*\fldinst INSTRUCTION}{\fldrslt RESULT}}
     pub(super) fn parse_field(&mut self) -> crate::Result<()> {
+        self.parse_field_with_deletion(
+            super::deletions::Deletion::inherited(self.current_state()?),
+            None,
+        )
+    }
+
+    fn parse_field_with_deletion(
+        &mut self,
+        mut inherited: super::deletions::Deletion,
+        parent: Option<&mut Vec<crate::review::DeletedRun>>,
+    ) -> crate::Result<()> {
         ceiling::GROUP_NESTING_DEPTH.check(self.field_nesting_depth.saturating_add(1))?;
         self.field_nesting_depth += 1;
         let state = self.current_state()?;
@@ -60,6 +73,7 @@ impl Parser<'_> {
             | crate::FieldOwner::FormField
             | crate::FieldOwner::Other => 0,
         };
+        let field_token = self.pos;
         self.pos += 1; // Skip \field
         let mut field_status = crate::FieldStatus::default();
         let mut field_status_seen = 0_u8;
@@ -68,6 +82,7 @@ impl Parser<'_> {
         let mut instruction = SmallVec::<[u8; 128]>::new();
         let mut result = SmallVec::<[u8; 128]>::new();
         let mut line_breaks = Vec::new();
+        let mut deletions = Vec::new();
         let mut link: Option<links::Capture> = None;
         let mut keyword = 0;
         self.field_drawing_captures
@@ -79,8 +94,26 @@ impl Parser<'_> {
         let mut in_instruction;
         let mut in_result;
 
-        // Parse field groups
-        while let Some(token) = self.tokens.get(self.pos) {
+        // A result can precede the instruction. Wait for its owner before
+        // publishing nested fields, pictures or live link destinations.
+        let mut deferred = Vec::new();
+        let mut resume = None;
+        let mut ready = false;
+        loop {
+            if let Some(end) = resume.take() {
+                self.pos = end;
+            }
+            if !ready && matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
+                ready = true;
+                deferred.reverse();
+            }
+            if ready && let Some(result_at) = deferred.pop() {
+                resume = Some(self.pos);
+                self.pos = result_at;
+            }
+            let Some(token) = self.tokens.get(self.pos) else {
+                break;
+            };
             match token {
                 Token::CloseBrace => {
                     // End of outer field group
@@ -92,6 +125,7 @@ impl Parser<'_> {
                     self.preserve_unknown_control_in(token, crate::opaque::Context::Field)?;
                 },
                 Token::Control(control) => {
+                    inherited.control(control);
                     let status_control = match control {
                         ControlWord::FieldDirty(parameter) => Some(("flddirty", parameter, 1_u8)),
                         ControlWord::FieldEdit(parameter) => Some(("fldedit", parameter, 2_u8)),
@@ -168,6 +202,10 @@ impl Parser<'_> {
                             self.tokens.get(self.pos)
                         {
                             self.pos += 1;
+                            if !ready {
+                                ready = true;
+                                deferred.reverse();
+                            }
                             in_instruction = true;
                             in_result = false;
                             if let Some(state) = self.states.last_mut() {
@@ -176,6 +214,11 @@ impl Parser<'_> {
                         } else if let Some(Token::Control(ControlWord::FieldResult)) =
                             self.tokens.get(self.pos)
                         {
+                            if !ready {
+                                deferred.push(self.pos - 1 - usize::from(is_ignorable));
+                                self.skip_until_close_brace()?;
+                                continue;
+                            }
                             self.pos += 1;
                             in_instruction = false;
                             in_result = true;
@@ -194,13 +237,19 @@ impl Parser<'_> {
                         // Collect text until the destination's closing brace. Producers often
                         // wrap or split field instructions in formatting groups; those groups
                         // do not change the field-code text and must not discard it.
+                        let mut scope = super::deletions::Scope::new(inherited);
                         let mut nested_depth = 0usize;
-                        // One deletion flag per level of the bounded result group.
-                        let mut deleted = 0u64;
-                        let mut inner_field = None;
-                        let mut inner_code = None;
+                        // Group depth, operand start and instruction start for
+                        // each field embedded in the outer instruction.
+                        let mut operands = Vec::<(usize, usize, Option<usize>)>::new();
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
+                            scope.observe(Some(token), nested_depth);
+                            if in_result
+                                && matches!(token, Token::Control(ControlWord::Revised(true)))
+                            {
+                                self.text_provenance.story_insertions += 1;
+                            }
                             let before = if in_result {
                                 result.len()
                             } else {
@@ -220,24 +269,35 @@ impl Parser<'_> {
                                 Token::CloseBrace => {
                                     // Instructions flatten nested fields. Read their decoded
                                     // operands before the cached result joins that text.
-                                    if let Some((depth, from)) = inner_code
-                                        && depth == nested_depth
+                                    if let Some((depth, _, code_start)) = operands.last_mut()
+                                        && *depth + 1 == nested_depth
+                                        && let Some(from) = code_start.take()
                                     {
                                         let code = instruction.get(from..).unwrap_or_default();
                                         self.text_provenance
                                             .nested_targets
                                             .extend(crate::bookmark::nested_target(code));
-                                        inner_code = None;
                                     }
-                                    if inner_field == Some(nested_depth) {
-                                        inner_field = None;
+                                    if operands.last().is_some_and(|o| o.0 == nested_depth) {
+                                        operands.pop();
                                     }
                                     nested_depth -= 1;
-                                    deleted >>= 1;
                                     self.pos += 1;
                                 },
                                 Token::Text(text) => {
-                                    let decoded = self.decode_transport_text(text)?;
+                                    let decoded = if in_result
+                                        && !text.is_ascii()
+                                        && let Some(font) =
+                                            link.as_ref().and_then(|label| label.format.font)
+                                    {
+                                        let encoding = self.effective_text_encoding_for(
+                                            font,
+                                            self.current_state()?.encoding,
+                                        )?;
+                                        self.decode_transport_text_with_encoding(text, encoding)?
+                                    } else {
+                                        self.decode_transport_text(text)?
+                                    };
                                     if in_instruction {
                                         instruction.extend_from_slice(decoded.as_bytes());
                                     } else if in_result {
@@ -302,6 +362,26 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                                 Token::OpenBrace
+                                    if scope.current.active
+                                        && matches!(
+                                            self.nested_control_word(),
+                                            Some(
+                                                ControlWord::Object
+                                                    | ControlWord::Picture
+                                                    | ControlWord::Shape(_)
+                                                    | ControlWord::ShapeGroup(_)
+                                                    | ControlWord::ShapePicture(_)
+                                                    | ControlWord::FormField
+                                                    | ControlWord::DataField
+                                            )
+                                        ) =>
+                                {
+                                    self.mark_unknown_syntax()?;
+                                    self.text_provenance.deleted_field_payloads += 1;
+                                    self.skip_group()?;
+                                    self.text_provenance.removed_field = true;
+                                },
+                                Token::OpenBrace
                                     if in_result
                                         && self.is_story_math()
                                         && !link
@@ -314,7 +394,7 @@ impl Parser<'_> {
                                     self.scoped_math(
                                         result.len(),
                                         "field result",
-                                        deleted & 1 != 0,
+                                        scope.current.active,
                                     )?;
                                     continue;
                                 },
@@ -322,6 +402,7 @@ impl Parser<'_> {
                                     let capture = self.current_field_drawing_capture_mut()?;
                                     capture.story_offset = result.len();
                                     capture.link_hidden = link.as_ref().map(links::Capture::hidden);
+                                    capture.deleted = scope.current.active;
                                     self.parse_group()?;
                                     if let Some(link) = &mut link {
                                         link.drawing(self.current_field_drawing_capture_mut()?);
@@ -433,14 +514,15 @@ impl Parser<'_> {
                                                         .exceeded(usize::MAX)
                                                 })?;
                                             if matches!(destination, Some(ControlWord::Field)) {
-                                                inner_field = Some(nested_depth);
-                                                inner_code = None;
+                                                operands.push((nested_depth, before, None));
                                             } else if matches!(
                                                 destination,
                                                 Some(ControlWord::FieldInstruction)
-                                            ) && inner_field == Some(nested_depth - 1)
+                                            ) && let Some((depth, _, code)) =
+                                                operands.last_mut()
+                                                && *depth + 1 == nested_depth
                                             {
-                                                inner_code = Some((nested_depth, before));
+                                                *code = Some(before);
                                             }
                                             self.pos += 1;
                                         },
@@ -464,23 +546,19 @@ impl Parser<'_> {
                                         state.formatting.hidden = link.hidden();
                                         state.explicit_visibility = true;
                                     }
-                                    self.parse_field()?;
+                                    self.parse_field_with_deletion(
+                                        scope.current,
+                                        Some(&mut deletions),
+                                    )?;
                                     let state = self.current_state_mut()?;
                                     (state.formatting.hidden, state.explicit_visibility) = saved;
                                     self.skip_until_close_brace()?;
                                 },
                                 Token::OpenBrace => {
-                                    deleted = (deleted << 1) | (deleted & 1);
                                     nested_depth =
                                         nested_depth.checked_add(1).ok_or_else(|| {
                                             ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX)
                                         })?;
-                                    self.pos += 1;
-                                },
-                                Token::Control(ControlWord::Deleted(on)) if in_result => {
-                                    deleted = (deleted & !1) | u64::from(*on);
-                                    self.text_provenance.deleted_result |= *on;
-                                    self.text_provenance.discarded_field_result_controls = true;
                                     self.pos += 1;
                                 },
                                 Token::Control(_) | Token::Binary(_) => {
@@ -491,12 +569,70 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                             }
+                            if in_instruction && scope.current.active && instruction.len() > before
+                            {
+                                self.text_provenance.removed_field = true;
+                                let operand = operands.last().copied();
+                                let from = operand.and_then(|o| o.2).unwrap_or_default();
+                                let removed = !inherited.active
+                                    && instruction
+                                        .get(from..before)
+                                        .is_some_and(|s| s.trim_ascii().is_empty())
+                                    && instruction
+                                        .get(before..)
+                                        .is_some_and(|s| !s.trim_ascii().is_empty());
+                                instruction.truncate(before);
+                                if removed {
+                                    if let Some((depth, start, Some(_))) = operand {
+                                        // The cache of a deleted operand is not part of
+                                        // the outer address, even when it precedes its code.
+                                        operands.pop();
+                                        instruction.truncate(start);
+                                        while nested_depth >= depth {
+                                            self.skip_until_close_brace()?;
+                                            scope.observe(Some(&Token::CloseBrace), nested_depth);
+                                            nested_depth -= 1;
+                                        }
+                                    } else if operand.is_none() {
+                                        inherited = scope.current;
+                                    }
+                                }
+                            }
                             if in_instruction && keyword < 9 {
                                 links::keyword(
                                     &mut keyword,
                                     &mut link,
                                     instruction.get(before..).unwrap_or_default(),
                                 );
+                            }
+                            if in_result && scope.current.active && result.len() > before {
+                                if !link.as_ref().is_some_and(links::Capture::object_metadata) {
+                                    let events = self
+                                        .current_field_drawing_capture_mut()?
+                                        .story_events
+                                        .len();
+                                    let mut deletion = scope.current;
+                                    if let Some(link) = &link {
+                                        deletion.format = link.format;
+                                    }
+                                    let text = std::str::from_utf8(
+                                        result
+                                            .get(before..)
+                                            .ok_or_else(parser_classification_error)?,
+                                    )
+                                    .map_err(|_| parser_classification_error())?;
+                                    deletion.record(
+                                        &mut deletions,
+                                        before,
+                                        events,
+                                        &self.text_provenance,
+                                        text,
+                                    );
+                                }
+                                result.truncate(before);
+                                if line_breaks.last() == Some(&before) {
+                                    line_breaks.pop();
+                                }
                             }
                             if let Some(link) = &mut link {
                                 let after = if in_result {
@@ -529,6 +665,23 @@ impl Parser<'_> {
         let field_drawings = self.field_drawing_captures.pop().ok_or_else(|| {
             crate::Error::MalformedDocument("RTF field drawing capture stack underflow".to_string())
         })?;
+
+        // A deleted field has no current target or instruction. Its cached
+        // words belong to the surrounding change at the field's anchor.
+        if inherited.active {
+            self.current_state_mut()?.destination = enclosing_destination;
+            self.field_nesting_depth -= 1;
+            if field_owner == crate::FieldOwner::Body
+                && self.current_state()?.revision_type.is_none()
+                && let Some(open) = field_token.checked_sub(1)
+                && matches!(self.tokens.get(open), Some(Token::OpenBrace))
+            {
+                self.text_provenance
+                    .deleted_body_fields
+                    .push(open..self.pos + 1);
+            }
+            return self.removed_field(inherited, deletions, field_position, parent);
+        }
 
         // Create the generic field record if we have an instruction.
         if !instruction.is_empty()
@@ -578,6 +731,7 @@ impl Parser<'_> {
 
             ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();
+            self.store_deletions(crate::review::DeletionStory::Field(field_index), deletions);
             if field.owner == crate::FieldOwner::Body && !grid.is_empty() {
                 self.text_provenance.field_tables.push((field_index, grid));
             }
@@ -599,6 +753,7 @@ impl Parser<'_> {
                     .field_lines
                     .insert(field_index, line_breaks);
             }
+            self.text_provenance.field_ends.push(self.pos);
             self.fields.push(field);
             self.field_safety.push(field_safety);
             let story_field = crate::StoryField {
@@ -719,326 +874,5 @@ impl Parser<'_> {
 
         self.field_nesting_depth -= 1;
         Ok(())
-    }
-
-    pub(super) fn parse_form_field_destination(&mut self) -> crate::Result<FormFieldBuilder> {
-        self.expect_token(&Token::OpenBrace)?;
-        if !matches!(
-            self.tokens.get(self.pos),
-            Some(Token::Control(ControlWord::IgnorableDestination))
-        ) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF formfield destination must be starred".to_string(),
-            ));
-        }
-        self.pos += 1;
-        if !matches!(
-            self.tokens.get(self.pos),
-            Some(Token::Control(ControlWord::FormField))
-        ) {
-            return Err(crate::Error::MalformedDocument(
-                "invalid RTF formfield destination".to_string(),
-            ));
-        }
-        self.pos += 1;
-        let mut builder = FormFieldBuilder::default();
-        let mut depth = 1usize;
-        while self.pos < self.tokens.len() {
-            match self.tokens.get(self.pos) {
-                Some(Token::CloseBrace) => {
-                    self.pos += 1;
-                    depth -= 1;
-                    if depth == 0 {
-                        return Ok(builder);
-                    }
-                },
-                Some(Token::OpenBrace) => {
-                    let starred = matches!(
-                        self.tokens.get(self.pos + 1),
-                        Some(Token::Control(ControlWord::IgnorableDestination))
-                    );
-                    let control =
-                        match (self.tokens.get(self.pos + 1), self.tokens.get(self.pos + 2)) {
-                            (
-                                Some(Token::Control(ControlWord::IgnorableDestination)),
-                                Some(Token::Control(control)),
-                            )
-                            | (Some(Token::Control(control)), _) => Some(control),
-                            _ => None,
-                        };
-                    if !starred
-                        && matches!(
-                            control,
-                            Some(
-                                ControlWord::FormFieldName
-                                    | ControlWord::FormFieldFormat
-                                    | ControlWord::FormFieldDefaultText
-                                    | ControlWord::FormFieldHelpText
-                                    | ControlWord::FormFieldStatusText
-                                    | ControlWord::FormFieldEntryMacro
-                                    | ControlWord::FormFieldExitMacro
-                                    | ControlWord::FormFieldListEntry
-                            )
-                        )
-                    {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF formfield text destinations must be starred".to_string(),
-                        ));
-                    }
-                    let target = match control {
-                        Some(ControlWord::FormFieldName) => &mut builder.name,
-                        Some(ControlWord::FormFieldFormat) => &mut builder.format,
-                        Some(ControlWord::FormFieldDefaultText) => &mut builder.default_text,
-                        Some(ControlWord::FormFieldHelpText) => &mut builder.help_text,
-                        Some(ControlWord::FormFieldStatusText) => &mut builder.status_text,
-                        Some(ControlWord::FormFieldEntryMacro) => &mut builder.entry_macro,
-                        Some(ControlWord::FormFieldExitMacro) => &mut builder.exit_macro,
-                        Some(ControlWord::FormFieldListEntry) => {
-                            ceiling::FORM_FIELD_LIST_ENTRIES
-                                .check(builder.list_entries.len().saturating_add(1))?;
-                            builder
-                                .list_entries
-                                .push(self.parse_form_field_text_destination()?);
-                            continue;
-                        },
-                        Some(
-                            ControlWord::FormFieldType(_)
-                            | ControlWord::FormFieldTextType(_)
-                            | ControlWord::FormFieldMaxLength(_)
-                            | ControlWord::FormFieldProtected(_)
-                            | ControlWord::FormFieldRecalculate(_)
-                            | ControlWord::FormFieldAutomaticSize(_)
-                            | ControlWord::FormFieldDefaultResult(_)
-                            | ControlWord::FormFieldResult(_)
-                            | ControlWord::FormFieldHalfPointSize(_)
-                            | ControlWord::FormFieldOwnHelp(_)
-                            | ControlWord::FormFieldOwnStatus(_)
-                            | ControlWord::FormFieldHasListBox(_),
-                        ) => {
-                            self.pos += 1;
-                            depth = depth
-                                .checked_add(1)
-                                .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
-                            continue;
-                        },
-                        Some(_) => {
-                            return Err(crate::Error::MalformedDocument(
-                                "RTF formfield contains an active or unknown nested destination"
-                                    .to_string(),
-                            ));
-                        },
-                        None => {
-                            self.pos += 1;
-                            depth = depth
-                                .checked_add(1)
-                                .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
-                            continue;
-                        },
-                    };
-                    if target.is_some() {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF formfield contains a duplicate text destination".to_string(),
-                        ));
-                    }
-                    *target = Some(self.parse_form_field_text_destination()?);
-                },
-                Some(Token::Control(control)) => {
-                    macro_rules! set_once {
-                        ($slot:expr, $value:expr, $name:literal) => {{
-                            if $slot.is_some() {
-                                return Err(crate::Error::MalformedDocument(
-                                    concat!("duplicate RTF formfield ", $name).to_string(),
-                                ));
-                            }
-                            $slot = Some($value);
-                        }};
-                    }
-                    match control {
-                        ControlWord::FormFieldType(value) => set_once!(
-                            builder.field_type,
-                            super::super::super::form_field::FormFieldType::from_rtf(*value)?,
-                            "fftype"
-                        ),
-                        ControlWord::FormFieldTextType(value) => set_once!(
-                            builder.text_type,
-                            super::super::super::form_field::FormTextType::from_rtf(*value)?,
-                            "fftypetxt"
-                        ),
-                        ControlWord::FormFieldMaxLength(value) => set_once!(
-                            builder.max_length,
-                            u16::try_from(*value).map_err(|_err| {
-                                crate::Error::MalformedDocument(
-                                    "RTF ffmaxlen is outside 0..=65535".to_string(),
-                                )
-                            })?,
-                            "ffmaxlen"
-                        ),
-                        ControlWord::FormFieldProtected(value) => {
-                            set_once!(builder.protected, *value, "ffprot");
-                        },
-                        ControlWord::FormFieldRecalculate(value) => {
-                            set_once!(builder.calculate_on_exit, *value, "ffrecalc");
-                        },
-                        ControlWord::FormFieldAutomaticSize(value) => {
-                            set_once!(builder.size_automatically, *value, "ffsize");
-                        },
-                        ControlWord::FormFieldDefaultResult(value) => {
-                            set_once!(builder.default_result, *value, "ffdefres");
-                        },
-                        ControlWord::FormFieldResult(value) => {
-                            set_once!(builder.result, *value, "ffres");
-                        },
-                        ControlWord::FormFieldHalfPointSize(value) => {
-                            set_once!(builder.half_point_size, *value, "ffhps");
-                        },
-                        ControlWord::FormFieldOwnHelp(value) => {
-                            set_once!(builder.own_help, *value, "ffownhelp");
-                        },
-                        ControlWord::FormFieldOwnStatus(value) => {
-                            set_once!(builder.own_status, *value, "ffownstat");
-                        },
-                        ControlWord::FormFieldHasListBox(value) => {
-                            set_once!(builder.has_list_box, *value, "ffhaslistbox");
-                        },
-                        _ => {
-                            return Err(crate::Error::MalformedDocument(
-                                "RTF formfield contains an unsupported control".to_string(),
-                            ));
-                        },
-                    }
-                    self.pos += 1;
-                },
-                Some(Token::Text(text)) => {
-                    if !self.decode_transport_text(text)?.trim().is_empty() {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF formfield contains orphan text".to_string(),
-                        ));
-                    }
-                    self.pos += 1;
-                },
-                Some(Token::Binary(_)) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF formfield cannot contain binary data".to_string(),
-                    ));
-                },
-                None => return Err(crate::Error::UnexpectedEof),
-            }
-        }
-        Err(crate::Error::UnexpectedEof)
-    }
-
-    pub(super) fn parse_form_field_text_destination(&mut self) -> crate::Result<String> {
-        self.expect_token(&Token::OpenBrace)?;
-        if matches!(
-            self.tokens.get(self.pos),
-            Some(Token::Control(ControlWord::IgnorableDestination))
-        ) {
-            self.pos += 1;
-        }
-        self.pos += 1; // destination control, classified by caller
-        let mut text = String::new();
-        let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
-        loop {
-            match self.tokens.get(self.pos) {
-                Some(Token::CloseBrace) => {
-                    self.pos += 1;
-                    return Ok(text.trim_end_matches(['\r', '\n']).to_string());
-                },
-                Some(Token::Text(value)) => {
-                    text.push_str(&self.decode_transport_text(value)?);
-                    self.pos += 1;
-                },
-                Some(Token::Control(ControlWord::Unicode(first))) => {
-                    text.push_str(&self.parse_style_unicode(*first, unicode_skip)?);
-                },
-                Some(Token::Control(ControlWord::UnicodeSkip(value))) => {
-                    unicode_skip = (*value).max(0);
-                    self.pos += 1;
-                },
-                Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
-                    text.push_str(control_symbol_text(control).unwrap_or_default());
-                    self.pos += 1;
-                },
-                Some(Token::OpenBrace | Token::Binary(_) | Token::Control(_)) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF form-field text contains active, nested, or binary data".to_string(),
-                    ));
-                },
-                None => return Err(crate::Error::UnexpectedEof),
-            }
-            ceiling::FORM_FIELD_STRING.check(text.len())?;
-        }
-    }
-
-    pub(super) fn parse_data_field_destination(&mut self) -> crate::Result<Vec<u8>> {
-        self.expect_token(&Token::OpenBrace)?;
-        if matches!(
-            self.tokens.get(self.pos),
-            Some(Token::Control(ControlWord::IgnorableDestination))
-        ) {
-            self.pos += 1;
-        }
-        if !matches!(
-            self.tokens.get(self.pos),
-            Some(Token::Control(ControlWord::DataField))
-        ) {
-            return Err(crate::Error::MalformedDocument(
-                "invalid RTF datafield destination".to_string(),
-            ));
-        }
-        self.pos += 1;
-        let mut high = None;
-        let mut data = Vec::new();
-        loop {
-            match self.tokens.get(self.pos) {
-                Some(Token::CloseBrace) => {
-                    self.pos += 1;
-                    if high.is_some() {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF datafield has an odd hexadecimal digit count".to_string(),
-                        ));
-                    }
-                    return Ok(data);
-                },
-                Some(Token::Text(text)) => {
-                    for byte in text.as_bytes() {
-                        if byte.is_ascii_whitespace() {
-                            continue;
-                        }
-                        let nibble = match byte {
-                            b'0'..=b'9' => byte - b'0',
-                            b'a'..=b'f' => byte - b'a' + 10,
-                            b'A'..=b'F' => byte - b'A' + 10,
-                            _ => {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF datafield contains a non-hexadecimal character"
-                                        .to_string(),
-                                ));
-                            },
-                        };
-                        if let Some(first) = high.take() {
-                            data.push(first << 4 | nibble);
-                        } else {
-                            high = Some(nibble);
-                        }
-                    }
-                    self.pos += 1;
-                },
-                // `#SDATA` is hexadecimal or `\binN` data; Word writes form
-                // field data as a `\bin` payload.
-                Some(Token::Binary(bytes)) if high.is_none() => {
-                    data.extend_from_slice(bytes);
-                    self.pos += 1;
-                },
-                Some(Token::OpenBrace | Token::Binary(_) | Token::Control(_)) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF datafield cannot contain controls, nesting, or binary data"
-                            .to_string(),
-                    ));
-                },
-                None => return Err(crate::Error::UnexpectedEof),
-            }
-            ceiling::DATAFIELD.check(data.len())?;
-        }
     }
 }

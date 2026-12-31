@@ -393,7 +393,7 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
-## Moving XLSX sheets
+## Moving and removing XLSX sheets
 
 `SUM(Jan:Mar!A1)` includes every sheet from Jan through Mar in tab order.
 With Jan, Feb and Mar in that order, moving Jan after Mar changes the
@@ -404,6 +404,14 @@ Inserting a sheet between the endpoints includes it in the range.
 Removing an endpoint shortens the range to the remaining sheets.
 Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
+
+Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
+delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
+cells and removes the chart and drawing parts that no other tab uses.
+Local names on the remaining sheets keep their scope. If the deleted tab
+was active, the next visible tab becomes active, or the previous one if
+there is no next tab.
+Keep at least one visible tab. Use Excel to delete macro and dialog sheets.
 
 ## Shifting XLSX cells
 
@@ -495,9 +503,10 @@ and dumps use the left and right names. Strict workbooks store the
 corresponding start and end edges.
 
 When you switch between a pattern and a gradient, the new fill keeps
-extension attributes and children on the pattern or gradient. If a color
-or stop itself carries extension data, keep the same fill kind and stop
-positions so the extension stays attached to its owner.
+extension attributes and children on the pattern or gradient. Recoloring
+a pattern or a gradient stop at the same position keeps its extensions.
+When a color or stop disappears, its extensions stay with the original
+fill in the style table. Other cells that use that fill keep their formatting.
 
 ## XLSX merged cells
 

@@ -343,3 +343,46 @@ fn markdown_orders_math_with_fields_and_notes_at_the_same_offset() {
         output.text
     );
 }
+
+#[test]
+#[cfg(feature = "equation")]
+fn only_current_equations_are_visible_inside_reviewed_stories() {
+    let pair = r"{\deleted Old{\mmath{\mr x}}}{\mmath{\mr y}}";
+    for story in [
+        "A@B",
+        r"{\header A@B\par}Body",
+        r"{\footer A@B\par}Body",
+        r"A{\footnote @}B",
+        r"A{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt @}}}B",
+        r"A{\deleted{\*\atnid A}{\*\atnauthor Ada}\chatn{\*\annotation {\mmath{\mr x}}}}B@",
+        r"A{\*\atnid A}{\*\atnauthor Ada}\chatn{\*\annotation @}B",
+        r#"A{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt @}}B"#,
+        r"A{\field{\*\fldinst {\deleted QUOTE value}}{\fldrslt {\mmath{\mr x}}}}B@",
+    ] {
+        let input = format!(r"{{\rtf1\ansi {}}}", story.replace('@', pair));
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let mut equations = file.query("equation").unwrap();
+        let current = equations
+            .next()
+            .unwrap_or_else(|| panic!("no equation in {story}"))
+            .unwrap();
+        assert!(equations.next().is_none(), "{story}");
+        assert_eq!(
+            property(&file, &current.path().to_string(), "latex"),
+            "y",
+            "{story}"
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+#[cfg(feature = "equation")]
+fn deletion_inside_a_math_run_keeps_only_the_remaining_letters() {
+    let input = br"{\rtf1 A{\mmath{\moMath{\mr{\deleted x}{\revised\deleted w}}}}B{\mmath{\moMath{\mr a{\deleted x}b}}}C{\mmath{\moMath{\mr c\deleted d}}}D}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    assert_eq!(file.query("equation").unwrap().count(), 2);
+    assert_eq!(property(&file, "/equation[1]", "latex"), "ab");
+    assert_eq!(property(&file, "/equation[2]", "latex"), "c");
+    assert_eq!(file.to_bytes().unwrap(), input);
+}

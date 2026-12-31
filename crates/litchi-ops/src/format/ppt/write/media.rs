@@ -149,6 +149,13 @@ impl Input {
                         key,
                     ));
                 }
+                // An explicit empty name on add keeps the new frame unnamed.
+                if matches!(op, Operation::Add)
+                    && e.spec.name == "name"
+                    && value.as_text() == Some("")
+                {
+                    continue;
+                }
                 frame.push(name.reborrow(), value.reborrow());
                 continue;
             }
@@ -351,7 +358,7 @@ pub(super) fn add(
     for (value, inches) in values.geometry.iter_mut().zip([1, 1, 4, 3]) {
         value.get_or_insert(inches * 914_400);
     }
-    if !frame.iter().any(|(k, _)| k.eq_ignore_ascii_case("name")) {
+    if !props.iter().any(|(k, _)| k.eq_ignore_ascii_case("name")) {
         let page = file
             .reader()?
             .slide_at(slide.get())?
