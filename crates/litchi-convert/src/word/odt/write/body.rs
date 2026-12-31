@@ -400,7 +400,11 @@ impl Writer<'_, '_, '_> {
                     let clip = if crop == [0; 4] {
                         None
                     } else {
-                        let clip = super::super::crop::write(crop, &image.bytes);
+                        let size = self
+                            .image_sizes
+                            .entry(index)
+                            .or_insert_with(|| crate::word::picture::natural(&image.bytes));
+                        let clip = super::super::crop::write(crop, *size);
                         if clip.is_none() {
                             self.rec.degraded(Category::Images,loc,Reason::StoryPicture {
                                 message: "The original picture size is unknown. The ODT picture was left uncropped."

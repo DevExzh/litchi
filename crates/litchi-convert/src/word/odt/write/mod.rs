@@ -174,6 +174,7 @@ struct Writer<'d, 'r, 'o> {
     auto: AutoStyles<Automatic>,
     fonts: BTreeSet<String>,
     media: Vec<Option<Media<'d>>>,
+    image_sizes: HashMap<usize, Option<[f64; 2]>>,
     /// Open bookmarks by id; `None` for a repeated copy left unwritten.
     bookmarks: HashMap<u32, Option<String>>,
     bookmark_names: HashSet<String>,
@@ -225,6 +226,7 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
             auto: AutoStyles::new("A"),
             fonts: BTreeSet::new(),
             media: Vec::new(),
+            image_sizes: HashMap::new(),
             bookmarks: HashMap::new(),
             bookmark_names: HashSet::new(),
             notes: HashSet::new(),

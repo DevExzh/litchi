@@ -122,3 +122,32 @@ fn one_metafile_can_have_several_different_crops() {
         }
     }
 }
+
+#[test]
+fn an_inherited_clip_uses_the_svg_view_box_instead_of_the_frame() {
+    use base64::Engine as _;
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 96"><circle cx="64" cy="32" r="10"/></svg>"#;
+    let data = base64::engine::general_purpose::STANDARD.encode(svg);
+    let source = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+        xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+        <office:styles><style:style style:family="graphic" style:name="base">
+        <style:graphic-properties fo:clip="rect(auto 0.5in 0.1in -0.25in)"/></style:style></office:styles>
+        <office:automatic-styles><style:style style:family="graphic" style:name="pic" style:parent-style-name="base"/></office:automatic-styles>
+        <office:body><office:text><text:p><draw:frame draw:style-name="pic" text:anchor-type="as-char" svg:width="3in" svg:height="2in">
+        <draw:image><office:binary-data>{data}</office:binary-data></draw:image>
+        </draw:frame></text:p></office:text></office:body></office:document>"#
+    );
+    let out = to(source.as_bytes(), FileFormat::Docx);
+    assert!(xml(&out).contains(r#"<a:srcRect l="-12500" t="0" r="25000" b="10000"/>"#));
+    let odt = to(&out, FileFormat::Odt);
+    let package = litchi_odf_common::core::OwnedPackage::from_bytes(odt).unwrap();
+    assert_eq!(package.get_file("Pictures/Image1.svg").unwrap(), svg);
+    let content = std::str::from_utf8(package.get_file("content.xml").unwrap()).unwrap();
+    assert!(content.contains(r#"fo:clip="rect(0cm, 1.27cm, 0.254cm, -0.635cm)""#));
+}

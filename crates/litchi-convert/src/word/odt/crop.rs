@@ -1,9 +1,8 @@
 //! ODF clips use lengths on the original image, independent of frame size.
 
 use crate::shared::odf::units::{emu_to_cm, parse_length};
-use crate::word::picture::natural;
 
-pub(super) fn read(clip: &str, bytes: &[u8]) -> Option<[i32; 4]> {
+pub(super) fn read(clip: &str, size: Option<[f64; 2]>) -> Option<[i32; 4]> {
     if clip == "auto" {
         return Some([0; 4]);
     }
@@ -24,7 +23,7 @@ pub(super) fn read(clip: &str, bytes: &[u8]) -> Option<[i32; 4]> {
     if lengths == [0; 4] {
         return Some([0; 4]);
     }
-    let [w, h] = natural(bytes)?;
+    let [w, h] = size?;
     let [t, r, b, l] = lengths;
     let frac = |v: i64, size: f64| {
         let scaled = (v as f64 * 100_000. / size).round();
@@ -35,8 +34,8 @@ pub(super) fn read(clip: &str, bytes: &[u8]) -> Option<[i32; 4]> {
     Some([frac(l, w)?, frac(t, h)?, frac(r, w)?, frac(b, h)?])
 }
 
-pub(super) fn write([l, t, r, b]: [i32; 4], bytes: &[u8]) -> Option<String> {
-    let [w, h] = natural(bytes)?;
+pub(super) fn write([l, t, r, b]: [i32; 4], size: Option<[f64; 2]>) -> Option<String> {
+    let [w, h] = size?;
     let length = |v: i32, size: f64| emu_to_cm((f64::from(v) * size / 100_000.).round() as i64);
     Some(format!(
         "rect({}, {}, {}, {})",

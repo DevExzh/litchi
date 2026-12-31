@@ -234,7 +234,11 @@ impl<'a> Reader<'a, '_, '_> {
                 };
             let mut crop = [0; 4];
             if let Some(clip) = self.styles.clip(n) {
-                if let Some(edges) = super::super::crop::read(clip, &self.doc.images[index].bytes) {
+                if !self.image_sizes.contains_key(&index) {
+                    let size = crate::word::picture::natural(&self.doc.images[index].bytes);
+                    self.budget.insert(&mut self.image_sizes, index, size)?;
+                }
+                if let Some(edges) = super::super::crop::read(clip, self.image_sizes[&index]) {
                     crop = edges;
                 } else {
                     self.rec.degraded(Category::Images, self.location(), Reason::StoryPicture {

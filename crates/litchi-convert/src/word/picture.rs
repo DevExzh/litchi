@@ -9,6 +9,10 @@ pub(super) fn natural(bytes: &[u8]) -> Option<[f64; 2]> {
             let (w, h) = litchi_doc::writer::Picture::metafile_dimensions(bytes)?;
             return Some([w, h].map(|twips| f64::from(twips) * 635.0));
         },
+        ImageKind::Svg => {
+            let (w, h) = litchi_docx::document::NewPicture::svg_dimensions(bytes)?;
+            return Some([w as f64, h as f64]);
+        },
         ImageKind::Png => png_dpi(bytes),
         ImageKind::Jpeg => jpeg_dpi(bytes),
         ImageKind::Bmp => bmp_dpi(bytes),
