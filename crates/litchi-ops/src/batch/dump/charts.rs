@@ -75,7 +75,7 @@ impl Charts {
                         }
                         !props.iter().any(|(k, _)| {
                             crate::format::chart::layout::is_layout_key(k.as_str())
-                                || k.as_str() == "referenceline"
+                                || matches!(k.as_str(), "referenceline" | "colorrule")
                                 || k.as_str().starts_with("point")
                                 || k.as_str().ends_with(".marker")
                         })

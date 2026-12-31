@@ -278,3 +278,28 @@ fn new_cells_inherit_sizes_without_resizing_existing_rows() {
         original.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn replay_preserves_automatic_height_on_a_populated_row() {
+    let row = "/Sheet1/row[4]";
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .set(SHEET, Props::from_wire([("defaultRowHeight", "21pt")]))
+        .unwrap()
+        .set("/Sheet1/B4", Props::from_wire([("value", 4)]))
+        .unwrap()
+        .set(row, Props::from_wire([("height", "auto")]))
+        .unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(read(replay.file(), row, "customHeight"), None);
+        assert_eq!(
+            read(replay.file(), SHEET, "defaultRowHeight").as_deref(),
+            Some("21pt")
+        );
+    }
+}

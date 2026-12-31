@@ -654,7 +654,7 @@ pub(crate) fn record(kind: u16, payload: &[u8]) -> Result<Vec<u8>> {
 
 /// Replace `stream[start..end]` with `replacement` and repair the absolute
 /// offsets that move with it. `start..end` lies inside one substream.
-pub(super) fn splice(
+pub(crate) fn splice(
     stream: &mut Vec<u8>,
     start: usize,
     end: usize,
