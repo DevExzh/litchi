@@ -254,7 +254,9 @@ leading `$` reference. To change the length of the text before the mark,
 edit that run separately. When the run boundaries at a bookmark are
 unclear, the bookmark markers remain but the text they enclose can change.
 
-Body edits preserve the transport of compressed RTF documents.
+You can remove an inline picture beside tracked text without accepting or
+rejecting the changes. Body edits preserve the transport of compressed
+RTF documents.
 A final paragraph can end with a formatted group instead of a paragraph
 mark. When you remove a paragraph with unknown commands, the editor
 keeps the commands in scope so the next paragraph retains its formatting.

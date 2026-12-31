@@ -4371,15 +4371,6 @@
     },
     {
       "subject": "operation",
-      "verb": "remove",
-      "element": "picture",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
-      "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "nested-table-cells",

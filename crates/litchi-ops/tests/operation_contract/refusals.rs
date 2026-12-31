@@ -178,13 +178,6 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
             "/body/p[1]",
             &["text=New"],
         ),
-        ("remove", "picture", "native-source-closure") => {
-            let revised = br"{\rtf1\ansi\pard First{\revised Lead}{\i {\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}} End\par}";
-            open_bytes(revised.as_slice())
-                .unwrap()
-                .remove("/body/p[1]/picture[1]")
-                .map(drop)
-        },
         _ => panic!("RTF {element} {verb} {context}"),
     }
 }
