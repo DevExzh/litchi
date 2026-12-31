@@ -177,7 +177,11 @@ Removing or moving the last block out of a DOCX content control leaves an
 empty paragraph in its place. Controls that were already empty stay unchanged.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
-position in the paragraph. When the parent is the paragraph, adding
+position in the paragraph. Adding a run immediately before or after a run
+in a tracked insertion keeps it in that insertion, with the same author.
+Rejecting the insertion removes the added run too.
+
+When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.
 To make the new text clickable, use the hyperlink as the parent, for
 example `/body/p[1]/hyperlink[1]`. You can append or specify a run in
