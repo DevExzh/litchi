@@ -378,7 +378,7 @@ fn a_copy_keeps_the_link_and_applies_other_overrides_in_warning_mode() {
 mod effects;
 #[path = "structure/grid.rs"]
 mod grid;
-#[path = "structure/targets.rs"]
-mod targets;
 #[path = "structure/lists.rs"]
 mod lists;
+#[path = "structure/targets.rs"]
+mod targets;
