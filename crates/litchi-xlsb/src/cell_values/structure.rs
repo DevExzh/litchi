@@ -3904,7 +3904,13 @@ fn removal_candidate(
                 .parse()
                 .map_err(map_formula_error)?;
                 names.retain_references(&tokens);
-                check_formula_targets(tokens, &removed, &workbook.formula_context, Some(position))?;
+                check_formula_targets(
+                    tokens,
+                    &removed,
+                    &dropped_tables,
+                    &workbook.formula_context,
+                    Some(position),
+                )?;
             }
         }
     }
@@ -3914,6 +3920,7 @@ fn removal_candidate(
         positions,
         &removed,
         &remaining,
+        &dropped_tables,
         &mut names,
         &workbook.formula_context,
         &bundle_records,
@@ -3993,7 +4000,9 @@ fn removal_candidate(
         legacy::prune_direct_queries(workbook, &mut package, &workbook_uri, &roots)?;
     }
     let redirected = names.prune(workbook, &mut package)?;
-    Ok((package, redirected))
+    let invalidated = !dropped_tables.is_empty()
+        && children::invalidate_tables(&mut package, &workbook_uri, &dropped_tables, raw_limits)?;
+    Ok((package, redirected || invalidated))
 }
 
 fn validate_sheet_removal_positions(
@@ -4506,6 +4515,7 @@ fn rewrite_workbook_remove(
     positions: &[usize],
     removed: &[bool],
     remaining: &[usize],
+    dropped_tables: &HashSet<u32>,
     names: &mut super::names::Scoped<'_>,
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
@@ -4550,9 +4560,14 @@ fn rewrite_workbook_remove(
                     "the tab list contains an unknown record. Remove the sheet in Excel",
                 ));
             },
-            kind::NAME => {
-                check_name_formula(record.payload(), removed, context, raw_limits, names)?
-            },
+            kind::NAME => check_name_formula(
+                record.payload(),
+                removed,
+                dropped_tables,
+                context,
+                raw_limits,
+                names,
+            )?,
             k if catalog::supported(k) => {},
             _other => {
                 return Err(Error::refused(
@@ -4738,6 +4753,7 @@ fn rewrite_workbook_record_remove(
 fn check_name_formula(
     payload: &[u8],
     removed: &[bool],
+    dropped_tables: &HashSet<u32>,
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
     names: &mut super::names::Scoped<'_>,
@@ -4770,7 +4786,7 @@ fn check_name_formula(
         _ => false,
     };
     names.declaration(&tokens, deleted);
-    check_formula_targets(tokens, removed, context, scope)
+    check_formula_targets(tokens, removed, dropped_tables, context, scope)
 }
 
 fn formula_xti(token: &Token) -> Result<Option<u16>> {
@@ -4811,6 +4827,7 @@ fn formula_xti(token: &Token) -> Result<Option<u16>> {
 fn check_formula_targets(
     tokens: Vec<Token>,
     removed: &[bool],
+    dropped_tables: &HashSet<u32>,
     context: &crate::package::formula::Context,
     scope: Option<usize>,
 ) -> Result<()> {
@@ -4827,6 +4844,14 @@ fn check_formula_targets(
         if name_formula_xti_removed(context, xti, removed, scope)?
             && !matches!(token, Token::CellRef3d { .. } | Token::AreaRef3d { .. })
         {
+            if let Token::TableReference(ref table) = token
+                && table
+                    .list_index
+                    .is_some_and(|id| dropped_tables.contains(&id))
+                && context.is_internal_single_sheet_xti(xti)
+            {
+                continue;
+            }
             if let Token::TableReference(_) = token
                 && let Some(link) = context.external_sheets.get(usize::from(xti))
                 && let Ok(tab) = usize::try_from(link.first_sheet)

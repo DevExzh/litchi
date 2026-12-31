@@ -196,15 +196,7 @@ pub(super) fn check_sources(
                         unsupported("a table formula cannot be read. Remove the sheet in Excel")
                     })?;
                     names.retain_references(&tokens);
-                    if tokens.iter().any(|token| {
-                        matches!(token, super::Token::TableReference(r)
-                        if r.list_index.is_some_and(|id| tables.contains(&id)))
-                    }) {
-                        return Err(unsupported(
-                            "a table formula uses a column on this sheet. Redirect the formula in Excel before deleting the sheet",
-                        ));
-                    }
-                    super::check_formula_targets(tokens, tabs, &book.formula_context, None)
+                    super::check_formula_targets(tokens, tabs, &tables, &book.formula_context, None)
                         .map_err(|error| {
                             if matches!(error, Error::InvalidFormula(_)) {
                                 unsupported("a table formula has an unresolved sheet reference. Remove the sheet in Excel")
@@ -218,6 +210,38 @@ pub(super) fn check_sources(
     }
     blocked.check(book, true)?;
     Ok(tables)
+}
+
+/// Only surviving formulas can refer to a discarded table. Work on the
+/// final parts so changes to sheet views and local names are retained.
+pub(super) fn invalidate_tables(
+    package: &mut OpcPackage,
+    workbook: &PackURI,
+    ids: &HashSet<u32>,
+    limits: crate::raw::Limits,
+) -> Result<bool> {
+    let mut edits = Vec::new();
+    for part in package.iter_parts() {
+        if part.partname() != workbook
+            && !part
+                .content_type()
+                .eq_ignore_ascii_case(super::WORKSHEET_CONTENT_TYPE)
+            && !part.content_type().eq_ignore_ascii_case(TABLE)
+        {
+            continue;
+        }
+        let data = package.get_part(part.partname())?.blob();
+        if memchr::memmem::find(data, &[0x18, 0x19]).is_some()
+            && let Some(output) = crate::sheet::settings::invalidate_tables(data, ids, limits)?
+        {
+            edits.push((part.partname().clone(), output));
+        }
+    }
+    if edits.is_empty() {
+        return Ok(false);
+    }
+    package.replace_part_payloads(edits)?;
+    Ok(true)
 }
 
 /// Several surviving parts may block the edit. Select the first by URI
@@ -283,6 +307,33 @@ fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
         .iter()
         .flat_map(|source| &source.parameters)
     {
+        // Excel stores a cell parameter as a single absolute PtgRef3d
+        // with an empty ancillary stream. BrtExternSheet keeps its slot
+        // even when its target becomes the deleted-sheet marker.
+        if parameter.parameter_type == ParameterType::CellReference
+            && let Some(ParameterValue::CellFormula(bytes)) = &parameter.value
+            && bytes.len() == 17
+            && let Ok((formula, 17)) =
+                crate::formula::FormulaStreams::parse(bytes, book.raw_limits_value())
+            && let (tokens, []) = formula.parts()
+            && let Ok(
+                [
+                    super::Token::CellRef3d {
+                        sheet_index,
+                        row_relative: false,
+                        col_relative: false,
+                        ..
+                    },
+                ],
+            ) = super::Parser::new(tokens, book.raw_limits_value())
+                .parse()
+                .as_deref()
+            && book
+                .formula_context
+                .is_internal_single_sheet_xti(*sheet_index)
+        {
+            continue;
+        }
         if !matches!(
             parameter.parameter_type,
             ParameterType::Prompt | ParameterType::Value
