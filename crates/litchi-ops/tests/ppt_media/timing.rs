@@ -93,3 +93,19 @@ fn changing_volume_alone_preserves_the_click_sequence_atom() {
         .unwrap();
     assert_eq!(effects(&edited, 2).1, before.1);
 }
+
+#[test]
+fn removing_an_empty_poster_preserves_the_other_shapes_timing() {
+    let file = litchi_ops::open_bytes(MOVIES.to_vec()).unwrap();
+    let before = effects(&file, 6);
+    let removed = file.remove("/slide[6]/media[1]").unwrap();
+    let view = litchi_ppt::Package::from_bytes(&removed.to_bytes().unwrap())
+        .unwrap()
+        .presentation()
+        .unwrap();
+    let page = view.slide_at(5).unwrap().unwrap();
+    assert_eq!(page.shapes().unwrap().len(), 1);
+    let ext = page.animation_extension().unwrap().unwrap();
+    assert_eq!(ext.animation_hash, before.2);
+    assert_eq!(ext.time_node.as_ref().unwrap().children, before.0);
+}

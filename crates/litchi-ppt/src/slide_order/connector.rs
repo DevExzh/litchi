@@ -286,8 +286,15 @@ impl Transaction {
                     && let Ok(Some(ext)) = page.animation_extension()
                     && ext.time_node.is_some()
                 {
-                    let hash =
-                        crate::animation::Hash10::media(id, timing::legacy(&page, id)?.as_ref())?;
+                    // PowerPoint does not count a poster without a clip.
+                    let bound = shape
+                        .as_media_frame()
+                        .is_some_and(|p| p.external_object_id().is_some());
+                    let hash = if bound {
+                        crate::animation::Hash10::media(id, timing::legacy(&page, id)?.as_ref())?
+                    } else {
+                        0
+                    };
                     cleaned = Some(timing::rewrite(old, id, hash, None)?);
                 }
                 cleaned
