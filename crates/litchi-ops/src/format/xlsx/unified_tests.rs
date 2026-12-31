@@ -399,7 +399,9 @@ fn ordered_font_and_metadata_batches_preserve_item_changes_and_inverse() {
     for owner in both(&bytes) {
         let source = File::Xlsx(owner);
         let commit = source.batch(&items, BatchMode::Atomic).unwrap();
-        assert_eq!(commit.diagnostics().commits(), items.len());
+        // One font run, three metadata commands and a final value.
+        assert_eq!(commit.diagnostics().commits(), 5);
+        assert_eq!(commit.diagnostics().operations(), items.len());
         let mut individual = source.clone();
         let mut native = 0;
         for (item, result) in items.iter().zip(commit.value()) {

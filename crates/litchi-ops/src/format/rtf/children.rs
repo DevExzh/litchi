@@ -467,6 +467,8 @@ impl<'f> Children<'f> {
                         position,
                     )
                 }),
+            (Kind::Document, Kind::Equation) => (self.ordinal < package.equation_count())
+                .then(|| Node::top(doc, kind, Item::Equation(self.ordinal), position)),
             (Kind::Document, kind @ (Kind::Field | Kind::Toc)) => {
                 let index = super::parts::fields(doc, kind == Kind::Toc).nth(self.ordinal)?;
                 package

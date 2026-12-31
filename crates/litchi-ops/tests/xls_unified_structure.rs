@@ -239,11 +239,12 @@ fn sheets_are_removed_by_path_name_or_query() {
 }
 
 #[test]
-fn removal_refuses_a_tab_that_owns_a_scoped_name() {
+fn removal_drops_the_tabs_print_area() {
     let bytes = test_data("SimpleWithPrintArea.xls");
     let owner = open_owner(&bytes, true);
-    let error = owner.remove("/Sheet1").unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let removed = owner.remove("/Sheet1").unwrap();
+    assert_eq!(names(&removed), ["Sheet2", "Sheet3"]);
+    assert_eq!(removed.query("namedrange").unwrap().count(), 0);
     assert_eq!(owner.to_bytes().unwrap(), bytes);
     let removed = owner.remove("/Sheet2").unwrap();
     assert_eq!(names(&removed), ["Sheet1", "Sheet3"]);

@@ -25,7 +25,6 @@ use crate::sprm_operations::{
     SPRM_C_PIC_LOCATION, SPRM_C_PROP_RMARK_CURRENT, SPRM_C_PROP_RMARK90, SPRM_C_RSID_PROP,
     SPRM_C_RSID_RM_DEL, SPRM_C_RSID_TEXT, SPRM_C_WALL, SPRM_P_PROP_RMARK,
     SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90, SPRM_P_WALL, SPRM_T_PROP_RMARK, SPRM_T_RSID,
-    SPRM_T_WALL,
 };
 use crate::writer::ChpxFkpBuilder;
 use litchi_cfb::{OleFile, directory_names_equal};
@@ -55,6 +54,7 @@ mod properties;
 mod reclaim;
 #[cfg(test)]
 mod revision_visits;
+mod row_revision;
 mod story;
 mod styles;
 mod table;
@@ -3789,6 +3789,9 @@ impl RevisionEditor {
                 })?;
                 self.rewrite_chpx()?;
             },
+            RevisionKind::TableRowFormatting if replacement.is_none() => {
+                self.review_row(&intervals, false)?;
+            },
             RevisionKind::ParagraphFormatting | RevisionKind::TableRowFormatting => {
                 split_transform_papx(&mut self.papx, &intervals, |grp| {
                     replace_papx_revision_sprms(grp, kind, replacement)
@@ -3832,21 +3835,7 @@ impl RevisionEditor {
                 })?;
                 self.rewrite_papx()
             },
-            RevisionKind::TableRowFormatting => {
-                split_transform_papx(&mut self.papx, &intervals, |grp| {
-                    let style = grp
-                        .get(..2)
-                        .ok_or_else(|| corrupted("PAPX style index is truncated"))?;
-                    let mut restored = style.to_vec();
-                    restored.extend_from_slice(&restore_before_wall(
-                        &grp[2..],
-                        SPRM_T_WALL,
-                        &revision_opcodes(RevisionKind::TableRowFormatting, true),
-                    )?);
-                    Ok(restored)
-                })?;
-                self.rewrite_papx()
-            },
+            RevisionKind::TableRowFormatting => self.review_row(&intervals, true),
             _ => Err(corrupted("revision is not a formatting revision")),
         }
     }

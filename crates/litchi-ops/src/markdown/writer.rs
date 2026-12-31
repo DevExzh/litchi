@@ -699,6 +699,11 @@ fn doc_cell_parts(
                     parts.push(CellPart::Math(latex.into()));
                 }
             },
+            #[cfg(all(feature = "rtf", feature = "markdown-equations"))]
+            Piece::Math(latex, _) => {
+                flush(text, parts);
+                parts.push(CellPart::Math(latex));
+            },
             Piece::Break => text.push('\n'),
             Piece::LinkStart => {
                 flush(text, parts);
@@ -1880,6 +1885,12 @@ impl MarkdownWriter {
                 },
                 #[cfg(feature = "doc")]
                 Piece::Run => self.write_run(run_at(index)?)?,
+                #[cfg(all(feature = "rtf", feature = "markdown-equations"))]
+                Piece::Math(latex, inline) => {
+                    self.close_formatting();
+                    self.begin_inline_object();
+                    self.buffer.push_str(&self.format_equation(&latex, inline));
+                },
                 Piece::Break => self.paragraph_break(),
                 Piece::LinkStart => {
                     self.close_formatting();

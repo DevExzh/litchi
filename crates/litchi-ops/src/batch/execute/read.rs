@@ -148,6 +148,12 @@ pub(super) fn run(
                     .with_suggestion("use text, annotated, outline, stats or issues")
                 })?,
             };
+            #[cfg(feature = "rtf")]
+            if matches!(mode, Mode::Text | Mode::Annotated)
+                && let File::Rtf(rtf) = file
+            {
+                warnings.extend(rtf.equation_warning());
+            }
             file.view_json(mode)?
                 .write_pretty(&mut out)
                 .map_err(serialization)?;

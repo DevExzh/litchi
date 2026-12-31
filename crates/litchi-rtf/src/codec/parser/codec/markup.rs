@@ -458,6 +458,7 @@ impl Parser<'_> {
                         &mut fallback_skip,
                         crate::smart_tag::MAX_SMART_TAG_ATTRIBUTE_NAME_BYTES,
                         "SmartTag attribute name",
+                        None,
                     )? {
                         return Err(crate::Error::MalformedDocument(
                             "RTF SmartTag xmlattrname contains unsupported content".to_string(),
@@ -492,6 +493,7 @@ impl Parser<'_> {
                         &mut fallback_skip,
                         max_bytes,
                         context,
+                        None,
                     )? {
                         return Err(crate::Error::MalformedDocument(format!(
                             "RTF SmartTag {context} contains grouped, binary, or active data"
@@ -652,16 +654,18 @@ impl Parser<'_> {
             fallback_skip,
             usize::MAX,
             context,
+            None,
         )
     }
 
-    fn consume_destination_text_token_bounded(
+    pub(super) fn consume_destination_text_token_bounded(
         &mut self,
         value: &mut String,
         unicode_skip: &mut usize,
         fallback_skip: &mut usize,
         max_bytes: usize,
         context: &'static str,
+        font: Option<super::FontRef>,
     ) -> crate::Result<bool> {
         match self.tokens.get(self.pos).cloned() {
             Some(Token::Text(text)) => {
@@ -672,7 +676,13 @@ impl Parser<'_> {
                     .nth(skipped)
                     .and_then(|(index, _)| text.get(index..))
                     .unwrap_or_default();
-                let decoded = self.decode_transport_text(remainder)?;
+                let decoded = if let Some(font) = font {
+                    let encoding =
+                        self.effective_text_encoding_for(font, self.current_state()?.encoding)?;
+                    self.decode_transport_text_strict_with_encoding(remainder, encoding)?
+                } else {
+                    self.decode_transport_text(remainder)?
+                };
                 Self::ensure_destination_text_capacity(
                     value.len(),
                     decoded.len(),
@@ -755,6 +765,7 @@ impl Parser<'_> {
                         &mut fallback_skip,
                         max_bytes,
                         context,
+                        None,
                     )? {
                         return Err(crate::Error::MalformedDocument(format!(
                             "RTF custom XML {context} destination contains grouped, binary, or active data"

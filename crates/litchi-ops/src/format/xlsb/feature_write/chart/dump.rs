@@ -88,7 +88,9 @@ fn first(chart: &ChartItem, name: String) -> Option<Props<'static>> {
     for (index, spec) in CHART_TABLE.props.iter().enumerate() {
         let value = chart.value(Kind::Chart, index).map(|v| v.to_string());
         let value = match (spec.name, value) {
-            ("chartType" | "title" | "x" | "y" | "width" | "height", value) => value,
+            ("chartType" | "title" | "x" | "y" | "width" | "height" | "referenceline", value) => {
+                value
+            },
             ("legend", value) => Some(value.unwrap_or_else(|| "none".to_owned())),
             _ => None,
         };
