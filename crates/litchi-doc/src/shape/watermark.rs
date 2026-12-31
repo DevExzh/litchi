@@ -21,6 +21,12 @@ pub struct Watermark {
 }
 
 impl Watermark {
+    /// The shape and its header-story-relative character position.
+    #[must_use]
+    pub const fn anchor(&self) -> &ShapeAnchor {
+        &self.anchor
+    }
+
     /// Width and height of the anchor rectangle in twips.
     #[must_use]
     pub fn extent(&self) -> Option<(i32, i32)> {

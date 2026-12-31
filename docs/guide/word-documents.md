@@ -1410,7 +1410,8 @@ litchi remove report.doc /watermark
 ```
 
 A picture watermark supports resizing, rotation and removal. Use Word to insert a
-new watermark. A DOC dump skips header drawings, including watermarks.
+new watermark. DOC-to-DOCX conversion keeps text and picture watermarks
+in their owning headers. A DOC dump skips header drawings, including watermarks.
 
 ## DOC embedded objects
 

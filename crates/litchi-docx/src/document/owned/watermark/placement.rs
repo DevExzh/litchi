@@ -14,7 +14,28 @@ pub(super) fn empty_header(strict: bool) -> String {
     format!(r#"<w:hdr xmlns:w="{word}" xmlns:watermark="{VML}"></w:hdr>"#)
 }
 
-#[inline(never)]
+impl WatermarkShape {
+    pub(crate) fn compose_header(
+        &self,
+        xml: &[u8],
+        number: usize,
+        id: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        let picture = if let Some(id) = id {
+            Some((
+                [
+                    self.width.clone().ok_or_else(shape::invalid)?,
+                    self.height.clone().ok_or_else(shape::invalid)?,
+                ],
+                id,
+            ))
+        } else {
+            None
+        };
+        place(xml, number, false, self, picture)
+    }
+}
+
 pub(super) fn insert(
     xml: &[u8],
     number: usize,
@@ -22,21 +43,35 @@ pub(super) fn insert(
     p: &WatermarkShape,
     picture: Option<(&ImageWatermark, &str)>,
 ) -> Result<Vec<u8>> {
+    let picture = picture.map(|(image, id)| {
+        let (x, y) = image.dimensions_pt();
+        let scale = (440.0 / x).min(1.0);
+        ([x, y].map(|side| format!("{}pt", side * scale)), id)
+    });
+    place(xml, number, strict, p, picture)
+}
+
+#[inline(never)]
+fn place(
+    xml: &[u8],
+    number: usize,
+    strict: bool,
+    p: &WatermarkShape,
+    picture: Option<([String; 2], &str)>,
+) -> Result<Vec<u8>> {
     let tree = &shape::scan(xml)?;
     let w = stories::word_namespace(strict);
     let r = stories::relationships_namespace(strict);
     let value = |given: &Option<String>, default: &str| escape(given.as_deref().unwrap_or(default));
-    let (prefix, kind, definition, content, fill, size, angle) = if let Some((image, id)) = picture
+    let (prefix, kind, definition, content, fill, size, angle) = if let Some((frame, id)) = picture
     {
-        let (x, y) = image.dimensions_pt();
-        let scale = (440.0 / x).min(1.0);
         (
             PICTURE,
             "_x0000_t75",
             shape_types::PICTURE,
             format!(r#"<v:imagedata r:id="{id}" o:title="" gain="19661f" blacklevel="22938f"/>"#),
             String::new(),
-            [x, y].map(|side| format!("{}pt", side * scale)),
+            frame,
             0.,
         )
     } else {
