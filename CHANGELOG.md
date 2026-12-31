@@ -1052,6 +1052,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX sheet removal preserves unmarked UTF-16 custom XML. Removing the last chart or picture releases its empty drawing. Replacing a fill keeps extensions on surviving gradient stops.
 - Listing the equations of a DOC with very many equations takes seconds instead of minutes.
 - Converting DOCX, ODT and RTF to DOC keeps pictures in footnotes and endnotes, prevents duplicated table cells after pictures, and displays placeable WMF and supported Macintosh PICT images in Word.
 - Moving or removing an RTF paragraph now moves or removes its pictures, notes, fields and equations across a deleted paragraph mark. Paragraph edits also work beside deleted marks after table rows.
