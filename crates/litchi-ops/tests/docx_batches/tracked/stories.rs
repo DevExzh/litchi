@@ -219,3 +219,74 @@ fn tracked_find_covers_related_parts_and_only_the_selected_comments() {
         assert!(part(&before, name).contains(">old<"), "{name}");
     }
 }
+
+#[test]
+fn formatting_alone_uses_the_selected_story() {
+    let file = seed()
+        .add(
+            "/body",
+            litchi_ops::NewNode::wire("textbox").prop(litchi_ops::Key::wire("text"), "Box"),
+        )
+        .unwrap()
+        .file;
+    for (path, part_name) in [
+        ("/comments/comment[1]/p[1]/r[2]", "comments"),
+        ("/body/textbox[1]/p[1]/r[1]", "document"),
+    ] {
+        let json = format!(
+            r#"[{{"command":"set","path":"{path}","props":{{"italic":true,"revision.author":"Ada"}}}}]"#
+        );
+        let commands = items(&json);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edited = file.batch(&commands, mode).unwrap();
+            applied(&edited.value()[0]);
+            assert!(part(edited.file(), part_name).contains("w:rPrChange"));
+            assert!(part(&accept(edited.file()), part_name).contains("<w:i"));
+            assert!(!part(&reject(edited.file(), "/revision"), part_name).contains("<w:i/>"));
+        }
+    }
+}
+
+#[test]
+fn track_text_in_blank_and_proofed_paragraphs() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/ooxml/docx/headerFooter.docx").to_vec(),
+    )
+    .unwrap();
+    for path in ["/header[1]/p[1]", "/footer[2]/p[1]"] {
+        let original = file
+            .get(path)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap()
+            .into_owned();
+        let edit = Props::from_wire([("text", "Updated"), ("revision.author", "Ada")]);
+        let pending = file.set(path, edit.clone()).unwrap();
+        assert_eq!(
+            pending.set(path, edit).unwrap().to_bytes().unwrap(),
+            pending.to_bytes().unwrap()
+        );
+        assert_eq!(
+            accept(&pending)
+                .get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Updated")
+        );
+        assert_eq!(
+            reject(&pending, "/revision")
+                .get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(original.as_str())
+        );
+    }
+}

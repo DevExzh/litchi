@@ -264,6 +264,13 @@ impl Docx {
         meta.in_story(self, editor, nodes, budget, &mut |tree, context| {
             let mut paths = Vec::new();
             for n in nodes {
+                if let [a] = &assignments[..]
+                    && a.setter().is_text()
+                    && let Some(text) = a.value.as_text()
+                    && super::super::props::text(n)?.as_deref() == Some(text)
+                {
+                    continue;
+                }
                 let p = match n.kind {
                     Kind::Run | Kind::Paragraph => context.position(n)?,
                     _ if context.blocks.len() == 1 => Position::new(0),
@@ -318,8 +325,36 @@ impl Docx {
                     }
                 }
                 for assignment in &assignments {
-                    apply_story(tree, &path, kind, assignment)
-                        .map_err(|e| property_error(e, &assignment.key))?;
+                    if let Err(error) = apply_story(tree, &path, kind, assignment) {
+                        if kind == TargetKind::Paragraph
+                            && assignment.setter().is_text()
+                            && error.code() == Code::UnsupportedCapability
+                            && let Some(text) = assignment.value.as_text()
+                        {
+                            if paragraph.text()?.is_empty() && !text.is_empty() {
+                                tree.insert_run_at(
+                                    &path,
+                                    None,
+                                    &litchi_docx::document::NewRun::new(text),
+                                )?;
+                                continue;
+                            }
+                            if memchr::memmem::find(tree.element_xml(&path)?, b"proofErr").is_none()
+                            {
+                                return Err(error);
+                            }
+                            let story = tree.story_within(std::slice::from_ref(&path))?;
+                            let replacements = super::super::paragraph::pieces(
+                                &story,
+                                &paragraph.text()?,
+                                text,
+                                error,
+                            )?;
+                            tree.substitute(&story, &replacements)?;
+                        } else {
+                            return Err(property_error(error, &assignment.key));
+                        }
+                    }
                 }
                 paths.push(Owner::Element(path));
             }
