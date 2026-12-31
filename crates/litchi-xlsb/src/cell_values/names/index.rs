@@ -344,7 +344,7 @@ impl<'a> Removal<'a> {
                 continue;
             }
             let ty = part.content_type();
-            let table = ty == "application/vnd.ms-excel.table";
+            let table = ty.eq_ignore_ascii_case("application/vnd.ms-excel.table");
             if table
                 || ty == "application/vnd.ms-excel.worksheet"
                 || ty == "application/vnd.ms-excel.macrosheet"

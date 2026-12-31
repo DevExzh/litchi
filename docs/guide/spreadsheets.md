@@ -515,9 +515,12 @@ you insert or reorder sheets.
 Removing a sheet also removes its own printer settings, notes, pictures
 and simple charts. Pictures and printer settings used by another sheet stay
 in the workbook. You can remove a sheet with an unreferenced table, including
-a table backed by a query. The workbook keeps its connections. Use Excel
-for standalone queries, connections with cell parameters and tables that
-other formulas still use.
+a table backed by a query. Both standalone queries and table queries go
+with their sheet. Excel import connections go with the last query that
+uses them. Power Query connections and connections used by other tables
+or XML maps stay in the workbook.
+Use Excel for connections with cell parameters and tables that other
+formulas still use.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
 the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
@@ -531,8 +534,10 @@ areas disappear with the sheet. A local name still needed by a formula
 becomes a workbook name if its spelling is available. If a workbook name
 already has that spelling, the formula uses the existing workbook definition.
 Internal hyperlinks keep their original destination text, so a link to a
-deleted sheet stops working. Redirect chart formulas before removing their
-target sheet.
+deleted sheet stops working. Calculated columns and totals in other tables
+follow the same rules as cell formulas. A chart range on the deleted sheet
+becomes `#REF!` and its cached data is cleared or replaced. Redirect complex
+chart formulas in Excel first.
 
 An XLSB dump warns when a formula needs sheet links or defined names that
 replay cannot create. It keeps the cached value when available.

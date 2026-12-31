@@ -4,7 +4,9 @@
 //! markup that the commands author and compress it on the way, so that a
 //! long report of similar tables is charged what its packages really weigh.
 use super::{BatchItem, Props};
-use crate::format::odt::write::coalesce::{REPLAY_WINDOW, replay_group, starts_outline};
+use crate::format::odt::write::coalesce::{
+    REPLAY_WINDOW, VALUE_GROUP, replay_group, starts_outline,
+};
 use crate::{PropValue, transaction::SemanticLimits};
 use flate2::{Compress, Compression, FlushCompress};
 use std::fmt::Write as _;
@@ -69,6 +71,8 @@ struct Room {
     window: usize,
     /// Whether another group ends where the open one starts.
     follows: bool,
+    /// The cell values in the open publication.
+    values: usize,
     count: usize,
 }
 
@@ -84,6 +88,7 @@ impl Room {
             group: None,
             window: 0,
             follows: false,
+            values: 0,
             count: 0,
         }
     }
@@ -105,7 +110,19 @@ impl Room {
         } else {
             None
         };
-        let joins = group.is_some() && group == self.group && self.window < REPLAY_WINDOW;
+        let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
+        // Consecutive cell values share publications in both modes.
+        let value = item.command == "set" && props.iter().any(|(key, _)| key.as_str() == "value");
+        let joins = if value {
+            (1..VALUE_GROUP).contains(&self.values)
+        } else {
+            group.is_some() && group == self.group && self.window < REPLAY_WINDOW
+        };
+        self.values = match (value, joins) {
+            (false, _) => 0,
+            (true, true) => self.values + 1,
+            (true, false) => 1,
+        };
         if !joins {
             self.publish();
             self.window = 0;
@@ -114,7 +131,6 @@ impl Room {
         self.window += 1;
         self.group = group;
         self.count += 1;
-        let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
         self.sketch(item.kind.as_deref().unwrap_or("set"), props);
         if self.xml.len() >= CHUNK {
             self.compress();
