@@ -32,6 +32,29 @@ fn a_deleted_date_and_footer_page_cannot_be_recalculated() {
 }
 
 #[test]
+fn a_deleted_cell_mark_is_a_revision_on_the_paragraph_end() {
+    let input = br"{\rtf1\ansi\trowd\cellx2400\pard\intbl A{\deleted Old\par}B\cell\row}";
+    let out = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let doc = litchi_docx::Package::from_bytes(&out.output).unwrap();
+    let bytes = doc.part_xml("/word/document.xml").unwrap().unwrap();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    let cell = xml
+        .split_once("<w:tc>")
+        .unwrap()
+        .1
+        .split_once("</w:tc>")
+        .unwrap()
+        .0;
+    let (first, second) = cell.split_once("</w:p>").unwrap();
+    assert!(first.contains("<w:delText>Old</w:delText>"), "{cell}");
+    assert!(
+        first.split_once("</w:pPr>").unwrap().0.contains("<w:del "),
+        "{cell}"
+    );
+    assert!(second.contains(">B<"), "{cell}");
+}
+
+#[test]
 fn word_shape_field_keeps_only_current_text_and_warns_for_flattening() {
     let input=br"{\rtf1 A{\field{\*\fldinst SHAPE}{\fldrslt{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Left{\deleted Old}Right\par}}}}}}B}";
     let out = convert(input, FileFormat::Docx, &Options::new()).unwrap();

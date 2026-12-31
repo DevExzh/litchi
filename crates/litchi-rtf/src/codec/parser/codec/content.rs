@@ -134,6 +134,8 @@ impl<'a> Parser<'a> {
                                 self.record_table_paragraph_break(table_level)?;
                             }
                             self.append_table_text(b"\n", table_level)?;
+                        } else if matches!(control, ControlWord::Par) {
+                            self.append_table_text(b"\n", table_level)?;
                         }
                     } else {
                         if matches!(control, ControlWord::Par)

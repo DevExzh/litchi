@@ -1,15 +1,20 @@
 //! Revision offsets are relative to the story containing the change.
 use super::*;
 
-pub(super) fn cell(
+type Breaks<'a> = &'a [(usize, usize, usize)];
+
+/// Merge character runs and zero-width breaks in the coordinate system of
+/// the deletion. The caller supplies either a body anchor or a cell anchor.
+pub(super) fn project(
     source: &litchi_rtf::Package,
-    reference: r::CellStoryReference,
+    index: usize,
     styles: &Styles,
-    events: &mut Vec<(usize, Event)>,
-    budget: &mut Budget,
+    defaults: Option<&RunProps>,
+    breaks: &mut Breaks<'_>,
     rec: &mut Recorder<'_>,
+    emit: &mut dyn FnMut(Event) -> Result<()>,
 ) -> Result<()> {
-    let index = reference.index;
+    let raw = source.raw();
     let Some(change) = source.revisions().get(index) else {
         return unsupported(rec, Category::TrackedChanges);
     };
@@ -23,37 +28,72 @@ pub(super) fn cell(
         date: packed_date(change.date.as_deref(), rec, Category::TrackedChanges)?,
     };
     if revision.kind == RevisionKind::Inserted {
-        return push_event(
-            events,
-            (reference.position, Event::Revision(Some(revision))),
-            budget,
-        );
+        return emit(Event::Revision(Some(revision)));
     }
-    let mut props = RunProps::default();
+    let table_mark = source.deleted_table_mark(index);
+    let length = change.content.len() - usize::from(table_mark);
     let mut start = 0;
-    for (end, format) in source
+    let mut props = RunProps::default();
+    for (end, next) in source
         .deleted_character_formats(index)
         .map(|(at, f)| (at, Some(f)))
-        .chain(std::iter::once((change.content.len(), None)))
+        .chain(std::iter::once((length, None)))
     {
-        if let Some(text) = change.content.get(start..end).filter(|s| !s.is_empty()) {
-            props.revision = Some(revision.clone());
-            push_event(
-                events,
-                (
-                    reference.position,
-                    Event::Inline(Inline::Text {
-                        text: text.to_owned(),
-                        props: std::mem::take(&mut props),
-                    }),
-                ),
-                budget,
-            )?;
+        props.revision = Some(revision.clone());
+        loop {
+            let boundary = breaks
+                .first()
+                .copied()
+                .filter(|&(_, owner, offset)| owner == index && offset <= end);
+            let stop = boundary.map_or(end, |(_, _, offset)| offset);
+            if let Some(text) = change.content.get(start..stop).filter(|s| !s.is_empty()) {
+                // Cell paragraph marks are kept in the deleted stream only.
+                for part in text.split_inclusive(|c| defaults.is_none() && c == '\n') {
+                    let mark = defaults.is_none() && part.ends_with('\n');
+                    let word = if mark {
+                        part.trim_end_matches('\n')
+                    } else {
+                        part
+                    };
+                    if !word.is_empty() {
+                        emit(Event::Inline(Inline::Text {
+                            text: word.to_owned(),
+                            props: props.clone(),
+                        }))?;
+                    }
+                    if mark {
+                        emit(Event::Mark(revision.clone()))?;
+                    }
+                }
+            }
+            start = stop;
+            let Some((ordinal, _, _)) = boundary else {
+                break;
+            };
+            *breaks = breaks.get(1..).unwrap_or_default();
+            let kind = match raw.body_story_events().get(ordinal) {
+                Some(r::BodyStoryEvent::PageBreak(_)) => BreakKind::Page,
+                Some(r::BodyStoryEvent::ColumnBreak(_)) => BreakKind::Column,
+                _ => {
+                    unsupported(rec, Category::TrackedChanges)?;
+                    continue;
+                },
+            };
+            emit(Event::Inline(Inline::Break {
+                kind,
+                props: props.clone(),
+            }))?;
         }
-        if let Some(f) = format {
-            props = styles.run(f, source.raw());
+        if let Some(f) = next {
+            props = styles.run(f, raw);
+            if let Some(d) = defaults {
+                audit_run(f, raw, Location::Document, None, rec)?;
+                props = props.minus(d);
+            }
         }
-        start = end;
+    }
+    if table_mark {
+        emit(Event::Mark(revision))?;
     }
     Ok(())
 }

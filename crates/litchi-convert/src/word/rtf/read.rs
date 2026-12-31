@@ -495,7 +495,15 @@ pub(super) fn lower(
             &mut events,
             (
                 (at, source.table_body_order(i).unwrap_or_default()),
-                Event::Table(table(t, source, &styles, explicit_left, rec, budget)?),
+                Event::Table(table(
+                    t,
+                    source,
+                    &styles,
+                    explicit_left,
+                    target,
+                    rec,
+                    budget,
+                )?),
             ),
             budget,
         )?;
@@ -790,7 +798,7 @@ pub(super) fn lower(
             budget,
         )?;
     }
-    let mut breaks = raw.deleted_breaks().iter().copied().peekable();
+    let mut breaks = raw.deleted_breaks();
     for (index, change) in source.revisions().iter().enumerate() {
         // Cell offsets are local to their cell, including in nested tables.
         if !orders.contains_key(&(Anchor::Deletion, index))
@@ -798,101 +806,27 @@ pub(super) fn lower(
         {
             continue;
         }
-        let kind = match change.revision_type {
-            r::RevisionType::Insertion => RevisionKind::Inserted,
-            r::RevisionType::Deletion => RevisionKind::Deleted,
-            _ => {
-                unsupported(rec, Category::TrackedChanges)?;
-                continue;
-            },
-        };
-        let revision = Revision {
-            kind,
-            author: change.author.to_string(),
-            date: packed_date(change.date.as_deref(), rec, Category::TrackedChanges)?,
-        };
-        if kind == RevisionKind::Deleted && change.position == change.range_end {
-            let table_mark = source.deleted_table_mark(index);
-            let mut start = 0;
-            let mut props = RunProps::default();
-            for (end, next) in source
-                .deleted_character_formats(index)
-                .map(|(at, f)| (at, Some(f)))
-                .chain(std::iter::once((
-                    change.content.len() - usize::from(table_mark),
-                    None,
-                )))
-            {
-                // A deletion occupies one main-story position. Merge its
-                // character runs and manual breaks in deletion coordinates.
-                loop {
-                    let boundary =
-                        breaks.next_if(|&(_, owner, offset)| owner == index && offset <= end);
-                    let stop = boundary.map_or(end, |(_, _, offset)| offset);
-                    if let Some(text) = change.content.get(start..stop).filter(|s| !s.is_empty()) {
-                        props.revision = Some(revision.clone());
-                        push_event(
-                            &mut events,
-                            (
-                                (change.position, order(Anchor::Deletion, index)),
-                                Event::Inline(Inline::Text {
-                                    text: text.to_owned(),
-                                    props: props.clone(),
-                                }),
-                            ),
-                            budget,
-                        )?;
-                    }
-                    let Some((ordinal, _, _)) = boundary else {
-                        break;
-                    };
-                    let kind = match raw.body_story_events().get(ordinal) {
-                        Some(E::PageBreak(_)) => BreakKind::Page,
-                        Some(E::ColumnBreak(_)) => BreakKind::Column,
-                        _ => {
-                            unsupported(rec, Category::TrackedChanges)?;
-                            continue;
-                        },
-                    };
-                    props.revision = Some(revision.clone());
-                    push_event(
-                        &mut events,
-                        (
-                            (change.position, order(Anchor::Deletion, index)),
-                            Event::Inline(Inline::Break {
-                                kind,
-                                props: props.clone(),
-                            }),
-                        ),
-                        budget,
-                    )?;
-                    start = stop;
-                }
-                if let Some(f) = next {
-                    audit_run(f, raw, Location::Document, None, rec)?;
-                    props = styles.run(f, raw).minus(&doc.defaults.run);
-                }
-                start = end;
-            }
-            if table_mark {
+        revisions::project(
+            source,
+            index,
+            &styles,
+            Some(&doc.defaults.run),
+            &mut breaks,
+            rec,
+            &mut |event| {
+                let anchor = if matches!(event, Event::Revision(_)) {
+                    Anchor::RevisionStart
+                } else {
+                    Anchor::Deletion
+                };
                 push_event(
                     &mut events,
-                    (
-                        (change.position, order(Anchor::Deletion, index)),
-                        Event::Mark(revision),
-                    ),
+                    ((change.position, order(anchor, index)), event),
                     budget,
-                )?;
-            }
-        } else {
-            push_event(
-                &mut events,
-                (
-                    (change.position, order(Anchor::RevisionStart, index)),
-                    Event::Revision(Some(revision)),
-                ),
-                budget,
-            )?;
+                )
+            },
+        )?;
+        if change.revision_type == r::RevisionType::Insertion {
             push_event(
                 &mut events,
                 (
@@ -1566,6 +1500,7 @@ fn table(
     source: &litchi_rtf::Package,
     styles: &Styles,
     explicit_left: bool,
+    target: FileFormat,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<Table> {
@@ -1677,7 +1612,17 @@ fn table(
                 match *e {
                     CellStoryEvent::RevisionStart(reference)
                     | CellStoryEvent::RevisionDeletion(reference) => {
-                        revisions::cell(source, reference, styles, &mut events, budget, rec)?;
+                        revisions::project(
+                            source,
+                            reference.index,
+                            styles,
+                            None,
+                            &mut &[][..],
+                            rec,
+                            &mut |event| {
+                                push_event(&mut events, (reference.position, event), budget)
+                            },
+                        )?;
                     },
                     CellStoryEvent::RevisionEnd(reference) => {
                         push_event(
@@ -1697,6 +1642,7 @@ fn table(
                                         source,
                                         styles,
                                         explicit_left,
+                                        target,
                                         rec,
                                         budget,
                                     )?),
@@ -1766,6 +1712,19 @@ fn table(
                     }
                     match e {
                         Event::Revision(change) => run.revision = change,
+                        Event::Mark(_) if target == FileFormat::Odt => {
+                            unsupported(rec, Category::TrackedChanges)?
+                        },
+                        Event::Mark(change) => {
+                            budget.charge(retained::para_heap(&p.props))?;
+                            p.mark.revision = Some(change);
+                            let continuation = Paragraph {
+                                props: p.props.clone(),
+                                ..Default::default()
+                            };
+                            budget.reserve(&mut blocks, 1)?;
+                            blocks.push(Block::Paragraph(std::mem::replace(&mut p, continuation)));
+                        },
                         Event::Inline(mut i) => {
                             crate::word::revision::own_event(
                                 &mut i,
