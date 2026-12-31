@@ -191,6 +191,7 @@ impl<'f> Children<'f> {
                 Kind::Styles,
                 Kind::Numbering,
             ],
+            Kind::Table if self.view => &[Kind::Row],
             Kind::Body if self.view => &[Kind::Paragraph, Kind::Table],
             Kind::Paragraph if self.view => {
                 &[Kind::Run, Kind::Hyperlink, Kind::Picture, Kind::Break]
@@ -361,6 +362,16 @@ impl<'f> Children<'f> {
             (Kind::Document, Kind::Numbering) => (self.ordinal == 0
                 && !(package.lists().is_empty() && package.list_overrides().is_empty()))
             .then(|| Node::collection(doc, Kind::Numbering)),
+            (Kind::Table, Kind::Column) => {
+                let Item::Table { table, value } = parent.item else {
+                    return None;
+                };
+                if self.ordinal == 0 {
+                    self.raw = super::cell::columns(value);
+                }
+                (self.ordinal < self.raw)
+                    .then(|| parent.child(kind, Item::Column(table, self.ordinal), position))
+            },
             (Kind::Table, Kind::Row) => {
                 let Item::Table { table, value } = parent.item else {
                     return None;

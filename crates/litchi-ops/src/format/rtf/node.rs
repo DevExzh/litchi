@@ -85,6 +85,7 @@ pub(crate) enum Item<'f> {
         table: usize,
         value: &'f Table<'f>,
     },
+    Column(usize, usize),
     /// A table row with its native table and row indices.
     Row {
         table: usize,
@@ -382,6 +383,7 @@ impl<'f> Node<'f> {
             Item::LegacyTextBox { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
             Item::Bare
             | Item::Table { .. }
+            | Item::Column(..)
             | Item::Row { .. }
             | Item::Picture { .. }
             | Item::Equation(_)
@@ -502,6 +504,10 @@ impl<'f> Node<'f> {
             },
             Item::Table { value, .. } => (spec::TABLE_PROPS, Props::Table(value)),
             Item::Row { value, .. } => (spec::ROW_PROPS, Props::Row(value)),
+            Item::Column(t, c) => (
+                spec::COLUMN_PROPS,
+                Props::Column(&self.doc.package().tables()[t], c),
+            ),
             Item::Cell {
                 value,
                 parent,
@@ -581,6 +587,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Table => "tbl",
         Kind::Row => "tr",
         Kind::Cell => "tc",
+        Kind::Column => "col",
         Kind::Header => "header",
         Kind::Footer => "footer",
         Kind::Footnote => "footnote",

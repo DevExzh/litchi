@@ -1309,6 +1309,10 @@
         {
           "element": "row",
           "pathSegment": "tr"
+        },
+        {
+          "element": "column",
+          "pathSegment": "col"
         }
       ],
       "properties": {
@@ -1516,7 +1520,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -4078,6 +4082,47 @@
     },
     {
       "format": "rtf",
+      "element": "column",
+      "parent": "table",
+      "elementAliases": [
+        "col"
+      ],
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/tbl[N]/col[N]"
+        ]
+      },
+      "properties": {
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4314,13 +4359,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "positional tabs are not projected as nodes"
-    },
-    {
-      "subject": "element",
-      "element": "col",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "table columns are not nodes; cell widths are read on each cell"
     },
     {
       "subject": "element",

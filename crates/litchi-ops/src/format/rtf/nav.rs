@@ -55,7 +55,8 @@ impl<'f> Nav<'f> {
         let named = |k: Kind| 1_u128 << k as u8;
         let table_scope = matches!(&plan.scope, crate::query::plan::ScopePlan::Path(path)
             if path.steps().iter().any(|step| step.name().eq_ignore_ascii_case("tbl") || step.name().eq_ignore_ascii_case("table")));
-        let tables = named(Kind::Table) | named(Kind::Row) | named(Kind::Cell);
+        let tables =
+            named(Kind::Table) | named(Kind::Row) | named(Kind::Cell) | named(Kind::Column);
         // In a union like `p,tbl`, the table is another result, not
         // an ancestor of the requested paragraphs.
         self.cells = table_scope
@@ -315,6 +316,17 @@ impl<'f> Navigate<'f> for Nav<'f> {
                             Position::new(index),
                         )
                     })
+                })))
+            },
+            (Kind::Table, Kind::Column) => {
+                let Item::Table { table, value } = parent.item else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                let Some(index) = pick(select, super::cell::columns(value)) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.map(|i| {
+                    parent.child(Kind::Column, Item::Column(table, i), Position::new(i))
                 })))
             },
             (Kind::Table, Kind::Row) => {

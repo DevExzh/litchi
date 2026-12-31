@@ -26,6 +26,7 @@ use litchi_core::selector::Step;
 pub(super) enum Target {
     /// A top-level table, row or cell.
     Grid(TableTarget),
+    Column(usize, usize),
     /// One header/footer paragraph: section, story position, paragraph.
     StoryParagraph(usize, usize, usize),
     /// A whole single-paragraph header/footer: section and story position.
@@ -40,6 +41,7 @@ impl Target {
     /// The destination story `node` stands for, if any.
     pub(super) fn of(node: &Node<'_>) -> Option<Self> {
         Some(match node.item {
+            Item::Column(t, c) => Self::Column(t, c),
             Item::Table { table, .. } => Self::Grid(TableTarget::Table(table)),
             Item::Row { table, row, .. } => Self::Grid(TableTarget::Row(table, row)),
             Item::Cell {
@@ -189,7 +191,7 @@ pub(super) fn current_len(file: &Rtf, target: Target) -> usize {
             .and_then(|value| value.rows().get(row))
             .and_then(|value| value.cells().get(cell))
             .map_or(0, |value| value.text().len()),
-        Target::Grid(_) => 0,
+        Target::Grid(_) | Target::Column(..) => 0,
         Target::StoryParagraph(section, story, paragraph) => package
             .sections()
             .get(section)
@@ -307,7 +309,7 @@ pub(super) fn current_text(file: &Rtf, target: Target) -> &str {
             .and_then(|value| value.rows().get(row))
             .and_then(|value| value.cells().get(cell))
             .map_or("", |value| value.text()),
-        Target::Grid(_) => "",
+        Target::Grid(_) | Target::Column(..) => "",
         Target::StoryParagraph(section, story, paragraph) => package
             .sections()
             .get(section)
@@ -350,7 +352,7 @@ pub(super) fn stage(
                     _ => err.into(),
                 });
         },
-        Target::Grid(_) => {
+        Target::Grid(_) | Target::Column(..) => {
             return Err(Error::new(
                 Code::UnsupportedCapability,
                 "RTF text requires a table cell",

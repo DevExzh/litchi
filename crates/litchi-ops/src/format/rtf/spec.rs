@@ -75,6 +75,8 @@ pub enum Kind {
     Break,
     /// A native math destination in source order across all stories.
     Equation,
+    /// The same physical cell index in each row of a table.
+    Column,
 }
 
 impl Kind {
@@ -94,6 +96,7 @@ impl Kind {
             Self::Table => "table",
             Self::Row => "row",
             Self::Cell => "cell",
+            Self::Column => "column",
             Self::Header => "header",
             Self::Footer => "footer",
             Self::Footnote => "footnote",
@@ -134,6 +137,7 @@ impl ElementKind for Kind {
             "tbl" | "table" => Some(Self::Table),
             "tr" | "row" => Some(Self::Row),
             "tc" | "cell" => Some(Self::Cell),
+            "col" | "column" => Some(Self::Column),
             "header" => Some(Self::Header),
             "footer" => Some(Self::Footer),
             "footnote" => Some(Self::Footnote),
@@ -170,6 +174,7 @@ impl ElementKind for Kind {
             Self::Table => "tbl",
             Self::Row => "tr",
             Self::Cell => "tc",
+            Self::Column => "col",
             Self::Header => "header",
             Self::Footer => "footer",
             Self::Footnote => "footnote",
@@ -813,6 +818,11 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &[
     prop("cols", ValueType::Int, ADD_ONLY),
 ];
 
+pub(super) static COLUMN_PROPS: &[PropSpec] = &[
+    prop("width", ValueType::Length(SIGNED_POINTS), READ_ADD),
+    prop("text", ValueType::Text, ADD_ONLY),
+];
+
 /// Cell properties, in node property-table order.
 pub(crate) static CELL_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET_ADD),
@@ -1241,7 +1251,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "table",
                 &["table", "tbl"],
                 &[K::Body],
-                &[K::Row],
+                &[K::Row, K::Column],
                 &["/body/tbl[N]"],
                 TABLE_PROPS,
             ),
@@ -1501,6 +1511,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/equation[N]"],
                 super::equation::PROPS,
             ),
+            element(
+                K::Column,
+                "column",
+                &["col", "column"],
+                &[K::Table],
+                &[],
+                &["/body/tbl[N]/col[N]"],
+                COLUMN_PROPS,
+            ),
         ],
         gaps: &[
             GapSpec {
@@ -1567,11 +1586,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "ptab",
                 "not supported yet",
                 "positional tabs are not projected as nodes",
-            ),
-            word_family_gap(
-                "col",
-                "not supported yet",
-                "table columns are not nodes; cell widths are read on each cell",
             ),
             word_family_gap(
                 "fieldChar",
@@ -1660,6 +1674,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "tbl",
     "tr",
     "tc",
+    "col",
     "picture",
     "hyperlink",
     "bookmark",
@@ -1684,6 +1699,8 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "tab",
     "tbl",
     "tr",
+    "tc",
+    "col",
     "field",
     "hyperlink",
     "header",

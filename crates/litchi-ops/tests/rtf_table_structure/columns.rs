@@ -1,0 +1,134 @@
+use super::*;
+use litchi_ops::{
+    ItemResult,
+    batch::{Options, Unsupported},
+};
+
+const WORD: &[u8] =
+    include_bytes!("../../../../test-data/microsoft-office/word/word-rtf-table-grid.rtf");
+const COL: &str = "/body/tbl[1]/col[1]";
+
+#[test]
+fn columns_in_both_copies_of_word_rows_and_new_tables() {
+    let new = create(FileFormat::Rtf)
+        .unwrap()
+        .add("/body", sample())
+        .unwrap()
+        .file;
+    for file in [new, open_bytes(WORD).unwrap()] {
+        let original = file.to_bytes().unwrap();
+        let old = cells(&file);
+        let mut insert = BatchItem::new("add");
+        insert.parent = Some(TABLE.into());
+        insert.kind = Some("column".into());
+        insert.after = Some(COL.into());
+        insert.props = Some(Props::from_wire([("width", "900"), ("text", "new")]));
+        let mut moved = BatchItem::new("move");
+        moved.path = Some(format!("{TABLE}/col[2]").into());
+        moved.before = Some(COL.into());
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(format!("{TABLE}/col[2]").into());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changed = file.batch([&insert, &moved, &remove], mode).unwrap();
+            let after = changed.file();
+            let expected = ["new", &old[1], "new", &old[3]];
+            assert_eq!(cells(after), expected);
+            assert_eq!(after.query("col").unwrap().count(), 2);
+            assert_eq!(
+                changed
+                    .patch()
+                    .inverse()
+                    .apply(after)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                original
+            );
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(after.dump().unwrap().into_items(), mode)
+                .unwrap();
+            assert_eq!(cells(replay.file()), expected);
+            let raw = String::from_utf8(after.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                raw.matches(r"\clwWidth900").count(),
+                if original == WORD { 3 } else { 2 }
+            );
+            assert!(raw.contains(r"\clbrdrt"));
+        }
+        let inserted = file
+            .add(
+                ROW,
+                NewNode::wire("tc")
+                    .at(Placement::Start)
+                    .prop(Key::wire("text"), "fresh"),
+            )
+            .unwrap();
+        assert_eq!(inserted.path.to_string(), format!("{ROW}/tc[1]"));
+        assert_eq!(cells(&inserted.file)[0], "fresh");
+        assert_eq!(
+            cells(&inserted.file.remove(&format!("{ROW}/tc[1]")).unwrap()),
+            old
+        );
+    }
+}
+
+#[test]
+fn merging_and_positioning_survive_column_changes() {
+    let src=br"{\rtf1\ansi\trowd\trleft0\clvmgf\clbrdrb\brdrs\brdrw10\cellx1800\cellx4500\cellx6500\pard\intbl A\cell B\cell C\cell\row\trowd\trleft0\clvmrg\cellx1800\cellx4500\cellx6500\pard\intbl\cell D\cell E\cell\row\pard\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    let moved = file.move_to(COL, Placement::End).unwrap();
+    assert_eq!(cells(&moved), ["B", "C", "A", "D", "E", ""]);
+    let raw = String::from_utf8(moved.to_bytes().unwrap()).unwrap();
+    assert!(
+        raw.contains(r"\cellx4700\clvmgf\clbrdrb\brdrs\brdrw10\cellx6500"),
+        "{raw}"
+    );
+    assert!(raw.contains(r"\cellx4700\clvmrg\cellx6500"));
+    assert_eq!(cells(&file.remove(COL).unwrap()), ["B", "C", "D", "E"]);
+    assert!(file.remove(&format!("{ROW}/tc[1]")).is_err());
+    let h = open_bytes(
+        include_bytes!("../../../../test-data/rtf/table-cell-horizontal-merge.rtf").as_slice(),
+    )
+    .unwrap();
+    let smaller = h.remove(COL).unwrap();
+    assert_eq!(cells(&smaller), ["A1"]);
+    assert!(
+        !String::from_utf8(smaller.to_bytes().unwrap())
+            .unwrap()
+            .contains(r"\clm")
+    );
+}
+
+#[test]
+fn column_warnings_keep_one_add_and_refuse_invalid_widths() {
+    let file = open_bytes(WORD).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let mut item = BatchItem::new("add");
+        item.kind = Some("col".into());
+        item.parent = Some(TABLE.into());
+        for props in [
+            [("text", "ok"), ("WiDtH", "auto")],
+            [("WiDtH", "auto"), ("text", "ok")],
+        ] {
+            item.props = Some(Props::from_wire(props));
+            let result = file.batch_with([&item], &opts).unwrap();
+            let ItemResult::Applied(added) = &result.value()[0] else {
+                panic!("missing column")
+            };
+            assert_eq!(added.warnings[0].property_wire(), Some("WiDtH"));
+            assert_eq!(
+                cells(result.file()),
+                ["Key", "Value", "ok", "RTF_CELL_006", "42", "ok"]
+            );
+        }
+        for props in [
+            [("text", "bad"), ("WiDtH", "-1")],
+            [("width", "840"), ("WiDtH", "850")],
+        ] {
+            item.props = Some(Props::from_wire(props));
+            assert_eq!(file.apply(&item).unwrap_err().code(), Code::InvalidValue);
+        }
+    }
+}
