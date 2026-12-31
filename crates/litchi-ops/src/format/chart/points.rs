@@ -26,6 +26,10 @@ pub(super) const fn row(i: usize) -> (FormatKey, PropSpec) {
     (FormatKey::Detail(i as u8), PropSpec::new(NAMES[i], ty))
 }
 
+pub(super) fn fill(key: FormatKey) -> bool {
+    matches!(key, FormatKey::Detail(i) if i < SERIES && i % 4 == 0)
+}
+
 fn position(i: u8) -> usize {
     usize::from(i.saturating_sub(SERIES))
 }

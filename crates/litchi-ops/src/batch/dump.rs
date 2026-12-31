@@ -1995,7 +1995,10 @@ fn paragraph(
         if out.embedded.unseen != 0
             && let Some(p) = node.as_docx()
         {
-            p.dump_charts(&mut |chart| {
+            p.dump_charts(&mut |chart,moved| {
+                if moved {
+                    out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump places the chart at the end of {path} instead of its original position")));
+                }
                 out.embedded.unseen = out.embedded.unseen.saturating_sub(1);
                 // Story imports restore the original positions of the
                 // paragraphs they carry before the charts are added.

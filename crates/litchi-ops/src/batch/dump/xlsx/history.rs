@@ -557,6 +557,18 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                             .filter(|(k, _)| k.as_str().ends_with(".values"))
                             .count();
                         more += 12 * 1024 + 1024 * series + 32 * len;
+                        // Each value painted by a rule writes a point shape
+                        // with a fill, inversion flag and any series outline.
+                        if props.get(Key::wire("colorrule")).is_some() {
+                            for (k, v) in delta {
+                                if k.as_str().ends_with(".values")
+                                    && let Some(text) = v.as_text()
+                                {
+                                    more += 1024
+                                        * (1 + memchr::memchr_iter(b',', text.as_bytes()).count());
+                                }
+                            }
+                        }
                         // The target value occurs once in the command and
                         // once per category in the literal line series.
                         if let Some(line) = props

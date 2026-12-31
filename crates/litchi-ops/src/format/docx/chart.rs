@@ -530,20 +530,24 @@ fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
 }
 
 impl Node<'_> {
-    pub(crate) fn dump_charts(&self, emit: &mut dyn FnMut(shared::dump::Embedded)) {
+    pub(crate) fn dump_charts(&self, emit: &mut dyn FnMut(shared::dump::Embedded, bool)) {
         let Value::Paragraph { paragraph, block } = &self.value else {
             return;
         };
-        if !block
-            .indexed()
-            .is_ok_and(|b| memchr::memmem::find(b.xml_bytes(), b"chart").is_some())
-        {
+        let Ok(block) = block.indexed() else {
             return;
-        }
+        };
+        let xml = block.xml_bytes();
+        let Some(at) = memchr::memmem::find(xml, b"chart") else {
+            return;
+        };
+        // The chart add command places a new inline run at the end.
+        let followed = memchr::memmem::find(&xml[at..], b":t>").is_some()
+            || memchr::memmem::find(&xml[at..], b":t ").is_some();
         if let Ok(charts) = paragraph.charts() {
             for frame in charts {
                 if let Some(chart) = self.dump_chart(&frame) {
-                    emit(chart);
+                    emit(chart, followed || !frame.is_inline());
                 }
             }
         }

@@ -40,7 +40,7 @@ pub(super) fn parse(
 }
 
 pub(super) fn conflicts(requested: &[FormatKey], key: FormatKey) -> crate::Result<()> {
-    let point = |k: FormatKey| matches!(k,FormatKey::Detail(i) if i<24 && i%4==0);
+    let point = super::points::fill;
     if (key == FormatKey::ColorRule && requested.iter().copied().any(point))
         || (point(key) && requested.contains(&FormatKey::ColorRule))
     {
