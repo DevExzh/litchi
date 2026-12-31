@@ -5,7 +5,7 @@ use crate::names::{Definition, Scope};
 
 pub(super) struct Binding<'a> {
     before: Option<&'a Definition>,
-    after: Option<&'a Definition>,
+    after: Option<usize>,
     catalog: &'a mut [Definition],
 }
 
@@ -23,23 +23,22 @@ pub(crate) fn definitions(
     // renaming them. Only follow an individual change of identity.
     let (before, after) = match old.len().cmp(&new.len()) {
         std::cmp::Ordering::Equal if old.get(at + 1..) == new.get(at + 1..) => {
-            (old.get(at), new.get(at).cloned())
+            (old.get(at), Some(at))
         },
         std::cmp::Ordering::Greater if old.get(at + 1..) == new.get(at..) => (old.get(at), None),
-        std::cmp::Ordering::Less if old.get(at..) == new.get(at + 1..) => {
-            (None, new.get(at).cloned())
-        },
+        std::cmp::Ordering::Less if old.get(at..) == new.get(at + 1..) => (None, Some(at)),
         _ => return Ok(None),
     };
     let binding = Binding {
         before,
-        after: after.as_ref(),
+        after,
         catalog: new,
     };
     super::changes::refresh_with(package, &[], None, usize::MAX, Some(binding))
 }
 
 impl Results<'_> {
+    #[inline(never)]
     pub(super) fn rebind(
         &mut self,
         grid: &Grid<'_>,
@@ -58,7 +57,7 @@ impl Results<'_> {
             .before
             .and_then(|d| self.names.get(&(sheet(d), d.name().to_lowercase())))
             .copied();
-        let new = change.after;
+        let new = change.after.and_then(|i| change.catalog.get(i));
         let rename = change
             .before
             .zip(new)

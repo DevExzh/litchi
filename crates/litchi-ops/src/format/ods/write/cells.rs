@@ -617,7 +617,7 @@ fn cell_changes(
     file: &Ods,
     targets: &[Target],
     assignments: &CellAssignments,
-    styles: &BTreeMap<Option<&str>, Option<String>>,
+    styles: &[(Option<&str>, Option<String>)],
     limits: &SemanticLimits,
 ) -> Result<BTreeMap<u32, BTreeMap<(u32, u32), Cell>>> {
     let sheets = file.worksheets()?;
@@ -641,7 +641,10 @@ fn cell_changes(
                 None
             } else {
                 let base = typed::base(file, assignments, existing, sheet, row, column)?;
-                styles.get(&base).and_then(Option::as_ref)
+                styles
+                    .binary_search_by_key(&base, |pair| pair.0)
+                    .ok()
+                    .and_then(|i| styles[i].1.as_ref())
             };
             let number = if assignments.number.is_some()
                 && !match typed::requested_text(assignments) {
@@ -764,7 +767,7 @@ pub(super) fn set_cells(
     }
     let mut staged = None;
     let mut splice = false;
-    let mut styles = BTreeMap::new();
+    let mut styles: Vec<(Option<&str>, Option<String>)> = Vec::new();
     if !assignments.format.is_empty() {
         // Resolve each distinct original base once, including inherited row
         // and column styles. None means this base already has the requested values.
@@ -775,13 +778,13 @@ pub(super) fn set_cells(
             for (r, c) in coords {
                 let cell = rows.cell(data, r as usize, c as usize);
                 let base = typed::base(file, &assignments, cell, sheet, r, c)?;
-                let std::collections::btree_map::Entry::Vacant(entry) = styles.entry(base) else {
+                let Err(slot) = styles.binary_search_by_key(&base, |pair| pair.0) else {
                     continue;
                 };
                 let current = base.and_then(|name| file.cell_formats(name)?.resolve(name));
                 let Some(format) = formatting::Format::prepare(&assignments.format, current)?
                 else {
-                    entry.insert(None);
+                    styles.insert(slot, (base, None));
                     continue;
                 };
                 splice = format.extended;
@@ -805,7 +808,7 @@ pub(super) fn set_cells(
                             .map_or(key, |(k, _)| k.as_str());
                         odf_leaf(e, Code::UnsupportedProperty).with_property_wire(wire)
                     })?;
-                entry.insert(Some(name));
+                styles.insert(slot, (base, Some(name)));
             }
         }
     }
@@ -841,8 +844,7 @@ pub(super) fn set_cells(
         && assignments.formula.is_none()
         && !assignments.clear
         && assignments.merge.is_none()
-        && styles.len() == 1
-        && let Some(Some(name)) = styles.values().next()
+        && let [(_, Some(name))] = styles.as_slice()
         && let [target] = targets
     {
         let (sheet, rect) = match *target {

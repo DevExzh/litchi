@@ -360,6 +360,7 @@ impl Numbers {
     }
 }
 
+#[inline(never)]
 pub(super) fn extras(out: &mut Out, book: &crate::format::ods::Ods) {
     use crate::{Code, ElementKind, Error, format::workbook::Label};
     use litchi_ods::names::Definition;

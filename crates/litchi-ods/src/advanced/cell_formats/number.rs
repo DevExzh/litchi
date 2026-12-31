@@ -62,13 +62,6 @@ pub(super) fn data_markup(name: &str, code: &str) -> litchi_core::Result<String>
         "@" => Ok(format!(
             r#"<number:text-style xmlns:number="{NUMBER}" xmlns:style="{STYLE}" style:name="{name}"><number:text-content/></number:text-style>"#
         )),
-        "yyyy-mm-dd" => super::super::data_style_markup(&DataStyleNode::Date { name }),
-        "yyyy-mm-dd hh:mm:ss" => {
-            let mut date = super::super::data_style_markup(&DataStyleNode::Date { name })?;
-            date.insert_str(date.len() - "</number:date-style>".len(),
-                r#"<number:text xml:space="preserve"> </number:text><number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long"/>"#);
-            Ok(date)
-        },
         "hh:mm:ss" => super::super::data_style_markup(&DataStyleNode::Time {
             name,
             decimal_places: 0,

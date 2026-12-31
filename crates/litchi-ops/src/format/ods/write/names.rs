@@ -4,6 +4,7 @@ use super::super::spec::{NAME_WRITE_TABLE, NameSetter};
 use super::{Code, Ods, Operation, Props, Result, Scalar, formula, leaf, range_address, refusal};
 use litchi_ods::model::names::{Definition, Expression, Range, Scope};
 
+#[cold]
 pub(super) fn definition(
     file: &Ods,
     current: Option<&Definition>,

@@ -487,6 +487,7 @@ fn same_bindings(
 /// Direct pictures stay at the same address when their anchor line
 /// disappears. Reinsert the original frames before unused images are
 /// pruned, after all reference changes have been applied to the grid.
+#[inline(never)]
 pub(in crate::advanced::sheet_features) fn reanchor(
     old: (&str, &[Span], usize),
     sheet: &str,
