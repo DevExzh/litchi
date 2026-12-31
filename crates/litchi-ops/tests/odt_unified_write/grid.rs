@@ -89,6 +89,7 @@ fn row_copy_and_move_keep_content_once_per_copy() {
     );
     assert_eq!(text(&moved, &format!("{SECOND}/tc[1]")), "E");
     assert_eq!(text(&moved, &format!("{last}/tc[3]")), "D");
+    assert!(flat_xml(&moved).contains(r#"<text:p text:style-name="Default"/></table:table-cell>"#));
     let dup = reopen(&moved.add(TABLE, NewNode::copy_from(ROW)).unwrap().file);
     assert_eq!(text(&dup, "/body/tbl[1]/tr[4]/tc[1]"), "A B");
     assert_eq!(dup.query("/body/tbl[1]/tr").unwrap().count(), 4);

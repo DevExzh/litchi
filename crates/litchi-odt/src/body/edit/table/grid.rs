@@ -44,7 +44,8 @@ impl BodyEdits {
                 ));
             },
         };
-        if matches!(edit,GridEdit::Move{from,to}|GridEdit::MoveRow{from,to} if from==to) {
+        if matches!(edit, GridEdit::Move { from, to } | GridEdit::MoveRow { from, to } if from == to)
+        {
             return Ok(());
         }
         if self.grid.is_some() {
@@ -216,11 +217,9 @@ fn spans(rows: &mut [Row<'_>], removed: &mut [bool]) -> Result<()> {
                 if first != NodeId::BODY {
                     check_placeholder(node(rows[y].source.body(), first)?)?;
                 }
-                rows[y].slots[x].source = if std::mem::take(&mut removed[owner.index()]) {
-                    owner
-                } else {
-                    NodeId::BODY
-                };
+                if std::mem::take(&mut removed[owner.index()]) {
+                    rows[y].slots[x].source = owner;
+                }
             }
             if height > rows[y].repeat && rows[y].repeat > 1 {
                 return Err(grid_error());
@@ -389,13 +388,6 @@ pub(in crate::body::edit) fn apply(
         }
         write_row(&row, dest, edits, proofs, out, moves)?;
     }
-    // The row fragments already include cache edits in nested tables.
-    edits.nodes.retain(|&id, edit| {
-        !edit.stale
-            || !body
-                .node(NodeId(id))
-                .is_some_and(|c| table.range().contains(&c.range().start))
-    });
     Ok(())
 }
 
@@ -509,16 +501,28 @@ fn write_row(
                     );
                 }
             }
+            // When the merge is cut, expose the placeholder's own formatting
+            // and empty paragraphs. Only the element's name changes.
+            let expose = slot.width > 0 && cell.kind() == Kind::CoveredCell;
+            if expose {
+                tag = tag.replacen("covered-table-cell", "table-cell", 1);
+            }
             if !row.copy {
                 moves.copied(&cell.content_range(), out.len(), offset + tag.len());
             }
             if stale.is_some() {
                 tag.push_str(&xml[start..]);
                 Fragment::markup(tag.into_bytes())?
-            } else if pending.is_empty() {
+            } else if pending.is_empty() && (!expose || cell.is_empty_element()) {
                 proofs.cell(cell, tag)?
             } else {
                 let mut nested = Vec::new();
+                if expose {
+                    nested.push((
+                        cell.content_range().end..cell.range().end,
+                        Fragment::end_tag(super::super::end_tag(&tag).into_bytes())?,
+                    ));
+                }
                 for change in pending {
                     nested.push((change.range, Fragment::markup(change.bytes.into_bytes())?));
                 }
@@ -564,6 +568,17 @@ fn columns(table: Node<'_>, width: usize, edit: GridEdit, out: &mut Vec<Splice>)
     let mut ranges = Vec::new();
     let mut slots = Vec::new();
     for (name, range) in direct_children(content)? {
+        if matches!(
+            p.resolve(name.as_bytes()),
+            Some((
+                Ns::Table,
+                b"table-columns" | b"table-header-columns" | b"table-column-group"
+            ))
+        ) {
+            return Err(unsupported(
+                "ungroup the column declarations in Writer before changing this grid",
+            ));
+        }
         if !p.is(name.as_bytes(), Ns::Table, "table-column") {
             continue;
         }
@@ -577,8 +592,7 @@ fn columns(table: Node<'_>, width: usize, edit: GridEdit, out: &mut Vec<Splice>)
         slots.resize(slots.len() + repeats, ranges.len());
         ranges.push(range);
     }
-    if slots.is_empty() && matches!(edit, GridEdit::Insert(_)) && !content.contains("table-column")
-    {
+    if slots.is_empty() && matches!(edit, GridEdit::Insert(_)) {
         let at = table.content_range().start;
         let mut tag = String::new();
         p.tag(&mut tag, "<", Ns::Table, "table-column", "");

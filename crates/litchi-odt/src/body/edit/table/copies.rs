@@ -8,14 +8,15 @@ use std::ops::Range;
 #[derive(Default)]
 pub(in crate::body::edit) struct Copies {
     part: Option<XmlSourcePart>,
-    fragments: Vec<(Range<usize>, Fragment)>,
+    positions: Vec<(usize, usize)>,
+    fragments: Vec<Fragment>,
 }
 
 impl Copies {
     pub(in crate::body::edit) fn new(part: XmlSourcePart) -> Self {
         Self {
             part: Some(part),
-            fragments: Vec::new(),
+            ..Self::default()
         }
     }
     pub(super) fn copy(
@@ -52,25 +53,33 @@ impl Copies {
         let bytes = std::str::from_utf8(fragment.bytes())
             .map_err(|_| super::rows::grid_error())?
             .to_owned();
-        self.fragments.push((at, fragment));
+        self.positions.push((position(&at), self.fragments.len()));
+        self.fragments.push(fragment);
         Ok(bytes)
     }
     pub(in crate::body::edit) fn source(&mut self) -> Option<XmlSourcePart> {
-        self.fragments
-            .sort_unstable_by_key(|(at, _)| std::cmp::Reverse((at.start, at.end)));
+        self.positions.sort_unstable();
+        self.positions.reverse();
         self.part.take()
     }
     pub(in crate::body::edit) fn fragment(&mut self, splice: Splice) -> Result<Fragment> {
-        while self
-            .fragments
-            .last()
-            .is_some_and(|(at, _)| (at.start, at.end) <= (splice.range.start, splice.range.end))
-        {
-            let (at, source) = self.fragments.pop().expect("checked source");
-            if at == splice.range && source.bytes() == splice.bytes.as_bytes() {
-                return Ok(source);
+        let key = position(&splice.range);
+        while let Some(&(pos, i)) = self.positions.last() {
+            if pos > key {
+                break;
+            }
+            self.positions.pop();
+            let source = &mut self.fragments[i];
+            if pos == key && source.bytes() == splice.bytes.as_bytes() {
+                return Ok(std::mem::replace(source, Fragment::deletion()));
             }
         }
         classify(splice.bytes, splice.start_tag)
     }
+}
+
+// A non-overlapping publication permits an insertion and a replacement
+// at the same byte. The low bit puts the insertion first.
+fn position(range: &Range<usize>) -> usize {
+    range.start * 2 + usize::from(!range.is_empty())
 }

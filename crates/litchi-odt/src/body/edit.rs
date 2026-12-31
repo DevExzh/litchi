@@ -2127,6 +2127,13 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
+        // Grid fragments already include the stale results of nested tables.
+        if edit.stale
+            && let Some((table, _, _)) = edits.grid
+            && node(body, table)?.range().contains(&target.range().start)
+        {
+            continue;
+        }
         if edit.update_merges {
             table::rows::repair(
                 target,
