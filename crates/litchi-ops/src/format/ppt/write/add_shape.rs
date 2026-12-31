@@ -104,7 +104,9 @@ impl Drawing {
     ) -> Result<Self> {
         let slide = parent
             .slide()
-            .filter(|_| parent.element() == Kind::Slide)
+            .filter(|_| {
+                parent.element() == Kind::Slide || page.is_none() && parent.element() == Kind::Group
+            })
             .ok_or_else(|| {
                 Error::new(Code::UnsupportedType, "PPT shapes require a slide parent")
                     .with_format(FileFormat::Ppt)
@@ -455,7 +457,7 @@ pub(super) fn add_shape(
 ) -> Result<(WriteCommit, Path)> {
     admit_structural_targets(1, limits)?;
     let mut fonts = NewFonts::default();
-    let drawing = Drawing::prepare(
+    let mut drawing = Drawing::prepare(
         file,
         parent,
         node.kind_name(),
@@ -467,13 +469,81 @@ pub(super) fn add_shape(
     )?;
     let (slide, element) = (drawing.slide, drawing.element);
     let mut at = 0;
+    let mut added = 0;
+    let group = parent
+        .shape_item()
+        .filter(|_| parent.element() == Kind::Group);
+    let mut position = 0;
+    if group.is_some() {
+        let len = parent
+            .shape()
+            .and_then(|s| s.as_group())
+            .ok_or_else(|| unsupported_target("missing PPT group"))?
+            .children()
+            .len();
+        position = drawing.order.take().map_or(len, Position::get);
+        if position > len {
+            return Err(super::text::authored_key(
+                invalid_geometry("choose a position among the group members")
+                    .with_property_wire("zorder"),
+                node.props(),
+            ));
+        }
+    }
     let native = stage_structural(file, 1 + fonts.len(), limits, |edit| {
         fonts.stage(edit)?;
         at = drawing.stage(edit)?;
+        if let Some(group) = group {
+            added = edit.nest_drawing(
+                super::NativeTarget::new(slide, Position::new(at)),
+                &group.path,
+                position,
+            )?;
+        }
         Ok(())
     })
     .map_err(|e| super::connector::annotate(e, node.props()))?;
     let commit = finish_commit(file, native, limits)?;
+    if let Some(group) = group {
+        let missing = || {
+            unsupported_target(
+                "the added PPT drawing did not reopen at the requested group position",
+            )
+        };
+        let page = commit
+            .after
+            .reader()?
+            .slide_at(slide.get())?
+            .ok_or_else(missing)?;
+        let mut level = page.shapes()?;
+        for &i in group.path.iter() {
+            level = level
+                .get(i)
+                .and_then(|s| s.as_group())
+                .ok_or_else(missing)?
+                .children();
+        }
+        if level
+            .get(position)
+            .is_none_or(|s| s.id() != added || children::physical_kind(s) != Some(element))
+        {
+            return Err(missing());
+        }
+        let ordinal = level[..position]
+            .iter()
+            .filter(|s| children::physical_kind(s) == Some(element))
+            .count();
+        let step = crate::node::PathStep::at(element.name(), Position::new(ordinal)).to_step();
+        let path = Path::from_steps(
+            parent
+                .steps()
+                .iter()
+                .cloned()
+                .map(|s| s.to_step())
+                .chain([step]),
+        );
+        return Ok((commit, path));
+    }
     let page = Page::read(&commit.after, slide)?;
     if matches!(element, Kind::Connector | Kind::Picture)
         && page.shapes.get(at).is_none_or(|s| s.0 != Some(element))

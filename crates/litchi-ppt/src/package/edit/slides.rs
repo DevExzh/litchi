@@ -536,3 +536,22 @@ impl Edit {
         })
     }
 }
+
+impl Edit {
+    /// Move a newly appended slide drawing into a group at a zero-based
+    /// sibling position, returning the drawing ID. The path starts on the
+    /// slide and selects successive groups by zero-based drawing position.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing group, an invalid position or a drawing that is
+    /// not the last sibling on the slide.
+    pub fn nest_drawing(
+        &mut self,
+        drawing: super::Target,
+        groups: &[usize],
+        at: usize,
+    ) -> Result<u32> {
+        self.stage(1, |tx| tx.nest_drawing(drawing, groups, at))
+    }
+}

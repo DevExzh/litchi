@@ -302,14 +302,15 @@ impl Transaction {
         let page = reader.slide_at(pos)?.ok_or_else(unsupported)?;
         use crate::shapes::ShapeEnum;
         let shapes = page.shapes()?;
-        let media = shapes
-            .iter()
-            .any(|s| s.id() == id && s.as_media_frame().is_some());
-        let Some(shape) = shapes.iter().find(|s| s.id() == id) else {
-            return Err(unsupported());
+        let mut parents = Vec::new();
+        let shape = if let Some(shape) = shapes.iter().find(|s| s.id() == id) {
+            shape
+        } else {
+            group::member::find(shapes, id, &mut parents).ok_or_else(unsupported)?
         };
+        let media = shape.as_media_frame().is_some();
         let grouped = matches!(shape, ShapeEnum::Group(_) | ShapeEnum::Table(_));
-        if promote && shape.as_group().is_none() {
+        if promote && (!parents.is_empty() || shape.as_group().is_none()) {
             return Err(fixed("select a group directly on the slide"));
         }
         let art = if promote {
@@ -362,7 +363,9 @@ impl Transaction {
             };
             let old = without_playback.as_deref().unwrap_or(old);
             let mut removed = BTreeSet::new();
-            let next = if grouped {
+            let next = if !parents.is_empty() {
+                group::member::remove(&page, old, &parents, id, &mut removed, view.snapshot.limits)?
+            } else if grouped {
                 without_group(old, id, view.snapshot.limits, &mut removed, parent)?
             } else {
                 removed.insert(id);
@@ -543,7 +546,7 @@ fn without_group(
         if wire::record_type(record)? == 0xf003 && super::stacking::identity(record)?.0 == id {
             if let Some(group) = promote {
                 removed.insert(id);
-                group::promote(record, group, &mut out)?;
+                group::promote(record, group, None, &mut out)?;
                 continue;
             }
             records::inspect_shape_atoms(record, limits, |sp| {
