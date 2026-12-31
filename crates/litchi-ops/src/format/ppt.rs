@@ -189,16 +189,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "add",
-            element: "notes",
-            context: "notes-page",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Supply one nonempty text line without surrounding whitespace",
-        reason: "Adding notes requires a notes master, so start with a presentation that has one and use set for existing notes.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "remove",
             element: "notes",
             context: "notes-page",

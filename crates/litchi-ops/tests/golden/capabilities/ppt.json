@@ -5116,15 +5116,6 @@
     },
     {
       "subject": "operation",
-      "verb": "add",
-      "element": "notes",
-      "context": "notes-page",
-      "code": "unsupported_capability",
-      "followUp": "Supply one nonempty text line without surrounding whitespace",
-      "reason": "Adding notes requires a notes master, so start with a presentation that has one and use set for existing notes."
-    },
-    {
-      "subject": "operation",
       "verb": "remove",
       "element": "notes",
       "context": "notes-page",

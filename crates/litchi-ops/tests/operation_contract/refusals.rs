@@ -210,7 +210,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             element,
             &["duplicateFrom=1", "title=Copy"],
         ),
-        ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(
             &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
             s,

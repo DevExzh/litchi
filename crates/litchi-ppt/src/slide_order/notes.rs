@@ -14,7 +14,7 @@ use std::{
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "notes",
-        reason: "a notes page requires unique slide and notes references and an existing notes master",
+        reason: "check the slide and notes references in PowerPoint and use set for an existing page",
     })
 }
 
@@ -326,9 +326,6 @@ impl Transaction {
                     )
                     .into());
                 }
-                if reader.masters()?.notes().is_none() {
-                    return Err(unsupported());
-                }
                 let persist = super::next_persist_id(
                     &self.allocation_base,
                     &self.working,
@@ -355,15 +352,64 @@ impl Transaction {
         }
         let mut updated = update_list(document, id, persist, text.is_some())?;
         if let Some(value) = text {
-            let allocation = blank::allocate(&self.working, &self.inserted_records)?;
-            let record = page_record(projected.slide_id(), value, allocation)?;
-            let inserted = BTreeMap::from([(persist, record)]);
+            let masters = reader.masters()?;
+            let inserted = if masters.notes().is_some() {
+                let allocation = blank::allocate(&self.working, &self.inserted_records)?;
+                BTreeMap::from([(
+                    persist,
+                    page_record(projected.slide_id(), value, allocation)?,
+                )])
+            } else {
+                let main = masters.main().first().ok_or_else(unsupported)?;
+                let dimensions = reader.document_atom()?.ok_or_else(unsupported)?;
+                let scheme = main
+                    .record()
+                    .children
+                    .iter()
+                    .find(|r| {
+                        r.record_type_raw == crate::writer::notes::record_type::COLOR_SCHEME_ATOM
+                            && r.instance == 1
+                            && r.data.len() == 32
+                    })
+                    .ok_or_else(unsupported)?;
+                let mut allocations = blank::Allocator::new(&self.working, &self.inserted_records)?;
+                let mut build = |reference: u32, flags: u32, body| -> Result<Vec<u8>> {
+                    let a = allocations.next()?;
+                    let fields = [reference, flags].map(u32::to_le_bytes).concat();
+                    let atom = wire::encode(T::NotesAtom as u16, 1, 0, &fields)?;
+                    let drawing = crate::writer::master_drawing::notes::drawing(
+                        &dimensions,
+                        a.drawing_id,
+                        a.spid_base,
+                        body,
+                    )?;
+                    let colors = wire::encode(scheme.record_type_raw, 0, 1, &scheme.data)?;
+                    Ok(wire::container(
+                        T::Notes as u16,
+                        0,
+                        &[atom, drawing, colors],
+                    )?)
+                };
+                let page = build(projected.slide_id(), 7, Some(value))?;
+                let mut records = BTreeMap::from([(persist, page)]);
+                let master =
+                    super::next_persist_id(&self.allocation_base, &self.working, &records)?;
+                records.insert(master, build(main.identity().master_id(), 2, None)?);
+                let path = &[T::DocumentAtom as u16];
+                let atom = blank::find_nested(&updated, path)?.ok_or_else(unsupported)?;
+                let mut data = wire::payload(atom)?.to_vec();
+                data[24..28].copy_from_slice(&master.to_le_bytes());
+                updated = blank::replace_nested(&updated, path, &data)?;
+                records
+            };
             updated = blank::register_inserted_drawings(&updated, &inserted)?;
-            changes.push(Rewrite {
-                owner: Owner::Persist(persist),
-                before: Arc::from([]),
-                after: Arc::from(inserted.into_values().next().ok_or_else(unsupported)?),
-            });
+            for (pid, record) in inserted {
+                changes.push(Rewrite {
+                    owner: Owner::Persist(pid),
+                    before: Arc::from([]),
+                    after: record.into(),
+                });
+            }
         }
         let mut data = wire::payload(atom)?.to_vec();
         data[16..20].copy_from_slice(&if text.is_some() { id } else { 0 }.to_le_bytes());
