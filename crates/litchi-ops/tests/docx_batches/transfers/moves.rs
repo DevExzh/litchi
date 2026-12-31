@@ -1,0 +1,172 @@
+//! Moving a block takes its resources and leaves the other stories intact.
+use super::{BatchMode, check, content, items, open, parts};
+
+fn setup() -> litchi_ops::File {
+    open(false).batch(items(r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1,"data":"inside"}},
+        {"command":"add","parent":"/","type":"header","props":{"text":"header"}},
+        {"command":"add","parent":"/","type":"footer","props":{"text":"footer"}},
+        {"command":"add","parent":"/body/p[2]","type":"footnote","props":{"text":"note"}},
+        {"command":"add","parent":"/body/p[2]","type":"endnote","props":{"text":"end"}},
+        {"command":"add","parent":"/body","type":"textbox","props":{"text":"box"}}
+    ]"#), BatchMode::Atomic).unwrap().into_file()
+}
+
+#[test]
+fn blocks_cross_stories_with_exact_undo_and_redo() {
+    let file = setup();
+    for dest in [
+        "/header[1]",
+        "/footer[1]",
+        "/footnote[1]",
+        "/endnote[1]",
+        "/body/textbox[1]",
+    ] {
+        let moved = check(
+            &file,
+            &format!(
+                r#"[
+          {{"command":"move","path":"/body/p[1]","to":"{dest}","props":{{"align":"center"}}}},
+          {{"command":"move","path":"/body/tbl[1]","before":"{dest}/p[2]"}}
+        ]"#
+            ),
+        );
+        assert_eq!(
+            content(&moved, &format!("{dest}/p[2]")),
+            "FIRST_PRIVATEtail"
+        );
+        assert_eq!(
+            content(&moved, &format!("{dest}/tbl[1]/tr[1]/tc[1]/p[1]")),
+            "inside"
+        );
+        assert_eq!(content(&moved, "/body/p[1]"), "second");
+        let back = check(
+            &moved,
+            &format!(
+                r#"[
+          {{"command":"move","path":"{dest}/tbl[1]","to":"/body"}},
+          {{"command":"move","path":"{dest}/p[2]","to":"/body/tbl[1]/tr[1]/tc[1]","index":0}}
+        ]"#
+            ),
+        );
+        assert_eq!(
+            content(&back, "/body/tbl[1]/tr[1]/tc[1]/p[1]"),
+            "FIRST_PRIVATEtail"
+        );
+    }
+}
+
+#[test]
+fn only_the_last_use_releases_a_picture_and_a_link() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-visual-objects.docx")
+            .as_slice(),
+    )
+    .unwrap();
+    let file = file.batch(items(r#"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"title"}},
+        {"command":"add","parent":"/body/p[3]","type":"hyperlink","props":{"text":"site","url":"https://example.org/target"}},
+        {"command":"add","parent":"/body","from":"/body/p[3]"}
+    ]"#), BatchMode::Atomic).unwrap().into_file();
+    let moved = check(
+        &file,
+        r#"[{"command":"move","path":"/body/p[3]","to":"/header[1]"}]"#,
+    );
+    let a = parts(&moved);
+    let links = |a: &[u8]| {
+        String::from_utf8(a.to_vec())
+            .unwrap()
+            .matches("example.org/target")
+            .count()
+    };
+    assert_eq!(links(&a["word/_rels/document.xml.rels"]), 1);
+    assert_eq!(links(&a["word/_rels/header1.xml.rels"]), 1);
+    let back = check(
+        &moved,
+        r#"[{"command":"move","path":"/header[1]/p[2]","to":"/body"}]"#,
+    );
+    if let Some(rels) = parts(&back).get("word/_rels/header1.xml.rels") {
+        let xml = std::str::from_utf8(rels).unwrap();
+        assert!(!xml.contains("<Relationship "), "{xml}");
+    }
+    assert_eq!(back.query("hyperlink[url~=target]").unwrap().count(), 2);
+}
+
+#[test]
+fn whole_bookmarks_travel_and_partial_bookmarks_stay_at_the_cut() {
+    use super::super::{XML, bytes_with_xml, main_document_xml};
+    let xml = XML
+        .replace(
+            "<w:body>",
+            r#"<w:body><w:bookmarkStart w:name="whole" w:id="7"/>"#,
+        )
+        .replace("<!--between-->", r#"<w:bookmarkEnd w:id="7"/>"#)
+        .replace(
+            "FIRST_PRIVATE</w:t></w:r>",
+            r#"FIRST_PRIVATE</w:t></w:r><w:bookmarkStart w:id="8" w:name="partial"/>"#,
+        )
+        .replace("<w:sectPr/>", r#"<w:bookmarkEnd w:id="8"/><w:sectPr/>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let moved = check(
+        &file,
+        r#"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"title"}},
+        {"command":"move","path":"/body/p[1]","to":"/header[1]"}
+    ]"#,
+    );
+    let header = &parts(&moved)["word/header1.xml"];
+    let header = std::str::from_utf8(header).unwrap();
+    assert!(header.contains("whole") && header.contains("bookmarkEnd"));
+    assert!(!header.contains("partial"));
+    let body = main_document_xml(&moved);
+    assert!(!body.contains("whole"));
+    assert!(body.contains("partial") && body.contains("bookmarkEnd"));
+}
+
+#[test]
+fn cutting_note_text_leaves_its_number_and_a_reusable_paragraph() {
+    let file = setup();
+    let moved = check(
+        &file,
+        r#"[
+        {"command":"move","path":"/footnote[1]/p[1]","to":"/header[1]"},
+        {"command":"move","path":"/endnote[1]/p[1]","to":"/footer[1]"}
+    ]"#,
+    );
+    let archive = parts(&moved);
+    for (label, dest, text) in [("footnote", "header", "note"), ("endnote", "footer", "end")] {
+        let marker = format!("{label}Ref");
+        assert!(
+            std::str::from_utf8(&archive[&format!("word/{label}s.xml")])
+                .unwrap()
+                .contains(&marker)
+        );
+        assert!(
+            !std::str::from_utf8(&archive[&format!("word/{dest}1.xml")])
+                .unwrap()
+                .contains(&marker)
+        );
+        assert_eq!(content(&moved, &format!("/{dest}[1]/p[2]")), text);
+    }
+}
+
+#[test]
+fn a_block_control_travels_intact_but_tracking_refuses_the_move() {
+    let source = setup().batch(items(r#"[{"command":"add","parent":"/body","type":"sdt","props":{"type":"richText","text":"control","tag":"tag"}}]"#), BatchMode::Atomic).unwrap().into_file();
+    let cmd = r#"[{"command":"move","path":"/body/sdt[1]","to":"/footer[1]"}]"#;
+    let moved = check(&source, cmd);
+    assert_eq!(content(&moved, "/footer[1]/sdt[1]/p[1]"), "control");
+    assert_eq!(
+        super::layout_value(&moved, "/footer[1]/sdt[1]", "tag").as_deref(),
+        Some("tag")
+    );
+    let tracked = source
+        .batch(
+            items(r#"[{"command":"set","path":"/","props":{"trackChanges":true}}]"#),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let e = tracked.apply(&items(cmd)[0]).unwrap_err();
+    assert!(e.message().contains("Track Changes"), "{e}");
+}

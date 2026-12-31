@@ -136,6 +136,8 @@ enum Role {
 pub(super) struct Copy<'a> {
     donor: &'a Owner,
     receiver: &'a Owner,
+    pub(super) moving: bool,
+    pub(super) note_text: bool,
     pub(super) ids: Option<Reserved>,
     pub(super) control: Option<i32>,
     pub(super) graph: Option<litchi_docx::opc::Edit>,
@@ -147,6 +149,8 @@ impl<'a> Copy<'a> {
         Self {
             donor,
             receiver,
+            moving: false,
+            note_text: false,
             ids: None,
             control: None,
             graph: None,
@@ -273,11 +277,15 @@ impl<'a> Copy<'a> {
                     b"commentReference" | b"commentRangeStart" | b"commentRangeEnd"
                         if !matches!(self.receiver, Owner::Main) =>
                     {
-                        return Err(refusal("copy the comment into the main document"));
+                        return Err(refusal(if self.moving {
+                            "Word drops comments outside the main story. Keep the comment in the body or a body table"
+                        } else {
+                            "copy the comment into the main document"
+                        }));
                     },
                     // Word leaves bookmark names and both ends of every range
                     // on the original, even if the copy includes just one end.
-                    b"bookmarkStart" | b"bookmarkEnd" => {
+                    b"bookmarkStart" | b"bookmarkEnd" if !self.moving => {
                         if opening {
                             reader
                                 .read_to_end(tag.name())
@@ -286,6 +294,16 @@ impl<'a> Copy<'a> {
                         copy.extend_from_slice(&source[from..start]);
                         from = reader.buffer_position() as usize;
                         continue;
+                    },
+                    b"footnoteRef" | b"endnoteRef" if self.moving => {
+                        return Err(refusal(
+                            "keep the note number in a separate run at the start of the note",
+                        ));
+                    },
+                    b"moveFrom" | b"moveTo" | b"moveFromRangeStart" | b"moveToRangeStart"
+                        if self.moving =>
+                    {
+                        return Err(refusal("accept or reject the tracked move in Word first"));
                     },
                     b"sectPr" | b"fldChar" | b"dataBinding" => {
                         return Err(refusal(
@@ -367,6 +385,16 @@ impl<'a> Copy<'a> {
                     },
                     _ => continue,
                 };
+                // A cut keeps every identity. Only a relationship leaving
+                // its owning part needs a new local identifier.
+                if self.moving {
+                    match role {
+                        Role::Relationship if self.donor.part() != self.receiver.part() => {},
+                        // A numbered paragraph remains in the note.
+                        Role::Paragraph | Role::Text if self.note_text => {},
+                        _ => continue,
+                    }
+                }
                 let value = transfer::value(&attr, &reader)?;
                 let pair = (alternate != 0
                     && !matches!(role, Role::Note | Role::Shape | Role::Chain | Role::Style))

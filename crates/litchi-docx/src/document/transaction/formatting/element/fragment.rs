@@ -120,6 +120,79 @@ impl Snapshot {
         Ok(range)
     }
 
+    /// Resolve a whole block leaving this story and check whether a
+    /// paragraph must remain to keep a cell, control or story usable.
+    ///
+    /// # Errors
+    /// Refuses partial ranges, section breaks or an invalid block.
+    #[doc(hidden)]
+    pub fn cut_slot(&self, path: &ElementPath) -> Result<(Range<usize>, bool, usize)> {
+        let (parent, step) = path.split_last().ok_or_else(not_found)?;
+        let range = self.copy_range(path)?;
+        paragraph_dependencies(
+            &self.xml_bytes()[range.clone()],
+            &bindings_at(self.xml_bytes(), range.start)?,
+        )
+        .refuse(Removal::Move)
+        .map_err(refused(step.position()))?;
+        let (children, local) = container_children(self, &parent)?;
+        let child = children
+            .index_of(step.local(), step.position())
+            .ok_or_else(not_found)?;
+        let before = children.children[..child].iter().rev().find_map(|c| {
+            c.2.as_deref()
+                .filter(|k| matches!(*k, b"p" | b"tbl" | b"sdt" | b"customXml"))
+        });
+        let after = children.children[child + 1..].iter().find_map(|c| {
+            c.2.as_deref()
+                .filter(|k| matches!(*k, b"p" | b"tbl" | b"sdt" | b"customXml"))
+        });
+        let keep = before.is_none() && after.is_none()
+            || local == b"tc" && after.is_none() && before != Some(b"p")
+            || before == Some(b"tbl") && after == Some(b"tbl");
+        Ok((range, keep, child))
+    }
+
+    /// The number at the start of a note stays when its text is cut.
+    /// Return the range of its run relative to the paragraph.
+    ///
+    /// # Errors
+    /// Refuses a number sharing its run with editable content.
+    #[doc(hidden)]
+    pub fn note_label(&self, path: &ElementPath) -> Result<Option<Range<usize>>> {
+        let span = self.element_range(path)?;
+        let xml = self.xml_bytes();
+        let labels: &[&[u8]] = &[b"footnoteRef", b"endnoteRef"];
+        if !crate::part_scan::holds_any(&xml[span.clone()], labels)? {
+            return Ok(None);
+        }
+        let (paragraph, _) = container_children(self, path)?;
+        let Some((start, end, Some(name))) = paragraph
+            .children
+            .iter()
+            .find(|c| c.2.as_deref() != Some(b"pPr"))
+        else {
+            return Err(super::refusal(Refusal::ComplexContent));
+        };
+        if name != b"r" {
+            return Err(super::refusal(Refusal::ComplexContent));
+        }
+        let run = super::element_children(&xml[*start..*end], b"r", &bindings_at(xml, *start)?)?;
+        let mut children = run
+            .children
+            .iter()
+            .filter(|c| c.2.as_deref() != Some(b"rPr"));
+        if !children
+            .next()
+            .and_then(|c| c.2.as_deref())
+            .is_some_and(|k| labels.contains(&k))
+            || children.next().is_some()
+        {
+            return Err(super::refusal(Refusal::ComplexContent));
+        }
+        Ok(Some(start - span.start..end - span.start))
+    }
+
     /// Resolve the insertion offset, sibling ordinal and table separators
     /// in the receiving story.
     ///

@@ -13,6 +13,7 @@ use litchi_docx::document::{Edit, Snapshot, raw::Tree};
 use litchi_opc::PackURI;
 use std::sync::Arc;
 
+#[derive(PartialEq, Eq)]
 pub(super) enum Owner {
     Main,
     Box(u32),
@@ -30,6 +31,16 @@ impl Owner {
                 .ok_or_else(|| refusal("choose a text box with a unique drawing identifier"))?;
             return Ok(Self::Box(id));
         }
+        if node
+            .address
+            .steps()
+            .iter()
+            .any(|step| step.kind == Kind::Comment)
+        {
+            return Err(refusal(
+                "keep this paragraph in the comment. Choose a block outside the comments part",
+            ));
+        }
         let Some(key) = picture::story_of(node)? else {
             return Ok(Self::Main);
         };
@@ -45,6 +56,19 @@ impl Owner {
             Self::Part(_, name) => Some(name),
             _ => None,
         }
+    }
+
+    pub(super) fn note_label(
+        &self,
+        snapshot: &Snapshot,
+        path: &ElementPath,
+    ) -> Result<Option<std::ops::Range<usize>>> {
+        if matches!(self, Self::Part(StoryKey::Note(..), _))
+            && matches!(path.steps(), [ElementStep::Paragraph(_)])
+        {
+            return Ok(snapshot.note_label(path)?);
+        }
+        Ok(None)
     }
 
     pub(super) fn path(&self, node: &Node<'_>) -> Result<ElementPath> {
@@ -67,6 +91,15 @@ impl Owner {
 
     fn edit(&self, doc: &Docx, apply: &mut dyn FnMut(&mut Tree) -> Result<()>) -> Result<Edit> {
         let mut edit = doc.property_package()?.edit()?;
+        self.stage(&mut edit, apply)?;
+        Ok(edit)
+    }
+
+    pub(super) fn stage(
+        &self,
+        edit: &mut Edit,
+        apply: &mut dyn FnMut(&mut Tree) -> Result<()>,
+    ) -> Result<()> {
         match self {
             Self::Main => unreachable!(),
             Self::Part(key, _) => edit.edit_story(story::target(key), apply)?,
@@ -87,7 +120,31 @@ impl Owner {
                 result?;
             },
         }
-        Ok(edit)
+        Ok(())
+    }
+
+    pub(super) fn collect(
+        &self,
+        doc: &Docx,
+        edit: &Edit,
+        stories: &mut Vec<StoryEdit>,
+    ) -> Result<()> {
+        if let Self::Part(_, name) = self
+            && !stories.iter().any(|s| &s.name == name)
+        {
+            let missing = || refusal("restore the missing story in Word");
+            let before = doc
+                .property_package()?
+                .part_xml(name.as_str())?
+                .ok_or_else(missing)?;
+            let after = edit.part_payload(name.as_str())?.ok_or_else(missing)?;
+            stories.push(StoryEdit {
+                name: name.clone(),
+                before,
+                after,
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn source(&self, doc: &Docx, main: &Snapshot) -> Result<Snapshot> {
@@ -113,7 +170,11 @@ pub(super) struct Paste<'a> {
 }
 
 impl Paste<'_> {
-    fn insert(&mut self, snapshot: &Snapshot, repeat: bool) -> Result<(Arc<Vec<u8>>, Position)> {
+    pub(super) fn insert(
+        &mut self,
+        snapshot: &Snapshot,
+        repeat: bool,
+    ) -> Result<(Arc<Vec<u8>>, Position)> {
         let (at, raw, [left, right]) = snapshot.paste_slot(self.step, self.parent, self.anchor)?;
         if let Some(scope) = self.scope {
             let dest = litchi_ooxml_common::mce::InScopeNamespaces::at_offset(
@@ -169,19 +230,7 @@ impl Paste<'_> {
             *tree = Tree::from_xml(Arc::unwrap_or_clone(xml), tree.limits())?;
             Ok(())
         })?;
-        if let Owner::Part(_, name) = owner {
-            let missing = || refusal("restore the missing story in Word");
-            let before = doc
-                .property_package()?
-                .part_xml(name.as_str())?
-                .ok_or_else(missing)?;
-            let after = edit.part_payload(name.as_str())?.ok_or_else(missing)?;
-            stories.push(StoryEdit {
-                name: name.clone(),
-                before,
-                after,
-            });
-        }
+        owner.collect(doc, &edit, stories)?;
         Ok((
             edit.projected()?.shared_xml()?,
             position.ok_or_else(|| refusal("the selected story has no content"))?,

@@ -487,6 +487,9 @@ impl Docx {
     ) -> Result<Commit> {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let node = resolve_path(self, &path)?;
+        if let Some(commit) = self.move_story(&editor, &node, &placement, snapshot_budget)? {
+            return Ok(commit);
+        }
         if let Some(cut) = cut::Cut::prepare(
             self,
             &editor,
