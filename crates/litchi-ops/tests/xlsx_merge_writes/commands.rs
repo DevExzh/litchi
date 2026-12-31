@@ -298,3 +298,87 @@ fn protected_merge_and_unmerge_fail_even_in_warning_mode() {
         assert_eq!(book.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn empty_anchor_preserves_the_first_filled_cell_in_row_order() {
+    let sparse = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/C2", props! {Key::wire("value") => "only"})
+        .unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let item = set(
+        "/Sheet1/A1:C2",
+        Props::new()
+            .with(Key::wire("MeRgE"), true)
+            .with(Key::wire("font.bold"), true),
+    );
+    let result = sparse.apply_with(item, &options).unwrap();
+    let [warning] = &*result.value().warnings else {
+        panic!("expected a merge refusal")
+    };
+    assert_eq!(warning.property_wire(), Some("MeRgE"));
+    assert!(warning.message().contains("C2"));
+    assert_eq!(text(result.file(), "/Sheet1/C2"), "only");
+    assert_eq!(
+        cell_property(result.file(), CELL_A1, "font.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(cell_property(result.file(), CELL_A1, "merge"), None);
+    let book = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set(CELL_A1, props! {Key::wire("font.bold") => true})
+        .unwrap()
+        .set("/Sheet1/A2", props! {Key::wire("value") => "later"})
+        .unwrap()
+        .set(CELL_B1, props! {Key::wire("formula") => "D1*2"})
+        .unwrap()
+        .set(CELL_D1, props! {Key::wire("value") => 4})
+        .unwrap();
+    let before = book.to_bytes().unwrap();
+    for item in [
+        merge(RANGE_A1_B2, true),
+        set(SHEET, Props::new().with(Key::wire("MeRgE"), "D1:E1,A1:B2")),
+        set(
+            CELL_D1,
+            Props::new()
+                .with(Key::wire("merge"), "A1:B2")
+                .with(Key::wire("value"), "other"),
+        ),
+    ] {
+        let error = book.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(
+            error.message().contains("B1") && error.message().contains("A1"),
+            "{error}"
+        );
+    }
+    assert_eq!(book.to_bytes().unwrap(), before);
+    for props in [
+        Props::new()
+            .with(Key::wire("merge"), "A1:B2")
+            .with(Key::wire("value"), "title"),
+        Props::new()
+            .with(Key::wire("value"), "title")
+            .with(Key::wire("merge"), "A1:B2"),
+    ] {
+        let changed = book.apply(set(CELL_A1, props)).unwrap();
+        assert_eq!(text(changed.file(), CELL_A1), "title");
+        assert_eq!(
+            cell_property(changed.file(), CELL_A1, "merge").as_deref(),
+            Some("A1:B2")
+        );
+    }
+    let filled = book
+        .set(CELL_A1, props! {Key::wire("value") => "title"})
+        .unwrap();
+    let clear = set(
+        CELL_A1,
+        Props::new()
+            .with(Key::wire("merge"), "A1:B2")
+            .with(Key::wire("clear"), true),
+    );
+    assert_eq!(
+        filled.apply(clear).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+}

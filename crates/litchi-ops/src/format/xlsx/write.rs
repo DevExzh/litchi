@@ -592,6 +592,19 @@ impl PreparedCells {
         self.operation.payload.is_some()
     }
 
+    /// Whether a replacement fills its cell. Style and type edits use the original cell.
+    pub(super) fn replacement_fills_cell(&self) -> Option<bool> {
+        match self.operation.payload.as_ref()? {
+            CellOperation::Clear => Some(false),
+            CellOperation::Set(xlsx::Content::Value(xlsx::Value::Text(s))) => {
+                Some(!s.as_str().is_empty())
+            },
+            CellOperation::Set(_) => Some(true),
+            CellOperation::Rich(rich) => Some(rich.runs().iter().any(|r| !r.text().is_empty())),
+            CellOperation::Retype(_) => None,
+        }
+    }
+
     pub(super) fn target_count(&self) -> usize {
         self.targets.len()
     }

@@ -484,6 +484,10 @@ saves the workbook and exits 9. Cell formatting stays in place.
 In Rust, use `File::apply` to receive the warning. Direct `File::set` and
 `Edit::set` calls require the other cells to be empty.
 
+If the top-left cell is empty and another cell holds data, the command
+names the first filled cell in row order. Move that cell to the top left
+in Excel first, or set a value on the top-left cell in the merge command.
+
 Set `merge=false` on the exact range to unmerge it. A command can also
 select any single cell in the merge. A partially overlapping range fails
 with the address to select. Use `merge=sweep` to unmerge all ranges fully

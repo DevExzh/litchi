@@ -154,6 +154,7 @@ pub(super) fn try_set_merge(
         let source = file.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         let dropped = apply_merge_targets(
+            &source,
             &mut edit,
             &resolved,
             prepared_cells.as_ref(),
@@ -337,6 +338,13 @@ fn resolve_targets<'a>(
 }
 
 impl ResolvedTargets<'_> {
+    fn selects_cell(&self, sheet: usize, address: xlsx::Address) -> bool {
+        self.family == Some(TargetFamily::Range)
+            || self
+                .selected
+                .contains(&SelectedNode::Cell { sheet, address })
+    }
+
     fn consume(&mut self, node: Node<'_>) -> Result<()> {
         let family = match node.element() {
             super::spec::Kind::Range => TargetFamily::Range,
@@ -639,6 +647,7 @@ fn loss_message(file: &Xlsx, dropped: &[(MergeTarget, xlsx::Address)]) -> String
 }
 
 fn apply_merge_targets(
+    source: &xlsx::Package,
     edit: &mut xlsx::workbook::Edit,
     resolved: &ResolvedTargets<'_>,
     cells: Option<&PreparedCells>,
@@ -648,6 +657,7 @@ fn apply_merge_targets(
     let targets = &resolved.targets;
     let mut count = targets.len();
     let mut dropped = Vec::new();
+    let replacement = cells.and_then(PreparedCells::replacement_fills_cell);
     let mut index = 0;
     while index < targets.len() {
         let sheet = targets[index].sheet;
@@ -663,16 +673,22 @@ fn apply_merge_targets(
             // retain the native refusal when another cell contains data.
             let range = target.range;
             if resolved.command && resolved.mode.adds() {
+                let anchor = range.start();
+                let assigned = replacement.filter(|_| resolved.selects_cell(sheet, anchor));
+                let mut filled = assigned.unwrap_or(false);
                 // add_ranges pins this grid. Never expand an empty rectangle.
                 for (address, cell) in resolved.grids[&sheet].cells(range)? {
-                    if address == range.start() || !super::node::has_content(cell) {
+                    if !super::node::has_content(cell) {
+                        continue;
+                    }
+                    let nonempty = matches!(cell, xlsx::Cell::Formula(_))
+                        || !super::node::display_text(cell).is_empty();
+                    if address == anchor {
+                        filled = assigned.unwrap_or(nonempty);
                         continue;
                     }
                     if let Some(cells) = cells
-                        && (resolved.family == Some(TargetFamily::Range)
-                            || resolved
-                                .selected
-                                .contains(&SelectedNode::Cell { sheet, address }))
+                        && resolved.selects_cell(sheet, address)
                     {
                         // Let an explicit payload read the original value. A
                         // nonempty result conflicts with the merge at commit.
@@ -688,6 +704,35 @@ fn apply_merge_targets(
                             resolved.sheet_positions.len(),
                             resolved.limits,
                         )?;
+                    }
+                    if !filled && nonempty {
+                        // Excel moves this first value and retargets incoming references.
+                        // A cell transfer here would translate the formula instead.
+                        let tab = source
+                            .workbook_ref()
+                            .sheet(sheet)?
+                            .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?;
+                        if tab
+                            .protection()?
+                            .sheet_protection()
+                            .is_some_and(|p| p.sheet_locked())
+                        {
+                            return Err(Error::new(
+                                Code::DocumentProtected,
+                                "the worksheet is protected",
+                            )
+                            .with_format(FileFormat::Xlsx));
+                        }
+                        return Err(property_error(
+                            Error::new(
+                                Code::UnsupportedProperty,
+                                format!(
+                                    "Merging {}!{range} would leave {anchor} empty. Move {address} to {anchor} in Excel first.",
+                                    tab.name()
+                                ),
+                            ),
+                            merge,
+                        ));
                     }
                     dropped.try_reserve(1).map_err(allocation)?;
                     worksheet
