@@ -451,6 +451,11 @@ impl Edit {
             stream::u16_at(payload, 8),
         )?;
         stream::splice(&mut candidate, r.start, end, &[])?;
+        crate::cell_values::InputChange::Name {
+            definition: None,
+            renamed: None,
+        }
+        .invalidate(&mut candidate)?;
         self.step()?;
         self.stream = candidate;
         Ok(())
@@ -546,6 +551,7 @@ impl Edit {
         }
         let old_name_end = name_end(&payload, usize::from(payload[3]), 14)?;
         let mut candidate = self.stream.clone();
+        let mut changed = false;
         if let Some(formula) = formula {
             let old_end = old_name_end + usize::from(stream::u16_at(&payload, 4));
             let auxiliaries = payload[10..14]
@@ -573,6 +579,7 @@ impl Edit {
             let size = u16::try_from(tokens.len())
                 .map_err(|_| invalid("defined-name formula exceeds the BIFF8 limit"))?;
             payload[4..6].copy_from_slice(&size.to_le_bytes());
+            changed = payload[old_name_end..old_end] != tokens;
             payload.splice(old_name_end..old_end, tokens);
         }
         if let Some((count, text)) = &encoded {
@@ -656,6 +663,13 @@ impl Edit {
         } else {
             let at = append_position(&globals)?;
             stream::splice(&mut candidate, at, at, &bytes)?;
+        }
+        if changed || name.is_some() || old_scope != itab {
+            crate::cell_values::InputChange::Name {
+                definition: record_index.filter(|_| changed || old_scope != itab),
+                renamed: record_index.filter(|_| name.is_some() || old_scope != itab),
+            }
+            .invalidate(&mut candidate)?;
         }
         self.step()?;
         self.stream = candidate;

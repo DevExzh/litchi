@@ -403,6 +403,9 @@ pub(super) fn properties(
     root: &super::Node<'_>,
     file: &crate::format::rtf::Rtf,
 ) -> crate::Result<()> {
+    if let Some(warning) = file.equation_warning() {
+        out.warnings.push(warning);
+    }
     let mut props = out.props(root, ElementKind::Document, super::Command::Set, &[])?;
     let mut omitted = crate::format::rtf::write::metadata::filter_replay(file, &mut props);
     let limits = SemanticLimits::default();

@@ -2,11 +2,13 @@
 //! shift. Their semantic inverse also needs the old FormulaValue, calculation
 //! bit and any String records, since it normally just removes the inserted line.
 
+mod strings;
 mod writes;
 use super::*;
+use crate::cell_values::result_history;
 use crate::cell_values::{Snapshot, parse_reference, record_group};
-use litchi_core::patch::PatchOperation;
-pub(in crate::cell_values) use writes::formula_observer;
+pub(crate) use writes::InputChange;
+pub(in crate::cell_values) use writes::{certify_cleared, formula_observer};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(in crate::cell_values) struct Caches {
@@ -15,6 +17,7 @@ pub(in crate::cell_values) struct Caches {
     entries: BTreeMap<(usize, Reference), Vec<u8>>,
     tables: Vec<(usize, Reference, bool)>,
     fixed: Vec<usize>,
+    strings: Vec<std::ops::Range<usize>>,
 }
 
 #[derive(Default)]
@@ -44,6 +47,11 @@ pub(in crate::cell_values) fn updates<'a>(
         }
     })) {
         for (&(sheet, cell), bytes) in &caches.entries {
+            let bytes = if bytes.is_empty() {
+                &crate::records::PENDING_RESULT[..]
+            } else {
+                bytes
+            };
             updates.entry(sheet).or_default().cells.insert(cell, bytes);
         }
         for &(sheet, cell, flag) in &caches.tables {
@@ -162,8 +170,11 @@ impl Scan {
             if matches!(rec.kind, ARRAY | SHARED_FORMULA) {
                 let at = if rec.kind == ARRAY { 14 } else { 10 };
                 let len = usize::from(binary::read_u16_le_at(p, at - 2)?);
-                if let Some(tokens) = p.get(at..at + len) {
-                    self.results.scan(tokens, xti, self.band);
+                if p.get(at..at + len)
+                    .and_then(|tokens| self.results.scan(tokens, xti, self.band))
+                    .is_none()
+                {
+                    self.results.unknown();
                 }
             }
         }
@@ -198,25 +209,25 @@ impl Caches {
         &self,
         forward: &mut BTreeMap<String, serde_json::Value>,
         inverse: &mut BTreeMap<String, serde_json::Value>,
-    ) {
-        for (target, data) in [(forward, &self.forward), (inverse, &self.inverse)] {
-            if !data.is_empty() {
-                target.insert("formula_results".into(), record_group::encode_patch(data));
-            }
-        }
+        blobs: &mut result_history::Bundles,
+    ) -> Result<()> {
+        result_history::write(forward, &self.forward, &mut blobs.forward)?;
+        result_history::write(inverse, &self.inverse, &mut blobs.inverse)
     }
 
     pub(in crate::cell_values::structural) fn prepare(
         source: &Snapshot,
         scan: Scan,
         sheet: Option<usize>,
-        restore: Option<&PatchOperation>,
+        restore: Option<result_history::Restore<'_>>,
         records: &[RawRecord],
         bounds: &[BoundSheet],
     ) -> Result<Self> {
         let mut plan = Self::default();
-        if let Some(field) = restore.and_then(|op| op.preconditions.get("formula_results")) {
-            plan.forward = record_group::decode_patch(field)?;
+        if let Some((op, blobs)) = restore
+            && let Some(field) = op.preconditions.get("formula_results")
+        {
+            plan.forward = result_history::read(field, blobs)?;
         }
         let Scan {
             mut results,
@@ -233,6 +244,23 @@ impl Caches {
             };
             target.workbook_index
         });
+        // Older writers also invalidated coordinate-only readers such as
+        // ROWS. Include their saved cells even if today's graph skips them.
+        if !plan.forward.is_empty() {
+            let mut saved = plan.forward.as_slice();
+            while !saved.is_empty() {
+                let header = saved.first_chunk::<8>().ok_or_else(stale)?;
+                if header[7] == 0x92 {
+                    saved = &saved[8..];
+                    continue;
+                }
+                let tab = u32::from_le_bytes([header[3], header[4], header[5], header[6]]);
+                let sheet = bounds.get(tab as usize).ok_or_else(stale)?;
+                let row = u16::from_le_bytes([header[1], header[2]]);
+                results.restore(sheet.position as usize, row, header[0]);
+                restore_value(&mut saved)?;
+            }
+        }
         let order = std::mem::take(&mut results.tab_order);
         let invalid = results.affected(band);
         if plan.forward.is_empty() && invalid.is_empty() {
@@ -240,7 +268,7 @@ impl Caches {
         }
         // A translated range may now look pinned. Its edge history
         // restores both endpoints, so it has no result to restore.
-        let restoring_edges = restore.is_some_and(|op| {
+        let restoring_edges = restore.is_some_and(|(op, _)| {
             op.preconditions.contains_key("sheet_edges")
                 || op.preconditions.contains_key("workbook_edges")
         });
@@ -288,7 +316,7 @@ impl Caches {
             let empty = if rec.kind == TABLE {
                 p[6] & 1 != 0
             } else {
-                p[6..14] == results::empty() && p[14] & 1 != 0
+                crate::records::formula_is_pending(p)
             };
             if !plan.forward.is_empty() || !empty {
                 let slot = if plan.forward.is_empty() {
@@ -311,7 +339,7 @@ impl Caches {
             // Earlier inverses without this tag leave the owner untouched.
             const TABLE_FLAG: u64 = 0x92 << 56;
             if rec.kind == TABLE {
-                if plan.forward.is_empty() {
+                if !empty {
                     plan.inverse
                         .extend_from_slice(&(key(to) | TABLE_FLAG).to_le_bytes());
                     plan.tables.push((sheet, cell, true));
@@ -329,26 +357,41 @@ impl Caches {
             if !saved && (empty || restoring_edges) {
                 continue;
             }
-            let value = if plan.forward.is_empty() {
+            // Older inverses may have saved only a subset of the results
+            // we now follow. Clear the others just as for a forward edit.
+            let value = if !saved {
                 let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
                 save(&mut plan.inverse, key(to), &p[6..15], string);
-                if tab.is_none() && string.is_empty() {
+                if tab.is_none() {
                     plan.fixed.push(rec.start);
+                    if let Some(range) = results::string_records(records, i) {
+                        plan.strings.push(range);
+                    }
                 }
-                let mut value = results::empty().to_vec();
-                value.push(1);
-                value
+                Vec::new()
             } else {
-                if !saved || !empty {
+                let restored = restore_value(&mut input)?;
+                // Only an explicit saved inverse identifies the old,
+                // untagged placeholder at this address.
+                let legacy = p[6..14] == [3, 0, 0, 0, 0, 0, 0xff, 0xff] && p[14] & 1 != 0;
+                if !empty && !legacy {
+                    let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
+                    if restored[..8] == p[6..14]
+                        && restored[8] == p[14] & 1
+                        && restored[9..] == *string
+                    {
+                        continue;
+                    }
                     return Err(stale());
                 }
-                restore_value(&mut input)?
+                restored
             };
             plan.entries.insert((sheet, cell), value);
         }
         if !input.is_empty() {
             return Err(stale());
         }
+        plan.strings.sort_unstable_by_key(|r| r.start);
         Ok(plan)
     }
 }
@@ -458,4 +501,54 @@ fn numeric_writes_use_the_original_formula_offsets_without_rebuilding_rows() {
     let reader = changed.package().reader_ref().unwrap();
     assert!(reader.xls_worksheet(0).unwrap().data_tables()[1].always_calc());
     assert_eq!(ROW_PASSES.get(), 0);
+}
+
+#[test]
+fn clearing_a_text_result_carries_the_cell_index_and_relocates_later_fields() {
+    use std::sync::Arc;
+    let mut builder = crate::Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    let after = builder.add_worksheet("After").unwrap();
+    builder.write_number(data, 0, 0, 1.).unwrap();
+    builder.write_formula(data, 0, 1, "A1&1").unwrap();
+    builder.write_number(data, 1, 0, 7.).unwrap();
+    builder.write_number(after, 0, 0, 3.).unwrap();
+    let mut edit = builder.build().unwrap().edit().unwrap();
+    edit.set_value(
+        0,
+        Reference::new(0, 1).unwrap(),
+        Value::FormulaCache(crate::cell_values::FormulaCache::String("11".into())),
+    )
+    .unwrap();
+    let source = edit.commit().unwrap().into_package().cell_values().unwrap();
+    let mut edit = source.edit();
+    edit.set_number("Data".into(), Reference::new(0, 0).unwrap(), 2.)
+        .unwrap();
+    ROW_PASSES.set(0);
+    let changed = edit.commit().unwrap();
+    let current = changed.package();
+    assert_eq!(ROW_PASSES.get(), 0);
+    for (a, b) in source.inner.sheets.iter().zip(&current.inner.sheets) {
+        assert!(Arc::ptr_eq(&a.cell_index, &b.cell_index));
+    }
+    let mut edit = current.edit();
+    for (sheet, row) in [("Data", 1), ("After", 0)] {
+        edit.set_number(sheet.into(), Reference::new(row, 0).unwrap(), 9.)
+            .unwrap();
+    }
+    let next = edit.commit().unwrap();
+    let reopened = crate::Package::from_bytes(next.package().bytes())
+        .unwrap()
+        .cell_values()
+        .unwrap();
+    for (sheet, row) in [("Data", 1), ("After", 0)] {
+        let s = reopened.worksheet(sheet.into()).unwrap().unwrap();
+        assert_eq!(
+            s.cell(Reference::new(row, 0).unwrap())
+                .unwrap()
+                .unwrap()
+                .value(),
+            &Value::Number(9.)
+        );
+    }
 }

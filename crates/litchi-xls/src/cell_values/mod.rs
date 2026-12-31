@@ -26,13 +26,16 @@ mod groups;
 mod layout;
 mod patch_size;
 mod rename;
+mod result_history;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
 pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
 pub(crate) use rename::LinkSpellings;
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
-pub(crate) use structural::{Band, references_name_from, shift_cells, write_run_strings};
+pub(crate) use structural::{
+    Band, InputChange, references_name_from, shift_cells, write_run_strings,
+};
 mod tabs;
 
 pub use format::FormatChange;
@@ -700,7 +703,12 @@ impl NumericTargetVerification<'_> {
         require_public_worksheet_coverage(workbook, &self.source.inner.sheets)?;
         require_unprotected_workbook(workbook)?;
         require_macro_free_workbook(workbook)?;
-        let _ = carry_fixed_numeric_inventory(self.source, target_workbook_stream, self.changes)?;
+        let _ = carry_fixed_numeric_inventory(
+            self.source,
+            target_workbook_stream,
+            self.changes,
+            Vec::new(),
+        )?;
         verify_public_numeric_readback(workbook, self.source, self.changes)
     }
 }
@@ -723,7 +731,7 @@ struct Inner {
     xf_records: Arc<Vec<Vec<u8>>>,
     normal_xf: StyleIndex,
     sheets: Vec<SheetData>,
-    observes_formulas: bool,
+    has_results: bool,
     source_policy: SourcePolicyFacts,
     /// Signed sources are read through the private, read-only probe.  The
     /// marker never authorizes changed publication; it only lets a final
@@ -994,9 +1002,8 @@ impl Snapshot {
     ) -> Result<Self> {
         let source_version = fresh_snapshot_source_version();
 
-        let mut observes_formulas = false;
-        let (mut sheets, xf_records) =
-            parse_workbook_stream(&workbook_stream, &mut observes_formulas)?;
+        let mut has_results = false;
+        let (mut sheets, xf_records) = parse_workbook_stream(&workbook_stream, &mut has_results)?;
         // A full semantic open catches cross-stream and workbook-global
         // dependencies before the narrower source-offset inventory is kept.
         // The legacy reader intentionally skips some malformed optional sheet
@@ -1046,7 +1053,7 @@ impl Snapshot {
                 xf_records: Arc::new(xf_records),
                 normal_xf,
                 sheets,
-                observes_formulas,
+                has_results,
                 source_policy,
                 signed,
                 published: None,
@@ -1060,11 +1067,18 @@ impl Snapshot {
         package: ObjectPackage,
         source_snapshot: &Self,
         changes: &[Change],
+        cleared: Vec<usize>,
+        carried: Option<Vec<SheetData>>,
     ) -> Result<Self> {
         let workbook_stream = package
             .stream_shared(&source_snapshot.inner.workbook_path)
             .ok_or_else(|| Error::InvalidData("selected XLS Workbook stream disappeared".into()))?;
-        let sheets = carry_fixed_numeric_inventory(source_snapshot, &workbook_stream, changes)?;
+        let sheets = match carried {
+            Some(sheets) => sheets,
+            None => {
+                carry_fixed_numeric_inventory(source_snapshot, &workbook_stream, changes, cleared)?
+            },
+        };
         let source = package.source_shared();
 
         // Keep the complete public reader as an independent validation owner.
@@ -1096,7 +1110,7 @@ impl Snapshot {
                 xf_records: Arc::clone(&source_snapshot.inner.xf_records),
                 normal_xf: source_snapshot.inner.normal_xf,
                 sheets,
-                observes_formulas: source_snapshot.inner.observes_formulas,
+                has_results: source_snapshot.inner.has_results,
                 source_policy,
                 signed: source_snapshot.inner.signed,
                 published: None,
@@ -1134,7 +1148,7 @@ impl Snapshot {
                 xf_records: Arc::clone(&inner.xf_records),
                 normal_xf: inner.normal_xf,
                 sheets: inner.sheets.clone(),
-                observes_formulas: inner.observes_formulas,
+                has_results: inner.has_results,
                 source_policy: inner.source_policy,
                 signed: inner.signed,
                 published: inner.published.clone(),
@@ -1975,7 +1989,7 @@ pub(crate) struct Edit {
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
     formula_links: Option<Box<crate::sheet_features::edit::CellLinks>>,
-    restore_results: Option<Box<PatchOperation>>,
+    restore_results: Option<Box<(PatchOperation, BlobBundle)>>,
 }
 
 /// Hash index of one immutable source SST, for exact text membership.
@@ -4467,7 +4481,7 @@ impl Edit {
         start: u16,
         count: u16,
         insert: bool,
-        restore: Option<&PatchOperation>,
+        restore: Option<result_history::Restore<'_>>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4507,7 +4521,7 @@ impl Edit {
         start: u8,
         count: u8,
         insert: bool,
-        restore: Option<&PatchOperation>,
+        restore: Option<result_history::Restore<'_>>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4790,7 +4804,7 @@ impl Edit {
         if let Some(change) = self.tab_change {
             return commit_tab_change(self.source, *change);
         }
-        let caches = structural::Caches::for_writes(&self, None)?;
+        let mut caches = structural::Caches::for_writes(&self, None)?;
         self.finish_groups(&caches)?;
         let fixed_cells = self
             .changes
@@ -4873,8 +4887,8 @@ impl Edit {
         // A fixed numeric commit carries the source inventory and may only
         // change the number fields. Other edits can relocate the SST now
         // that the fixed fields have been written at their source offsets.
-        let fixed_numeric = fixed_cells != 0
-            && caches.is_empty()
+        let mut fixed_numeric = fixed_cells != 0
+            && caches.fits_in_place()
             && self.structural_changes.is_empty()
             && self.resource_changes.is_empty()
             && layout.is_empty()
@@ -4901,12 +4915,33 @@ impl Edit {
                     .map(|entry| entry.cell.storage);
                 before == Some(Storage::LabelSst) || change.storage == Storage::LabelSst
             });
+        let mut carried = None;
+        if fixed_numeric && caches.has_strings() {
+            caches.clear_in_place(&mut workbook_bytes);
+            let mut sheets = carry_fixed_numeric_inventory(
+                &self.source,
+                &workbook_bytes,
+                &self.changes,
+                caches.offsets(),
+            )?;
+            if caches
+                .compact(&self.source, &mut workbook_bytes, &mut sheets)
+                .is_some()
+            {
+                carried = Some(sheets);
+            } else {
+                fixed_numeric = false;
+            }
+        }
         if !self.structural_changes.is_empty()
             || !self.resource_changes.is_empty()
             || !layout.is_empty()
             || fixed_sst_change
-            || (!caches.is_empty()
-                && (repaired.is_some() || !caches.clear_in_place(&mut workbook_bytes)))
+            || (carried.is_none()
+                && !caches.is_empty()
+                && (repaired.is_some()
+                    || caches.has_strings()
+                    || !caches.clear_in_place(&mut workbook_bytes)))
         {
             workbook_bytes = structural::apply(
                 workbook_bytes,
@@ -4988,6 +5023,17 @@ impl Edit {
             return Err(Error::Signed);
         }
 
+        // Only a moved line is compared with its saved results below.
+        let cleared = if self.structural_changes.iter().any(|change| {
+            matches!(
+                change,
+                StructuralChange::Rows { .. } | StructuralChange::Columns { .. }
+            )
+        }) {
+            Vec::new()
+        } else {
+            std::mem::take(&mut caches).into_fixed()
+        };
         let workbook: Arc<[u8]> = Arc::from(workbook_bytes);
         // Candidate admission must retain both profiles accepted by the
         // immutable source owner.  The CFB profile is part of the source
@@ -5004,7 +5050,13 @@ impl Edit {
         editor.put_stream_shared(&self.source.inner.workbook_path, workbook)?;
         let package = editor.commit()?.into_package();
         let snapshot = if fixed_numeric {
-            Snapshot::from_fixed_numeric_package_editor(package, &self.source, &self.changes)?
+            Snapshot::from_fixed_numeric_package_editor(
+                package,
+                &self.source,
+                &self.changes,
+                cleared,
+                carried,
+            )?
         } else {
             Snapshot::open_package(package, None, self.source.inner.external_link_limits)?
         };
@@ -6023,6 +6075,7 @@ impl SemanticPatch {
     ) -> Result<Self> {
         patch_size::check_texts(snapshot, changes, structural_changes, resource_changes)?;
         let limits = semantic_patch_limits();
+        let mut history = result_history::Bundles::new();
         let mut operations = Vec::new();
         operations
             .try_reserve(
@@ -6092,6 +6145,7 @@ impl SemanticPatch {
                 resource_changes,
                 limits,
                 &mut operations,
+                &mut history,
             )?;
         }
         for change in resource_changes {
@@ -6110,7 +6164,7 @@ impl SemanticPatch {
                 )
             })
         {
-            caches.attach(pair);
+            caches.attach(pair, &mut history)?;
         }
         operations.sort_by(|left, right| {
             semantic_operation_order(left.forward())
@@ -6118,17 +6172,7 @@ impl SemanticPatch {
                 .then_with(|| left.forward().target.cmp(&right.forward().target))
                 .then_with(|| left.forward().op.cmp(&right.forward().op))
         });
-        let blobs = BlobBundle::new(limits.blobs());
-        let reverse_blobs = BlobBundle::new(limits.blobs());
-        let inner = CorePatch::<Reversible>::new(
-            limits,
-            "litchi-xls.cell-values",
-            operations,
-            blobs,
-            reverse_blobs,
-        )
-        .map_err(patch_error)?;
-        Ok(Self { inner })
+        history.finish(operations)
     }
 
     fn from_tab_change(change: &tabs::TabChange) -> Result<Self> {
@@ -6225,17 +6269,9 @@ impl SemanticPatch {
         };
         let mut pair =
             ReversibleOperation::new(forward.map_err(patch_error)?, inverse.map_err(patch_error)?);
-        change.caches.attach(&mut pair);
-        let operations = vec![pair];
-        let inner = CorePatch::<Reversible>::new(
-            limits,
-            "litchi-xls.cell-values",
-            operations,
-            BlobBundle::new(limits.blobs()),
-            BlobBundle::new(limits.blobs()),
-        )
-        .map_err(patch_error)?;
-        Ok(Self { inner })
+        let mut history = result_history::Bundles::new();
+        change.caches.attach(&mut pair, &mut history)?;
+        history.finish(vec![pair])
     }
 
     /// Parses canonical deterministic JSON under the XLS cell-patch bounds.
@@ -6244,9 +6280,11 @@ impl SemanticPatch {
     ///
     /// Returns a bounded wire, canonicality, schema, or operation error.
     pub fn from_deterministic_json(bytes: &[u8]) -> Result<Self> {
-        let inner =
-            CorePatch::<Reversible>::from_deterministic_json(bytes, semantic_patch_limits())
-                .map_err(patch_error)?;
+        let inner = CorePatch::<Reversible>::from_deterministic_json(
+            bytes,
+            result_history::read_limits(bytes),
+        )
+        .map_err(patch_error)?;
         if inner.format() != "litchi-xls.cell-values" {
             return Err(Error::InvalidData(
                 "durable patch has the wrong format namespace".into(),
@@ -6314,7 +6352,13 @@ impl SemanticPatch {
         let mut transaction = source.edit();
         let mut sheet_names = semantic_sheet_names(source);
         for operation in self.inner.operations() {
-            apply_semantic_operation(source, &mut transaction, operation, &mut sheet_names)?;
+            apply_semantic_operation(
+                source,
+                &mut transaction,
+                operation,
+                self.inner.blobs(),
+                &mut sheet_names,
+            )?;
         }
         Ok(transaction)
     }
@@ -6350,9 +6394,13 @@ impl SemanticPatch {
         let mut transaction = target.edit();
         let mut sheet_names = semantic_sheet_names(target);
         for operation in self.inner.operations() {
-            if let Err(error) =
-                apply_semantic_operation(target, &mut transaction, operation, &mut sheet_names)
-            {
+            if let Err(error) = apply_semantic_operation(
+                target,
+                &mut transaction,
+                operation,
+                self.inner.blobs(),
+                &mut sheet_names,
+            ) {
                 refusals.push(TransferRefusal {
                     target: operation.target.clone(),
                     reason: error.to_string(),
@@ -6502,6 +6550,7 @@ fn append_structural_semantic(
     resources: &[ResourceChange],
     limits: PatchLimits,
     operations: &mut Vec<ReversibleOperation>,
+    results: &mut result_history::Bundles,
 ) -> Result<()> {
     let sheet_data = &snapshot.inner.sheets[operation_sheet_index(change)];
     let target = structural_target(snapshot, change);
@@ -6675,7 +6724,12 @@ fn append_structural_semantic(
         ..
     } = change
     {
-        history.write(*insert, &mut preconditions, &mut inverse_preconditions);
+        history.write(
+            *insert,
+            &mut preconditions,
+            &mut inverse_preconditions,
+            results,
+        )?;
     }
     let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
         .map_err(patch_error)?;
@@ -6975,6 +7029,15 @@ fn formula_dependency_fingerprint(snapshot: &Snapshot, entry: &Entry) -> Result<
     Ok(DiagnosticFingerprint::of(dependency).as_hex())
 }
 
+// Earlier writers left the unused bytes zero. An inverse still checks
+// every other byte of the authored record.
+fn matches_authored_formula(record: &[u8], expected: &mut [u8]) -> bool {
+    if record.get(12..16) == Some(&[0; 4]) {
+        expected[12..16].fill(0);
+    }
+    record == expected
+}
+
 fn authored_formula_record_matches(
     snapshot: &Snapshot,
     entry: &Entry,
@@ -7027,7 +7090,7 @@ fn authored_formula_record_matches(
         .inner
         .workbook_stream
         .get(start..end)
-        .is_some_and(|record| record.len() == expected.len() && record == expected.as_slice()))
+        .is_some_and(|record| matches_authored_formula(record, &mut expected)))
 }
 
 fn verify_formula_dependency(
@@ -7087,7 +7150,13 @@ fn preflight_semantic(source: &Snapshot, patch: &SemanticPatch) -> Result<()> {
     let mut transaction = source.edit();
     let mut sheet_names = semantic_sheet_names(source);
     for operation in patch.inner.operations() {
-        apply_semantic_operation(source, &mut transaction, operation, &mut sheet_names)?;
+        apply_semantic_operation(
+            source,
+            &mut transaction,
+            operation,
+            patch.inner.blobs(),
+            &mut sheet_names,
+        )?;
     }
     Ok(())
 }
@@ -7128,18 +7197,18 @@ fn build_three_way_plan(left: &SemanticPatch, right: &SemanticPatch) -> Result<T
             .then_with(|| left.0.target.cmp(&right.0.target))
             .then_with(|| left.0.op.cmp(&right.0.op))
     });
-    let inner = CorePatch::<Reversible>::new(
-        semantic_patch_limits(),
-        "litchi-xls.cell-values",
-        merged
-            .into_iter()
-            .map(|(forward, inverse)| ReversibleOperation::new(forward, inverse)),
-        BlobBundle::new(semantic_patch_limits().blobs()),
-        BlobBundle::new(semantic_patch_limits().blobs()),
-    )
-    .map_err(patch_error)?;
+    let mut history = result_history::Bundles::new();
+    history.include(left)?;
+    history.include(right)?;
     Ok(ThreeWayPlan {
-        merged: Some(SemanticPatch { inner }),
+        merged: Some(
+            history.finish(
+                merged
+                    .into_iter()
+                    .map(|(f, i)| ReversibleOperation::new(f, i))
+                    .collect(),
+            )?,
+        ),
         conflicts: Box::default(),
     })
 }
@@ -7244,6 +7313,7 @@ fn apply_semantic_operation(
     source: &Snapshot,
     transaction: &mut Edit,
     operation: &PatchOperation,
+    blobs: &BlobBundle,
     sheet_names: &mut [String],
 ) -> Result<()> {
     if !matches!(
@@ -7251,7 +7321,7 @@ fn apply_semantic_operation(
         "rows.insert" | "rows.delete" | "columns.insert" | "columns.delete"
     ) && operation.preconditions.contains_key("formula_results")
     {
-        transaction.restore_results = Some(Box::new(operation.clone()));
+        transaction.restore_results = Some(Box::new((operation.clone(), blobs.clone())));
     }
     match operation.op.as_str() {
         "sst.intern" | "sst.remove" => apply_sst_semantic(transaction, operation),
@@ -7274,7 +7344,7 @@ fn apply_semantic_operation(
                 start,
                 count,
                 operation.op == "rows.insert",
-                Some(operation),
+                Some((operation, blobs)),
             )
         },
         "columns.insert" | "columns.delete" => {
@@ -7289,7 +7359,7 @@ fn apply_semantic_operation(
                 start,
                 count,
                 operation.op == "columns.insert",
-                Some(operation),
+                Some((operation, blobs)),
             )
         },
         "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" => {
@@ -7868,15 +7938,15 @@ fn apply_structural_cell_semantic(
     }
     match (current, after) {
         (None, Some((storage, value, style))) => {
-            if storage == Storage::MulRk {
+            if matches!(storage, Storage::Rk | Storage::MulRk) {
                 let Value::Number(number) = value else {
                     return Err(Error::InvalidData(
-                        "MulRk structural patch value is not numeric".into(),
+                        "RK structural patch value is not numeric".into(),
                     ));
                 };
                 if encode_rk(number).is_none() {
                     return Err(Error::InvalidData(
-                        "MulRk structural patch value is not RK-representable".into(),
+                        "RK structural patch value is not RK-representable".into(),
                     ));
                 }
                 return transaction.stage_structural(StructuralChange::Cell {
@@ -7884,7 +7954,7 @@ fn apply_structural_cell_semantic(
                     sheet: sheet_index,
                     reference,
                     before: None,
-                    after: Some((Storage::MulRk, Value::Number(number), style)),
+                    after: Some((storage, Value::Number(number), style)),
                 });
             }
             if storage == Storage::LabelSst
@@ -7951,7 +8021,7 @@ fn apply_structural_cell_semantic(
                     insert: true,
                 })?;
             }
-            let represented = if storage == Storage::MulRk {
+            let represented = if matches!(storage, Storage::Rk | Storage::MulRk) {
                 matches!(&value, Value::Number(number) if encode_rk(*number).is_some())
             } else {
                 storage_for_new_value(&value, |text| transaction.has_shared_string(text))
@@ -8276,6 +8346,7 @@ impl Seek for ComposedPositionalReader {
 }
 
 fn commit_source_backed_numeric_plan(transaction: Edit) -> Result<SourceBackedPlanCommit> {
+    let caches = structural::Caches::for_writes(&transaction, None)?;
     let Edit {
         source,
         changes,
@@ -8346,9 +8417,14 @@ fn commit_source_backed_numeric_plan(transaction: Edit) -> Result<SourceBackedPl
         splices.push(splice);
     }
 
+    let mut limits = StreamSpliceLimits::default();
+    if !caches.is_empty() {
+        limits = caches.clear_overlay(&source, &mut splices)?;
+        replacement_bytes = splices.iter().map(|s| s.replacement().len() as u64).sum();
+    }
     let splice_count = splices.len();
     let (plan, validated_target_version) =
-        publisher.plan_splices_with_owner(splices, StreamSpliceLimits::default(), |candidate| {
+        publisher.plan_splices_with_owner(splices, limits, |candidate| {
             verify_source_backed_numeric_plan_target(candidate, &source, &changes)
         })?;
 
@@ -8861,7 +8937,7 @@ fn require_macro_free_container(publisher: &SourceBackedOverlayPublisher) -> Res
 
 fn parse_workbook_stream(
     source: &Arc<[u8]>,
-    observes_formulas: &mut bool,
+    has_results: &mut bool,
 ) -> Result<(Vec<SheetData>, Vec<Vec<u8>>)> {
     let mut records = Records::new(source, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("Workbook globals BOF"))??;
@@ -8875,9 +8951,6 @@ fn parse_workbook_stream(
     for record_result in records.by_ref() {
         let record = record_result?;
         match record.kind().get() {
-            0x0018 => {
-                *observes_formulas |= structural::formula_observer(record.payload()).is_some()
-            },
             CODE_PAGE if record.payload().len() == 2 => {
                 // The same Windows-1252 fallback the reader applies (and records
                 // in its tolerance report) for a page without an exact codec.
@@ -8956,7 +9029,7 @@ fn parse_workbook_stream(
             message: "BoundSheet8 points outside the Workbook stream".into(),
         })?;
         let mut default_styles = DefaultStyles::default();
-        let entries = parse_worksheet(data, start, &mut default_styles, observes_formulas)?;
+        let entries = parse_worksheet(data, start, &mut default_styles, has_results)?;
         let cell_index = CellIndex::from_entries(&entries)?;
         sheets
             .try_reserve(1)
@@ -8997,7 +9070,7 @@ fn parse_worksheet(
     data: &[u8],
     base_offset: usize,
     default_styles: &mut DefaultStyles,
-    observes_formulas: &mut bool,
+    has_results: &mut bool,
 ) -> Result<Vec<Entry>> {
     let mut records = Records::new(data, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("worksheet BOF"))??;
@@ -9078,7 +9151,7 @@ fn parse_worksheet(
             .checked_add(record.offset())
             .ok_or_else(|| Error::InvalidData("cell record offset overflow".into()))?;
         match kind {
-            0x0236 => *observes_formulas = true,
+            0x0236 => *has_results = true,
             0x0208 => {
                 // Row.fGhostDirty and ixfe ([MS-XLS] 2.4.221).
                 let data = record.payload();
@@ -9216,6 +9289,10 @@ fn parse_worksheet(
                 )?;
             },
             FORMULA => {
+                // A dump replay can add thousands of formulas before any
+                // result is saved. Those pending cells need no further work.
+                let p = record.payload();
+                *has_results |= !crate::records::formula_is_pending(p);
                 // A recalculation placeholder followed by a String takes the
                 // String as its cached result, as the worksheet reader does
                 // (`formula_has_recalculation_placeholder`).
@@ -9238,6 +9315,7 @@ fn parse_worksheet(
     if !found_eof {
         return Err(Error::Eof("worksheet EOF"));
     }
+    entries.shrink_to_fit();
     Ok(entries)
 }
 
@@ -9762,6 +9840,7 @@ fn carry_fixed_numeric_inventory(
     snapshot: &Snapshot,
     workbook: &[u8],
     changes: &[Change],
+    mut cleared: Vec<usize>,
 ) -> Result<Vec<SheetData>> {
     if snapshot.inner.workbook_stream.len() != workbook.len() {
         return Err(Error::refused(
@@ -9835,11 +9914,15 @@ fn carry_fixed_numeric_inventory(
             change: change_index,
         });
     }
-    fields.sort_unstable_by_key(|field| field.start);
-
     let source = snapshot.inner.workbook_stream.as_ref();
+    cleared.sort_unstable();
+    fields.sort_unstable_by_key(|field| field.start);
     let mut cursor = 0;
+    let mut results = cleared.iter().copied().peekable();
     for field in &fields {
+        while let Some(start) = results.next_if(|&start| start < field.start) {
+            cursor = structural::certify_cleared(source, workbook, start, cursor)?;
+        }
         if field.start < cursor {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
@@ -9856,6 +9939,9 @@ fn carry_fixed_numeric_inventory(
         }
         cursor = field.end;
     }
+    for start in results {
+        cursor = structural::certify_cleared(source, workbook, start, cursor)?;
+    }
     if source.get(cursor..) != workbook.get(cursor..) {
         return Err(Error::refused(
             RefusalKind::UnsupportedOperation,
@@ -9865,6 +9951,29 @@ fn carry_fixed_numeric_inventory(
     }
 
     let mut sheets = snapshot.inner.sheets.clone();
+    for data in &mut sheets {
+        let (Some(first), Some(last)) = (data.entries.first(), data.entries.last()) else {
+            continue;
+        };
+        let from = cleared.partition_point(|&start| start < first.kind_offset);
+        let to = cleared.partition_point(|&start| start <= last.kind_offset);
+        if from == to {
+            continue;
+        }
+        let mut pending = cleared[from..to].iter().peekable();
+        for entry in Arc::make_mut(&mut data.entries) {
+            while pending
+                .next_if(|&&start| start < entry.kind_offset)
+                .is_some()
+            {}
+            if pending
+                .next_if(|&&start| start == entry.kind_offset)
+                .is_some()
+            {
+                entry.cell.value = Value::FormulaCache(FormulaCache::Empty);
+            }
+        }
+    }
     for field in fields {
         let change = &changes[field.change];
         let entries = Arc::make_mut(&mut sheets[change.sheet].entries);

@@ -119,9 +119,22 @@ impl<'a> Rewrites<'a> {
 
 /// Check remaining dependencies against the same operands the edit writes.
 pub(crate) fn scan(edits: &mut Rewrites<'_>, sheets: &[Sheet<'_>]) -> Result<Option<Hit>> {
+    scan_with(edits, sheets, None)
+}
+
+/// Visit formula text without rewriting it or inspecting unrelated attributes.
+pub(crate) fn visit_formulas(content: &[u8], visit: &mut dyn FnMut(&str)) -> Result<()> {
+    scan_with(&mut Rewrites::new(content, None), &[], Some(visit)).map(|_| ())
+}
+
+fn scan_with(
+    edits: &mut Rewrites<'_>,
+    sheets: &[Sheet<'_>],
+    visit: Option<&mut dyn FnMut(&str)>,
+) -> Result<Option<Hit>> {
     let content = edits.content;
     if !matches!(content, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
-        return scan_xml(edits, sheets, NsReader::from_reader(content));
+        return scan_xml(edits, sheets, NsReader::from_reader(content), visit);
     }
 
     // Excel uses UTF-16 for Power Query parts. Keep offsets in the decoded
@@ -143,7 +156,7 @@ pub(crate) fn scan(edits: &mut Rewrites<'_>, sheets: &[Sheet<'_>]) -> Result<Opt
         .collect::<std::result::Result<String, _>>()
         .map_err(|_| malformed())?;
     let mut utf8 = Rewrites::new(decoded.as_bytes(), edits.order);
-    let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded))?;
+    let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded), visit)?;
     if hit.is_none()
         && let Some(after) = utf8.finish()
     {
@@ -164,6 +177,7 @@ fn scan_xml(
     edits: &mut Rewrites<'_>,
     sheets: &[Sheet<'_>],
     mut reader: NsReader<&[u8]>,
+    mut visit: Option<&mut dyn FnMut(&str)>,
 ) -> Result<Option<Hit>> {
     let origin = ReaderOrigin::of(edits.content);
     let mut stack = Vec::<Frame>::new();
@@ -189,9 +203,11 @@ fn scan_xml(
                 }
                 let alternate = stack.last().is_some_and(|frame| frame.alternate)
                     || is_mce_name(&namespace, &element, b"AlternateContent");
-                if let Some(dependency) = scan_attributes(
-                    &element, decoder, resolver, &namespace, alternate, sheets, edits,
-                )? {
+                if visit.is_none()
+                    && let Some(dependency) = scan_attributes(
+                        &element, decoder, resolver, &namespace, alternate, sheets, edits,
+                    )?
+                {
                     return Ok(Some(dependency));
                 }
                 let rule = stack.last().is_some_and(|parent| parent.rule)
@@ -214,9 +230,11 @@ fn scan_xml(
                 }
                 let alternate = stack.last().is_some_and(|frame| frame.alternate)
                     || is_mce_name(&namespace, &element, b"AlternateContent");
-                if let Some(dependency) = scan_attributes(
-                    &element, decoder, resolver, &namespace, alternate, sheets, edits,
-                )? {
+                if visit.is_none()
+                    && let Some(dependency) = scan_attributes(
+                        &element, decoder, resolver, &namespace, alternate, sheets, edits,
+                    )?
+                {
                     return Ok(Some(dependency));
                 }
             },
@@ -256,6 +274,12 @@ fn scan_xml(
                 captured_text_bytes = captured_text_bytes
                     .checked_sub(frame.text.len())
                     .ok_or_else(|| invalid("sheet-dependency text budget underflow"))?;
+                if let Some(visit) = &mut visit {
+                    if frame.mode == Mode::Formula && !frame.alternate {
+                        visit(&frame.text);
+                    }
+                    continue;
+                }
                 if frame.mode == Mode::Formula
                     && !frame.has_markup
                     && !frame.alternate
@@ -643,8 +667,12 @@ mod tests {
                 dependency(&bytes, &catalog).unwrap(),
                 Some(Dependency::Modeled)
             );
+            let mut formula = String::new();
+            visit_formulas(&bytes, &mut |text| formula.push_str(text)).unwrap();
+            assert_eq!(formula, "Middle!A1");
             bytes.extend(encode(0xd800));
             assert!(dependency(&bytes, &catalog).is_err());
+            assert!(visit_formulas(&bytes, &mut |_| {}).is_err());
             bytes.pop();
             assert!(dependency(&bytes, &catalog).is_err());
         }
@@ -668,6 +696,9 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             let original = bytes(&xml);
+            let mut observed = String::new();
+            visit_formulas(&original, &mut |text| observed.push_str(text)).unwrap();
+            assert_eq!(observed, "SUM(Middle:Three!A1)");
             let mut edits = Rewrites::new(&original, order.as_ref());
             assert_eq!(scan(&mut edits, &[sheet(&catalog)]).unwrap(), None);
             assert_eq!(edits.finish().unwrap(), bytes(&expected));

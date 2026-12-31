@@ -1020,6 +1020,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX uses less memory when removing pictures or accepting their tracked deletion. Atomic batches group consecutive picture paragraph removals. Replacing a picture removes the old image after its last use.
+- ODT dumps preserve styled runs around fields, keep sections, headings and indexes in document order, and check document defaults faster on large files. Warnings identify skipped content and hidden text that replay can expose.
+- XLS edits clear outdated formula results, including after date system and row visibility changes. `get` reports `evaluated=false` until a result is saved. Excel recalculates affected formulas on open in automatic mode.
+- RTF files with Word equations now open and keep unrecognized math intact. Linked equations appear separately from their labels. Markdown renders supported body equations as LaTeX, and exports and text views report how many equations they omit and where the first appears.
+- XLS conversions preserve deleted-sheet errors. XLSX reads and dumps recover shared formulas across gaps and worksheet edges, text views mark uncached formulas with `=`, and `validate` accepts Excel chart ranges while reporting malformed references in cells and names.
 - Long batches of XLSX and XLSB cell formatting, XLSX column widths, XLS cell edits and DOCX copies and moves now use less undo history.
 - XLSX sheet edits update 3-D ranges and request recalculation. Sheet paths accept spaces, and new XLSX names reject tabs and count UTF-16 units. Conversions between XLSX and XLSB and from XLSX to XLS preserve recalculation requests.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.

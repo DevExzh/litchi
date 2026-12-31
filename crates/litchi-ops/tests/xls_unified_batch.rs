@@ -268,7 +268,8 @@ fn distinct_direct_sets_and_removals_share_one_native_commit() {
             Some("second changed")
         );
         assert_eq!(cell_text(commit.file(), B2).as_deref(), Some(""));
-        assert_eq!(cell_text(commit.file(), D1).as_deref(), Some("6"));
+        assert_eq!(cell_text(&original, D1).as_deref(), Some("6"));
+        assert_eq!(cell_text(commit.file(), D1).as_deref(), Some(""));
         assert_eq!(
             cell_text(commit.file(), ARCHIVE_A1).as_deref(),
             Some("untouched")

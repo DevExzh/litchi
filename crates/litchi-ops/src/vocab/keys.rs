@@ -714,7 +714,7 @@ pub const EQUAL_AVERAGE: PropKey<bool> = PropKey::new("equalAverage");
 /// `errBars` (string): chart, series in docx, pptx, xlsb, xlsx.
 pub const ERR_BARS: PropKey<Text> = PropKey::new("errBars");
 
-/// `error` (string): dataValidation, equation in docx, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `error` (string): dataValidation, equation in docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ERROR: PropKey<Text> = PropKey::new("error");
 
 /// `errorStyle` (string): dataValidation in ods, xls, xlsb, xlsx.
@@ -1095,7 +1095,7 @@ pub const LAST_PRINTED: PropKey<Text> = PropKey::new("lastPrinted");
 /// `lastRow` (bool): table in docx, odp, pptx.
 pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
 
-/// `latex` (string): equation in doc, docx, odm, odp, odt, oth, ppt, pptx, xls, xlsx.
+/// `latex` (string): equation in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsx.
 pub const LATEX: PropKey<Text> = PropKey::new("latex");
 
 /// `layer` (string): frame, shape in odg, odi.
@@ -5659,7 +5659,7 @@ pub mod equation {
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `error` (string, read only), scoped to the `equation` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xlsx.
     pub const ERROR: PropKey<Text> = PropKey::new("error");
 
     /// `formula` (string), scoped to the `equation` element.
@@ -5675,11 +5675,11 @@ pub mod equation {
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `latex` (string), scoped to the `equation` element.
-    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, xls, xlsx.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsx.
     pub const LATEX: PropKey<Text> = PropKey::new("latex");
 
     /// `mode` (enum), scoped to the `equation` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const MODE: PropKey<tokens::equation::Mode> = PropKey::new("mode");
 
     /// `mtef` (string), scoped to the `equation` element.

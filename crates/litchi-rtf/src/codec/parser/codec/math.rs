@@ -1,3 +1,7 @@
+mod display;
+mod equations;
+mod runs;
+
 use super::ceiling;
 use super::{ControlWord, Cow, ParsedBodyStoryEvent, Parser, Token};
 
@@ -255,24 +259,33 @@ impl<'a> Parser<'a> {
     /// Expects `self.pos` at the zone control word and consumes tokens through
     /// the group's closing brace. Math run text is stored in the typed zone
     /// tree only and never enters the body story (like field results).
-    pub(super) fn parse_math_zone_destination(&mut self, mut display: bool) -> crate::Result<()> {
-        ceiling::MATH_ZONE_COUNT.check(self.math_zones.len() + 1)?;
+    pub(super) fn parse_math_zone_destination(&mut self) -> crate::Result<()> {
+        self.read_equation(None)
+    }
+
+    fn decode_zone(
+        &mut self,
+        mut display: bool,
+        position: usize,
+    ) -> crate::Result<crate::MathZone<'a>> {
         self.pos += 1; // zone control
         let mut paragraph_properties = None;
         let mut content = Vec::new();
-        self.parse_math_zone_contents(&mut display, &mut paragraph_properties, &mut content, 0)?;
+        let mut lines = display::Lines::default();
+        self.parse_math_zone_contents(
+            &mut display,
+            &mut paragraph_properties,
+            &mut content,
+            &mut lines,
+            0,
+        )?;
+        lines.finish(&mut content)?;
         let kind = if display {
             crate::MathZoneKind::Display
         } else {
             crate::MathZoneKind::Inline
         };
-        let zone = crate::MathZone::new(kind, paragraph_properties, content, self.body_text_len)?;
-        let index = self.math_zones.len();
-        self.math_zones.push(zone);
-        self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-            crate::BodyStoryEvent::MathZone(index),
-        ));
-        Ok(())
+        crate::MathZone::new(kind, paragraph_properties, content, position)
     }
 
     /// Word nests moMath/moMathPara inside an mmath envelope. Keep one zone
@@ -282,9 +295,11 @@ impl<'a> Parser<'a> {
         display: &mut bool,
         paragraph: &mut Option<crate::MathProperties<'a>>,
         content: &mut Vec<crate::MathObject<'a>>,
+        lines: &mut display::Lines<'a>,
         depth: usize,
     ) -> crate::Result<()> {
         ceiling::MATH_NESTING_DEPTH.check(depth)?;
+        let inherited_font = self.current_state()?.formatting.font_ref;
         let mut saw_container = false;
         let paragraph_container = matches!(
             self.tokens.get(self.pos.saturating_sub(1)),
@@ -293,9 +308,11 @@ impl<'a> Parser<'a> {
         loop {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
+                    self.current_state_mut()?.formatting.font_ref = inherited_font;
                     self.pos += 1;
                     return Ok(());
                 },
+                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) => {
                     let starred = matches!(
                         self.tokens.get(self.pos + 1),
@@ -303,15 +320,11 @@ impl<'a> Parser<'a> {
                     );
                     match self.nested_control_word() {
                         Some(ControlWord::MathZoneInline | ControlWord::MathZoneDisplay) => {
-                            if paragraph_container
-                                && saw_container
-                                && self.nested_control_word() == Some(ControlWord::MathZoneInline)
-                            {
-                                return Err(crate::Error::UnsupportedContent(
-                                    "multiple equations in one math paragraph",
-                                ));
-                            }
-                            if saw_container || !content.is_empty() {
+                            let continuation = paragraph_container
+                                && lines.started()
+                                && content.is_empty()
+                                && self.nested_control_word() == Some(ControlWord::MathZoneInline);
+                            if !continuation && (saw_container || !content.is_empty()) {
                                 return Err(crate::Error::MalformedDocument(
                                     "RTF math envelope contains multiple or mixed containers"
                                         .to_string(),
@@ -321,7 +334,13 @@ impl<'a> Parser<'a> {
                             *display |=
                                 self.nested_control_word() == Some(ControlWord::MathZoneDisplay);
                             self.pos += if starred { 3 } else { 2 };
-                            self.parse_math_zone_contents(display, paragraph, content, depth + 1)?;
+                            self.parse_math_zone_contents(
+                                display,
+                                paragraph,
+                                content,
+                                lines,
+                                depth + 1,
+                            )?;
                         },
                         Some(ControlWord::MathZoneParagraphProperties) if !starred => {
                             if !*display
@@ -343,6 +362,7 @@ impl<'a> Parser<'a> {
                             // they are outside the typed mathematics model.
                             self.skip_group()?;
                         },
+                        _ if !saw_container && self.math_line_break() => lines.push(content)?,
                         _ if !saw_container => {
                             self.append_math_content_group(content, depth + 1)?
                         },
@@ -355,10 +375,12 @@ impl<'a> Parser<'a> {
                     }
                 },
                 Some(Token::Text(text)) if text.trim().is_empty() => self.pos += 1,
-                Some(Token::Control(ControlWord::FontNumber(_)))
+                Some(Token::Control(ControlWord::FontNumber(font)))
                     if !saw_container && content.is_empty() =>
                 {
-                    // The oMath grammar allows a leading math-font selector.
+                    self.current_state_mut()?.formatting.font_ref = (*font)
+                        .try_into()
+                        .map_err(|_| crate::Error::UnsupportedContent("invalid math font"))?;
                     self.pos += 1;
                 },
                 None => return Err(crate::Error::UnexpectedEof),
@@ -369,104 +391,6 @@ impl<'a> Parser<'a> {
                 },
             }
         }
-    }
-
-    /// Native Word groups character formatting around mr and structure
-    /// destinations. Like formatting inside mr, it is not modeled. Decode
-    /// children in order, retain the group's Unicode fallback scope, and
-    /// reject controls that would change the destination or document state.
-    fn append_math_content_group(
-        &mut self,
-        content: &mut Vec<crate::MathObject<'a>>,
-        depth: usize,
-    ) -> crate::Result<()> {
-        ceiling::MATH_NESTING_DEPTH.check(depth)?;
-        if matches!(self.tokens.get(self.pos + 1), Some(Token::Control(control))
-            if *control == ControlWord::MathRun || Self::math_structure_kind(control).is_some())
-        {
-            ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
-            content.push(self.parse_math_object(depth)?);
-            return Ok(());
-        }
-        self.expect_token(&Token::OpenBrace)?;
-        let state = self.current_state()?.clone();
-        self.states.push(state);
-        loop {
-            match self.tokens.get(self.pos) {
-                Some(Token::CloseBrace) => {
-                    self.pos += 1;
-                    self.states.pop();
-                    return Ok(());
-                },
-                Some(Token::OpenBrace) => self.append_math_content_group(content, depth + 1)?,
-                Some(Token::Control(control)) if Self::math_character_control(control) => {
-                    if let ControlWord::UnicodeSkip(skip) = *control {
-                        self.current_state_mut()?.unicode_skip = skip;
-                    }
-                    self.pos += 1;
-                },
-                Some(Token::Text(text)) if text.trim().is_empty() => self.pos += 1,
-                None => return Err(crate::Error::UnexpectedEof),
-                _ => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF math formatting group contains non-formatting content".to_string(),
-                    ));
-                },
-            }
-        }
-    }
-
-    fn math_character_control(control: &ControlWord<'_>) -> bool {
-        matches!(
-            control,
-            ControlWord::LeftToRightCharacter
-                | ControlWord::RightToLeftCharacter
-                | ControlWord::FontComplexScript(_)
-                | ControlWord::AssociatedFontNumber(_)
-                | ControlWord::AssociatedFontSize(_)
-                | ControlWord::AssociatedLanguage(_)
-                | ControlWord::AssociatedBold(_)
-                | ControlWord::AssociatedItalic(_)
-                | ControlWord::FontNumber(_)
-                | ControlWord::FontSize(_)
-                | ControlWord::Bold(_)
-                | ControlWord::Italic(_)
-                | ControlWord::Plain
-                | ControlWord::ColorForeground(_)
-                | ControlWord::Underline(_)
-                | ControlWord::UnderlineNone
-                | ControlWord::Strike(_)
-                | ControlWord::Language(_)
-                | ControlWord::LanguageEastAsian(_)
-                | ControlWord::InsertRsid(_)
-                | ControlWord::CharStyleRsid(_)
-                | ControlWord::UnicodeSkip(_)
-        )
-    }
-
-    /// Parse one math object group; `self.pos` is at its opening brace.
-    pub(super) fn parse_math_object(
-        &mut self,
-        depth: usize,
-    ) -> crate::Result<crate::MathObject<'a>> {
-        ceiling::MATH_NESTING_DEPTH.check(depth)?;
-        let control = match self.tokens.get(self.pos + 1) {
-            Some(Token::Control(control)) => *control,
-            _ => {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF math object group must start with a control word".to_string(),
-                ));
-            },
-        };
-        if control == ControlWord::MathRun {
-            return self.parse_math_run(depth);
-        }
-        let Some(kind) = Self::math_structure_kind(&control) else {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math zone contains an unsupported object destination".to_string(),
-            ));
-        };
-        self.parse_math_structure(kind, depth)
     }
 
     /// Parse a math structure group; `self.pos` is at its opening brace.
@@ -628,71 +552,6 @@ impl<'a> Parser<'a> {
         Ok(crate::MathMatrixRow { cells })
     }
 
-    /// Parse a math run group (`\mr`); `self.pos` is at its opening brace.
-    ///
-    /// Character formatting controls inside the run are passive and skipped;
-    /// only the text, the `\mnor` flag, and `\mrPr` properties are retained.
-    pub(super) fn parse_math_run(&mut self, depth: usize) -> crate::Result<crate::MathObject<'a>> {
-        self.pos += 2; // opening brace and run control
-        let mut properties = None;
-        let mut normal_text = false;
-        let mut text = String::new();
-        let mut unicode_skip = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
-        let mut fallback_skip = 0usize;
-        loop {
-            match self.tokens.get(self.pos) {
-                Some(Token::CloseBrace) => {
-                    self.pos += 1;
-                    break;
-                },
-                Some(Token::OpenBrace) => {
-                    if properties.is_some()
-                        || !matches!(
-                            self.tokens.get(self.pos + 1),
-                            Some(Token::Control(ControlWord::MathRunProperties))
-                        )
-                    {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF math run contains an unsupported group".to_string(),
-                        ));
-                    }
-                    properties = Some(
-                        self.parse_math_properties_group(crate::MathPropertiesKind::Run, depth)?,
-                    );
-                },
-                Some(Token::Control(ControlWord::MathPropertyNormalText(_))) => {
-                    normal_text = true;
-                    self.pos += 1;
-                },
-                Some(Token::Binary(_)) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF math run contains binary data".to_string(),
-                    ));
-                },
-                None => return Err(crate::Error::UnexpectedEof),
-                _ => {
-                    if !self.consume_destination_text_token(
-                        &mut text,
-                        &mut unicode_skip,
-                        &mut fallback_skip,
-                        "run",
-                    )? {
-                        // Passive character formatting is not retained.
-                        self.pos += 1;
-                    }
-                    ceiling::MATH_RUN_TEXT.check(text.len())?;
-                },
-            }
-        }
-        self.math_text_bytes = self.math_text_bytes.saturating_add(text.len());
-        ceiling::AGGREGATE_MATH_TEXT_BYTES.check(self.math_text_bytes)?;
-        Ok(crate::MathObject::Run(crate::MathRun {
-            properties,
-            normal_text,
-            text: Cow::Owned(text),
-        }))
-    }
-
     /// Parse a math property destination (`\mfPr`, `\mctrlPr`, ...);
     /// `self.pos` is at its opening brace.
     pub(super) fn parse_math_properties_group(
@@ -754,6 +613,27 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         ));
                     },
+                },
+                Some(Token::Control(ControlWord::MathPropertyJustify(Some(value))))
+                    if kind == crate::MathPropertiesKind::Paragraph =>
+                {
+                    let value = match crate::MathJustification::from_rtf(*value) {
+                        crate::MathJustification::CenteredAsGroup => "centerGroup",
+                        crate::MathJustification::Centered => "center",
+                        crate::MathJustification::Left => "left",
+                        crate::MathJustification::Right => "right",
+                        crate::MathJustification::Unknown(_) => {
+                            return Err(crate::Error::UnsupportedContent(
+                                "unknown equation alignment",
+                            ));
+                        },
+                    };
+                    ceiling::MATH_PROPERTY_COUNT.check(properties.len() + 1)?;
+                    properties.push(crate::MathProperty::new(
+                        crate::MathPropertyName::Justify,
+                        Cow::Borrowed(value),
+                    )?);
+                    self.pos += 1;
                 },
                 Some(Token::Control(control))
                     if kind == crate::MathPropertiesKind::Control
@@ -842,6 +722,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 },
+                Some(Token::OpenBrace) if self.is_math_comment_marker() => self.skip_group()?,
                 Some(Token::OpenBrace) => {
                     if properties.is_some()
                         || !matches!(

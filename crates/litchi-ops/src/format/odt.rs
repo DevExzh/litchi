@@ -19,6 +19,7 @@ pub(crate) mod views;
 pub(crate) mod write;
 
 pub(crate) use nav::Nav;
+pub(crate) use node::BlockRef;
 pub use node::Node;
 pub(crate) use props::{Groups, Props, StyledProperties};
 pub use spec::Kind;
