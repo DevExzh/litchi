@@ -170,6 +170,10 @@ pub(super) fn try_set_merge(
             if command {
                 let blocked = match &error {
                     xlsx::Error::MergeEditBlocked { .. } => true,
+                    xlsx::Error::EditBlocked {
+                        reason: xlsx::EditBlock::ProtectedSheet,
+                        ..
+                    } => return native_error(error),
                     xlsx::Error::EditBlocked { sheet, address, .. } => {
                         dropped.iter().any(|(target, at)| {
                             at == address && super::node::sheet_name(file, target.sheet) == sheet
@@ -607,7 +611,7 @@ fn contains_range(outer: Rect, inner: Rect) -> bool {
 fn merge_refusal(error: xlsx::Error, key: &Key<'_>) -> Error {
     let error = native_error(error);
     match error.code() {
-        Code::UnsupportedCapability | Code::UnsupportedProperty | Code::DocumentProtected => {
+        Code::UnsupportedCapability | Code::UnsupportedProperty => {
             property_error(error.caused_by_argument(Code::UnsupportedProperty), key)
         },
         _ => error,

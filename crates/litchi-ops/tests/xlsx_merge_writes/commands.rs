@@ -242,16 +242,59 @@ fn a_blocked_merge_preserves_headings_and_allows_an_independent_tab_rename() {
             .with(Key::wire("mErGe"), "A1:B1")
             .with(Key::wire("name"), "Data"),
     );
-    for file in [
-        book.set(SHEET, props! {Key::wire("protect") => true})
-            .unwrap(),
-        book.apply(table).unwrap().into_file(),
+    let file = book.apply(table).unwrap().into_file();
+    let result = file
+        .apply_with(&command, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(result.value().warnings[0].property_wire(), Some("mErGe"));
+    assert_eq!(text(result.file(), "/Data/B1"), "follower");
+}
+
+#[test]
+fn protected_merge_and_unmerge_fail_even_in_warning_mode() {
+    let book = open_owner(&follower_fixture(), false)
+        .apply(merge(RANGE_D1_E2, true))
+        .unwrap()
+        .into_file()
+        .set(SHEET, props! {Key::wire("protect") => true})
+        .unwrap();
+    let before = book.to_bytes().unwrap();
+    for item in [
+        merge(RANGE_A1_B2, true),
+        merge(RANGE_D1_E2, false),
+        set(
+            RANGE_F1_G2,
+            Props::new()
+                .with(Key::wire("font.bold"), true)
+                .with(Key::wire("merge"), true),
+        ),
+        set(
+            SHEET,
+            Props::new()
+                .with(Key::wire("merge"), "A1:B1")
+                .with(Key::wire("name"), "Data"),
+        ),
     ] {
-        let result = file
-            .apply_with(&command, &Options::new().unsupported(Unsupported::Warn))
-            .unwrap();
-        assert_eq!(result.value().warnings.len(), 1);
-        assert_eq!(result.value().warnings[0].property_wire(), Some("mErGe"));
-        assert_eq!(text(result.file(), "/Data/B1"), "follower");
+        assert_eq!(
+            book.apply(&item).unwrap_err().code(),
+            Code::DocumentProtected
+        );
+        let options = Options::new().unsupported(Unsupported::Warn);
+        assert_eq!(
+            book.apply_with(&item, &options).unwrap_err().code(),
+            Code::DocumentProtected
+        );
+        assert_eq!(
+            book.batch_with([&item], &options).unwrap_err().code(),
+            Code::DocumentProtected
+        );
+        assert_eq!(
+            book.batch_with([&item], &options.mode(BatchMode::BestEffort))
+                .unwrap_err()
+                .code(),
+            Code::DocumentProtected
+        );
+        assert_eq!(book.to_bytes().unwrap(), before);
     }
 }
