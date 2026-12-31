@@ -162,6 +162,9 @@ impl<'a> Parser<'a> {
             self.observe_cell_text();
             self.record_cell_run(text);
         }
+        if self.text_provenance.search.is_some() {
+            self.search_cell(level, text)?;
+        }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
         // Ordinary table text has no revision side effects. Avoid cloning the

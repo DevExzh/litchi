@@ -80,6 +80,18 @@ impl Parser<'_> {
         {
             paragraphs.push_str(text);
         }
+        if self.text_provenance.search.is_some() {
+            let source = self.token_bytes(&(origin..self.pos));
+            if let (Some(index), Some(source)) = (&mut self.text_provenance.search, source) {
+                index.push(
+                    self.tokens,
+                    origin..self.pos,
+                    source,
+                    text,
+                    crate::edit::TextLocation::Drawing,
+                );
+            }
+        }
         self.story_run(origin, character_count(text), line);
         Ok(())
     }
@@ -166,6 +178,7 @@ impl Parser<'_> {
         }
         // Cell text remains in the flattened note used by text export. The
         // isolated story owns the editable cells and the outer grid does not.
+        let origin = self.pos;
         let decoded;
         let text = match self.tokens.get(self.pos) {
             Some(Token::Text(_) | Token::Control(C::Unicode(_))) => {
@@ -188,6 +201,9 @@ impl Parser<'_> {
             },
             _ => return Ok(false),
         };
+        if self.text_provenance.search.is_some() {
+            self.search_text(origin, text, crate::edit::TextLocation::Drawing);
+        }
         let formatted = !text.is_empty() && text != "\n";
         match destination {
             Destination::Header(cells, buffer, pending) => {

@@ -212,6 +212,8 @@ impl<'a> Parser<'a> {
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
         let mut text = String::new();
         loop {
+            let origin = self.pos;
+            let before = text.len();
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) if depth == 0 => {
                     self.pos += 1;
@@ -345,6 +347,11 @@ impl<'a> Parser<'a> {
                     ));
                 },
                 None => return Err(crate::Error::UnexpectedEof),
+            }
+            if self.text_provenance.search.is_some()
+                && let Some(added) = text.get(before..)
+            {
+                self.search_text(origin, added, crate::edit::TextLocation::Drawing);
             }
             ceiling::LEGACY_TEXT_BOX_TEXT.check(text.len())?;
         }

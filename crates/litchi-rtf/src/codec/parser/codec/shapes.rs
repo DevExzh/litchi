@@ -79,6 +79,7 @@ impl<'a> Parser<'a> {
         let mut bottom = None;
         let mut closed = false;
         let mut saw_shape_result = false;
+        let first = self.search_start();
         let mut saw_shape_text = false;
         let parameter = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::Shape(parameter))) => *parameter,
@@ -138,7 +139,9 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     saw_shape_result = true;
+                    let result = self.search_start();
                     shape.result = self.parse_shape_result()?;
+                    self.search_result(first, result);
                 },
                 Token::OpenBrace
                     if self.nested_control_word() == Some(ControlWord::ShapeProperty) =>
@@ -507,6 +510,7 @@ impl<'a> Parser<'a> {
             };
         }
         loop {
+            let origin = self.pos;
             let before = text.len();
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) if depth == 0 => {
@@ -701,6 +705,11 @@ impl<'a> Parser<'a> {
             }
             if link_hidden == Some(true) {
                 text.truncate(before);
+            }
+            if self.text_provenance.search.is_some()
+                && let Some(added) = text.get(before..)
+            {
+                self.search_text(origin, added, crate::edit::TextLocation::Drawing);
             }
             ceiling::SHAPE_TEXT.check(text.len())?;
         }
@@ -1471,6 +1480,7 @@ impl<'a> Parser<'a> {
         let mut in_instance = false;
         let mut saw_instance = false;
         let mut saw_child = false;
+        let first = self.search_start();
         let mut saw_result = false;
         let mut closed = false;
         let parameter = match self.tokens.get(self.pos) {
@@ -1577,7 +1587,9 @@ impl<'a> Parser<'a> {
                             "RTF shprslt may occur once after root shape-group shpinst".to_string(),
                         ));
                     }
+                    let result = self.search_start();
                     group.result = self.parse_shape_result()?;
+                    self.search_result(first, result);
                     saw_result = true;
                 },
                 Token::OpenBrace => {

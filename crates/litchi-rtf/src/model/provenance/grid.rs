@@ -183,6 +183,11 @@ impl Grid {
         self.cells.push(self.paragraphs.len() as u32);
     }
 
+    pub(crate) fn current_run(&self) -> usize {
+        let first = self.paragraphs.last().map_or(0, |mark| mark.end as usize);
+        self.runs.len().saturating_sub(first + 1)
+    }
+
     pub(crate) fn character(&self, index: u32) -> Option<&Formatting> {
         self.characters.get(index as usize)
     }

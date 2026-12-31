@@ -426,8 +426,13 @@ impl Parser<'_> {
                         },
                         Some(Token::Control(ControlWord::LegacyDrawingObject)) => {
                             if self.legacy_do_starts_with_text_box() {
+                                let first = self.search_start();
                                 if let Some(text_box) = self.parse_legacy_text_box()? {
                                     let index = self.legacy_text_boxes.len();
+                                    self.search_owner(
+                                        first,
+                                        crate::edit::TextLocation::Legacy(index),
+                                    );
                                     self.legacy_text_boxes.push(text_box);
                                     self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                                         crate::BodyStoryEvent::LegacyTextBox(index),
@@ -1236,7 +1241,16 @@ impl Parser<'_> {
                         RootDrawingOwner::Body => self.shapes.len(),
                     };
                     ceiling::SHAPE_COUNT.check(count + 1)?;
+                    let first = self.search_start();
                     let mut shape = self.parse_shape_destination(true)?;
+                    if matches!(owner, RootDrawingOwner::Body) {
+                        self.search_owner(first, crate::edit::TextLocation::Shape(count));
+                    } else if matches!(owner, RootDrawingOwner::Cell(_)) {
+                        self.search_owner(
+                            first,
+                            crate::edit::TextLocation::Cell(self.search_cell_key(), None),
+                        );
+                    }
                     match owner {
                         RootDrawingOwner::FieldResult => {
                             let capture = self.current_field_drawing_capture_mut()?;
@@ -1368,7 +1382,14 @@ impl Parser<'_> {
                         RootDrawingOwner::Body => self.shape_groups.len(),
                     };
                     ceiling::SHAPE_GROUP_COUNT.check(count + 1)?;
+                    let first = self.search_start();
                     let mut group = self.parse_shape_group_destination()?;
+                    if matches!(owner, RootDrawingOwner::Cell(_)) {
+                        self.search_owner(
+                            first,
+                            crate::edit::TextLocation::Cell(self.search_cell_key(), None),
+                        );
+                    }
                     match owner {
                         RootDrawingOwner::FieldResult => {
                             let capture = self.current_field_drawing_capture_mut()?;

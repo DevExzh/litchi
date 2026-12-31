@@ -59,6 +59,7 @@ fn story_formatting(fallback: Formatting, first: Option<Formatting>) -> Formatti
 impl<'a> Parser<'a> {
     /// Parse header or footer content.
     pub(super) fn parse_header_footer_content(&mut self) -> crate::Result<()> {
+        let first = self.search_start();
         let hf_type = self.current_hf_type.ok_or_else(|| {
             crate::Error::MalformedDocument("Header/footer type not set".to_string())
         })?;
@@ -190,7 +191,7 @@ impl<'a> Parser<'a> {
                     );
                     text_buffer.push(b'\t');
                     self.current_hf_story_offset = self.current_hf_story_offset.saturating_add(1);
-                    self.observe_header_footer_text(origin, 1);
+                    self.observe_header_footer_text(origin, 1, "\t");
                 },
                 Token::Text(_) | Token::Control(ControlWord::Unicode(_)) => {
                     let decoded = self.parse_story_text_run()?;
@@ -215,7 +216,11 @@ impl<'a> Parser<'a> {
                     self.current_hf_story_offset =
                         self.current_hf_story_offset.saturating_add(decoded.len());
                     if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin, inline::character_count(&decoded));
+                        self.observe_header_footer_text(
+                            origin,
+                            inline::character_count(&decoded),
+                            &decoded,
+                        );
                     }
                 },
                 Token::Control(control) if control_symbol_text(control).is_some() => {
@@ -242,7 +247,7 @@ impl<'a> Parser<'a> {
                     self.current_hf_story_offset = self
                         .current_hf_story_offset
                         .saturating_add(control_symbol_text(control).unwrap_or_default().len());
-                    self.observe_header_footer_text(origin, inline::character_count(value));
+                    self.observe_header_footer_text(origin, inline::character_count(value), value);
                 },
                 Token::Control(ControlWord::SectionDefault) => {
                     self.pos += 1;
@@ -306,6 +311,13 @@ impl<'a> Parser<'a> {
                 .push((section_index, story_index));
         }
         self.record_header_footer_sources(section_index, story_index, hf.paragraphs.len());
+        self.search_owner(
+            first,
+            crate::edit::TextLocation::Story(crate::edit::StoryId::HeaderFooter(
+                section_index,
+                story_index,
+            )),
+        );
         self.sections
             .last_mut()
             .ok_or_else(|| crate::Error::MalformedDocument("no active RTF section".to_string()))?
@@ -412,7 +424,7 @@ impl<'a> Parser<'a> {
                     );
                     text_buffer.push(b'\t');
                     self.current_hf_story_offset += 1;
-                    self.observe_header_footer_text(origin, 1);
+                    self.observe_header_footer_text(origin, 1, "\t");
                 },
                 Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
                     let paragraph_break = matches!(control, ControlWord::Par);
@@ -474,7 +486,11 @@ impl<'a> Parser<'a> {
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset += decoded.len();
                     if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin, inline::character_count(&decoded));
+                        self.observe_header_footer_text(
+                            origin,
+                            inline::character_count(&decoded),
+                            &decoded,
+                        );
                     }
                 },
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
@@ -495,7 +511,7 @@ impl<'a> Parser<'a> {
                     text_buffer.extend_from_slice(value.as_bytes());
                     self.current_hf_story_offset += value.len();
                     self.pos += 1;
-                    self.observe_header_footer_text(origin, inline::character_count(value));
+                    self.observe_header_footer_text(origin, inline::character_count(value), value);
                 },
                 Some(Token::Control(ControlWord::Unknown(_, _))) => {
                     let token = self.pos;
@@ -620,6 +636,7 @@ impl<'a> Parser<'a> {
     /// Parse footnote or endnote content.
     pub(super) fn parse_note(&mut self, is_footnote: bool) -> crate::Result<()> {
         self.text_provenance.cell_marks |= self.current_state().is_ok_and(|s| s.in_table);
+        let first = self.search_start();
         let mut is_footnote = is_footnote;
         // The note group's own state carries the enclosing table flag; the
         // state below it is the destination the reference stands in.
@@ -782,6 +799,10 @@ impl<'a> Parser<'a> {
         self.note_text_bytes = aggregate;
         let index = self.notes.len();
         self.record_note_source(index, close_token);
+        self.search_owner(
+            first,
+            crate::edit::TextLocation::Story(crate::edit::StoryId::Note(index)),
+        );
         if !fonts.is_empty() {
             self.text_provenance.note_fonts.insert(index, fonts);
         }
