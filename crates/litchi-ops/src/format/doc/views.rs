@@ -170,6 +170,22 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Doc, mode: Mode, out: &mut W) -> Resu
         Mode::Annotated => {
             for (index, paragraph) in paragraphs.iter().enumerate() {
                 writeln!(out, "[/body/p[{}]] {paragraph}", index + 1).map_err(sink)?;
+                if paragraph.contains('\x13') {
+                    let parent = super::Node::paragraph(doc, litchi_core::Position::new(index));
+                    if let Some(p) = parent.native_paragraph()? {
+                        for node in super::ole::nodes(&parent, p)? {
+                            if let super::node::Item::Ole(object) = node.item() {
+                                writeln!(
+                                    out,
+                                    "[{}] {}",
+                                    node.path(),
+                                    object.program.as_deref().unwrap_or_default()
+                                )
+                                .map_err(sink)?;
+                            }
+                        }
+                    }
+                }
             }
         },
         Mode::Outline => {

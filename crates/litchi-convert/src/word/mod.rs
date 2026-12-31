@@ -340,13 +340,12 @@ fn finish_doc(
     document: model::Composition,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_doc::Package>> {
-    let package = write_doc(document, FileFormat::Docx, &mut recorder)?;
+    let package = write_doc(document, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
 fn write_doc(
     (mut document, resources): model::Composition,
-    source: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::Package> {
     to_doc::revisions::prepare(&mut document, recorder)?;
@@ -354,7 +353,7 @@ fn write_doc(
         .options()
         .verify_output
         .then(|| DocContent::from_model(&document));
-    let package = to_doc::write(document, resources, source, recorder)?;
+    let package = to_doc::write(document, resources, recorder)?;
     if let Some(expected) = expected {
         audit_doc_shape(expected, &package, recorder)?;
     }
@@ -1225,7 +1224,7 @@ fn write_ir(
                     }
                 }
             }
-            let output = write_doc((model, resources), source, recorder)?;
+            let output = write_doc((model, resources), recorder)?;
             write_limited(
                 recorder.options(),
                 |sink| output.write_to(sink),

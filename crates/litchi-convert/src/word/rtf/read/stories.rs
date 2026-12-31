@@ -86,25 +86,12 @@ pub(super) fn collect(
                     },
                 )?;
             }
-            // The binary writer has text-only runs for notes and comments.
-            if target == FileFormat::Doc {
-                let message = match item.owner {
-                    Owner::Text(Story::Note(i)) => source.notes().get(i).map(|note| {
-                        if note.is_footnote {
-                            "The DOC writer left out a picture in a footnote. It can only write text in notes."
-                        } else {
-                            "The DOC writer left out a picture in an endnote. It can only write text in notes."
-                        }
-                    }),
-                    Owner::Comment(_) => Some(
-                        "The DOC writer left out a picture in a comment. It can only write text in comments.",
-                    ),
-                    _ => None,
-                };
-                if let Some(message) = message {
-                    omitted(rec, message)?;
-                    continue;
-                }
+            if target == FileFormat::Doc && matches!(item.owner, Owner::Comment(_)) {
+                omitted(
+                    rec,
+                    "The DOC writer left out a picture in a comment. It can only write text in comments.",
+                )?;
+                continue;
             }
             let Some(picture) = picture::collect(pic, images, target, rec, budget)? else {
                 continue;
