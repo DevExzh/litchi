@@ -348,6 +348,11 @@ fn drawing_labels_are_independent_of_visible_text_and_other_objects() {
                 item.path = Some(path.clone().into());
                 item
             };
+            let invalid = item(&[("TiTle", "bad\u{1}text"), ("name", "Other")]);
+            let warning = Options::new().unsupported(Unsupported::Warn);
+            let error = file.apply_with(&invalid, &warning).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some("TiTle"));
             if kind == "picture" {
                 let same = file.apply(item(&[("alt", "Initial")])).unwrap();
                 assert_eq!(same.file().to_bytes().unwrap(), original);

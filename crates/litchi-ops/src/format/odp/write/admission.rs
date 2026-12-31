@@ -168,6 +168,12 @@ pub(super) fn admit(
                     Setter::Table(litchi_odp::scene::TableAttribute::Title) => Some(0),
                     _ => None,
                 };
+                if matches!(setter, Setter::Label(_) | Setter::Alt)
+                    && let Some(Scalar::Text(text)) = &value
+                    && !text.chars().all(litchi_core::xml::is_xml_char)
+                {
+                    return Err(Error::new(Code::InvalidValue, "a drawing label must be valid XML text"));
+                }
                 if let Some(index) = label
                     && let Some(shape) = target.and_then(Node::object)
                     && !shape.editable_labels()[index]
