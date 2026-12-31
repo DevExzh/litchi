@@ -797,7 +797,7 @@ impl Edit {
                 self.staged.touch(&target);
             }
         }
-        Ok(())
+        super::empty::release(&mut self.staged, sheet, &drawing)
     }
 
     /// Validate the staged package and publish it.

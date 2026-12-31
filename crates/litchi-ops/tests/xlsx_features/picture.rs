@@ -378,3 +378,139 @@ fn picture_anchor_paths_follow_the_drawing_markers() {
         assert_eq!(copy.query("picture[anchoredTo~=D1]").unwrap().count(), 1);
     }
 }
+
+#[test]
+fn last_picture_or_chart_releases_the_drawing_and_undo_restores_it() {
+    use litchi_opc::{OpcPackage, PackURI};
+    use litchi_ops::{BatchItem, BatchMode, Key};
+
+    let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let one = workbook().add("/Sheet1", picture()).unwrap().file;
+    let two = one.add("/Sheet1", picture()).unwrap().file;
+    let excel =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-chart-families.xlsx");
+    for (before, kind, count) in [
+        (one.to_bytes().unwrap(), "picture", 1),
+        (two.to_bytes().unwrap(), "picture", 2),
+        (excel.to_vec(), "chart", 1),
+    ] {
+        let file = litchi_ops::open_bytes(before.clone()).unwrap();
+        let path = format!("/sheet[1]/{kind}[1]");
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.as_str().into());
+        let mut single = file.clone();
+        for _ in 0..count {
+            single = single.remove(path.as_str()).unwrap();
+        }
+        let bytes = single.to_bytes().unwrap();
+        let graph = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let uri = |name: &str| PackURI::new(name).unwrap();
+        assert!(
+            graph
+                .part_metadata(&uri("/xl/drawings/drawing1.xml"))
+                .is_none()
+        );
+        let sheet = graph.get_part(&uri("/xl/worksheets/sheet1.xml")).unwrap();
+        assert!(
+            !sheet
+                .rels()
+                .iter()
+                .any(|r| r.reltype().ends_with("/drawing"))
+        );
+        assert!(
+            !std::str::from_utf8(sheet.blob())
+                .unwrap()
+                .contains("<drawing")
+        );
+        if kind == "chart" {
+            assert!(
+                graph
+                    .part_metadata(&uri("/xl/drawings/drawing2.xml"))
+                    .is_some()
+            );
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch(std::iter::repeat_n(&item, count), mode).unwrap();
+            assert_eq!(commit.file().to_bytes().unwrap(), bytes);
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn a_drawing_starts_again_on_a_worksheet_with_a_byte_order_mark() {
+    use litchi_opc::{OpcPackage, PackURI};
+    use litchi_ops::{BatchItem, BatchMode, Key};
+
+    let marked = |bytes: &[u8]| {
+        let mut package = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+        let sheet = package
+            .get_part_mut(&PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+            .unwrap();
+        let blob = [b"\xEF\xBB\xBF", sheet.blob()].concat();
+        sheet.set_blob(blob);
+        let mut bytes = Vec::new();
+        package.write_to(&mut bytes).unwrap();
+        litchi_ops::open_bytes(bytes).unwrap()
+    };
+    let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let shape = || NewNode::wire("shape").prop(Key::wire("text"), "Again");
+    let plain = workbook();
+    let pictured = plain.add("/Sheet1", picture()).unwrap().file;
+    let charted = plain
+        .add(
+            "/Sheet1",
+            NewNode::wire("chart")
+                .prop(Key::wire("chartType"), "column")
+                .prop(Key::wire("data"), "S:1,2"),
+        )
+        .unwrap()
+        .file;
+
+    // The first drawing of a sheet, and one added after the last left.
+    let empty = marked(&plain.to_bytes().unwrap());
+    for (kind, node) in [("picture", picture()), ("shape", shape())] {
+        let added = empty.add("/Sheet1", node).unwrap().file;
+        assert_eq!(reopen(&added, true).query(kind).unwrap().count(), 1);
+    }
+    for (source, kind) in [(&pictured, "picture"), (&charted, "chart")] {
+        let file = marked(&source.to_bytes().unwrap());
+        let path = format!("/Sheet1/{kind}[1]");
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(path.as_str().into());
+        let mut set = BatchItem::new("set");
+        set.path = Some("/Sheet1/A1".into());
+        set.props = Some(litchi_ops::Props::from_wire([("value", "between")]));
+        for (again, node) in [("picture", picture()), ("shape", shape())] {
+            let single = file.remove(path.as_str()).unwrap();
+            let single = reopen(&single, false)
+                .set("/Sheet1/A1", props! { Key::wire("value") => "between" })
+                .unwrap();
+            let single = single.add("/Sheet1", node.clone()).unwrap().file;
+            let mut add = BatchItem::new("add");
+            add.parent = Some("/Sheet1".into());
+            add.kind = Some(again.into());
+            add.props = Some(node.props().clone());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file.batch([&remove, &set, &add], mode).unwrap();
+                for result in [&single, commit.file()] {
+                    let result = reopen(result, true);
+                    assert_eq!(result.query(again).unwrap().count(), 1, "{kind} {again}");
+                    assert_eq!(
+                        result
+                            .get("/Sheet1/A1")
+                            .unwrap()
+                            .view()
+                            .text()
+                            .unwrap()
+                            .as_deref(),
+                        Some("between")
+                    );
+                }
+                let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+                assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+            }
+        }
+    }
+}
