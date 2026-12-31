@@ -26,6 +26,36 @@ fn one_picture_per_pair_in_source_order() {
     }
 }
 
+#[test]
+fn doc_displays_mac_pictures_as_png_and_reports_the_conversion() {
+    use litchi_convert::{ImageKind, Reason};
+    use std::fmt::Write;
+
+    let mut source = String::from(r"{\rtf1 A{\pict\macpict\picwgoal1440\pichgoal720 ");
+    for byte in
+        include_bytes!("../../../test-data/metafiles/pict/govdocs1-002680-doc-b2e139a62a.pict")
+    {
+        write!(source, "{byte:02x}").unwrap();
+    }
+    source.push_str("}B}");
+    let out = convert(source.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    assert!(out.report.findings().iter().any(|f| matches!(
+        f.reason,
+        Reason::Transcoded {
+            from: ImageKind::Pict,
+            to: ImageKind::Png
+        }
+    )));
+    let doc = litchi_doc::Package::from_bytes(&out.output)
+        .unwrap()
+        .document();
+    let p = &doc.paragraphs().unwrap()[0];
+    assert_eq!(p.text().unwrap(), "A\u{1}B");
+    let runs = p.runs().unwrap();
+    let image = doc.image_data(runs[1].image().unwrap()).unwrap();
+    assert!(image.data().unwrap().starts_with(b"\x89PNG"));
+}
+
 fn picture(width: usize) -> String {
     format!(r"{{\pict\pngblip\picwgoal{width}\pichgoal200 {PNG}}}")
 }
@@ -74,11 +104,24 @@ fn pictures_keep_their_story_and_position() {
         assert_order(&part, &[left, "<w:drawing", extent, right]);
     }
     let out = convert(input.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
-    for kind in ["footnote", "endnote"] {
-        assert!(out.report.findings_in(litchi_convert::Category::Images).any(|f| {
-            matches!(f.reason,litchi_convert::Reason::StoryPicture{message} if message.contains(kind))
-        }));
+    let doc = litchi_doc::Package::from_bytes(&out.output)
+        .unwrap()
+        .document();
+    use litchi_doc::body_text::Story;
+    for (story, expected) in [
+        (Story::Footnote, "N1\u{1}N2"),
+        (Story::Endnote, "E1\u{1}E2"),
+    ] {
+        let paragraphs = doc.story_paragraphs(story).unwrap();
+        assert!(paragraphs[0].text().unwrap().ends_with(expected));
+        let runs = paragraphs[0].runs().unwrap();
+        assert_eq!(runs.iter().filter(|run| run.has_image()).count(), 1);
     }
+    assert!(
+        !out.report
+            .findings_in(litchi_convert::Category::Images)
+            .any(|f| { matches!(f.reason, litchi_convert::Reason::StoryPicture { .. }) })
+    );
     #[cfg(feature = "odt")]
     check_odt(&input);
 }

@@ -1,8 +1,8 @@
 //! Rewrite the cell and divider shapes and publish the updated drawing counts.
 use super::{
     DG, DRAWING, FDG, FSP, GROUP, Grid, MAX_SLOTS, Part, Position, SHAPE, TEXT, TableChange,
-    TableShape, blank, edges, finish_group, invalid, options, selected_table, split_merge, unique,
-    unsupported, wire, word,
+    TableShape, blank, edges, finish_group, invalid, options, selected_table, unique, unsupported,
+    wire, word,
 };
 use crate::{
     RecordType,
@@ -59,6 +59,7 @@ fn inherit_style(neighbor: &[u8], style: &mut Vec<u8>) {
 // paragraph mark, including when the new cell has no text. Do not copy
 // the source's hyperlinks, fields or other ranges.
 fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
+    use super::join::atom;
     let source = unique(template, &[TEXT])?;
     let header = blank::find_nested(source, &[RecordType::TextHeaderAtom as u16])?;
     let kind = header
@@ -68,18 +69,15 @@ fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
     let mut body =
         crate::writer::escher::build_client_textbox(text, kind).map_err(|_| unsupported())?;
     let style = RecordType::StyleTextPropAtom as u16;
-    if let Some(record) = blank::find_nested(source, &[style])? {
-        let coverage = if let Some(chars) =
-            blank::find_nested(source, &[RecordType::TextCharsAtom as u16])?
-        {
-            wire::payload(chars)?.len() / 2 + 1
-        } else if let Some(bytes) = blank::find_nested(source, &[RecordType::TextBytesAtom as u16])?
-        {
-            wire::payload(bytes)?.len() + 1
+    if let Some(bytes) = atom(source, RecordType::StyleTextPropAtom)? {
+        let coverage = if let Some(chars) = atom(source, RecordType::TextCharsAtom)? {
+            chars.len() / 2 + 1
         } else {
-            1
+            atom(source, RecordType::TextBytesAtom)?
+                .unwrap_or_default()
+                .len()
+                + 1
         };
-        let bytes = wire::payload(record)?;
         if let Some((pf, cf, _)) = crate::StyleTextPropAtom::frame_runs(bytes, coverage)
             && let (Some((_, p)), Some((_, c))) = (pf.last(), cf.last())
         {
@@ -96,29 +94,29 @@ fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
     Ok(body)
 }
 
-/// Reject dependencies on a disappearing cell, including hidden text in
-/// the merge area. Ordinary removal intentionally removes its text.
-pub(super) fn removable(cell: &[u8], merge: bool) -> Result<()> {
+/// Reject dependencies on a disappearing cell.
+pub(super) fn removable(cell: &[u8]) -> Result<&[u8]> {
     let body = unique(cell, &[TEXT])?;
     for record in wire::children(body)? {
         let record = record?;
         let kind = RecordType::from(wire::record_type(record)?);
         match kind {
-            RecordType::TextBytesAtom | RecordType::TextCharsAtom if merge && record.len() != 8 => {
-                return Err(Error::Refused(Refusal::UnsupportedElement {
-                    element: "table cell",
-                    reason: "clear covered cells before merging",
-                }));
-            },
             RecordType::TextHeaderAtom
             | RecordType::TextBytesAtom
             | RecordType::TextCharsAtom
+            | RecordType::TextSpecInfoAtom
             | RecordType::TextRulerAtom
             | RecordType::StyleTextPropAtom => {},
+            RecordType::InteractiveInfo | RecordType::TextInteractiveInfoAtom => {
+                return Err(Error::Refused(Refusal::UnsupportedElement {
+                    element: "table cell",
+                    reason: "remove the cell's link in PowerPoint before deleting or merging it",
+                }));
+            },
             _ => return Err(unsupported()),
         }
     }
-    Ok(())
+    Ok(body)
 }
 
 pub(super) fn rewrite(
@@ -145,9 +143,11 @@ pub(super) fn rewrite(
     {
         return Err(unsupported());
     }
-    let original = selected_table(group, table)?;
+    let original = selected_table(group, table.id())?;
     let mut grid = Grid::read(original, table)?;
     let mut inserted = None;
+    let mut released = Vec::new();
+    let mut joined = None;
     let mut templates = Vec::new();
     let mut removed = Vec::new();
     let mut occupied = [false; MAX_SLOTS];
@@ -167,6 +167,21 @@ pub(super) fn rewrite(
             {
                 return Err(invalid());
             }
+            let (w, h) = table.cell_span(r, c).ok_or_else(unsupported)?;
+            if (w, h) == (1, 1) {
+                joined = super::join::join(original, table, [c, r, c + columns, r + rows])?;
+            } else {
+                if (columns != 1 && columns != w) || (rows != 1 && rows != h) {
+                    return Err(super::split_merge());
+                }
+                for y in (r..r + h).step_by(rows) {
+                    for x in (c..c + w).step_by(columns) {
+                        if (y, x) != (r, c) {
+                            released.push([x, y, x + columns, y + rows]);
+                        }
+                    }
+                }
+            }
         },
         InsertRow(pos) | InsertColumn(pos) | RemoveRow(pos) | RemoveColumn(pos) => {
             let insert = matches!(change, InsertRow(_) | InsertColumn(_));
@@ -178,7 +193,7 @@ pub(super) fn rewrite(
             };
 
             let at = pos.get();
-            let mut crossing = false;
+            let mut crossing = grid.mirror && insert;
             if insert {
                 inserted = Some((row, at));
                 templates.resize(
@@ -229,12 +244,13 @@ pub(super) fn rewrite(
     if rows * cols > MAX_SLOTS {
         return Err(unsupported());
     }
-    let added = templates.iter().filter(|(_, span)| *span != 0).count();
+    let added = released.len() + templates.iter().filter(|(_, span)| *span != 0).count();
     // All records below are slices of the original slide. Build the
     // replacement once and patch the lengths of its enclosing containers.
     let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
     let start = offset(original);
     let end = start + original.len();
+    let mut merges = Vec::new();
     let header = grid.header(xs[cols], ys[rows])?;
     // Room for the slide plus a typical new cell container per added cell.
     let mut payload = Vec::with_capacity(slide.len() + added * 160);
@@ -247,6 +263,9 @@ pub(super) fn rewrite(
     let mut line_ids = Vec::new();
     let mut emit = |part: Part<'_>, duplicate: bool| {
         if !part.line() {
+            if part.rect[2] > part.rect[0] + 1 || part.rect[3] > part.rect[1] + 1 {
+                merges.push(part.rect);
+            }
             columns_seen[part.rect[0]] = true;
             rows_seen[part.rect[1]] = true;
         }
@@ -268,8 +287,9 @@ pub(super) fn rewrite(
     };
     let reset = super::reset::Edges::plan(table, change);
     let mut borders = BTreeSet::new();
+    let mut template = &[][..];
     for child in wire::children(original)?.skip(1) {
-        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied, false)?;
+        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied)?;
         match change {
             Merge {
                 row,
@@ -279,16 +299,39 @@ pub(super) fn rewrite(
             } => {
                 let (r, c) = (row.get(), column.get());
                 let [x, y, right, bottom] = part.rect;
+                if part.line() {
+                    if !reset.clip(part, &mut emit) {
+                        removed.push(word(part.shape, 16)?);
+                    }
+                    continue;
+                }
                 if x < c + columns && right > c && y < r + rows && bottom > r {
-                    if right != x + 1 || bottom != y + 1 {
-                        return Err(unsupported());
+                    if released.is_empty() && (right != x + 1 || bottom != y + 1) {
+                        return Err(super::split_merge());
                     }
                     if (x, y) != (c, r) {
-                        removable(part.shape, true)?;
+                        removable(part.shape)?;
                         removed.push(word(part.shape, 16)?);
                         continue;
                     }
+                    template = part.shape;
                     part.rect = [c, r, c + columns, r + rows];
+                    if let Some(body) = &joined {
+                        let mut shape = blank::replace_nested(part.shape, &[TEXT], body)?;
+                        // A stale copy of the cell makes PowerPoint
+                        // reject the copy of the whole table.
+                        wire::drop_metro_blob(&mut shape, 0)?;
+                        let anchor = wire::payload(unique(&shape, &[super::ANCHOR])?)?;
+                        emit(
+                            Part {
+                                shape: &shape,
+                                rect: part.rect,
+                                anchor: anchor.as_ptr() as usize - shape.as_ptr() as usize,
+                            },
+                            false,
+                        );
+                        continue;
+                    }
                 }
             },
             InsertRow(pos) | InsertColumn(pos) | RemoveRow(pos) | RemoveColumn(pos) => {
@@ -337,7 +380,7 @@ pub(super) fn rewrite(
                             && !borders.insert((part.rect, unique(part.shape, &[0xf00b])?)))
                     {
                         if !line {
-                            removable(part.shape, false)?;
+                            removable(part.shape)?;
                         }
                         removed.push(word(part.shape, 16)?);
                         continue;
@@ -376,7 +419,7 @@ pub(super) fn rewrite(
         blank::resize_drawing(
             &smaller,
             drawing_id,
-            blank::Resize::AppendShapes(line_ids.len() as u32),
+            blank::Resize::AppendShapes((added + line_ids.len()) as u32),
         )?
     } else {
         blank::resize_drawing(document, drawing_id, blank::Resize::Table(&ids, delta))?
@@ -393,6 +436,28 @@ pub(super) fn rewrite(
         Ok(id)
     };
     let mut rotate = None;
+    if !released.is_empty() {
+        let mut style = Vec::new();
+        inherit_style(template, &mut style);
+        let empty = inserted_textbox(template, "")?;
+        rotate = Some(payload.len());
+        for rect in released {
+            crate::writer::table::append_inserted_cell(
+                &mut payload,
+                allocate()?,
+                &empty,
+                bounds(rect),
+                &style,
+            )
+            .map_err(|_| unsupported())?;
+            let [c, r, x, y] = rect;
+            columns_seen[c] = true;
+            rows_seen[r] = true;
+            if x > c + 1 || y > r + 1 {
+                merges.push(rect);
+            }
+        }
+    }
     if let Some((row, at)) = inserted {
         let new_cells = payload.len();
         let texts = texts.unwrap_or_default();
@@ -437,6 +502,14 @@ pub(super) fn rewrite(
                 &style,
             )
             .map_err(|_| unsupported())?;
+            if span > 1 {
+                merges.push([
+                    c,
+                    r,
+                    c + if row { span } else { 1 },
+                    r + if row { 1 } else { span },
+                ]);
+            }
             columns_seen[c] = true;
             rows_seen[r] = true;
         }
@@ -451,8 +524,41 @@ pub(super) fn rewrite(
         payload[children_start..].rotate_left(new_cells - children_start);
     }
     // Readers recover the logical grid from the distinct cell origins.
-    if starts[..cols + rows].contains(&false) {
-        return Err(split_merge());
+    let hidden = starts[..cols + rows].contains(&false);
+    if grid.mirror || hidden {
+        let old = &payload[start + wire::HEADER_LEN..children_start];
+        let texts = texts.unwrap_or_default();
+        // PowerPoint grows native rows to fit extra lines, but shrinks the
+        // entire table to fit the embedded frame. Keep it for hidden edges.
+        let header = if !hidden
+            && (joined.is_some() || texts.iter().any(|s| s.contains(['\r', '\n', '\u{b}'])))
+        {
+            let mut native = old.to_vec();
+            wire::drop_metro_blob(&mut native, 0)?;
+            native
+        } else {
+            super::metro::update(
+                old,
+                table,
+                super::metro::Layout {
+                    widths: &grid.widths,
+                    heights: &grid.heights,
+                    merges: &merges,
+                    change: Some(change),
+                    texts,
+                },
+            )?
+        };
+        let at = start + wire::HEADER_LEN;
+        let to = at + header.len();
+        let end = payload.len();
+        let len = to + (end - children_start);
+        if len > end {
+            payload.resize(len, 0);
+        }
+        payload.copy_within(children_start..end, to);
+        payload.truncate(len);
+        payload[at..to].copy_from_slice(&header);
     }
     let new_end = finish_group(&mut payload, [slide, drawing, dg, group, original])?;
     let at = offset(fdg) + wire::HEADER_LEN;

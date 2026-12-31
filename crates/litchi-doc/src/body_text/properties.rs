@@ -89,6 +89,7 @@ pub(super) enum MarkChange {
         /// contents.
         inserted: Option<(Position, u32, HyperlinkInsert)>,
         removed: bool,
+        object: Option<u32>,
     },
     Bookmark {
         name: String,
@@ -209,10 +210,12 @@ impl MarkChange {
                 start_cp,
                 inserted,
                 removed,
+                object,
             } => Self::Field {
                 start_cp: *start_cp,
                 inserted: inserted.clone(),
                 removed: !*removed,
+                object: *object,
             },
             Self::Bookmark {
                 name,
@@ -322,8 +325,12 @@ impl MarkChange {
                 start_cp,
                 inserted,
                 removed,
+                object,
             } => match (removed, inserted) {
-                (true, _) => edit.remove_field(*start_cp),
+                (true, _) => match object {
+                    Some(id) => edit.remove_object(*start_cp, *id),
+                    None => edit.remove_field(*start_cp),
+                },
                 (false, Some((paragraph, offset, link))) => {
                     edit.insert_hyperlink(*paragraph, *offset, link)
                 },
@@ -750,6 +757,7 @@ impl Edit {
             start_cp: at,
             inserted: Some((position, offset, link.clone())),
             removed: false,
+            object: None,
         }));
         Ok(())
     }
@@ -797,6 +805,7 @@ impl Edit {
             start_cp,
             inserted: None,
             removed: true,
+            object: None,
         }));
         Ok(())
     }

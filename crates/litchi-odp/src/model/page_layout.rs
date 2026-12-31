@@ -22,77 +22,8 @@ const MAX_PLACEHOLDERS: usize = 4_096;
 const MAX_VALUE_BYTES: usize = 65_536;
 const MAX_AGGREGATE_BYTES: usize = 16 * 1_048_576;
 
-/// Standard placeholder role from the ODF `presentation-classes` vocabulary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Role {
-    Title,
-    Outline,
-    Subtitle,
-    Text,
-    Graphic,
-    Object,
-    Chart,
-    Table,
-    OrganizationChart,
-    Page,
-    Notes,
-    Handout,
-    Header,
-    Footer,
-    DateTime,
-    PageNumber,
-}
-
-impl Role {
-    fn parse(value: &str) -> Result<Self> {
-        Ok(match value {
-            "title" => Self::Title,
-            "outline" => Self::Outline,
-            "subtitle" => Self::Subtitle,
-            "text" => Self::Text,
-            "graphic" => Self::Graphic,
-            "object" => Self::Object,
-            "chart" => Self::Chart,
-            "table" => Self::Table,
-            "orgchart" => Self::OrganizationChart,
-            "page" => Self::Page,
-            "notes" => Self::Notes,
-            "handout" => Self::Handout,
-            "header" => Self::Header,
-            "footer" => Self::Footer,
-            "date-time" => Self::DateTime,
-            "page-number" => Self::PageNumber,
-            _ => {
-                return invalid(format!(
-                    "unsupported presentation placeholder class '{value}'"
-                ));
-            },
-        })
-    }
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Title => "title",
-            Self::Outline => "outline",
-            Self::Subtitle => "subtitle",
-            Self::Text => "text",
-            Self::Graphic => "graphic",
-            Self::Object => "object",
-            Self::Chart => "chart",
-            Self::Table => "table",
-            Self::OrganizationChart => "orgchart",
-            Self::Page => "page",
-            Self::Notes => "notes",
-            Self::Handout => "handout",
-            Self::Header => "header",
-            Self::Footer => "footer",
-            Self::DateTime => "date-time",
-            Self::PageNumber => "page-number",
-        }
-    }
-}
+mod role;
+pub use role::Role;
 
 /// Unit accepted by ODF presentation placeholder coordinates and extents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -579,7 +510,10 @@ fn namespace_kind(value: &ResolveResult<'_>) -> Result<NamespaceKind> {
         ResolveResult::Bound(Namespace(uri)) if *uri == PRESENTATION_NS => {
             NamespaceKind::Presentation
         },
-        ResolveResult::Bound(Namespace(uri)) if *uri == SVG_NS => NamespaceKind::Svg,
+        // Early OpenOffice layouts use the SVG namespace for the rectangle.
+        ResolveResult::Bound(Namespace(SVG_NS | b"http://www.w3.org/2000/svg")) => {
+            NamespaceKind::Svg
+        },
         ResolveResult::Bound(_) => NamespaceKind::Other,
         ResolveResult::Unknown(prefix) => {
             return invalid(format!(
@@ -892,6 +826,11 @@ mod tests {
         );
         assert_eq!(layouts.layouts[0].placeholders[0].x.unit(), Unit::Percent);
         assert_eq!(layouts.layouts[0].placeholders[1].y.value(), -0.5);
+        let early = xml.replace(
+            "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+            "http://www.w3.org/2000/svg",
+        );
+        assert_eq!(parse(&early).unwrap(), layouts);
 
         let serialized = layouts.to_xml().unwrap();
         assert_eq!(parse(&serialized).unwrap(), layouts);
@@ -946,6 +885,8 @@ mod tests {
             Role::Footer,
             Role::DateTime,
             Role::PageNumber,
+            Role::VerticalTitle,
+            Role::VerticalOutline,
         ];
         let mut layout = Layout::new("_all.classes").unwrap();
         for role in classes {
@@ -962,8 +903,10 @@ mod tests {
             layout.to_xml_fragment().unwrap()
         ))
         .unwrap();
-        assert_eq!(parsed.layouts[0].placeholders.len(), 16);
-        assert_eq!(parsed.layouts[0].placeholders[15].role, Role::PageNumber);
+        let placeholders = &parsed.layouts[0].placeholders;
+        assert!(placeholders.iter().map(|p| p.role).eq(classes));
+        assert_eq!(placeholders[16].role.as_str(), "vertical_title");
+        assert_eq!(placeholders[17].role.as_str(), "vertical_outline");
         for value in [".5cm", "1.cm", "-.5%", "-0px", "01.00pt"] {
             assert!(value.parse::<Measure>().is_ok(), "rejected {value}");
         }
