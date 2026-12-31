@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Converting RTF to DOCX, DOC or ODT keeps supported Word equations, and converting DOCX or ODT to RTF writes native Word equations.
 - You can edit ODP decks that PowerPoint saves with custom shapes in speaker notes and set each shape’s accessible title and description separately.
 - In XLSX, XLSB, DOCX and PPTX, `referenceline` draws a target across all categories on 2D column, line and area charts, and outlined negative columns keep their alternate fill.
 - In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
