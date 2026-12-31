@@ -1,6 +1,10 @@
 //! Writer stores deleted paragraphs in the declaration and live text between markers.
-use super::{File, FileFormat, prop, regressions::document, text};
-use litchi_ops::{BatchMode, create};
+use super::{File, FileFormat, marks::set, prop, regressions::document, reopen, text};
+use litchi_ops::{
+    BatchMode, Code, ItemResult, Props,
+    batch::{Options, Unsupported},
+    create,
+};
 
 const CHANGES: &str = r#"<text:tracked-changes xmlns:dc="http://purl.org/dc/elements/1.1/">
 <text:changed-region xml:id="gone"><text:deletion><office:change-info><dc:creator>Ada</dc:creator><dc:date>2026-01-02T10:15:00</dc:date><text:p>reason</text:p></office:change-info><text:p>o&amp;ld</text:p></text:deletion></text:changed-region>
@@ -12,6 +16,19 @@ const BOLD: &str = r#"<style:style style:name="B" style:family="text"><style:tex
 
 fn tracked() -> File {
     document(BOLD, &format!("{CHANGES}{BODY}"))
+}
+
+fn review(file: &File, path: &str, action: &str) -> File {
+    reopen(
+        &file
+            .set(path, Props::from_wire([("action", action)]))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{path} {action} {error} {:?}",
+                    std::error::Error::source(&error)
+                )
+            }),
+    )
 }
 
 #[test]
@@ -43,4 +60,108 @@ fn declarations_resolve_ids_and_exclude_review_comments_from_text() {
             .unwrap();
         assert_eq!(text(replay.file(), "/body/p[1]"), "First new word here");
     }
+}
+
+#[test]
+fn one_and_all_review_the_original_selection_and_undo_exactly() {
+    let doc = tracked();
+    for (action, expected) in [
+        ("accept", "First new word here"),
+        ("reject", "First o&ld word here"),
+    ] {
+        let result = review(&doc, "/revision", action);
+        assert_eq!(text(&result, "/body/p[1]"), expected);
+        assert_eq!(result.query("revision").unwrap().count(), 0);
+        let after = String::from_utf8(result.to_bytes().unwrap()).unwrap();
+        assert_eq!(after.contains("text:style-name=\"B\""), action == "accept");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let first = [("action", action)];
+            let second = [("revision.action", action)];
+            let items = [
+                set("/revision[@author=Ada]", &first),
+                set("/revision[1]", &second),
+            ];
+            let commit = doc.batch(&items, mode).unwrap();
+            let after = reopen(commit.file());
+            assert_eq!(text(&after, "/body/p[1]"), expected);
+            assert_eq!(after.query("revision").unwrap().count(), 0);
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), doc.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn review_crosses_paragraph_and_table_boundaries() {
+    let table = r#"<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:name="Grid"><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"#;
+    let changes = CHANGES.replace(
+        "<text:p>o&amp;ld</text:p>",
+        &format!("<text:p>one</text:p>{table}<text:p>two</text:p>"),
+    );
+    let doc = document(BOLD, &format!("{changes}{BODY}"));
+    let restored = review(&doc, "/revision[1]", "reject");
+    assert_eq!(text(&restored, "/body/p[1]"), "First newone");
+    assert_eq!(text(&restored, "/body/tbl[1]/tr[1]/tc[1]"), "cell");
+    assert_eq!(text(&restored, "/body/p[2]"), "two word here");
+    let doc = document(
+        BOLD,
+        &format!(
+            "{CHANGES}{}",
+            BODY.replace("/>new<", &format!("/>one</text:p>{table}<text:p>two<"))
+        ),
+    );
+    assert_eq!(text(&doc, "/revision[2]"), "one\ncell\ntwo");
+    let result = review(&doc, "/revision[2]", "reject");
+    assert_eq!(text(&result, "/body/p[1]"), "First word here");
+    assert_eq!(result.query("table").unwrap().count(), 0);
+    assert_eq!(result.query("revision").unwrap().count(), 2);
+}
+
+#[test]
+fn unknown_keys_warn_and_invalid_or_conflicting_actions_fail() {
+    let file = tracked();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let mut pairs = [("AuThor", "Jane"), ("Action", "accept")];
+        for _ in 0..2 {
+            let result = file
+                .batch_with(&[set("/revision[1]", &pairs)], &opts)
+                .unwrap();
+            let ItemResult::Applied(applied) = &result.value()[0] else {
+                panic!("review failed")
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some("AuThor"));
+            assert_eq!(result.file().query("revision").unwrap().count(), 2);
+            pairs.reverse();
+        }
+    }
+    for pairs in [
+        vec![("action", "other")],
+        vec![("action", "reject"), ("revision.action", "accept")],
+    ] {
+        assert_eq!(
+            file.set("/revision", Props::from_wire(pairs))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn writer_restores_the_previous_span_style_among_other_changes() {
+    let changes = CHANGES.replace("<text:format-change>",r#"<text:format-change xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" loext:style-name="Earlier">"#);
+    let file = document(BOLD, &format!("{changes}{BODY}"));
+    let result = review(&file, "/revision", "reject");
+    let xml = String::from_utf8(result.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"text:style-name="Earlier">word"#), "{xml}");
+}
+
+#[test]
+fn writer_inserts_a_table_from_the_body_to_the_next_paragraph() {
+    let body = r#"<text:change-start text:change-id="new"/><table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:name="Grid"><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table><text:p><text:change-end text:change-id="new"/>keep</text:p>"#;
+    let file = document("", &format!("{CHANGES}{body}"));
+    let result = review(&file, "/revision[2]", "reject");
+    assert_eq!(text(&result, "/body/p[1]"), "keep");
+    assert_eq!(result.query("table").unwrap().count(), 0);
 }

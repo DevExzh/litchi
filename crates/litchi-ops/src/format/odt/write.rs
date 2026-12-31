@@ -63,6 +63,7 @@ mod page;
 mod paragraph;
 pub(crate) mod refresh;
 pub(crate) mod regions;
+mod review;
 pub(crate) mod story;
 mod styles;
 mod table;
@@ -722,6 +723,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
         .all(|n| matches!(n.kind, Kind::Picture | Kind::TextBox))
     {
         return drawing::set(file, &nodes, &props, limits);
+    }
+    if nodes.iter().any(|node| node.kind == Kind::Revision) {
+        return review::set(file, &target, &nodes, &props, limits);
     }
     if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
         return styles::modify(file, &nodes, Some(&props), limits);

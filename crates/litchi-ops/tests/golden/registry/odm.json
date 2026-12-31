@@ -5968,7 +5968,7 @@
       "parent": "document",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -6006,6 +6006,16 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "action": {
+          "type": "enum",
+          "values": [
+            "accept",
+            "reject"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

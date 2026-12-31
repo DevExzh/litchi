@@ -674,12 +674,21 @@ pub(crate) static LEVEL_PROPS: &[PropSpec] = &[
     write("italic", ValueType::Bool),
 ];
 
+pub(super) static REVIEW_ACTION: Tokens =
+    Tokens::new("revision action", &["accept", "reject"], &[]);
 pub(super) static REVISION_PROPS: &[PropSpec] = &[
     read("type", ValueType::Text),
     read("author", ValueType::Text),
     read("date", ValueType::Text),
     read("id", ValueType::Text),
     read("text", ValueType::Text),
+    prop(
+        "action",
+        ValueType::Token(&REVIEW_ACTION),
+        false,
+        true,
+        false,
+    ),
 ];
 
 static RUBY_POSITION: Tokens = Tokens::new("ruby position", &["above", "below"], &[]);
@@ -1386,6 +1395,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "p",
     "picture",
     "r",
+    "revision",
     "ruby",
     "section",
     "style",

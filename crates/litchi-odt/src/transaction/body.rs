@@ -8,6 +8,20 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Review the selected changed regions by their original ODT IDs.
+    ///
+    /// # Errors
+    /// Returns an error for protected, missing or inseparable changes.
+    pub fn review_changes(
+        &mut self,
+        ids: &[&str],
+        action: crate::tracked_changes::Review,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| {
+            edits.review(body, ids, action == crate::tracked_changes::Review::Reject)
+        })
+    }
+
     /// Set a Writer cell value together with its displayed text and number format.
     ///
     /// # Errors

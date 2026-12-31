@@ -1254,6 +1254,27 @@ an end marker without its start.
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
 
+## Tracked changes in ODT and FODT
+
+Use `query revision` or `view annotated` to see each changed region in
+declaration order. The path `/revision[1]` names the first one. Its `type`
+is `ins`, `del` or `format`. The text of a deletion comes from the saved
+content. The other two kinds show the text between the live marks. The
+author and date appear when the document supplies them.
+
+```sh
+litchi query draft.odt 'revision[@author=Ada][@type=del]'
+litchi get draft.odt '/revision[1]'
+litchi set draft.odt '/revision[1]' --prop action=reject
+litchi set draft.odt '/revision[@author=Ada]' --prop action=accept
+litchi set draft.odt /revision --prop action=accept
+```
+
+An unnumbered path reviews all matching changes. Query again after an
+edit because the remaining changes are renumbered. For protected changes
+or overlapping marks that cannot be separated, use Writer. A dump
+recreates the visible text and warns that it omits the revision history.
+
 ## Pictures in binary Word documents
 
 Add a `picture` to a paragraph in the body, a table cell, a header, a footer
