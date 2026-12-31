@@ -9,6 +9,8 @@
 //! its [`Patch`] and [`Diagnostics`]; [`Presentation::apply`] replays a patch
 //! onto its exact source.
 
+mod embedded;
+
 use crate::codec::Parser;
 use crate::model::{Settings, Slide, declaration, page_layout, page_metadata, settings};
 use litchi_core::xml::escape_xml;
@@ -221,7 +223,8 @@ impl Presentation {
         bounds.check_input(bytes.len())?;
         let xml = std::str::from_utf8(bytes)
             .map_err(|error| CoreError::InvalidFormat(format!("flat ODP is not UTF-8: {error}")))?;
-        let page_ranges = scan_flat(xml, bounds)?;
+        let mut outer = embedded::OuterDocument::default();
+        let page_ranges = scan_flat(xml, bounds, &mut outer)?;
         let manual_break = if xml.contains("line-break") {
             '\x0b'
         } else {
@@ -229,8 +232,10 @@ impl Presentation {
         };
         // The page parser collects transition definitions from every
         // content event. A flat document has no separate styles part.
+        let content = outer.finish(bytes);
         let (mut slides, tolerance) =
-            Parser::parse_slides_with_report_from_reader(bytes, None, manual_break, None)?;
+            Parser::parse_slides_with_report_from_reader(content, None, manual_break, None)?;
+        drop(outer);
         let line_breaks = if manual_break == '\x0b' {
             take_line_breaks(&mut slides)
         } else {
@@ -555,10 +560,15 @@ impl Patch {
 enum FlatElement {
     Presentation,
     Page(usize),
+    Object,
     Other,
 }
 
-fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
+fn scan_flat(
+    xml: &str,
+    bounds: Bounds,
+    outer: &mut embedded::OuterDocument,
+) -> Result<Vec<Range<usize>>> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     let mut stack = Vec::new();
@@ -576,8 +586,8 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
             Event::Start(element) | Event::Empty(element)
                 if matches!(
                     element.local_name().as_ref(),
-                    b"page" | b"body" | b"presentation" | b"document"
-                ) =>
+                    b"page" | b"body" | b"presentation" | b"document" | b"object"
+                ) && !outer.inside_object() =>
             {
                 match reader.resolver().resolve_element(element.name()).0 {
                     ResolveResult::Bound(Namespace(OFFICE)) => Some(OFFICE),
@@ -608,6 +618,13 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
                     FlatElement::Page(event_start(xml, end)?)
                 } else if is(namespace, local.as_ref(), OFFICE, b"presentation") {
                     FlatElement::Presentation
+                } else if is(namespace, local.as_ref(), DRAW, b"object") {
+                    FlatElement::Object
+                } else if matches!(stack.last(), Some(FlatElement::Object))
+                    && is(namespace, local.as_ref(), OFFICE, b"document")
+                {
+                    outer.start(xml, stack.len(), end)?;
+                    FlatElement::Other
                 } else {
                     FlatElement::Other
                 };
@@ -641,6 +658,7 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
                 if let FlatElement::Page(start) = kind {
                     pages.push(start..end);
                 }
+                outer.end(stack.len(), end);
             },
             Event::Text(text) if stack.is_empty() => {
                 if !text
