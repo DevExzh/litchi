@@ -20,6 +20,22 @@ pub(crate) fn embedded(
     props.push(Key::wire("chartType"), source.chart_type()?);
     props.push(Key::wire("legend"), super::legend_name(source.legend));
     if let Some(title) = &source.title {
+        let title = match source.series.as_slice() {
+            [one]
+                if source.header.automatic_title
+                    && title.is_empty()
+                    && source.chart.as_ref().is_some_and(|c| !c.auto_title_deleted)
+                    && (source.series_value(0, "nameRef").is_none()
+                        || source
+                            .header
+                            .series_names
+                            .iter()
+                            .any(|(i, _)| *i == one.index)) =>
+            {
+                one.name.as_ref().unwrap_or(title)
+            },
+            _ => title,
+        };
         props.push(Key::wire("title"), title.clone());
     }
     source.dump_titles(&mut props);

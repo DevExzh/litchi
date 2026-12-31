@@ -1,6 +1,6 @@
 //! Rebuilding an embedded chart must not move a value to another category.
 use super::{
-    reference::{column, replace_xml},
+    reference::{column, replace_xml, xml},
     *,
 };
 
@@ -40,6 +40,27 @@ fn sparse_values_and_categories_never_slide_left() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn automatic_chart_title_keeps_the_series_name() {
+    for format in EMBEDDED {
+        let (file, _) = column(format);
+        let changed = replace_xml(&file, |s| {
+            s.replace(
+                r#"<c:autoTitleDeleted val="1"/>"#,
+                r#"<c:title><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#,
+            )
+        });
+        let dump = changed.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(format).unwrap().batch(dump.items(), mode).unwrap();
+            assert!(
+                xml(replay.file()).contains("<a:t>Sales</a:t>"),
+                "{format:?}"
+            );
         }
     }
 }
