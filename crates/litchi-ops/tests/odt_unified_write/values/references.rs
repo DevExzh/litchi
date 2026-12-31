@@ -104,6 +104,13 @@ fn renaming_a_table_only_invalidates_named_references() {
         let changed = src.batch([rename.clone()], mode).unwrap();
         check(changed.file(), total, &[("value", "30")]);
         assert!(prop(changed.file(), other, "value").is_none());
+        let old = "<T.B2>*2";
+        check(changed.file(), other, &[("formula", old)]);
+        let same = changed
+            .file()
+            .set(other, super::cli([("formula", old)]))
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), changed.file().to_bytes().unwrap());
         let cache = set(other, &[("value", "20"), ("formula", "<Renamed.A1>*2")]);
         let next = src.batch([rename, cache], mode).unwrap();
         check(
@@ -121,15 +128,16 @@ fn inserting_a_blank_preserves_a_sum_but_changes_a_mean_and_its_readers() {
     let second = "/body/tbl[1]/tr[2]/tc[2]";
     let remote = "/body/tbl[2]/tr[1]/tc[1]";
     for operation in ["SUM", "MEAN"] {
-        let file = super::linked()
-            .set(
-                total,
-                super::cli([
-                    ("formula", &*format!("{operation} <B1:A1>")),
-                    ("value", if operation == "SUM" { "30" } else { "15" }),
-                ]),
-            )
-            .unwrap();
+        let xml = super::flat_xml(&super::linked())
+            .replace("SUM &lt;A1:B1", &format!("{operation} &lt;B1:A1"));
+        let xml = if operation == "MEAN" {
+            xml.replace("30", "15")
+                .replace("60", "30")
+                .replace("120", "60")
+        } else {
+            xml
+        };
+        let file = super::super::open_bytes(xml.into_bytes()).unwrap();
         let add = NewNode::wire("column").at(Placement::before("/body/tbl[1]/col[2]").unwrap());
         let file = file.add("/body/tbl[1]", add).unwrap().file;
         let formula = format!("{operation} <C1:A1>");

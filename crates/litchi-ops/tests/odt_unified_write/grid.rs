@@ -74,6 +74,10 @@ fn cell_shifts_update_references_from_other_rows() {
     assert_eq!(text(&file, &format!("{SECOND}/tc[1]")), "Cell 3 (bold)");
     assert_eq!(prop(&file, &total, "value"), None);
     assert_eq!(prop(&file, &total, "formula").as_deref(), Some("<?>+1"));
+    let same = file
+        .set(&total, props! {Key::wire("formula")=>"<?>+1"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     let file = reopen(&merged().remove(CELL).unwrap());
     assert_eq!(text(&file, CELL), "A B");
 }
