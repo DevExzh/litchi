@@ -16,7 +16,7 @@ mod columns;
 mod database;
 mod insert;
 mod merges;
-mod notes;
+pub(super) mod notes;
 mod padding;
 mod parts;
 mod pictures;
@@ -244,9 +244,11 @@ impl Grid<'_> {
         .then(results::Results::default);
         // Register database ranges first so explicit definitions win even
         // when they appear before the database catalog in the document.
-        if parent.is_some() {
-            self.databases(change, edits, results.as_mut())?;
-        }
+        let heights = if parent.is_some() {
+            self.databases(change, edits, results.as_mut())?
+        } else {
+            notes::Heights::default()
+        };
         for (index, s) in spans.iter().enumerate() {
             if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;
@@ -437,7 +439,7 @@ impl Grid<'_> {
                         _ => continue,
                     },
                     "table:name" if named || validation => continue,
-                    "table:range-usable-as" if named && change.rows().is_none() => continue,
+                    "table:range-usable-as" if named => continue,
                     "style:apply-style-name" if map => continue,
                     "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,
@@ -446,10 +448,14 @@ impl Grid<'_> {
                     | "svg:width" | "svg:height" if note => continue,
                     "svg:x" | "svg:y" if note => {
                         let rows = key == "svg:y";
-                        if !selected || change.rows() != Some(rows) { continue; }
+                        if !selected || change.rows() != Some(rows) && !(rows && heights.moved()) { continue; }
                         let cell = s.parent.ok_or_else(|| sf::invalid_error("missing ODS note cell"))?;
                         let (row, col) = self.cell_position(cell, &mut positions)?;
-                        notes::shift(&mut inserts.notes,self,change,rows,if rows {row} else {col},&value)?
+                        if rows && heights.moved() {
+                            heights.position(row,&value)?
+                        } else {
+                            notes::shift(&mut inserts.notes,self,change,rows,if rows {row} else {col},&value)?
+                        }
                     },
                     _ if validation && includes_name(
                         b"table:allow-empty-cell table:display-list table:title table:message-type table:display",

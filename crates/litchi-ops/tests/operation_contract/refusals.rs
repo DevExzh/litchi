@@ -65,7 +65,10 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
             match context {
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
                 "add-from-related-content" => {
-                    r#"[{"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":"Start"}},{"command":"add","parent":"/body","from":"/body/p[1]"}]"#
+                    r#"[
+                        {"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"Note"}},
+                        {"command":"add","parent":"/footnote[1]","from":"/body/p[1]"}
+                    ]"#
                 },
                 _ => panic!("DOCX batch {context}"),
             },

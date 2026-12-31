@@ -170,10 +170,11 @@ pub(crate) enum NamedRangeKey {
     Name,
     Ref,
     Scope,
+    Base,
 }
 
 impl NamedRangeKey {
-    const ALL: [Self; 3] = [Self::Name, Self::Ref, Self::Scope];
+    const ALL: [Self; 4] = [Self::Name, Self::Ref, Self::Scope, Self::Base];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
@@ -187,6 +188,7 @@ pub(crate) static NAMED_RANGE_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("ref", ValueType::Text),
     PropSpec::new("scope", ValueType::Text),
+    PropSpec::new("baseCell", ValueType::Text),
 ];
 
 /// A cell annotation, in [`COMMENT_PROPS`] order.
@@ -485,9 +487,10 @@ pub(crate) enum NameSetter {
     Name,
     Ref,
     Scope,
+    Base,
 }
 
-pub(crate) const NAME_WRITE_TABLE: Table<NameSetter, 3, 0> = Table::new(
+pub(crate) const NAME_WRITE_TABLE: Table<NameSetter, 4, 0> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -503,7 +506,13 @@ pub(crate) const NAME_WRITE_TABLE: Table<NameSetter, 3, 0> = Table::new(
         },
         Entry {
             spec: PropSpec::new("scope", ValueType::Text),
-            access: Access::Add(NameSetter::Scope),
+            access: Access::SetAndAdd(NameSetter::Scope),
+            constraint: Constraint::NotEmpty,
+            clear: false,
+        },
+        Entry {
+            spec: PropSpec::new("baseCell", ValueType::Text),
+            access: Access::SetAndAdd(NameSetter::Base),
             constraint: Constraint::NotEmpty,
             clear: false,
         },
@@ -612,7 +621,7 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
 
 static RANGE_CAPABILITY_PROPS: [PropSpec; RANGE_PROPS.len() + CELL_WRITE_PROPS.len()] =
     range_capability_array();
-static NAME_CAPABILITY_PROPS: [PropSpec; 3] = merged(NAMED_RANGE_PROPS, NAME_WRITE_PROPS);
+static NAME_CAPABILITY_PROPS: [PropSpec; 4] = merged(NAMED_RANGE_PROPS, NAME_WRITE_PROPS);
 static COMMENT_CAPABILITY_PROPS: [PropSpec; 5] = merged(COMMENT_PROPS, COMMENT_WRITE_PROPS);
 
 /// The capability projection of one element's properties, when it differs
@@ -897,7 +906,7 @@ const fn operation_gap(
 /// Write families that remain element- or property-level gaps. The
 /// integrated verbs are listed by [`SETTABLE`], [`ADDABLE`] and
 /// [`REMOVABLE`]; these rows keep the rest visible.
-pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     operation_gap(
         "set",
         "metadata",
@@ -908,7 +917,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "set",
         "cell",
         "formatting-properties",
-        "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss. Only Litchi-generated number styles read back as format codes. Changing the number format leaves cached display text unchanged. Dumps retain font, fill and wrapping and omit other cell formatting.",
+        "You can format cells with different styles together, but some custom styles and number formats cannot be edited or replayed.",
     ),
     operation_gap(
         "set",
@@ -939,18 +948,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "col",
         "logical-column-shift",
         "Column shifts can stop if they would split a merge, push data off the sheet or leave a note, drawing or reference in the wrong place.",
-    ),
-    operation_gap(
-        "set",
-        "namedrange",
-        "scope",
-        "a named range's scope is fixed once added; named expressions are retargeted through `ref` and are not added",
-    ),
-    operation_gap(
-        "set",
-        "sheet",
-        "flat-view",
-        "freeze, zoom and gridlines require a packaged ODS settings.xml part. Flat spreadsheets retain their original view",
     ),
     operation_gap(
         "set",

@@ -1852,6 +1852,7 @@ pub(crate) struct Parser<'a> {
     /// Extracted pictures
     pictures: Vec<super::super::picture::Picture<'a>>,
     /// Positional body picture-wrapper records referencing `pictures`.
+    shape_picture_end: Option<usize>,
     picture_compatibility_records: Vec<crate::PictureCompatibilityRecord>,
     /// Extracted fields
     fields: Vec<super::super::field::Field<'a>>,

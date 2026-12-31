@@ -38,3 +38,83 @@ impl PictureCompatibilityRecord {
         Ok(())
     }
 }
+
+impl crate::model::provenance::TextProvenance {
+    pub(crate) fn pair_pictures(
+        &mut self,
+        pictures: &[crate::Picture<'_>],
+        first: usize,
+        second: usize,
+    ) {
+        let (Some(shape), Some(fallback)) = (pictures.get(first), pictures.get(second)) else {
+            return;
+        };
+        let preferred = readable(shape) || !readable(fallback);
+        self.picture_selection.resize(first, None);
+        self.picture_selection
+            .extend([Some(preferred), Some(!preferred)]);
+    }
+}
+
+// A blip type can survive a lost or truncated payload. Check the framing
+// without decoding an image on every open.
+fn readable(picture: &crate::Picture<'_>) -> bool {
+    use crate::ImageType;
+    let data = picture.data();
+    match crate::picture::detect_image_type(data) {
+        ImageType::Png => ends(data, b"IEND\xaeB\x60\x82"),
+        ImageType::Jpeg => jpeg_scan(data).map_or_else(
+            || data.ends_with(b"\xff\xd9"),
+            |scan| ends(scan, b"\xff\xd9"),
+        ),
+        ImageType::Unknown => {
+            matches!(data.get(..4), Some([1 | 2, 0, 9, 0]))
+                || matches!(picture.image_type, ImageType::Pict | ImageType::Dib)
+        },
+        _ => true,
+    }
+}
+
+// Cameras and editors may append their own data to a complete image.
+fn ends(data: &[u8], mark: &[u8]) -> bool {
+    data.windows(mark.len()).rev().any(|bytes| bytes == mark)
+}
+
+/// The data from the first scan on. The segments before it can hold a
+/// thumbnail with an end mark of its own.
+fn jpeg_scan(data: &[u8]) -> Option<&[u8]> {
+    let mut rest = data.strip_prefix(b"\xff\xd8")?;
+    loop {
+        let [0xff, marker, body @ ..] = rest else {
+            return None;
+        };
+        rest = match marker {
+            0xff => rest.get(1..)?,
+            0xda => return Some(body),
+            _ => body.get(usize::from(u16::from_be_bytes(*body.first_chunk()?))..)?,
+        };
+    }
+}
+
+impl crate::Package {
+    /// Whether this raw picture is the unused rendition of a Word picture pair.
+    #[must_use]
+    pub fn picture_is_alternate(&self, index: usize) -> bool {
+        self.model().text_provenance().picture_selection.get(index) == Some(&Some(false))
+    }
+}
+
+impl crate::model::provenance::InlinePicture {
+    pub(crate) fn partner(&self, package: &crate::Package) -> Option<usize> {
+        package
+            .model()
+            .text_provenance()
+            .picture_selection
+            .get(self.index)?
+            .as_ref()?;
+        match self.wrapper? {
+            PictureCompatibilityKind::ShapePicture => self.index.checked_add(1),
+            PictureCompatibilityKind::NonShapePicture => self.index.checked_sub(1),
+        }
+    }
+}

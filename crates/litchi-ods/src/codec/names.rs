@@ -26,6 +26,9 @@ struct Span {
     start: usize,
     end: usize,
     scope: Scope,
+    /// Definition indexes belonging to this container and its closing tag.
+    entries: std::ops::Range<usize>,
+    close: usize,
     /// Whether a sibling that belongs before it follows.
     early: bool,
 }
@@ -50,6 +53,7 @@ struct TableFrame {
 pub(crate) struct Scan {
     pub(crate) definitions: Vec<Definition>,
     containers: Vec<Span>,
+    slots: Vec<std::ops::Range<usize>>,
     spreadsheet: Option<Host>,
     tables: Vec<Host>,
 }
@@ -63,11 +67,17 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Definition>> {
 
 /// Replace the complete named-definition catalog without rewriting unrelated XML.
 pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
-    apply(xml, &changes(xml, definitions)?)
+    apply(xml, &plan(xml, definitions, false)?)
 }
 
 /// The changes that give `xml` this named-definition catalog.
 pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>> {
+    plan(xml, definitions, true)
+}
+
+// Builders serialize a complete, self-contained catalog. An edit can
+// instead reuse declarations with their original namespace bindings.
+fn plan(xml: &str, definitions: &[Definition], preserve: bool) -> Result<Vec<Edit>> {
     validate_collection(definitions)?;
     let scan = scan(xml)?;
 
@@ -75,6 +85,7 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
     let mut first_container = HashMap::with_capacity(scan.containers.len());
     let mut edits = Vec::with_capacity(scan.containers.len() + groups.len());
 
+    let previous = preserve.then(|| self::groups(&scan.definitions));
     for container in &scan.containers {
         let mut content = Content::Nothing;
         if !container.early
@@ -83,6 +94,55 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
                 .is_none()
             && let Some(values) = groups.get(&container.scope)
         {
+            // A producer can keep comments or extension markup between names.
+            // Preserve the container and splice only the changed declarations.
+            let entries = container.entries.clone();
+            if previous
+                .as_ref()
+                .and_then(|groups| groups.get(&container.scope))
+                .is_some_and(|old| old.len() == entries.len())
+                && !entries.is_empty()
+            {
+                let old = &scan.definitions[entries.clone()];
+                let spans = &scan.slots[entries];
+                let mut prefix = 0;
+                while prefix < old.len().min(values.len()) && &old[prefix] == values[prefix] {
+                    prefix += 1;
+                }
+                let mut suffix = 0;
+                while suffix < old.len().min(values.len()) - prefix
+                    && &old[old.len() - 1 - suffix] == values[values.len() - 1 - suffix]
+                {
+                    suffix += 1;
+                }
+                let end = values.len() - suffix;
+                for (pos, span) in spans
+                    .iter()
+                    .enumerate()
+                    .take(old.len() - suffix)
+                    .skip(prefix)
+                {
+                    let replacement = if pos >= end {
+                        Content::Nothing
+                    } else if &old[pos] == values[pos] {
+                        continue;
+                    } else {
+                        Content::Markup(crate::names::write_definition_fragment(values[pos])?)
+                    };
+                    Edit::put(&mut edits, span.clone(), replacement);
+                }
+                if end > old.len() - suffix {
+                    let at = spans
+                        .get(old.len() - suffix)
+                        .map_or(container.close, |r| r.start);
+                    let mut extra = String::new();
+                    for value in &values[old.len() - suffix..end] {
+                        extra.push_str(&crate::names::write_definition_fragment(value)?);
+                    }
+                    Edit::put(&mut edits, at..at, Content::Markup(extra));
+                }
+                continue;
+            }
             content = Content::Markup(container_xml(values)?);
         }
         Edit::put(&mut edits, container.start..container.end, content);
@@ -193,6 +253,7 @@ fn scan(xml: &str) -> Result<Scan> {
     let mut tables = Vec::new();
     let mut table_stack = Vec::<TableFrame>::new();
     let mut containers = Vec::new();
+    let mut slots = Vec::new();
     let mut definitions = Vec::new();
     let mut active: Option<(usize, Scope)> = None;
     let mut spreadsheet: Option<Host> = None;
@@ -279,6 +340,8 @@ fn scan(xml: &str) -> Result<Scan> {
                         end,
                         scope: scope.clone(),
                         early: false,
+                        entries: definitions.len()..definitions.len(),
+                        close: end,
                     });
                     active = Some((index, scope));
                 },
@@ -287,6 +350,7 @@ fn scan(xml: &str) -> Result<Scan> {
                         if definitions.len() >= MAX_DEFINITIONS {
                             return invalid("named-definition count exceeds the safety limit");
                         }
+                        slots.push(start..end);
                         definitions.push(parse_definition(
                             reader.resolver(),
                             reader.decoder(),
@@ -308,6 +372,8 @@ fn scan(xml: &str) -> Result<Scan> {
                         end,
                         scope,
                         early: false,
+                        entries: definitions.len()..definitions.len(),
+                        close: end,
                     });
                 },
                 b"named-range" | b"named-expression" => {
@@ -315,6 +381,7 @@ fn scan(xml: &str) -> Result<Scan> {
                         if definitions.len() >= MAX_DEFINITIONS {
                             return invalid("named-definition count exceeds the safety limit");
                         }
+                        slots.push(start..end);
                         definitions.push(parse_definition(
                             reader.resolver(),
                             reader.decoder(),
@@ -331,6 +398,13 @@ fn scan(xml: &str) -> Result<Scan> {
                         return invalid("unmatched table:named-expressions end element");
                     };
                     containers[index].end = end;
+                    containers[index].entries.end = definitions.len();
+                    containers[index].close = start;
+                },
+                b"named-expression" | b"named-range" if active.is_some() => {
+                    if let Some(slot) = slots.last_mut() {
+                        slot.end = end;
+                    }
                 },
                 b"table" => {
                     if active.is_some() {
@@ -363,6 +437,7 @@ fn scan(xml: &str) -> Result<Scan> {
     Ok(Scan {
         definitions,
         containers,
+        slots,
         spreadsheet,
         tables,
     })

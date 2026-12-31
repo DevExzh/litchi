@@ -9,13 +9,15 @@ impl Grid<'_> {
         &self,
         source: &[u8],
         change: Change<'_>,
-        mut edits: Vec<Splice>,
+        edits: Vec<Splice>,
         max: usize,
     ) -> Result<Vec<u8>> {
         let package = self.package.package();
         let mut parts = Vec::new();
-        if matches!(change, Change::Rename(_)) && self.xml.contains("object") {
-            self.rename_charts(change, &mut parts)?;
+        if (matches!(change, Change::Rename(_)) || change.rows().is_some())
+            && self.xml.contains("object")
+        {
+            self.update_charts(change, &mut parts)?;
         }
         if !matches!(change, Change::Copy(_) | Change::Reorder)
             && let Some(xml) = self.package.styles_xml()
@@ -41,16 +43,7 @@ impl Grid<'_> {
         {
             parts.push(view);
         }
-        let bytes = if parts.is_empty() {
-            sf::splice_sheet(source, edits, max)?
-        } else {
-            sf::sort_edits(&mut edits);
-            parts.push(sf::publication(
-                &XmlSourcePart::load(package, "content.xml")?,
-                edits,
-            )?);
-            sf::rebuild_package_with_xml_splices(package, parts, max)?
-        };
+        let bytes = self.splice(source, edits, parts, max)?;
         if matches!(
             change,
             Change::Drop
@@ -59,9 +52,45 @@ impl Grid<'_> {
                     ..
                 }
         ) {
+            let bytes = if let Change::Line {
+                rows,
+                action: super::Action::Remove(at),
+            } = change
+            {
+                sf::drawing::anchor::reanchor(
+                    (self.xml, self.spans, self.table),
+                    self.sheet,
+                    rows,
+                    at,
+                    bytes,
+                    max,
+                )?
+            } else {
+                bytes
+            };
             self.release_images(bytes)
         } else {
             Ok(bytes)
+        }
+    }
+
+    pub(super) fn splice(
+        &self,
+        source: &[u8],
+        mut edits: Vec<Splice>,
+        mut parts: Vec<XmlSplicePublication>,
+        max: usize,
+    ) -> Result<Vec<u8>> {
+        let package = self.package.package();
+        if parts.is_empty() {
+            sf::splice_sheet(source, edits, max)
+        } else {
+            sf::sort_edits(&mut edits);
+            parts.push(sf::publication(
+                &XmlSourcePart::load(package, "content.xml")?,
+                edits,
+            )?);
+            sf::rebuild_package_with_xml_splices(package, parts, max)
         }
     }
 
