@@ -5815,7 +5815,7 @@
       "context": "table-grid",
       "code": "unsupported_capability",
       "followUp": "ODT table grid edits",
-      "reason": "cells keep the table grid: remove or move the whole row, or set the cell's text"
+      "reason": "remove the row to change the grid, or clear a cell by setting its text to an empty string"
     },
     {
       "subject": "operation",
@@ -5824,7 +5824,7 @@
       "context": "table-grid",
       "code": "unsupported_capability",
       "followUp": "ODT table grid edits",
-      "reason": "adding a cell would break the table grid; add a row, which spans the first row's columns"
+      "reason": "add a table or a row to create cells across the table grid"
     },
     {
       "subject": "operation",
@@ -5833,7 +5833,7 @@
       "context": "table-grid",
       "code": "unsupported_capability",
       "followUp": "ODT table grid edits",
-      "reason": "cells move only with their row"
+      "reason": "move the row to move all its cells together"
     },
     {
       "subject": "operation",
@@ -5842,7 +5842,7 @@
       "context": "drawing-resources",
       "code": "unsupported_capability",
       "followUp": "ODT drawing and media edits",
-      "reason": "add a picture or text box to a paragraph to create its enclosing frame"
+      "reason": "add a picture or text box to a paragraph to create a frame, then set the frame properties"
     },
     {
       "subject": "operation",
