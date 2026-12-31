@@ -457,6 +457,19 @@ extension attributes and children on the pattern or gradient. If a color
 or stop itself carries extension data, keep the same fill kind and stop
 positions so the extension stays attached to its owner.
 
+## XLSX merged cells
+
+Set `merge=true` on a range such as `/Sheet1/A1:C2` to keep the top-left
+cell and clear the other values and formulas. The CLI and batch commands
+list the cleared cells in a warning. Cell formatting stays in place.
+In Rust, use `File::apply` to receive the warning. Direct `File::set` and
+`Edit::set` calls require the other cells to be empty.
+
+Set `merge=false` on the exact range to unmerge it. A command can also
+select any single cell in the merge. A partially overlapping range fails
+with the address to select. Use `merge=sweep` to unmerge all ranges fully
+inside a larger selection. Unmerging leaves cleared cells blank.
+
 ## XLSX column widths
 
 Use `width=12` for a column in character units or `height=18` for a row in
