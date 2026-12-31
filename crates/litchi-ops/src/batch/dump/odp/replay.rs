@@ -172,6 +172,7 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
         let kind = item.kind.as_deref();
         let mut drawing = matches!(kind, Some("shape" | "connector"));
         let mut plain = kind == Some("shape");
+        let mut picture = kind == Some("picture");
         let mut size = 0;
         let mut fields = 0;
         let mut simple = false;
@@ -179,6 +180,7 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
             fields = props.len();
             for (key, v) in props.iter() {
                 let key = key.as_str();
+                picture &= !matches!(key, "flipH" | "flipV");
                 plain &= matches!(key, "x" | "y" | "width" | "height" | "text" | "name");
                 drawing &= matches!(
                     key,
@@ -205,9 +207,9 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
                 );
                 if let Some(text) = v.as_text() {
                     if kind == Some("picture") && key == "src" {
-                        // The frame, ZIP member and manifest use less than
-                        // the base64 data URI plus the per-item charge.
-                        size += text.len();
+                        // Only the first use adds a ZIP member and manifest
+                        // entry. Charge its base64 length plus both headers.
+                        size += text.len() + 512 * usize::from(text.starts_with("data:"));
                         continue;
                     }
                     // XML tokens and a single annotation's children have
@@ -243,6 +245,10 @@ pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
         size += if plain {
             // The frame tag with four dimensions and a plain text box.
             320
+        } else if picture {
+            // Frame, image reference, geometry and optional description.
+            // A mirror also creates a style and takes the larger charge below.
+            512
         } else if drawing {
             768 + 96 * fields.saturating_sub(5)
         } else if kind == Some("slide") {
@@ -302,12 +308,13 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
     use crate::{BatchMode, create, open_bytes};
     let blank = create(litchi_core::FileFormat::Odp).unwrap();
     let frame = r#"<draw:frame svg:x="1cm" svg:y="1cm" svg:width="6cm" svg:height="4cm"><draw:text-box><text:p>Story</text:p></draw:text-box></draw:frame>"#;
+    let picture = r#"<draw:frame svg:width="3cm" svg:height="1cm"><draw:image><office:binary-data>R0lGODdhBAADAIEAAO4iEQAAAAAAAAAAACwAAAAABAADAAAICAABCBxIUGBAADs=</office:binary-data></draw:image></draw:frame>"#;
+    let labelled = picture
+        .replace("</draw:frame>", "<svg:title>Plot</svg:title></draw:frame>")
+        .repeat(180);
     for (n, paint, extra) in [
-        (
-            700,
-            true,
-            r#"<draw:frame svg:width="3cm" svg:height="1cm"><draw:image><office:binary-data>R0lGODdhBAADAIEAAO4iEQAAAAAAAAAAACwAAAAABAADAAAICAABCBxIUGBAADs=</office:binary-data></draw:image></draw:frame>"#,
-        ),
+        (700, true, picture),
+        (1, false, labelled.as_str()),
         (
             700,
             false,
@@ -348,16 +355,18 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
         let file = open_bytes(source.into_bytes()).unwrap();
         trial::REPLAYS.set(0);
         let dump = file.dump().unwrap();
+        let pictures = extra.matches("<draw:image>").count();
         assert_eq!(
             dump.items().len(),
-            n + 2 + usize::from(extra.contains("<svg:title>"))
+            n + 1 + pictures.max(1) + extra.matches("<svg:title>").count()
         );
-        if extra.contains("binary-data") {
-            assert_eq!(
-                dump.items().last().unwrap().kind.as_deref(),
-                Some("picture")
-            );
-        }
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("picture"))
+                .count(),
+            pictures
+        );
         assert_eq!(trial::REPLAYS.get(), 0);
         if paint {
             assert!(

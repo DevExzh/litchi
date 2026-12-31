@@ -159,10 +159,7 @@ fn project(
         let mut paint = Props::new();
         let mut omitted = page.style_name().is_some();
         let mut placeholders = false;
-        let mut charts = false;
-        let mut embedded = false;
-        let mut media = false;
-        let mut lost_pictures = false;
+        let mut missing = Missing::default();
         let mut picture_text = false;
         let role_start = content.items.len();
         let label_start = content.labels.len();
@@ -264,13 +261,12 @@ fn project(
                         })
                     });
 
-            match object.content() {
-                FrameContent::Object => match file.chart_frame(xml, object) {
-                    Some(true) => charts = true,
-                    _ => embedded = true,
-                },
-                FrameContent::Plugin => media = true,
-                _ => {},
+            if matches!(
+                object.content(),
+                FrameContent::Object | FrameContent::Plugin
+            ) || !object.children().is_empty()
+            {
+                missing.note(root, xml, object);
             }
             let picture = object.content() == FrameContent::Image;
             let line = is_connector(object);
@@ -361,7 +357,7 @@ fn project(
                     [cm, 5 * cm, 22 * cm, 12 * cm]
                 }
             } else {
-                lost_pictures |= picture;
+                missing.pictures |= picture;
                 placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
@@ -370,7 +366,7 @@ fn project(
             if object.transform().is_some() && turned.is_none()
                 || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
             {
-                lost_pictures |= picture;
+                missing.pictures |= picture;
                 placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
@@ -393,7 +389,7 @@ fn project(
                     styled_shape |= shape_style;
                     continue;
                 }
-                lost_pictures = true;
+                missing.pictures = true;
                 // Preserve the old text-box projection of inline frames.
                 if object.href().is_some() {
                     continue;
@@ -605,10 +601,11 @@ fn project(
         }
         // Picture indices are read-only. Reapplying only their neighbours'
         // indices could reorder a mixed slide in Impress.
-        if stack.has_pictures() && stack.indexed {
+        let has_pictures = stack.has_pictures();
+        if has_pictures && stack.indexed {
             warn(out, "explicit stacking indices", &path);
         }
-        if !base && !stack.has_pictures() && stack.keep_indices(&prefix) {
+        if !base && !has_pictures && stack.keep_indices(&prefix) {
             // Publish explicit indices only after every insertion and move.
             // An index on an earlier add could change later member positions.
             let mut counts = [0; 2];
@@ -674,10 +671,13 @@ fn project(
         // generic warning for every page that also carries a drawing style.
         let mut what = String::new();
         for (lost, label) in [
-            (charts, "chart type, data, titles, colours and position"),
-            (embedded, "embedded objects"),
-            (media, "audio and video data and position"),
-            (lost_pictures, "pictures"),
+            (
+                missing.charts,
+                "chart type, data, titles, colours and position",
+            ),
+            (missing.embedded, "embedded objects"),
+            (missing.media, "audio and video data and position"),
+            (missing.pictures, "pictures"),
             (picture_text, "picture text"),
             (wrapper, "extra group wrapper content"),
             (styled_text, "text formatting"),
@@ -701,6 +701,33 @@ fn project(
     }
     content.finish();
     file.check_source()
+}
+
+#[derive(Default)]
+struct Missing {
+    charts: bool,
+    embedded: bool,
+    media: bool,
+    pictures: bool,
+}
+
+impl Missing {
+    fn note(&mut self, root: &Node<'_>, xml: &str, object: &Object) {
+        match object.content() {
+            FrameContent::Object if root.file().chart_frame(xml, object) == Some(true) => {
+                self.charts = true
+            },
+            FrameContent::Object => self.embedded = true,
+            FrameContent::Plugin => self.media = true,
+            FrameContent::Image => self.pictures = true,
+            _ => {},
+        }
+        // A group on the leaf list could not be opened for replay. Its
+        // children will not pass through the main drawing loop.
+        for child in object.children() {
+            self.note(root, xml, child);
+        }
+    }
 }
 
 #[inline(never)]
