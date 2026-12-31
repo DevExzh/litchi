@@ -9968,6 +9968,12 @@
           "set": true,
           "get": false
         },
+        "colorrule": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "referenceline": {
           "type": "string",
           "add": true,
