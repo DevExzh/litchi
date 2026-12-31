@@ -22,6 +22,15 @@ pub(crate) const MAX_MATH_PROPERTY_VALUE_BYTES: usize = 1_024;
 pub(crate) const MAX_MATH_RUN_TEXT_BYTES: usize = 65_536;
 pub(crate) const MAX_MATH_TOTAL_TEXT_BYTES: usize = 16 * 1_048_576;
 
+/// Write escaped text for one Word math run or property.
+#[doc(hidden)]
+pub fn write_text(out: &mut Vec<u8>, text: &str) -> Option<()> {
+    crate::write::Writer::new(out)
+        .shared()
+        .write_destination_text(text)
+        .ok()
+}
+
 fn malformed(message: impl Into<String>) -> crate::Error {
     crate::Error::MalformedDocument(message.into())
 }

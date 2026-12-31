@@ -357,7 +357,7 @@ impl<W: Write + ?Sized> Writer<W> {
         Ok(())
     }
 
-    pub(in super::super) fn write_destination_text(&mut self, text: &str) -> io::Result<()> {
+    pub(crate) fn write_destination_text(&mut self, text: &str) -> io::Result<()> {
         for character in text.chars() {
             match character {
                 '\\' => self.write_str("\\\\")?,
