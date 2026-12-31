@@ -290,3 +290,50 @@ fn track_text_in_blank_and_proofed_paragraphs() {
         );
     }
 }
+
+#[test]
+fn replace_across_run_boundaries_then_restore_in_the_same_batch() {
+    for (fixture, path, original) in [
+        ("footnotes", "/footnote[1]/p[1]", " snoska"),
+        ("endnotes", "/endnote[2]/p[1]", " XXX"),
+        (
+            "testComment",
+            "/comments/comment[1]/p[1]",
+            "comment content",
+        ),
+        (
+            "headerFooter",
+            "/footer[2]/p[1]",
+            "… and this is a simple footer.",
+        ),
+    ] {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/ooxml/docx");
+        let file =
+            litchi_ops::open_bytes(std::fs::read(dir.join(format!("{fixture}.docx"))).unwrap())
+                .unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let json = format!(
+                r#"[{{"command":"set","path":"{path}","props":{{"text":"replacement","revision.author":"Lee"}}}},{{"command":"set","path":"{path}","props":{{"revision.author":"Lee","text":"{original}"}}}}]"#
+            );
+            let batch = file
+                .batch(items(&json), mode)
+                .unwrap_or_else(|e| panic!("{path} {e}"));
+            for item in batch.value() {
+                assert!(applied(item).changed);
+            }
+            for reviewed in [accept(batch.file()), reject(batch.file(), "/revision")] {
+                assert_eq!(
+                    reviewed
+                        .get(path)
+                        .unwrap()
+                        .view()
+                        .text()
+                        .unwrap()
+                        .as_deref(),
+                    Some(original)
+                );
+            }
+        }
+    }
+}

@@ -576,6 +576,31 @@ mod tests {
     }
 }
 
+impl Writer<'_> {
+    pub(in crate::format::docx) fn replace(
+        &mut self,
+        story: &litchi_docx::document::substitute::Story,
+        replacements: &[litchi_docx::document::substitute::Replacement],
+        format: &mut dyn FnMut(&mut litchi_docx::properties::Run),
+    ) -> Result<Edits> {
+        let mut failed = None;
+        let result = story.replacement_splices(replacements, format, &mut |at, old, new, out| {
+            if let Err(error) = self.run(at, old, new, out) {
+                failed = Some(error);
+                return Err(litchi_docx::document::Error::Refused {
+                    position: at,
+                    reason: litchi_docx::document::Refusal::RevisionDependency,
+                });
+            }
+            Ok(())
+        });
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        Ok(result?.collect())
+    }
+}
+
 impl Metadata {
     pub(in crate::format::docx) fn find(
         &self,
@@ -627,27 +652,7 @@ impl Metadata {
                     budget,
                     &revisions,
                     &mut || ids(requested.take()),
-                    &mut |writer| {
-                        let mut failed = None;
-                        let result = story.replacement_splices(
-                            &replacements,
-                            format,
-                            &mut |at, old, new, out| {
-                                if let Err(error) = writer.run(at, old, new, out) {
-                                    failed = Some(error);
-                                    return Err(litchi_docx::document::Error::Refused {
-                                        position: at,
-                                        reason: litchi_docx::document::Refusal::RevisionDependency,
-                                    });
-                                }
-                                Ok(())
-                            },
-                        );
-                        if let Some(error) = failed {
-                            return Err(error);
-                        }
-                        Ok(result?.collect())
-                    },
+                    &mut |writer| writer.replace(&story, &replacements, format),
                 )?;
                 if after != before {
                     if let Some(name) = story.part() {

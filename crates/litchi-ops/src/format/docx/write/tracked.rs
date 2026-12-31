@@ -263,7 +263,8 @@ impl Docx {
         self.resolve_style_names(&mut assignments)?;
         meta.in_story(self, editor, nodes, budget, &mut |tree, context| {
             let mut paths = Vec::new();
-            for n in nodes {
+            let mut substitutions = Vec::new();
+            'targets: for n in nodes {
                 if let [a] = &assignments[..]
                     && a.setter().is_text()
                     && let Some(text) = a.value.as_text()
@@ -284,32 +285,10 @@ impl Docx {
                 let paragraph = tree.source().paragraph(p).ok_or_else(|| {
                     element::refusal("the story paragraph has no editable position")
                 })?;
-                let run = if kind == TargetKind::Run {
-                    n.address
-                        .steps()
-                        .last()
-                        .map(|s| Position::new(s.ordinal as usize))
-                } else if matches!(&assignments[..],[a] if a.setter().is_text()) {
-                    let runs = paragraph.addressable_runs()?;
-                    let mut visible = runs.iter().enumerate().filter(|(_, r)| {
-                        !r.is_removed() && !r.text().is_ok_and(|text| text.is_empty())
-                    });
-                    match (visible.next(), visible.next()) {
-                        (Some((i, r)), None)
-                            if r.text()? == paragraph.text()?
-                                && matches!(
-                                    paragraph.run_location(Position::new(i))?,
-                                    Some(litchi_docx::paragraph::RunLocation::Wrapped(_))
-                                ) =>
-                        {
-                            Some(Position::new(i))
-                        },
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                if let Some(r) = run {
+                if kind == TargetKind::Run
+                    && let Some(step) = n.address.steps().last()
+                {
+                    let r = Position::new(step.ordinal as usize);
                     if matches!(
                         paragraph.run_location(r)?,
                         Some(litchi_docx::paragraph::RunLocation::Wrapped(_))
@@ -339,17 +318,29 @@ impl Docx {
                                 )?;
                                 continue;
                             }
-                            if memchr::memmem::find(tree.element_xml(&path)?, b"proofErr").is_none()
+                            let story = tree.story_within(std::slice::from_ref(&path))?;
+                            let [owner] = story.paragraphs() else {
+                                return Err(error);
+                            };
+                            let current = paragraph.text()?;
+                            // The story reader counts the note mark as an object.
+                            // It stays outside the replacement, as do proofing marks.
+                            let content = owner
+                                .text()
+                                .strip_prefix(litchi_docx::document::substitute::OBJECT)
+                                .unwrap_or(owner.text());
+                            if content != current
+                                || !owner
+                                    .is_text(owner.text().len() - content.len()..owner.text().len())
                             {
                                 return Err(error);
                             }
-                            let story = tree.story_within(std::slice::from_ref(&path))?;
-                            let replacements = super::super::paragraph::pieces(
-                                &story,
-                                &paragraph.text()?,
-                                text,
-                                error,
-                            )?;
+                            let replacements =
+                                super::super::paragraph::pieces(&story, owner.text(), text, error)?;
+                            if assignments.len() == 1 {
+                                substitutions.push((story, replacements));
+                                continue 'targets;
+                            }
                             tree.substitute(&story, &replacements)?;
                         } else {
                             return Err(property_error(error, &assignment.key));
@@ -368,7 +359,7 @@ impl Docx {
                 &records,
                 context.allocate,
                 &mut |writer| {
-                    render(
+                    let mut edits = render(
                         writer,
                         tree.source(),
                         tree.projected(),
@@ -376,7 +367,11 @@ impl Docx {
                         &assignments,
                         kind,
                         false,
-                    )
+                    )?;
+                    for (story, replacements) in &substitutions {
+                        edits.extend(writer.replace(story, replacements, &mut |_| {})?);
+                    }
+                    Ok(edits)
                 },
             )
         })
