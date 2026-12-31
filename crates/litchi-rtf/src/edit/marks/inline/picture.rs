@@ -139,16 +139,9 @@ fn group<'a>(source: &'a Source<'_>, anchor: &InlinePicture) -> Option<&'a Group
 /// Where every picture of the body ends, a fallback copy included.
 pub(super) fn ends(source: &Source<'_>, package: &Package) -> Option<Vec<usize>> {
     let mut ends = Vec::new();
-    let mut last = None;
     for anchor in &package.model().text_provenance().pictures {
-        let end = group(source, anchor)?.range.end;
-        if anchor.wrapper != Some(Wrapper::NonShapePicture) {
-            ends.push(end);
-            last = Some(anchor.offset);
-        } else if last == Some(anchor.offset)
-            && let Some(last) = ends.last_mut()
-        {
-            *last = end;
+        if anchor.wrapper != Some(Wrapper::ShapePicture) || anchor.partner(package).is_none() {
+            ends.push(group(source, anchor)?.range.end);
         }
     }
     Some(ends)
@@ -166,23 +159,17 @@ pub(super) fn remove(
     indices: &[usize],
     out: &mut Splices,
 ) -> Result<(), Error> {
-    let mut twin = None;
     let mut found = 0;
     for anchor in &package.model().text_provenance().pictures {
-        if anchor.wrapper == Some(Wrapper::NonShapePicture) {
-            if twin.take() != Some(anchor.offset) {
-                continue;
-            }
+        let selected = if package.picture_is_alternate(anchor.index) {
+            anchor.partner(package).ok_or_else(refused)?
         } else {
-            twin = None;
-            if indices.binary_search(&anchor.index).is_err() {
-                continue;
-            }
-            found += 1;
-            if anchor.wrapper.is_some() {
-                twin = Some(anchor.offset);
-            }
+            anchor.index
+        };
+        if indices.binary_search(&selected).is_err() {
+            continue;
         }
+        found += usize::from(selected == anchor.index);
         let group = group(source, anchor).ok_or_else(refused)?;
         out.push((group.range.clone(), Vec::new()));
     }

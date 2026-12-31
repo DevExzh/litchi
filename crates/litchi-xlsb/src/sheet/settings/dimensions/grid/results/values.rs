@@ -90,6 +90,12 @@ impl crate::Workbook {
         if effects.cells.is_empty() {
             return Ok(Vec::new());
         }
+        if authored.is_empty()
+            && self.worksheet_count() > 1
+            && self.only_remote_arithmetic(index)?
+        {
+            return Ok(Vec::new());
+        }
         let mut results = self.readers(effects, &Inputs::default(), &authored)?;
         if !replaced.is_empty() {
             // The BIFF12 writer consumes results in worksheet record order.
@@ -97,6 +103,20 @@ impl crate::Workbook {
             results.sort_unstable_by_key(|r| r.cell);
         }
         Ok(results)
+    }
+
+    // If the edited sheet contains no formulas and every other sheet
+    // reads only itself, there is no first reader to start a chain.
+    fn only_remote_arithmetic(&self, edited: usize) -> Result<bool> {
+        let limits = self.raw_limits_value();
+        for i in std::iter::once(edited).chain((0..self.worksheet_count()).filter(|&i| i != edited))
+        {
+            let part = self.package.get_part(&self.worksheet_uri(i)?)?;
+            if !independent(Records::new(part.blob(), limits), i == edited)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     // Ordinals belong to the final catalog. A name may itself be an
@@ -190,6 +210,7 @@ impl crate::Workbook {
             let sheet = self.catalog_position_for_worksheet(i)?;
             let mut row = 0;
             let mut grouped = None;
+            let mut tables = Vec::<super::what_if::Table>::new();
             // Validation may already have dropped a worksheet larger than
             // the cache budget. Read operands in place, materializing only
             // for shared or array pointers that need a group definition.
@@ -198,9 +219,26 @@ impl crate::Workbook {
                 let p = record.payload();
                 if record.kind() == kind::ROW_HDR {
                     row = super::get(p, 0)?;
+                    tables.retain(|t| t.outputs.row_last >= row);
                     continue;
                 }
                 let Some(flags) = super::flags_at(record.kind(), p)? else {
+                    if record.kind() == kind::TABLE {
+                        let table = graph.what_if(sheet, p, limits)?;
+                        let i = tables
+                            .partition_point(|t| t.outputs.col_first < table.outputs.col_first);
+                        tables.insert(i, table);
+                    } else if !tables.is_empty() && crate::binary_index::is_cell_kind(record.kind())
+                    {
+                        let col = super::get(p, 0)?;
+                        let i = tables.partition_point(|t| t.outputs.col_last < col);
+                        if let Some(table) = tables.get(i)
+                            && table.outputs.contains(row, col)
+                        {
+                            graph
+                                .reads_areas(Target::Cell((sheet, row, col)), table.inputs.clone());
+                        }
+                    }
                     continue;
                 };
                 let col = super::get(p, 0)?;
@@ -214,15 +252,7 @@ impl crate::Workbook {
                 if let Some((r, c)) = arithmetic(body) {
                     let start = graph.areas.len();
                     graph.areas.push((sheet, sheet, [r, r, c, c]));
-                    graph.nodes.push(Node {
-                        target: Target::Cell((sheet, row, col)),
-                        areas: start..start + 1,
-                        names: 0..0,
-                        all: false,
-                        text: false,
-                        visible: false,
-                        dirty: false,
-                    });
+                    graph.reads_areas(Target::Cell((sheet, row, col)), start..start + 1);
                     continue;
                 }
                 let length = cursor.read_u32()? as usize;
@@ -439,6 +469,22 @@ impl Inputs<'_> {
     }
 }
 impl Edit {
+    // A shifted formula can change a table heading even when the table
+    // moves intact. Leave the trials and their readers for Excel. Other
+    // formulas still go through the usual grid calculation.
+    pub(super) fn discard_tables(&mut self, pending: Effects, effects: &mut Effects) -> Result<()> {
+        let preview = self.preview()?;
+        self.outdated =
+            preview
+                .workbook()?
+                .readers(pending, &Inputs::default(), &BTreeSet::new())?;
+        for result in &self.outdated {
+            let (s, r, c) = result.cell;
+            effects.cells.remove(&pack(s, r, c));
+        }
+        self.write_results(None)
+    }
+
     pub(in crate::sheet::settings) fn invalidate_inputs(&mut self) -> Result<()> {
         if self.hidden.is_empty() && !self.date_changed && self.changed_tables.is_empty() {
             return Ok(());
@@ -623,4 +669,76 @@ fn arithmetic(bytes: &[u8]) -> Option<(u32, u32)> {
         u32::from_le_bytes([*a, *b, *c, *d]),
         u32::from(u16::from_le_bytes([*lo, *hi]) & 0x3fff),
     ))
+}
+
+fn independent(records: Records<'_>, edited: bool) -> Result<bool> {
+    for item in records {
+        let record = item?;
+        // A what-if table has ordinary value records even if its heading
+        // formula was removed by this very edit.
+        if record.kind() == kind::TABLE {
+            return Ok(false);
+        }
+        let p = record.payload();
+        if let Some(flags) = super::flags_at(record.kind(), p)?
+            && (edited || !p.get(flags..).is_some_and(local_arithmetic))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+// Flags, token length, tokens and an empty ancillary stream. Group
+// pointers, names and cross-sheet operands need the ordinary parser.
+fn local_arithmetic(payload: &[u8]) -> bool {
+    use crate::formula::ptg_types as ptg;
+    let [_, _, n, 0, 0, 0, body @ .., 0, 0, 0, 0] = payload else {
+        return false;
+    };
+    if body.len() != usize::from(*n) {
+        return false;
+    }
+    if let [.., ptg::PTG_ADD..=ptg::PTG_NE] = body
+        && body.len() == 15
+    {
+        return [&body[..7], &body[7..14]]
+            .iter()
+            .all(|operand| arithmetic(operand).is_some_and(|(row, _)| row < 1_048_576));
+    }
+    arithmetic(body).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_arithmetic;
+    use crate::formula::ptg_types as ptg;
+
+    #[test]
+    fn table_records_need_binding_even_without_a_formula_cell() {
+        use crate::raw::{Encoder, Limits, Records, kind};
+        let limits = Limits::default();
+        let mut bytes = Vec::new();
+        Encoder::new(&mut bytes, limits)
+            .write_record(kind::TABLE, &[0; 33])
+            .unwrap();
+        assert!(!super::independent(Records::new(&bytes, limits), true).unwrap());
+    }
+
+    #[test]
+    fn both_operands_must_be_local_references() {
+        let mut formula = [0; 25];
+        formula[2] = 15;
+        formula[6] = ptg::PTG_REF;
+        formula[13] = ptg::PTG_REF;
+        formula[20] = ptg::PTG_MUL;
+        assert!(local_arithmetic(&formula));
+        for i in [6, 13] {
+            formula[i] = ptg::PTG_REF_3D;
+            assert!(!local_arithmetic(&formula));
+            formula[i] = ptg::PTG_REF;
+        }
+        formula[20] = ptg::PTG_FUNC;
+        assert!(!local_arithmetic(&formula));
+    }
 }

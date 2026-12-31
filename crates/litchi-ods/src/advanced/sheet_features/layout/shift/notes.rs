@@ -156,6 +156,12 @@ pub(super) fn shift(
             .and_then(|p| p.2),
     }
     .ok_or_else(unknown)?;
+    translate(value, delta)
+}
+
+fn translate(value: &str, delta: f64) -> Result<String> {
+    let unknown =
+        || invalid_error("invalid ODS note position. Set a length on the annotation first");
     if delta == 0. {
         return Ok(value.into());
     }
@@ -164,4 +170,113 @@ pub(super) fn shift(
         return Err(unknown());
     }
     Ok(sf::cm(new.max(0.0)))
+}
+
+/// Changes to the upper edges of rows following hidden or resized runs.
+/// A repeated row holds a caption only on its first logical copy.
+#[derive(Default)]
+pub(super) struct Heights {
+    styles: Option<Styles>,
+    edges: Vec<(u32, Option<f64>)>,
+}
+
+impl Heights {
+    pub(super) fn record(
+        &mut self,
+        xml: &str,
+        spans: &[sf::Span],
+        run: &sf::RowRun,
+        (at, count): (u32, u32),
+        changes: &super::super::Layout,
+    ) -> Result<()> {
+        use sf::attributes::field;
+        let hidden = matches!(
+            field(xml, spans, run.span, "table:visibility")?.as_deref(),
+            Some("collapse" | "filter")
+        );
+        let after = changes.hidden.unwrap_or(hidden);
+        if hidden == after && (hidden || changes.size_cm.is_none()) {
+            return Ok(());
+        }
+        if self.styles.is_none() {
+            self.styles = Some(Styles::read(xml)?);
+        }
+        let size = field(xml, spans, run.span, "table:style-name")?
+            .and_then(|name| self.styles.as_ref()?.get(Target::Row(at), &name)?.size_cm);
+        let previous = if hidden { Some(0.) } else { size };
+        let next = if after {
+            Some(0.)
+        } else {
+            changes.size_cm.or(size)
+        };
+        let sum = self.edges.last().map_or(Some(0.), |edge| edge.1);
+        self.edges.push((
+            at + count,
+            sum.zip(previous.zip(next))
+                .map(|(delta, (a, b))| delta + f64::from(count) * (b - a)),
+        ));
+        Ok(())
+    }
+
+    pub(super) fn moved(&self) -> bool {
+        !self.edges.is_empty()
+    }
+
+    pub(super) fn position(&self, row: u32, value: &str) -> Result<String> {
+        let i = self.edges.partition_point(|edge| edge.0 <= row);
+        let delta = self.edges[..i]
+            .last()
+            .map_or(Some(0.), |edge| edge.1)
+            .ok_or_else(|| {
+                litchi_core::Error::Unsupported(
+                    "cannot determine the ODS note offset. Specify the affected row height first"
+                        .into(),
+                )
+            })?;
+        translate(value, delta)
+    }
+}
+
+pub(in super::super) fn resize(
+    xml: &str,
+    spans: &[sf::Span],
+    runs: &[sf::RowRun],
+    at: u32,
+    changes: &super::super::Layout,
+    edits: &mut Vec<sf::Splice>,
+) -> Result<()> {
+    if changes.size_cm.is_none() && changes.hidden.is_none() || !xml.contains(":annotation") {
+        return Ok(());
+    }
+    let Some(run) = runs
+        .iter()
+        .find(|run| at >= run.first && at - run.first < run.repeat)
+    else {
+        return Ok(());
+    };
+    let mut heights = Heights::default();
+    heights.record(xml, spans, run, (at, 1), changes)?;
+    if !heights.moved() {
+        return Ok(());
+    }
+    for r in runs.iter().filter(|r| r.first > at) {
+        for (i, s) in sf::drawing::descendants(spans, r.span) {
+            if sf::is_element(s, sf::OFFICE, "annotation")
+                && s.parent.and_then(|p| spans[p].parent) == Some(r.span)
+                && let Some(key) =
+                    crate::advanced::attribute_field(xml, spans, i, sf::SVG, "y", true)?
+                && let Some(value) = sf::attribute(xml, s, key.as_bytes())?
+            {
+                let next = heights.position(r.first, &value)?;
+                if next != value {
+                    super::put(
+                        edits,
+                        s.start..s.tag_end,
+                        super::database::replace(&xml[s.start..s.tag_end], &key, &next)?,
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }

@@ -85,7 +85,7 @@ impl Edit {
                 if effect.starts_with("part:Pictures/") || effect.starts_with("part:media/") {
                     self.spliced_parts.insert("META-INF/manifest.xml".into());
                 }
-                if op == "sheet.rename"
+                if matches!(op, "sheet.rename" | "row.logical-batch" | "column.logical")
                     && let Some(path) = effect.strip_prefix("part:")
                     && path.ends_with("/content.xml")
                 {

@@ -24,15 +24,26 @@ pub(super) fn is_text(
     row: u32,
     column: u32,
 ) -> Result<bool> {
+    let style = base(file, assignments, cell, sheet, row, column)?;
+    Ok(style.and_then(|name| file.cell_formats(name)?.number_format(name)) == Some("@"))
+}
+
+pub(super) fn base<'a>(
+    file: &'a Ods,
+    assignments: &'a CellAssignments,
+    cell: Option<&'a Cell>,
+    sheet: u32,
+    row: u32,
+    column: u32,
+) -> Result<Option<&'a str>> {
     let direct = match &assignments.style {
         Some(name) => name.as_deref(),
         None => cell.and_then(|cell| cell.style_name.as_deref()),
     };
-    let style = match direct {
-        Some(name) => Some(name),
-        None => file.default_cell_style(sheet, row, column)?,
-    };
-    Ok(style.and_then(|name| file.cell_formats(name)?.number_format(name)) == Some("@"))
+    match direct {
+        Some(name) => Ok(Some(name)),
+        None => file.default_cell_style(sheet, row, column),
+    }
 }
 
 pub(super) fn convert(value: &CellValue, kind: CellType) -> Result<(CellValue, String)> {
@@ -82,4 +93,26 @@ pub(super) fn convert(value: &CellValue, kind: CellType) -> Result<(CellValue, S
         _ => unreachable!("unsupported type rejected during admission"),
     };
     cell_value(scalar)
+}
+
+pub(super) fn check_format(code: &str) -> Result<()> {
+    if litchi_ods::advanced::CellFormats::supports_number_format(code) {
+        return Ok(());
+    }
+    let fields = code.split(';').count();
+    let valid = fields <= 4
+        && (fields == 1 || fields == 4 || !code.contains('@'))
+        && (code.contains(['0', '#', '?', '@'])
+            || code.eq_ignore_ascii_case("General")
+            || ["yy", "mm", "dd", "hh", "ss"]
+                .iter()
+                .any(|&part| code.to_ascii_lowercase().contains(part)));
+    Err(refusal(
+        if valid {
+            Code::UnsupportedProperty
+        } else {
+            Code::InvalidValue
+        },
+        "unsupported ODS number format. Use a simple numeric, date or time code",
+    ))
 }

@@ -541,17 +541,19 @@ fn changed_lifecycle_refuses_opaque_formatted_ambiguous_and_nonplain_transports(
         commit.package().to_bytes().unwrap(),
         br"{\rtf1\ansi \trowd\cellx1000\intbl Cell\cell\row}"
     );
-    // Unknown syntax stays refused.
-    let cases = [Package::parse(r"{\rtf1\ansi One\future42 Two\par Three}").unwrap()];
-    for source in cases {
-        let exact = source.to_bytes().unwrap();
-        let mut edit = source.edit();
-        edit.remove_paragraph(Position::new(0)).unwrap();
-        assert!(
-            matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
-        );
-        assert_eq!(source.to_bytes().unwrap(), exact);
-    }
+    // Removing text keeps the unknown command in effect for the survivor.
+    let source = Package::parse(r"{\rtf1\ansi One\future42 Two\par Three}").unwrap();
+    let exact = source.to_bytes().unwrap();
+    let mut edit = source.edit();
+    edit.remove_paragraph(Position::new(0)).unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(
+        commit.package().to_bytes().unwrap(),
+        br"{\rtf1\ansi \future42 Three}"
+    );
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), exact);
+    assert_eq!(source.to_bytes().unwrap(), exact);
 
     let mut cp1252 = br"{\rtf1\ansi\ansicpg1252 caf".to_vec();
     cp1252.push(0xe9);

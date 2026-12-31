@@ -147,7 +147,7 @@ pub(in crate::writer::core) struct WritableParagraph {
 
 pub(in crate::writer::core) enum Item<'a> {
     Run(&'a TextRun),
-    Reference(Reference),
+    Reference(Reference, usize),
 }
 
 impl WritableParagraph {
@@ -157,7 +157,7 @@ impl WritableParagraph {
         std::iter::from_fn(move || {
             let before = self.runs.len() - runs.len();
             if let Some(&(_, id)) = markers.next_if(|(at, _)| *at == before) {
-                Some(Item::Reference(id))
+                Some(Item::Reference(id, before))
             } else {
                 runs.next().map(Item::Run)
             }
@@ -367,6 +367,9 @@ pub(in crate::writer::core) struct TableRow {
 /// Represents a table
 #[derive(Debug, Clone)]
 pub(in crate::writer::core) struct WritableTable {
+    /// Number of parent cell paragraphs before this table. By default a
+    /// builder appends nested tables after all paragraphs in the cell.
+    pub(in crate::writer::core) after_paragraphs: Option<usize>,
     /// Rows in the table
     pub(in crate::writer::core) rows: Vec<TableRow>,
 }

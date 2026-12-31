@@ -246,8 +246,9 @@ sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
 In RTF, a body run such as `/body/p[2]/r[1]` counts only text in that
-body paragraph. Table cells, field results and line breaks take no body
-run numbers. Each cell numbers its own runs within each paragraph.
+body paragraph. Table cells, live field results and line breaks take no
+body run numbers. Each cell numbers its own runs within each paragraph.
+A detached field result counts as ordinary text, as it does in Word.
 You can change text or formatting, insert or remove a run, and move or
 swap runs within or between body paragraphs. The runs must stay within the same
 bookmark and comment ranges. Choose paragraphs with the same style so the
@@ -267,8 +268,11 @@ run boundaries at a bookmark are unclear, the bookmark markers remain
 but the text they enclose can change.
 
 Body edits preserve the transport of compressed RTF documents.
-Cell, header and note text can span several character formatting groups.
-Replacement text takes the first group's formatting.
+A final paragraph can end with a formatted group instead of a paragraph
+mark. When you remove a paragraph with unknown commands, the editor
+keeps the commands in scope so the next paragraph retains its formatting.
+Cell text can span several character formatting groups. Replacement text
+takes the first visible group's formatting.
 
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
@@ -1675,6 +1679,12 @@ You can edit the paragraphs and runs inside, such as `/header[1]/p[1]/r[1]`,
 and add fields, links and pictures to them. Styled text runs beside fields can
 be edited when their source boundaries are unambiguous. The field instruction
 and cached result stay intact.
+
+Set `text` on a header, footer, footnote or endnote to replace the whole
+story. Separate paragraphs with line feeds. Inline pictures, fields and
+page breaks stay between the surrounding runs. Table cells have their own
+text. Use a path such as `/footer[1]/tbl[1]/tr[1]/tc[2]` to edit a cell or
+`/footnote[1]/p[2]` to replace a single paragraph.
 
 Add a `section` at `/` with a zero-based `--index` counting the preceding body
 paragraphs. The first section starts at zero. Add subsequent sections in
