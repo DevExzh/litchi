@@ -266,3 +266,15 @@ fn cross_sheet_local_name_in_a_cell_and_a_name_follows_the_workbook_binding() {
         source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn deletion_keeps_an_admitted_name_without_a_shortcut() {
+    let source = litchi_xlsb::Package::from_bytes(include_bytes!(
+        "../../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet(3usize).unwrap();
+    let after = edit.commit().unwrap();
+    assert_eq!(after.package().workbook().unwrap().sheets().len(), 3);
+}

@@ -4615,8 +4615,15 @@ fn check_name_formula(
     raw_limits: crate::raw::Limits,
     names: &mut super::names::Scoped<'_>,
 ) -> Result<()> {
-    let definition =
-        crate::named_ranges::parse(payload, raw_limits).map_err(map_named_range_error)?;
+    // The workbook already admitted and reported repairs to these names.
+    // Use the same grammar while inspecting the untouched declaration.
+    let (definition, _, _) = crate::named_ranges::details(
+        payload,
+        0,
+        crate::leniency::Tolerance::recording(&mut crate::ToleranceReport::default()),
+        raw_limits,
+    )
+    .map_err(map_named_range_error)?;
     let formula = definition.formula.as_deref().unwrap_or_default();
     let scope = definition
         .sheet_id
