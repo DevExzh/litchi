@@ -548,6 +548,7 @@ Cell parameters in connections follow the referenced sheet. If the sheet
 is removed, a direct cell parameter keeps a deleted sheet reference.
 References to a removed table in cells, defined names and calculated
 columns become `#REF!`. Excel recalculates the results on opening.
+Remove cell parameters in Excel before deleting a Power Query's last output.
 Use Excel for complex parameter formulas and worksheet rules that refer
 to a removed table.
 

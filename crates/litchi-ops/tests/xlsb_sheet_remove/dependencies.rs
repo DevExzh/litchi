@@ -104,8 +104,22 @@ fn with_parameter(xti: u8) -> Vec<u8> {
 #[test]
 fn parameter_keeps_its_link_when_the_target_moves_or_is_deleted() {
     let bytes = with_parameter(1);
-    for (path, tab) in [(FIRST, 0i32), (SECOND, -1)] {
-        let saved = remove(&bytes, path);
+    let file = open_owner(&bytes, false);
+    let err = file.remove(FIRST).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("Power Query"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+    let extra = file
+        .add(
+            "/",
+            super::NewNode::wire("sheet").at(litchi_ops::Placement::Start),
+        )
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    for (source, path, tab) in [(&extra, FIRST, 1i32), (&bytes, SECOND, -1)] {
+        let saved = remove(source, path);
         let param = |data: &[u8]| {
             Records::new(data, Default::default())
                 .map(Result::unwrap)
