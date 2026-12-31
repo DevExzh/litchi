@@ -180,13 +180,15 @@ pub(super) fn read(spec: &mut Spec, chart: &Node, plot: &Node) {
     {
         spec.extended_text_mut().axis = first;
     }
-    if let Some(code) = plot
+    if let Some(fmt) = plot
         .all("axis")
         .find(|a| a.child("valScaling").is_some() && a.child("units").is_none())
         .and_then(|a| a.child("numFmt"))
-        .and_then(|n| n.attribute("formatCode"))
+        && let Some(code) = fmt.attribute("formatCode")
     {
-        spec.extended_text_mut().number_format = Some(code.to_owned());
+        let settings = spec.extended_settings_mut();
+        settings.text.number_format = Some(code.to_owned());
+        settings.linked_number_format = matches!(fmt.attribute("sourceLinked"), Some("1" | "true"));
     }
 }
 
