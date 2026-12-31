@@ -306,3 +306,23 @@ fn a_comment_at_the_operation_limit_needs_no_replay() {
         );
     }
 }
+
+#[test]
+fn one_trial_finds_the_last_independent_comment_that_replays() {
+    use crate::batch::dump::trial::{REPLAYS, odt_prefix};
+    use crate::{BatchItem, Props};
+    let mut paragraph = BatchItem::new("add");
+    paragraph.kind = Some("paragraph".into());
+    paragraph.parent = Some("/body".into());
+    let mut items = vec![crate::batch::dump::meta(), paragraph];
+    for parent in ["/body/p[1]", "/body/p[2]", "/body/p[1]"] {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("comment".into());
+        item.parent = Some(parent.into());
+        item.props = Some(Props::from_wire([("text", "check")]));
+        items.push(item);
+    }
+    REPLAYS.set(0);
+    assert_eq!(odt_prefix(&items, 2), Some(3));
+    assert_eq!(REPLAYS.get(), 1);
+}

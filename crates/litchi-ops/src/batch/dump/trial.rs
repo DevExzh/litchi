@@ -259,6 +259,24 @@ pub(super) fn settle_prefix(
     .max(required)
 }
 
+/// Without an outline, ODT best effort publishes each command on its
+/// own. The first failure in an independent suffix identifies the exact
+/// prefix to keep. A failure before the suffix leaves atomic mode to check.
+#[cfg(feature = "odt")]
+pub(super) fn odt_prefix(items: &[BatchItem<'static>], required: usize) -> Option<usize> {
+    let blank = create(FileFormat::Odt).ok()?;
+    match replay(&blank, &mut items.iter(), BatchMode::BestEffort) {
+        Ok(failed) => Some(
+            failed
+                .into_iter()
+                .find(|&at| at >= required)
+                .unwrap_or(items.len()),
+        ),
+        Err(Some(at)) if at >= required => Some(at),
+        Err(_) => None,
+    }
+}
+
 /// Keep the optional items of the first `kept` ranks.
 pub(super) fn cut(
     items: &mut Items,
@@ -332,8 +350,10 @@ impl Trials<'_> {
             // Where even these stop, a replay of all items would be in vain.
             // DOC uses a worst-case bound for independent paragraph
             // edits. Even a large multiple can fit as an append run.
+            // ODT has already tested the compressed estimate and groups
+            // comments in atomic mode even when they were priced separately.
             if self.required[slot].is_none()
-                && self.blank.format() != Some(FileFormat::Doc)
+                && !matches!(self.blank.format(), Some(FileFormat::Doc | FileFormat::Odt))
                 && far(
                     (self.weigh)(&mut required(), Replay { mode, stopped }),
                     limit,

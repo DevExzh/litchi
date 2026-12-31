@@ -69,6 +69,18 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
     if out.items.len() == required || fits_with_metadata(out, required) {
         return;
     }
+    // Here every command has its own best-effort snapshot. Atomic
+    // publication only combines these edits. Oversized fields still
+    // need the writer's grouped XML checks in both modes.
+    if !out.marks.atomic_only
+        && !out.items.iter().any(starts_outline)
+        && retained(&mut out.items.iter()) != usize::MAX
+    {
+        if let Some(end) = trial::odt_prefix(&out.items, required) {
+            return out.items.truncate(end);
+        }
+        out.marks.atomic_only = true;
+    }
     let mut ranks = vec![0; required];
     ranks.extend(1..=(out.items.len() - required) as u32);
     settle(out, ranks, required);
