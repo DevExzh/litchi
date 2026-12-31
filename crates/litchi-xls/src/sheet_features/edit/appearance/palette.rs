@@ -45,6 +45,16 @@ impl Used {
         }
     }
 
+    // Opaque differential formats may pack adjacent 7-bit fill and border colors.
+    fn packed(&mut self, data: &[u8]) {
+        for w in data.windows(2) {
+            let bits = u16_at(w, 0);
+            for shift in [0, 6, 7] {
+                self.reserve((bits >> shift) & 0x7f);
+            }
+        }
+    }
+
     fn record(&mut self, kind: u16, data: &[u8]) {
         match kind {
             stream::CF | stream::CF12 | stream::CF_EX => {
@@ -139,13 +149,15 @@ impl Used {
                     }
                 }
             },
-            // Differential formats can pack adjacent 7-bit fill and border colors.
-            stream::AUTO_FILTER12 | 0x0872 | 0x0878 => {
-                for w in data.windows(2) {
-                    let bits = u16_at(w, 0);
-                    for shift in [0, 6, 7] {
-                        self.reserve((bits >> shift) & 0x7f);
-                    }
+            stream::AUTO_FILTER12 if matches!(stream::u32_at(data, 18), 1 | 2) => {
+                self.packed(data.get(60..).unwrap_or_default());
+            },
+            crate::list_object::FEATURE11_RECORD_TYPE
+            | crate::list_object::FEATURE12_RECORD_TYPE => {
+                if !crate::list_object::visit_column_formats(data, kind, &mut |format| {
+                    self.packed(format)
+                }) {
+                    self.packed(data);
                 }
             },
             _ => {},

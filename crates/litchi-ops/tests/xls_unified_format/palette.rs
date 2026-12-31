@@ -186,3 +186,27 @@ fn the_same_call_can_claim_a_free_slot_for_an_aggregate_border() {
         );
     }
 }
+
+#[test]
+fn table_captions_do_not_reserve_palette_slots() {
+    let caption: String = ('\u{408}'..='\u{43f}').collect();
+    let book = create(FileFormat::Xls)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            litchi_ops::NewNode::wire("table")
+                .prop(Key::wire("name"), "Sales")
+                .prop(Key::wire("ref"), "A1:B4")
+                .prop(Key::wire("columns"), format!("Item,{caption}")),
+        )
+        .unwrap()
+        .file;
+    let cell = book
+        .apply(colors("/Sheet1/A8", "#123456", "#334455"))
+        .unwrap();
+    assert!(cell.value().warnings.is_empty());
+    assert_eq!(
+        property(cell.file(), "/Sheet1/A8", "fill").as_deref(),
+        Some("#334455")
+    );
+}
