@@ -7,6 +7,9 @@ use litchi_doc::parts::{chp::CharacterProperties, pap::ParagraphProperties};
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Tables {
+    pub(in crate::batch::dump) locations: super::pictures::Locations,
+    pub(super) pictures: super::pictures::Pictures,
+    pub(in crate::batch::dump) plan: super::pictures::Plan,
     pending: Vec<BatchItem<'static>>,
     bytes: usize,
     exhausted: bool,
@@ -24,6 +27,18 @@ impl Tables {
     }
 
     pub(in crate::batch::dump) fn queue(&mut self, node: &Node<'_>, at: usize) {
+        let before = self.pending.len();
+        let start = self.locations.0.len();
+        self.queue_table(node, at);
+        if self.pending.len() == before {
+            // The whole table was skipped. Include nested cells, without
+            // counting a picture twice if an earlier cell was inspected.
+            self.locations.0.truncate(start);
+            self.locations.omitted(node);
+        }
+    }
+
+    fn queue_table(&mut self, node: &Node<'_>, at: usize) {
         // Even the table marks alone would fill the replay history. Do not
         // keep constructing commands for the tail of a long document.
         if self.bytes.saturating_mul(self.pending.len())
@@ -243,6 +258,16 @@ impl Tables {
             let mut cleared = 0;
             for (c, cell) in row.cells().ok()?.iter().enumerate() {
                 let value = crate::format::doc::cell_text(node.doc(), cell).ok()?;
+                let pictures = value.contains('\u{1}');
+                if pictures && matches!(self.plan, super::pictures::Plan::Without(_)) {
+                    return None;
+                }
+                let value = if pictures {
+                    self.pictures.pictured_cell = true;
+                    std::borrow::Cow::Owned(value.replace('\u{1}', ""))
+                } else {
+                    value
+                };
                 if cell.direct_paragraph_indices().count()
                     != cell.paragraphs_including_nested().len()
                     || value.contains([',', ';', '\u{fffc}'])
@@ -288,6 +313,12 @@ impl Tables {
                     self.paragraph(node, para, &mut edits);
                 }
                 self.cell_edit(edits, r, c);
+                if pictures {
+                    let [para] = cell.paragraphs_including_nested() else {
+                        return None;
+                    };
+                    self.cell_pictures(node, para, r, c)?;
+                }
             }
             // Check the inline formatting page with the actual writer if
             // the grid or the added border modifiers could crowd it out.
@@ -488,7 +519,7 @@ impl Tables {
         }
         let mut runs = para
             .iter_runs()
-            .filter(|r| r.properties().is_revision_deleted != Some(true));
+            .filter(|r| !r.has_image() && r.properties().is_revision_deleted != Some(true));
         let Some(run) = runs.next() else { return };
         let ch = run.properties();
         if runs.any(|other| other.properties() != ch) {
@@ -529,6 +560,60 @@ impl Tables {
         }
     }
 
+    fn cell_pictures(
+        &mut self,
+        node: &Node<'_>,
+        para: &litchi_doc::Paragraph,
+        r: usize,
+        c: usize,
+    ) -> Option<()> {
+        let parent = format!(
+            "/body/tbl[{}]/tr[{}]/tc[{}]/p[1]",
+            self.pending.len() + 1,
+            r + 1,
+            c + 1
+        );
+        let start = self.formatting.len();
+        let mut prefix = start;
+        let mut text = false;
+        let mut remaining = para.text().ok()?.trim_end_matches('\u{1}').len();
+        for run in para.iter_runs() {
+            let content = run.text().ok()?;
+            remaining = remaining.saturating_sub(content.len());
+            if !content.contains('\u{1}') {
+                text |= !content.is_empty();
+                continue;
+            }
+            let usable = run.properties().is_revision_deleted != Some(true)
+                && (!text || remaining == 0)
+                && Self::room(self.formatting.len());
+            let props = usable
+                .then(|| self.pictures.props(node.doc().parsed(), run))
+                .flatten();
+            let n = content.matches('\u{1}').count();
+            let lost = n - usize::from(props.is_some());
+            if lost != 0 {
+                self.locations.record(
+                    &format!("{}/tr[{}]/tc[{}]", node.positional_path(), r + 1, c + 1),
+                    lost,
+                );
+            }
+            let Some(props) = props else { continue };
+            let mut item = BatchItem::new("add");
+            item.parent = Some(parent.clone().into());
+            item.kind = Some("picture".into());
+            item.props = Some(props);
+            if !text {
+                item.index = Some(0);
+                prefix += 1;
+            }
+            self.formatting.push(item);
+        }
+        // Insertions before all text replay in reverse order.
+        self.formatting[start..prefix].reverse();
+        Some(())
+    }
+
     fn cell_edit(&mut self, props: Props<'static>, r: usize, c: usize) {
         if props.is_empty() {
             return;
@@ -551,10 +636,23 @@ impl Tables {
         self.formatting.push(item);
     }
 
-    pub(super) fn finish(mut self, out: &mut Out) {
+    /// With pictures, check the entire plan together, after the comments.
+    pub(super) fn finish(mut self, out: &mut Out) -> bool {
+        let mut check_pictures = false;
         let start = out.items.len();
         let count = self.pending.len();
-        if count != 0 && (!self.exhausted || super::limits::certainly_fits(&out.items)) {
+        if count != 0 && self.pictures.any() {
+            // Even the set of tables can change when pictures are omitted.
+            // Never choose a prefix of this larger set at the expense of
+            // the tables and cell edits available without pictures.
+            out.items.extend(self.pending.drain(..).rev());
+            out.items.append(&mut self.formatting);
+            out.items.append(&mut self.row_edits);
+            check_pictures = self.check_layout || !super::limits::certainly_fits(&out.items);
+            if self.exhausted {
+                out.doc_marks.tables.plan = super::pictures::Plan::Retry;
+            }
+        } else if count != 0 && (!self.exhausted || super::limits::certainly_fits(&out.items)) {
             out.items.extend(self.pending.drain(..).rev());
             out.items.append(&mut self.formatting);
             // Row overrides are optional. They must never displace a table
@@ -608,5 +706,6 @@ impl Tables {
                 .with_format(FileFormat::Doc),
             );
         }
+        check_pictures
     }
 }

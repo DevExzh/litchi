@@ -89,7 +89,7 @@ fn sheet_filter_formulas_notes_and_undo() {
     let bytes = xml(sorted);
     assert!(bytes.contains(r#"<row r="3" ht="30""#), "{bytes}");
     assert!(
-        bytes.contains(r#"<c r="C3" s="0"><f>$B3+B$2</f><v>4</v>"#),
+        bytes.contains(r#"<c s="0" r="C3"><f>$B3+B$2</f></c>"#),
         "{bytes}"
     );
     assert!(
@@ -145,7 +145,7 @@ fn stable_types_sparse_rows_and_neighbours() {
     let path = "/Sheet1/A1:B7";
     let sorted = f.apply(set(path, "A")).unwrap().into_file();
     let bytes = xml(&sorted);
-    assert!(bytes.contains(r#"<c r="D1"><f>B1</f><v>1</v></c>"#));
+    assert!(bytes.contains(r#"<c r="D1"><f>B1</f></c>"#));
     assert!(bytes.contains(r#"<c r="B3"><v>1</v>"#), "{bytes}");
     let values = |f: &File| {
         (1..=7)
@@ -390,3 +390,65 @@ fn protect_after_sheet_sort_in_either_order() {
         fields.reverse();
     }
 }
+
+#[test]
+fn batch_sort_warns_when_using_the_pre_edit_key_without_publishing_it() {
+    let f = sheet(
+        r#"<row r="1"><c r="A1"><v>6</v></c><c r="B1"><f>A1*2</f><v>12</v></c></row>
+    <row r="2"><c r="A2"><v>3</v></c><c r="B2"><f>A2*2</f><v>6</v></c></row>"#,
+        "",
+    );
+    let mut change = BatchItem::new("set");
+    change.path = Some("/Sheet1/A2".into());
+    change.props = Some(Props::new().with(Key::wire("value"), 100));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let out = f
+            .batch([&change, &set("/Sheet1/A1:B2", "B asc")], mode)
+            .unwrap();
+        let ItemResult::Applied(sort) = &out.value()[1] else {
+            panic!("sort failed")
+        };
+        assert_eq!(sort.warnings.len(), 1);
+        assert_eq!(sort.warnings[0].property_wire(), Some("SoRt"));
+        assert_eq!(
+            read(out.file(), "/Sheet1/A1", "value").as_deref(),
+            Some("100")
+        );
+        assert_eq!(read(out.file(), "/Sheet1/B1", "cachedValue"), None);
+        assert_eq!(
+            out.patch()
+                .inverse()
+                .apply(out.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_second_sort_uses_the_saved_key_of_the_moved_formula() {
+    let input = sheet(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>1.5</v></c></row>
+       <row r="2"><c r="A2"><v>1</v></c><c r="B2"><f>ROW(A2)</f><v>2</v></c></row>"#,
+        "",
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let out = input
+            .batch([set("/Sheet1/A1:B2", "A"), set("/Sheet1/A1:B2", "B")], mode)
+            .unwrap();
+        let ItemResult::Applied(second) = &out.value()[1] else {
+            panic!("sort failed")
+        };
+        assert_eq!(second.warnings.len(), 1);
+        assert_eq!(
+            read(out.file(), "/Sheet1/A1", "value").as_deref(),
+            Some("2")
+        );
+        assert_eq!(read(out.file(), "/Sheet1/B2", "cachedValue"), None);
+    }
+}
+
+#[path = "xlsx_sort/saved_keys.rs"]
+mod saved_keys;

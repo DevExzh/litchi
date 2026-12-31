@@ -41,6 +41,31 @@ impl Picture {
         Self::from_parts_as(data, kind, dimensions.0, dimensions.1)
     }
 
+    /// The intrinsic size in twips of a supported inline bitmap at 96 dpi.
+    pub fn bitmap_dimensions(data: &[u8]) -> Result<(u32, u32), WriteError> {
+        let kind = sniff_kind(data)?;
+        intrinsic_dimensions_twips(kind, data)
+            .filter(|&(w, h)| !kind.is_meta() && w > 0 && h > 0)
+            .ok_or_else(|| WriteError::InvalidData("invalid DOC bitmap dimensions".to_string()))
+    }
+
+    /// Build a bitmap with optional width and height in twips. A single
+    /// dimension preserves the aspect ratio. With neither, use 96 dpi.
+    pub fn sized(data: Vec<u8>, extent: [Option<u32>; 2]) -> Result<Self, WriteError> {
+        let (w, h) = Self::bitmap_dimensions(&data)?;
+        let scale = |n: u32, a: u32, b: u32| {
+            u32::try_from((u64::from(n) * u64::from(a) + u64::from(b) / 2) / u64::from(b))
+                .map_err(|_| WriteError::InvalidData("invalid DOC bitmap dimensions".to_string()))
+        };
+        let (width, height) = match extent {
+            [Some(x), Some(y)] => (x, y),
+            [Some(x), None] => (x, scale(x, h, w)?),
+            [None, Some(y)] => (scale(y, w, h)?, y),
+            [None, None] => (w, h),
+        };
+        Self::from_parts(data, width, height)
+    }
+
     /// Create a picture from raw image bytes and explicit display dimensions
     /// in twips (1/1440 inch).
     pub fn from_parts(

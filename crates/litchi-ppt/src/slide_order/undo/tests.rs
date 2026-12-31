@@ -255,6 +255,22 @@ fn check_deck(deck: &Deck) {
 }
 
 #[test]
+fn copies_with_notes_and_embedded_objects_replay_with_the_same_ids() {
+    let duplicate: Operation = ("duplicate slide", |e, _| e.duplicate_slide(at(0), at(1)));
+    for deck in [&DECKS[0], &DECKS[3], &DECKS[6]] {
+        let data = read(deck);
+        let source = Package::from_bytes(&data).unwrap();
+        let mut faults = Vec::new();
+        assert!(
+            check(deck, &source, &data, &[duplicate, duplicate], &mut faults),
+            "{}",
+            deck.file
+        );
+        assert!(faults.is_empty(), "{faults:?}");
+    }
+}
+
+#[test]
 fn objects_and_pictures() {
     check_deck(&DECKS[0]);
 }

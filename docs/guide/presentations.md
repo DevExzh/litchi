@@ -107,15 +107,22 @@ title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
 manual line break (a vertical tab).
 
-Use `duplicateFrom=1` to copy the first slide. You can also supply a
-compatible `layout`, `title` and `text` to change the copy’s layout, title
+Use `duplicateFrom=1` to copy the first slide. You can also supply
+`layout`, `title` and `text` to change the copy’s layout, title
 and first body or subtitle. On a Blank or Title Only copy without a body
 slot, `text` adds a separate placeholder below existing text when space
 allows. Set the name, timing, visibility or background separately on the copy.
 
-Litchi cannot yet duplicate PPT slides saved by PowerPoint 2007 or later,
-or slides with notes, pictures or embedded objects. Duplicate those slides
-in PowerPoint. If a copy fails, `--unsupported warn` adds no slide.
+Copies keep notes, transitions, sounds, animations, links, pictures,
+tables and groups, including in PPT files saved by newer PowerPoint versions.
+The copy has its own notes page, embedded charts and OLE objects.
+Use PowerPoint for slides with review comments, linked OLE objects or
+unresolved animation targets. If a copy fails, `--unsupported warn` adds no slide.
+
+Changing the layout keeps existing shapes and text at their current positions.
+Placeholders without a matching slot become unpositioned. Changing the
+layout replaces any saved PowerPoint 2007 or later layout binding. To
+switch masters while the slide has such a binding, use PowerPoint.
 
 Removing a slide also removes its entries from custom shows. A jump to a
 deleted slide goes to the next surviving slide. If there is no next slide,

@@ -545,8 +545,10 @@ fn warning_summary(line: &mut String, item: &ItemJson<'_>, label: &str) {
         }
         line.push(')');
     }
+    let advisory = |warning: &ErrorJson<'_>| warning.code == Code::RefreshFailed.as_str();
     let mut skipped = warnings
         .iter()
+        .filter(|warning| !advisory(warning))
         .filter_map(|warning| warning.property)
         .filter(|key| item.review.is_none() || !action(key));
     if let Some(first) = skipped.next() {
@@ -560,7 +562,10 @@ fn warning_summary(line: &mut String, item: &ItemJson<'_>, label: &str) {
         }
         line.push(')');
     }
-    for warning in warnings.iter().filter(|warning| warning.property.is_none()) {
+    for warning in warnings
+        .iter()
+        .filter(|warning| warning.property.is_none() || advisory(warning))
+    {
         line.push_str(" (");
         line.push_str(if warning.code == Code::StalePreview.as_str() {
             "slide preview is out of date"

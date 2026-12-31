@@ -8,6 +8,19 @@ use super::{
     Unsupported, Verb, apply_item, fatal,
 };
 
+/// Run and picture additions emitted together by a DOC body dump. Each
+/// keeps its own rollback point, just like the replay's direct settings.
+#[cfg(feature = "doc")]
+fn inline(edit: &Edit, item: &BatchItem<'_>) -> bool {
+    edit.doc_replay
+        && Verb::of(item) == Verb::Add
+        && matches!(item.kind.as_deref(), Some("run" | "picture"))
+        && item
+            .parent
+            .as_deref()
+            .is_some_and(|p| p.starts_with("/body/p["))
+}
+
 #[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
 pub(super) fn starts(
     file: &File,
@@ -31,11 +44,29 @@ pub(super) fn starts(
             return false;
         }
     }
+    #[cfg(feature = "doc")]
+    if inline(_edit, item) {
+        return true;
+    }
     candidate(file, item)
 }
 
 #[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
-pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
+pub(super) fn continues(
+    file: &File,
+    _edit: &Edit,
+    _first: &BatchItem<'_>,
+    next: &BatchItem<'_>,
+) -> bool {
+    #[cfg(feature = "doc")]
+    if inline(_edit, _first) {
+        return inline(_edit, next);
+    }
+    candidate(file, next)
+}
+
+#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
         #[cfg(feature = "odt")]
         File::Odt(_) => crate::format::odt::write::coalesce::replay_group(item).is_some(),
@@ -136,7 +167,7 @@ pub(super) fn direct<'i>(
             items.len() < count
                 && *n < limits.max_operations()
                 && (!formatting || Verb::of(next) == Verb::Set)
-                && candidate(file, next)
+                && continues(file, edit, &items[0], next)
                 && super::buffer::fits(next, &mut budget)
         }) {
             items.push(item);
@@ -155,7 +186,7 @@ pub(super) fn direct<'i>(
         let mut apply = |edit: &mut Edit, item: &BatchItem<'_>| {
             single(format, edit, item, mode, unsupported, results)
         };
-        if formatting {
+        if formatting || inline(edit, &items[0]) {
             return edit.doc_replay_formatting(&items, apply);
         }
         if !*compact_doc {
