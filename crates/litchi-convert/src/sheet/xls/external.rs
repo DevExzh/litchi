@@ -22,11 +22,18 @@ pub(super) fn publish<'a>(
         else {
             return None;
         };
-        let refers_to = definition(formula_bytes, directory)?;
+        let refers_to = match formula_bytes.as_slice() {
+            // Excel leaves a missing external definition unspecified. The
+            // error tokens, in contrast, carry an explicit #REF! value.
+            [] => None,
+            [0x3a, 0xff, 0xff, 0xff, 0xff, rest @ ..] if rest.len() == 4 => None,
+            [0x3b, 0xff, 0xff, 0xff, 0xff, rest @ ..] if rest.len() == 8 => None,
+            _ => Some(definition(formula_bytes, directory)?),
+        };
         definitions.push(DefinedName {
             name: name.clone(),
             sheet_id: sheet_index.map(u32::from),
-            refers_to: Some(refers_to),
+            refers_to,
         });
     }
     let mut cached = Vec::new();
@@ -103,6 +110,9 @@ fn definition(data: &[u8], book: &ExternalBook) -> Option<String> {
         ))
     };
     let target = match data {
+        [0x1c, 0x17] => return Some("#REF!".into()),
+        [0x3c, ..] if data.len() == 9 => return Some("#REF!".into()),
+        [0x3d, ..] if data.len() == 13 => return Some("#REF!".into()),
         [0x3a, ..] if data.len() == 9 => Target::Cell(cell(5, 7)?),
         [0x3b, ..] if data.len() == 13 => Target::Area(cell(5, 9)?, cell(7, 11)?),
         _ => return None,

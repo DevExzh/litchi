@@ -64,6 +64,11 @@ fn check(story: &str, outer: &str, result: &str, full: &str, shown: &str) {
     let nested = result.contains(r"\field");
     for target in [FileFormat::Docx, FileFormat::Odt] {
         let out = convert(source.as_bytes(), target, &Options::new()).unwrap();
+        if result.contains(r"\mmath") {
+            assert!(out.report.findings_in(Category::Equations).any(|f| {
+                matches!(&f.reason, Reason::OmittedEquations { count: 1, first } if first.contains("field result"))
+            }));
+        }
         let xml = if target == FileFormat::Docx {
             let package = litchi_docx::Package::from_bytes(&out.output).unwrap();
             let part = if story.contains(r"\header") {
@@ -103,14 +108,14 @@ fn check(story: &str, outer: &str, result: &str, full: &str, shown: &str) {
 
 const CASES: &[(&str, &str, &str, &str)] = &[
     (r"\v ", "Lab", "Lab", ""),
-    (r"\v ", r"\v0 A{\mmath{\*\moMath{\mr E}}}Z", "AEZ", "AEZ"),
+    (r"\v ", r"\v0 A{\mmath{\*\moMath{\mr E}}}Z", "AZ", "AZ"),
     ("", r"{\v Lab}", "Lab", ""),
     ("", r"A{\v B}C", "ABC", "AC"),
     ("", r"A{\v S{\v0 B}{\plain C}T}Z", "ASBCTZ", "ABCZ"),
     (r"\v ", r"{\v0 A}B", "AB", "A"),
     ("", r"A{\v \u945?}Z", "AαZ", "AZ"),
-    ("", r"{\v A}{\mmath{\*\moMath{\mr E}}}B", "AEB", "EB"),
-    ("", r"A{\mmath{\*\moMath{\mr\v E}}}B", "AEB", "AB"),
+    ("", r"{\v A}{\mmath{\*\moMath{\mr E}}}B", "AB", "B"),
+    ("", r"A{\mmath{\*\moMath{\mr\v E}}}B", "AB", "AB"),
     ("", r"A{\v B}{\pict\pngblip 89504e47}C", "ABC", "AC"),
     (
         "",

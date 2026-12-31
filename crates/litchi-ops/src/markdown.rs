@@ -85,6 +85,8 @@ impl MarkdownExport {
 #[derive(Default)]
 struct ExportWarnings {
     image_limit: std::cell::Cell<bool>,
+    #[cfg(feature = "rtf")]
+    omitted_math: std::cell::Cell<Option<(usize, usize)>>,
     #[cfg(feature = "docx")]
     skipped_shapes: std::cell::Cell<usize>,
 }
@@ -222,10 +224,17 @@ impl File {
         #[cfg(not(feature = "docx"))]
         let warnings = Vec::new();
         #[cfg(feature = "rtf")]
-        let warnings = if let Self::Rtf(rtf) = self
-            && let Some(message) = rtf.package().deletion_warning()
-        {
-            vec![unrepresentable(message)]
+        let warnings = if let Self::Rtf(rtf) = self {
+            let mut warnings = warnings;
+            if let Some(message) = rtf.package().deletion_warning() {
+                warnings.push(unrepresentable(message));
+            }
+            if let Some((count, index)) = budget.warnings.omitted_math.get()
+                && let Some(first) = rtf.document().equation_location(index)
+            {
+                warnings.push(crate::format::rtf::equation::omitted(count, first));
+            }
+            warnings
         } else {
             warnings
         };
