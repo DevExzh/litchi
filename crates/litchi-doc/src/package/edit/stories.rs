@@ -8,6 +8,17 @@ use litchi_core::Position;
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Remove a main-story OLE field and release its unshared preview and storage.
+    ///
+    /// # Errors
+    /// Returns an error if the field no longer refers to this storage or
+    /// its removal would disturb tracked text or another anchor.
+    pub fn remove_object_field(&mut self, start_cp: u32, storage_id: u32) -> Result<()> {
+        self.inner_mut()?
+            .remove_object(start_cp, storage_id)
+            .map_err(Error::from)
+    }
+
     /// Restore ordered comment ranges together during replay of a fresh document.
     ///
     /// # Errors

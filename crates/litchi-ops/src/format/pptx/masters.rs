@@ -7,8 +7,7 @@
 //!   (`/slidemaster[N]/placeholder[title]`, `/slidelayout[M]/shape[K]`)
 //!   replaces its text, keeping the first run's formatting.
 //!
-//! Other master and layout properties (direction) and other
-//! shape properties of masters and layouts are gaps (`capabilities()`).
+//! The same shapes take the text and frame properties used on slides.
 //! Source owners are promoted to an eager package, as for theme writes.
 
 use litchi_core::Position;
@@ -35,16 +34,10 @@ enum Change {
         layout: usize,
         properties: Catalog,
     },
-    MasterText {
-        master: usize,
-        shape: usize,
-        text: String,
-    },
-    LayoutText {
-        master: usize,
-        layout: usize,
-        shape: usize,
-        text: String,
+    Text {
+        owner: TreeContainer,
+        shape: Position,
+        values: Box<super::write::ShapeValues>,
     },
 }
 
@@ -101,21 +94,28 @@ impl Pptx {
                 properties: self.admit_catalog(&LAYOUT_WRITE_TABLE, props, limits)?,
             },
             Item::Tree(tree) if tree.handle.parent().is_none() => {
-                let text = admit_text(props, limits)?;
-                let shape = tree.handle.position().get();
-                match tree.container {
-                    TreeContainer::Master(master) => Change::MasterText {
-                        master: master as usize,
-                        shape,
-                        text,
-                    },
-                    TreeContainer::Layout { master, position } => Change::LayoutText {
-                        master: master as usize,
-                        layout: position as usize,
-                        shape,
-                        text,
-                    },
-                    TreeContainer::Slide(_) | TreeContainer::Notes(_) => return Ok(None),
+                for (key, _) in props.iter() {
+                    if key.as_str().eq_ignore_ascii_case("name")
+                        || key.as_str().eq_ignore_ascii_case("alt")
+                        || !super::write::request::body_key(key.as_str())
+                    {
+                        return Err(error(
+                            Code::UnsupportedProperty,
+                            "set text or frame formatting on this master or layout shape",
+                        )
+                        .with_property_wire(key.as_str()));
+                    }
+                }
+                let values = super::write::admit_shape_props(props, limits)?;
+                bound(
+                    LimitKind::StagedBytes,
+                    values.charge(),
+                    limits.max_staged_bytes(),
+                )?;
+                Change::Text {
+                    owner: tree.container,
+                    shape: tree.handle.position(),
+                    values: Box::new(values),
                 }
             },
             Item::Tree(_) => {
@@ -159,25 +159,25 @@ impl Pptx {
                         .map_err(|e| super::background::edit_error(bg, e))?;
                 }
             },
-            Change::MasterText {
-                master,
+            Change::Text {
+                owner,
                 shape,
-                text,
+                values,
             } => {
-                native.set_master_shape_text(Position::new(*master), *shape, text)?;
-            },
-            Change::LayoutText {
-                master,
-                layout,
-                shape,
-                text,
-            } => {
-                native.set_layout_shape_text(
-                    Position::new(*master),
-                    Position::new(*layout),
-                    *shape,
-                    text,
-                )?;
+                let part = owner.select(&mut native)?;
+                if let Some(text) = &values.text {
+                    native.set_shape_text(part, shape.get(), text)?;
+                }
+                if !values.format.is_empty() {
+                    use litchi_pptx::opened::{TextAssignment, TextTarget};
+                    let edit = TextAssignment::new(
+                        TextTarget::Shape { shape: *shape },
+                        values.format.properties().with_empty_paragraph_mark(),
+                    );
+                    native
+                        .set_text_properties(part, &[edit])
+                        .map_err(super::write::shape_error)?;
+                }
             },
         }
         Ok(Some(self.commit_native(source, native)?))
@@ -219,26 +219,4 @@ impl Pptx {
         }
         Ok(catalog)
     }
-}
-
-/// The `text` of a master or layout shape `set`; other shape properties
-/// are refused on masters and layouts.
-fn admit_text(props: &Props<'_>, limits: &SemanticLimits) -> Result<String> {
-    let mut text = None;
-    for (key, value) in props.iter() {
-        if !key.as_str().eq_ignore_ascii_case("text") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "master and layout shapes take text writes only",
-            )
-            .with_property_wire(key.as_str().to_owned()));
-        }
-        text = Some(match value {
-            crate::PropValue::Null => String::new(),
-            _ => value.with_coerced(crate::value::ValueType::Text, |value| {
-                owned_text(value, limits)
-            })?,
-        });
-    }
-    text.ok_or_else(|| error(Code::MissingProperty, "nothing to set").with_property_wire("text"))
 }

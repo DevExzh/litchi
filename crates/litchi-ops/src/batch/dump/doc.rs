@@ -15,6 +15,21 @@ pub(super) mod runs;
 mod tables;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
+    if source.parsed().fields_table().is_some_and(|table| {
+        table.stories().iter().any(|story| {
+            story.fields().iter().any(|f| {
+                matches!(
+                    f.field_type,
+                    litchi_doc::FieldType::EmbeddedObject | litchi_doc::FieldType::Link
+                )
+            })
+        })
+    }) {
+        warn(
+            out,
+            "dump skipped DOC OLE objects. Save embedded files separately with get --save",
+        );
+    }
     if source.parsed().has_tracked_changes() {
         warn(
             out,

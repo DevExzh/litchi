@@ -257,12 +257,7 @@ fn pptx(f: &File, (verb, element, context): Operation) -> Result<()> {
             deck.add(parent, node).map(drop)
         },
         ("remove", "master-or-layout") => deck.remove("/slideMaster[1]/shape[1]").map(drop),
-        ("set", "native-shape-text-preservation") => change(
-            &fixture("libreoffice-core/sd/qa/unit/data/pptx/tdf89064.pptx"),
-            "/slide[1]/shape[1]",
-            &["bold=true"],
-        ),
-        ("set", "merged-cell-formatting") => {
+        ("set", "covered-cell-text") => {
             let grid = add(&deck, "/slide[1]", "table", &["rows=2", "cols=2"]);
             let merged = set(&grid, "/slide[1]/table[1]/tr[1]/tc[1]", &["colspan=2"]);
             change(&merged, "/slide[1]/table[1]/tr[1]/tc[2]", &["text=New"])
