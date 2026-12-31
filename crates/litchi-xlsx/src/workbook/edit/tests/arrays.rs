@@ -124,7 +124,7 @@ fn two_input_table_tracks_corner_and_trial_values_across_catalog_changes() {
         }
         let mut rename = source.edit().unwrap();
         rename
-            .sheet(1usize)
+            .tab(1usize)
             .unwrap()
             .unwrap()
             .rename("Other")
