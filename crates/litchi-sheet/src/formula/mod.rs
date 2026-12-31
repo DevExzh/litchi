@@ -12,6 +12,8 @@ pub mod classes;
 pub mod functions;
 pub mod open;
 mod origin;
+#[doc(hidden)]
+pub mod results;
 pub mod rule;
 pub mod text;
 mod tree;

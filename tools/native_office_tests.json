@@ -4664,7 +4664,7 @@
     {
       "crate": "litchi-ops",
       "target": "microsoft_office_native_calc",
-      "name": "native_scalar_edits_leave_caches_distinct_from_computed_values",
+      "name": "native_scalar_edits_recompute_invalidated_results_before_and_after_reopening",
       "fixtures": [
         "excel/excel-values-formulas-chart.xls",
         "excel/excel-values-formulas-chart.xlsx",
