@@ -2215,7 +2215,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A paragraph needs a block container, so add it to the body, a table cell or a block content control.",
+                reason: "Add paragraphs to the body, table cells, editable block controls, headers, footers, notes or text boxes.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
