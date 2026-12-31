@@ -165,3 +165,26 @@ fn uninterpretable_or_empty_shape_picture_wrappers_are_retained() {
         repair_support::assert_repaired(source, defect);
     }
 }
+
+/// Photos often have padding or camera data behind the end of the image.
+#[test]
+fn a_complete_picture_with_trailing_bytes_stays_the_preferred_one() {
+    const PNG: &str = "89504e470d0a1a0a0000000049454e44ae426082";
+    // The first segment holds a thumbnail with an end mark of its own.
+    const JPEG: &str = "ffd8ffe10006ffd90000ffda0102";
+    for (kind, data, complete) in [
+        ("png", PNG.to_owned(), true),
+        ("png", format!("{PNG}000000"), true),
+        ("png", PNG[..28].to_owned(), false),
+        ("jpeg", format!("{JPEG}ffd9"), true),
+        ("jpeg", format!("{JPEG}ffd9000000000000"), true),
+        ("jpeg", JPEG.to_owned(), false),
+    ] {
+        let source = format!(
+            r"{{\rtf1 A{{\*\shppict{{\pict\{kind}blip {data}}}}}{{\nonshppict{{\pict\wmetafile8 010009000003}}}}B}}"
+        );
+        let package = litchi_rtf::Package::from_bytes(source.as_bytes()).unwrap();
+        assert_eq!(package.picture_is_alternate(0), !complete, "{kind} {data}");
+        assert_eq!(package.picture_is_alternate(1), complete, "{kind} {data}");
+    }
+}

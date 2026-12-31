@@ -48,6 +48,7 @@ impl Builder {
     pub fn new() -> Self {
         Self {
             paragraphs: Vec::new(),
+            equations: Vec::new(),
             font_definitions: Default::default(),
             tables: Vec::new(),
             flow_tables: Vec::new(),
@@ -77,6 +78,7 @@ impl Builder {
             section_right_to_left: false,
             section_text_flow: crate::TextFlow::default(),
             section_page_borders: None,
+            page_setup: Vec::new(),
             section_breaks: Vec::new(),
             numbering: NumberingWriter::new(),
             styles: Vec::new(),
@@ -792,7 +794,7 @@ impl Builder {
 
     /// Allocate the next shape id from the sequence shared by pictures and
     /// drawing shapes (group shape ids start one below the first picture id).
-    fn allocate_shape_id(&mut self) -> Result<u32, WriteError> {
+    pub(in crate::writer::core) fn allocate_shape_id(&mut self) -> Result<u32, WriteError> {
         let shape_id = self.next_shape_id;
         self.next_shape_id = self
             .next_shape_id
@@ -1140,7 +1142,10 @@ impl Builder {
                 })
             })
             .collect::<Result<Vec<_>, WriteError>>()?;
-        Ok(WritableTable { rows })
+        Ok(WritableTable {
+            rows,
+            after_paragraphs: None,
+        })
     }
 
     fn materialize_header_cell(
@@ -1162,11 +1167,16 @@ impl Builder {
                     *paragraph_index = paragraph_index.saturating_add(1);
                 },
                 HeaderFooterBlock::Table(table) => {
-                    nested_tables.push(self.materialize_header_table(
-                        slot,
-                        table,
-                        paragraph_index,
-                    )?);
+                    if paragraphs.is_empty() {
+                        paragraphs.push(writable_paragraph_from_runs(
+                            Vec::new(),
+                            ParagraphFormatting::default(),
+                        ));
+                        *paragraph_index = paragraph_index.saturating_add(1);
+                    }
+                    let mut nested = self.materialize_header_table(slot, table, paragraph_index)?;
+                    nested.after_paragraphs = Some(paragraphs.len());
+                    nested_tables.push(nested);
                 },
             }
         }
@@ -1395,7 +1405,10 @@ impl Builder {
                 "DOC nested table rows cannot exceed 63 cells".to_string(),
             ));
         }
-        let mut table = WritableTable { rows: Vec::new() };
+        let mut table = WritableTable {
+            rows: Vec::new(),
+            after_paragraphs: None,
+        };
         for _ in 0..rows {
             let mut row_data = TableRow {
                 cells: Vec::with_capacity(cols),
@@ -1471,7 +1484,10 @@ impl Builder {
                 "Nested table dimensions are outside the supported range".to_string(),
             ));
         }
-        let mut table = WritableTable { rows: Vec::new() };
+        let mut table = WritableTable {
+            rows: Vec::new(),
+            after_paragraphs: None,
+        };
         for _ in 0..rows {
             let mut row_data = TableRow {
                 cells: Vec::with_capacity(cols),
@@ -1522,6 +1538,17 @@ impl Builder {
             nested_index,
         });
         Ok(path)
+    }
+
+    /// Place a nested table after this many paragraphs of its parent cell.
+    #[doc(hidden)]
+    pub fn position_nested_table(
+        &mut self,
+        path: &TablePath,
+        paragraphs: usize,
+    ) -> Result<(), WriteError> {
+        self.table_path_mut(path)?.after_paragraphs = Some(paragraphs);
+        Ok(())
     }
 
     pub fn set_table_path_cell_paragraph_runs(
@@ -1639,7 +1666,10 @@ impl Builder {
             ));
         }
 
-        let mut table = WritableTable { rows: Vec::new() };
+        let mut table = WritableTable {
+            rows: Vec::new(),
+            after_paragraphs: None,
+        };
 
         for _ in 0..rows {
             let mut row = TableRow {

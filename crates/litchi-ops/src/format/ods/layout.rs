@@ -426,13 +426,6 @@ impl<'a> Changes<'a> {
                 })
                 .map_err(|e| e.with_property_wire(name).with_format(FileFormat::Ods))?;
         }
-        if file.flat_bytes().is_some() && changes.view != sf::ViewChange::default() {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "Calc view edits require a packaged ODS file",
-            )
-            .with_format(FileFormat::Ods));
-        }
         if matches!(op, Operation::Set) {
             changes.resolve_bands(file, sheet, target)?;
             if let Some(cm) = changes.layout.size_cm
@@ -542,6 +535,11 @@ impl<'a> Changes<'a> {
     ) -> Result<()> {
         if self.layout != Layout::default() {
             edit.set_layout(sheet, target, &self.layout).map_err(|e| {
+                if matches!(target,Target::Row(_))
+                    && let litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(message))=&e
+                    && let Some(key)=self.names[1].or(self.names[0]){
+                    return unsupported(key,message);
+                }
                 write::odf_leaf(
                     e,
                     if self.layout.default_style.is_some() {
@@ -572,8 +570,15 @@ impl<'a> Changes<'a> {
                 .map_err(|e| unsupported(self.names[15].unwrap_or("autoFilter"), &e.to_string()))?;
         }
         if self.view != sf::ViewChange::default() {
-            edit.set_sheet_view(sheet, &self.view)
-                .map_err(|e| write::odf_leaf(e, Code::UnsupportedCapability))?;
+            edit.set_sheet_view(sheet, &self.view).map_err(|e| {
+                unsupported(
+                    self.names[1]
+                        .or(self.names[2])
+                        .or(self.names[4])
+                        .unwrap_or("freeze"),
+                    &e.to_string(),
+                )
+            })?;
         }
         Ok(())
     }
