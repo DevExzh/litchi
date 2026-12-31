@@ -318,14 +318,30 @@ fn parameter_target(book: &Workbook, index: u16) -> bool {
             })
 }
 
+#[cold]
+pub(super) fn parameter_error(
+    connection: &connections::Connection,
+    parameter: &connections::Parameter,
+    reason: &str,
+) -> Error {
+    Error::GridDependency {
+        reason: format!(
+            "connection parameter {:?} in {:?} {reason}",
+            parameter.name, connection.name
+        )
+        .into_boxed_str(),
+        placement: false,
+    }
+}
+
 fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
     let sources = book.connections().ok_or_else(|| unsupported(
         "the workbook cannot resolve its connections. Repair them in Excel before deleting the sheet",
     ))?;
-    for parameter in sources
+    for (source, parameter) in sources
         .connections
         .iter()
-        .flat_map(|source| &source.parameters)
+        .flat_map(|source| source.parameters.iter().map(move |p| (source, p)))
     {
         // Excel stores a cell parameter as a single absolute PtgRef3d
         // with an empty ancillary stream. BrtExternSheet keeps its slot
@@ -357,8 +373,10 @@ fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
             ParameterType::Prompt | ParameterType::Value
         ) || matches!(parameter.value, Some(ParameterValue::CellFormula(_)))
         {
-            return Err(unsupported(
-                "a connection parameter may read this sheet. Change its source in Excel before deleting the sheet",
+            return Err(parameter_error(
+                source,
+                parameter,
+                "may read this sheet. Change its source in Excel before deleting the sheet",
             ));
         }
     }

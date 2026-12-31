@@ -167,3 +167,16 @@ fn a_deleted_parameter_target_does_not_block_another_removal() {
         .unwrap();
     assert_eq!(&xti.payload()[20..28], &[0xff; 8]);
 }
+
+#[test]
+fn parameter_refusals_identify_the_connection_and_parameter() {
+    for (link, path) in [(99, SECOND), (1, FIRST)] {
+        let file = open_owner(&with_parameter(link), false);
+        let error = file.remove(path).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        for name in ["Query - native-query-010", "Param"] {
+            assert!(error.message().contains(name), "{error}");
+        }
+        assert!(!error.message().contains("Provider="));
+    }
+}
