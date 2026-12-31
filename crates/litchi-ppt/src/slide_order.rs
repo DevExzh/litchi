@@ -923,18 +923,16 @@ impl Snapshot {
         // that MS-PPT 2.4.20 does not describe exactly: a `DiffTree10` record
         // the strict codec cannot read still proves that review history
         // exists. Other damage to the review payload keeps its own error.
-        let has_review_history = match presentation
-            .document_comparison()
-            .and_then(|comparison| comparison.review())
-        {
-            Ok(review) => review.diff_tree_count() != 0,
-            Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
-                if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
-            {
-                true
-            },
-            Err(error) => return Err(error.into()),
-        };
+        let has_review_history =
+            match crate::document_comparison::package::slide_review(document.record()) {
+                Ok(review) => review.diff_tree_count() != 0,
+                Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
+                    if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
+                {
+                    true
+                },
+                Err(error) => return Err(error.into()),
+            };
         let has_slide_grid = document.slides().iter().any(|slide| {
             let offset = presentation
                 .inner
@@ -1294,6 +1292,7 @@ impl Snapshot {
             dual_text_only,
             edit_report: Default::default(),
             animation_warnings: Vec::new(),
+            attachment_notice: None,
             source: self.clone(),
             allocation_base: self.clone(),
             working: self.clone(),
@@ -2048,6 +2047,7 @@ pub(crate) struct Transaction {
     pub(crate) dual_text_only: bool,
     pub(crate) edit_report: crate::leniency::ToleranceReport,
     pub(crate) animation_warnings: Vec<String>,
+    pub(crate) attachment_notice: Option<&'static str>,
     source: Snapshot,
     /// New persist identifiers follow those of this presentation, also after
     /// the edit released records. A stored patch replays in several
@@ -4216,7 +4216,7 @@ impl Patch {
         self.formatting.iter().any(|change| {
             matches!(change, FormattingChange::Element(element) if element.rewrites.iter().any(|r| {
                 matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty())
-                    && crate::record_wire::record_type(if r.before.is_empty() { &r.after } else { &r.before }).ok() != Some(crate::RecordType::ExternalOleObjectStg.as_u16())
+                    && !self.replayable_resource(r)
             }))
         })
     }
@@ -4384,6 +4384,7 @@ impl Patch {
             formatting_operations.push(pair);
         }
         let mut structural_operations = Vec::new();
+        let bound = self.bound_insertions();
         for structural_change in &self.structural {
             let (forward, inverse) = match structural_change {
                 StructuralChange::Move(move_change) => (
@@ -4425,10 +4426,7 @@ impl Patch {
                     )
                 },
                 StructuralChange::Insert(list_change) => {
-                    let payload = encode_payload(&normalized_payload(&list_change.payload))
-                        .map_err(|_error| litchi_core::patch::PatchError::InvalidText {
-                            field: "slide transfer payload",
-                        })?;
+                    let payload = undo::insertion(&list_change.payload, bound)?;
                     let forward_blob = forward_blobs.insert(payload)?;
                     (
                         durable_insert_operation(
@@ -7666,7 +7664,7 @@ fn rewrite_slide_relationships(
             hyperlinks,
             sounds,
             external_objects,
-            pictures,
+            Some(pictures),
             drawings,
         )?;
     }
@@ -7766,7 +7764,7 @@ fn rewrite_officeart_records(
     hyperlinks: &BTreeMap<u32, u32>,
     sounds: &BTreeMap<u32, u32>,
     external_objects: &BTreeMap<u32, u32>,
-    pictures: &BTreeMap<u32, u32>,
+    pictures: Option<&BTreeMap<u32, u32>>,
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
     visit_raw_records_mut(
@@ -7776,8 +7774,13 @@ fn rewrite_officeart_records(
             match kind {
                 0xF00A => rewrite_u32_reference(payload, drawings, "OfficeArtSp.spid")?,
                 0xF00B | 0xF121 | 0xF122 => {
-                    rewrite_blip_references(instance, payload, pictures)?;
-                    rewrite_linked_shape_references(instance, payload, drawings)?;
+                    drawing::references::rewrite(
+                        instance,
+                        payload,
+                        pictures,
+                        external_objects,
+                        drawings,
+                    )?;
                 },
                 0xF012 if version == 1 && instance == 0 => {
                     rewrite_connector_rule(payload, drawings)?;
@@ -7824,65 +7827,6 @@ fn rewrite_officeart_records(
             Ok(())
         },
     )
-}
-
-fn rewrite_linked_shape_references(
-    instance: u16,
-    payload: &mut [u8],
-    drawings: &BTreeMap<u32, u32>,
-) -> Result<()> {
-    let property_bytes = usize::from(instance)
-        .checked_mul(6)
-        .ok_or_else(|| PackageError::Corrupted("OfficeArt property count overflow".into()))?;
-    let properties = payload
-        .get_mut(..property_bytes)
-        .ok_or_else(|| PackageError::Corrupted("OfficeArt property table is truncated".into()))?;
-    for property in properties.as_chunks_mut::<6>().0.iter_mut() {
-        let opid = u16::from_le_bytes([property[0], property[1]]) & 0x3fff;
-        if opid != 0x008a {
-            continue;
-        }
-        let source_id = u32::from_le_bytes([property[2], property[3], property[4], property[5]]);
-        if source_id == 0 {
-            continue;
-        }
-        let target_id = drawings.get(&source_id).ok_or_else(|| {
-            PackageError::Corrupted(format!(
-                "OfficeArt hspNext references unmapped shape {source_id}"
-            ))
-        })?;
-        property[2..6].copy_from_slice(&target_id.to_le_bytes());
-    }
-    Ok(())
-}
-
-fn rewrite_blip_references(
-    instance: u16,
-    payload: &mut [u8],
-    pictures: &BTreeMap<u32, u32>,
-) -> Result<()> {
-    let property_bytes = usize::from(instance)
-        .checked_mul(6)
-        .ok_or_else(|| PackageError::Corrupted("OfficeArt property count overflow".into()))?;
-    let properties = payload
-        .get_mut(..property_bytes)
-        .ok_or_else(|| PackageError::Corrupted("OfficeArt property table is truncated".into()))?;
-    for property in properties.as_chunks_mut::<6>().0.iter_mut() {
-        if u16::from_le_bytes([property[0], property[1]]) & 0x4000 == 0 {
-            continue;
-        }
-        let source_id = u32::from_le_bytes([property[2], property[3], property[4], property[5]]);
-        if source_id == 0 {
-            continue;
-        }
-        let target_id = pictures.get(&source_id).ok_or_else(|| {
-            PackageError::Corrupted(format!(
-                "OfficeArt property references unmapped BLIP {source_id}"
-            ))
-        })?;
-        property[2..6].copy_from_slice(&target_id.to_le_bytes());
-    }
-    Ok(())
 }
 
 fn rewrite_single_shape_rule(
@@ -9938,7 +9882,7 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
-            &BTreeMap::new(),
+            Some(&BTreeMap::new()),
             &BTreeMap::from([(0x0401, 0x0801), (0x0402, 0x0802), (0x0403, 0x0803)]),
         )
         .unwrap();
@@ -10007,7 +9951,7 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
-            &BTreeMap::from([(5, 9)]),
+            Some(&BTreeMap::from([(5, 9)])),
             &drawings,
         )
         .unwrap();

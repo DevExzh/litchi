@@ -24,14 +24,64 @@ const SLIDE: &str = concat!(
 );
 
 fn package() -> Vec<u8> {
+    package_with(SLIDE)
+}
+
+fn package_with(slide: &str) -> Vec<u8> {
     let content = format!(
-        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"><office:body><office:presentation>{SLIDE}</office:presentation></office:body></office:document-content>"#
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"><office:body><office:presentation>{slide}</office:presentation></office:body></office:document-content>"#
     );
     let mut writer =
         litchi_odp::core::PackageWriter::new(litchi_odp::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).unwrap();
     writer.add_file("content.xml", content.as_bytes()).unwrap();
     writer.finish_to_bytes().unwrap()
+}
+
+#[test]
+fn powerpoint_notes_geometry_stays_with_its_shape() {
+    let labels = "<svg:title>Title</svg:title><svg:desc/>";
+    let empty = r#"<draw:enhanced-geometry draw:type="non-primitive"/>"#;
+    let equations = r#"<draw:enhanced-geometry><draw:equation draw:name="a" draw:formula="width"/></draw:enhanced-geometry>"#;
+    let deck = |notes: &str| {
+        package_with(&format!(
+            "<draw:page xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\">\
+            <presentation:notes>{notes}<text:p>Speaker</text:p></presentation:notes>\
+            <draw:custom-shape>{labels}<text:p>Visible</text:p>{empty}</draw:custom-shape>\
+            </draw:page>"
+        ))
+    };
+    for children in [
+        format!("{labels}{empty}"),
+        format!("{labels}{equations}"),
+        format!("{empty}{labels}"),
+    ] {
+        let bytes = deck(&format!(
+            "<draw:g><draw:custom-shape>{children}</draw:custom-shape></draw:g>"
+        ));
+        let eager = Package::from_bytes(&bytes).unwrap().presentation().unwrap();
+        let source =
+            SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+        for slide in [
+            eager.slides().unwrap()[0].clone(),
+            source.slide(0).unwrap().unwrap(),
+        ] {
+            assert_eq!(slide.notes().unwrap(), Some("Speaker"));
+            assert_eq!(slide.all_text(), "Visible");
+            assert_eq!(slide.shapes().unwrap().len(), 1);
+            assert!(slide.shapes().unwrap()[0].enhanced_geometry().is_some());
+        }
+    }
+    for invalid in [
+        empty.to_owned(),
+        format!("<draw:custom-shape>{empty}{equations}</draw:custom-shape>"),
+        format!("<draw:custom-shape></draw:custom-shape><draw:rect>{empty}</draw:rect>"),
+        "<draw:custom-shape><draw:enhanced-geometry><text:p/></draw:enhanced-geometry></draw:custom-shape>".to_owned(),
+    ] {
+        let package = Package::from_bytes(&deck(&invalid)).unwrap();
+        let slides = package.presentation().and_then(|p| p.slides());
+        assert!(slides.is_err(), "{invalid}");
+    }
 }
 
 #[test]

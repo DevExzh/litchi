@@ -14,6 +14,7 @@ mod comments;
 pub(crate) use comments::comment_too_long;
 mod connector;
 mod fill;
+mod grid;
 mod group;
 mod plan;
 pub(crate) use plan::plan_set;
@@ -25,6 +26,7 @@ pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(crate) mod refresh;
 mod stack;
+mod story;
 pub(crate) use stack::{effective, move_to_with_limits};
 mod text;
 use text::format_story;
@@ -79,8 +81,8 @@ pub(crate) struct WriteCommit {
 /// One planned write: the scene changes of one call.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Plan {
-    // A text replacement can expand an empty cell and replaces its paragraphs.
-    // Format the resulting nodes in a second splice of the same edit.
+    // Expand an empty cell or drawing, or replace its text, before a
+    // second splice addresses the resulting elements in the same edit.
     cell_text: Vec<Change>,
     // Grid extents are constrained by one call. Comparisons that elide a
     // property must also see the results of all earlier calls.
@@ -106,6 +108,7 @@ struct Values {
     name: Option<String>,
     role: Option<String>,
     alt: Option<String>,
+    labels: [Option<String>; 2],
     src: Option<String>,
     crop_key: Option<String>,
     link: Option<String>,
@@ -169,7 +172,14 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return commit_changes(file, &changes, limits);
     }
     let plan = plan_set(&nodes, &props, limits, replay)?;
-    commit_scene(file, &plan.cell_text, &plan.changes, limits)
+    commit_scene(file, &plan.cell_text, &plan.changes, limits).map_err(|error| {
+        if error.property_wire() == Some("name")
+            && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("name"))
+        {
+            return error.with_property_wire(key.as_str());
+        }
+        error
+    })
 }
 
 /// Metadata and slide-show settings live in different package members.
@@ -494,8 +504,11 @@ fn commit_reporting(
     let mut edit = package
         .edit()
         .map_err(|error| file.flat_refusal(odf_error(error)))?;
+    let mut notices = Vec::new();
+    let policy = file.odf_options().xml_limits_value();
     if !cell_text.is_empty() {
-        edit.splice_scene(cell_text).map_err(leaf_error)?;
+        edit.splice_scene_with_notices(cell_text, &mut Vec::new(), &mut notices, &policy)
+            .map_err(leaf_error)?;
     }
     // A replacement or insertion must be visible to its style edit. Both
     // splices still belong to the same package edit and undo patch.
@@ -508,11 +521,12 @@ fn commit_reporting(
                 && matches!(
                     c,
                     Change::InsertParagraph { .. }
+                        | Change::InsertParagraphBefore { .. }
                         | Change::SetStoryText { .. }
                         | Change::SetParagraphText { .. }
                 )
     }) {
-        edit.splice_scene_reporting(group, unchanged, &file.odf_options().xml_limits_value())
+        edit.splice_scene_with_notices(group, unchanged, &mut notices, &policy)
             .map_err(leaf_error)?;
     }
     let styles_changed = file.is_flat()
@@ -534,13 +548,19 @@ fn commit_reporting(
                         | Change::SetTableProperties { .. }
                 )
             }));
-    finish(
+    let mut commit = finish(
         file,
         edit,
         changes.len() + cell_text.len(),
         limits,
         !styles_changed,
-    )
+    )?;
+    if !notices.is_empty()
+        && let Some(state) = std::sync::Arc::get_mut(&mut commit.after.0)
+    {
+        state.repairs = notices.into_boxed_slice();
+    }
+    Ok(commit)
 }
 
 fn check_snapshot(package: &litchi_odp::Package, limits: &SemanticLimits) -> Result<()> {
@@ -588,6 +608,9 @@ fn finish(
 /// overlap or reference conflict) is `invalid_argument`.
 fn leaf_error(error: litchi_odf_common::Error) -> Error {
     match error {
+        litchi_odf_common::Error::Refused(r) if r.operation() == "odp.rename" => {
+            add_property("name", r.reason())
+        },
         litchi_odf_common::Error::Core(error @ litchi_core::Error::InvalidFormat(_)) => {
             core_error(error).caused_by_argument(Code::InvalidArgument)
         },
@@ -662,42 +685,6 @@ fn new_text_box(
     })
 }
 
-/// The final position an `add` placement names among `count` siblings.
-fn insertion_index(
-    file: &Odp,
-    count: usize,
-    placement: Option<&Placement<'_>>,
-    kind: Kind,
-) -> Result<usize> {
-    let index = match placement {
-        None | Some(Placement::End) => count,
-        Some(Placement::Start) => 0,
-        Some(Placement::Position(position)) => position.get(),
-        Some(Placement::Before(path)) => sibling_index(file, path, kind)?,
-        Some(Placement::After(path)) => sibling_index(file, path, kind)? + 1,
-        Some(Placement::Into(_, position)) => position.map_or(count, Position::get),
-    };
-    if index > count {
-        return Err(out_of_range(
-            "the ODP insertion position is outside its parent",
-        ));
-    }
-    Ok(index)
-}
-
-fn sibling_index(file: &Odp, path: &PathArg<'_>, kind: Kind) -> Result<usize> {
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
-    match (node.item(), kind) {
-        (Item::Slide(page), Kind::Slide) => Ok(*page),
-        (Item::Paragraph(_, index), Kind::Paragraph) => Ok(*index),
-        _ => Err(Error::new(
-            Code::UnsupportedType,
-            "the ODP placement anchor is not a sibling of the new element",
-        )
-        .with_format(FileFormat::Odp)),
-    }
-}
-
 /// Remove slides, drawing objects, paragraphs or runs.
 pub(crate) fn remove_with_limits(
     file: &Odp,
@@ -706,6 +693,24 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.package()?;
     let nodes = resolve_nodes(file, &target, limits)?;
+    if let [node] = nodes.as_slice() {
+        match node.item() {
+            Item::Row(..) | Item::Cell(..) | Item::Column(..) => {
+                return commit_changes(file, &[grid::remove(node)?], limits);
+            },
+            // Only preserve separate addresses when a selector cannot
+            // also remove the adjacent runs in the same splice.
+            Item::Run(story, paragraph, run) => {
+                let change = Change::RemoveRunKeepingBoundaries {
+                    story: story.clone(),
+                    paragraph: *paragraph,
+                    run: *run,
+                };
+                return commit_changes(file, &[change], limits);
+            },
+            _ => {},
+        }
+    }
     let scene = file.scene()?;
     let mut changes = Vec::new();
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
@@ -848,13 +853,13 @@ fn removal(scene: &Scene, node: &Node<'_>) -> Result<(Change, std::ops::Range<us
         },
         _ => {
             return Err(unsupported_target(
-                "ODP remove supports slides, drawing objects, paragraphs, runs, hyperlinks and line breaks",
+                "Remove slides, drawings, paragraphs, runs, hyperlinks, line breaks or a single table row, column or cell.",
             ));
         },
     })
 }
 
-/// Exchange two slides, or two top-level objects of one slide.
+/// Exchange two elements of a compatible kind.
 pub(crate) fn swap_with_limits<'p, 'q>(
     file: &Odp,
     left: PathArg<'p>,
@@ -866,6 +871,10 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     let left = crate::path::resolve::get(&nav, &left)?;
     let right = crate::path::resolve::get(&nav, &right)?;
     let change = match (left.item(), right.item()) {
+        (Item::Paragraph(..), Item::Paragraph(..)) | (Item::Run(..), Item::Run(..)) => {
+            story::swap(&left, &right)?
+        },
+        (Item::Row(..) | Item::Cell(..) | Item::Column(..), _) => grid::swap(&left, &right)?,
         (Item::Slide(first), Item::Slide(second)) => Change::SwapPages {
             first: *first,
             second: *second,
@@ -880,7 +889,7 @@ pub(crate) fn swap_with_limits<'p, 'q>(
         },
         _ => {
             return Err(unsupported_target(
-                "ODP swap supports two slides or two objects of one slide",
+                "Swap two ODP slides, drawings on one slide, paragraphs, runs, rows or columns of a table, or cells of one row.",
             ));
         },
     };

@@ -300,7 +300,7 @@ impl Shift<'_> {
     /// Whether the last token is SUMIF or AVERAGEIF with a third area that can
     /// have another size than the first one. Excel then reads other cells than
     /// the formula names.
-    pub(super) fn stretches(&self, tokens: Tokens<'_>) -> bool {
+    pub(super) fn stretches(tokens: Tokens<'_>) -> bool {
         let Some((
             (
                 Token::Function {
@@ -371,7 +371,7 @@ impl Shift<'_> {
                     },
                     ROW | COLUMN | INFO | GETPIVOTDATA => moved,
                     NAMED => moved && !self.is_known(tokens),
-                    SUMIF | AVERAGEIF if applies && self.stretches(&tokens[..=i]) => true,
+                    SUMIF | AVERAGEIF if applies && Self::stretches(&tokens[..=i]) => true,
                     _ => {
                         moved && BUILTIN_FUNCTIONS.binary_search_by_key(index, |f| f.0).is_err()
                     },

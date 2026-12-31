@@ -10,6 +10,7 @@
 mod breaks;
 pub(crate) mod contents;
 pub(super) mod field;
+mod picture;
 mod review;
 pub(crate) mod section;
 pub(super) mod table;
@@ -431,7 +432,17 @@ impl Doc {
                         )
                         .with_property_wire(key.as_str().to_owned())
                         .with_format(FileFormat::Doc),
-                        other => other.into(),
+                        Body(Refused(Refusal::DrawingDependency {
+                            dependency: DrawingDependency::UnsupportedPictureGraph,
+                        })) if pic.image.drawing_shape_id().is_some()
+                            && litchi_doc::writer::Picture::new(data).is_ok() =>
+                        {
+                            super::edit::unsupported_property(
+                                key.as_str(),
+                                "use a compatible DOC bitmap of the same format and byte length",
+                            )
+                        },
+                        other => Error::from(other).with_property_wire(key.as_str().to_owned()),
                     })?;
                 operations += 1;
             },
@@ -536,6 +547,12 @@ impl Doc {
                 return Err(unsupported("add a DOC table directly under the body"));
             }
             return table::add(self, node, limits).map(Some);
+        }
+        if ["picture", "img", "image"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
+        {
+            return self.add_picture(parent, node, limits).map(Some);
         }
         if let Some(added) = self.add_break(parent, node, limits)? {
             return Ok(Some(added));

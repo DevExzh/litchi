@@ -124,6 +124,7 @@ mod frames;
 mod gradient;
 mod pattern;
 pub(super) mod pictures;
+pub(super) mod references;
 mod stops;
 
 pub use background::{BackgroundEdit, BackgroundTarget};

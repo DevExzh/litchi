@@ -5,6 +5,52 @@ use super::{
 };
 
 impl<'a> Parser<'a> {
+    /// Only the hidden separator disappears. A deletion still goes
+    /// through revision capture, even when its formatting is also hidden.
+    pub(super) fn table_mark(&mut self) -> crate::Result<bool> {
+        let state = self.current_state()?;
+        if state.revision_type == Some(crate::RevisionType::Deletion) {
+            let marks = &mut self.text_provenance.deleted_table_marks;
+            crate::error::try_reserve_one(marks, "deleted paragraph marks after tables")?;
+            marks.push(self.pos);
+        } else if state.formatting.hidden {
+            if let Some(table) = self.text_provenance.table_starts.last_mut() {
+                table.separator = Some(self.pos);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// A row definition may follow the first cell's text. Preserve the
+    /// disjoint token so replacing the text cannot erase the definition.
+    pub(super) fn leads_row(&self, closed: bool) -> bool {
+        matches!(
+            self.tokens.get(self.pos),
+            Some(super::Token::Control(super::ControlWord::TableRowDefaults))
+        ) && self.current_table.is_none()
+            && (closed || self.body_text_len <= self.body_after_last_paragraph_break)
+            && self.current_state().is_ok_and(|s| {
+                s.destination == Destination::DocumentBody
+                    && !s.in_table
+                    && s.revision_type.is_none()
+            })
+    }
+
+    pub(super) fn start_cell_text(&mut self, text: &[u8], closed: bool) -> crate::Result<()> {
+        self.start_table_if_needed();
+        self.append_table_text(text, 1)?;
+        self.current_cell_text_tokens = None;
+        if let Some(table) = self.text_provenance.table_starts.last_mut() {
+            table.leading_text = Some(crate::model::provenance::LeadingText {
+                token: self.pos - 1,
+                end: self.pos,
+                separates_tables: closed,
+            });
+        }
+        Ok(())
+    }
+
     fn preceding_body_paragraphs(&self) -> usize {
         self.body_paragraph_breaks
             + usize::from(self.body_text_len > self.body_after_last_paragraph_break)
@@ -75,6 +121,7 @@ impl<'a> Parser<'a> {
         let level = if raw_level >= 2 { raw_level } else { 1 };
         if level == 1 {
             self.observe_cell_text();
+            self.record_cell_run(text);
         }
         let frame = self.effective_cell_paragraph_frame()?;
         self.observe_cell_paragraph_frame(level, frame);
@@ -147,7 +194,6 @@ impl<'a> Parser<'a> {
 
     pub(super) fn record_table_paragraph_break(&mut self, raw_level: u8) -> crate::Result<()> {
         let level = if raw_level >= 2 { raw_level } else { 1 };
-        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self.effective_cell_paragraph_frame()?.or(if level == 1 {
             self.current_cell_paragraph_frame
         } else {
@@ -163,6 +209,7 @@ impl<'a> Parser<'a> {
                 &mut self.current_cell_paragraphs,
                 "table-cell paragraphs",
             )?;
+            let format = self.record_cell_mark()?;
             self.current_cell_paragraphs
                 .push(crate::CellParagraph::new(start, end, frame, true, format));
             self.current_cell_paragraph_start = end
@@ -170,6 +217,7 @@ impl<'a> Parser<'a> {
                 .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
             self.current_cell_paragraph_frame = None;
         } else {
+            let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
             let builder = self.ensure_nested_builder(level)?;
             let end = builder.cell_text.len();
             let start = builder.cell_paragraph_start;
@@ -189,13 +237,13 @@ impl<'a> Parser<'a> {
     }
 
     fn finish_table_cell_paragraphs(&mut self) -> crate::Result<Vec<crate::CellParagraph>> {
-        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self
             .effective_cell_paragraph_frame()?
             .or(self.current_cell_paragraph_frame);
         let end = self.current_cell_text.len();
         if self.current_cell_paragraphs.is_empty() || self.current_cell_paragraph_start <= end {
             reserve_final_paragraph(&mut self.current_cell_paragraphs, "table-cell paragraphs")?;
+            let format = self.record_cell_mark()?;
             self.current_cell_paragraphs.push(crate::CellParagraph::new(
                 self.current_cell_paragraph_start,
                 end,
@@ -557,6 +605,7 @@ impl<'a> Parser<'a> {
                         .as_ref()
                         .map_or(0, crate::content::table::Table::row_count);
                     self.record_cell_source(table, row, index);
+                    self.text_provenance.grid_mut().finish();
                     // Text between the row definition and the first cell
                     // stands in front of the table.
                     if (row, index) == (0, 0) {
@@ -708,4 +757,59 @@ fn reserve_final_paragraph(
                 .saturating_add(1)
                 .saturating_mul(size_of::<crate::CellParagraph>()),
         })
+}
+
+impl Parser<'_> {
+    /// Text at the start of a paragraph can precede the row definition.
+    /// Use the cell decoder for that run. Its source must end before the
+    /// row controls, outside any enclosing formatting or bookmark end.
+    pub(super) fn first_cell_prefix(&self) -> Option<usize> {
+        use super::{ControlWord as C, Token};
+        let state = self.current_state().ok()?;
+        if state.destination != Destination::DocumentBody
+            || state.in_table
+            || state.table_nesting_level >= 2
+            || state.revision_type.is_some()
+        {
+            return None;
+        }
+        let mut depth = 0usize;
+        let mut end = self.pos;
+        while let Some(token) = self.tokens.get(end) {
+            match token {
+                Token::Text(_) | Token::Control(C::Tab | C::Unicode(_) | C::Line) => {},
+                Token::OpenBrace
+                    if matches!(
+                        self.tokens.get(end + 1),
+                        Some(Token::Control(C::Bold(_) | C::Italic(_)))
+                    ) =>
+                {
+                    depth += 1
+                },
+                Token::Control(C::Bold(_) | C::Italic(_)) if depth > 0 => {},
+                Token::CloseBrace if depth > 0 => depth -= 1,
+                _ => break,
+            }
+            end += 1;
+        }
+        if depth != 0 {
+            return None;
+        }
+        let mut rest = self.tokens.get(end..)?;
+        while let [Token::CloseBrace, tail @ ..] = rest {
+            rest = tail;
+        }
+        if let [
+            Token::OpenBrace,
+            Token::Control(C::IgnorableDestination),
+            Token::Control(C::BookmarkEnd),
+            Token::Text(_),
+            Token::CloseBrace,
+            tail @ ..,
+        ] = rest
+        {
+            rest = tail;
+        }
+        matches!(rest.first(), Some(Token::Control(C::TableRowDefaults))).then_some(end)
+    }
 }

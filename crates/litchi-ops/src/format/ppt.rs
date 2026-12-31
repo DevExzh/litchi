@@ -39,6 +39,7 @@ mod children;
 mod elements;
 pub(crate) mod layout;
 mod legacy;
+mod media;
 pub(crate) mod metadata;
 mod nav;
 pub(crate) mod node;
@@ -65,6 +66,7 @@ pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
     &spec::PICTURE_WRITE_TABLE.prop_aliases();
 pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] = &spec::TABLE_FRAME.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
+pub(crate) static MEDIA_ALIASES: &[crate::registry::PropAlias] = &spec::MEDIA_FRAME.prop_aliases();
 pub(crate) static OLE_ALIASES: &[crate::registry::PropAlias] = &spec::OLE_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.
@@ -99,6 +101,9 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "audio",
+    "video",
+    "media",
     "ole",
     "linebreak",
     "picture",
@@ -209,8 +214,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "layout-inheritance",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Use a compatible layout and a masterId from this presentation",
-        reason: "The new layout cannot drop positioned placeholders, so choose a layout that accommodates them.",
+        follow_up: "Choose a master from the presentation that supports the slide placeholders",
+        reason: "A slide bound to a PowerPoint 2007 or later layout needs PowerPoint to switch masters.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -220,7 +225,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Duplicate the slide in PowerPoint",
-        reason: "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet.",
+        reason: "Duplicate slides with review comments, linked OLE objects or unresolved animation targets in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -231,26 +236,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedProperty,
         follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
         reason: "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "add",
-            element: "media",
-            context: "media-objects",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPT media writes",
-        reason: "Movies and sounds cannot be added to PPT, so insert the media in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "media",
-            context: "media-objects",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "PPT media writes",
-        reason: "Playback settings cannot be changed through the media frame, so edit playback in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -368,6 +353,7 @@ pub(crate) use write::WriteCommit;
 pub struct Ppt(Arc<Opened<PptState>>);
 
 struct PptState {
+    media: std::sync::OnceLock<Result<Option<litchi_ppt::external_media::Collection>>>,
     theme: std::sync::OnceLock<Result<Option<Arc<litchi_ppt::theme::Theme>>>>,
     styles: node::visual::SlideStyles,
     /// The reader every read goes through, built at open exactly as the
@@ -486,6 +472,7 @@ impl Ppt {
         let encrypted = package.is_encrypted();
         Ok(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -925,6 +912,7 @@ impl Ppt {
         };
         Ok(Self(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -944,6 +932,7 @@ impl Ppt {
     ) -> Result<Self> {
         Ok(Self(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::PowerPoint95(presentation),
             metadata: Ok(None),
@@ -1049,6 +1038,7 @@ impl Ppt {
         };
         Ok(LegacyOpen::Opened(Self(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1608,6 +1598,7 @@ mod tests {
         let retained = Ppt::from_package(package.clone()).unwrap();
         let released = Ppt(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(package.presentation().unwrap()),
             metadata: Ok(None),

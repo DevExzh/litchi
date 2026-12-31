@@ -179,22 +179,17 @@ impl TextOwners {
         if let Some(index) = reference {
             let placeholder = shape.placeholder.ok_or_else(ambiguous)?;
             let owner = self.slots.get_mut(index).ok_or_else(ambiguous)?;
-            let pos = if index == 1
-                && matches!(
-                    layout.geometry,
-                    Geometry::TwoRowsColumn | Geometry::TwoColumnsRow
-                ) {
-                3
-            } else {
-                index
-            };
+            let pos = super::outline_slot(layout.geometry, index);
             // Even two different references can be swapped. Bind each one
             // to its physical placeholder slot, regardless of drawing order.
             if inline
                 || selected != (index == 0)
                 || shape.depth != 2
-                || usize::try_from(placeholder.position).ok() != Some(pos)
-                || layout.placeholders[pos] != placeholder.kind as u8
+                || if layout.placeholders[pos] == placeholder.kind as u8 {
+                    usize::try_from(placeholder.position).ok() != Some(pos)
+                } else {
+                    placeholder.position != -1
+                }
                 || owner.replace(placeholder.kind).is_some()
             {
                 return Err(ambiguous());
@@ -319,10 +314,10 @@ fn check_owner(
                 P::Title | P::CenterTitle | P::VerticalTitle
             ) {
                 let slot = layout.placeholders[0];
-                let positioned = if text.inline_title.is_some() {
-                    placeholder.position == -1 && (slot == 0 || slot == placeholder.kind as u8)
+                let positioned = if text.inline_title.is_some() || slot != placeholder.kind as u8 {
+                    placeholder.position == -1
                 } else {
-                    placeholder.position == 0 && slot == placeholder.kind as u8
+                    placeholder.position == 0
                 };
                 if shape.id != id || !positioned || title.is_some() {
                     return Err(ambiguous());

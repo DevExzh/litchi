@@ -3970,7 +3970,7 @@
         "slideLayout"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3984,21 +3984,21 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4009,7 +4009,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4020,13 +4020,13 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4039,6 +4039,98 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "linked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "target": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "autoPlay": {
+          "type": "bool",
+          "aliases": [
+            "autoStart"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "volume": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 100.0
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "loop": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rewind": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hide": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "playAcrossSlides": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "stopAfterSlides": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 999
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "poster": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -4059,7 +4151,7 @@
         "slideLayout"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -4073,21 +4165,21 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4098,7 +4190,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4109,13 +4201,13 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4128,6 +4220,98 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "linked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "target": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "autoPlay": {
+          "type": "bool",
+          "aliases": [
+            "autoStart"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "volume": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 100.0
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "loop": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rewind": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hide": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "playAcrossSlides": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "stopAfterSlides": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 999
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "poster": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -4148,7 +4332,7 @@
         "slideLayout"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -4162,21 +4346,21 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4187,7 +4371,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4198,13 +4382,13 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4217,6 +4401,98 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "linked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "target": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "autoPlay": {
+          "type": "bool",
+          "aliases": [
+            "autoStart"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "volume": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 100.0
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "loop": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rewind": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hide": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "playAcrossSlides": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "stopAfterSlides": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 999
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "poster": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -5290,8 +5566,8 @@
       "element": "slide",
       "context": "layout-inheritance",
       "code": "unsupported_capability",
-      "followUp": "Use a compatible layout and a masterId from this presentation",
-      "reason": "The new layout cannot drop positioned placeholders, so choose a layout that accommodates them."
+      "followUp": "Choose a master from the presentation that supports the slide placeholders",
+      "reason": "A slide bound to a PowerPoint 2007 or later layout needs PowerPoint to switch masters."
     },
     {
       "subject": "operation",
@@ -5300,7 +5576,7 @@
       "context": "slide-duplication",
       "code": "unsupported_capability",
       "followUp": "Duplicate the slide in PowerPoint",
-      "reason": "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet."
+      "reason": "Duplicate slides with review comments, linked OLE objects or unresolved animation targets in PowerPoint."
     },
     {
       "subject": "operation",
@@ -5310,24 +5586,6 @@
       "code": "unsupported_property",
       "followUp": "Set marginLeft and indent on the containing shape to update all paragraphs",
       "reason": "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "media",
-      "context": "media-objects",
-      "code": "unsupported_type",
-      "followUp": "PPT media writes",
-      "reason": "Movies and sounds cannot be added to PPT, so insert the media in PowerPoint."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "media",
-      "context": "media-objects",
-      "code": "unsupported_property",
-      "followUp": "PPT media writes",
-      "reason": "Playback settings cannot be changed through the media frame, so edit playback in PowerPoint."
     },
     {
       "subject": "operation",

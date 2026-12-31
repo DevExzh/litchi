@@ -8,6 +8,7 @@
 
 mod chart;
 mod connector;
+mod media;
 mod ole;
 mod table;
 use crate::Code;
@@ -20,6 +21,8 @@ use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
 pub(super) use chart::CHART_FRAME;
 use chart::{CHART_PROPS, SERIES_PROPS};
 pub(super) use connector::CONNECTOR_FRAME;
+pub(super) use media::MEDIA_FRAME;
+use media::MEDIA_PROPS;
 pub(super) use ole::OLE_FRAME;
 pub(super) use table::TABLE_FRAME;
 
@@ -796,19 +799,6 @@ const OLE_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("progId", ValueType::Text),
     PropSpec::new("linked", ValueType::Bool),
-    length("x", LengthSpec::POSITION),
-    length("y", LengthSpec::POSITION),
-    length("width", LengthSpec::EXTENT),
-    length("height", LengthSpec::EXTENT),
-    PropSpec::new("alt", ValueType::Text),
-    PropSpec::new("zorder", ValueType::Int),
-];
-
-/// A media frame: a picture frame playing a movie (`video`) or
-/// a sound (`audio`); `media` names both.
-const MEDIA_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    PropSpec::new("name", ValueType::Text),
     length("x", LengthSpec::POSITION),
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
@@ -1819,7 +1809,6 @@ macro_rules! frame_tables {
 }
 frame_tables! {
     GROUP_FRAME: GROUP_PROPS => Group,
-    MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 
 pub(super) fn is_link_key(name: &str) -> bool {

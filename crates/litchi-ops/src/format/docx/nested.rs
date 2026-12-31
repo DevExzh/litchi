@@ -479,6 +479,7 @@ impl Docx {
         node: &Node<'_>,
         placement: &Placement<'_>,
         budget: usize,
+        transferred: Option<&mut ElementPath>,
     ) -> Result<Commit> {
         let path = match element_path(node) {
             Err(e)
@@ -574,6 +575,9 @@ impl Docx {
             })
         {
             edit.check_moved_scope(&path, &moved)?;
+        }
+        if let Some(out) = transferred {
+            *out = moved;
         }
         edit.commit(self)
     }
