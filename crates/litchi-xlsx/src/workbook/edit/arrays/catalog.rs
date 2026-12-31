@@ -1,5 +1,6 @@
 //! Resolve worksheet, defined-name and table identities at the old coordinates.
 
+use super::presence::Binding;
 use super::{Action, Address, Edits, Rect, Staged, Workbook, WorksheetKind, writes};
 use crate::raw::{DefinedName, reference_edit::SheetOrder};
 use crate::workbook::{SourceBackedWorkbook, name_use, worksheet::TablePart};
@@ -46,7 +47,7 @@ impl<'a> Catalog<'a> {
 
     // A scalar input on another sheet is independent if no edit targets
     // that sheet and there is no formula there to propagate a change.
-    pub(super) fn unchanged(&self, owner: usize, word: &str, named: bool) -> bool {
+    pub(super) fn unchanged(&self, owner: usize, word: &str, binding: Binding) -> bool {
         let Source::Package(book, edits) = self.book else {
             return false;
         };
@@ -61,8 +62,14 @@ impl<'a> Catalog<'a> {
                 })
             })
         };
-        if !named {
-            return quiet(word);
+        match binding {
+            Binding::Sheet => return quiet(word),
+            Binding::Function => {
+                return self
+                    .definition(NameScope::Sheet(owner), word, true)
+                    .is_none();
+            },
+            Binding::Name => {},
         }
         let Some((_, body)) = self.definition(NameScope::Sheet(owner), word, true) else {
             return false;
