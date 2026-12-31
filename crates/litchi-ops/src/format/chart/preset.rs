@@ -75,6 +75,17 @@ static PRESETS: &[Preset] = &[
     },
 ];
 
+// A palette is only a hint. The caller must compare the entire rebuilt chart.
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(super) fn candidate(summary: &Summary) -> Option<&'static str> {
+    let colors = summary.format(Key::Colors)?;
+    let colors = colors.as_str()?;
+    PRESETS
+        .iter()
+        .find(|p| p.palette.starts_with(colors))
+        .map(|p| p.name)
+}
+
 pub(super) fn is_key(key: &str) -> bool {
     ["preset", "theme", "style.preset"]
         .iter()

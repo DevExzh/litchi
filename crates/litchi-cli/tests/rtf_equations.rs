@@ -87,3 +87,40 @@ fn doc_warns_about_equations_the_writer_cannot_encode() {
     assert_eq!(warnings[0]["severity"], "dropped");
     assert_eq!(warnings[0]["reason"]["kind"], "equation_conversion_failed");
 }
+
+#[test]
+fn doc_groups_unencodable_equations_at_the_first_paragraph() {
+    let dir = tempfile::tempdir().unwrap();
+    for count in [1, 2, 12] {
+        let source = dir.path().join("source.rtf");
+        let body = r"X{\mmath{\mr \u-10179?\u-8704?}}Y\par ".repeat(count);
+        std::fs::write(&source, format!(r"{{\rtf1 One\par Two\par {body}}}")).unwrap();
+        for json in [false, true] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_litchi"));
+            cmd.arg("convert")
+                .arg(&source)
+                .arg(dir.path().join(format!("output{count}{json}.doc")));
+            if json {
+                cmd.arg("--json");
+            }
+            let result = cmd.output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let output = String::from_utf8(result.stdout).unwrap();
+            if json {
+                let data: serde_json::Value = serde_json::from_str(&output).unwrap();
+                assert_eq!(data["warnings"].as_array().unwrap().len(), 1);
+                assert_eq!(data["warnings"][0]["count"], count);
+            } else {
+                assert_eq!(output.matches("warning ").count(), 1, "{output}");
+                assert!(
+                    output.contains("paragraph 3 of the body")
+                        && output.contains("left out because"),
+                    "{output}"
+                );
+                if count > 1 {
+                    assert!(output.contains(&format!("{count} equations")));
+                }
+            }
+        }
+    }
+}
