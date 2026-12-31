@@ -2777,9 +2777,12 @@ fn run_format(spec: &Spec) -> Report {
                     None => added.file,
                 };
                 let mut nodes = walk_one(&file, 3000);
-                // DOC styles are absent from the body walk. Try the added
-                // style before the fixed slots that cannot be removed.
-                if spec.format == FileFormat::Doc && element.name() == "style" {
+                // Try the added style before fixed or referenced styles exhaust the search.
+                if matches!(
+                    spec.format,
+                    FileFormat::Doc | FileFormat::Odt | FileFormat::Oth | FileFormat::Odm
+                ) && element.name() == "style"
+                {
                     nodes.insert(0, ("style", added.path));
                 }
                 walked.push(nodes);
