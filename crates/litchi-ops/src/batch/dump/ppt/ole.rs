@@ -211,7 +211,7 @@ impl Objects {
                 continue;
             }
             if media.is_some() {
-                history.media(slide, data.1);
+                history.media(slide, if sound.is_some() { 0 } else { data.1 });
             }
             if !history.object(slide, size, text, metadata) {
                 losses.limited = true;

@@ -474,3 +474,6 @@ fn new_media_use_pptx_names_and_bounds() {
         }
     }
 }
+
+#[path = "ppt_media/samples.rs"]
+mod samples;
