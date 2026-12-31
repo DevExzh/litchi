@@ -4,6 +4,12 @@ use super::table::Destination;
 use super::{ControlWord as C, Parser, Token, control_symbol_text};
 use crate::model::provenance::StoryRun;
 
+// Keep one copy of the UTF-8 counting loop across header, footer and note parsing.
+#[inline(never)]
+pub(super) fn character_count(text: &str) -> usize {
+    text.chars().count()
+}
+
 impl Parser<'_> {
     pub(in crate::codec::parser::codec) fn story_run(
         &mut self,
@@ -74,7 +80,7 @@ impl Parser<'_> {
         {
             paragraphs.push_str(text);
         }
-        self.story_run(origin, text.chars().count(), line);
+        self.story_run(origin, character_count(text), line);
         Ok(())
     }
 

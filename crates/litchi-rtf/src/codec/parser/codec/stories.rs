@@ -215,7 +215,7 @@ impl<'a> Parser<'a> {
                     self.current_hf_story_offset =
                         self.current_hf_story_offset.saturating_add(decoded.len());
                     if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin, decoded.chars().count());
+                        self.observe_header_footer_text(origin, inline::character_count(&decoded));
                     }
                 },
                 Token::Control(control) if control_symbol_text(control).is_some() => {
@@ -242,7 +242,7 @@ impl<'a> Parser<'a> {
                     self.current_hf_story_offset = self
                         .current_hf_story_offset
                         .saturating_add(control_symbol_text(control).unwrap_or_default().len());
-                    self.observe_header_footer_text(origin, value.chars().count());
+                    self.observe_header_footer_text(origin, inline::character_count(value));
                 },
                 Token::Control(ControlWord::SectionDefault) => {
                     self.pos += 1;
@@ -474,7 +474,7 @@ impl<'a> Parser<'a> {
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset += decoded.len();
                     if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin, decoded.chars().count());
+                        self.observe_header_footer_text(origin, inline::character_count(&decoded));
                     }
                 },
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
@@ -495,7 +495,7 @@ impl<'a> Parser<'a> {
                     text_buffer.extend_from_slice(value.as_bytes());
                     self.current_hf_story_offset += value.len();
                     self.pos += 1;
-                    self.observe_header_footer_text(origin, value.chars().count());
+                    self.observe_header_footer_text(origin, inline::character_count(value));
                 },
                 Some(Token::Control(ControlWord::Unknown(_, _))) => {
                     let token = self.pos;
