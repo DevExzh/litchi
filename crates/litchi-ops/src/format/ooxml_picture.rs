@@ -20,35 +20,51 @@ pub(crate) fn raster_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-pub(crate) fn image_type(
-    data: &[u8],
+/// Load a user-supplied picture once and keep the caller's key for errors.
+#[inline(never)]
+pub(super) fn source(
+    src: &str,
+    maximum: usize,
     format: FileFormat,
     key: &str,
-) -> Result<(&'static str, &'static str)> {
-    // Word has already checked its own raster signatures, which also
-    // cover metafiles, before asking about a possible SVG.
-    if format != FileFormat::Docx
-        && let Some(raster) = raster_type(data)
+) -> Result<(Vec<u8>, &'static str, &'static str)> {
+    let data = super::picture_source::image(src, maximum, format)
+        .map_err(|error| error.with_property_wire(key))?;
+    // Word also supports metafiles and requires a longer raster signature.
+    #[cfg(feature = "docx")]
+    let raster = if format == FileFormat::Docx {
+        litchi_docx::ImageFormat::detect_from_bytes(&data)
+            .map(|kind| (kind.mime_type(), kind.extension()))
+    } else {
+        raster_type(&data)
+    };
+    #[cfg(not(feature = "docx"))]
+    let raster = raster_type(&data);
+    let (mime, ext) = raster
+        .or_else(|| litchi_ooxml_common::picture::svg_type(&data))
+        .ok_or_else(|| invalid_image(&data, format, key))?;
+    Ok((data, mime, ext))
+}
+
+#[cold]
+fn invalid_image(data: &[u8], format: FileFormat, key: &str) -> Error {
+    use memchr::memmem::find;
+    let (code, message) = if find(data, b"<!DOCTYPE").is_some() {
+        (Code::InvalidValue, "SVG images with a DTD are not accepted")
+    } else if format == FileFormat::Docx
+        || data.windows(4).any(|tag| matches!(tag, b"<svg" | b":svg"))
     {
-        return Ok(raster);
-    }
-    litchi_ooxml_common::picture::svg_type(data).ok_or_else(|| {
-        use memchr::memmem::find;
-        let (code, message) = if find(data, b"<!DOCTYPE").is_some() {
-            (Code::InvalidValue, "SVG images with a DTD are not accepted")
-        } else if format == FileFormat::Docx
-            || data.windows(4).any(|tag| matches!(tag, b"<svg" | b":svg"))
-        {
-            (
-                Code::InvalidValue,
-                "the picture source is neither a recognized image nor well-formed SVG without a DTD",
-            )
-        } else {
-            (
-                Code::UnsupportedCapability,
-                "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
-            )
-        };
-        Error::new(code, message).with_format(format).with_property_wire(key)
-    })
+        (
+            Code::InvalidValue,
+            "the picture source is neither a recognized image nor well-formed SVG without a DTD",
+        )
+    } else {
+        (
+            Code::UnsupportedCapability,
+            "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
+        )
+    };
+    Error::new(code, message)
+        .with_format(format)
+        .with_property_wire(key)
 }

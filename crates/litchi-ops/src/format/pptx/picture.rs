@@ -32,6 +32,20 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     crate::format::picture_source::image(src, maximum, litchi_core::FileFormat::Pptx)
 }
 
+fn picture_resource(
+    key: &str,
+    src: &str,
+    maximum: usize,
+) -> Result<litchi_pptx::media_parts::Resource> {
+    let (data, content_type, extension) =
+        crate::format::ooxml_picture::source(src, maximum, litchi_core::FileFormat::Pptx, key)?;
+    Ok(litchi_pptx::media_parts::Resource::new(
+        format!("/ppt/media/image1.{extension}"),
+        content_type,
+        data,
+    ))
+}
+
 impl Pptx {
     pub(super) fn add_picture(
         &self,
@@ -119,18 +133,11 @@ impl Pptx {
             .strip_prefix("cid:")
             .filter(|path| path.starts_with("/slide["));
         let resource = if shared.is_none() {
-            let data = read_source(&src, balance.max_staged_bytes())
-                .map_err(|e| e.with_property_wire(spelling.to_owned()))?;
-            let (content_type, extension) = crate::format::ooxml_picture::image_type(
-                &data,
-                litchi_core::FileFormat::Pptx,
+            Some(picture_resource(
                 spelling,
-            )?;
-            Some(litchi_pptx::media_parts::Resource::new(
-                format!("/ppt/media/image1.{extension}"),
-                content_type,
-                data,
-            ))
+                &src,
+                balance.max_staged_bytes(),
+            )?)
         } else {
             None
         };
@@ -308,20 +315,7 @@ impl Pptx {
             None
         };
         let resource = match &src {
-            Some((key, src)) => {
-                let data =
-                    read_source(src, payload_limit).map_err(|e| e.with_property_wire(*key))?;
-                let (content_type, extension) = crate::format::ooxml_picture::image_type(
-                    &data,
-                    litchi_core::FileFormat::Pptx,
-                    key,
-                )?;
-                Some(litchi_pptx::media_parts::Resource::new(
-                    format!("/ppt/media/image1.{extension}"),
-                    content_type,
-                    data,
-                ))
-            },
+            Some((key, src)) => Some(picture_resource(key, src, payload_limit)?),
             None => None,
         };
         let slide = slide as usize;

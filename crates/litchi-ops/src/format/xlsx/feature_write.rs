@@ -1310,7 +1310,10 @@ impl Xlsx {
 // Pictures and shapes
 
 /// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(mut src: String, staged_limit: usize) -> Result<Vec<u8>> {
+fn read_source(
+    mut src: String,
+    staged_limit: usize,
+) -> Result<(Vec<u8>, &'static str, &'static str)> {
     // XLSX accepts wrapped base64. Compact only the payload, in the string
     // already owned by the assignment, without a second encoded buffer.
     if src.starts_with("data:") && src.bytes().any(|b| b.is_ascii_whitespace()) {
@@ -1321,7 +1324,7 @@ fn read_source(mut src: String, staged_limit: usize) -> Result<Vec<u8>> {
         });
     }
     let maximum = staged_limit.min(xlsx::drawing::edit::MAX_IMAGE_BYTES);
-    crate::format::picture_source::image(&src, maximum, FileFormat::Xlsx)
+    crate::format::ooxml_picture::source(&src, maximum, FileFormat::Xlsx, "src")
 }
 
 pub(super) use crate::format::ooxml_picture::raster_type as classify;

@@ -11,14 +11,12 @@ use xlsb::drawing::edit::{Change, Edit, PictureFormat, PictureSpec, Placement};
 
 /// A picture source: a base64 `data:` URI or a local file path.
 fn image_source(src: &str, staged: usize) -> Result<(Vec<u8>, &'static str, &'static str)> {
-    let image = crate::format::picture_source::image(
+    crate::format::ooxml_picture::source(
         src,
         staged.min(xlsb::drawing::edit::MAX_IMAGE_BYTES),
         FileFormat::Xlsb,
-    )?;
-    let (content_type, extension) =
-        crate::format::ooxml_picture::image_type(&image, FileFormat::Xlsb, "src")?;
-    Ok((image, content_type, extension))
+        "src",
+    )
 }
 
 fn flip(

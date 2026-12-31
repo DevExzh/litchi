@@ -347,8 +347,13 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
             "a new DOCX picture needs its image source",
         )
     })?;
-    let data = source(&key, &src)?;
-    let raster = litchi_docx::ImageFormat::detect_from_bytes(&data).is_some();
+    let (data, mime, _) = crate::format::ooxml_picture::source(
+        &src,
+        SemanticLimits::default().max_staged_bytes(),
+        FileFormat::Docx,
+        &key,
+    )?;
+    let raster = mime != litchi_ooxml_common::picture::SVG;
     if let Some((key, _)) = p.fallback.as_ref().filter(|_| raster) {
         return Err(Error::new(
             Code::UnsupportedProperty,
@@ -356,9 +361,6 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
         )
         .with_format(FileFormat::Docx)
         .with_property_wire(key.as_str()));
-    }
-    if !raster {
-        crate::format::ooxml_picture::image_type(&data, FileFormat::Docx, &key)?;
     }
     let mut picture = NewPicture::new(data)
         .with_size(p.width, p.height)
@@ -425,10 +427,12 @@ impl Docx {
             change = change.with_decorative(decorative);
         }
         let source_key = if let Some((key, src)) = p.src {
-            let data = source(&key, &src)?;
-            if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none() {
-                crate::format::ooxml_picture::image_type(&data, FileFormat::Docx, &key)?;
-            }
+            let (data, _, _) = crate::format::ooxml_picture::source(
+                &src,
+                SemanticLimits::default().max_staged_bytes(),
+                FileFormat::Docx,
+                &key,
+            )?;
             change = change.with_image(data);
             Some(key)
         } else {
