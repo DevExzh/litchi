@@ -151,7 +151,7 @@ impl super::Node<'_> {
     }
 }
 
-fn object_reference(xml: &str, object: &Object) -> Option<String> {
+pub(super) fn object_reference(xml: &str, object: &Object) -> Option<String> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml.get(object.range())?);
     let mut depth = 0usize;

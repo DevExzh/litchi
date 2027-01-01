@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
 - In ODT and FODT, use `formfield` and `sdt` paths to read, fill, rename and remove Writer form fields and inline content controls.
 - In ODT and FODT, list, accept or reject tracked body changes individually, by author or type, or all at once. Listings warn about incomplete ranges and separate header or footer changes.
+- In ODP, removing drawings or slides deletes unused embedded documents, previews, pictures and media. Chart queries and reads report `chartType` even when a preview follows the chart.
 - In DOCX and PPTX, list, extract, edit, remove and replay Office extended charts stored with fallback pictures. Edits warn when Office needs to refresh the picture.
 - XLS formulas keep undefined names, row and column edits support frozen and split panes, and cell fonts and fills use free palette entries or warn when a nearest colour is needed.
 - XLSX row, column and cell shifts move form and ActiveX controls, update links and editable ranges, and preserve saved views. Sheet edits can rewrite UTF-16 XML.
