@@ -576,7 +576,9 @@ sheet is inserted. The source must be a worksheet. The copy goes at the
 end unless you give an insertion position.
 
 The copy keeps cells, formatting, formulas, local names, merges, validation
-rules, notes, drawings and charts. Ordinary tables receive new names and
+rules, notes, drawings and charts. A workbook name that refers only to the
+source sheet becomes a local name on the copy unless a local definition
+already takes precedence. Ordinary tables receive new names and
 IDs. Use Excel to copy a worksheet with a VBA code name, linked tables,
 pivot reports or embedded objects. Turn off shared-workbook revision
 tracking before changing the tab order.

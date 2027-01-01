@@ -627,7 +627,14 @@ fn offset(
     {
         slot
     } else {
-        return false;
+        // A deleted or external base reads no local cell, so literal
+        // distances cannot make it depend on one.
+        return matches!(
+            base,
+            Token::CellRef3d { .. } | Token::AreaRef3d { .. } | Token::ReferenceError { .. }
+        ) && prior[start + 1..]
+            .iter()
+            .all(|(t, _)| matches!(t, Token::Int(_) | Token::Number(_) | Token::MissingArg));
     };
     let area = &mut graph.areas[slot].2;
     let mut args = [0, 0, area[1] - area[0] + 1, area[3] - area[2] + 1];

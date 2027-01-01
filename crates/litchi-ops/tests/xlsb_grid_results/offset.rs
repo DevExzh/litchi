@@ -116,6 +116,9 @@ fn an_already_deleted_base_does_not_hide_an_ordinary_cell_edit() {
         .set("/Cal/A1", props! {Key::wire("value") => 3})
         .unwrap();
     assert_eq!(cached(&edited, "/Cal/B1"), None);
+    // The error value reads no cell, so an unrelated edit keeps it.
+    assert!(cached(&file, "/Cal/B2").is_some());
+    assert_eq!(cached(&edited, "/Cal/B2"), cached(&file, "/Cal/B2"));
 }
 
 #[test]
@@ -158,4 +161,8 @@ fn an_external_offset_does_not_shift_an_earlier_operand_in_the_same_formula() {
         .set("/Host/A1", props! {Key::wire("value") => 3})
         .unwrap();
     assert_eq!(cached(&edited, "/Host/B1"), None);
+    let edited = file
+        .set("/Host/C3", props! {Key::wire("value") => 3})
+        .unwrap();
+    assert_eq!(cached(&edited, "/Host/B1").as_deref(), Some("7"));
 }
