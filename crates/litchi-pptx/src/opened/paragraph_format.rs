@@ -110,6 +110,15 @@ impl ParagraphFormat {
 }
 
 impl<'a> super::TextProperties<'a> {
+    /// Include the paragraph mark of an empty text box in a shape edit.
+    /// Native run-only assignments otherwise leave ordinary empty boxes alone.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_empty_shape_mark(mut self) -> Self {
+        self.include_empty_shape_mark = true;
+        self
+    }
+
     /// Apply character assignments to the mark of a paragraph without runs.
     #[must_use]
     pub const fn with_empty_paragraph_mark(mut self) -> Self {

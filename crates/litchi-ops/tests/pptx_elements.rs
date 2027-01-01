@@ -573,7 +573,7 @@ fn equations_read_from_the_choice_branch() {
             litchi_ops::ElementKind::Equation
         );
         // The OMML's mathematical italic letters are plain variables.
-        let latex = cfg!(feature = "equation").then_some(r"a= \frac{b}{c}");
+        let latex = cfg!(feature = "pptx-math").then_some(r"a= \frac{b}{c}");
         assert_eq!(prop(&file, path, "latex").as_deref(), latex);
         assert_eq!(
             prop(&file, "/slide[1]/equation[1]", "latex").as_deref(),
@@ -586,12 +586,14 @@ fn equations_read_from_the_choice_branch() {
             .collect();
         assert_eq!(found, vec![path.to_owned()]);
         assert!(file.get("/slide[1]/shape[1]/equation[2]").is_err());
-        // Writes need the renderer behind the `equation` feature.
+        // Reading and replacing Office Math use the same renderer.
         let written = file.set(path, props! { litchi_ops::Key::wire("latex") => "x" });
-        if cfg!(feature = "equation") {
+        if cfg!(feature = "pptx-math") {
             assert_eq!(prop(&written.unwrap(), path, "latex").as_deref(), Some("x"));
         } else {
-            assert_eq!(written.unwrap_err().code(), Code::UnsupportedCapability);
+            let error = written.unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some("latex"));
         }
     }
 }
