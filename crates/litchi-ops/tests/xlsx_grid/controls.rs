@@ -88,3 +88,27 @@ fn active_x_moves_without_touching_its_payload_or_preview() {
         }
     }
 }
+
+#[test]
+fn controls_move_in_parts_that_begin_with_a_byte_order_mark() {
+    let item = || add("row", Some(0), Props::new());
+    let plain = check(FORM, item());
+    for part in [SHEET, DRAWING, VML] {
+        let mut package = OpcPackage::from_bytes(FORM, Default::default()).unwrap();
+        let marked = [b"\xef\xbb\xbf", bytes(&package, part)].concat();
+        package
+            .get_part_mut(&PackURI::new(part).unwrap())
+            .unwrap()
+            .set_blob(marked);
+        let mut source = Vec::new();
+        package.write_to(&mut source).unwrap();
+        let book = check(&source, item());
+        for other in [SHEET, DRAWING, VML] {
+            assert_eq!(
+                xml(&book, other).trim_start_matches('\u{feff}'),
+                xml(&plain, other),
+                "{part}"
+            );
+        }
+    }
+}
