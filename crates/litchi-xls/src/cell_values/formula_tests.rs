@@ -163,12 +163,14 @@ fn semantic_replay_carries_the_functions_behind_the_tokens() {
     let mut edit = source.edit();
     let at = reference(5, 3);
     assert!(
-        edit.set_formula(0.into(), at, "IFERROR(UnknownTax,0)")
+        edit.set_formula(0.into(), at, "IFERROR(Missing!UnknownTax,0)")
             .is_err()
     );
     edit.set_formula(0.into(), at, "IFERROR(EOMONTH(A1,1),0)")
         .unwrap();
     edit.set_formula(0.into(), reference(6, 3), "IFERROR(ISODD(A1),0)")
+        .unwrap();
+    edit.set_formula(0.into(), reference(7, 3), "IFERROR(UnknownTax,0)")
         .unwrap();
     let (target, patch) = edit.commit().unwrap().into_parts();
     assert_eq!(
@@ -184,7 +186,18 @@ fn semantic_replay_carries_the_functions_behind_the_tokens() {
     let replay = semantic.apply(&source).unwrap().into_parts().0;
     assert_eq!(target.bytes(), replay.bytes());
     let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+    assert_eq!(
+        formula_at(&replay, 7, 3).0.as_deref(),
+        Some("=IFERROR(UnknownTax,0)")
+    );
     assert_eq!(formula_at(&restored, 5, 3), (None, None));
+    assert_eq!(formula_at(&restored, 7, 3), (None, None));
+    assert!(
+        !restored
+            .bytes()
+            .windows(10)
+            .any(|bytes| bytes == b"UnknownTax")
+    );
     assert!(!restored.bytes().windows(6).any(|bytes| bytes == b"_xlfn."));
 }
 

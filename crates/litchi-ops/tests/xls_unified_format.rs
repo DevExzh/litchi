@@ -216,7 +216,7 @@ fn unsupported_and_invalid_formatting_is_typed_and_atomic() {
     let owner = open_owner(&bytes, true);
     let cases: Vec<(Props<'static>, Code)> = vec![
         (
-            Props::from_props(props! { litchi_ops::Key::wire("fill") => "#123456" }).unwrap(),
+            Props::from_props(props! { litchi_ops::Key::wire("fill") => "garbage" }).unwrap(),
             Code::InvalidValue,
         ),
         (
@@ -499,7 +499,7 @@ fn mixed_or_inexact_styles_fail_atomically() {
         ("font.size", "12.01pt"),
         ("font.name", "  "),
         ("font.name", &"😀".repeat(16)),
-        ("font.color", "#123456"),
+        ("font.color", "garbage"),
         ("font.bold", "perhaps"),
         ("strike", "sometimes"),
         ("font.italic", "maybe"),
@@ -707,7 +707,7 @@ fn merged_formatting_requires_the_displayed_anchor() {
 }
 
 #[test]
-fn custom_font_color_warns_and_keeps_other_assignments_replayable() {
+fn custom_font_color_replays_with_other_assignments() {
     use litchi_ops::{BatchMode, Key, create};
     let mut book = appearance_book();
     let mut palette = [litchi_core::RGBColor::new(0, 0, 0); 56];
@@ -733,13 +733,12 @@ fn custom_font_color_warns_and_keeps_other_assignments_replayable() {
             Some("#123456")
         );
         let dump = file.dump().unwrap();
-        let warning = dump
-            .warnings()
-            .iter()
-            .find(|w| w.property_wire() == Some("font.color"))
-            .unwrap();
-        assert_eq!(warning.code(), Code::UnsupportedProperty);
-        assert!(warning.message().contains("A1"));
+        assert!(
+            !dump
+                .warnings()
+                .iter()
+                .any(|w| w.property_wire() == Some("font.color"))
+        );
         let replay = create(FileFormat::Xls)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
@@ -748,7 +747,7 @@ fn custom_font_color_warns_and_keeps_other_assignments_replayable() {
             rendered(replay.file(), path, "font.italic").as_deref(),
             Some("true")
         );
-        assert_ne!(
+        assert_eq!(
             rendered(replay.file(), path, "font.color").as_deref(),
             Some("#123456")
         );
@@ -977,11 +976,11 @@ fn replay_preserves_nonstandard_font_zero_even_without_a_font_assignment() {
                 .unwrap();
             for original in [&*file, &resize, &clear, &numeric] {
                 let dump = original.dump().unwrap();
-                assert_eq!(
-                    dump.warnings()
+                assert!(
+                    !dump
+                        .warnings()
                         .iter()
-                        .any(|w| w.property_wire() == Some("font.color")),
-                    custom_color
+                        .any(|w| w.property_wire() == Some("font.color"))
                 );
                 let replay = create(FileFormat::Xls)
                     .unwrap()
@@ -1194,7 +1193,7 @@ fn cell_add_rejects_collisions_and_invalid_formatting_atomically() {
                 .prop(Key::wire("subscript"), true)
                 .prop(Key::wire("superscript"), true),
         ),
-        ("/Data", cell().prop(Key::wire("fill"), "#123456")),
+        ("/Data", cell().prop(Key::wire("fill"), "garbage")),
         (
             "/Data",
             cell()
@@ -1337,8 +1336,8 @@ fn add_and_set_apply_the_same_cell_limits_and_conflicts() {
     let too_long = exact + "y";
     for (key, bad) in [
         ("value", too_long.as_str()),
-        ("fill", "#123456"),
-        ("font.color", "#123456"),
+        ("fill", "garbage"),
+        ("font.color", "garbage"),
     ] {
         let fill = key == "fill";
         let key = Key::wire(key);
@@ -1723,6 +1722,9 @@ fn clearing_an_unfrozen_window_preserves_unusual_layouts() {
         assert!(cleared.to_bytes().unwrap() == bytes, "{name}");
     }
 }
+
+#[path = "xls_unified_format/palette.rs"]
+mod palette;
 
 #[path = "xls_unified_format/extended_cell_format.rs"]
 mod extended_cell_format;

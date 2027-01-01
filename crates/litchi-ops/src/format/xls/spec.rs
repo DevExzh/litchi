@@ -591,7 +591,7 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 8] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
@@ -601,14 +601,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "formula-groups",
         "Select the entire range named in the error.",
         "Excel requires the entire output range when removing an array or a what-if data table.",
-    ),
-    operation_gap(
-        Code::InvalidValue,
-        "set",
-        "cell",
-        "non-scalar-properties",
-        "XLS extended cell formatting",
-        "Font colors outside the workbook palette cannot be applied, so choose a palette color.",
     ),
     operation_gap(
         Code::UnsupportedProperty,
