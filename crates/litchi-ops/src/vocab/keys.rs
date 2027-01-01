@@ -3768,7 +3768,7 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const REFERENCELINE: PropKey<Text> = PropKey::new("referenceline");
 
-    /// `rotation` (number, read only), scoped to the `chart` element.
+    /// `rotation` (number), scoped to the `chart` element.
     /// Declared by keynote, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
@@ -14116,7 +14116,7 @@ pub mod table {
     /// Declared by xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
-    /// `rotation` (number, read only), scoped to the `table` element.
+    /// `rotation` (number), scoped to the `table` element.
     /// Declared by keynote.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
@@ -15000,7 +15000,7 @@ pub mod video {
     /// Declared by ppt.
     pub const REWIND: PropKey<bool> = PropKey::new("rewind");
 
-    /// `rotation` (number, read only), scoped to the `video` element.
+    /// `rotation` (number), scoped to the `video` element.
     /// Declared by keynote, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
