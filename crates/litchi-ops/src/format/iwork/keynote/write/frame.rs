@@ -154,20 +154,25 @@ impl super::Pending {
         } else {
             // Public lengths round to EMUs. Keep the exact binary32 values
             // for every component the caller leaves alone.
-            let list = match self.originals.entry(slide) {
-                std::collections::btree_map::Entry::Occupied(list) => list.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    let package = file
-                        .keynote()
-                        .ok_or_else(|| refusal(Code::InternalError, "missing Keynote package"))?;
-                    entry.insert(
-                        package
-                            .slide_drawable_list(super::SlideSelector::index(slide))
-                            .map_err(|e| super::failure(super::LeafError::KeynoteDrawables(e)))?,
-                    )
-                },
-            };
+            // The resolved slide index is bounded by the presentation's
+            // slide list. Populate only the slides reached by this run.
+            if self.originals.len() <= slide {
+                self.originals.resize_with(slide + 1, || None);
+            }
+            let list = &mut self.originals[slide];
+            if list.is_none() {
+                let package = file
+                    .keynote()
+                    .ok_or_else(|| refusal(Code::InternalError, "missing Keynote package"))?;
+                *list = Some(
+                    package
+                        .slide_drawable_list(super::SlideSelector::index(slide))
+                        .map_err(|e| super::failure(super::LeafError::KeynoteDrawables(e)))?,
+                );
+            }
             let object = list
+                .as_deref()
+                .unwrap_or_default()
                 .get(drawable)
                 .ok_or_else(|| refusal(Code::PathNotFound, "missing slide object"))?;
             let frame = object
@@ -209,7 +214,8 @@ impl super::Pending {
         };
         let Some(before) = self
             .originals
-            .get(&slide)
+            .get(slide)
+            .and_then(Option::as_ref)
             .and_then(|list| list.get(drawable))
             .and_then(|d| d.geometry())
         else {

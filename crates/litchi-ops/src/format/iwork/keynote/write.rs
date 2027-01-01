@@ -155,7 +155,7 @@ pub(super) struct Pending {
     /// Frames to publish: (slide, drawable) → (frame, item).
     frames: BTreeMap<(usize, usize), (Geometry, usize)>,
     /// Exact coordinates for slide objects whose frame is being edited.
-    originals: BTreeMap<usize, Box<[litchi_keynote::slide::drawable::Drawable]>>,
+    originals: Vec<Option<Box<[litchi_keynote::slide::drawable::Drawable]>>>,
     /// Drawables to remove: (slide, drawable) → item.
     removals: BTreeMap<(usize, usize), usize>,
     /// New drawables, in order.
