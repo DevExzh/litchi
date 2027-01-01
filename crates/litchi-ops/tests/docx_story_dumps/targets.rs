@@ -421,3 +421,23 @@ fn two_aliases_of_the_same_destination_name_get_one_warning() {
         assert!(warnings[0].contains("'Report'"));
     }
 }
+
+#[test]
+fn a_rejected_destination_leaves_the_dump_ready_for_retry() {
+    use litchi_ops::{Code, OpenOptions, SourceMode, open_bytes_with};
+
+    let source = sample("microsoft-office/word/word-mailmerge-source.docx");
+    let dump = source.dump().unwrap();
+    for owner in [SourceMode::Eager, SourceMode::Auto] {
+        let options = OpenOptions::new().source_mode(owner).retain_source(false);
+        let readonly = open_bytes_with(source.to_bytes().unwrap(), &options).unwrap();
+        for mode in BOTH {
+            let mut input = dump.items().iter();
+            let error = readonly.batch(input.by_ref(), mode).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+            assert_eq!(input.len(), dump.items().len());
+            let copy = blank().batch(input, mode).unwrap();
+            assert_eq!(copy.file().text().unwrap(), source.text().unwrap());
+        }
+    }
+}

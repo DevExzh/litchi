@@ -335,18 +335,17 @@ pub(super) fn batch<'i>(
     source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
     options: &Options,
 ) -> Result<super::BatchCommit> {
-    let mut source = source.peekable();
-    if source.peek().is_none_or(|(_, i)| i.dump_version != Some(2)) {
-        return file.run_stream(&mut source, options);
-    }
-    let Ok((paragraphs, tables)) = doc.dump_offsets() else {
-        return file.run_stream(&mut source, options);
-    };
-    if paragraphs == 0 && tables == 0 {
-        return file.run_stream(&mut source, options);
-    }
+    // run_stream admits the transaction before polling the caller's
+    // iterator. Inspect the version lazily so a refusal consumes nothing.
+    let mut offsets = None;
     let mut added = [0, 0];
     let mut appended = source.map(|(index, mut item)| {
+        if index == 0 && item.dump_version == Some(2) {
+            offsets = doc.dump_offsets().ok().filter(|&counts| counts != (0, 0));
+        }
+        let Some((paragraphs, tables)) = offsets else {
+            return (index, item);
+        };
         if item.command == "add" && item.parent.as_deref() == Some("/body") {
             match item.kind.as_deref() {
                 Some("paragraph") => added[0] += 1,
