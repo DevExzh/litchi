@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In PPT, set and replay transition speed and advance time without a visual effect. Shared speaker notes stay with the owner when slides move and transfer to a remaining slide when the owner is removed.
 - In Keynote, remove slide tables, shapes, text boxes and pictures together with their animation builds and playback steps.
 - In ODS, merging keeps the contents of the other cells hidden instead of deleting them, as Calc does, and unmerging reveals them. Calc counts hidden values in formulas over the range, Excel does not. Batch edits keep validation rules on untouched rows, and sheet edits update form bindings and recorded cell positions.
 - In DOC, read, rotate or remove existing WordArt and picture watermarks across headers, and change the text, font and colour of WordArt watermarks.

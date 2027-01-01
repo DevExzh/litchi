@@ -116,10 +116,9 @@ pub fn build_slide_timing(timing: &SlideTiming) -> Result<Vec<u8>, Error> {
     // soundIdRef (u32): 0 = no sound
     data.extend_from_slice(&0u32.to_le_bytes());
 
-    // effectDirection (u8): 0 = no direction
-    data.push(0);
+    data.push(crate::transition::NO_EFFECT_DIRECTION);
 
-    // effectType (u8): 0 = no transition
+    // effectType (u8) shared with Cut
     data.push(0);
 
     // effectTransitionFlags (u16)
@@ -175,6 +174,7 @@ mod tests {
         // Verify slideTime = 5000
         let slide_time = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
         assert_eq!(slide_time, 5000);
+        assert_eq!(&data[16..18], &[2, 0]);
 
         // Verify AUTO_ADVANCE_BIT and MANUAL_ADVANCE_BIT set
         let flags = u16::from_le_bytes([data[18], data[19]]);
