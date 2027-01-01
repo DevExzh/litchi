@@ -305,7 +305,7 @@ impl Shift<'_> {
                     });
                     continue;
                 }
-                if order.translation(*a, *b).is_none() {
+                if kind != RangeKind::Selection && order.translation(*a, *b).is_none() {
                     return Err(
                         "the move would split a hyperlink, array or filter. Move that range first",
                     );
@@ -313,7 +313,11 @@ impl Shift<'_> {
             }
             // Excel gives inserted lines the rule and protection coverage
             // of the preceding line, including at the trailing edge.
-            let moved = if self.insert && kind == RangeKind::Coverage && *b + 1 == self.at {
+            let moved = if let Some(order) = self.order()
+                && kind == RangeKind::Selection
+            {
+                Some((order.boundary(*a), order.boundary(*b)))
+            } else if self.insert && kind == RangeKind::Coverage && *b + 1 == self.at {
                 Some((*a, *b + self.count))
             } else if kind == RangeKind::Reference && *a < *b {
                 self.reference(*a, *b)

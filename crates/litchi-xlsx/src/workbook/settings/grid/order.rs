@@ -51,6 +51,21 @@ impl Order {
         cut(a, b, hi - 1, lo)
     }
 
+    // A pane or manual break marks the gap between lines. It follows
+    // the insertion and removal, never the contents of the cut line.
+    pub(super) fn boundary(self, n: u32) -> u32 {
+        let cut = |n: u32, from, to| {
+            let after = n - u32::from(n > from);
+            after + u32::from(after > to)
+        };
+        if self.swap {
+            let (lo, hi) = self.limits();
+            cut(cut(n, lo, hi), hi - 1, lo)
+        } else {
+            cut(n, self.from, self.to)
+        }
+    }
+
     // Excel cuts a drawing as a unit when both its markers are within
     // one line of the cut. Wider drawings resize across the two edges.
     pub(super) fn markers(
@@ -253,4 +268,26 @@ impl Records {
             edits.push((self.end..self.end, text));
         }
     }
+}
+
+#[test]
+fn a_cut_affects_references_and_view_boundaries_differently() {
+    let down = Order {
+        from: 1,
+        to: 4,
+        swap: false,
+    };
+    assert_eq!(down.reference(0, 1), (0, 4));
+    assert_eq!(down.reference(1, 3), (1, 2));
+    assert_eq!(down.reference(0, 3), (0, 2));
+    assert_eq!(down.reference(1, 7), (1, 7));
+    assert_eq!(down.boundary(2), 1);
+    let up = Order {
+        from: 4,
+        to: 1,
+        swap: false,
+    };
+    assert_eq!(up.reference(4, 5), (1, 5));
+    assert_eq!(up.reference(1, 4), (2, 4));
+    assert_eq!(up.boundary(2), 3);
 }

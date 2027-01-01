@@ -363,14 +363,16 @@ fn moving_only_a_control_on_a_utf16_worksheet_uses_decoded_spans() {
 #[test]
 fn inserted_lines_inherit_coverage_but_not_neighbouring_references() {
     let body = r#"<sheetData><row r="1"><c r="A1"><f>SUM(B3:B6)</f></c></row></sheetData>
-      <protectedRanges><protectedRange name="Limited" sqref="B3:B6"/></protectedRanges>
-      <conditionalFormatting sqref="B3:B6"><cfRule type="expression" priority="1"><formula>B3&gt;1</formula></cfRule></conditionalFormatting>
-      <dataValidations><dataValidation type="whole" sqref="B3:B6"><formula1>1</formula1></dataValidation></dataValidations>
+      <protectedRanges><protectedRange name="Limited" sqref="B3:B6 G2:G3"/></protectedRanges>
+      <conditionalFormatting sqref="B3:B6 G2:G3"><cfRule type="expression" priority="1"><formula>B3&gt;1</formula></cfRule></conditionalFormatting>
+      <dataValidations><dataValidation type="whole" sqref="B3:B6 G2:G3"><formula1>1</formula1></dataValidation></dataValidations>
       <hyperlinks><hyperlink ref="B3:B6" location="Sheet1!A1"/></hyperlinks>"#;
     for (rows, at, expected) in [(true, 6, "B3:B7"), (false, 2, "B3:C6"), (true, 7, "B3:B6")] {
         let xml = super::rewrite(body, rows, true, at);
+        let other = if rows { "G2:G3" } else { "H2:H3" };
         assert_eq!(
-            xml.matches(&format!("sqref=\"{expected}\"")).count(),
+            xml.matches(&format!("sqref=\"{expected} {other}\""))
+                .count(),
             3,
             "{xml}"
         );

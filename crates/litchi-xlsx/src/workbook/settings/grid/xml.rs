@@ -802,7 +802,7 @@ fn scan(
                     }
                 },
                 "rowBreaks" | "colBreaks" => breaks = (name == "rowBreaks") == shift.rows,
-                "brk" | "pane" if shift.context.is_none() && (name == "pane" || breaks) => {
+                "brk" | "pane" if band.is_none() && (name == "pane" || breaks) => {
                     let pane = name == "pane";
                     let key = if !pane {
                         b"id".as_slice()
@@ -821,10 +821,12 @@ fn scan(
                         if n >= shift.limit() {
                             return Err(INVALID);
                         }
-                        let dest = shift
-                            .point(n)
-                            .filter(|&d| d < shift.limit())
-                            .ok_or("shift crosses a page break or frozen pane boundary")?;
+                        let dest = match order {
+                            Some(order) => order.boundary(n + 1).checked_sub(1),
+                            None => shift.point(n),
+                        }
+                        .filter(|&d| d < shift.limit())
+                        .ok_or("shift crosses a page break or frozen pane boundary")?;
                         if n != dest {
                             edits.number(span, dest);
                         }
@@ -871,7 +873,7 @@ fn scan(
                     b"syncRef",
                 ] {
                     let range = attr.span(key)?;
-                    if range.is_empty() || selection && order.is_some() {
+                    if range.is_empty() || selection && order.is_some() && key != b"topLeftCell" {
                         continue;
                     }
                     let input = field(xml, range.clone());
