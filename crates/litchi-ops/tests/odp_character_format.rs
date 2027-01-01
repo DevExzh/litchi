@@ -487,11 +487,13 @@ fn nested_spans_are_never_reported_as_uniform() {
     let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
     let shape = "/slide[1]/shape[1]";
     assert_eq!(prop(&file, shape, "cap"), None);
-    let error = file
+    let changed = file
         .set(shape, props! {litchi_ops::Key::wire("cap")=>"small"})
-        .map(drop)
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty);
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&changed), shape, "cap").as_deref(),
+        Some("small")
+    );
 }
 
 #[test]
@@ -611,7 +613,7 @@ fn impress_link_inside_a_styled_span_keeps_its_formatting() {
 }
 
 #[test]
-fn nested_styles_only_block_overridden_keys() {
+fn nested_styles_keep_unrelated_keys() {
     use litchi_ops::Key;
     let file = text_fixture(
         r#"<style:style style:family="text" style:name="It"><style:text-properties fo:font-style="italic"/></style:style><style:style style:family="text" style:name="Inner" style:parent-style-name="It"/>"#,
@@ -624,13 +626,14 @@ fn nested_styles_only_block_overridden_keys() {
             .unwrap();
         assert_eq!(prop(&edited, FIRST, "underline").as_deref(), Some("true"));
         assert_eq!(prop(&edited, target, "italic"), None);
+        let changed = edited
+            .set(target, props! {Key::wire("italic")=>false})
+            .unwrap();
         assert_eq!(
-            file.set(target, props! {Key::wire("italic")=>false})
-                .map(drop)
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedProperty
+            prop(&reopen(&changed), FIRST, "italic").as_deref(),
+            Some("false")
         );
+        assert_eq!(prop(&changed, target, "underline").as_deref(), Some("true"));
     }
 }
 

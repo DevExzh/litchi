@@ -60,7 +60,7 @@ pub enum Kind {
     Row,
     /// A table cell, `tc[N]`.
     Cell,
-    /// A block content control, `sdt[N]`.
+    /// A block or inline content control, `sdt[N]`.
     Sdt,
     /// An equation: display math of a block container, `oMathPara[N]` (an
     /// `m:oMathPara`, bare or held in a `w:p`), inline math of a
@@ -1570,7 +1570,15 @@ const fn identities(
 
 /// The containers whose direct block children are paragraphs, tables,
 /// content controls and equations.
-const CONTAINERS: &[Kind] = &[Kind::Body, Kind::Cell, Kind::Sdt];
+const CONTAINERS: &[Kind] = &[
+    Kind::Body,
+    Kind::Cell,
+    Kind::Sdt,
+    Kind::Header,
+    Kind::Footer,
+    Kind::Footnote,
+    Kind::Endnote,
+];
 
 /// The parents of an equation: a block container holds display math, a
 /// paragraph inline math.
@@ -1633,7 +1641,16 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Paragraph,
                     "paragraph",
                     &["p", "paragraph"],
-                    &[K::Body, K::Cell, K::Sdt, K::TextBox],
+                    &[
+                        K::Body,
+                        K::Cell,
+                        K::Sdt,
+                        K::TextBox,
+                        K::Header,
+                        K::Footer,
+                        K::Footnote,
+                        K::Endnote,
+                    ],
                     &[
                         K::Run,
                         K::Hyperlink,
@@ -1689,7 +1706,13 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["hyperlink"],
                 &[K::Paragraph],
                 &[],
-                &["/body/p[N]/hyperlink[M]"],
+                &[
+                    "/body/p[N]/hyperlink[M]",
+                    "/header[N]/p[M]/hyperlink[K]",
+                    "/footer[N]/p[M]/hyperlink[K]",
+                    "/footnote[N]/p[M]/hyperlink[K]",
+                    "/endnote[N]/p[M]/hyperlink[K]",
+                ],
                 HYPERLINK_PROPS,
             ),
             element(
@@ -1724,7 +1747,16 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Sdt,
                     "sdt",
                     &["contentcontrol", "sdt"],
-                    &[K::Body, K::Cell, K::Sdt, K::Paragraph],
+                    &[
+                        K::Body,
+                        K::Cell,
+                        K::Sdt,
+                        K::Paragraph,
+                        K::Header,
+                        K::Footer,
+                        K::Footnote,
+                        K::Endnote,
+                    ],
                     BLOCKS,
                     &["/body/sdt[N]", "/body/sdt[@sdtId=X]", "/body/p[N]/sdt[M]"],
                     super::control::SDT_PROPS,
@@ -1757,15 +1789,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/section[N]", "/section[N]"],
                 super::section::SECTION_PROPS,
             ),
-            // Story paragraphs are not listed children: unscoped `p`
-            // queries stay in the main story.
+            // Link queries can descend into these stories via their blocks.
             identities(
                 element(
                     K::Header,
                     "header",
                     &["header"],
                     &[K::Document],
-                    &[],
+                    &[K::Paragraph, K::Table, K::Sdt],
                     &["/header[N]", "/header[@type=T]"],
                     super::parts::STORY_PROPS,
                 ),
@@ -1777,7 +1808,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     "footer",
                     &["footer"],
                     &[K::Document],
-                    &[],
+                    &[K::Paragraph, K::Table, K::Sdt],
                     &["/footer[N]", "/footer[@type=T]"],
                     super::parts::STORY_PROPS,
                 ),
@@ -1798,7 +1829,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     "footnote",
                     &["footnote"],
                     &[K::Document, K::Footnotes],
-                    &[],
+                    &[K::Paragraph, K::Table, K::Sdt],
                     &[
                         "/footnotes/footnote[N]",
                         "/footnote[N]",
@@ -1823,7 +1854,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     "endnote",
                     &["endnote"],
                     &[K::Document, K::Endnotes],
-                    &[],
+                    &[K::Paragraph, K::Table, K::Sdt],
                     &[
                         "/endnotes/endnote[N]",
                         "/endnote[N]",
@@ -2255,7 +2286,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Before a move, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
+                reason: "Move paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2265,7 +2296,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Before a swap, repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
+                reason: "Swap paragraphs and tables across stories with tracking off. Keep comments and note references in the main story. Repair unmatched markers and keep table column ranges, tracked moves and complex fields together.",
             },
             GapSpec {
                 subject: Subject::ViewWire("html"),

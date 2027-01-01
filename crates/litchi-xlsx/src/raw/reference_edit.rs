@@ -28,7 +28,7 @@ pub(crate) fn rewrite(
     context: Context<'_>,
 ) -> Result<Option<Vec<u8>>> {
     sheet_name::rewrite_with_order(
-        content,
+        &super::worksheet::encoding::utf8(content)?,
         renames,
         context.sheet_titles,
         &crate::sheet::equivalent,

@@ -58,7 +58,7 @@ pub(super) fn source_manifest_version(bytes: &[u8]) -> Result<Option<String>> {
 pub(crate) fn repair_manifest(source: &OwnedPackage, manifest: &mut [u8]) -> bool {
     // How litchi began each manifest. Another producer's manifest stays.
     const WRITTEN: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">"#;
-    const WRONG: &[u8] = b"manifest:version=\"1.3\"";
+    const ROOT: &[u8] = br#"<manifest:file-entry manifest:full-path="/" manifest:version="1.3""#;
     // The smallest document usually tells that there is nothing to repair.
     if !manifest.starts_with(WRITTEN)
         || !states_1_2(source, "meta.xml", true)
@@ -67,10 +67,10 @@ pub(crate) fn repair_manifest(source: &OwnedPackage, manifest: &mut [u8]) -> boo
     {
         return false;
     }
-    let mut from = 0;
-    while let Some(at) = position(&manifest[from..], WRONG) {
-        from += at + WRONG.len();
-        manifest[from - 2] = b'2';
+    // Embedded documents have their own versions.
+    manifest[WRITTEN.len() - 3] = b'2';
+    if let Some(at) = position(manifest, ROOT) {
+        manifest[at + ROOT.len() - 2] = b'2';
     }
     true
 }
@@ -195,6 +195,37 @@ mod tests {
     }
 
     #[test]
+    fn embedded_versions_follow_their_directories_when_the_inventory_changes() {
+        let manifest = format!(
+            r#"<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:version="1.4">
+            <m:file-entry m:media-type="{MIME}" m:version="1.4" m:full-path="/"/>
+            <m:file-entry m:media-type="text/xml" m:full-path="content.xml"/>
+            <m:file-entry m:version="1.2" m:media-type="{MIME}" m:full-path="Sheet &amp; Co/"/>
+            <m:file-entry m:media-type="text/xml" m:full-path="Sheet &amp; Co/content.xml"/>
+            <m:file-entry m:full-path="Sheet &amp; Co/Child/" m:version="1.3" m:media-type="{MIME}"/>
+            <m:file-entry m:full-path="Removed/" m:version="1.1" m:media-type="{MIME}"/>
+            </m:manifest>"#
+        );
+        let name = "Sheet & Co/content.xml";
+        let source = with_manifest(&manifest, &[("content.xml", "1.4"), (name, "1.2")]);
+        let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+        writer.set_mimetype(MIME).unwrap();
+        writer
+            .copy_source_files_from_except(&source, &HashSet::from(["Removed/".to_owned()]))
+            .unwrap();
+        let saved = OwnedPackage::from_bytes(writer.finish_to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            saved.get_file(name).unwrap(),
+            source.get_file(name).unwrap()
+        );
+        let xml = String::from_utf8(saved.get_file("META-INF/manifest.xml").unwrap()).unwrap();
+        assert!(xml.contains(r#"full-path="Sheet &amp; Co/" manifest:version="1.2""#));
+        assert!(xml.contains(r#"full-path="Sheet &amp; Co/Child/" manifest:version="1.3""#));
+        assert_eq!(xml.matches(r#"manifest:version="1.4""#).count(), 2);
+        assert!(!xml.contains("Removed/"));
+    }
+
+    #[test]
     fn a_manifest_of_1_3_over_documents_of_1_2_is_repaired() {
         for (documents, version) in [
             (&[("content.xml", "1.2"), ("meta.xml", "1.2")][..], "1.2"),
@@ -216,6 +247,23 @@ mod tests {
             let expected = format!(":version=\"{version}\"");
             assert_eq!(manifest.matches(&expected).count(), 2, "{manifest}");
         }
+    }
+
+    #[test]
+    fn repairing_the_host_does_not_downgrade_an_embedded_document() {
+        let source = rewritten("", &[("content.xml", "1.2")]);
+        let xml = String::from_utf8(source.get_file("META-INF/manifest.xml").unwrap()).unwrap();
+        let embedded = format!(
+            r#"<manifest:file-entry manifest:full-path="Object 1/" manifest:version="1.3" manifest:media-type="{MIME}"/>"#
+        );
+        let mut bytes = xml
+            .replace(
+                "</manifest:manifest>",
+                &format!("{embedded}</manifest:manifest>"),
+            )
+            .into_bytes();
+        assert!(super::repair_manifest(&source, &mut bytes));
+        assert!(String::from_utf8(bytes).unwrap().contains(&embedded));
     }
 
     #[test]

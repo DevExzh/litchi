@@ -4,28 +4,44 @@ use super::{
     Arc, Edit, ElementPath, Error, Position, Refusal, Result, bindings_at, buffer,
     element_children, inside_complex_field, locate, not_found, opened, refusal, staging_add,
 };
+use crate::document::RunAnchor;
+
+impl From<Option<Position>> for RunAnchor {
+    fn from(before: Option<Position>) -> Self {
+        before.map_or(Self::End, Self::Before)
+    }
+}
+
+impl super::Children {
+    pub(super) fn inline_child(&self, at: RunAnchor) -> Result<usize> {
+        match at {
+            RunAnchor::End => Some(self.children.len()),
+            RunAnchor::Before(run) if run.get() == self.count(b"r") => Some(self.children.len()),
+            RunAnchor::Before(run) => self.index_of(b"r", run),
+            RunAnchor::After(run) => self.index_of(b"r", run).map(|i| i + 1),
+        }
+        .ok_or_else(|| refusal(Refusal::RunNotFound))
+    }
+}
 
 impl Edit {
-    /// Insert one inline run's exact markup into the paragraph at
-    /// `paragraph` before its direct run `at` (after its last child for
-    /// `None`), and return its position among the paragraph's direct runs.
+    /// Insert exact markup beside a direct run and return the direct run index.
     pub(crate) fn insert_run_markup_at(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: impl Into<RunAnchor>,
         markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<Position> {
-        self.insert_inline(paragraph, at, b"r", markup)
+        self.insert_inline(paragraph, at.into(), b"r", markup)
     }
 
     /// Insert inline markup (a run or a hyperlink) into a paragraph or
-    /// hyperlink before its direct run `at` (after its last child for
-    /// `None`), and return its position among the owner's direct `counted`
+    /// hyperlink beside its direct run, and return the position among the owner's direct `counted`
     /// children.
     pub(super) fn insert_inline(
         &mut self,
         owner: &ElementPath,
-        at: Option<Position>,
+        at: RunAnchor,
         counted: &[u8],
         markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<Position> {
@@ -38,12 +54,12 @@ impl Edit {
     pub(super) fn insert_inline_counted(
         &mut self,
         owner: &ElementPath,
-        at: Option<Position>,
+        at: impl Into<RunAnchor>,
         counted: &[u8],
         images: bool,
         markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<(Position, usize)> {
-        self.splice_inline(owner, at, counted, images, &markup)
+        self.splice_inline(owner, at.into(), counted, images, &markup)
     }
 
     // Keep the paragraph splice shared across drawing and run writers.
@@ -51,7 +67,7 @@ impl Edit {
     fn splice_inline(
         &mut self,
         owner: &ElementPath,
-        at: Option<Position>,
+        at: RunAnchor,
         counted: &[u8],
         images: bool,
         markup: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
@@ -77,14 +93,7 @@ impl Edit {
             (_, false) => before.to_vec(),
         };
         let layout = element_children(&base, local, &inherited)?;
-        let runs = layout.count(b"r");
-        let child = match at {
-            None => layout.children.len(),
-            Some(position) if position.get() == runs => layout.children.len(),
-            Some(position) => layout
-                .index_of(b"r", position)
-                .ok_or_else(|| refusal(Refusal::RunNotFound))?,
-        };
+        let child = layout.inline_child(at)?;
         let offset = layout
             .insertion_offset(child)
             .ok_or_else(|| refusal(Refusal::RunNotFound))?;
@@ -135,7 +144,7 @@ impl<P: Clone> crate::document::Edit<P> {
         edit.ensure_unmanaged("insert_run_at")?;
         let conformance = edit.projected.conformance;
         let max = super::super::super::MAX_REPLACEMENT_TEXT_BYTES;
-        edit.insert_inline(owner, None, b"r", |prefix| {
+        edit.insert_inline(owner, RunAnchor::End, b"r", |prefix| {
             let mut xml = Vec::new();
             for run in runs {
                 let bytes = super::run_markup(prefix, conformance, run)

@@ -749,7 +749,7 @@ impl std::fmt::Display for TabEditBlock {
             Self::NotVisible => "only a visible tab can be active",
             Self::ActiveTabLimit => "the tab position exceeds Office's active-tab limit",
             Self::ViewIndex => "a workbook view contains an invalid sheet position",
-            Self::TrackedWorkbook => "tracked workbooks require revision-aware tab reordering",
+            Self::TrackedWorkbook => "this workbook tracks changes. Edit the tabs in Excel to record the revision history",
             Self::ProtectedWorkbook => "the workbook structure is protected",
             Self::MarkupCompatibility => {
                 "the effective workbook catalog contains unmodeled compatibility markup"

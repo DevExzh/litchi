@@ -351,11 +351,14 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             insert(f, "/", "cell", &["ref=A1", "value=Hi"])
         },
         ("remove", "workbook", "non-sheet-elements") => f.remove("/").map(drop),
-        (_, "sheet", "order-opaque-dependencies" | "vba-dependency") => {
-            let file = fixture(match (verb, context) {
-                ("add", "vba-dependency") => "microsoft-office/excel/excel-recorded-macro.xlsb",
-                _ => "microsoft-office/excel/excel-revisions.xlsb",
-            });
+        ("add", "sheet", "copy-linked-parts") => insert(
+            &fixture("microsoft-office/excel/excel-visual-analytics.xlsb"),
+            "/",
+            "sheet",
+            &["duplicateFrom=1", "name=Copy"],
+        ),
+        (_, "sheet", "order-opaque-dependencies") => {
+            let file = fixture("microsoft-office/excel/excel-revisions.xlsb");
             if verb == "add" {
                 file.add("/", NewNode::wire("sheet").at(Placement::Start))
                     .map(drop)
@@ -405,9 +408,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             "/Sheet1/A1:B1",
             &["merge=true"],
         ),
-        ("set", "workbook", "row-column-table-targets") => {
-            change(f, "/Sheet1/row[1]", &["value=Hi"])
-        },
         ("remove", "sheet", "macro-and-dialog-tabs") => {
             fixture("microsoft-office/excel/excel-legacy-sheets.xlsm")
                 .remove(tab)
