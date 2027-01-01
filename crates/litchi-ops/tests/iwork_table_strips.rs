@@ -25,6 +25,13 @@ fn check(file: File, parent: &str, cols: &str) -> litchi_ops::Result<()> {
             "{path}"
         );
     }
+    assert!(
+        reopened
+            .get(&number)?
+            .view()
+            .format()?
+            .any(|prop| prop.key() == "type" && prop.value().to_string() == "number")
+    );
     assert_eq!(
         changed
             .patch()

@@ -175,13 +175,16 @@ length. A bare number means points. For example, `width=144` and
 `width=2in` set the same width. Set the property to JSON `null` to restore
 the table default. `get` and `query` report only explicit overrides.
 
-Use `move` or `swap` with two rows or two columns of one Numbers table.
-For example, `move book.numbers /sheet[1]/table[1]/row[2] --index 3`
+Within one Numbers table, use `move` to reposition a row or column and
+`swap` to exchange two rows or two columns. For example,
+`litchi move book.numbers '/sheet[1]/table[1]/row[2]' --index 3`
 puts the second row fourth. The path counts from one and the destination
 index counts from zero. Values, formats, sizes and comments follow the
 moved cells. Formulas follow their references and can lose their saved
 results until recalculation. A merged range must stay rectangular with
 its original top-left cell, and a formula range must stay contiguous.
+Tables with active filters, categories, pivots, dependent charts or
+unsupported calculation dependencies can block a move or swap.
 
 Pages body tables and Keynote slide tables can be omitted from text
 and Markdown when their cell lists share segments with another table
