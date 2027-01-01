@@ -4,6 +4,42 @@ use super::{GridResult, Shift, body::Edits, guard, rules::Offsets};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::{Reader, events::Event};
 
+pub(super) const MISSING_CONTROL: &str =
+    "a control has no shape ID. Repair the control in Excel first";
+
+#[cold]
+pub(super) fn missing_control(xml: &[u8], sheet: &str) -> crate::Error {
+    let mut reader = Reader::from_reader(xml);
+    let mut part = format!("worksheet {sheet:?}");
+    loop {
+        let start = xml.len() - reader.get_ref().len();
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag))
+                if tag.local_name().as_ref() == b"control"
+                    && guard::attribute(xml, start, &tag, b"shapeId")
+                        .is_ok_and(|s| s.is_empty()) =>
+            {
+                if let Ok(span) = guard::attribute(xml, start, &tag, b"name")
+                    && !span.is_empty()
+                    && span.len() <= 255
+                {
+                    part.push_str(&format!(
+                        " control {:?}",
+                        String::from_utf8_lossy(&xml[span])
+                    ));
+                }
+                break;
+            },
+            Err(_) | Ok(Event::Eof) => break,
+            _ => {},
+        }
+    }
+    crate::Error::GridDependency {
+        part,
+        reason: MISSING_CONTROL,
+    }
+}
+
 const INVALID: &str = "unreadable drawing, control or sparkline formula";
 
 #[inline(never)]
@@ -53,7 +89,7 @@ impl Shift<'_> {
                 ..Default::default()
             },
         )];
-        let remote_control = rewrite.is_some() && local == Some(false);
+        let remote_control = self.band.is_none() && rewrite.is_some() && local == Some(false);
         let mut check = |s: &str, span: Option<std::ops::Range<usize>>| {
             if s.contains('<') {
                 return Err(INVALID);
@@ -109,7 +145,7 @@ impl Shift<'_> {
                     .map_err(|_| INVALID)?
                     .is_empty()
             {
-                return Err(INVALID);
+                return Err(MISSING_CONTROL);
             }
             if stationary && matches!(key.as_ref(), b"from" | b"to") {
                 if empty {

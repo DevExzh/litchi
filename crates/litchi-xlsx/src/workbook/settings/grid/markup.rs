@@ -51,7 +51,7 @@ pub(super) fn check_parts(
     shift: Shift<'_>,
     local: &std::collections::HashMap<String, bool>,
     object_drawing: Option<&litchi_opc::PackURI>,
-    mut controls: Option<&mut super::Staged>,
+    mut controls: Option<(&mut super::Staged, bool)>,
 ) -> crate::Result<bool> {
     let mut changed = false;
     let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
@@ -78,7 +78,14 @@ pub(super) fn check_parts(
         let drawing = grid::is_drawing(ty, part.partname().as_str());
         let vml = ty == litchi_opc::constants::content_type::OFC_VML_DRAWING
             || part.partname().as_str().ends_with(".vml");
-        let control = vml || ty == crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE;
+        // Only form controls own editable VML links. Other VML parts
+        // still take the existing read-only drawing dependency path.
+        let control = ty == crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE
+            || vml
+                && (controls.as_ref().is_some_and(|(_, local_controls)| {
+                    *local_controls
+                        && local.contains_key(&part.partname().as_str().to_ascii_lowercase())
+                }) || super::embedded::legacy_control(opc.get_part(part.partname())?.blob()));
         let checked = control && controls.is_some()
             || shift.is_cut() && (drawing || ty == "application/vnd.ms-office.chartex+xml");
         if shift.is_cut()
@@ -114,9 +121,11 @@ pub(super) fn check_parts(
                 let stationary = owner == Some(true)
                     && object_drawing != Some(part.partname())
                     && super::links::alternate(bytes);
-                if control && let Some(staged) = &mut controls {
+                if control && let Some((staged, _)) = &mut controls {
                     let mut edits = super::body::Edits::default();
-                    shift.control_links(bytes, name, owner==Some(true), &mut edits, 0).map_err(|_| crate::Error::GridDependency {
+                    let linked =
+                        shift.control_links(bytes, name, owner == Some(true), &mut edits, 0);
+                    linked.map_err(|_| crate::Error::GridDependency {
                         part: part.partname().to_string(),
                         reason: "cannot shift a form control link. Check its formula in Excel first",
                     })?;

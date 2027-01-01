@@ -176,4 +176,23 @@ fn explicit_control_links_follow_grid_edits_on_a_different_sheet() {
     for part in [SHEET, DRAWING] {
         assert_eq!(bytes(&after, part), bytes(&source, part));
     }
+
+    let damaged = xml(&source, SHEET).replace("shapeId=", "missingId=");
+    source
+        .get_part_mut(&PackURI::new(SHEET).unwrap())
+        .unwrap()
+        .set_blob(damaged.into_bytes());
+    let mut input = Vec::new();
+    source.write_to(&mut input).unwrap();
+    let mut item = add("row", Some(0), Props::new());
+    item.parent = Some("/Other".into());
+    let error = litchi_ops::open_bytes(input)
+        .unwrap()
+        .apply(item)
+        .unwrap_err();
+    assert!(
+        error.message().contains("Sheet1") && error.message().contains("Check Box 1"),
+        "{}",
+        error.message()
+    );
 }

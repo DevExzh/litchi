@@ -408,7 +408,7 @@ impl Package {
             shift,
             &parts,
             drawing.as_ref(),
-            Some(&mut staged),
+            Some((&mut staged, controls)),
         )?;
         if context.is_some() || anchored {
             changed |= shift.related(self, &mut staged, owner, name, &mut parts)?;
@@ -455,8 +455,14 @@ impl Package {
                     sheet,
                     false,
                 )
-                .map_err(|e| shift.dependency(uri, e))?
-                {
+                .map_err(|e| {
+                    if let crate::Error::Refused(ref refusal) = e
+                        && refusal.reason() == links::MISSING_CONTROL
+                    {
+                        return links::missing_control(source, &ws.name);
+                    }
+                    shift.dependency(uri, e)
+                })? {
                     changed |= staged.replace_blob(uri, bytes)?;
                 }
             }

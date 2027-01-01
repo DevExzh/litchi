@@ -167,9 +167,7 @@ fn scan(
                             && depth == 1
                             && memchr::memmem::find(body, b"controls").is_some()
                         {
-                            shift
-                                .control_links(body, sheet, selected, &mut edits, start)
-                                .map_err(|_| reason)?;
+                            shift.control_links(body, sheet, selected, &mut edits, start)?;
                         } else {
                             shift
                                 .links(body, sheet, Some(selected))
@@ -376,15 +374,13 @@ fn scan(
         if name == "controls" && (objects || !selected) && depth == 1 && !workbook && !empty {
             let reason = "cannot shift worksheet control links. Check the controls in Excel first";
             reader.read_to_end(tag.name()).map_err(|_| reason)?;
-            shift
-                .control_links(
-                    &bytes[start..bytes.len() - reader.get_ref().len()],
-                    sheet,
-                    selected,
-                    &mut edits,
-                    start,
-                )
-                .map_err(|_| reason)?;
+            shift.control_links(
+                &bytes[start..bytes.len() - reader.get_ref().len()],
+                sheet,
+                selected,
+                &mut edits,
+                start,
+            )?;
             continue;
         }
         if name == "oleObjects" && depth == 1 && !workbook && (objects || !selected)
