@@ -4,8 +4,7 @@ use super::{arg, expect};
 fn a_review_that_leaves_changes_is_partial() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("review.rtf");
-    let source =
-        r"{\rtf1\ansi\pard A{\revised new}{\field{\*\fldinst PAGE}{\fldrslt {\revised 7}}}\par}";
+    let source = r"{\rtf1\ansi\pard A{\revised new}\par\trowd\clins\clinsauth1\cellx900\pard\intbl c\cell\row\pard\par}";
     for (action, result) in [("accept", "accepted"), ("reject", "rejected")] {
         std::fs::write(&file, source).unwrap();
         let prop = format!("action={action}");
@@ -18,7 +17,7 @@ fn a_review_that_leaves_changes_is_partial() {
             "{}",
             output.stdout
         );
-        assert_eq!(output.stderr.matches("1 in fields").count(), 1);
+        assert_eq!(output.stderr.matches("1 in table formatting").count(), 1);
         // Nothing else is left to review here.
         let output = review(3);
         assert!(
