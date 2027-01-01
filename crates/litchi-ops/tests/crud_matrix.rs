@@ -137,6 +137,7 @@ const SPECS: &[Spec] = &[
             "libreoffice-core/sd/qa/unit/data/pptx/tdf163852.pptx",
             "ooxml/pptx/shape-glow-effect.pptx",
             "ooxml/pptx/shapes.pptx",
+            "ooxml/pptx/shape-soft-edges.pptx",
             "ooxml/pptx/radar-chart.pptx",
             "libreoffice-core/oox/qa/unit/data/tdf131082.pptx",
             "ooxml/pptx/connectorConnection.pptx",
