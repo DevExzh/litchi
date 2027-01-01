@@ -282,3 +282,36 @@ pub(super) fn remove(
     }
     Ok(after)
 }
+
+/// Word represents a whole table insertion or deletion on its outer rows.
+/// Nested tables travel with the cell that owns them.
+pub(super) fn transfer(
+    xml: &[u8],
+    table: Range<usize>,
+    ns: &'static str,
+    add: bool,
+    writer: &mut super::change::Writer<'_>,
+) -> Result<Vec<(Range<usize>, Vec<u8>)>> {
+    let grid = Grid::from_xml(xml)?;
+    let mut edits = Vec::new();
+    super::change::children(ns, &xml[table.clone()], &mut |name, row| {
+        match name {
+            b"tblPr" | b"tblGrid" => return Ok(()),
+            b"tr" => {},
+            _ => {
+                return Err(refusal(
+                    "unwrap the table rows or turn off Track Changes before moving the table",
+                ));
+            },
+        }
+        let at = table.start + row.start;
+        let member = Member::new(&grid, at, &xml[at..table.start + row.end], ns, true)?;
+        let (slot, tag) = member.mark(add, &writer.attributes, (writer.allocate)()?)?;
+        edits.push((at + slot.start..at + slot.end, tag));
+        Ok(())
+    })?;
+    if edits.is_empty() {
+        return Err(refusal("choose a table with rows to track the transfer"));
+    }
+    Ok(edits)
+}

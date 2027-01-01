@@ -504,3 +504,111 @@ fn swapping_an_empty_cell_paragraph_explains_where_to_put_the_note_number() {
         }
     }
 }
+
+#[test]
+fn review_tracked_transfers_in_both_directions() {
+    use litchi_ops::Props;
+    let file = setup()
+        .batch(
+            items(r#"[{"command":"set","path":"/","props":{"trackChanges":true}}]"#),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    for (target, prior) in [
+        ("/header[1]", "header"),
+        ("/footer[1]", "footer"),
+        ("/footnote[1]", "note"),
+        ("/endnote[1]", "end"),
+        ("/body/textbox[1]", "box"),
+    ] {
+        for exchange in [false, true] {
+            let command = if exchange {
+                format!(r#"[{{"command":"swap","path":"/body/p[1]","path2":"{target}/p[1]"}}]"#)
+            } else {
+                format!(r#"[{{"command":"move","path":"/body/p[1]","to":"{target}"}}]"#)
+            };
+            let pending = check(&file, &command);
+            let accepted = pending
+                .set("/revision", Props::from_wire([("action", "accept")]))
+                .unwrap();
+            let rejected = pending
+                .set("/revision", Props::from_wire([("action", "reject")]))
+                .unwrap();
+            assert_eq!(content(&rejected, "/body/p[1]"), "FIRST_PRIVATEtail");
+            assert_eq!(content(&rejected, &format!("{target}/p[1]")), prior);
+            assert!(rejected.get(format!("{target}/p[2]").as_str()).is_err());
+            assert_eq!(
+                content(&accepted, "/body/p[1]"),
+                if exchange { prior } else { "second" }
+            );
+            assert_eq!(
+                content(
+                    &accepted,
+                    &format!("{target}/p[{}]", if exchange { 1 } else { 2 })
+                ),
+                "FIRST_PRIVATEtail"
+            );
+            for reviewed in [accepted, rejected] {
+                assert_eq!(reviewed.query("revision").unwrap().count(), 0);
+                assert_eq!(
+                    std::str::from_utf8(&parts(&reviewed)["word/footnotes.xml"])
+                        .unwrap()
+                        .matches("footnoteRef/")
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn review_whole_table_transfers_without_reviewing_nested_rows_twice() {
+    use litchi_ops::Props;
+    let file = setup()
+        .batch(
+            items(
+                r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":1,"data":"A;B"}},
+        {"command":"move","path":"/body/tbl[2]","to":"/header[1]"},
+        {"command":"set","path":"/","props":{"trackChanges":true}}
+    ]"#,
+            ),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    for command in [
+        r#"[{"command":"swap","path":"/body/tbl[1]","path2":"/header[1]/tbl[1]"}]"#,
+        r#"[{"command":"move","path":"/body/tbl[1]","to":"/footer[1]"}]"#,
+    ] {
+        let moved = check(&file, command);
+        for action in ["accept", "reject"] {
+            let result = moved
+                .set("/revision", Props::from_wire([("action", action)]))
+                .unwrap();
+            let dest = if action == "reject" {
+                "/body"
+            } else if command.contains("swap") {
+                "/header[1]"
+            } else {
+                "/footer[1]"
+            };
+            assert_eq!(
+                content(&result, &format!("{dest}/tbl[1]/tr[1]/tc[1]/p[1]")),
+                "inside"
+            );
+            assert_eq!(result.query("revision").unwrap().count(), 0);
+            let other = if action == "accept" && command.contains("swap") {
+                "/body"
+            } else {
+                "/header[1]"
+            };
+            assert_eq!(
+                content(&result, &format!("{other}/tbl[1]/tr[2]/tc[1]/p[1]")),
+                "B"
+            );
+        }
+    }
+}
