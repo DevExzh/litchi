@@ -243,6 +243,9 @@ grid. The same rule applies to columns. PPTX accepts `name`, `zorder` and
 `border.*` when adding a table. In PPT, you can set `name` and `zorder` together
 after insertion. New PPT cells are transparent and have no borders.
 In PPT, `border.*` can restyle existing divider lines only.
+A cell with a picture fill reports `fill=image`. In a table directly on
+the slide, use `fill=none` to remove the picture. Inserting or removing
+rows or columns keeps the pictures in surviving cells.
 
 Position the table with `x` and `y`. Set `colWidths=2in,1in` and
 `rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
