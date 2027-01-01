@@ -346,8 +346,7 @@ fn every_property_of_a_slide_and_a_placeholder_is_dumped_or_named() {
         ("transition", "fade"),
         ("advanceTime", "2000"),
         ("advanceClick", "false"),
-        // It changes a transition that exists.
-        ("transitionSpeed", DERIVED),
+        ("transitionSpeed", "fast"),
         // `set` cannot create notes: a fixture shows their warning.
         ("notes", DERIVED),
         ("layout", "Two Content"),

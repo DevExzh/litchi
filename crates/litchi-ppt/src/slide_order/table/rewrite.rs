@@ -1,8 +1,7 @@
 //! Rewrite the cell and divider shapes and publish the updated drawing counts.
 use super::{
-    DG, DRAWING, FDG, FSP, GROUP, Grid, MAX_SLOTS, Part, Position, SHAPE, TEXT, TableChange,
-    TableShape, blank, edges, finish_group, invalid, options, selected_table, unique, unsupported,
-    wire, word,
+    DG, DRAWING, FDG, FSP, GROUP, Grid, MAX_SLOTS, Part, Position, SHAPE, Site, TEXT, TableChange,
+    blank, edges, invalid, options, unique, unsupported, wire, word,
 };
 use crate::{
     RecordType,
@@ -122,7 +121,7 @@ pub(super) fn removable(cell: &[u8]) -> Result<&[u8]> {
 pub(super) fn rewrite(
     slide: &[u8],
     document: &[u8],
-    table: &TableShape,
+    site: &Site<'_>,
     mut ids: BTreeSet<u32>,
     change: TableChange,
     size: Option<i32>,
@@ -143,7 +142,8 @@ pub(super) fn rewrite(
     {
         return Err(unsupported());
     }
-    let original = selected_table(group, table.id())?;
+    let table = site.table;
+    let original = site.select(group)?;
     let mut grid = Grid::read(original, table)?;
     let mut inserted = None;
     let mut released = Vec::new();
@@ -227,8 +227,12 @@ pub(super) fn rewrite(
                         table.left() + table.width(),
                     )
                 };
-                (!seeds.iter().all(|s| s.is_empty()) || edge + default <= i32::from(i16::MAX))
-                    .then_some(default)
+                (grid.anchor == super::ANCHOR
+                    || !seeds.iter().all(|s| s.is_empty())
+                    || edge
+                        .checked_add(default)
+                        .is_some_and(|v| v <= i32::from(i16::MAX)))
+                .then_some(default)
             });
             band(sizes, pos, insert, size)?;
             // Rows grow by the following height. PowerPoint fits a new
@@ -238,8 +242,8 @@ pub(super) fn rewrite(
             }
         },
     }
-    let xs = edges(i32::from(grid.left), &grid.widths)?;
-    let ys = edges(i32::from(grid.top), &grid.heights)?;
+    let xs = edges(grid.frame.left(), &grid.widths)?;
+    let ys = edges(grid.frame.top(), &grid.heights)?;
     let (cols, rows) = (grid.widths.len(), grid.heights.len());
     if rows * cols > MAX_SLOTS {
         return Err(unsupported());
@@ -249,9 +253,8 @@ pub(super) fn rewrite(
     // replacement once and patch the lengths of its enclosing containers.
     let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
     let start = offset(original);
-    let end = start + original.len();
     let mut merges = Vec::new();
-    let header = grid.header(xs[cols], ys[rows])?;
+    let header = grid.header(xs[cols], ys[rows], site.scale)?;
     // Room for the slide plus a typical new cell container per added cell.
     let mut payload = Vec::with_capacity(slide.len() + added * 160);
     payload.extend_from_slice(&slide[..start + wire::HEADER_LEN]);
@@ -531,6 +534,7 @@ pub(super) fn rewrite(
         // PowerPoint grows native rows to fit extra lines, but shrinks the
         // entire table to fit the embedded frame. Keep it for hidden edges.
         let header = if !hidden
+            && site.parents.is_empty()
             && (joined.is_some() || texts.iter().any(|s| s.contains(['\r', '\n', '\u{b}'])))
         {
             let mut native = old.to_vec();
@@ -546,6 +550,7 @@ pub(super) fn rewrite(
                     merges: &merges,
                     change: Some(change),
                     texts,
+                    scale: site.scale,
                 },
             )?
         };
@@ -560,9 +565,9 @@ pub(super) fn rewrite(
         payload.truncate(len);
         payload[at..to].copy_from_slice(&header);
     }
-    let new_end = finish_group(&mut payload, [slide, drawing, dg, group, original])?;
-    let at = offset(fdg) + wire::HEADER_LEN;
-    let at = if at >= end { at - end + new_end } else { at };
+    site.finish(&mut payload, [slide, drawing, dg, group, original])?;
+    let at = unique(&payload, &[DRAWING, DG, FDG])?.as_ptr() as usize - payload.as_ptr() as usize
+        + wire::HEADER_LEN;
     payload[at..at + 4].copy_from_slice(
         &count
             .checked_add_signed(delta)

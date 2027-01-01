@@ -648,7 +648,7 @@ pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 /// `dueDate` (string, read only): modernComment in pptx.
 pub const DUE_DATE: PropKey<Text> = PropKey::new("dueDate");
 
-/// `duplicateFrom` (int): slide in ppt.
+/// `duplicateFrom` (int): sheet, slide in ppt, xlsb.
 pub const DUPLICATE_FROM: PropKey<i64> = PropKey::new("duplicateFrom");
 
 /// `duration` (int): animation in pptx.
@@ -776,6 +776,9 @@ pub const FILL_RECT: PropKey<Text> = PropKey::new("fillRect");
 
 /// `filters` (string): pivottable in xls, xlsb, xlsx.
 pub const FILTERS: PropKey<Text> = PropKey::new("filters");
+
+/// `find` (string): sdt in docx.
+pub const FIND: PropKey<Text> = PropKey::new("find");
 
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
@@ -1437,7 +1440,7 @@ pub const OBJECTS: PropKey<i64> = PropKey::new("objects");
 /// `omml` (string): equation in doc, docx, ppt, pptx, xls, xlsx.
 pub const OMML: PropKey<Text> = PropKey::new("omml");
 
-/// `opacity` (number | string): picture, placeholder, shape, tc, watermark in docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `opacity` (number | string): picture, placeholder, shape, tc, watermark in doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
 /// `operator` (string): conditionalFormatting, dataValidation in ods, xls, xlsb, xlsx.
@@ -1743,7 +1746,7 @@ pub const RIGHT_TO_LEFT: PropKey<bool> = PropKey::new("rightToLeft");
 /// `role` (string, read only): axis in docx, odp, ods, pptx, xls, xlsb, xlsx.
 pub const ROLE: PropKey<Text> = PropKey::new("role");
 
-/// `rotation` (number | string): audio, chart, connector, group, media, model3d, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `rotation` (number | string): audio, chart, connector, group, media, model3d, ole, picture, placeholder, shape, table, textbox, video, watermark in doc, docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
 /// `roundedCorners` (bool): chart in docx, pptx, xlsb, xlsx.
@@ -11318,6 +11321,10 @@ pub mod sdt {
     /// Declared by docx.
     pub const EDITABLE: PropKey<bool> = PropKey::new("editable");
 
+    /// `find` (string), scoped to the `sdt` element.
+    /// Declared by docx.
+    pub const FIND: PropKey<Text> = PropKey::new("find");
+
     /// `format` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
@@ -12760,6 +12767,10 @@ pub mod sheet {
     /// `direction` (enum), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
+
+    /// `duplicateFrom` (int), scoped to the `sheet` element.
+    /// Declared by xlsb.
+    pub const DUPLICATE_FROM: PropKey<i64> = PropKey::new("duplicateFrom");
 
     /// `evenFooter` (string), scoped to the `sheet` element.
     /// Declared by xls.
@@ -15041,15 +15052,15 @@ pub mod watermark {
     use super::*;
 
     /// `color` (color), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const COLOR: PropKey<Text> = PropKey::new("color");
 
     /// `font` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `height` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const HEIGHT: PropKey<Text> = PropKey::new("height");
 
     /// `image` (string), scoped to the `watermark` element.
@@ -15057,23 +15068,23 @@ pub mod watermark {
     pub const IMAGE: PropKey<Text> = PropKey::new("image");
 
     /// `opacity` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
     /// `rotation` (number), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ROTATION: PropKey<i64> = PropKey::new("rotation");
 
     /// `size` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SIZE: PropKey<Text> = PropKey::new("size");
 
     /// `text` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `width` (string), scoped to the `watermark` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const WIDTH: PropKey<Text> = PropKey::new("width");
 }
 

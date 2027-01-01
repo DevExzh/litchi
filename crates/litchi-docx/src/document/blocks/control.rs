@@ -298,3 +298,27 @@ impl super::IndexedBlock {
         )
     }
 }
+
+// The paragraph index flattens custom XML, so direct sibling counts alone
+// do not give the visible control ordinal in a wrapped paragraph.
+impl super::BlockIndex {
+    pub(in crate::document) fn controls_before(
+        xml: &[u8],
+        scope: &[(Option<Vec<u8>>, Vec<u8>)],
+        offset: usize,
+    ) -> Result<usize> {
+        let index = super::index(
+            xml,
+            0,
+            scope,
+            super::ContainerRoot::Element {
+                names: &[b"p"],
+                properties: Some(b"pPr"),
+            },
+            super::RawPositions::Preserved,
+        )?;
+        Ok(index
+            .of_kind(super::BlockKind::ContentControl)
+            .partition_point(|&i| (index.entries[i as usize].start as usize) < offset))
+    }
+}

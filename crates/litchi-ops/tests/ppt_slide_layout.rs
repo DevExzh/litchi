@@ -1,6 +1,9 @@
 //! Layout and timing assignments through the binary PowerPoint facade.
 #![cfg(feature = "ppt")]
 
+#[path = "ppt_slide_layout/timing.rs"]
+mod timing;
+
 use litchi_ops::{Code, File, OpenOptions, SourceMode, props::wire_entries};
 
 const MASTERS: &[u8] =
@@ -126,16 +129,9 @@ fn missing_timing_is_inserted_once_with_effect_speed_and_automatic_advance() {
             .is_err()
         );
         assert!(edit.commit().unwrap().patch().is_noop());
-        assert_eq!(
-            source
-                .set(
-                    SLIDE,
-                    wire_entries(&["transitionSpeed=fast", "layout=titleBody"][..])
-                )
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedCapability
-        );
+        let plain = change(&source, &["transitionSpeed=fast", "layout=titleBody"]);
+        assert_eq!(prop(&plain, "transitionSpeed"), "fast");
+        assert_eq!(prop(&plain, "layoutType"), "titleBody");
         assert!(source.to_bytes().unwrap() == SHAPES);
     }
 }

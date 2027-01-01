@@ -261,6 +261,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                             | (
                                 "sheet",
                                 "direction"
+                                    | "duplicateFrom"
                                     | "printTitleRows"
                                     | "printTitleCols"
                                     | "password"
@@ -296,7 +297,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let sheet_add = (element.name() == "sheet"
                 && matches!(
                     property.name(),
-                    "name" | "hidden" | "visibility" | "tabColor" | "autoFilter"
+                    "name" | "hidden" | "visibility" | "duplicateFrom" | "tabColor" | "autoFilter"
                 ))
                 || (element.name() == "namedrange"
                     && matches!(property.name(), "name" | "ref" | "scope" | "comment"));

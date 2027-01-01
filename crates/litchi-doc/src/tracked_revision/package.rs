@@ -58,7 +58,9 @@ mod row_revision;
 mod story;
 mod styles;
 mod table;
+mod watermark;
 pub(crate) use styles::StyleUsers;
+pub(crate) use watermark::header_watermarks;
 
 pub(crate) use equation::ObjectFieldInsert;
 pub(crate) use properties::BookmarkRange;
@@ -300,12 +302,23 @@ fn picture_shape_id(block: &[u8]) -> Result<u32> {
     clippy::unwrap_used,
     reason = "main/header OfficeArt traversal is bounded and checked"
 )]
-struct MainDrawing<'data> {
+struct Drawing<'data> {
     bytes: &'data [u8],
     shapes: Vec<litchi_odraw::shape::Shape<'data>>,
 }
 
-fn main_drawing(dgg_info: &[u8]) -> Result<MainDrawing<'_>> {
+fn main_drawing(dgg_info: &[u8]) -> Result<Drawing<'_>> {
+    story_drawing(dgg_info, false)
+}
+
+fn story_drawing(dgg_info: &[u8], header: bool) -> Result<Drawing<'_>> {
+    let bytes = drawing_bytes(dgg_info, header)?;
+    let shapes = litchi_odraw::shape::parse(bytes, Default::default())
+        .map_err(|error| corrupted(format!("OfficeArt shapes are invalid: {error}")))?;
+    Ok(Drawing { bytes, shapes })
+}
+
+fn drawing_bytes(dgg_info: &[u8], header: bool) -> Result<&[u8]> {
     let (first, first_size) =
         litchi_odraw::Record::parse(dgg_info, 0, litchi_odraw::Limits::default())
             .map_err(|error| corrupted(format!("drawing-group root is invalid: {error}")))?;
@@ -315,8 +328,8 @@ fn main_drawing(dgg_info: &[u8]) -> Result<MainDrawing<'_>> {
         ));
     }
     let mut offset = first_size;
-    let mut main = None;
-    let mut header_seen = false;
+    let mut selected = None;
+    let mut seen = [false; 2];
     while offset < dgg_info.len() {
         let label = *dgg_info
             .get(offset)
@@ -343,28 +356,19 @@ fn main_drawing(dgg_info: &[u8]) -> Result<MainDrawing<'_>> {
         let drawing_bytes = dgg_info
             .get(record_offset..drawing_end)
             .ok_or_else(|| corrupted("OfficeArt drawing extends past DggInfo"))?;
-        let shapes = litchi_odraw::shape::parse(drawing_bytes, Default::default())
-            .map_err(|error| corrupted(format!("OfficeArt shapes are invalid: {error}")))?;
-        if label == 0 {
-            if main
-                .replace(MainDrawing {
-                    bytes: drawing_bytes,
-                    shapes,
-                })
-                .is_some()
-            {
-                return Err(corrupted(
-                    "OfficeArtContent contains more than one main-story drawing",
-                ));
-            }
-        } else if std::mem::replace(&mut header_seen, true) {
-            return Err(corrupted(
-                "OfficeArtContent contains more than one header drawing",
-            ));
+        if std::mem::replace(&mut seen[usize::from(label)], true) {
+            return Err(corrupted("duplicate OfficeArt drawing for a story"));
+        }
+        if label == u8::from(header) {
+            selected = Some(drawing_bytes);
+        } else if !header {
+            // Main-story picture edits also validate the shared store's header drawing.
+            litchi_odraw::shape::parse(drawing_bytes, Default::default())
+                .map_err(|error| corrupted(format!("OfficeArt shapes are invalid: {error}")))?;
         }
         offset = drawing_end;
     }
-    main.ok_or_else(|| corrupted("floating picture has no main-story OfficeArt drawing"))
+    selected.ok_or_else(|| corrupted("floating shape has no drawing for its story"))
 }
 
 #[deny(
