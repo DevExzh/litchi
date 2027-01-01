@@ -107,7 +107,7 @@ fn chart_reads_and_read_only_warnings_observe_the_batch_revision() {
             ItemResult::Read(read),
             ItemResult::Applied(item),
             ItemResult::Applied(_),
-        ] = &commit.value()[..]
+        ] = commit.value()
         else {
             panic!("expected read, warning and removal")
         };
