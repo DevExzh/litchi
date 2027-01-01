@@ -340,7 +340,7 @@ fn editing_an_old_nested_link_restores_visible_content() {
     assert_eq!(prop(&unlinked, FIRST, "bold").as_deref(), Some("true"));
 }
 #[test]
-fn conflicting_nested_and_field_edits_name_the_original_key() {
+fn nested_kerning_keeps_the_neighbouring_field() {
     use litchi_ops::{
         BatchItem, Props,
         batch::{Options, Unsupported},
@@ -349,10 +349,13 @@ fn conflicting_nested_and_field_edits_name_the_original_key() {
         r#"<style:style style:name="NoKern" style:family="text"><style:text-properties style:letter-kerning="false"/></style:style>"#,
         r#"<text:p><text:span>outer <text:span text:style-name="NoKern">inner</text:span></text:span><text:page-number>1</text:page-number></text:p>"#,
     );
-    for (target, key, v) in [
-        (FIRST, "KeRn", "1200"),
-        ("/slide[1]/shape[1]/p[1]/r[2]", "TeXt", "bad"),
-    ] {
+    let changed = file.set(FIRST, props! {Key::wire("KeRn")=>1200}).unwrap();
+    assert_eq!(
+        prop(&reopen(&changed), FIRST, "kern").as_deref(),
+        Some("1200")
+    );
+    for target in ["/slide[1]/shape[1]/p[1]/r[2]", P, super::BOX] {
+        let (key, v) = ("TeXt", "bad");
         for fields in [
             [(key, v), ("italic", "true")],
             [("italic", "true"), (key, v)],

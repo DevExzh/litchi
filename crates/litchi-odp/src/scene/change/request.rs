@@ -77,8 +77,9 @@ pub enum Change {
         properties: Vec<(super::super::TableAttribute, String)>,
     },
 
-    /// Replace a story with plain paragraphs (`\n` separates them), keeping
-    /// the first paragraph's style and list wrappers.
+    /// Replace a story with plain paragraphs separated by `\n`.
+    /// On a slide shape with a list each line keeps its paragraph's list
+    /// level and style. Extra lines use the last paragraph as a template.
     SetStoryText {
         /// The story.
         story: StoryRef,

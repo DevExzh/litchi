@@ -1726,7 +1726,7 @@ fn xml_space(element: &BytesStart<'_>) -> Result<Option<bool>> {
     Ok(None)
 }
 
-fn allocate_graph_uri(
+pub(super) fn allocate_graph_uri(
     source: &PackURI,
     reserved: &mut BTreeSet<String>,
     package: &litchi_opc::OpcPackage,
@@ -1834,7 +1834,7 @@ fn xml_error(_error: impl fmt::Display) -> Error {
     Error::Encoding("invalid drawing XML")
 }
 
-fn xdr(namespace: &ResolveResult<'_>) -> bool {
+pub(super) fn xdr(namespace: &ResolveResult<'_>) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == XDR || *value == STRICT_XDR)
 }
 

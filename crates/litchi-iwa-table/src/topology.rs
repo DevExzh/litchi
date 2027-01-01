@@ -1136,6 +1136,10 @@ fn plan<P: TableLeaf>(
 
     // Storage tiles.
     let (tiles, size) = tiles(store)?;
+    // A removed row can leave the last strip without a place in the grid.
+    let strips = u64::from(step.after.rows).div_ceil(size.max(1)).max(1);
+    let past_end = |key: u32| step.row_axis && u64::from(key) >= strips;
+    let mut dropped_tiles = Vec::new();
     for (key, tile) in tiles.iter().filter(|_| !cells_pending) {
         let (index, original) = message(working, *tile, &[TILE_MESSAGE_TYPE])?;
         let data = patched.get(tile).map_or(original, Vec::as_slice);
@@ -1150,6 +1154,14 @@ fn plan<P: TableLeaf>(
             storage::tile_columns(data, before.columns, step.edit)
         }
         .map_err(storage_fault)?;
+        if past_end(*key) {
+            if !repeated_bytes(rewritten.as_deref().unwrap_or(data), 5)?.is_empty() {
+                return Err(refuse(Unsupported::StorageLayout));
+            }
+            structure::reserve(&mut dropped_tiles, 1)?;
+            dropped_tiles.push(*tile);
+            continue;
+        }
         match rewritten {
             Some(rewritten) => push(*tile, index, rewritten, Vec::new())?,
             None if data != original => push(*tile, index, data.to_vec(), Vec::new())?,
@@ -1249,8 +1261,11 @@ fn plan<P: TableLeaf>(
             structure::put_varint(&new_model, number, u64::from(new))?
         };
     }
+    if !dropped_tiles.is_empty() {
+        new_model = structure::put_bytes(&new_model, 4, &without_strips(store, strips)?)?;
+    }
     if new_model != model {
-        push(target.model, model_index, new_model, Vec::new())?;
+        push(target.model, model_index, new_model, dropped_tiles.clone())?;
     }
 
     // The drawable's layout cache stays as it is: the application rebuilds a
@@ -1284,10 +1299,41 @@ fn plan<P: TableLeaf>(
     for rewrite in calculation.rewrites {
         push(rewrite.object, rewrite.message, rewrite.data, Vec::new())?;
     }
+    let mut removed = calculation.removed;
+    removed.extend(dropped_tiles);
     Ok(Planned {
         replacements,
-        removed: calculation.removed,
+        removed,
     })
+}
+
+/// A data store without the tiles, and their row-start entries, from strip
+/// `strips` on.
+fn without_strips(store: &[u8], strips: u64) -> Result<Vec<u8>, Error> {
+    let kept = |list: &[u8], number: u32| -> Result<Vec<u8>, Error> {
+        let mut entries = repeated_bytes(list, 1)?;
+        let mut fault = None;
+        entries.retain(|entry| match single_varint(entry, number) {
+            Ok(Some(strip)) => strip < strips,
+            Ok(None) => true,
+            Err(error) => {
+                fault.get_or_insert(error);
+                true
+            },
+        });
+        if let Some(fault) = fault {
+            return Err(fault.into());
+        }
+        let entries = entries.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>();
+        litchi_iwa_common::wire::rewrite_repeated_length_delimited_fields(list, 1, &entries)
+            .map_err(|error| structure::map_wire(&error).into())
+    };
+    let tiles = single_bytes(store, 3)?.ok_or(Error::InvalidSource)?;
+    let mut output = structure::put_bytes(store, 3, &kept(tiles, 1)?)?;
+    if let Some(tree) = single_bytes(store, 9)? {
+        output = structure::put_bytes(&output, 9, &kept(tree, 2)?)?;
+    }
+    Ok(output)
 }
 
 fn replace<P: TableLeaf>(

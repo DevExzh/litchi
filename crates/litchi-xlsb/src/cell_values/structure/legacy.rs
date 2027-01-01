@@ -80,7 +80,7 @@ impl Sheet {
                 if catalog::any_internal_range(book, &|first, last| first < *pos && *pos <= last) {
                     return Err(unsupported("saved sheet insertion expands a 3-D range"));
                 }
-                insert_sheet(book, *pos, name, *state)?;
+                insert_sheet(book, *pos, name, *state, None)?;
                 return Ok(true);
             },
             Self::Remove(positions) => {

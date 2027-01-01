@@ -2,7 +2,7 @@
 
 use super::{Change, Fragment, Planner, StoryRef, invalid, missing, properties_tag, unsupported};
 use crate::scene::{
-    Object, RunKind,
+    NestedStyle, Object, RunKind,
     markup::{StartTag, escape_attribute},
     styles::{StyleChanges, StylesInsertion, TextPropertyUpdate},
 };
@@ -35,13 +35,16 @@ enum Pointer {
 /// Keep first-use order for style names and locate repeated edits without
 /// rescanning the preceding paragraphs.
 #[derive(Default)]
-pub(super) struct Formats {
+pub(super) struct Formats<'a> {
+    /// Text replacement removes the old run's descendant spans.
+    pub(super) replaced: std::collections::HashSet<usize>,
     by_range: HashMap<Range<usize>, usize>,
-    ordered: Vec<Format>,
+    ordered: Vec<Format<'a>>,
 }
 
 /// The character formatting one node receives in a plan.
-struct Format {
+struct Format<'a> {
+    nested: &'a [NestedStyle],
     /// The start tag (or the wrapped range) of the node.
     range: Range<usize>,
     pointer: Pointer,
@@ -109,6 +112,7 @@ impl<'a> Planner<'a> {
         if run.is_some() && properties.attributes.iter().any(|(key, _)| key.paragraph()) {
             return Err(invalid("a run cannot hold ODP paragraph properties"));
         }
+        let mut nested = &[][..];
         let (range, pointer, family, base) = match run {
             None => (
                 paragraph.start_tag.clone(),
@@ -118,6 +122,7 @@ impl<'a> Planner<'a> {
             ),
             Some(run) => {
                 let selected = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
+                nested = &selected.nested_styles;
                 match selected.kind {
                     RunKind::Link => {
                         self.link_edit(selected)?;
@@ -153,6 +158,7 @@ impl<'a> Planner<'a> {
             .by_range
             .insert(range.clone(), formats.ordered.len());
         formats.ordered.push(Format {
+            nested,
             range,
             pointer,
             family,
@@ -169,7 +175,11 @@ impl<'a> Planner<'a> {
         changes: &[Change],
         unchanged: &mut Vec<usize>,
     ) -> Result<()> {
-        let formats = std::mem::take(&mut self.formats).ordered;
+        let Formats {
+            ordered: formats,
+            replaced,
+            ..
+        } = std::mem::take(&mut self.formats);
         let mut definitions = self
             .roles
             .take()
@@ -246,28 +256,52 @@ impl<'a> Planner<'a> {
                 .base
                 .as_deref()
                 .and_then(|name| styles.get(format.family, name));
-            if format.pointer == Pointer::StartTag
+            let unchanged = format.pointer == Pointer::StartTag
                 && base.is_some_and(|style| {
                     style.text.satisfies(&format.properties)
                         && format
                             .properties
                             .align
                             .is_none_or(|align| style.paragraph_align == Some(align))
-                })
-            {
+                });
+            if unchanged && format.nested.is_empty() {
                 continue;
             }
             let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
             let fo = self.prefix(self.scene.prefixes.fo.as_ref(), "XSL-FO")?;
             let text = self.text_prefix()?;
-            let definition = self.derive_format(
-                base,
-                format.family,
-                format.base.as_deref(),
-                &format.properties.changes(style, fo),
-                style,
-            )?;
-            let name = derived.intern(style, format.family, definition, &targets)?;
+            let changes = format.properties.changes(style, fo);
+            let outer = if unchanged {
+                None
+            } else {
+                let definition = self.derive_format(
+                    base,
+                    format.family,
+                    format.base.as_deref(),
+                    &changes,
+                    style,
+                )?;
+                Some(derived.intern(style, format.family, definition, &targets)?)
+            };
+            // A descendant can override even an already matching outer style.
+            let mut inner = Vec::new();
+            if !format.nested.is_empty() && !replaced.contains(&format.range.start) {
+                for nested in format.nested {
+                    let old = styles.get("text", &nested.name);
+                    let definition =
+                        self.derive_format(old, "text", Some(&nested.name), &changes, style)?;
+                    let name = derived.intern(style, "text", definition, &targets)?;
+                    if format.pointer == Pointer::Link {
+                        inner.push(NestedStyle {
+                            name,
+                            tag: nested.tag.clone(),
+                        });
+                    } else {
+                        self.tag(&nested.tag, format!("{text}:style-name"), Some(name));
+                    }
+                }
+            }
+            let Some(name) = outer else { continue };
             match format.pointer {
                 Pointer::StartTag => {
                     self.tag(
@@ -277,18 +311,6 @@ impl<'a> Planner<'a> {
                     );
                 },
                 Pointer::Link => {
-                    let run = self.links[&format.range.start].run;
-                    let mut inner = Vec::new();
-                    for old in &run.nested_styles {
-                        let definition = self.derive_format(
-                            styles.get("text", old),
-                            "text",
-                            Some(old),
-                            &format.properties.changes(style, fo),
-                            style,
-                        )?;
-                        inner.push(derived.intern(style, "text", definition, &targets)?);
-                    }
                     let edit = self
                         .links
                         .get_mut(&format.range.start)
