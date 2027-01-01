@@ -1367,16 +1367,20 @@ top-left cell. For example, `colspan=3` and `rowspan=2` cover six cells.
 The same rectangle can be set with `merge.right=2` and `merge.down=2`.
 The first counts neighbors to the right and the second counts rows including
 the first. Setting one span preserves the other. Set both spans to 1 on any
-cell in the rectangle to split it. PowerPoint displays the top-left cell. Formatting a
-covered cell changes that visible cell. Reads also show the visible format
+cell in the rectangle to split it. PowerPoint displays the top-left cell.
+Formatting a covered cell changes that visible cell. Reads show its format
 except for borders, which describe each physical edge. To replace the
 visible text, address the top-left cell directly. Each covered cell
 keeps its own text, which is visible again after a split. Inserting a row or
 column inside a merge expands it, and removing one shrinks it. Merges
-cannot overlap. Use `move` on a row or column to reorder it within its
-table. For example, `litchi move deck.pptx '/slide[1]/table[1]/tr[3]' --index 0`
-moves the third row to the top. Split any merge the move would break first. To change a merged border, set it on the table or split
+cannot overlap. To change a merged border, set it on the table or split
 the merged cell first.
+
+Use `move` to reorder rows or columns within a table. For example,
+`litchi move deck.pptx '/slide[1]/table[1]/tr[3]' --index 0` moves the third
+row to the top. A horizontal merge travels with its row, and a vertical
+merge travels with its column. If the move would separate merged cells,
+split them first.
 
 A cell can take replacement text together with its borders, wrapping,
 text direction and paragraph spacing. A cell border
