@@ -80,6 +80,19 @@ pass each format's source and semantic limits.
 The `litchi::pages`, `litchi::keynote` and `litchi::numbers` modules are the
 format crates, for format-specific reading and writing.
 
+## Moving and sizing Keynote objects
+
+Use `set` on a slide's `table`, `chart`, `group`, `connector` (straight
+line) or `video`. For example, setting `x=72pt`, `width=480pt` and
+`rotation=15` on `/slide[1]/table[1]` moves its left edge, scales the
+columns proportionally and rotates the table by 15 degrees. Setting
+`height` scales the rows. The position (`x`, `y`) and size describe
+the frame before rotation.
+
+Use `x` and `y` to move an `audio` control. It has no visible movie
+frame to resize or rotate. Move an attached connection line by moving
+its endpoints in Keynote. Unlock a locked object in Keynote first.
+
 ## Removing Keynote objects
 
 Use `remove` with a slide path such as `/slide[1]/table[1]`,

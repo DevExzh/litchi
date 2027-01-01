@@ -10,11 +10,11 @@
 
 mod cell;
 mod find;
-mod frame;
+pub(super) mod frame;
 mod removal;
 use cell::direct_cell;
 pub(crate) use find::find;
-use frame::{degrees, frame_of, points};
+use frame::{degrees, points};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -154,6 +154,8 @@ pub(super) struct Pending {
     texts: BTreeMap<Text, (Staged, usize)>,
     /// Frames to publish: (slide, drawable) → (frame, item).
     frames: BTreeMap<(usize, usize), (Geometry, usize)>,
+    /// Exact coordinates for slide objects whose frame is being edited.
+    originals: BTreeMap<usize, Box<[litchi_keynote::slide::drawable::Drawable]>>,
     /// Drawables to remove: (slide, drawable) → item.
     removals: BTreeMap<(usize, usize), usize>,
     /// New drawables, in order.
@@ -685,21 +687,15 @@ impl Pending {
                         })
                     })
             },
-            ("placeholder" | "shape" | "picture", "x" | "y" | "width" | "height" | "rotation") => {
+            (kind, _) if frame::supported(kind, key) => {
                 let (Some((pending, _)), Some(base)) =
-                    (self.frames.get(&(slide, drawable)), frame_of(node))
+                    (self.frames.get(&(slide, drawable)), frame::frame_of(node))
                 else {
                     return false;
                 };
-                let mut geometry = *pending;
-                let parsed = match key {
-                    "x" => points(value, "x", false).map(|v| geometry.x = v),
-                    "y" => points(value, "y", false).map(|v| geometry.y = v),
-                    "width" => points(value, "width", true).map(|v| geometry.width = v),
-                    "height" => points(value, "height", true).map(|v| geometry.height = v),
-                    _ => degrees(value).map(|v| geometry.rotation = Some(v)),
-                };
-                parsed.is_ok() && geometry == base && *pending != base
+                frame::updated(*pending, key, value).is_ok_and(|geometry| {
+                    frame::same(geometry, base) && !frame::same(*pending, base)
+                })
             },
             ("tc", _) => {
                 let [_, _, row, _] = item.leaf();
@@ -1001,7 +997,7 @@ impl Pending {
         index: usize,
     ) -> Result<bool> {
         let item = node.item();
-        let [slide, _, line, drawable] = item.leaf().map(|value| value as usize);
+        let [slide, _, line, _] = item.leaf().map(|value| value as usize);
         match (item.type_name(), key) {
             ("slide", "hidden") => {
                 let hidden = super::super::write::boolean(value, "hidden")?;
@@ -1046,35 +1042,8 @@ impl Pending {
                     ),
                 );
             },
-            ("placeholder" | "shape" | "picture", "x" | "y" | "width" | "height" | "rotation") => {
-                if drawable == NONE {
-                    return Err(refusal(
-                        Code::UnsupportedCapability,
-                        "this placeholder has no frame on its slide",
-                    )
-                    .with_property_wire(key.to_owned()));
-                }
-                let current = match self.frames.get(&(slide, drawable)) {
-                    Some((geometry, _)) => *geometry,
-                    None => frame_of(node).ok_or_else(|| {
-                        refusal(Code::UnsupportedCapability, "the drawable records no frame")
-                            .with_property_wire(key.to_owned())
-                    })?,
-                };
-                let mut geometry = current;
-                match key {
-                    "x" => geometry.x = points(value, "x", false)?,
-                    "y" => geometry.y = points(value, "y", false)?,
-                    "width" => geometry.width = points(value, "width", true)?,
-                    "height" => geometry.height = points(value, "height", true)?,
-                    _ => geometry.rotation = Some(degrees(value)?),
-                }
-                // Coordinates are rounded to EMUs in a view. Do not feed
-                // an unchanged frame through a second conversion.
-                if geometry == current {
-                    return Ok(false);
-                }
-                self.frames.insert((slide, drawable), (geometry, index));
+            (kind, _) if frame::supported(kind, key) => {
+                return self.stage_frame(file, node, key, value, index);
             },
             ("run", "bold" | "italic" | "underline" | "size" | "color" | "font.latin") => {
                 if let Some(current) = item.value(key)
@@ -1175,7 +1144,12 @@ impl Pending {
                         DrawableSelector::index(*drawable),
                         *geometry,
                     )
-                    .map_err(at(*index))?;
+                    .map_err(|error| {
+                        (
+                            self.frame_error(error, *slide, *drawable, *geometry),
+                            Some(*index),
+                        )
+                    })?;
                 }
                 for (text, value, index) in &drawable_texts {
                     edit.set_text(
@@ -1364,6 +1338,7 @@ impl Pending {
             push(chain, commit.into_package(), Patch::Skip(patch));
         }
         self.frames.clear();
+        self.originals.clear();
         self.removals.clear();
         self.styles.clear();
         self.cells.clear();

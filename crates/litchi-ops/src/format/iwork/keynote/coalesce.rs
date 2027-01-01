@@ -29,13 +29,9 @@ use crate::{Placement, Result};
 fn coalescible(kind: &str, key: &str) -> bool {
     matches!(
         (kind, key),
-        ("slide", "hidden")
-            | ("placeholder" | "notes" | "shape" | "paragraph", "text")
-            | (
-                "placeholder" | "shape" | "picture",
-                "x" | "y" | "width" | "height" | "rotation"
-            )
-    )
+        ("slide", "hidden") | ("placeholder" | "notes" | "shape" | "paragraph", "text")
+    ) || (super::write::frame::supported(kind, key)
+        && !matches!((kind, key), ("audio", "width" | "height" | "rotation")))
 }
 
 /// The tree item a set of `props` on `target` stages, when a run can stage

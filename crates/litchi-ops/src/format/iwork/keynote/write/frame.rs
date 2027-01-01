@@ -2,6 +2,7 @@
 
 use super::{Code, Geometry, Node, PropValue, Result, Scalar, ValueType, refusal};
 use crate::value::LengthSpec;
+use litchi_keynote::slide::drawable::{Error, Refusal, Unsupported};
 
 /// The value of a length key in points; `null` is refused.
 pub(super) fn points(value: &PropValue<'_>, key: &'static str, extent: bool) -> Result<f32> {
@@ -23,7 +24,10 @@ pub(super) fn points(value: &PropValue<'_>, key: &'static str, extent: bool) -> 
                 .with_property_wire(key.to_owned())
         })?;
     let points = points as f32;
-    if !points.is_finite() || (extent && points <= 0.0) {
+    if !points.is_finite()
+        || (extent && points <= 0.0)
+        || (matches!(key, "width" | "height") && points < 0.0)
+    {
         return Err(refusal(
             Code::InvalidValue,
             "a frame needs finite coordinates and a positive size",
@@ -70,9 +74,168 @@ pub(super) fn frame_of(node: &Node<'_>) -> Option<Geometry> {
         length("height")?,
     );
     if let Some(crate::node::Value::Number(rotation)) = item.value("rotation") {
-        {
-            geometry = geometry.with_rotation(*rotation as f32);
-        }
+        geometry = geometry.with_rotation(*rotation as f32);
     }
     Some(geometry)
+}
+
+pub(in crate::format::iwork::keynote) fn supported(kind: &str, key: &str) -> bool {
+    matches!(key, "x" | "y" | "width" | "height" | "rotation")
+        && matches!(
+            kind,
+            "placeholder"
+                | "shape"
+                | "picture"
+                | "connector"
+                | "video"
+                | "audio"
+                | "table"
+                | "chart"
+                | "group"
+        )
+}
+
+pub(super) fn updated(mut frame: Geometry, key: &str, value: &PropValue<'_>) -> Result<Geometry> {
+    match key {
+        "x" => frame.x = points(value, "x", false)?,
+        "y" => frame.y = points(value, "y", false)?,
+        "width" => frame.width = points(value, "width", frame.width != 0.0)?,
+        "height" => frame.height = points(value, "height", frame.height != 0.0)?,
+        _ => frame.rotation = Some(degrees(value)?),
+    }
+    Ok(frame)
+}
+
+pub(super) fn same(a: Geometry, b: Geometry) -> bool {
+    use super::super::emu;
+    a.rotation == b.rotation
+        && emu(a.x) == emu(b.x)
+        && emu(a.y) == emu(b.y)
+        && emu(a.width) == emu(b.width)
+        && emu(a.height) == emu(b.height)
+}
+
+impl super::Pending {
+    pub(super) fn stage_frame(
+        &mut self,
+        file: &super::Iwork,
+        node: &Node<'_>,
+        key: &str,
+        value: &PropValue<'_>,
+        index: usize,
+    ) -> Result<bool> {
+        let item = node.item();
+        let [slide, _, _, drawable] = item.leaf().map(|v| v as usize);
+        let unsupported = |message| {
+            refusal(Code::UnsupportedProperty, message).with_property_wire(key.to_owned())
+        };
+        let legacy = matches!(item.type_name(), "placeholder" | "shape" | "picture");
+        let (original, locked) = if legacy {
+            if drawable == super::NONE {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "this placeholder has no frame on its slide",
+                )
+                .with_property_wire(key.to_owned()));
+            }
+            (
+                frame_of(node).ok_or_else(|| {
+                    refusal(Code::UnsupportedCapability, "the drawable records no frame")
+                        .with_property_wire(key.to_owned())
+                })?,
+                false,
+            )
+        } else {
+            // Public lengths round to EMUs. Keep the exact binary32 values
+            // for every component the caller leaves alone.
+            let list = match self.originals.entry(slide) {
+                std::collections::btree_map::Entry::Occupied(list) => list.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let package = file
+                        .keynote()
+                        .ok_or_else(|| refusal(Code::InternalError, "missing Keynote package"))?;
+                    entry.insert(
+                        package
+                            .slide_drawable_list(super::SlideSelector::index(slide))
+                            .map_err(|e| super::failure(super::LeafError::KeynoteDrawables(e)))?,
+                    )
+                },
+            };
+            let object = list
+                .get(drawable)
+                .ok_or_else(|| refusal(Code::PathNotFound, "missing slide object"))?;
+            let frame = object
+                .geometry()
+                .ok_or_else(|| unsupported("this object has no frame to change in Keynote"))?;
+            (frame, object.is_locked())
+        };
+        let current = self
+            .frames
+            .get(&(slide, drawable))
+            .map_or(original, |(frame, _)| *frame);
+        let next = updated(current, key, value)?;
+        if next == current || (!legacy && same(next, current)) {
+            return Ok(false);
+        }
+        if locked {
+            return Err(unsupported(
+                "unlock the object in Keynote before changing its frame",
+            ));
+        }
+        if item.type_name() == "audio" && !matches!(key, "x" | "y") {
+            return Err(unsupported(
+                "audio controls have no visible frame to resize or rotate, use x or y to move them",
+            ));
+        }
+        self.frames.insert((slide, drawable), (next, index));
+        Ok(true)
+    }
+
+    pub(super) fn frame_error(
+        &self,
+        error: Error,
+        slide: usize,
+        drawable: usize,
+        target: Geometry,
+    ) -> crate::Error {
+        let Error::Refused(Refusal::Unsupported { reason }) = error else {
+            return super::failure(super::LeafError::KeynoteDrawables(error));
+        };
+        let Some(before) = self
+            .originals
+            .get(&slide)
+            .and_then(|list| list.get(drawable))
+            .and_then(|d| d.geometry())
+        else {
+            return super::failure(super::LeafError::KeynoteDrawables(error));
+        };
+        let (message, key) = match reason {
+            Unsupported::TableStorage => (
+                "this table shares its grid with another object, separate the tables in Keynote before resizing",
+                if before.width != target.width {
+                    "width"
+                } else {
+                    "height"
+                },
+            ),
+            Unsupported::Kind {
+                kind: litchi_keynote::slide::drawable::Kind::Line,
+            } => (
+                "move the objects at the ends of the connection line in Keynote",
+                if before.x != target.x {
+                    "x"
+                } else if before.y != target.y {
+                    "y"
+                } else if before.width != target.width {
+                    "width"
+                } else if before.height != target.height {
+                    "height"
+                } else {
+                    "rotation"
+                },
+            ),
+            _ => return super::failure(super::LeafError::KeynoteDrawables(error)),
+        };
+        refusal(Code::UnsupportedProperty, message).with_property_wire(key)
+    }
 }

@@ -1,0 +1,173 @@
+//! Keynote slide frames, independent of the object's position in stacking order.
+
+#![cfg(feature = "keynote")]
+
+use litchi_ops::{BatchItem, BatchMode, File, ItemResult, Key, NewNode, Props, open_bytes};
+
+fn fixture(name: &str) -> File {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/iwork/keynote")
+        .join(name);
+    open_bytes(std::fs::read(path).unwrap()).unwrap()
+}
+
+fn frame(file: &File, path: &str) -> Vec<String> {
+    let node = file.get(path).unwrap();
+    node.view()
+        .format()
+        .unwrap()
+        .into_iter()
+        .filter(|p| matches!(p.key(), "x" | "y" | "width" | "height" | "rotation"))
+        .map(|p| p.to_string())
+        .collect()
+}
+
+fn values() -> Props<'static> {
+    Props::new()
+        .with(Key::wire("x"), "23pt")
+        .with(Key::wire("y"), "-31pt")
+        .with(Key::wire("width"), "456pt")
+        .with(Key::wire("height"), "215pt")
+        .with(Key::wire("rotation"), 12.5)
+}
+
+#[test]
+fn slide_frames_reopen_and_undo_exactly() {
+    for (source, kind) in [
+        ("slide-table-read-native.key", "table"),
+        ("chart-data-native.key", "chart"),
+        ("slide-movie-geometry-source-native.key", "video"),
+        ("../../unified-ops/acceptance-fixtures/shapes.key", "group"),
+        (
+            "../../unified-ops/acceptance-fixtures/shapes.key",
+            "connector",
+        ),
+    ] {
+        let file = fixture(source);
+        let path = format!("/slide[1]/{kind}[1]");
+        let before = file.to_bytes().unwrap();
+        let commit = file.edit(|tx| tx.set(path.as_str(), values())).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let result = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(
+            frame(&result, &path),
+            ["23pt", "-31pt", "456pt", "215pt", "12.5"],
+            "{path}"
+        );
+        assert_eq!(
+            result
+                .set(path.as_str(), values())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    }
+}
+
+#[test]
+fn added_table_and_staged_frame_values() {
+    let original = fixture("slide-table-read-native.key");
+    let file = original
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "A,B;C,D"),
+        )
+        .unwrap()
+        .file;
+    let path = "/slide[1]/table[2]";
+    let keys = ["x", "y", "width", "height", "rotation"];
+    let initial = frame(&file, path);
+    let mut restore = Props::new();
+    for (key, value) in keys.into_iter().zip(&initial) {
+        restore = restore.with(Key::wire(key), value.as_str());
+    }
+    let mut first = BatchItem::new("set");
+    first.path = Some(path.into());
+    first.props = Some(values());
+    let mut last = first.clone();
+    last.props = Some(restore);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch([first.clone(), last.clone()], mode).unwrap();
+        assert!(
+            commit
+                .value()
+                .iter()
+                .all(|result| matches!(result, ItemResult::Applied(_)))
+        );
+        let reopened = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(frame(&reopened, path), initial);
+        assert_eq!(
+            frame(&reopened, "/slide[1]/table[1]"),
+            frame(&original, "/slide[1]/table[1]")
+        );
+    }
+}
+
+#[test]
+fn width_resizes_only_the_columns() {
+    use litchi_keynote::slide::table::dimension::{Dimension, Size};
+    let file = fixture("slide-table-read-native.key");
+    let edited = file
+        .set(
+            "/slide[1]/table[1]",
+            Props::new().with(Key::wire("width"), "800pt"),
+        )
+        .unwrap();
+    let deck = litchi_keynote::Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+    let size = |axis| {
+        deck.slide_table_dimension_size(litchi_keynote::SlideSelector::index(0), 0usize, axis)
+            .unwrap()
+    };
+    assert_eq!(size(Dimension::Row(0)), Size::points(129.8).unwrap());
+    for column in 0..4 {
+        assert_eq!(
+            size(Dimension::Column(column)),
+            Size::points(200.0).unwrap()
+        );
+    }
+}
+
+#[test]
+fn audio_moves_without_resizing_or_moving_its_neighbor() {
+    let path = "/slide[1]/audio[1]";
+    let neighbor = "/slide[1]/audio[2]";
+    let source = fixture("media-comments-baseline-native.key");
+    let reference = fixture("media-audio-position-focused-native.key");
+    let result = source
+        .set(
+            path,
+            Props::new()
+                .with(Key::wire("y"), "456.5pt")
+                .with(Key::wire("x"), "123.25pt"),
+        )
+        .unwrap();
+    let reopened = open_bytes(result.to_bytes().unwrap()).unwrap();
+    assert_eq!(frame(&reopened, path), frame(&reference, path));
+    assert_eq!(frame(&reopened, neighbor), frame(&source, neighbor));
+    let expected = source.to_bytes().unwrap();
+    for order in [true, false] {
+        let mut props = Props::new();
+        if order {
+            props = props.with(Key::wire("x"), "10pt");
+        }
+        props = props.with(Key::wire("width"), "30pt");
+        if !order {
+            props = props.with(Key::wire("x"), "10pt");
+        }
+        let error = source.set(path, props).unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("width"));
+        assert_eq!(source.to_bytes().unwrap(), expected);
+    }
+}
