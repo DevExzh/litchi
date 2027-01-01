@@ -3,9 +3,8 @@
 use super::super::{Commit, Working, shape_batch::Remaining};
 use super::{Edit, change_jumps, jump_ids, rt};
 use crate::opened::{remove_plan, sections, xml};
-use crate::parts::PartNameKey;
 use crate::presentation::owned_parts;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 impl Edit {
     /// Try removing current slide ordinals in command order on a fresh edit.
@@ -91,12 +90,11 @@ impl Edit {
         for part in owned.parts() {
             room = room.checked_sub(package.get_part(part).ok()?.blob().len())?;
         }
-        let index: HashMap<_, _> = self
-            .slides
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (PartNameKey::from(&s.part_name), i))
-            .collect();
+        let key = |name: &litchi_opc::PackURI| name.as_str().to_ascii_lowercase();
+        let mut index = BTreeMap::new();
+        for (i, s) in self.slides.iter().enumerate() {
+            index.insert(key(&s.part_name), i);
+        }
         let mut incoming = vec![Vec::new(); self.slides.len()];
         let mut owners = 0;
         for part in std::iter::once(None).chain(package.iter_parts().map(Some)) {
@@ -108,7 +106,7 @@ impl Edit {
                     return None;
                 }
                 let target = rel.target_partname().ok()?;
-                let Some(&to) = index.get(&PartNameKey::from(&target)) else {
+                let Some(&to) = index.get(&key(&target)) else {
                     // Never lose a jump whose destination could not be resolved.
                     if crate::parts::is_relationship_type(rel.reltype(), rt::SLIDE, "slide") {
                         return None;
@@ -124,7 +122,7 @@ impl Edit {
                 }
                 if from == root && rel.r_id() == self.slides[to].relationship_id {
                     owners += 1;
-                } else if let Some(&sender) = index.get(&PartNameKey::from(from)) {
+                } else if let Some(&sender) = index.get(&key(from)) {
                     if !selected[sender] && !charged {
                         room = room.checked_sub(package.get_part(from).ok()?.blob().len())?;
                         charged = true;
@@ -202,8 +200,8 @@ impl Edit {
         if self.working.remove_parts(&deleted) != deleted.len() {
             return None;
         }
-        self.slides
-            .retain(|s| !ids.contains(s.relationship_id.as_str()));
+        let mut removed = selected.iter();
+        self.slides.retain(|_| removed.next() == Some(&false));
         Some((self.commit().ok()?, warnings))
     }
 }

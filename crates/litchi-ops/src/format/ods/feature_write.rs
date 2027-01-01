@@ -16,6 +16,7 @@
 mod admission;
 use admission::indexed;
 mod drawings;
+mod flat;
 mod placement;
 pub(super) use drawings::drawing_plan;
 use drawings::{add_drawing, set_drawing};
@@ -370,8 +371,10 @@ pub(super) fn try_set(
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
         Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)
             .map_err(|e| placement::spelled(e, props))?,
-        Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
-        Kind::DataValidation => set_validation(file, sheet, feature, props, limits)?,
+        Kind::Cf => set_cf(file, sheet, feature, props, limits)
+            .map_err(|e| flat::blocked(file, props, e))?,
+        Kind::DataValidation => set_validation(file, sheet, feature, props, limits)
+            .map_err(|e| flat::blocked(file, props, e))?,
         Kind::Autofilter => set_autofilter(file, sheet, feature, props, limits)?,
         _ => set_break(file, sheet, feature, props, limits)?,
     }))
@@ -1548,6 +1551,7 @@ fn set_cf(
             "the conditional-format rule is not one the unified layer authors",
         )
     })?;
+    flat::condition(file, &state, &request, props)?;
     state.apply(&request, false)?;
     let mut style = current.style.clone();
     if !request.style.is_empty() {
@@ -1573,8 +1577,11 @@ fn set_cf(
     let index = feature.index as usize;
     publish(file, limits, |edit| {
         if kept && style == current.style {
-            return edit.reconcile_sheet_maps(&name).map_err(native);
+            return edit
+                .reconcile_format_maps(&name, file.flat_bytes().map(|_| index))
+                .map_err(native);
         }
+        flat::format(file, &name, index, current, props)?;
         edit.set_sheet_format(&name, index, format, &style)
             .map_err(native)
     })
@@ -1849,6 +1856,7 @@ fn add_validation(
         error: None,
     };
     state.apply(props, Operation::Add)?;
+    flat::validation(file, &state, props)?;
     let key = named.map_or("ref", |(key, _)| key.as_str());
     let existing = features::list(file, parent.sheet, Kind::DataValidation)
         .map_err(|e| e.with_property_wire(key))?;
@@ -1893,6 +1901,7 @@ fn set_validation(
     let mut state = DvState::of(current);
     let held = state.leaf().ok();
     state.apply(props, Operation::Set)?;
+    flat::validation(file, &state, props)?;
     let index = feature.index as usize;
     let existing = features::list(file, sheet, Kind::DataValidation)?;
     if existing.iter().any(|other| {
@@ -1910,6 +1919,9 @@ fn set_validation(
     }
     let mut spec = state.leaf()?;
     let same = held.as_ref() == Some(&spec);
+    if let Some(before) = &held {
+        flat::messages(file, current, before, &spec, props)?;
+    }
     if held.is_some_and(|held| held.condition == spec.condition) {
         // It keeps its spelling.
         spec.condition.clone_from(&current.condition);

@@ -146,7 +146,10 @@ impl Scanner<'_> {
                 run.children = run.children.saturating_add(1);
             }
             if let Some(name) = style {
-                run.inline_styles.push(name);
+                run.inline_styles.push(crate::scene::NestedStyle {
+                    name,
+                    tag: start..end,
+                });
             }
         }
         if control {

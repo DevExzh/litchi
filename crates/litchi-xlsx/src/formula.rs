@@ -52,6 +52,26 @@ impl Formula {
         })
     }
 
+    /// Copy an expression to another cell, translating relative references.
+    ///
+    /// The result is an ordinary scalar formula without a cached value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the translated expression exceeds Excel's formula limits.
+    pub fn translated(&self, from: Address, to: Address) -> Result<Self> {
+        if from == to {
+            return Self::new(self.text());
+        }
+        Self::new(shared::translate_formula(
+            self.text(),
+            from.row().get(),
+            from.column().get(),
+            to.row().get(),
+            to.column().get(),
+        ))
+    }
+
     pub(crate) fn parsed(text: String, kind: Kind, cached: Option<Cache>) -> Self {
         Self {
             text: text.into_boxed_str(),

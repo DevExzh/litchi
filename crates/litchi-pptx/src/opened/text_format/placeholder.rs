@@ -33,38 +33,33 @@ pub(in crate::opened) fn defaults(
     let family = placeholder_family(ph.kind().unwrap_or("obj"));
     let levels = if family == "body" { 9 } else { 1 };
     props.strict = strict_part(xml)?;
-    let mut splices = Splices::new();
     let owner = root(xml)?;
-    let master = owner.local(xml) == b"sldMaster";
+    let shape = selected.common().span()?.range(xml.len())?;
+    // A list style on the master placeholder itself overrides the master's
+    // text styles, so the formatting has to go there to reach the slides.
+    let own = memchr::memmem::find_iter(&xml[shape.clone()], b"lvl")
+        .any(|at| xml[shape.start + at..shape.end].get(4..7) == Some(b"pPr"));
     let style = match family {
-        "title" => Some("titleStyle"),
-        "body" => Some("bodyStyle"),
-        _ => None,
+        "title" => "titleStyle",
+        "body" => "bodyStyle",
+        _ => "",
     };
-    if master && let Some(style) = style {
-        let updated = update(
-            &xml[owner.span.clone()],
-            &NamespaceResolver::default(),
-            &["txStyles", style],
-            levels,
-            &props,
-        )?;
-        splices.replace(owner.span, updated);
+    let (span, scope, path) = if owner.local(xml) == b"sldMaster" && !style.is_empty() && !own {
+        (
+            owner.span,
+            NamespaceResolver::default(),
+            ["txStyles", style],
+        )
     } else {
         // Layouts and e.g. footer placeholders have their own list style.
         // Changing otherStyle would also change unrelated text boxes.
-        let span = selected.common().span()?.range(xml.len())?;
         let scope =
             crate::table::shape::navigation_scope(xml, selected.common().namespace_offset())?;
-        let updated = update(
-            &xml[span.clone()],
-            &scope,
-            &["txBody", "lstStyle"],
-            levels,
-            &props,
-        )?;
-        splices.replace(span, updated);
-    }
+        (shape, scope, ["txBody", "lstStyle"])
+    };
+    let updated = update(&xml[span.clone()], &scope, &path, levels, &props)?;
+    let mut splices = Splices::new();
+    splices.replace(span, updated);
     let result = splices.apply(xml)?;
     if result.len() > limits.output_bytes() {
         return Err(crate::Error::Limit {
@@ -76,8 +71,8 @@ pub(in crate::opened) fn defaults(
     Ok((result != xml).then_some(result))
 }
 
-// Descend through the two schema slots, retaining unknown siblings and
-// creating absent containers in schema order.
+// Descend through the schema slots, retaining unknown siblings and creating
+// absent containers in schema order. The path ends at the list style.
 fn update(
     xml: &[u8],
     inherited: &NamespaceResolver,
@@ -85,12 +80,17 @@ fn update(
     levels: u8,
     props: &TextProperties<'_>,
 ) -> Result<Vec<u8>> {
+    let Some((&name, rest)) = path.split_first() else {
+        let mut list = xml.to_vec();
+        for level in 1..=levels {
+            list = update(&list, inherited, &[&format!("lvl{level}pPr")], 0, props)?;
+        }
+        return Ok(list);
+    };
     let node = root(xml)?;
     let scope = element_scope(xml, &node, inherited)?;
-    let Some((&name, rest)) = path.split_first() else {
-        return list(xml, &scope, levels, props);
-    };
-    let drawing = matches!(name, "lstStyle" | "defRPr");
+    let level = name.starts_with("lvl");
+    let drawing = level || matches!(name, "lstStyle" | "defRPr");
     let kids = guard::filter_consumed(
         xml,
         &node,
@@ -104,15 +104,28 @@ fn update(
     let before = if let Some(existing) = current {
         &xml[existing.span.clone()]
     } else {
-        empty = if name == "lstStyle" {
-            format!(r#"<a:lstStyle xmlns:a="{}"/>"#, dml(props)).into_bytes()
+        empty = if level || name == "lstStyle" {
+            let dml = if props.strict {
+                STRICT_DML_NAMESPACE
+            } else {
+                DML_NAMESPACE
+            };
+            format!(r#"<a:{name} xmlns:a="{dml}"/>"#).into_bytes()
         } else {
             let tag = super::qualified(node.prefix(xml), name);
             [b"<", tag.as_slice(), b"/>"].concat()
         };
         &empty
     };
-    let bytes = if name == "defRPr" {
+    let bytes = if level {
+        let prefix = root(before)?.prefix(before);
+        let after = paragraph_format::rewrite(before, prefix, props, Some(&scope))?;
+        if props.has_run_properties() {
+            update(&after, &scope, &["defRPr"], 0, props)?
+        } else {
+            after
+        }
+    } else if name == "defRPr" {
         super::rewrite_scoped_rpr(before, node.prefix(xml), props, Some(&scope))?
     } else {
         update(before, &scope, rest, levels, props)?
@@ -130,67 +143,10 @@ fn update(
         let next = kids.iter().find(|n| match n.local(xml) {
             b"extLst" | b"otherStyle" | b"p" => true,
             b"bodyStyle" => name == "titleStyle",
+            [b'l', b'v', b'l', digit, b'p', b'P', b'r'] => level && *digit > name.as_bytes()[3],
             _ => false,
         });
         changes.insert(next.map_or(node.close_start, |n| n.span.start), bytes);
     }
     changes.apply(xml)
-}
-
-fn dml(props: &TextProperties<'_>) -> &'static str {
-    if props.strict {
-        STRICT_DML_NAMESPACE
-    } else {
-        DML_NAMESPACE
-    }
-}
-
-fn list(
-    xml: &[u8],
-    scope: &NamespaceResolver,
-    levels: u8,
-    props: &TextProperties<'_>,
-) -> Result<Vec<u8>> {
-    let node = root(xml)?;
-    let kids = children(xml, &node)?;
-    let mut changes = Splices::new();
-    for level in 1..=levels {
-        let name = format!("lvl{level}pPr");
-        let visible = guard::filter_scoped(
-            xml,
-            &node,
-            &kids,
-            Some(scope),
-            Drawing,
-            guard::Consumed::Only(&[name.as_bytes()]),
-        )?;
-        let current = child(xml, &visible, name.as_bytes());
-        let empty = format!(r#"<a:{name} xmlns:a="{}"/>"#, dml(props));
-        let before = current.map_or(empty.as_bytes(), |n| &xml[n.span.clone()]);
-        let prefix = root(before)?.prefix(before);
-        let after = paragraph_format::rewrite(before, prefix, props, Some(scope))?;
-        let after = if props.has_run_properties() {
-            update(&after, scope, &["defRPr"], levels, props)?
-        } else {
-            after
-        };
-        if before == after {
-            continue;
-        }
-        if let Some(old) = current {
-            changes.replace(old.span.clone(), after);
-        } else {
-            let next = visible.iter().find(|n| match n.local(xml) {
-                [b'l', b'v', b'l', digit, b'p', b'P', b'r'] => *digit > b'0' + level,
-                b"extLst" => true,
-                _ => false,
-            });
-            changes.insert(next.map_or(node.close_start, |n| n.span.start), after);
-        }
-    }
-    if node.empty && !changes.0.is_empty() {
-        expand_and_insert(xml, &node, &changes, Vec::new())
-    } else {
-        changes.apply(xml)
-    }
 }

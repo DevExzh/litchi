@@ -110,7 +110,7 @@ impl Pptx {
                 })
                 .collect();
             if let Some((mut commit, warnings)) = self.remove_linked_slides(&slides, limits) {
-                commit.warnings = warnings.into_iter().flatten().collect();
+                commit.warnings = warnings.concat().into();
                 return Ok(commit);
             }
         }

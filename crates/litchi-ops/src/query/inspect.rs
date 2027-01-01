@@ -70,6 +70,17 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
     /// The element kind of `node`.
     fn kind(&self, node: &Self::Node) -> Self::Kind;
 
+    /// Does this alternative select from the part containing the node?
+    /// A union can visit more parts than one of its alternatives would.
+    fn in_alternative(
+        &self,
+        _node: &Self::Node,
+        _plan: &super::Plan<'_>,
+        _chain: &super::plan::Chain,
+    ) -> bool {
+        true
+    }
+
     /// The OfficeCLI `type` of `node` (`paragraph`, `title`, `textbox`), the
     /// value of a selector's `type` key.
     fn type_name(&self, node: &Self::Node) -> &'static str;
@@ -259,6 +270,15 @@ impl<'f, N: Inspect<'f>> Inspect<'f> for &N {
 
     fn kind(&self, node: &Self::Node) -> Self::Kind {
         (**self).kind(node)
+    }
+
+    fn in_alternative(
+        &self,
+        node: &Self::Node,
+        plan: &super::Plan<'_>,
+        chain: &super::plan::Chain,
+    ) -> bool {
+        (**self).in_alternative(node, plan, chain)
     }
 
     fn is_placeholder(&self, node: &Self::Node) -> bool {

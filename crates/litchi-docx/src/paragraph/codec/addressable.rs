@@ -170,9 +170,37 @@ impl Paragraph {
         &self,
         before: Option<litchi_core::Position>,
     ) -> Result<litchi_core::Position> {
+        self.run_anchor_ordinal(before.into())
+    }
+
+    /// Count visible runs before the physical insertion point. For an
+    /// `After` anchor, include the base and guide runs inside a ruby run.
+    ///
+    /// # Errors
+    /// Returns the same XML and resource errors as [`Self::addressable_runs`].
+    #[doc(hidden)]
+    pub fn run_anchor_ordinal(
+        &self,
+        anchor: crate::document::RunAnchor,
+    ) -> Result<litchi_core::Position> {
+        use crate::document::RunAnchor;
         let candidates = self.run_candidates::<true>(EditKind::Format)?;
-        let count = candidates.iter()
-            .take_while(|candidate| !matches!(candidate.location, Some(RunLocation::Direct(at)) if Some(at) == before))
+        let at = match anchor {
+            RunAnchor::End => None,
+            RunAnchor::Before(run) | RunAnchor::After(run) => candidates
+                .iter()
+                .find(|c| c.location == Some(RunLocation::Direct(run)))
+                .map(|c| {
+                    if matches!(anchor, RunAnchor::After(_)) {
+                        c.end
+                    } else {
+                        c.start
+                    }
+                }),
+        };
+        let count = candidates
+            .iter()
+            .take_while(|candidate| at.is_none_or(|edge| candidate.start < edge))
             .filter(|candidate| candidate.addressable)
             .count();
         Ok(litchi_core::Position::new(count))
