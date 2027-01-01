@@ -328,7 +328,7 @@ fn step_warning(edit: &Edit) -> Option<Error> {
     }
 
     #[cfg(feature = "rtf")]
-    if let Some(warning) = edit.bookmark_warning() {
+    if let Some(warning) = edit.edit_warning() {
         return Some(warning.clone());
     }
 

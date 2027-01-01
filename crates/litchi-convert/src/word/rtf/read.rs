@@ -559,7 +559,9 @@ pub(super) fn lower(
             unsupported(rec, Category::Images)?;
             continue;
         };
-        let picture = picture::collect(pic, &mut doc.images, rec, budget)?;
+        let Some(picture) = picture::collect(pic, &mut doc.images, target, rec, budget)? else {
+            continue;
+        };
         push_event(
             &mut events,
             (
@@ -1651,8 +1653,8 @@ fn table(
                     }
                     if !source.picture_is_alternate(pic.index)
                         && let Some(data) = source.pictures().get(pic.index)
+                        && let Some(picture) = picture::collect(data, images, target, rec, budget)?
                     {
-                        let picture = picture::collect(data, images, rec, budget)?;
                         push_event(
                             &mut events,
                             (pic.position, Event::Inline(picture.inline())),
