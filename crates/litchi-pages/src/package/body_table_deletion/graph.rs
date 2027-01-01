@@ -370,10 +370,7 @@ fn retain_externally_referenced_storage(
         // Keep them and their dependencies after their last comment goes.
         if externally_referenced.contains(&identifier)
             || (role == OwnershipRole::Sidecar
-                && object_at_index(source, index, identifier)?
-                    .messages
-                    .iter()
-                    .any(|message| message.type_ == ANNOTATION_AUTHOR_MESSAGE_KIND))
+                && is_author(object_at_index(source, index, identifier)?))
         {
             insert_set_with_reserve(&mut retained, identifier)?;
             pending.push(identifier);
@@ -410,6 +407,13 @@ fn retain_externally_referenced_storage(
         removed.remove(&identifier);
     }
     Ok(())
+}
+
+fn is_author(object: &ArchiveObject) -> bool {
+    object
+        .messages
+        .iter()
+        .any(|message| message.type_ == ANNOTATION_AUTHOR_MESSAGE_KIND)
 }
 
 const fn is_mandatory_root(role: OwnershipRole) -> bool {
@@ -1497,17 +1501,19 @@ pub(super) fn complete_removals(
         {
             continue;
         }
-        if object_has_surviving_inbound_reference(
-            source,
-            &graph.index,
-            identifier,
-            &removed,
-            &planned_references,
-            budget,
-        )? {
+        let object = object_at_index(source, &graph.index, identifier)?;
+        if is_author(object)
+            || object_has_surviving_inbound_reference(
+                source,
+                &graph.index,
+                identifier,
+                &removed,
+                &planned_references,
+                budget,
+            )?
+        {
             continue;
         }
-        let object = object_at_index(source, &graph.index, identifier)?;
         let mut child_references = Vec::new();
         collect_object_references(object, &mut child_references, budget)?;
 

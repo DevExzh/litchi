@@ -582,7 +582,10 @@ fn removing_the_last_commented_pages_table_preserves_its_author() {
         let commit = file.edit(|edit| edit.remove("/body/tbl[1]")).unwrap();
         let reopened = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
         assert!(reopened.validate().unwrap().is_valid(), "{source}");
-        assert!(reopened.get("/body/tbl[1]").is_err());
+        assert_eq!(
+            reopened.query("tbl").unwrap().count() + 1,
+            file.query("tbl").unwrap().count()
+        );
         let restored = commit.patch().inverse().apply(commit.file()).unwrap();
         assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
