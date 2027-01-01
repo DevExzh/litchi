@@ -259,8 +259,8 @@ with literal commas or semicolons in their cells. A connector attached
 to a drawing prevents merge replay on that slide. A free connector
 leaves merges intact.
 
-On a top-level native PPT table, inserting a row or column inside a
-merged cell extends it. A new row takes the following row’s height and
+In a native PPT table, inserting a row or column inside a merged cell
+extends it. A new row takes the following row’s height and
 a new column shares the existing table width unless you give a size.
 A new row copies horizontal merges from the following row, or the last
 row when appending. A new column copies vertical merges in the same
@@ -272,8 +272,15 @@ is covered, the whole `text` assignment is skipped.
 Removing a row or column shortens a merge. Deleting the row or column
 that holds its first cell clears its text and resets the exposed cell’s
 formatting. These edits also work on tables saved by PowerPoint with a
-second copy of the grid. Remove rotations and flips and ungroup the
-table before editing its grid.
+second copy of the grid. Remove rotations and flips from the table
+and its cells before editing the grid.
+
+To edit a table in a group, include the group in the path, for example
+`/slide[1]/group[1]/table[1]/col[2]`. Row and column sizes are measured
+on the slide. You can insert and remove rows and columns, merge and split
+cells, and resize the table while it is grouped. Ungroup it before editing
+existing cell text or formatting. PowerPoint can turn a grouped table
+into a picture when saving as PPT.
 
 To merge cells in a PPT table, set `rowspan` and `colspan` on the
 top-left cell, for example `/slide[1]/table[1]/tr[1]/tc[1]`. Nonempty
@@ -285,6 +292,8 @@ formatting cells. You can still edit text and sizes without splitting.
 While a boundary is hidden, PowerPoint may shrink text throughout the
 table if an edited cell needs more room.
 
+Setting `height` on the whole table scales the row heights proportionally.
+PowerPoint keeps each row tall enough for its text.
 To resize one row, set `height` on `/slide[1]/table[1]/tr[2]`. To resize
 one column, set `width` on `/slide[1]/table[1]/col[2]`. Other rows and
 columns keep their sizes.

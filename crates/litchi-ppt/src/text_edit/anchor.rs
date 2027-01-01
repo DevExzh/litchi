@@ -50,8 +50,8 @@ pub(crate) fn replace_shape_anchors(
         }
         let record = rewrite_anchor(&record, shape_id, &old.to_bytes(), &after.to_bytes())?;
         let record = if let Some(table) = shape.as_table()
-            && table.embedded_grid.is_some()
-            && (old.width() != after.width() || old.height() != after.height())
+            && (old.height() != after.height()
+                || (table.embedded_grid.is_some() && old.width() != after.width()))
         {
             crate::slide_order::table::metro::resize(&record, table, after)
                 .map_err(|_| Error::Refused(Refusal::UnsupportedDependency))?
