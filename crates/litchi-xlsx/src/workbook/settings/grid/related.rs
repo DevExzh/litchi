@@ -134,7 +134,7 @@ impl Shift<'_> {
         if parts.values().any(|seen| !seen) {
             return Err(unsupported("missing worksheet or related part owner"));
         }
-        if self.band.is_none() {
+        if self.context.is_none() {
             return Ok(changed);
         }
         for part in opc
@@ -178,6 +178,7 @@ impl Shift<'_> {
         let mut reader = NsReader::from_reader(bytes);
         let mut edits = Edits::default();
         let steps = [(self, Default::default())];
+        let mut stale = false;
         loop {
             let start = bytes.len() - reader.get_ref().len();
             let (ns, event) = reader.read_resolved_event().map_err(|_| bad)?;
@@ -193,6 +194,17 @@ impl Shift<'_> {
             }
             let key = tag.local_name();
             let key = key.as_ref();
+            if stale
+                && uri.ends_with(b"/chart")
+                && matches!(key, b"numCache" | b"strCache" | b"multiLvlStrCache")
+            {
+                if !empty {
+                    reader.read_to_end(tag.name()).map_err(|_| bad)?;
+                }
+                edits.remove(start..bytes.len() - reader.get_ref().len());
+                stale = false;
+                continue;
+            }
             if table == Some(true)
                 && matches!(
                     key,
@@ -250,6 +262,23 @@ impl Shift<'_> {
                 let pos = bytes.len() - reader.get_ref().len();
                 let value = reader.read_text(tag.name()).map_err(|_| bad)?;
                 edits.formula(xml, pos..pos + value.len(), &steps, sheet, table)?;
+                // A series can change order even when its range stays put.
+                if table.is_none()
+                    && let Some(order) = self.order()
+                    && key == b"f"
+                {
+                    let text =
+                        quick_xml::escape::unescape(std::str::from_utf8(&value).map_err(|_| bad)?)
+                            .map_err(|_| bad)?;
+                    stale = litchi_spreadsheet_drawing::grid::is_moved(
+                        &text,
+                        sheet,
+                        &|(r, c, s, d)| {
+                            let (a, b) = if self.rows { (r, s) } else { (c, d) };
+                            order.translation(a, b).is_none()
+                        },
+                    );
+                }
             }
         }
         Ok(edits)
@@ -266,7 +295,7 @@ impl Shift<'_> {
 
     pub(super) fn sibling_anchor(self, bytes: &[u8], sheet: &str) -> Result<Option<String>> {
         let mut reader = quick_xml::Reader::from_reader(bytes);
-        if self.band.is_some()
+        if self.context.is_some()
             && let Ok(Event::Start(tag)) = reader.read_event()
             && matches!(
                 tag.local_name().as_ref(),
@@ -312,6 +341,39 @@ impl Shift<'_> {
                 self.marker(&body[at.clone()], span.start + at.start)
             };
             let (first, (old, from_span), start_offset) = marker("from").map_err(unsupported)?;
+            if let Some(order) = self.order() {
+                let mut update = |(n, span): Field, next: u32| {
+                    if n != next {
+                        edits.push((span, next.to_string()));
+                    }
+                };
+                if name == b"twoCellAnchor" {
+                    let (_, (edge, tail), end_offset) = marker("to").map_err(unsupported)?;
+                    let [start, end, near, far] = order
+                        .markers(
+                            old,
+                            edge,
+                            start_offset.as_ref().map_or(0, |p| p.0),
+                            end_offset.as_ref().map_or(0, |p| p.0),
+                            mode == b"oneCell",
+                        )
+                        .map_err(unsupported)?;
+                    if end >= self.limit() {
+                        return Err(super::invalid());
+                    }
+                    update((old, from_span), start);
+                    update((edge, tail), end);
+                    if let Some(field) = start_offset {
+                        update(field, near);
+                    }
+                    if let Some(field) = end_offset {
+                        update(field, far);
+                    }
+                } else {
+                    update((old, from_span), order.point(old));
+                }
+                continue;
+            }
             let (lo, hi) = self.bounds().ok_or_else(super::invalid)?;
             if !(lo..=hi).contains(&first) {
                 continue;

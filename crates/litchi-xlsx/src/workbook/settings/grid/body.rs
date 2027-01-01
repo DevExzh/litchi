@@ -14,6 +14,7 @@ pub(super) enum RangeKind {
     Reference,
     Cells,
     Selection,
+    Coverage,
 }
 
 #[derive(Default)]
@@ -282,11 +283,34 @@ impl Shift<'_> {
                 continue;
             }
             let (old_r, old_c) = (r, c);
+            let far = if self.rows { right } else { bottom };
             let (a, b) = if self.rows {
                 (&mut r, &mut bottom)
             } else {
                 (&mut c, &mut right)
             };
+            if let Some(order) = self.order() {
+                if kind == RangeKind::Coverage {
+                    order.pieces(*a, *b, &mut |lo, hi| {
+                        let (r, c, s, d) = if self.rows {
+                            (lo, old_c, hi, far)
+                        } else {
+                            (old_r, lo, far, hi)
+                        };
+                        if !out.is_empty() {
+                            out.push(' ');
+                        }
+                        after.include(r, c);
+                        out.push_str(&text::range_text(r, c, s, d));
+                    });
+                    continue;
+                }
+                if order.translation(*a, *b).is_none() {
+                    return Err(
+                        "the move would split a hyperlink, array or filter. Move that range first",
+                    );
+                }
+            }
             let moved = if kind == RangeKind::Reference && *a < *b {
                 self.reference(*a, *b)
             } else {
@@ -325,7 +349,7 @@ impl Shift<'_> {
             }
             out.push_str(&text::range_text(r, c, bottom, right));
         }
-        if self.band.is_some() {
+        if self.band.is_some() || self.order().is_some() && kind == RangeKind::Coverage {
             after.rebase(self);
         }
         Ok((out, before.offsets(after)))

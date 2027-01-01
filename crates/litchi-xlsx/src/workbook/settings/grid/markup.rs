@@ -9,6 +9,7 @@ use litchi_spreadsheet_drawing::grid;
 use std::sync::Arc;
 
 pub(super) struct Context<'a> {
+    pub order: Option<super::order::Order>,
     pub book: &'a crate::workbook::Workbook,
     pub index: usize,
     pub catalog: Vec<&'a str>,
@@ -80,14 +81,14 @@ pub(super) fn check_parts(
             && (vml || ty == crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE)
             && local.contains_key(&part.partname().as_str().to_ascii_lowercase());
         let checked = owned_control
-            || shift.band.is_some()
+            || shift.context.is_some()
                 && (drawing
                     || matches!(
                         ty,
                         "application/vnd.ms-office.chartex+xml"
                             | crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE
                     ));
-        if shift.band.is_some()
+        if shift.context.is_some()
             && matches!(
                 ty,
                 litchi_opc::constants::content_type::DML_CHART

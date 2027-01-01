@@ -280,6 +280,7 @@ fn sheet_span_only_blocks_a_cut_that_would_move_its_target() {
     ))
     .unwrap();
     let ctx = super::super::markup::Context {
+        order: None,
         book: package.workbook_ref(),
         index: 0,
         catalog: vec!["Data", "Other"],

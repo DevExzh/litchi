@@ -8,6 +8,7 @@ pub(super) fn update(
     pending: &mut Option<Change<'_>>,
     prefix: &str,
     default_width: crate::Width,
+    records: &mut super::super::order::Records,
     edits: &mut Edits,
 ) -> GridResult<bool> {
     let Attributes {
@@ -25,6 +26,10 @@ pub(super) fn update(
     );
     if a > b || b >= shift.limit() {
         return Err(INVALID);
+    }
+    if let Some(order) = shift.order() {
+        records.column(order, xml, start..end, [lo, hi], (a, b), edits)?;
+        return Ok(false);
     }
     if shift.insert && a < shift.at && b >= shift.at {
         // Keep the exact tag on both sides of the insertion.

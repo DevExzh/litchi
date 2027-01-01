@@ -120,6 +120,8 @@ fn scan(
     let mut rule: Option<Rule> = None;
     let mut extended = false;
     let selected = change.is_some();
+    let order = change.and(shift.order());
+    let mut records = super::order::Records::default();
     let mut frozen_at_insert = false;
     let mut drop_at = None;
     let mut moving = None;
@@ -215,7 +217,20 @@ fn scan(
                     }
                     continue;
                 }
-                match name_of(tag.local_name().as_ref())? {
+                let local = tag.local_name();
+                let name = name_of(local.as_ref())?;
+                if let Some(order) = order {
+                    if name == if shift.rows { "row" } else { "c" } {
+                        records.end(order, xml, end, &mut edits)?;
+                    }
+                    if name == if shift.rows { "sheetData" } else { "row" } {
+                        records.finish(&mut edits);
+                    }
+                    if name == "cols" {
+                        records.finish_columns(&mut edits);
+                    }
+                }
+                match name {
                     "extLst" => extended = false,
                     "dataValidation" | "conditionalFormatting" if rule.is_some() => {
                         if rule
@@ -227,7 +242,10 @@ fn scan(
                         }
                     },
                     group_name @ ("protectedRanges" | "ignoredErrors")
-                        if selected && (group_name == "protectedRanges" || band.is_some()) =>
+                        if selected
+                            && (group_name == "protectedRanges"
+                                || order.is_some()
+                                || band.is_some()) =>
                     {
                         let (begin, _, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
@@ -465,12 +483,12 @@ fn scan(
                 || !attr.value(b"r2")?.is_empty())
         {
             match attr.value(b"t")? {
-                "shared" if shift.band.is_some() => {
+                "shared" if shift.context.is_some() => {
                     // Groups that needed changes were expanded before this scan.
                     depth += usize::from(!empty);
                     continue;
                 },
-                "array" | "dataTable" if shift.band.is_some() => {
+                "array" | "dataTable" if shift.context.is_some() => {
                     if selected {
                         let range = attr.span(b"ref")?;
                         let raw = field(xml, range.clone());
@@ -507,7 +525,7 @@ fn scan(
             }
         }
         let mut remove = false;
-        if (selected || (!workbook && shift.band.is_some()))
+        if (selected || (!workbook && shift.context.is_some()))
             && matches!(name, "conditionalFormatting" | "dataValidation")
         {
             if rule.is_some() {
@@ -583,7 +601,7 @@ fn scan(
                 }
             }
             // Excel moves the hyperlink itself but preserves the literal destination.
-            if !remove && shift.band.is_none() {
+            if !remove && shift.context.is_none() {
                 let loc = attr.span(b"location")?;
                 if !loc.is_empty() {
                     edits.formula(xml, loc, &steps, sheet, Some(selected))?;
@@ -639,6 +657,11 @@ fn scan(
                             spans.push(start + key..span.end + 1);
                         }
                     }
+                    if shift.rows
+                        && let Some(order) = order
+                    {
+                        records.start(order, n, start);
+                    }
                     row = Some(n);
                     column = None;
                     if band.is_some() && shift.rows {
@@ -663,6 +686,11 @@ fn scan(
                     let (i, j) = (cell.row().get(), cell.column().get());
                     if depth != 3 || row != Some(i) || column.is_some_and(|prev| prev >= j) {
                         return Err(INVALID);
+                    }
+                    if !shift.rows
+                        && let Some(order) = order
+                    {
+                        records.start(order, j, start);
                     }
                     column = Some(j);
                     let affected = band.is_none_or(|a| {
@@ -717,6 +745,7 @@ fn scan(
                         &mut pending,
                         prefix,
                         default_width,
+                        &mut records,
                         &mut edits,
                     )?;
                 },
@@ -735,7 +764,9 @@ fn scan(
                     group = Some((start, start..start, edits.0.len()));
                     kept = 0;
                 },
-                "protectedRange" | "ignoredError" if name == "protectedRange" || band.is_some() => {
+                "protectedRange" | "ignoredError"
+                    if name == "protectedRange" || order.is_some() || band.is_some() =>
+                {
                     let range = attr.span(b"sqref")?;
                     let input = field(xml, range.clone());
                     if input.is_empty() {
@@ -748,7 +779,7 @@ fn scan(
                     } else {
                         input
                     };
-                    let (out, _) = shift.ranges(input, RangeKind::Cells)?;
+                    let (out, _) = shift.ranges(input, RangeKind::Coverage)?;
                     remove = out.is_empty();
                     if !remove {
                         kept += 1;
@@ -770,7 +801,7 @@ fn scan(
                     }
                 },
                 "rowBreaks" | "colBreaks" => breaks = (name == "rowBreaks") == shift.rows,
-                "brk" | "pane" if band.is_none() && (name == "pane" || breaks) => {
+                "brk" | "pane" if shift.context.is_none() && (name == "pane" || breaks) => {
                     let pane = name == "pane";
                     let key = if !pane {
                         b"id".as_slice()
@@ -801,11 +832,17 @@ fn scan(
                 "filterColumn" if !shift.rows && band.is_none() => {
                     return Err("cannot shift filter column indexes");
                 },
-                "legacyDrawing" if objects => {},
+                "legacyDrawing" if objects || order.is_some() => {},
                 "tableParts" | "legacyDrawing" if band.is_none() => {
                     return Err("unsupported drawing or table");
                 },
                 _ => {},
+            }
+            if empty
+                && let Some(order) = order
+                && name == if shift.rows { "row" } else { "c" }
+            {
+                records.end(order, xml, end, &mut edits)?;
             }
             if (band.is_none() || matches!(name, "autoFilter" | "sortState" | "sortCondition"))
                 && !remove
@@ -823,6 +860,7 @@ fn scan(
                 )
             {
                 let selection = matches!(name, "selection" | "pane" | "sheetView");
+
                 for key in [
                     b"ref".as_slice(),
                     b"sqref",
@@ -831,7 +869,7 @@ fn scan(
                     b"syncRef",
                 ] {
                     let range = attr.span(key)?;
-                    if range.is_empty() {
+                    if range.is_empty() || selection && order.is_some() {
                         continue;
                     }
                     let input = field(xml, range.clone());
