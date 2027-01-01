@@ -679,7 +679,7 @@ pub(crate) fn add_with_limits(
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
         Some(kind @ (Kind::Media | Kind::Audio | Kind::Video)) => {
-            return media::add(file, &parent, &node, kind, limits);
+            return media::add(file, &parent, &node, kind, limits).map_err(media::history_advice);
         },
         Some(Kind::Ole) => return ole::add(file, &parent, &node, limits),
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
