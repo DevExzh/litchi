@@ -781,13 +781,12 @@ impl Reader<'_, '_, '_> {
         &mut self,
         picture: &litchi_doc::Image,
         location: Location,
-    ) -> Result<Option<(usize, Option<(i64, i64)>)>> {
+    ) -> Result<Option<usize>> {
         let key = picture
             .drawing_shape_id()
             .map_or((false, picture.pic_offset()), |id| (true, id));
-        let size = self.picture_size(picture);
         if let Some(&index) = self.images.get(&key) {
-            return Ok(Some((index, size)));
+            return Ok(Some(index));
         }
         let file = match self.document.image_data(picture) {
             Ok(file) => file,
@@ -806,7 +805,7 @@ impl Reader<'_, '_, '_> {
         match self.blips.get(&blip) {
             Some(&BlipState::Decoded(index)) => {
                 self.images.insert(key, index);
-                return Ok(Some((index, size)));
+                return Ok(Some(index));
             },
             Some(&state) => {
                 self.drop_blip(state, file.kind(), location)?;
@@ -846,7 +845,7 @@ impl Reader<'_, '_, '_> {
         self.model.images.push(ImageData { bytes, kind });
         self.images.insert(key, index);
         self.blips.insert(blip, BlipState::Decoded(index));
-        Ok(Some((index, size)))
+        Ok(Some(index))
     }
 
     /// Records a picture whose BLIP was not decoded as dropped.
@@ -866,16 +865,45 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The displayed size of an inline picture in EMUs, from its `PICF`.
-    fn picture_size(&self, picture: &litchi_doc::Image) -> Option<(i64, i64)> {
+    fn picture_size(
+        &self,
+        picture: &litchi_doc::Image,
+        [l, t, r, b]: [i32; 4],
+    ) -> Option<(i64, i64)> {
         let data = self.document.data_stream()?;
         let offset = usize::try_from(picture.pic_offset()).ok()?;
         let fields = litchi_doc::image::PictureFields::try_parse(data, offset)?;
-        let scale = |goal: i16, factor: i16| {
+        let scale = |goal: i16, factor: i16, near: i16, far: i16, a: i32, b: i32| {
             let factor = if factor <= 0 { 1000 } else { i64::from(factor) };
-            i64::from(goal) * factor / 1000 * crate::shared::units::EMU_PER_TWIP
+            let goal = i64::from(goal);
+            // Older Word files repeat the OfficeArt crop in twips in the
+            // PICF. Only subtract it when both distances match this shape.
+            let matches = |value: i16, edge: i32| {
+                (i64::from(value) * 100_000 - goal * i64::from(edge)).abs() <= 100_000
+            };
+            let visible = if (a != 0 || b != 0) && matches(near, a) && matches(far, b) {
+                goal - i64::from(near) - i64::from(far)
+            } else {
+                goal
+            };
+            visible * factor / 1000 * crate::shared::units::EMU_PER_TWIP
         };
-        let width = scale(fields.dxa_goal, fields.mx);
-        let height = scale(fields.dya_goal, fields.my);
+        let width = scale(
+            fields.dxa_goal,
+            fields.mx,
+            fields.dxa_reserved1,
+            fields.dxa_reserved2,
+            l,
+            r,
+        );
+        let height = scale(
+            fields.dya_goal,
+            fields.my,
+            fields.dya_reserved1,
+            fields.dya_reserved2,
+            t,
+            b,
+        );
         (width > 0 && height > 0).then_some((width, height))
     }
 
@@ -896,13 +924,15 @@ impl Reader<'_, '_, '_> {
             }
             return Ok(());
         };
-        let Some((image, size)) = self.image_index(picture, location)? else {
+        let previous = self.model.images.len();
+        let Some(source) = self.image_index(picture, location)? else {
             return Ok(());
         };
-        let (width, height) = size
-            .or_else(|| intrinsic_size(&self.model.images[image]))
+        let (image, description) = self.picture_attributes(picture, source, previous, location)?;
+        let (width, height) = self
+            .picture_size(picture, self.resources.picture_crops.resolve(image).1)
+            .or_else(|| intrinsic_size(&self.model.images[source]))
             .unwrap_or((914_400, 914_400));
-        let description = self.picture_description(picture, location)?;
         inlines.push(Inline::Picture(Picture {
             image,
             width,
@@ -914,21 +944,27 @@ impl Reader<'_, '_, '_> {
         Ok(())
     }
 
-    /// A picture's alternative text; one that cannot be read is recorded
-    /// and the picture kept without it.
-    fn picture_description(
+    fn picture_attributes(
         &mut self,
         picture: &litchi_doc::image::Image,
+        image: usize,
+        previous: usize,
         location: Location,
-    ) -> Result<Option<String>> {
-        match self.document.image_description(picture) {
-            Ok(description) => Ok(description),
+    ) -> Result<(usize, Option<String>)> {
+        let (description, crop) = match self.document.image_attributes(picture) {
+            Ok(attributes) => attributes,
             Err(_) => {
                 self.recorder
                     .degraded(Category::Images, location, Reason::UnreadableSource)?;
-                Ok(None)
+                (None, [0; 4])
             },
-        }
+        };
+        let crop = crop.map(|v| (f64::from(v) * (100_000.0 / 65_536.0)).round() as i32);
+        let index =
+            self.resources
+                .picture_crops
+                .place(&mut self.model.images, image, previous, crop);
+        Ok((index, description))
     }
 
     /// The floating pictures anchored at `cp`; other drawings are reported.
@@ -982,7 +1018,8 @@ impl Reader<'_, '_, '_> {
             return Ok(());
         }
         for picture in pictures {
-            let Some((image, _)) = self.image_index(&picture, location)? else {
+            let previous = self.model.images.len();
+            let Some(image) = self.image_index(&picture, location)? else {
                 continue;
             };
             let anchor = picture.drawing_shape_id().and_then(|id| {
@@ -1007,7 +1044,8 @@ impl Reader<'_, '_, '_> {
                     (width, height, None)
                 },
             };
-            let description = self.picture_description(&picture, location)?;
+            let (image, description) =
+                self.picture_attributes(&picture, image, previous, location)?;
             inlines.push(Inline::Picture(Picture {
                 image,
                 width,

@@ -825,7 +825,7 @@ fn unchanged_words_stay_on_their_side_of_an_equation() {
         ("where so is é", "where so", " is é"),
         (" is é", "", " is é"),
         ("where ", "where ", ""),
-        ("something", "someth", "ing"),
+        ("something", "something", ""),
     ] {
         for eager in [false, true] {
             let file = open(eager, data.clone());

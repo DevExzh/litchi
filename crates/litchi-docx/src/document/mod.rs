@@ -56,7 +56,7 @@ mod transaction;
 pub mod substitute {
     pub use super::transaction::substitute::{
         Field, FieldKind, OBJECT, Outcome, Paragraph, Replacement, Segment, Story, StoryKind,
-        StoryPart,
+        StoryPart, keep_unchanged_edges,
     };
 }
 

@@ -2,14 +2,12 @@
 use super::{Category, Location, Reader, Result};
 use litchi_doc::HeaderFooterType;
 use litchi_doc::shape::Watermark;
-use litchi_docx::compose::CompositionResources;
 use litchi_docx::document::WatermarkShape;
 use litchi_docx::header_footer::Kind;
 
 pub(super) struct Headers {
     pub marks: Vec<Watermark>,
     pub target: Option<Kind>,
-    pub output: CompositionResources,
 }
 
 impl Reader<'_, '_, '_> {
@@ -61,7 +59,7 @@ impl Reader<'_, '_, '_> {
             if pic.drawing_shape_id() != Some(m.anchor().spa.shape_id) {
                 return Ok(false);
             }
-            let Some((image, _)) = self.image_index(pic, location)? else {
+            let Some(image) = self.image_index(pic, location)? else {
                 return Ok(true);
             };
             Some(image)
@@ -69,10 +67,9 @@ impl Reader<'_, '_, '_> {
             None
         };
         if let Some(headers) = &mut self.watermarks {
-            headers
-                .output
-                .set_header_watermark(self.model.sections.len(), kind, shape, image);
             headers.target = None;
+            self.resources
+                .set_header_watermark(self.model.sections.len(), kind, shape, image);
             self.recorder.converted(Category::Shapes, 1);
         }
         Ok(true)
@@ -89,7 +86,6 @@ impl Headers {
             Ok(marks) => Ok(Some(Box::new(Self {
                 marks,
                 target: None,
-                output: Default::default(),
             }))),
             Err(_) => {
                 recorder.dropped(

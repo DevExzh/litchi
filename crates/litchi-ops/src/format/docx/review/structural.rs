@@ -12,6 +12,7 @@ use std::{
     sync::Arc,
 };
 
+mod bookmarks;
 mod layout;
 mod paragraphs;
 pub(super) mod tables;
@@ -499,8 +500,8 @@ pub(super) fn apply(
             remaining.push((r, b));
         }
     }
-    let edits = combine(remaining, drops)?;
-    check_ranges(&index, &edits)?;
+    let mut edits = combine(remaining, drops)?;
+    let bookmarks = check_ranges(&index, &edits, selected)?;
     // The content editor pairs both ranges by name. Either selected run
     // or mark can therefore remove the paragraph mark on the opposite side.
     if selected.values().any(|r| {
@@ -541,6 +542,7 @@ pub(super) fn apply(
             }
         }
     }
+    bookmarks::retain(&index, &mut edits, bookmarks, trial.budget)?;
     let merged = surviving_paragraphs(merges, &edits);
     let updated = splice(xml, edits, trial.budget)?;
     if merged.is_empty() {
@@ -550,7 +552,12 @@ pub(super) fn apply(
     }
 }
 
-fn check_ranges(index: &Index<'_>, edits: &[(Range<usize>, Vec<u8>)]) -> Result<()> {
+fn check_ranges(
+    index: &Index<'_>,
+    edits: &[(Range<usize>, Vec<u8>)],
+    selected: &HashMap<usize, R>,
+) -> Result<Vec<(usize, usize)>> {
+    let mut bookmarks = Vec::new();
     // Keep the offset of a removed delimiter so that a refusal identifies
     // its particular revision even when the request selected many changes.
     let failure = |at, reason| {
@@ -613,13 +620,24 @@ fn check_ranges(index: &Index<'_>, edits: &[(Range<usize>, Vec<u8>)]) -> Result<
             name if name.ends_with("Start") || name.ends_with("End") => {
                 let id = index.attr(i, b"id");
                 let family = name.trim_end_matches("Start").trim_end_matches("End");
-                if let Some((earlier, first)) = ranges.insert((family, id), (node.start, gone))
-                    && first != gone
+                if let Some((earlier, first)) = ranges.insert((family, id), (i, gone))
+                    && (first || gone)
                 {
-                    return Err(failure(
-                        if gone { node.start } else { earlier },
-                        "removing this endpoint would split a document range",
-                    ));
+                    let ends = [(earlier, first), (i, gone)];
+                    if node.kind == "bookmarkEnd"
+                        && id.is_some()
+                        && let Some(lost) = bookmarks::lost(index, edits, selected, ends)
+                    {
+                        bookmarks.extend(lost);
+                        continue;
+                    }
+                    if first != gone {
+                        let at = index.elements[if gone { i } else { earlier }].start;
+                        return Err(failure(
+                            at,
+                            "removing this endpoint would split a document range",
+                        ));
+                    }
                 }
             },
             _ => {},
@@ -631,7 +649,7 @@ fn check_ranges(index: &Index<'_>, edits: &[(Range<usize>, Vec<u8>)]) -> Result<
             "removing this delimiter would discard an unclosed field",
         ));
     }
-    Ok(())
+    Ok(bookmarks)
 }
 
 fn text_content(xml: &[u8]) -> Result<String> {

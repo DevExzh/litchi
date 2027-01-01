@@ -45,6 +45,8 @@ use super::{
 use crate::namespace::NamespaceBindings;
 use crate::properties;
 
+mod edges;
+pub use edges::keep_unchanged_edges;
 mod scan;
 #[cfg(test)]
 mod tests;

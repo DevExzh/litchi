@@ -22,8 +22,6 @@ mod scale;
 pub(crate) use dump::{TextLoss, least, paragraph_props, run_props};
 pub(super) use scale::grid_matches;
 
-use std::sync::Arc;
-
 use litchi_core::Position;
 use litchi_core::selector::Path;
 
@@ -32,7 +30,7 @@ use super::spec::{
     Kind, ROW_WRITE_TABLE, RowSetter, TABLE_SWITCHES, TABLE_WRITE_TABLE, TableKey, TableSetter,
 };
 use super::structure::{bound, error};
-use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, validate_text};
+use super::write::{Commit, native_snapshot_budget, opened_edit_options, validate_text};
 use super::{Editable, Nav, Pptx};
 use crate::path::PathArg;
 use crate::registry::Operation;
@@ -234,21 +232,9 @@ impl Pptx {
         source: Editable,
         native: litchi_pptx::opened::Edit,
     ) -> Result<Commit> {
-        let (target, patch) = native.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = if patch.is_noop() {
-            self.clone()
-        } else {
-            self.adopt_eager(Arc::clone(&target))
-        };
-        Ok(Commit::new(
-            after,
-            source,
-            Editable::Eager(target),
-            Proof::Eager(patch),
-            1,
-        ))
+        Ok(self.publish_opened(source, native.commit()?, 1))
     }
+
     /// Apply table dimensions, styling and name in the same native edit.
     pub(super) fn try_set_table(
         &self,
