@@ -1119,6 +1119,31 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## Writer controls in ODT and FODT
+
+Use `query formfield` to list text boxes, check boxes and drop-downs in
+form definition order. Select one by position or by its unique name.
+Set `text` (also `value`) on text boxes and combo boxes, `checked` on
+check boxes and `result` on drop-downs. The first item has index zero.
+You can also select a list item by its unique label with `text`.
+These edits leave Writer’s reset defaults alone.
+
+```sh
+litchi set survey.odt '/formfield[@name=City]' --prop text=Paris
+litchi set survey.odt '/formfield[2]' --prop checked=true
+litchi set survey.odt '/body/p[3]/sdt[1]' --prop text=Green
+```
+
+Use `query sdt` for Writer’s inline content controls. Set `text` for
+plain text, a combo box or a drop-down label, and `checked` for a check
+box. Date and picture controls are listed, but set them in Writer.
+Controls in headers and footers are not listed. Use `name` to rename a
+form field and `alias` to rename an inline control. Edit bound fields, locked values or complex content in Writer.
+Removing a form field removes its drawing anchor. Removing an inline
+control also removes its displayed value. A dump warns about controls
+because it cannot recreate them. Word can show the inline text but
+drops the interactive controls when saving the ODT file.
+
 ## Embedded objects in ODT
 
 Use `/body/chart[N]` for a packaged chart and `/body/ole[N]` for another
@@ -1374,6 +1399,35 @@ an end marker without its start.
 
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
+
+## Tracked changes in ODT and FODT
+
+Use `query revision` or `view annotated` to see each changed region in
+declaration order. The path `/revision[1]` names the first one. Its `type`
+is `ins`, `del` or `format`. The text of a deletion comes from the saved
+content. Insertions and formatting changes normally show the text between
+the live marks. The author and date appear when the document supplies them.
+
+Writer can store several changes in the same region. The listing shows
+the outer change first. For example, rejecting a deletion of inserted
+text can expose the earlier insertion. Rejecting all changes discards
+both layers.
+
+```sh
+litchi query draft.odt 'revision[@author=Ada][@type=del]'
+litchi get draft.odt '/revision[1]'
+litchi set draft.odt '/revision[1]' --prop action=reject
+litchi set draft.odt '/revision[@author=Ada]' --prop action=accept
+litchi set draft.odt /revision --prop action=accept
+```
+
+An unnumbered path reviews all matching changes. Query again after an
+edit because the remaining changes are renumbered. The listing covers the
+body. If headers or footers have their own changes, the listing warns you
+and a review of all changes stops before writing. Review those changes in
+Writer first. Use Writer for protected changes, overlapping marks that
+cannot be separated and missing prior paragraph settings. A dump
+recreates the visible text and warns that it omits the revision history.
 
 ## Pictures in binary Word documents
 
