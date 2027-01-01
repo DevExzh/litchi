@@ -141,7 +141,8 @@ impl Docx {
         };
         match parent.element_kind() {
             Kind::Paragraph => {
-                let (at, ordinal) = self.mark_run_slot(parent, node)?;
+                let (at, ordinal) =
+                    crate::format::docx::nested::inline_anchor(self, parent, node.placement())?;
                 let story = super::super::super::element::story_path(parent)?;
                 let path = match &story {
                     Some((_, path)) => path.clone(),
@@ -157,7 +158,7 @@ impl Docx {
                         eager.edit_story(
                             super::super::super::story::target(key),
                             |story| -> Result<Position> {
-                                Ok(story.insert_formatted_field_at(
+                                Ok(story.insert_anchored_field(
                                     &path,
                                     at,
                                     &instruction,
@@ -169,7 +170,7 @@ impl Docx {
                     },
                     None => {
                         eager
-                            .insert_formatted_field_at(
+                            .insert_anchored_field(
                                 &path,
                                 at,
                                 &instruction,

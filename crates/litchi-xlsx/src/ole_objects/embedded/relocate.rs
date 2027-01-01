@@ -14,6 +14,13 @@ use crate::{
 use litchi_opc::PackURI;
 use std::{collections::HashMap, ops::Range};
 
+fn unsupported_control() -> crate::Error {
+    super::write::unsupported(
+        "edit_grid",
+        "cannot match worksheet controls to their shapes. Repair the controls in Excel first",
+    )
+}
+
 fn ambiguous() -> crate::Error {
     super::write::unsupported(
         "edit_grid",
@@ -145,14 +152,36 @@ pub(crate) fn relocate(
     shift: &dyn Fn(&mut OleObjectAnchor) -> Result<()>,
     sibling: &dyn Fn(&[u8]) -> Result<Option<String>>,
 ) -> Result<bool> {
-    let xml = staged.blob(sheet)?;
+    // A shift may move just the control, leaving the grid in its source encoding.
+    let decoded = crate::raw::worksheet::encoding::utf8(staged.blob(sheet)?)?;
+    let xml = decoded.as_ref();
     let layout = WorksheetLayout::for_settings(xml)?;
-    let objects = scan::objects(xml, Some(&layout))?
-        .ok_or_else(ambiguous)?
-        .objects;
+    let rels = staged.opc().get_part(sheet)?.rels();
+    let objects = if super::present(rels) {
+        scan::objects(xml, Some(&layout))?
+            .ok_or_else(ambiguous)?
+            .objects
+    } else {
+        Vec::new()
+    };
+    let control_error = |id| crate::Error::GridDependency {
+        part: format!("{sheet} (control shape {id})"),
+        reason: "cannot move this form or ActiveX control safely. Move or repair it in Excel first",
+    };
+    let controls = if layout.child("controls").is_some() {
+        scan::controls(xml, rels).map_err(|_| unsupported_control())?
+    } else {
+        HashMap::new()
+    };
+    if controls.is_empty() && objects.is_empty() {
+        return Err(unsupported_control());
+    }
     // Use worksheet order for the public path. The drawing parts can list
     // the same shape IDs in a different order. Only look up an ID on error.
     let locate = |id, error: crate::Error| {
+        if controls.contains_key(&id) {
+            return control_error(id);
+        }
         if let crate::Error::Refused(refusal) = &error
             && let Some(i) = objects.iter().position(|object| object.shape_id == id)
         {
@@ -164,16 +193,24 @@ pub(crate) fn relocate(
         error
     };
     let mut entries = HashMap::new();
-    for entry in collection(xml, &layout)?.ok_or_else(ambiguous)?.entries {
+    for entry in collection(xml, &layout)?
+        .into_iter()
+        .flat_map(|c| c.entries)
+    {
         let id = entry.shape_id.ok_or_else(ambiguous)?;
         if entries.insert(id, entry.span).is_some() {
             return Err(locate(id, ambiguous()));
         }
     }
+    for (&id, control) in &controls {
+        if entries.insert(id, control.span.clone()).is_some() {
+            return Err(control_error(id));
+        }
+    }
     let (_, legacy) = legacy_drawing(staged.opc(), sheet, &layout)?.ok_or_else(|| {
         objects
             .first()
-            .map_or_else(ambiguous, |o| locate(o.shape_id, ambiguous()))
+            .map_or_else(unsupported_control, |o| locate(o.shape_id, ambiguous()))
     })?;
     let vml = staged.blob(&legacy)?;
     let mut pictures = HashMap::new();
@@ -233,25 +270,30 @@ pub(crate) fn relocate(
     let old = Grid::for_relocation(source)?;
     let new = Grid::for_relocation(xml)?;
     let (mut worksheet_edits, mut vml_edits) = (Vec::new(), Vec::new());
-    for object in &objects {
-        let id = object.shape_id;
+    let attachments = objects
+        .iter()
+        .map(|o| (o.shape_id, o.properties.as_ref().map(|p| &p.anchor)));
+    for (id, stored) in attachments.chain(controls.iter().map(|(&id, c)| (id, c.anchor.as_ref()))) {
         let missing = || locate(id, ambiguous());
         let at_object = |error| locate(id, error);
         let entry = entries.remove(&id).ok_or_else(missing)?;
         let picture = pictures.remove(&id).ok_or_else(missing)?;
         let shape = &vml[picture.clone()];
         let mut legacy_anchor = vml_anchor(shape).ok_or_else(missing)?;
-        let anchor = if let Some(properties) = &object.properties {
-            &properties.anchor
+        let anchor = if let Some(anchor) = stored {
+            anchor
         } else {
             legacy_placement(shape, &mut legacy_anchor).map_err(at_object)?;
             &legacy_anchor
         };
         let drawing_span = hidden.remove(&id);
-        let Some(frame) = place(&old, &new, anchor, shift).map_err(at_object)? else {
+        let Some(mut frame) = place(&old, &new, anchor, shift).map_err(at_object)? else {
             continue;
         };
-        if object.properties.is_some() {
+        if controls.contains_key(&id) && anchor.size_with_cells != Some(true) {
+            new.retain_control_offsets(anchor, &mut frame);
+        }
+        if stored.is_some() {
             patch(xml, entry, &frame.anchor, &mut worksheet_edits).map_err(at_object)?;
         }
         if let Some(span) = drawing_span {
@@ -269,12 +311,9 @@ pub(crate) fn relocate(
             reason: "a separate VML shape also has a cell anchor. Move it first",
         });
     }
-    let mut changed = false;
-    for (part, edits) in [
-        (Some(sheet), worksheet_edits),
-        (Some(&legacy), vml_edits),
-        (drawing, drawing_edits),
-    ] {
+    let mut changed =
+        !worksheet_edits.is_empty() && staged.replace_blob(sheet, splice(xml, worksheet_edits)?)?;
+    for (part, edits) in [(Some(&legacy), vml_edits), (drawing, drawing_edits)] {
         if let Some(part) = part
             && !edits.is_empty()
         {
@@ -285,6 +324,23 @@ pub(crate) fn relocate(
 }
 
 impl Grid {
+    // Excel retains offsets beyond the displayed cell edge. A move-only
+    // control can keep its original far marker when both corners translate
+    // together without resizing, even across different default font metrics.
+    fn retain_control_offsets(&self, old: &OleObjectAnchor, frame: &mut Frame) {
+        let from = frame.anchor.from;
+        let mut to = old.to;
+        to.column = (from.column + to.column).saturating_sub(old.from.column);
+        to.row = (from.row + to.row).saturating_sub(old.from.row);
+        if to != frame.anchor.to
+            && let Some(candidate) = self.frame_at(&OleObjectAnchor { from, to, ..*old })
+            && (frame.width_pt - candidate.width_pt).abs() < 0.001
+            && (frame.height_pt - candidate.height_pt).abs() < 0.001
+        {
+            frame.anchor.to = to;
+        }
+    }
+
     // Excel keeps the stored offsets but measures each corner only as far
     // as the current cell edge, including when the cell is hidden.
     fn displayed(&self, mut marker: OleObjectMarker) -> OleObjectMarker {

@@ -274,7 +274,10 @@ impl Shift<'_> {
                     return;
                 }
                 let Some(target) = adjusted else {
-                    if shift.band.is_some() && matches!(reference.scope, SheetScope::Sheet(_)) {
+                    // Excel retains the explicit sheet on broken control links.
+                    if (shift.band.is_some() || offset.strict)
+                        && matches!(reference.scope, SheetScope::Sheet(_))
+                    {
                         reference.target = Target::Error;
                     } else {
                         *expr = Expr::Error(ErrorValue::Ref);

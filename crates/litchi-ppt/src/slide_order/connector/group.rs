@@ -15,6 +15,7 @@ use crate::slide_order::{
 use crate::{RecordType, record_wire as wire, writer::escher};
 
 pub(super) mod member;
+pub(in crate::slide_order) use member::replace_table;
 
 const ROOT: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 
@@ -32,7 +33,7 @@ fn relocate(
     anchor: &[u8],
     mirrors: Flags,
     rotation: Option<(i32, Vec<DrawingChange>)>,
-    resize: Option<(&TableShape, crate::Anchor)>,
+    resize: Option<(&TableShape, crate::Anchor, crate::slide_order::table::Scale)>,
 ) -> Result<Vec<u8>> {
     let group = wire::record_type(record)? == 0xf003;
     let header = if group {
@@ -88,8 +89,8 @@ fn relocate(
         }
     }
     wire::finish_drawing_edit(header, &mut moved, 0)?;
-    if let Some((table, after)) = resize {
-        moved = crate::slide_order::table::metro::resize_header(&moved, table, after)?;
+    if let Some((table, after, scale)) = resize {
+        moved = crate::slide_order::table::metro::resize_header(&moved, table, after, scale)?;
     }
     if group {
         moved.extend_from_slice(&wire::payload(record)?[header.len()..]);
@@ -146,11 +147,19 @@ pub(super) fn promote(
         let resize = tables
             .next_if(|t| t.source_index() == Some(index) && t.id() == id)
             .filter(|t| {
-                t.embedded_grid.is_some()
-                    && (i64::from(t.width()) != anchor.width()
-                        || i64::from(t.height()) != anchor.height())
+                i64::from(t.height()) != anchor.height()
+                    || (t.embedded_grid.is_some() && i64::from(t.width()) != anchor.width())
             })
-            .map(|t| (t, anchor));
+            .map(|t| {
+                // A member left in an outer group keeps that group's units.
+                let scale = match lone {
+                    Some(l) if group.flags().contains(Flags::CHILD) => {
+                        crate::slide_order::table::scale(l.outer)
+                    },
+                    _ => [1.; 2],
+                };
+                (t, anchor, scale)
+            });
         let anchor = if lone.is_some() && group.flags().contains(Flags::CHILD) {
             wire::encode(0xf00f, 0, 0, &anchor.data().to_bytes())?
         } else {

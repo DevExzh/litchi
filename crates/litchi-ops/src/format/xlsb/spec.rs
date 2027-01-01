@@ -248,12 +248,13 @@ pub(crate) static COLUMN_ALIASES: &[crate::registry::PropAlias] = &{
 /// The XLSB sheet setter vocabulary, shared by coercion and capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SheetSetter {
+    DuplicateFrom,
     Name,
     Hidden,
     Visibility,
 }
 
-pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
+pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 4, 0> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -271,6 +272,15 @@ pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
             spec: PropSpec::new("visibility", ValueType::Token(&workbook::VISIBILITY)),
             access: Access::SetAndAdd(SheetSetter::Visibility),
             constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: write_only("duplicateFrom", ValueType::Int),
+            access: Access::Add(SheetSetter::DuplicateFrom),
+            constraint: Constraint::Int {
+                min: 1,
+                max: u32::MAX as i64,
+            },
             clear: false,
         },
     ],
@@ -908,10 +918,10 @@ pub(super) static TITLES: Table<usize, 2, 0> = Table::new(
 /// The sheet password, stored as its 16-bit verifier; empty removes it.
 pub(super) static PASSWORD: Entry<usize> = title_entry("password", 0);
 
-const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 5]
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 6]
 {
     let mut props =
-        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 5];
+        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 6];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];
@@ -947,6 +957,7 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::set
     props[index + 3] = PASSWORD.readable();
     props[index + 4] = MERGE_WRITE_PROPS[0];
     props[index + 4].access.get = false;
+    props[index + 5] = SHEET_WRITE_PROPS[3];
     props
 }
 

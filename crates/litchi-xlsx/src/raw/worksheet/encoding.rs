@@ -57,3 +57,29 @@ pub(crate) fn utf8(xml: &[u8]) -> Result<Cow<'_, [u8]>> {
     }
     Ok(Cow::Owned(bytes))
 }
+
+/// The UTF-16 reader needs the whole part. For other encodings return
+/// any bytes consumed while looking across short input buffers.
+pub(super) fn stream_prefix<'a>(
+    input: &mut dyn std::io::BufRead,
+    saved: &'a mut [u8; 4],
+) -> std::io::Result<Option<&'a [u8]>> {
+    let mut used = 0;
+    loop {
+        let chunk = input.fill_buf()?;
+        if used == 0 && chunk.len() >= saved.len() {
+            return Ok(utf16(chunk).is_none().then_some(&[]));
+        }
+        if chunk.is_empty() {
+            break;
+        }
+        let take = chunk.len().min(saved.len() - used);
+        saved[used..used + take].copy_from_slice(&chunk[..take]);
+        input.consume(take);
+        used += take;
+        if used == saved.len() {
+            break;
+        }
+    }
+    Ok(utf16(&saved[..used]).is_none().then_some(&saved[..used]))
+}

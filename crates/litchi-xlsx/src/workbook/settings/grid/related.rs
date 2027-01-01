@@ -71,7 +71,10 @@ impl Shift<'_> {
             .ok()
         };
         let rels = opc.get_part(owner)?.rels();
-        let objects = super::embedded::present(rels);
+        let objects = super::embedded::present(rels)
+            || rels
+                .iter()
+                .any(|r| matches!(r.reltype().rsplit('/').next(), Some("ctrlProp" | "control")));
         for rel in rels.iter() {
             let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
             if !matches!(kind, "table" | "drawing" | "comments" | "vmlDrawing") {

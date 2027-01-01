@@ -539,9 +539,24 @@ fn assemble_rewritten_bucket(
 ) -> Result<Vec<u8>, DecodeError> {
     let mut output = Vec::new();
     reserve_exact(&mut output, output_len)?;
+    // Merge new indices into native order in one pass. Keep pre-existing
+    // records in their original order, even in an unsorted bucket.
+    let mut pending = edits.iter().peekable();
+    let mut insert_before = |output: &mut Vec<u8>, index: u32| -> Result<(), DecodeError> {
+        while let Some(edit) = pending.next_if(|edit| edit.index < index) {
+            if let Some(bits) = edit.replacement_size_bits
+                && header_indices.binary_search(&edit.index).is_err()
+            {
+                let (payload, length) = canonical_minimal_header(edit.index, bits);
+                append_header_field(output, &payload[..length])?;
+            }
+        }
+        Ok(())
+    };
     let mut cursor = 0usize;
     for record in records {
         output.extend_from_slice(&source[cursor..record.start]);
+        insert_before(&mut output, record.snapshot.index())?;
         match edit_for(edits, record.snapshot.index()) {
             None => output.extend_from_slice(&source[record.start..record.end]),
             Some(edit) => match edit.replacement_size_bits {
@@ -568,14 +583,7 @@ fn assemble_rewritten_bucket(
         cursor = record.end;
     }
     output.extend_from_slice(&source[cursor..]);
-    for edit in edits {
-        if let Some(bits) = edit.replacement_size_bits
-            && header_indices.binary_search(&edit.index).is_err()
-        {
-            let (payload, length) = canonical_minimal_header(edit.index, bits);
-            append_header_field(&mut output, &payload[..length])?;
-        }
-    }
+    insert_before(&mut output, u32::MAX)?;
     if output.len() != output_len {
         return Err(DecodeError::invalid());
     }

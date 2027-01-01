@@ -80,6 +80,14 @@ pass each format's source and semantic limits.
 The `litchi::pages`, `litchi::keynote` and `litchi::numbers` modules are the
 format crates, for format-specific reading and writing.
 
+## Removing Keynote objects
+
+Use `remove` with a slide path such as `/slide[1]/table[1]`,
+`/slide[1]/shape[2]` or `/slide[1]/picture[1]`. Text boxes count as
+shapes. Removing an object also removes its animation builds and their
+steps. If another object still needs the target, remove that dependency
+in Keynote first. Charts and groups cannot be removed through these paths.
+
 ## Paragraph boundaries
 
 Pages body text and Keynote text objects follow the paragraph starts in
@@ -155,6 +163,11 @@ rows with line feeds. Use the table or worksheet view when the positions of
 empty cells matter. In Pages, text boxes and shapes with their own text
 appear at their body anchors. For edits, the native section text still
 contains the original object markers.
+
+Add a Numbers table under `/sheet[1]` with `rowCount` and `columnCount`.
+It copies the layout of the workbook's first table. If you remove every
+table, the next one uses the first table style preset in the workbook
+theme. The preset must identify the same styles in each saved version.
 
 In Numbers, set `height` on `/sheet[1]/table[1]/row[2]` or `width` on
 `/sheet[1]/table[1]/col[2]` to resize a row or column. Both take a positive
