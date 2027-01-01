@@ -36,9 +36,9 @@ impl Template {
         let theme = table_create::single_reference(payload, 2)
             .map_err(storage_error)?
             .ok_or_else(missing)?;
-        let working = Working::new(source).map_err(|_| Error::InvalidSource)?;
+        let working = Working::new(source).map_err(super::table_fault)?;
         let styles = create::theme_styles(&working, theme)
-            .map_err(|_| missing())?
+            .map_err(super::table_fault)?
             .ok_or_else(missing)?;
         Ok(Self::Theme(Box::new(styles)))
     }

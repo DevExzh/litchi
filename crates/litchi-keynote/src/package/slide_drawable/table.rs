@@ -1,5 +1,4 @@
-//! A new, empty slide table cloned from the structure of the deck's first
-//! slide table (the template).
+//! Create a table from an existing slide table or the presentation theme.
 //!
 //! The payloads come from `litchi_numbers_wire::table_create` (the payload
 //! half of `litchi-numbers`' table creation): the template's drawable and
@@ -42,6 +41,32 @@ fn storage_error(_error: litchi_numbers_wire::table_write::WriteError) -> Error 
     Error::Refused(crate::slide::drawable::Refusal::Unsupported {
         reason: Unsupported::TableStorage,
     })
+}
+
+/// Preserve resource and input failures reported by the shared table engine.
+pub(super) fn table_fault(fault: litchi_iwa_table::structure::Fault) -> Error {
+    use super::LimitKind;
+    use litchi_iwa_table::structure::{Fault, FaultLimit};
+    match fault {
+        Fault::Limit {
+            kind,
+            observed,
+            maximum,
+        } => Error::Limit {
+            kind: match kind {
+                FaultLimit::Identifiers => LimitKind::Identifiers,
+                FaultLimit::PackageBytes | FaultLimit::PayloadBytes => LimitKind::EntryBytes,
+            },
+            observed,
+            maximum,
+        },
+        Fault::Allocation { amount } => Error::Allocation { amount },
+        Fault::Invalid => Error::InvalidSource,
+        Fault::Verification => Error::Verification,
+        Fault::Unsupported | Fault::Dependency => Error::Refused(super::Refusal::Unsupported {
+            reason: Unsupported::RegistryShape,
+        }),
+    }
 }
 
 /// The single payload of `message_type` of `object`.

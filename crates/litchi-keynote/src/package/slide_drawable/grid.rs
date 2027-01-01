@@ -57,7 +57,7 @@ impl Edit<'_> {
             self.owners = Some(
                 Working::new(self.source)
                     .and_then(|w| Census::new(&w))
-                    .map_err(|_| Error::InvalidSource)?,
+                    .map_err(super::table::table_fault)?,
             );
         }
         let owners = self.owners.as_ref().ok_or(Error::InvalidSource)?;
