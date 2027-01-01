@@ -189,20 +189,23 @@ impl crate::PictureCrop {
         if near == 0 && far == 0 {
             return Some([span, 100, 0, 0]);
         }
+        let mut rounded = None;
         for goal in [natural, Some(span)].into_iter().flatten() {
             let original = Axis {
                 goal: Some(goal),
                 scale: 100,
                 edges: [0, 0],
             };
-            if let Ok(Some(axis)) = original.resolve(Some(span), [Some(near), Some(far)])
-                && (near == 0 || axis.edges[0] != 0)
-                && (far == 0 || axis.edges[1] != 0)
-            {
-                return Some([axis.goal?, axis.scale, axis.edges[0], axis.edges[1]]);
+            if let Ok(Some(axis)) = original.resolve(Some(span), [Some(near), Some(far)]) {
+                let found = [axis.goal?, axis.scale, axis.edges[0], axis.edges[1]];
+                if (near == 0 || axis.edges[0] != 0) && (far == 0 || axis.edges[1] != 0) {
+                    return Some(found);
+                }
+                // An edge below half a twip must not cost the other edge.
+                rounded.get_or_insert(found);
             }
         }
-        None
+        rounded
     }
 }
 

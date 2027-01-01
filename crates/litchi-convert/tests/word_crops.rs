@@ -177,3 +177,13 @@ fn wmf_keeps_its_drawing_records_when_the_container_changes() {
     assert!(picture.width.is_some() && picture.height.is_some());
     assert!(picture.crop_percentages().unwrap()[0].abs_diff(9544) <= 10);
 }
+
+#[test]
+fn a_tiny_edge_does_not_cost_the_rtf_crop() {
+    // Word leaves edges of a few thousandths of a percent behind.
+    let axis = |near, far| litchi_rtf::PictureCrop::scaled_axis(2126, Some(9000), near, far);
+    let [goal, _, near, far] = axis(25_000, 3).unwrap();
+    assert!((i64::from(near) * 100_000 / i64::from(goal)).abs_diff(25_000) < 20);
+    assert_eq!(far, 0);
+    assert!(axis(-2, 2).is_some());
+}

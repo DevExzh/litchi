@@ -187,6 +187,29 @@ impl<'a> Node<'a> {
         Some([edge("l")?, edge("t")?, edge("r")?, edge("b")?])
     }
 
+    /// The crop of a VML `imagedata`: 1/65536 units with the suffix `f`,
+    /// percentages or plain fractions.
+    pub(super) fn vml_crop(self) -> Option<[i32; 4]> {
+        let edge = |key| {
+            let value = self.attr(key).unwrap_or("0").trim();
+            let (number, unit) = if let Some(n) = value.strip_suffix('f') {
+                (n, 100_000. / 65_536.)
+            } else if let Some(n) = value.strip_suffix('%') {
+                (n, 1_000.)
+            } else {
+                (value, 100_000.)
+            };
+            let edge = (number.parse::<f64>().ok()? * unit).round();
+            (edge.abs() <= f64::from(i32::MAX)).then_some(edge as i32)
+        };
+        Some([
+            edge("cropleft")?,
+            edge("croptop")?,
+            edge("cropright")?,
+            edge("cropbottom")?,
+        ])
+    }
+
     /// Serialize this bounded subtree as an OMML fragment.
     ///
     /// The document walker intentionally keeps only local names. Math

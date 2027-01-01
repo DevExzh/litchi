@@ -1425,7 +1425,8 @@ impl<'p> Reader<'p, '_> {
             self.recorder
                 .degraded(Aspect::EmbeddedObjects, location, Cause::ReplacedByPicture)?;
         }
-        let Some(id) = node.find("imagedata").and_then(|data| data.attr("r:id")) else {
+        let data = node.find("imagedata");
+        let Some(id) = data.and_then(|data| data.attr("r:id")) else {
             self.recorder
                 .dropped(Aspect::Shapes, location, Cause::NotSupported)?;
             return Ok(());
@@ -1436,10 +1437,21 @@ impl<'p> Reader<'p, '_> {
                 .dropped(Aspect::Images, location, Cause::Unreadable)?;
             return Ok(());
         };
+        let crop = data.and_then(Node::vml_crop);
         if let Some(resources) = self.resources.as_deref_mut() {
-            image = resources
-                .picture_crops
-                .place(&mut self.model.images, image, previous, [0; 4]);
+            image = resources.picture_crops.place(
+                &mut self.model.images,
+                image,
+                previous,
+                crop.unwrap_or_default(),
+            );
+        }
+        if crop.is_none() {
+            self.recorder
+                .degraded(Aspect::Images, location, Cause::Unreadable)?;
+        } else if self.resources.is_none() && crop != Some([0; 4]) {
+            self.recorder
+                .degraded(Aspect::Images, location, Cause::NotSupported)?;
         }
         let (width, height) = node
             .find("shape")

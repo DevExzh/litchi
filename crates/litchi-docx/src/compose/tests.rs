@@ -560,3 +560,40 @@ fn only_nil_switches_a_cell_line_off() {
         "{xml}"
     );
 }
+
+#[test]
+fn vml_pictures_carry_their_crops() {
+    let mut document = Document::default();
+    document.images.push(ImageData {
+        kind: ImageKind::Png,
+        bytes: b"\x89PNG\r\n\x1a\n".to_vec(),
+    });
+    document.body.push(Block::Paragraph(Paragraph {
+        inlines: vec![Inline::Picture(Picture {
+            image: 0,
+            width: 914_400,
+            height: 914_400,
+            floating: None,
+            description: None,
+            props: Default::default(),
+        })],
+        ..Default::default()
+    }));
+    let source = write(&document).unwrap().package;
+    let part = "/word/document.xml";
+    let xml = source.part_xml(part).unwrap().unwrap();
+    let xml = std::str::from_utf8(&xml).unwrap();
+    let id = xml.split("r:embed=\"").nth(1).unwrap();
+    let id = &id[..id.find('"').unwrap()];
+    let read = |crop: &str| {
+        let payload = format!(
+            r#"<w:document {NAMESPACE} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt"><v:imagedata r:id="{id}" {crop}/></v:shape></w:pict></w:r></w:p></w:body></w:document>"#
+        );
+        let (_, resources, notices) = read_extended(&with_part(&document, part, payload)).unwrap();
+        (resources.picture_crops.resolve(0), notices.len())
+    };
+    let crop = r#"cropleft=".25" croptop="-6554f" cropright="12.5%""#;
+    assert_eq!(read(crop), ((0, [25_000, -10_001, 12_500, 0]), 0));
+    assert_eq!(read(""), ((0, [0; 4]), 0));
+    assert_eq!(read(r#"cropleft="x""#), ((0, [0; 4]), 1));
+}
