@@ -8,6 +8,8 @@ mod cell;
 pub(crate) mod children;
 mod document;
 pub(crate) mod equation;
+mod forms;
+pub(crate) use forms::ALIASES as FORM_ALIASES;
 mod inner;
 pub(crate) mod links;
 mod nav;

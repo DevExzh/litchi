@@ -51,6 +51,7 @@ pub(crate) enum Props<'a> {
     Equation(&'a Rtf, usize),
     Permission(Option<&'a str>),
     Revision(&'a Rtf, &'a litchi_rtf::review::TrackedChange),
+    FormField(&'a Rtf, usize),
     Ole(&'a Rtf, usize),
     Picture(&'a Picture<'a>),
     Style {
@@ -269,6 +270,7 @@ impl<'a> Props<'a> {
             },
             Self::Hyperlink(file, i) => super::links::get(file, i, index),
             Self::Revision(file, change) => super::revision::get(file.package(), change, index),
+            Self::FormField(file, i) => super::forms::value(file, i, index),
             Self::Ole(file, i) => super::ole::value(file, i, index),
             Self::Equation(file, i) => super::equation::get(file.package(), i, index),
             Self::Picture(picture) => match index {

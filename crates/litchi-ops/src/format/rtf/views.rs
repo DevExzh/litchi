@@ -16,6 +16,9 @@ pub(crate) enum Json {
     Annotated(AnnotatedJson),
     Outline(OutlineJson),
     Stats(StatsJson),
+    Forms {
+        forms: Vec<crate::format::forms::Form>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -139,6 +142,9 @@ pub(crate) fn view_json(doc: &Rtf, mode: Mode) -> Result<Json> {
                 .collect(),
         })),
         Mode::Stats => Ok(Json::Stats(stats(doc))),
+        Mode::Forms => Ok(Json::Forms {
+            forms: super::forms::list(doc),
+        }),
         _ => Err(unsupported(mode)),
     }
 }
@@ -168,6 +174,9 @@ fn stats(doc: &Rtf) -> StatsJson {
 pub(crate) fn view_to<W: fmt::Write>(doc: &Rtf, mode: Mode, out: &mut W) -> Result<()> {
     let paragraphs = doc.0.package.body().paragraphs();
     match mode {
+        Mode::Forms => {
+            return crate::format::forms::write(super::forms::list(doc), out).map_err(sink);
+        },
         Mode::Text | Mode::Annotated => {
             let mut fields = doc.package().body_table_results().peekable();
             for block in Body::visible(doc) {

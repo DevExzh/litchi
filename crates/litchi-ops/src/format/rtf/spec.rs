@@ -83,6 +83,8 @@ pub enum Kind {
     PermStart,
     /// An embedded or linked object in any story.
     Ole,
+    /// An existing legacy text, check box or drop-down field.
+    FormField,
 }
 
 impl Kind {
@@ -129,6 +131,7 @@ impl Kind {
             Self::Revision => "revision",
             Self::PermStart => "permStart",
             Self::Ole => "ole",
+            Self::FormField => "formfield",
         }
     }
 }
@@ -167,6 +170,7 @@ impl ElementKind for Kind {
             "permStart" => Some(Self::PermStart),
             "bookmark" => Some(Self::Bookmark),
             "field" => Some(Self::Field),
+            "formfield" => Some(Self::FormField),
             "toc" => Some(Self::Toc),
             "tab" => Some(Self::Tab),
             "textbox" => Some(Self::TextBox),
@@ -213,6 +217,7 @@ impl ElementKind for Kind {
             Self::Revision => "revision",
             Self::PermStart => "permStart",
             Self::Ole => "ole",
+            Self::FormField => "formfield",
         }
     }
 
@@ -247,6 +252,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Revision,
         Kind::PermStart,
         Kind::Ole,
+        Kind::FormField,
     ],
     identities: &[],
     paths: &["/"],
@@ -1600,14 +1606,20 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/ole[N]"],
                 super::ole::PROPS,
             ),
+            identities(
+                element(
+                    K::FormField,
+                    "formfield",
+                    &["formfield"],
+                    &[K::Document],
+                    &[],
+                    &["/formfield[N]", "/formfield[@name=X]"],
+                    super::forms::PROPS,
+                ),
+                &["name"],
+            ),
         ],
         gaps: &[
-            GapSpec {
-                subject: Subject::ElementWire("formfield"),
-                code: crate::Code::UnsupportedCapability,
-                follow_up: "follow-up: RTF form fields (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) as formfield nodes and their writes",
-                reason: "RTF form fields are read by the native model but not yet projected into generic paths and queries",
-            },
             GapSpec {
                 subject: Subject::PropertyWire {
                     element: "equation",
@@ -1699,6 +1711,7 @@ const fn word_family_gap(
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
+    "formfield",
     "revision",
     "abstractNum",
     "num",
@@ -1749,6 +1762,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "formfield",
     "ole",
     "abstractNum",
     "num",

@@ -53,7 +53,7 @@ pub(crate) mod encrypted;
 pub(crate) mod equation;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(crate) mod field_code;
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 mod forms;
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) mod group_space;

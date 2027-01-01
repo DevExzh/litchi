@@ -629,6 +629,26 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, Kind::FormField) => {
+                let forms = doc.document().form_fields();
+                let name = match select {
+                    Select::Name { name, .. } => Some(Some(*name)),
+                    _ => identity(select, "name"),
+                };
+                let index = match name {
+                    Some(Some(name)) => forms.iter().position(|f| f.name.as_deref() == Some(name)),
+                    Some(None) => return Ok(Lookup::NotApplicable),
+                    None => {
+                        let Some(i) = pick(select, forms.len()) else {
+                            return Ok(Lookup::NotApplicable);
+                        };
+                        i
+                    },
+                };
+                Ok(found(index.map(|i| {
+                    Node::top(doc, Kind::FormField, Item::FormField(i), Position::new(i))
+                })))
+            },
             (Kind::Document, Kind::Ole) => {
                 let Some(index) = pick(select, package.ole_count()?) else {
                     return Ok(Lookup::NotApplicable);
