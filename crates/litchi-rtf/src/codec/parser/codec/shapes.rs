@@ -80,6 +80,7 @@ impl<'a> Parser<'a> {
         let mut bottom = None;
         let mut closed = false;
         let mut saw_shape_result = false;
+        self.embedded_changes(self.pos.saturating_sub(1));
         let first = self.search_start();
         let mut saw_shape_text = false;
         let parameter = match self.tokens.get(self.pos) {

@@ -4326,15 +4326,6 @@
       "subject": "operation",
       "verb": "set",
       "element": "cell",
-      "context": "non-scalar-properties",
-      "code": "invalid_value",
-      "followUp": "XLS extended cell formatting",
-      "reason": "Font colors outside the workbook palette cannot be applied, so choose a palette color."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
       "context": "existing-formula-cells",
       "code": "unsupported_property",
       "followUp": "Select the entire range named in the error.",

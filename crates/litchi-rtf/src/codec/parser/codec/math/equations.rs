@@ -59,6 +59,7 @@ impl Parser<'_> {
         &mut self,
         story: Option<(usize, &'static str)>,
     ) -> crate::Result<()> {
+        self.embedded_changes(self.pos.saturating_sub(1));
         let start = self.pos;
         // A math group may contain destinations we intentionally skip,
         // including the fallback picture. Never hide protection in them.
