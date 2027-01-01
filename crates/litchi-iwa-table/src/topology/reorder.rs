@@ -92,6 +92,13 @@ pub(super) fn merges(model: &[u8], rows: bool, order: Reorder) -> Result<Vec<u8>
     Ok(updated)
 }
 
+/// Rebuilt payloads indexed by physical strip and header-bucket number.
+#[derive(Default)]
+pub(super) struct Parts {
+    pub(super) tiles: Vec<Option<Vec<u8>>>,
+    pub(super) headers: Vec<Option<Vec<u8>>>,
+}
+
 pub(super) fn redistribute(
     working: &super::Working<'_, impl super::TableLeaf>,
     count: u32,
@@ -100,8 +107,8 @@ pub(super) fn redistribute(
     size: u64,
     buckets: &[&[u8]],
     patched: &BTreeMap<u64, Vec<u8>>,
-) -> Result<BTreeMap<u64, Vec<u8>>, Error> {
-    let mut output = BTreeMap::new();
+) -> Result<Parts, Error> {
+    let mut output = Parts::default();
     let crosses = |span: u64| match step.edit {
         AxisEdit::Reorder(order) => u64::from(order.from) / span != u64::from(order.to) / span,
         AxisEdit::Insert(at) | AxisEdit::Remove(at) => {
@@ -115,11 +122,10 @@ pub(super) fn redistribute(
             let (_, original) = super::message(working, id, &[super::TILE_MESSAGE_TYPE])?;
             inputs.push((
                 u64::from(key),
-                id,
                 patched.get(&id).map_or(original, Vec::as_slice),
             ));
         }
-        spread(&inputs, size, count, step, true, &mut output)?;
+        output.tiles = spread(&inputs, size, count, step, true)?;
     }
     if crosses(super::HEADER_BUCKET_ROWS) {
         let mut inputs = Vec::new();
@@ -127,16 +133,9 @@ pub(super) fn redistribute(
         for (key, reference) in buckets.iter().enumerate() {
             let id = super::references::reference_identifier(reference)?;
             let (_, data) = super::message(working, id, &[super::HEADER_BUCKET_MESSAGE_TYPE])?;
-            inputs.push((key as u64, id, data));
+            inputs.push((key as u64, data));
         }
-        spread(
-            &inputs,
-            super::HEADER_BUCKET_ROWS,
-            count,
-            step,
-            false,
-            &mut output,
-        )?;
+        output.headers = spread(&inputs, super::HEADER_BUCKET_ROWS, count, step, false)?;
     }
     Ok(output)
 }
@@ -144,13 +143,12 @@ pub(super) fn redistribute(
 /// Redistribute sparse row records across existing tiles or header buckets.
 /// Tile indices are local, header indices are global. No object is created.
 fn spread(
-    parts: &[(u64, u64, &[u8])],
+    parts: &[(u64, &[u8])],
     span: u64,
     count: u32,
     step: Step,
     tiles: bool,
-    output: &mut BTreeMap<u64, Vec<u8>>,
-) -> Result<(), Error> {
+) -> Result<Vec<Option<Vec<u8>>>, Error> {
     let field = if tiles { 5 } else { 2 };
     let layout = || refuse(Unsupported::StorageLayout);
     let mut moved = Vec::new();
@@ -158,7 +156,7 @@ fn spread(
     reserve(&mut moved, after as usize)?;
     moved.resize(after as usize, None);
     let mut crossed = false;
-    for &(key, _, data) in parts {
+    for &(key, data) in parts {
         let base = key.checked_mul(span).ok_or_else(layout)?;
         for record in super::repeated_bytes(data, field)? {
             let index = single_varint(record, 1)?.ok_or_else(layout)?;
@@ -183,9 +181,13 @@ fn spread(
         }
     }
     if !crossed {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    for &(key, id, data) in parts {
+    let mut output = Vec::new();
+    let length = u64::from(count.max(after)).div_ceil(span) as usize;
+    reserve(&mut output, length)?;
+    output.resize_with(length, || None);
+    for &(key, data) in parts {
         let base = key.checked_mul(span).ok_or_else(layout)?;
         let mut records = Vec::new();
         let mut extent = 0;
@@ -209,12 +211,17 @@ fn spread(
             };
             bytes = put_varint(&bytes, 4, size)?;
         }
-        if output.insert(id, bytes).is_some() {
+        if output
+            .get_mut(key as usize)
+            .ok_or_else(layout)?
+            .replace(bytes)
+            .is_some()
+        {
             return Err(Error::InvalidSource);
         }
     }
     if moved.iter().any(Option::is_some) {
         return Err(layout());
     }
-    Ok(())
+    Ok(output)
 }

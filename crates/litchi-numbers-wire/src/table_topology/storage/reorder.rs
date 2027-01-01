@@ -1,8 +1,6 @@
 //! A physical axis permutation shared by storage and formula coordinates.
 
-use super::super::wire::{
-    bytes_field, rebuild, repeated_bytes, single_bytes, single_varint, varint_field,
-};
+use super::super::wire::{fields, rebuild, single_varint, varint_field};
 use super::{Error, Result, reserve};
 
 /// A single move to a final index, or an exchange of two indices.
@@ -18,6 +16,7 @@ pub struct Reorder {
 
 impl Reorder {
     /// Destination of one original index.
+    #[inline(never)]
     pub fn apply(self, index: u32) -> u32 {
         if index == self.from {
             self.to
@@ -79,17 +78,16 @@ impl Reorder {
         Ok(Some(output))
     }
 
-    fn arrange<T>(self, items: &mut [T]) -> Result<()> {
+    fn arrange<T>(self, items: &mut Vec<T>) -> Result<()> {
         let (from, to) = (self.from as usize, self.to as usize);
         if from.max(to) >= items.len() {
             return Err(Error::Unsupported);
         }
         if self.swap {
             items.swap(from, to);
-        } else if from < to {
-            items[from..=to].rotate_left(1);
-        } else if from > to {
-            items[to..=from].rotate_right(1);
+        } else if from != to {
+            let item = items.remove(from);
+            items.insert(to, item);
         }
         Ok(())
     }
@@ -102,51 +100,41 @@ impl Reorder {
         Ok(())
     }
 
-    pub(super) fn columns(self, row: &[u8], columns: u32) -> Result<Option<Vec<u8>>> {
-        let wide = single_varint(row, 8)?.unwrap_or(0) != 0;
-        let mut output = None;
-        for (data, offsets, unit) in [(6, 7, if wide { 4 } else { 1 }), (3, 4, 1)] {
-            let bytes = single_bytes(row, data)?.unwrap_or_default();
-            let table = single_bytes(row, offsets)?.unwrap_or_default();
-            if bytes.is_empty() && table.is_empty() {
-                continue;
-            }
-            let mut cells = super::slots(bytes, table, unit)?;
-            if cells.iter().skip(columns as usize).any(Option::is_some)
-                || (!bytes.is_empty() && cells.iter().all(Option::is_none))
-            {
-                return Err(Error::Unsupported);
-            }
-            let last = self.from.max(self.to) as usize;
-            if last >= columns as usize {
-                return Err(Error::Invalid);
-            }
-            let capacity = cells.len();
-            if last >= capacity {
-                if self.from.min(self.to) as usize >= capacity {
-                    continue;
-                }
-                let extra = last + 1 - capacity;
-                reserve(&mut cells, extra)?;
-                cells.resize(last + 1, None);
-            }
-            self.arrange(&mut cells)?;
-            while cells.len() > capacity && cells.last() == Some(&None) {
-                cells.pop();
-            }
-            let (moved, new_offsets) = super::encode_slots(bytes, cells, unit)?;
-            if moved != bytes || new_offsets != table {
-                output = Some(rebuild(
-                    output.as_deref().unwrap_or(row),
-                    |field| match field.number {
-                        n if n == data => bytes_field(n, &moved).map(Some),
-                        n if n == offsets => bytes_field(n, &new_offsets).map(Some),
-                        _ => Ok(None),
-                    },
-                )?);
-            }
+    pub(super) fn columns(
+        self,
+        bytes: &[u8],
+        table: &[u8],
+        unit: usize,
+        columns: usize,
+    ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+        if bytes.is_empty() && table.is_empty() {
+            return Ok(None);
         }
-        Ok(output)
+        let mut cells = super::slots(bytes, table, unit)?;
+        if cells.iter().skip(columns).any(Option::is_some)
+            || (!bytes.is_empty() && cells.iter().all(Option::is_none))
+        {
+            return Err(Error::Unsupported);
+        }
+        let last = self.from.max(self.to) as usize;
+        if last >= columns {
+            return Err(Error::Invalid);
+        }
+        let capacity = cells.len();
+        if last >= capacity {
+            if self.from.min(self.to) as usize >= capacity {
+                return Ok(None);
+            }
+            let extra = last + 1 - capacity;
+            reserve(&mut cells, extra)?;
+            cells.resize(last + 1, None);
+        }
+        self.arrange(&mut cells)?;
+        while cells.len() > capacity && cells.last() == Some(&None) {
+            cells.pop();
+        }
+        let (moved, new_offsets) = super::encode_slots(bytes, cells, unit)?;
+        Ok((moved != bytes || new_offsets != table).then_some((moved, new_offsets)))
     }
 }
 
@@ -157,27 +145,30 @@ pub(super) fn ordered(data: Vec<u8>, number: u32, edit: super::AxisEdit) -> Resu
     let super::AxisEdit::Reorder(_) = edit else {
         return Ok(data);
     };
-    let records = repeated_bytes(&data, number)?;
+    let records = fields(&data)?;
     let mut indices = Vec::new();
     reserve(&mut indices, records.len())?;
     for (i, record) in records.iter().enumerate() {
-        let index = u32::try_from(single_varint(record, 1)?.ok_or(Error::Invalid)?)
-            .map_err(|_| Error::Invalid)?;
-        indices.push((u64::from(index) << 32) | i as u64);
+        if record.number == number {
+            let index = u32::try_from(single_varint(record.payload, 1)?.ok_or(Error::Invalid)?)
+                .map_err(|_| Error::Invalid)?;
+            indices.push((u64::from(index) << 32) | i as u64);
+        }
     }
     if indices.is_sorted() {
         return Ok(data);
     }
     indices.sort_unstable();
     let mut next = indices.into_iter();
-    rebuild(&data, |field| {
-        if field.number != number {
-            return Ok(None);
-        }
-        bytes_field(
-            number,
-            records[next.next().ok_or(Error::Invalid)? as u32 as usize],
-        )
-        .map(Some)
-    })
+    let mut output = Vec::new();
+    reserve(&mut output, data.len())?;
+    for field in &records {
+        let raw = if field.number == number {
+            records[next.next().ok_or(Error::Invalid)? as u32 as usize].raw
+        } else {
+            field.raw
+        };
+        output.extend_from_slice(raw);
+    }
+    Ok(output)
 }

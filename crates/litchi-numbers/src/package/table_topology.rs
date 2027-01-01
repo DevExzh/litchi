@@ -508,12 +508,9 @@ fn run(source: &Package, sheet: usize, table: usize, step: Step) -> Result<Publi
     let before = read_geometry(source, sheet, table)?;
     let target = locate(&Working::new(source)?, sheet, table)?;
     // Insertions and permutations need no destructive clear before publication.
-    if step.removed().is_none() {
-        let published = engine::publish(source, &target, step, before, engine::Publish::default())?;
-        verify(source, &published.package, sheet, table, step)?;
-        return Ok(published);
+    if step.removed().is_some() {
+        engine::check(source, &target, step, before)?;
     }
-    engine::check(source, &target, step, before)?;
     let (cells, inert) = match step.removed() {
         Some(_) => (
             engine::removed_cells(source, &target, step, before)?,

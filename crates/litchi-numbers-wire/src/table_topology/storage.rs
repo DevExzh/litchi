@@ -369,20 +369,31 @@ pub fn pre_bnc_remove_column(
 }
 
 fn row_columns(row: &[u8], columns: u32, edit: AxisEdit) -> Result<Option<Vec<u8>>> {
-    if let AxisEdit::Reorder(order) = edit {
-        return order.columns(row, columns);
-    }
     let columns_usize = usize::try_from(columns).map_err(|_error| Error::Invalid)?;
-    if let AxisEdit::Remove(index) = edit {
-        let column = usize::try_from(index).map_err(|_error| Error::Invalid)?;
+    if !matches!(edit, AxisEdit::Insert(_)) {
+        let column = match edit {
+            AxisEdit::Remove(index) => index as usize,
+            _ => 0,
+        };
         let wide = single_varint(row, 8)?.unwrap_or(0) != 0;
         let mut replacements: Vec<(u32, Vec<u8>)> = Vec::new();
         let mut removed_bnc = false;
         for (storage_field, offsets_field, unit) in [(6, 7, if wide { 4 } else { 1 }), (3, 4, 1)] {
-            let (Some(storage), Some(offsets)) = (
-                single_bytes(row, storage_field)?,
-                single_bytes(row, offsets_field)?,
-            ) else {
+            let storage = single_bytes(row, storage_field)?;
+            let offsets = single_bytes(row, offsets_field)?;
+            if let AxisEdit::Reorder(order) = edit {
+                if let Some((data, table)) = order.columns(
+                    storage.unwrap_or_default(),
+                    offsets.unwrap_or_default(),
+                    unit,
+                    columns_usize,
+                )? {
+                    replacements.push((storage_field, data));
+                    replacements.push((offsets_field, table));
+                }
+                continue;
+            }
+            let (Some(storage), Some(offsets)) = (storage, offsets) else {
                 continue;
             };
             if offsets.is_empty() {
@@ -413,18 +424,19 @@ fn row_columns(row: &[u8], columns: u32, edit: AxisEdit) -> Result<Option<Vec<u8
         }
         // A BNC row the host's column shift rebuilds (no spare slot, or a
         // cell after the removed column) states its offset width.
-        let rebuilt_by_shift = match single_bytes(row, 7)? {
-            Some(offsets) => {
-                let slots = offsets.len() / 2;
-                slots == columns_usize
-                    || offsets
-                        .chunks_exact(2)
-                        .skip(column + 1)
-                        .take(columns_usize.saturating_sub(column + 1))
-                        .any(|pair| pair != MISSING)
-            },
-            None => false,
-        };
+        let rebuilt_by_shift = matches!(edit, AxisEdit::Remove(_))
+            && match single_bytes(row, 7)? {
+                Some(offsets) => {
+                    let slots = offsets.len() / 2;
+                    slots == columns_usize
+                        || offsets
+                            .chunks_exact(2)
+                            .skip(column + 1)
+                            .take(columns_usize.saturating_sub(column + 1))
+                            .any(|pair| pair != MISSING)
+                },
+                None => false,
+            };
         let state_width = rebuilt_by_shift
             && replacements.iter().any(|(number, _)| *number == 7)
             && single_varint(row, 8)?.is_none();

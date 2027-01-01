@@ -1154,12 +1154,16 @@ fn plan<P: TableLeaf>(
             &patched,
         )?
     } else {
-        BTreeMap::new()
+        reorder::Parts::default()
     };
     for (key, tile) in tiles.iter().filter(|_| !cells_pending) {
         let (index, original) = message(working, *tile, &[TILE_MESSAGE_TYPE])?;
         let data = patched.get(tile).map_or(original, Vec::as_slice);
-        let rewritten = if let Some(bytes) = redistributed.remove(tile) {
+        let rewritten = if let Some(bytes) = redistributed
+            .tiles
+            .get_mut(*key as usize)
+            .and_then(Option::take)
+        {
             Ok((bytes != original).then_some(bytes))
         } else if step.row_axis {
             storage::tile_rows(
@@ -1195,7 +1199,11 @@ fn plan<P: TableLeaf>(
         let identifier = references::reference_identifier(reference)?;
         let (index, data) = message(working, identifier, &[HEADER_BUCKET_MESSAGE_TYPE])?;
         let bucket = u64::try_from(bucket).map_err(|_error| Error::InvalidSource)?;
-        let rewritten = if let Some(bytes) = redistributed.remove(&identifier) {
+        let rewritten = if let Some(bytes) = redistributed
+            .headers
+            .get_mut(bucket as usize)
+            .and_then(Option::take)
+        {
             Ok((bytes != data).then_some(bytes))
         } else if step.row_axis {
             storage::header_bucket(data, bucket, Some(HEADER_BUCKET_ROWS), step.edit, &none)

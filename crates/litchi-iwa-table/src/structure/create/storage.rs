@@ -1,5 +1,6 @@
 //! Fill row strips and header buckets on a new or growing table.
 
+use litchi_iwa_core::{ArchiveObject, Limits};
 use litchi_numbers_wire::table_create::{self, fresh};
 
 use super::{Graph, RowStorage, write_fault};
@@ -41,8 +42,55 @@ pub fn extend_storage(
     populate(working, model, rows, None, Some(transition))
 }
 
+// Share directory updates and allocation across the three package types.
+// Only accessing the working set depends on the concrete package.
+trait Storage {
+    fn archive_limits(&self) -> Limits;
+    fn object(&self, id: u64) -> FaultResult<&ArchiveObject>;
+    fn object_mut(&mut self, id: u64) -> FaultResult<&mut ArchiveObject>;
+    fn locate(&self, id: u64) -> FaultResult<Option<String>>;
+    fn allocate(&mut self, count: usize) -> FaultResult<Vec<u64>>;
+    fn remove(&mut self, id: u64) -> FaultResult<ArchiveObject>;
+    fn registry(&self) -> FaultResult<Option<metadata::Registry>>;
+    fn append(&mut self, name: &str, ids: &[u64], objects: Vec<ArchiveObject>) -> FaultResult<()>;
+}
+
+impl<P: TableLeaf> Storage for Working<'_, P> {
+    fn archive_limits(&self) -> Limits {
+        self.archive_limits()
+    }
+    fn object(&self, id: u64) -> FaultResult<&ArchiveObject> {
+        self.object(id)
+    }
+    fn object_mut(&mut self, id: u64) -> FaultResult<&mut ArchiveObject> {
+        self.object_mut(id)
+    }
+    fn locate(&self, id: u64) -> FaultResult<Option<String>> {
+        self.locate(id)
+    }
+    fn allocate(&mut self, count: usize) -> FaultResult<Vec<u64>> {
+        self.allocate(count)
+    }
+    fn remove(&mut self, id: u64) -> FaultResult<ArchiveObject> {
+        self.remove(id)
+    }
+    fn registry(&self) -> FaultResult<Option<metadata::Registry>> {
+        metadata::registry(self)
+    }
+    fn append(&mut self, name: &str, ids: &[u64], objects: Vec<ArchiveObject>) -> FaultResult<()> {
+        let limits = self.archive_limits();
+        self.archive_mut(name)?
+            .append_objects(objects, limits)
+            .map_err(|e| map_core(&e))?;
+        for &id in ids {
+            self.inserted.insert(id, name.to_owned());
+        }
+        Ok(())
+    }
+}
+
 fn populate(
-    working: &mut Working<'_, impl TableLeaf>,
+    working: &mut dyn Storage,
     model_id: u64,
     rows: u32,
     mut graph: Option<&mut Graph>,
@@ -98,7 +146,7 @@ fn populate(
     }
     let data = grid.fill(&extra, &added_headers, graph.is_none())?;
     if let Some(transition) = transition {
-        if let Some(registry) = metadata::registry(working)? {
+        if let Some(registry) = working.registry()? {
             let component = |id| -> FaultResult<u64> {
                 let name = working.locate(id)?.ok_or(Fault::Invalid)?;
                 Ok(registry.component_for_entry(&name)?.identifier)
@@ -148,12 +196,12 @@ fn populate(
 // The empty shell already carries the template's storage version and
 // hash function. Append the copies together so archive validation runs once.
 fn copies(
-    working: &mut Working<'_, impl TableLeaf>,
+    working: &mut dyn Storage,
     source: u64,
     kind: u32,
     count: usize,
     model: u64,
-    mut graph: Option<&mut Graph>,
+    graph: Option<&mut Graph>,
 ) -> FaultResult<Vec<u64>> {
     if count == 0 {
         return Ok(Vec::new());
@@ -206,13 +254,9 @@ fn copies(
             limits,
         )?);
     }
-    working
-        .archive_mut(&component)?
-        .append_objects(copies, limits)
-        .map_err(|e| map_core(&e))?;
-    for &id in &ids {
-        working.inserted.insert(id, component.clone());
-        if let Some(graph) = graph.as_deref_mut() {
+    working.append(&component, &ids, copies)?;
+    if let Some(graph) = graph {
+        for &id in &ids {
             graph.inserted.push((id, component.clone()));
         }
     }
