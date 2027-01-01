@@ -8,6 +8,7 @@
 //! returned path always addresses what was added.
 
 mod slot;
+pub(super) use slot::inline_anchor;
 
 use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
@@ -164,23 +165,7 @@ impl Docx {
             (NewKind::Column, Kind::Table) => self.add_column(editor, parent, node),
             (NewKind::Hyperlink, Kind::Paragraph) => {
                 let owner = element_path(parent)?;
-                let Value::Paragraph { paragraph, .. } = &parent.value else {
-                    return Err(refusal("the hyperlink parent holds no paragraph"));
-                };
-                let locations = run_locations(self, paragraph)?;
-                let at = sibling_position(self, parent, Kind::Run, locations.len(), placement)?;
-                let direct = match at {
-                    None => None,
-                    Some(index) if index == locations.len() => None,
-                    Some(index) => match locations.get(index).map(Vec::as_slice) {
-                        Some([ElementStep::Run(run)]) => Some(*run),
-                        _ => {
-                            return Err(refusal(
-                                "a hyperlink can only be added beside a direct run of the paragraph",
-                            ));
-                        },
-                    },
-                };
+                let (direct, _) = inline_anchor(self, parent, placement)?;
                 let (target, run, tooltip) = new_hyperlink(node.props())?;
                 // The hyperlink's position is its ordinal among the
                 // paragraph's direct hyperlinks.
@@ -190,7 +175,7 @@ impl Docx {
                     return Err(refusal("hyperlinks need the owning package editor"));
                 };
                 let position = eager
-                    .insert_hyperlink_at(&owner, direct, &target, &run)
+                    .insert_anchored_hyperlink(&owner, direct, &target, &run)
                     .map_err(Error::from)?;
                 // The screen tip, in the same transaction.
                 if let Some(tooltip) = tooltip.as_deref() {
@@ -206,23 +191,7 @@ impl Docx {
             },
             (NewKind::Picture, Kind::Paragraph) => {
                 let owner = element_path(parent)?;
-                let Value::Paragraph { paragraph, .. } = &parent.value else {
-                    return Err(refusal("the picture parent holds no paragraph"));
-                };
-                let locations = run_locations(self, paragraph)?;
-                let at = sibling_position(self, parent, Kind::Run, locations.len(), placement)?;
-                let direct = match at {
-                    None => None,
-                    Some(index) if index == locations.len() => None,
-                    Some(index) => match locations.get(index).map(Vec::as_slice) {
-                        Some([ElementStep::Run(run)]) => Some(*run),
-                        _ => {
-                            return Err(refusal(
-                                "a picture can only be added beside a direct run of the paragraph",
-                            ));
-                        },
-                    },
-                };
+                let (direct, _) = inline_anchor(self, parent, placement)?;
                 let picture = super::picture::new_picture(node.props())?;
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
@@ -230,7 +199,7 @@ impl Docx {
                     return Err(refusal("pictures need the owning package editor"));
                 };
                 let ordinal = eager
-                    .insert_picture_at(&owner, direct, &picture)
+                    .insert_anchored_picture(&owner, direct, &picture)
                     .map_err(Error::from)?;
                 let commit = edit.commit(self)?;
                 Ok((commit, path_with(parent, Some((Kind::Picture, ordinal)))))
@@ -302,39 +271,16 @@ impl Docx {
             },
             (NewKind::Run, Kind::Paragraph) => {
                 let owner = element_path(parent)?;
-                let Value::Paragraph { paragraph, .. } = &parent.value else {
-                    return Err(refusal("the run parent holds no paragraph"));
-                };
-                // Keep the native paragraph slot wherever it exists. In
-                // particular, after the last run of a link is outside it.
-                let relative = match placement {
-                    Some(Placement::Before(path) | Placement::After(path)) => Some(path),
-                    _ => None,
-                };
-                let locations = match run_locations(self, paragraph) {
+                let (direct, ordinal) = match inline_anchor(self, parent, placement) {
                     Err(e)
                         if e.code() == Code::UnsupportedCapability
-                            && let Some(path) = relative =>
+                            && let Some(Placement::Before(path) | Placement::After(path)) =
+                                placement =>
                     {
                         let anchor = resolve_path(self, path)?;
                         return self.add_beside_run(editor, parent, node, &anchor, budget);
                     },
                     result => result?,
-                };
-                let at = sibling_position(self, parent, Kind::Run, locations.len(), placement)?;
-                let ordinal = at.unwrap_or(locations.len());
-                let direct = match locations.get(ordinal).map(Vec::as_slice) {
-                    None => None,
-                    Some([ElementStep::Run(run)]) => Some(*run),
-                    Some(_) if let Some(path) = relative => {
-                        let anchor = resolve_path(self, path)?;
-                        return self.add_beside_run(editor, parent, node, &anchor, budget);
-                    },
-                    _ => {
-                        return Err(refusal(
-                            "choose a direct run or use the hyperlink as parent",
-                        ));
-                    },
                 };
                 let run = new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
@@ -710,6 +656,31 @@ fn moved_anchor(
     }
 }
 
+fn sibling_ordinal(
+    docx: &Docx,
+    parent: &Node<'_>,
+    kind: Kind,
+    path: &PathArg<'_>,
+) -> Result<usize> {
+    let target = resolve_path(docx, path)?;
+    let parent_path = path_with(parent, None);
+    let target_path = path_with(&target, None);
+    let steps = target_path.steps();
+    if target.element_kind() != kind
+        || steps.len() != parent_path.steps().len() + 1
+        || steps[..steps.len() - 1] != *parent_path.steps()
+    {
+        return Err(refusal(
+            "a placement target must be a sibling of the same kind in the same parent",
+        ));
+    }
+    Ok(target
+        .address
+        .steps()
+        .last()
+        .map_or(0, |step| step.ordinal as usize))
+}
+
 /// The visible sibling position a run or row placement names, as an
 /// insertion index among `count` existing siblings of `kind` (`None` is the
 /// end).
@@ -720,25 +691,7 @@ pub(super) fn sibling_position(
     count: usize,
     placement: Option<&Placement<'_>>,
 ) -> Result<Option<usize>> {
-    let sibling = |path: &PathArg<'_>| -> Result<usize> {
-        let target = resolve_path(docx, path)?;
-        let parent_path = path_with(parent, None);
-        let target_path = path_with(&target, None);
-        let steps = target_path.steps();
-        if target.element_kind() != kind
-            || steps.len() != parent_path.steps().len() + 1
-            || steps[..steps.len() - 1] != *parent_path.steps()
-        {
-            return Err(refusal(
-                "a placement target must be a sibling of the same kind in the same parent",
-            ));
-        }
-        Ok(target
-            .address
-            .steps()
-            .last()
-            .map_or(0, |step| step.ordinal as usize))
-    };
+    let sibling = |path: &PathArg<'_>| sibling_ordinal(docx, parent, kind, path);
     let index = match placement {
         None | Some(Placement::End) => None,
         Some(Placement::Start) => Some(0),

@@ -3154,6 +3154,7 @@ fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
 }
 
 pub(super) mod array;
+pub(super) mod bands;
 mod date;
 pub(crate) mod dump;
 /// A bounded run of disjoint direct cell payload writes.

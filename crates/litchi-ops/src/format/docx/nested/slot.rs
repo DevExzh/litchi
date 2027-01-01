@@ -149,3 +149,40 @@ pub(super) fn resolve(
     )
     .with_format(litchi_core::FileFormat::Docx))
 }
+
+/// Resolve the named run itself. A wrapper, field or range marker may
+/// occupy the space between this run and the next direct one.
+pub(in crate::format::docx) fn inline_anchor(
+    doc: &Docx,
+    parent: &Node<'_>,
+    placement: Option<&Placement<'_>>,
+) -> Result<(litchi_docx::document::RunAnchor, usize)> {
+    use litchi_docx::{document::RunAnchor, paragraph::RunLocation};
+    let super::Value::Paragraph { paragraph, .. } = &parent.value else {
+        return Err(refusal("select a paragraph for an inline insertion"));
+    };
+    if let Some(Placement::Before(path) | Placement::After(path)) = placement {
+        let index = super::sibling_ordinal(doc, parent, Kind::Run, path)?;
+        if let Some(RunLocation::Direct(run)) = paragraph.run_location(Position::new(index))? {
+            return Ok(if matches!(placement, Some(Placement::After(_))) {
+                let at = RunAnchor::After(run);
+                (at, paragraph.run_anchor_ordinal(at)?.get())
+            } else {
+                (RunAnchor::Before(run), index)
+            });
+        }
+    }
+    let locations = super::run_locations(doc, paragraph)?;
+    let index = super::sibling_position(doc, parent, Kind::Run, locations.len(), placement)?
+        .unwrap_or(locations.len());
+    let anchor = match locations.get(index).map(Vec::as_slice) {
+        None => RunAnchor::End,
+        Some([ElementStep::Run(run)]) => RunAnchor::Before(*run),
+        _ => {
+            return Err(refusal(
+                "choose a direct run of the paragraph for this insertion",
+            ));
+        },
+    };
+    Ok((anchor, index))
+}
