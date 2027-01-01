@@ -107,6 +107,7 @@ fn shared_object_preview_and_unknown_members_have_independent_owners() {
         ("./Object%201/content.xml#sheet", true, false),
         ("ObjectReplacements/Object%201", false, true),
         ("Object 10/", false, false),
+        ("vendor", true, true),
     ] {
         let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
         writer
@@ -117,6 +118,12 @@ fn shared_object_preview_and_unknown_members_have_independent_owners() {
             r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:styles xlink:href="{link}"/></office:document-styles>"#
         );
         writer.add_file("styles.xml", styles.as_bytes()).unwrap();
+        if link == "vendor" {
+            let opaque = br#"<links><ref>Object&#32;1</ref><ref><![CDATA[ObjectReplacements/Object 1]]></ref></links>"#;
+            writer
+                .add_file_with_media_type("Vendor/links.xml", opaque, "application/xml")
+                .unwrap();
+        }
         writer
             .add_manifest_directory("Object 1/", litchi_odf_common::constants::ODF_SPREADSHEET)
             .unwrap();
@@ -142,4 +149,15 @@ fn shared_object_preview_and_unknown_members_have_independent_owners() {
         assert_parts(&result, "Object 10/extra.bin", true);
         assert_parts(&result, "Pictures/vendor.png", true);
     }
+}
+
+#[test]
+fn a_binary_object_is_selected_by_its_own_link_not_its_preview() {
+    let deck = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/odf/odp/tdf169979.odp").to_vec(),
+    )
+    .unwrap();
+    assert_parts(&deck, "OleobjectM2230000", true);
+    let result = remove(&deck, "/slide[2]/ole[1]");
+    assert_parts(&result, "OleobjectM2230000", false);
 }

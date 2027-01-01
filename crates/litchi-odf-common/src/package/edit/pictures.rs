@@ -1,7 +1,7 @@
 //! Add picture members without reserializing the producer's manifest.
 use super::{
     MAX_ADDITION_BYTES,
-    charts::{drop_members, elements, malformed},
+    charts::{drop_members, malformed},
     preserve,
 };
 use crate::{
@@ -185,19 +185,77 @@ pub(super) fn subtract_references(
         if part == ODF_MANIFEST || !xml_minifier::audit::package::is_xml_part(&part, media) {
             continue;
         }
-        let base = part.rsplit_once('/').map_or(".", |(base, _)| base);
-        package.get_file(&part).and_then(|xml| {
-            elements(&xml, &mut |reader, tag| {
+        let base = part.rsplit_once('/').map(|(base, _)| base);
+        let xml = package.get_file(&part)?;
+        references(&xml, &mut |value| {
+            let href = value.trim().split(['#', '?']).next().unwrap_or_default();
+            if href.is_empty() || href.contains(':') {
+                return;
+            }
+            if !href.contains(['/', '%']) && base.is_none() && href.len() >= max_directory {
+                paths.remove(href);
+                return;
+            }
+            // An extension can give the package path even in a nested part.
+            // A relative link is resolved from that part's own directory.
+            let mut used = |path: &str| {
+                if let Ok(mut target) = resolve_package_path(path) {
+                    paths.remove(&target);
+                    if max_directory == 0 {
+                        return;
+                    }
+                    // A link from outside a subdocument to any member keeps
+                    // the whole directory. Internal links do not own it.
+                    target.push('/');
+                    for (at, _) in target
+                        .match_indices('/')
+                        .take_while(|(i, _)| *i < max_directory)
+                    {
+                        let dir = &target[..=at];
+                        if !part.starts_with(dir) {
+                            paths.remove(dir);
+                        }
+                    }
+                }
+            };
+            used(href);
+            if let Some(base) = base {
+                used(&format!("{base}/{href}"));
+            }
+        })?;
+        if paths.is_empty() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+// Extension parts can store paths in character data as well as attributes.
+// Read character and entity references together so e.g. A&amp;B stays one path.
+fn references(xml: &[u8], visit: &mut dyn FnMut(&str)) -> Result<()> {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut text = String::new();
+    let mut depth = 0usize;
+    loop {
+        let event = reader.read_event().map_err(|_| malformed())?;
+        if !text.is_empty()
+            && !matches!(
+                event,
+                Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+            )
+        {
+            visit(&text);
+            text.clear();
+        }
+        match event {
+            Event::Start(ref tag) | Event::Empty(ref tag) => {
+                depth += usize::from(matches!(event, Event::Start(_)));
                 for attr in tag.attributes() {
                     let attr = attr.map_err(|_| malformed())?;
                     if attr.key.as_ref() == b"xml:base" {
                         return Err(malformed());
                     }
-                    if !matches!(
-                        attr.key.local_name().as_ref(),
-                        b"href" | b"resource" | b"about" | b"src"
-                    ) && !attr.value.contains(&b'/')
-                    {
+                    if attr.key.as_namespace_binding().is_some() {
                         continue;
                     }
                     let value = attr
@@ -206,32 +264,20 @@ pub(super) fn subtract_references(
                             reader.decoder(),
                         )
                         .map_err(|_| malformed())?;
-                    let href = value.split(['#', '?']).next().unwrap_or_default();
-                    if let Ok(mut target) = resolve_package_path(&format!("{base}/{href}")) {
-                        paths.remove(&target);
-                        // A link from outside a subdocument to any member keeps
-                        // the whole directory. Internal links do not own it.
-                        if max_directory == 0 {
-                            continue;
-                        }
-                        target.push('/');
-                        for (at, _) in target
-                            .match_indices('/')
-                            .take_while(|(i, _)| *i < max_directory)
-                        {
-                            let dir = &target[..=at];
-                            if !part.starts_with(dir) {
-                                paths.remove(dir);
-                            }
-                        }
-                    }
+                    visit(&value);
                 }
-                Ok(false)
-            })
-        })?;
-        if paths.is_empty() {
-            break;
+            },
+            Event::Text(value) => {
+                text.push_str(std::str::from_utf8(&value).map_err(|_| malformed())?)
+            },
+            Event::CData(value) => {
+                text.push_str(std::str::from_utf8(&value).map_err(|_| malformed())?)
+            },
+            Event::GeneralRef(value) => crate::core::xml::push_reference(&mut text, &value)?,
+            Event::End(_) => depth = depth.checked_sub(1).ok_or_else(malformed)?,
+            Event::Eof if depth == 0 => return Ok(()),
+            Event::DocType(_) | Event::Eof => return Err(malformed()),
+            _ => {},
         }
     }
-    Ok(())
 }

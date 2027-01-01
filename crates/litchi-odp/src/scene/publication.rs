@@ -112,7 +112,13 @@ pub(crate) fn apply_reporting(
             },
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
             Fragment::Delete => {
-                if removing && content[range.clone()].contains("href") {
+                let markup = &content[range.clone()];
+                if removing
+                    && markup.contains("href")
+                    && ["image", "object", "plugin", "audio", "sound"]
+                        .iter()
+                        .any(|tag| markup.contains(tag))
+                {
                     removed.push(range.clone());
                 }
                 AuthoredXmlFragment::deletion()
