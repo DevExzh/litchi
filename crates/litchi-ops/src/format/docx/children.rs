@@ -174,6 +174,11 @@ impl<'f> Children<'f> {
             },
             Value::Document if kinds.contains(Kind::Comments) => Source::CommentsRoot,
             Value::Document if kinds.contains(Kind::SmartArt) => Source::SmartArtRoot,
+            Value::Part(super::parts::PartValue::Story(_) | super::parts::PartValue::Note(..))
+                if kinds != KindSet::ALL && wants_blocks(kinds) =>
+            {
+                Self::blocks(parent)?
+            },
             Value::Part(value) => Source::Parts {
                 children: Box::new(super::parts::Children::of(parent, *value, kinds)),
                 root: false,
@@ -189,10 +194,7 @@ impl<'f> Children<'f> {
                 || (parent.kind == Kind::TextBox
                     && (kinds.contains(Kind::Paragraph) || kinds.contains(Kind::Table))) =>
             {
-                match container_of(parent)? {
-                    Some(container) => Source::Blocks { container, next: 0 },
-                    None => Source::Done,
-                }
+                Self::blocks(parent)?
             },
             Value::Table(_) if kinds.contains(Kind::Row) => Source::Rows {
                 rows: Nav::rows(parent)?.into_iter(),
@@ -292,6 +294,13 @@ impl<'f> Children<'f> {
             address: parent.child_address(),
             kinds,
             source,
+        })
+    }
+
+    fn blocks(parent: &Node<'_>) -> Result<Source> {
+        Ok(match container_of(parent)? {
+            Some(container) => Source::Blocks { container, next: 0 },
+            None => Source::Done,
         })
     }
 
@@ -469,7 +478,7 @@ impl<'f> Children<'f> {
                         self.source = Source::after_links(pictures, charts);
                         continue;
                     }
-                    match nav::hyperlinks(self.docx, &rest.paragraph) {
+                    match nav::hyperlinks(self.docx, &self.address, &rest.paragraph) {
                         Ok(links) => {
                             self.source = Source::Hyperlinks {
                                 links: links.into_iter(),

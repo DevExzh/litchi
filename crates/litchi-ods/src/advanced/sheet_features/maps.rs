@@ -408,6 +408,7 @@ pub(crate) fn source<'a>(
 
 #[derive(Default)]
 struct Rules {
+    reconcile: Option<usize>,
     ranges: Vec<(Rect, usize)>,
     maps: Vec<String>,
     owners: Vec<usize>,
@@ -619,7 +620,7 @@ pub(super) fn edited(
 pub(crate) enum Update<'a> {
     Changed(&'a dyn Fn(&str) -> Option<Range<usize>>),
     Sheet(&'a str, Range<usize>, Option<Original<'a>>),
-    Reconcile(&'a str),
+    Reconcile(&'a str, Option<usize>),
 }
 
 // The staged Calc catalog is the requested edit. Projection may only
@@ -756,7 +757,7 @@ pub(crate) fn refresh(
             Some((prev, index))
         });
         let ignore = match update {
-            Update::Sheet(name, ..) | Update::Reconcile(name) => name != sheet,
+            Update::Sheet(name, ..) | Update::Reconcile(name, _) => name != sheet,
             Update::Changed(_) => existing.is_some_and(|(prev, i)| {
                 old[prev[i].start..prev[i].end] == xml[spans[table].start..spans[table].end]
             }),
@@ -774,7 +775,7 @@ pub(crate) fn refresh(
         // this request before the grid applies its sheet-wide cutoff.
         let affected = match &update {
             Update::Sheet(_, range, _) => Some(range.clone()),
-            Update::Reconcile(_) => None,
+            Update::Reconcile(..) => None,
             Update::Changed(explicit) => explicit(&sheet),
         };
         let mut needed = 0;
@@ -829,15 +830,20 @@ pub(crate) fn refresh(
             table,
             sheet: &sheet,
         };
-        if affected.is_some() || matches!(update, Update::Reconcile(_)) {
+        if affected.is_some() || matches!(update, Update::Reconcile(..)) {
             edits.cells = Some(Vec::new());
+        }
+        if let Update::Reconcile(_, Some(target)) = update {
+            // Unrelated cells can share an automatic style with the target.
+            styles.sheet_references(xml, &spans, table, true)?;
+            rules.reconcile = Some(target);
         }
         let cutoff = grid::project(
             &grid,
             &rules,
             &mut styles,
             &mut edits,
-            matches!(update, Update::Reconcile(_)),
+            matches!(update, Update::Reconcile(..)),
         )?;
         notice.skipped |= needed > cutoff;
         if cutoff < rules.maps.len() && xml.contains(":map") {
@@ -856,7 +862,7 @@ pub(crate) fn refresh(
             });
         }
     }
-    if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
+    if matches!(update, Update::Reconcile(..)) && !styles.inconsistent {
         return Ok(None);
     }
     styles.finish(package, old, &spans, &mut edits)?;

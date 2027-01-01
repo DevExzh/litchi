@@ -260,7 +260,7 @@ for issue in images.skipped.iter().chain(&images.stopped) {
   ODT, ODS and ODP, including inline pictures in flat OpenDocument files.
   Office XML pictures with SVG content yield the original SVG. Packed
   bitmaps receive a BMP file header.
-- DOCX, PPTX, XLSX, PPT and ODP can expose embedded files as `ole` nodes. Office
+- DOCX, PPTX, XLSX, PPT, RTF and ODP can expose embedded files as `ole` nodes. Office
   files keep their bytes. Windows Package objects yield the enclosed file.
   Other compound files use `.cfb` when their type is unknown. Links and
   ODP objects stored as directories have no single file to save.

@@ -267,3 +267,97 @@ fn encoded_unreserved_target_explains_the_invalid_path() {
     );
     assert!(bytes == file.to_bytes().unwrap());
 }
+
+#[test]
+fn linked_removals_use_one_commit_and_keep_each_warning_in_order() {
+    let bytes = linked()
+        .set("/slide[2]/shape[1]", props! {Key::wire("link")=>"slide[3]"})
+        .unwrap()
+        .set("/slide[3]/shape[1]", props! {Key::wire("link")=>"slide[1]"})
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+    for (a, b) in [(2, 2), (2, 1), (3, 2), (1, 2), (1, 1)] {
+        let remove = |n| match n {
+            1 => batch_remove("/slide[1]"),
+            2 => batch_remove("/slide[2]"),
+            _ => batch_remove("/slide[3]"),
+        };
+        let first = file.apply(remove(a)).unwrap();
+        let second = first.file().apply(remove(b)).unwrap();
+        let expected = second.file().to_bytes().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changes = file.batch([remove(a), remove(b)], mode).unwrap();
+            assert_eq!(changes.diagnostics().commits(), 1, "{a}, {b}, {mode:?}");
+            assert_eq!(changes.diagnostics().operations(), 2);
+            assert!(
+                expected == changes.file().to_bytes().unwrap(),
+                "{a} then {b}"
+            );
+            for (i, single) in [first.value(), second.value()].iter().enumerate() {
+                let litchi_ops::ItemResult::Applied(item) = &changes.value()[i] else {
+                    panic!("expected removal")
+                };
+                assert_eq!(item.warnings.len(), single.warnings.len());
+                for (actual, want) in item.warnings.iter().zip(&single.warnings) {
+                    assert_eq!(actual.message(), want.message());
+                    assert_eq!(actual.item(), Some(i));
+                }
+            }
+            let restored = changes.patch().inverse().apply(changes.file()).unwrap();
+            assert!(restored.to_bytes().unwrap() == bytes);
+            assert!(
+                changes
+                    .patch()
+                    .apply(&restored)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == expected
+            );
+        }
+        if a > b {
+            let text = format!("slide[{a}], slide[{b}]");
+            let selector = super::scoped_slide_query(&text);
+            assert!(file.remove(selector).unwrap().to_bytes().unwrap() == expected);
+        }
+    }
+    let bad = [
+        batch_remove("/slide[2]"),
+        batch_remove("/slide[3]"),
+        batch_remove("/slide[1]"),
+    ];
+    assert_eq!(
+        file.batch(bad.clone(), BatchMode::Atomic)
+            .unwrap_err()
+            .item(),
+        Some(1)
+    );
+    let partial = file.batch(bad, BatchMode::BestEffort).unwrap();
+    assert_eq!(texts(partial.file()), ["C"]);
+    assert!(matches!(&partial.value()[1],litchi_ops::ItemResult::Failed(e) if e.item()==Some(1)));
+}
+
+#[test]
+fn linked_batches_preserve_relationship_spellings_and_refuse_unresolved_targets() {
+    let items = [batch_remove("/slide[2]"), batch_remove("/slide[1]")];
+    for jump in ["./slide2.xml", "SLIDE2.xml"] {
+        let file = with_paths(linked(), jump, "Slides/Slide2.xml");
+        let changes = file.batch(items.clone(), BatchMode::Atomic).unwrap();
+        assert!(
+            changes
+                .patch()
+                .inverse()
+                .apply(changes.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+    }
+    let file = with_paths(linked(), "slid%652.xml", "slides/slide2.xml");
+    let error = file.batch(items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(0));
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+}

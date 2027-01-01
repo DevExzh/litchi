@@ -19,7 +19,7 @@ use soapberry_zip::office::{
     StreamingArchiveFailure, StreamingArchiveWriter, StreamingLimitExceeded, StreamingLimitResource,
 };
 use soapberry_zip::{ErrorKind as ZipErrorKind, LimitResource as ZipLimitResource};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Read, Write};
 use zeroize::Zeroizing;
@@ -30,7 +30,7 @@ const DEFAULT_MANIFEST_VERSION: &str = "1.3";
 const LOEXT_NAMESPACE: &[u8] =
     b"urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
 
-fn ensure_source_manifest_rewritable(source: &OwnedPackage) -> Result<()> {
+fn ensure_source_manifest_rewritable(source: &OwnedPackage) -> Result<HashMap<String, String>> {
     if source.has_zip_encrypted_entries() {
         return Err(Error::Refused(litchi_core::edit::Refusal::new(
             litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -51,7 +51,7 @@ fn ensure_source_manifest_rewritable(source: &OwnedPackage) -> Result<()> {
     let manifest_bytes = source
         .get_file(MANIFEST_PATH)
         .or_else(|_| source.get_file("manifest.xml"))?;
-    ensure_supported_manifest_metadata(&manifest_bytes)?;
+    let versions = ensure_supported_manifest_metadata(&manifest_bytes)?;
     let manifest = package.manifest();
     if manifest
         .entries
@@ -64,10 +64,13 @@ fn ensure_source_manifest_rewritable(source: &OwnedPackage) -> Result<()> {
             "ODF unencrypted manifest:size metadata cannot be preserved by the package writer",
         )));
     }
-    Ok(())
+    Ok(versions)
 }
 
-fn ensure_supported_manifest_metadata(bytes: &[u8]) -> Result<()> {
+// A LibreOffice package can hold several documents of different ODF versions.
+// Collect the versions during validation so a regenerated manifest keeps them.
+fn ensure_supported_manifest_metadata(bytes: &[u8]) -> Result<HashMap<String, String>> {
+    let mut versions = HashMap::new();
     let mut reader = NsReader::from_reader(bytes);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -110,7 +113,7 @@ fn ensure_supported_manifest_metadata(bytes: &[u8]) -> Result<()> {
                     )));
                 }
                 let mut full_path = None;
-                let mut has_version = false;
+                let mut version = None;
                 for raw_attribute in element.attributes() {
                     let attribute = raw_attribute.map_err(|error| {
                         Error::InvalidFormat(format!("invalid source manifest attribute: {error}"))
@@ -156,23 +159,23 @@ fn ensure_supported_manifest_metadata(bytes: &[u8]) -> Result<()> {
                                 ),
                                 _ => false,
                             };
-                            if local == b"full-path" {
-                                full_path = Some(
-                                    attribute
-                                        .decoded_and_normalized_value(
-                                            XmlVersion::Implicit1_0,
-                                            reader.decoder(),
-                                        )
-                                        .map_err(|error| {
-                                            Error::InvalidFormat(format!(
-                                                "invalid source manifest path: {error}"
-                                            ))
-                                        })?
-                                        .into_owned(),
-                                );
-                            }
-                            if local == b"version" {
-                                has_version = true;
+                            if local == b"full-path" || local == b"version" {
+                                let value = attribute
+                                    .decoded_and_normalized_value(
+                                        XmlVersion::Implicit1_0,
+                                        reader.decoder(),
+                                    )
+                                    .map_err(|error| {
+                                        Error::InvalidFormat(format!(
+                                            "invalid source manifest attribute: {error}"
+                                        ))
+                                    })?
+                                    .into_owned();
+                                if local == b"full-path" {
+                                    full_path = Some(value);
+                                } else {
+                                    version = Some(value);
+                                }
                             }
                             allowed
                         },
@@ -196,14 +199,18 @@ fn ensure_supported_manifest_metadata(bytes: &[u8]) -> Result<()> {
                     }
                 }
                 if element_name.as_ref() == b"file-entry"
-                    && has_version
+                    && let Some(version) = version
                     && full_path.as_deref() != Some("/")
                 {
-                    return Err(Error::Refused(litchi_core::edit::Refusal::new(
-                        litchi_core::edit::RefusalKind::UnsupportedOperation,
-                        "odf-common.core.writer",
-                        "ODF manifest version metadata is only supported on the root entry",
-                    )));
+                    let Some(path) = full_path.filter(|p| p.ends_with('/')) else {
+                        return Err(Error::Refused(litchi_core::edit::Refusal::new(
+                            litchi_core::edit::RefusalKind::UnsupportedOperation,
+                            "odf-common.core.writer",
+                            "ODF manifest versions belong on document directories. Save the package again in LibreOffice",
+                        )));
+                    };
+                    ManifestChecks::validate_manifest_version(&version)?;
+                    versions.insert(path, version);
                 }
             },
             Event::DocType(_) | Event::GeneralRef(_) => {
@@ -218,7 +225,7 @@ fn ensure_supported_manifest_metadata(bytes: &[u8]) -> Result<()> {
         }
         buffer.clear();
     }
-    Ok(())
+    Ok(versions)
 }
 
 /// Finite limits applied to sequential ODF package publication.
@@ -680,6 +687,7 @@ enum PayloadOrigin {
 #[derive(Debug, Clone)]
 struct ManifestEntry {
     full_path: String,
+    version: Option<String>,
     media_type: String,
     size: Option<u64>,
     encryption: Option<ManifestEncryption>,
@@ -687,7 +695,7 @@ struct ManifestEntry {
 
 struct PreservedManifest {
     bytes: Vec<u8>,
-    entries: std::collections::HashMap<String, ManifestEntry>,
+    entries: HashMap<String, ManifestEntry>,
     physical_paths: HashSet<String>,
 }
 
@@ -881,6 +889,7 @@ impl<W: Write> PackageWriter<W> {
 
         let entry = ManifestEntry {
             full_path: "/".to_string(),
+            version: None,
             media_type: mimetype.to_string(),
             size: None,
             encryption: None,
@@ -913,6 +922,7 @@ impl<W: Write> PackageWriter<W> {
 
         let entry = ManifestEntry {
             full_path: "/".to_string(),
+            version: None,
             media_type: mimetype.to_string(),
             size: None,
             encryption: None,
@@ -1310,6 +1320,7 @@ impl<W: Write> PackageWriter<W> {
         Self::validate_authored_xml(path, content, media_type).map_err(PackageWriterError::Core)?;
         let entry = ManifestEntry {
             full_path: path.to_string(),
+            version: None,
             media_type: media_type.to_string(),
             size: None,
             encryption: None,
@@ -1345,6 +1356,7 @@ impl<W: Write> PackageWriter<W> {
         self.validate_generated_xml_publication(path, media_type)?;
         let entry = ManifestEntry {
             full_path: path.to_string(),
+            version: None,
             media_type: media_type.to_string(),
             size: None,
             encryption: None,
@@ -1509,6 +1521,7 @@ impl<W: Write> PackageWriter<W> {
 
         let entry = ManifestEntry {
             full_path: path.to_string(),
+            version: None,
             media_type: media_type.to_string(),
             size: None,
             encryption: None,
@@ -1580,6 +1593,7 @@ impl<W: Write> PackageWriter<W> {
         // additional bounded manifest metadata.
         let mut entry = ManifestEntry {
             full_path: path.to_string(),
+            version: None,
             media_type: media_type.to_string(),
             size: None,
             encryption: None,
@@ -1679,7 +1693,7 @@ impl<W: Write> PackageWriter<W> {
         excluded_paths: &HashSet<String>,
     ) -> Result<()> {
         self.inherit_manifest_version(source)?;
-        ensure_source_manifest_rewritable(source)?;
+        let mut versions = ensure_source_manifest_rewritable(source)?;
         let package = source.package()?;
         if package.manifest().has_encrypted_entries() && self.encryption.is_none() {
             return Err(Error::InvalidFormat(
@@ -1691,7 +1705,7 @@ impl<W: Write> PackageWriter<W> {
                 && !matches!(path.as_str(), "/" | "META-INF/")
                 && !excluded_paths.contains(path)
             {
-                self.add_manifest_entry(path, &entry.media_type)?;
+                self.add_directory_entry(path, &entry.media_type, versions.remove(path))?;
             }
         }
         for path in package.files()? {
@@ -1732,6 +1746,15 @@ impl<W: Write> PackageWriter<W> {
     /// Returns an error when no MIME type is configured or the path is
     /// reserved or empty.
     pub fn add_manifest_entry(&mut self, path: &str, media_type: &str) -> Result<()> {
+        self.add_directory_entry(path, media_type, None)
+    }
+
+    fn add_directory_entry(
+        &mut self,
+        path: &str,
+        media_type: &str,
+        version: Option<String>,
+    ) -> Result<()> {
         self.require_mimetype()?;
         if path.is_empty() || path == "mimetype" {
             return Err(Error::InvalidFormat(
@@ -1749,6 +1772,7 @@ impl<W: Write> PackageWriter<W> {
 
         let entry = ManifestEntry {
             full_path: path.to_string(),
+            version,
             media_type: media_type.to_string(),
             size: None,
             encryption: None,
@@ -1774,7 +1798,7 @@ impl<W: Write> PackageWriter<W> {
     /// unsupported encrypted entries, or an entry cannot be copied.
     pub fn copy_auxiliary_files_from(&mut self, source: &OwnedPackage) -> Result<()> {
         self.inherit_manifest_version(source)?;
-        ensure_source_manifest_rewritable(source)?;
+        let mut versions = ensure_source_manifest_rewritable(source)?;
         let package = source.package()?;
         if package.manifest().has_encrypted_entries() && self.encryption.is_none() {
             return Err(Error::InvalidFormat(
@@ -1784,7 +1808,7 @@ impl<W: Write> PackageWriter<W> {
 
         for (path, entry) in sorted_entries(package.manifest()) {
             if path.ends_with('/') && !Self::is_regenerated_package_part(path) {
-                self.add_manifest_entry(path, &entry.media_type)?;
+                self.add_directory_entry(path, &entry.media_type, versions.remove(path))?;
             }
         }
 
@@ -1831,7 +1855,7 @@ impl<W: Write> PackageWriter<W> {
         excluded_prefixes: &[String],
     ) -> Result<()> {
         self.inherit_manifest_version(source)?;
-        ensure_source_manifest_rewritable(source)?;
+        let mut versions = ensure_source_manifest_rewritable(source)?;
         let package = source.package()?;
         if package.manifest().has_encrypted_entries() && self.encryption.is_none() {
             return Err(Error::InvalidFormat(
@@ -1847,7 +1871,7 @@ impl<W: Write> PackageWriter<W> {
 
         for (path, entry) in sorted_entries(package.manifest()) {
             if path.ends_with('/') && !Self::is_regenerated_package_part(path) && !excluded(path) {
-                self.add_manifest_entry(path, &entry.media_type)?;
+                self.add_directory_entry(path, &entry.media_type, versions.remove(path))?;
             }
         }
         for path in package.files()? {
@@ -1882,7 +1906,7 @@ impl<W: Write> PackageWriter<W> {
         if !has_canonical_manifest {
             return Ok(());
         }
-        ensure_source_manifest_rewritable(source)?;
+        let mut versions = ensure_source_manifest_rewritable(source)?;
         let source_files = source.files()?;
         if source_files
             .iter()
@@ -1924,7 +1948,7 @@ impl<W: Write> PackageWriter<W> {
             }
         }
 
-        let mut entries = std::collections::HashMap::new();
+        let mut entries = HashMap::new();
         entries
             .try_reserve(source_manifest.entries.len())
             .map_err(|source| Error::Allocation {
@@ -1940,6 +1964,7 @@ impl<W: Write> PackageWriter<W> {
                 normalized_path,
                 ManifestEntry {
                     full_path: path.clone(),
+                    version: versions.remove(path),
                     media_type: entry.media_type.clone(),
                     size: entry.size,
                     encryption: entry.encryption.clone(),
@@ -2004,6 +2029,7 @@ impl<W: Write> PackageWriter<W> {
             let normalized_path = normalized_manifest_path(&entry.full_path);
             let source_entry = preserved.entries.get(normalized_path)?;
             if source_entry.media_type != entry.media_type
+                || source_entry.version != entry.version
                 || source_entry.size != entry.size
                 || source_entry.encryption != entry.encryption
             {
@@ -2353,9 +2379,12 @@ impl ManifestChecks<'_> {
     ) {
         xml.push_str("<manifest:file-entry manifest:full-path=\"");
         xml.push_str(&escape_xml(&entry.full_path));
-        if entry.full_path == "/"
-            && let Some(version) = manifest_version
-        {
+        let version = if entry.full_path == "/" {
+            manifest_version
+        } else {
+            entry.version.as_deref()
+        };
+        if let Some(version) = version {
             xml.push_str("\" manifest:version=\"");
             xml.push_str(&escape_xml(version));
         }
@@ -3145,6 +3174,7 @@ mod tests {
     fn test_manifest_entry_debug() {
         let entry = ManifestEntry {
             full_path: "content.xml".to_string(),
+            version: None,
             media_type: "text/xml".to_string(),
             size: None,
             encryption: None,

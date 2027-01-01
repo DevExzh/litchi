@@ -282,6 +282,7 @@ const SPECS: &[Spec] = &[
             "microsoft-office/word/word-review-controls.rtf",
             "rtf/review/permissions.rtf",
             "equations/word/forms.rtf",
+            "libreoffice-core/sw/qa/extras/rtfimport/data/ole-inline.rtf",
         ],
     },
     Spec {

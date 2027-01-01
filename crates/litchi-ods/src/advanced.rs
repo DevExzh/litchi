@@ -6660,6 +6660,7 @@ fn scan(xml: &str) -> Result<Vec<Span>> {
 
 fn scan_part(xml: &str, header_only: bool) -> Result<Vec<Span>> {
     let mut reader = NsReader::from_str(xml);
+    let offsets = litchi_odf_common::core::private::XmlOffsets::new(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -6695,7 +6696,7 @@ fn scan_part(xml: &str, header_only: bool) -> Result<Vec<Span>> {
                 let namespace = resolve_namespace(&namespace)?;
                 let element = element.into_owned();
                 let parent = open.last().copied();
-                let tag_end = position(&reader)?;
+                let tag_end = offsets.position(reader.buffer_position())?;
                 let index = spans.len();
                 spans.push(Span {
                     namespace,
@@ -6720,7 +6721,7 @@ fn scan_part(xml: &str, header_only: bool) -> Result<Vec<Span>> {
                 let namespace = resolve_namespace(&namespace)?;
                 let element = element.into_owned();
                 let parent = open.last().copied();
-                let tag_end = position(&reader)?;
+                let tag_end = offsets.position(reader.buffer_position())?;
                 spans.push(Span {
                     namespace,
                     local: decode(element.local_name().as_ref(), "element local name")?,
@@ -6735,7 +6736,7 @@ fn scan_part(xml: &str, header_only: bool) -> Result<Vec<Span>> {
                 let index = open
                     .pop()
                     .ok_or_else(|| invalid_error("ODS content element stack underflow"))?;
-                let end = position(&reader)?;
+                let end = offsets.position(reader.buffer_position())?;
                 let close_start = xml.as_bytes()[..end]
                     .windows(2)
                     .rposition(|window| window == b"</")

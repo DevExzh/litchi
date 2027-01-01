@@ -188,24 +188,6 @@ impl<'a> Scan<'a> {
             if properties.is_some() {
                 return Err(invalid("oleObject has multiple objectPr elements"));
             }
-            let Some(a) = self.child(dialect.sml(), &["anchor"])? else {
-                return Err(invalid("missing object anchor"));
-            };
-            let mut from = None;
-            let mut to = None;
-            while let Some(marker) = self.child(dialect.sml(), &["from", "to"])? {
-                let slot = if marker.name == "from" {
-                    &mut from
-                } else {
-                    &mut to
-                };
-                if slot.replace(self.marker(dialect)?).is_some() {
-                    return Err(invalid("duplicate object anchor marker"));
-                }
-            }
-            if self.child(dialect.sml(), &["anchor"])?.is_some() {
-                return Err(invalid("duplicate object anchor"));
-            }
             let boolean = |name| flag(&p, name);
             properties = Some(OleObjectProperties {
                 preview_relationship_id: required(&p, dialect.rel(), "id")?.to_owned(),
@@ -220,12 +202,7 @@ impl<'a> Scan<'a> {
                 dde: boolean("dde")?,
                 macro_name: optional(&p, "", "macro").map(str::to_owned),
                 alt_text: optional(&p, "", "altText").map(str::to_owned),
-                anchor: OleObjectAnchor {
-                    move_with_cells: flag(&a, "moveWithCells")?,
-                    size_with_cells: flag(&a, "sizeWithCells")?,
-                    from: from.ok_or_else(|| invalid("missing object start marker"))?,
-                    to: to.ok_or_else(|| invalid("missing object end marker"))?,
-                },
+                anchor: self.anchor(dialect)?,
             });
         }
         Ok(OleObject {
@@ -241,6 +218,33 @@ impl<'a> Scan<'a> {
             relationship_kind: OleObjectRelationshipKind::OleObject,
             target: None,
             properties,
+        })
+    }
+
+    fn anchor(&mut self, dialect: OleObjectConformance) -> Result<OleObjectAnchor> {
+        let Some(a) = self.child(dialect.sml(), &["anchor"])? else {
+            return Err(invalid("missing object anchor"));
+        };
+        let mut from = None;
+        let mut to = None;
+        while let Some(marker) = self.child(dialect.sml(), &["from", "to"])? {
+            let slot = if marker.name == "from" {
+                &mut from
+            } else {
+                &mut to
+            };
+            if slot.replace(self.marker(dialect)?).is_some() {
+                return Err(invalid("duplicate object anchor marker"));
+            }
+        }
+        if self.child(dialect.sml(), &["anchor"])?.is_some() {
+            return Err(invalid("duplicate object anchor"));
+        }
+        Ok(OleObjectAnchor {
+            move_with_cells: flag(&a, "moveWithCells")?,
+            size_with_cells: flag(&a, "sizeWithCells")?,
+            from: from.ok_or_else(|| invalid("missing object start marker"))?,
+            to: to.ok_or_else(|| invalid("missing object end marker"))?,
         })
     }
 
@@ -289,4 +293,123 @@ fn flag(node: &Node, key: &str) -> Result<Option<bool>> {
     optional(node, "", key)
         .map(|v| parse_bool(v, key))
         .transpose()
+}
+
+// A control's Office 2010 choice and its bare fallback share one VML shape.
+// Keep the physical span of the anchored branch, even if the drawing lists
+// its shapes in a different order.
+pub(in crate::ole_objects) struct Control {
+    pub span: std::ops::Range<usize>,
+    pub anchor: Option<OleObjectAnchor>,
+    pub relationship: String,
+}
+
+pub(in crate::ole_objects) fn controls(
+    xml: &[u8],
+    rels: &litchi_opc::Relationships,
+) -> Result<std::collections::HashMap<u32, Control>> {
+    let mut scan = Scan::new(xml);
+    let dialect = crate_conformance(&scan.root()?)?;
+    let mut found = std::collections::HashMap::<u32, Control>::new();
+    let bad = || invalid("ambiguous worksheet control");
+    let mut depth = 1usize;
+    while depth != 0 {
+        let start = xml.len() - scan.reader.get_ref().len();
+        match scan.reader.read_event().map_err(xml_error)? {
+            Event::Start(t) => {
+                let local = t.local_name();
+                if depth == 1 && !matches!(local.as_ref(), b"controls" | b"AlternateContent") {
+                    scan.reader.read_to_end(t.name()).map_err(xml_error)?;
+                    continue;
+                }
+                scan.nodes += 1;
+                if scan.nodes > MAX_NODES || depth >= MAX_DEPTH {
+                    return Err(bad());
+                }
+                let node = make_node(&scan.reader, &t, scan.reader.decoder(), &mut scan.strings)?;
+                if node.namespace == "http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    && matches!(
+                        local.as_ref(),
+                        b"AlternateContent" | b"Choice" | b"Fallback"
+                    )
+                    || node.namespace == dialect.sml() && node.name == "controls"
+                {
+                    depth += 1;
+                    continue;
+                }
+                if node.namespace != dialect.sml() || node.name != "control" {
+                    return Err(bad());
+                }
+                let id = required(&node, "", "shapeId")?.parse().map_err(|_| bad())?;
+                let relationship = required(&node, dialect.rel(), "id")?;
+                let rel = rels.get(relationship).ok_or_else(bad)?;
+                if rel.is_external()
+                    || !matches!(
+                        rel.reltype().rsplit('/').next(),
+                        Some("ctrlProp" | "control")
+                    )
+                {
+                    return Err(bad());
+                }
+                let anchor = if scan.child(dialect.sml(), &["controlPr"])?.is_some() {
+                    let anchor = scan.anchor(dialect)?;
+                    if scan.child(dialect.sml(), &["controlPr"])?.is_some() {
+                        return Err(bad());
+                    }
+                    Some(anchor)
+                } else {
+                    None
+                };
+                let span = start..xml.len() - scan.reader.get_ref().len();
+                if let Some(other) = found.get_mut(&id) {
+                    if other.relationship != relationship
+                        || other.anchor.is_some() == anchor.is_some()
+                    {
+                        return Err(bad());
+                    }
+                    if anchor.is_some() {
+                        other.span = span;
+                        other.anchor = anchor;
+                    }
+                } else {
+                    if found.len() >= crate::form_control::OwnerLimits::default().max_controls() {
+                        return Err(bad());
+                    }
+                    found.insert(
+                        id,
+                        Control {
+                            span,
+                            anchor,
+                            relationship: relationship.to_owned(),
+                        },
+                    );
+                }
+            },
+            Event::End(_) => depth -= 1,
+            Event::Comment(_) | Event::Text(_) => {},
+            _ => return Err(bad()),
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+#[test]
+fn bare_active_x_entries_each_own_their_worksheet_span() {
+    let file = include_bytes!(
+        "../../../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/tdf111980_radioButtons.xlsx"
+    );
+    let book = crate::Package::from_bytes(file).unwrap();
+    let part = book
+        .opc()
+        .get_part(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap();
+    let controls = controls(part.blob(), part.rels()).unwrap();
+    assert_eq!(controls.len(), 5);
+    for (id, control) in controls {
+        let body = std::str::from_utf8(&part.blob()[control.span]).unwrap();
+        assert!(body.contains(&format!("shapeId=\"{id}\"")));
+        assert_eq!(body.matches("<control ").count(), 1);
+        assert!(control.anchor.is_none());
+    }
 }
