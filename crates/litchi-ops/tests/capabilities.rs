@@ -188,7 +188,6 @@ fn xls_capabilities_expose_write_surface() {
         ("set", "cell", "native-dependency-closure"),
         ("remove", "sheet", "native-dependency-closure"),
         ("move", "sheet", "native-dependency-closure"),
-        ("add", "row", "native-dependency-closure"),
     ] {
         assert!(
             caps.gaps().any(|gap| {

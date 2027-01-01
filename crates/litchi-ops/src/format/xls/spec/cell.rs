@@ -283,7 +283,7 @@ const fn aggregate(name: &'static str, setter: CellSetter) -> Entry<CellSetter> 
     }
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 48, 7> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 49, 7> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -382,6 +382,12 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 48, 7> = Table::new(
         },
         crate::format::workbook::cell_type::assignment(CellSetter::Type),
         Entry {
+            spec: write_only("arrayformula", ValueType::Text),
+            access: Access::SetAndAdd(CellSetter::Formula),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
             spec: PropSpec::new("merge", ValueType::Scalar),
             access: Access::SetAndAdd(CellSetter::Merge),
             constraint: Constraint::None,
@@ -448,10 +454,10 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 9] {
         props[index] = prop;
         index += 1;
     }
-    props
-        .split_at_mut(CELL_PROPS.len())
-        .1
-        .copy_from_slice(CELL_WRITE_PROPS.split_at(9).0);
+    let assignments = props.split_at_mut(CELL_PROPS.len()).1;
+    assignments.copy_from_slice(CELL_WRITE_PROPS.split_at(9).0);
+    // An explicit result rectangle can accompany an array or TABLE set.
+    assignments[3].access.set = true;
     props
 }
 

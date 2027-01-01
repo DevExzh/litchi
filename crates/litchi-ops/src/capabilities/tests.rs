@@ -498,7 +498,6 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         ("set", "cell", "native-dependency-closure"),
         ("remove", "sheet", "native-dependency-closure"),
         ("move", "sheet", "native-dependency-closure"),
-        ("add", "row", "native-dependency-closure"),
     ] {
         assert!(
             capabilities.gaps().any(|gap| {
@@ -791,9 +790,9 @@ fn doc_enumerates_its_unprojected_element_gaps() {
     assert!(
         capabilities
             .gaps()
-            .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire("watermark"))
+            .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire("chart"))
     );
-    for kind in ["formfield", "ole", "picture", "revision"] {
+    for kind in ["formfield", "ole", "picture", "revision", "watermark"] {
         assert!(capabilities.elements().any(|e| e.data().canonical == kind));
         assert!(
             !capabilities

@@ -943,7 +943,11 @@ fn render_keys(registry: &Registry) -> String {
                     element,
                     scoped_key_type(element, name, merged_property, property_enum.get(name)),
                 );
-                let format_type = if format == "odp" && name == "underline" {
+                let format_type = if format == "xls" && element == "cell" && name == "arrayformula"
+                {
+                    // Keep the published boolean read key. The shared cell key accepts expressions.
+                    "bool".to_owned()
+                } else if format == "odp" && name == "underline" {
                     "tokens::Underline".to_owned()
                 } else if format == "odp" && element == "connector" && name == "shape" {
                     // ODP published this key as text before preset validation.

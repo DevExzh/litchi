@@ -1,0 +1,85 @@
+//! Run revisions in the order their controls occur across all stories.
+use super::RevisionKind;
+use std::ops::Range;
+
+/// A tracked text run, including changes in headers, footers and notes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackedChange {
+    /// The operation recorded by the author.
+    pub kind: RevisionKind,
+    /// Zero-based index in the revision-author table, if supplied.
+    pub author: Option<i32>,
+    /// Packed RTF date and time.
+    pub date: Option<i32>,
+    // Keep short edits inline. Only moves and formatting changes have
+    // a second payload.
+    pub(crate) text: smallvec::SmallVec<[u8; 16]>,
+    pub(crate) detail: Option<Box<Detail>>,
+    pub(crate) overlap: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Detail {
+    Move(String),
+    Previous(Vec<u8>),
+}
+
+impl TrackedChange {
+    /// Decoded text, including deleted characters.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        // Every append copies a complete str from the story decoder.
+        std::str::from_utf8(&self.text).unwrap_or_default()
+    }
+
+    /// The tag shared by both ends of a named move.
+    #[must_use]
+    pub fn move_tag(&self) -> Option<&str> {
+        match self.detail.as_deref() {
+            Some(Detail::Move(tag)) => Some(tag),
+            _ => None,
+        }
+    }
+}
+
+impl crate::Package {
+    /// Tracked text and character-format changes in source order.
+    ///
+    /// # Errors
+    /// Returns the revision limit error if the combined stories exceed
+    /// the revision count or text budget. Other reads remain available.
+    pub fn tracked_changes(&self) -> crate::Result<&[TrackedChange]> {
+        let Some(tracking) = &self.model().text_provenance().tracking else {
+            return Ok(&[]);
+        };
+        if let Some(error) = &tracking.error {
+            return Err(error.clone());
+        }
+        Ok(&tracking.changes)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Tracking {
+    pub changes: Vec<TrackedChange>,
+    pub parts: Vec<Part>,
+    pub open_move: Option<usize>,
+    /// Body rows ending inside a change: owner, then table and row.
+    pub rows: Vec<(u32, (usize, usize))>,
+    pub text_bytes: usize,
+    pub error: Option<crate::Error>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Mark,
+    Text,
+    Previous,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Part {
+    pub owner: u32,
+    pub bytes: Range<usize>,
+    pub role: Role,
+}
