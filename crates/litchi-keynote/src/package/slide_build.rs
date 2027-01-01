@@ -875,6 +875,11 @@ fn patch_node_cache(workspace: &mut Workspace<'_>, node: u64, events: usize) -> 
         .map_err(lift)?
         .to_vec();
     let mut fields = Fields::parse(&payload, wire).map_err(lift)?;
+    set_node_cache(&mut fields, count);
+    replace(workspace, node, SLIDE_NODE_MESSAGE_TYPE, fields.encode())
+}
+
+pub(super) fn set_node_cache(fields: &mut Fields, count: u64) {
     if count == 0 {
         fields.remove(NODE_BUILD_EVENT_COUNT);
     } else {
@@ -886,7 +891,6 @@ fn patch_node_cache(workspace: &mut Workspace<'_>, node: u64, events: usize) -> 
     );
     fields.set_varint(NODE_HAS_EXPLICIT_BUILDS, u64::from(count != 0));
     fields.set_varint(NODE_EXPLICIT_BUILDS_CACHE_VERSION, 2);
-    replace(workspace, node, SLIDE_NODE_MESSAGE_TYPE, fields.encode())
 }
 
 fn replace(
@@ -915,7 +919,7 @@ fn replace(
     Ok(())
 }
 
-fn slide_node(source: &Package, slide: u64) -> Result<u64, Error> {
+pub(super) fn slide_node(source: &Package, slide: u64) -> Result<u64, Error> {
     let count = source.show().map_err(map_read_error)?.slides().len();
     for position in 0..count {
         let record = source

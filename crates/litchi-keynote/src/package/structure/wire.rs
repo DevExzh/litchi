@@ -111,6 +111,29 @@ impl Fields {
         before - self.fields.len()
     }
 
+    /// Drop matching submessages without re-encoding surviving fields.
+    pub(in crate::package) fn remove_matching(
+        &mut self,
+        number: u32,
+        matches: &mut dyn FnMut(&[u8]) -> Result<bool, StructureError>,
+    ) -> Result<usize, StructureError> {
+        let before = self.fields.len();
+        let mut error = None;
+        self.fields.retain(|field| {
+            if field.number != number || error.is_some() {
+                return true;
+            }
+            match field.message().and_then(&mut *matches) {
+                Ok(remove) => !remove,
+                Err(err) => {
+                    error = Some(err);
+                    true
+                },
+            }
+        });
+        error.map_or(Ok(before - self.fields.len()), Err)
+    }
+
     /// Replace every occurrence of `number` with `values` (each an encoded
     /// payload of `wire_type`), placed where the first occurrence was, or
     /// appended when there was none.

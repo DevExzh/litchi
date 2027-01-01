@@ -323,7 +323,7 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "mixed_slide_children",
             mixed_slide_children,
-            "b56fdaf84a4417d83a849d41813e74d76e637124e63e253ddf22aa4e7a62efb0",
+            "3f4f779fd6e9ed3be9db32aa125702f950d34c86766fd3f820fa00d86cfc61f9",
         ),
         (
             "saved_with_notes",

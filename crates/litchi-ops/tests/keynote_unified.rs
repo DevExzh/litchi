@@ -505,8 +505,8 @@ fn removes_slides_paragraphs_and_drawables() {
     file.remove("/slide[1]/placeholder[title]")
         .expect("hide the title placeholder");
     let tables = read("slide-table-read-native.key");
-    let error = tables.remove("/slide[1]/table[1]").unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let removed = tables.remove("/slide[1]/table[1]").expect("remove table");
+    assert_eq!(count(&reopen(&removed), "table"), 0);
     let single = read("basic.key");
     let error = single.remove("/slide[1]").unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
