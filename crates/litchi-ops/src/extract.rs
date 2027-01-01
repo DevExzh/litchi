@@ -11,6 +11,7 @@ use crate::node::Node;
 use crate::{Code, ElementKind, Error, File, Overwrite, Result};
 
 #[cfg(any(
+    feature = "rtf",
     feature = "doc",
     feature = "docx",
     feature = "pptx",
@@ -18,7 +19,7 @@ use crate::{Code, ElementKind, Error, File, Overwrite, Result};
     feature = "odp",
     feature = "xlsx"
 ))]
-mod package;
+pub(crate) mod package;
 
 impl File {
     /// Write a picture or embedded file at a path, or every match of a selector.
@@ -254,7 +255,7 @@ impl Content {
     }
 }
 
-fn basename(name: &str) -> Option<String> {
+pub(crate) fn basename(name: &str) -> Option<String> {
     let name = name.rsplit(['/', '\\']).next()?.trim_matches([' ', '.']);
     if name.is_empty() {
         return None;
@@ -337,6 +338,15 @@ fn payload(
             ),
         ));
     }
+    let missing = || {
+        Error::new(
+            Code::UnsupportedElement,
+            format!(
+                "{} has no readable embedded file. Select an embedded picture or object",
+                node.path()
+            ),
+        )
+    };
     let data = match node {
         #[cfg(feature = "docx")]
         Node::Docx(n) => n.content()?,
@@ -353,6 +363,10 @@ fn payload(
         #[cfg(feature = "xls")]
         Node::Xls(n) => n.content()?,
         #[cfg(feature = "rtf")]
+        // RTF already unpacked the object. Its enclosed file may be empty
+        // or itself contain a compound file.
+        Node::Rtf(n) if node.kind() == ElementKind::Ole => return n.content()?.ok_or_else(missing),
+        #[cfg(feature = "rtf")]
         Node::Rtf(n) => n.content()?,
         #[cfg(feature = "ods")]
         Node::Ods(n) => n.content()?,
@@ -363,15 +377,7 @@ fn payload(
         _ => None,
     }
     .filter(|data| !data.bytes.is_empty())
-    .ok_or_else(|| {
-        Error::new(
-            Code::UnsupportedElement,
-            format!(
-                "{} has no readable embedded file. Select an embedded picture or object",
-                node.path()
-            ),
-        )
-    })?;
+    .ok_or_else(missing)?;
     #[cfg(any(
         feature = "doc",
         feature = "docx",
@@ -408,6 +414,7 @@ impl Content {
     feature = "doc",
     feature = "ppt",
     feature = "xls",
+    feature = "rtf",
     feature = "odp",
     feature = "docx",
     feature = "pptx",

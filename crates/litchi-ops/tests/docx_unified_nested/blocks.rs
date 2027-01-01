@@ -527,11 +527,15 @@ fn other_stories_keep_their_only_paragraph() {
             assert!(file.get(path.as_str()).is_ok(), "{path}");
         }
         assert!(file.remove(path.as_str()).is_err(), "{path}");
-        assert!(
-            file.move_to(path.as_str(), Placement::after("/body/p[1]").unwrap())
-                .is_err(),
-            "{path}"
-        );
+        let moved = file.move_to(path.as_str(), Placement::after("/body/p[1]").unwrap());
+        if kind == "comment" {
+            assert!(moved.is_err(), "{path}");
+        } else {
+            let moved = reopen(&moved.unwrap(), false);
+            assert_eq!(text(&moved, &path), "", "{path}");
+            assert_eq!(text(&moved, "/body/p[2]"), "Story", "{path}");
+            assert!(moved.remove(path.as_str()).is_err(), "{path}");
+        }
         assert_eq!(text(&file, &added.path.to_string()), "Story", "{path}");
     }
 }

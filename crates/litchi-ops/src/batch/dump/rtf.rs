@@ -414,6 +414,12 @@ pub(super) fn properties(
     root: &super::Node<'_>,
     file: &crate::format::rtf::Rtf,
 ) -> crate::Result<()> {
+    if !matches!(file.package().ole_count(), Ok(0)) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump omitted RTF embedded and linked objects (/ole) and their previews",
+        ));
+    }
     if let Some(warning) = file.equation_warning() {
         out.warnings.push(warning);
     }

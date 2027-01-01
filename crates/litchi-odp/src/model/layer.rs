@@ -354,6 +354,7 @@ pub(crate) fn scan(xml: &str, path: &str) -> Result<ParsedLayers> {
         return invalid("ODP layer XML exceeds the 128 MiB limit");
     }
     let mut reader = NsReader::from_str(xml);
+    let offsets = litchi_odf_common::core::private::XmlOffsets::new(xml);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -367,8 +368,7 @@ pub(crate) fn scan(xml: &str, path: &str) -> Result<ParsedLayers> {
     let mut phase = RootPhase::Start;
 
     loop {
-        let event_start = usize::try_from(reader.buffer_position())
-            .map_err(|_| error("ODP layer XML position overflow"))?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (resolved, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|cause| error(format!("invalid ODP layer XML in {path}: {cause}")))?;

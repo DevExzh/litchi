@@ -186,11 +186,11 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         subject: Subject::OperationWire {
             verb: "add",
             element: "table",
-            context: "a workbook without a table or a usable table style preset",
+            context: "a workbook with no tables and no usable first table style preset",
         },
         code: Code::UnsupportedCapability,
         follow_up: "use a workbook with a table or a compatible theme",
-        reason: "The first table needs a table style preset from the workbook theme. Other tables can copy an existing table.",
+        reason: "The first table uses the first table style preset in the workbook theme. Its style references must agree across versions.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -725,12 +725,12 @@ pub(crate) struct Cells {
     sheet: usize,
     table: usize,
     /// The table's path.
-    path: Box<[PathStep<'static>]>,
+    pub(super) path: Box<[PathStep<'static>]>,
     regions: Box<[Region]>,
     cells: Box<[std::sync::OnceLock<Box<super::tree::Item>>]>,
     merges: Box<[std::sync::OnceLock<Box<super::tree::Item>>]>,
     /// The row and column counts.
-    axes: [u32; 2],
+    pub(super) axes: [u32; 2],
     /// The row items, then the column items.
     axis_items: std::sync::OnceLock<Box<dimensions::Axes>>,
     /// The table's cell comments, read on the first cell item:
@@ -786,7 +786,7 @@ impl Cells {
     }
 
     /// The first row slot.
-    fn axis_start(&self) -> u32 {
+    pub(super) fn axis_start(&self) -> u32 {
         u32::try_from(self.cells.len() + self.merges.len()).unwrap_or(u32::MAX)
     }
 
