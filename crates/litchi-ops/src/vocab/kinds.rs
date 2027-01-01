@@ -22,7 +22,7 @@ element_kinds! {
     Break => "break",
     /// The `cell` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Cell => "cell",
-    /// The `chart` element (docx, keynote, numbers, odc, odp, ods, pages, ppt, pptx, xls, xlsb, xlsx).
+    /// The `chart` element (docx, keynote, numbers, odc, odm, odp, ods, odt, oth, pages, ppt, pptx, xls, xlsb, xlsx).
     Chart => "chart",
     /// The `col` element (numbers, odp, ppt, pptx).
     Col => "col",
@@ -116,7 +116,7 @@ element_kinds! {
     Num => "num",
     /// The `numbering` element (doc, docx, odm, odt, oth, rtf).
     Numbering => "numbering",
-    /// The `ole` element (doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx).
+    /// The `ole` element (doc, docx, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx).
     Ole => "ole",
     /// The `page` element (odg).
     Page => "page",
@@ -124,7 +124,7 @@ element_kinds! {
     Paragraph => "paragraph",
     /// The `permEnd` element (docx).
     PermEnd => "permEnd",
-    /// The `permStart` element (docx).
+    /// The `permStart` element (docx, rtf).
     PermStart => "permStart",
     /// The `picture` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Picture => "picture",
@@ -142,7 +142,7 @@ element_kinds! {
     Range => "range",
     /// The `reply` element (ppt, pptx).
     Reply => "reply",
-    /// The `revision` element (doc, docx).
+    /// The `revision` element (doc, docx, rtf).
     Revision => "revision",
     /// The `row` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Row => "row",
@@ -198,7 +198,7 @@ element_kinds! {
     Tr => "tr",
     /// The `video` element (keynote, odp, ppt, pptx).
     Video => "video",
-    /// The `watermark` element (docx).
+    /// The `watermark` element (doc, docx).
     Watermark => "watermark",
     /// The `workbook` element (numbers, ods, xls, xlsb, xlsx).
     Workbook => "workbook",

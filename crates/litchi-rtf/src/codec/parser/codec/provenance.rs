@@ -1,5 +1,7 @@
 //! Source provenance capture for destination text stories.
 
+mod search;
+
 use std::ops::Range;
 
 use super::Parser;
@@ -72,7 +74,10 @@ impl Parser<'_> {
     }
 
     /// Record that header/footer paragraph text came from `origin..pos`.
-    pub(super) fn observe_header_footer_text(&mut self, origin: usize, chars: usize) {
+    pub(super) fn observe_header_footer_text(&mut self, origin: usize, chars: usize, text: &str) {
+        if self.text_provenance.search.is_some() {
+            self.search_text(origin, text, crate::edit::TextLocation::Drawing);
+        }
         self.story_run(origin, chars, false);
         extend(&mut self.current_hf_text_tokens, origin, self.pos);
     }
@@ -244,6 +249,9 @@ pub(super) enum Edge {
 impl Parser<'_> {
     pub(crate) fn with_provenance(mut self, options: crate::read::OpenOptions) -> Self {
         self.cell_edits = options.cell_edits;
+        if options.search {
+            self.text_provenance.search = Some(Box::default());
+        }
         if options.story_pictures {
             self.text_provenance.placements = Some(Box::default());
         }

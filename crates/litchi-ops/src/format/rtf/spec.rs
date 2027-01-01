@@ -77,6 +77,10 @@ pub enum Kind {
     Equation,
     /// The same physical cell index in each row of a table.
     Column,
+    /// A tracked change in source order across stories.
+    Revision,
+    /// The start of an editable range in the main story.
+    PermStart,
 }
 
 impl Kind {
@@ -120,6 +124,8 @@ impl Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Revision => "revision",
+            Self::PermStart => "permStart",
         }
     }
 }
@@ -153,6 +159,8 @@ impl ElementKind for Kind {
             "num" => Some(Self::Num),
             "level" => Some(Self::Level),
             "section" => Some(Self::Section),
+            "revision" => Some(Self::Revision),
+            "permStart" => Some(Self::PermStart),
             "bookmark" => Some(Self::Bookmark),
             "field" => Some(Self::Field),
             "toc" => Some(Self::Toc),
@@ -198,7 +206,13 @@ impl ElementKind for Kind {
             Self::Shape => "shape",
             Self::Break => "break",
             Self::Equation => "equation",
+            Self::Revision => "revision",
+            Self::PermStart => "permStart",
         }
+    }
+
+    fn public_identity(self, key: &str) -> bool {
+        self == Self::PermStart && key.eq_ignore_ascii_case("id")
     }
 
     fn ordinal(self) -> u8 {
@@ -225,6 +239,8 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Field,
         Kind::Toc,
         Kind::Equation,
+        Kind::Revision,
+        Kind::PermStart,
     ],
     identities: &[],
     paths: &["/"],
@@ -1545,6 +1561,30 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/tbl[N]/col[N]"],
                 COLUMN_PROPS,
             ),
+            identities(
+                element(
+                    K::Revision,
+                    "revision",
+                    &["revision"],
+                    &[K::Document],
+                    &[],
+                    &["/revision[N]", "/revision", "/revision[@type=X]"],
+                    super::revision::PROPS,
+                ),
+                &["id", "type"],
+            ),
+            identities(
+                element(
+                    K::PermStart,
+                    "permStart",
+                    &["permstart"],
+                    &[K::Document],
+                    &[],
+                    &["/permStart[N]", "/permStart[@id=X]"],
+                    super::parts::PERMISSIONS,
+                ),
+                &["id"],
+            ),
         ],
         gaps: &[
             GapSpec {
@@ -1562,12 +1602,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 code: crate::Code::UnsupportedCapability,
                 follow_up: "List legacy EQ fields as equations.",
                 reason: "Read legacy RTF equations stored in EQ fields with /field[N].",
-            },
-            GapSpec {
-                subject: Subject::ElementWire("revision"),
-                code: crate::Code::UnsupportedCapability,
-                follow_up: "follow-up: RTF revision nodes and accept/reject",
-                reason: "RTF revision marks are read by the native model but not yet projected",
             },
             GapSpec {
                 subject: Subject::ElementWire("sdt"),
@@ -1601,11 +1635,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "bookmarkEnd",
                 "not supported yet",
                 "a bookmark is one node over its start and end; a standalone end marker is not addressed on its own",
-            ),
-            word_family_gap(
-                "permStart",
-                "not supported yet",
-                "RTF editing-permission ranges are not projected as nodes",
             ),
             word_family_gap(
                 "ptab",
@@ -1665,6 +1694,7 @@ const fn read_gap(element: &'static str) -> GapSpec {
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
+    "revision",
     "abstractNum",
     "num",
     "level",
@@ -1756,34 +1786,15 @@ const fn operation_gap(
 }
 
 const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
-const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 3] = [
-    operation_gap(
-        crate::Code::UnsupportedProperty,
-        "set",
-        "paragraph",
-        "native-source-closure",
-        RICH_PARAGRAPH,
-        "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "remove",
-        "picture",
-        "native-source-closure",
-        PICTURE_EDITOR,
-        "If tracked changes prevent picture removal, accept or reject them in Word first.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "set",
-        "cell",
-        "nested-table-find-replace",
-        "Search within an inner table.",
-        "Find and replace needs an exact outer cell, paragraph or run path, so set inner cell text directly.",
-    ),
-];
+pub(crate) static WRITE_GAPS: [GapSpec; 1] = [operation_gap(
+    crate::Code::UnsupportedProperty,
+    "set",
+    "paragraph",
+    "native-source-closure",
+    RICH_PARAGRAPH,
+    "Keep the custom note mark in its original run when replacing paragraph text, or edit the runs beside it separately.",
+)];
