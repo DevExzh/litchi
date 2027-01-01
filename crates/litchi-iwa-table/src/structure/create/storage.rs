@@ -1,15 +1,12 @@
-//! Fill the row strips and positional header directory of a new empty table.
+//! Fill row strips and header buckets on a new or growing table.
 
-use litchi_iwa_common::wire::rewrite_repeated_length_delimited_fields;
 use litchi_numbers_wire::table_create::{self, fresh};
 
-use super::{Graph, write_fault};
+use super::{Graph, RowStorage, write_fault};
 use crate::structure::{
-    Fault, FaultLimit, FaultResult, TableLeaf, Working, copy_bytes, map_core, map_wire, new_object,
-    put_bytes, references, reserve, wire,
+    Fault, FaultLimit, FaultResult, TableLeaf, Working, copy_bytes, map_core, new_object,
+    references, reserve, wire,
 };
-
-const BUCKET_ROWS: u32 = 65_536;
 
 impl Graph {
     /// Complete a newly built empty grid before attaching it to its parent.
@@ -24,156 +21,184 @@ impl Graph {
         working: &mut Working<'_, impl TableLeaf>,
         rows: u32,
     ) -> FaultResult<()> {
-        let [message] = working.object(self.model)?.messages.as_slice() else {
-            return Err(Fault::Invalid);
-        };
-        let model = copy_bytes(&message.data)?;
-        let store = wire::single_bytes(&model, 4)?.ok_or(Fault::Invalid)?;
-        let tiles = wire::single_bytes(store, 3)?.ok_or(Fault::Invalid)?;
-        let stride = wire::single_varint(tiles, 2)?.unwrap_or(256);
-        let stride = u32::try_from(stride)
-            .ok()
-            .filter(|&n| n > 0)
-            .ok_or(Fault::Invalid)?;
-        let strips = rows.div_ceil(stride) as usize;
-        let buckets = rows.div_ceil(BUCKET_ROWS) as usize;
-        let mut headers = references::identifiers(store, &[1, 2])?;
-        if strips == 1 && headers.len() == buckets {
-            return Ok(());
-        }
+        populate(working, self.model, rows, Some(self)).map(|_| ())
+    }
+}
 
-        let entries = wire::repeated_bytes(tiles, 1)?;
-        let missing = strips.checked_sub(entries.len()).ok_or(Fault::Invalid)?;
-        let first = entries.first().ok_or(Fault::Invalid)?;
-        let tile = wire::single_reference(first, 2)?.ok_or(Fault::Invalid)?;
-        let extra = self.copies(working, tile, fresh::TILE_MESSAGE_TYPE, missing)?;
-        let mut ordered = Vec::new();
-        reserve(&mut ordered, strips)?;
-        ordered.resize_with(strips, Vec::new);
-        for entry in &entries {
-            let index = wire::single_varint(entry, 1)?.ok_or(Fault::Invalid)?;
-            let slot = ordered
-                .get_mut(usize::try_from(index).map_err(|_| Fault::Invalid)?)
-                .ok_or(Fault::Invalid)?;
-            if !slot.is_empty() {
+/// Supply missing row strips and header buckets in a staged model's component.
+/// Existing cell payloads, references and header versions stay in place.
+///
+/// # Errors
+///
+/// Returns a structural fault for invalid storage or exhausted package limits.
+pub fn extend_storage(
+    working: &mut Working<'_, impl TableLeaf>,
+    model: u64,
+    rows: u32,
+) -> FaultResult<usize> {
+    populate(working, model, rows, None)
+}
+
+fn populate(
+    working: &mut Working<'_, impl TableLeaf>,
+    model_id: u64,
+    rows: u32,
+    mut graph: Option<&mut Graph>,
+) -> FaultResult<usize> {
+    let [message] = working.object(model_id)?.messages.as_slice() else {
+        return Err(Fault::Invalid);
+    };
+    if message.type_ != fresh::TABLE_MODEL_MESSAGE_TYPE {
+        return Err(Fault::Invalid);
+    }
+    let model = copy_bytes(&message.data)?;
+    let mut grid = RowStorage::read(&model, rows)?;
+    let buckets = grid.buckets;
+    let [(tile, missing), (header, additional)] = grid.missing();
+    if missing == 0
+        && additional == 0
+        && (graph.is_none() || (grid.strips == 1 && grid.headers.len() == buckets))
+    {
+        return Ok(0);
+    }
+    let extra = copies(
+        working,
+        tile,
+        fresh::TILE_MESSAGE_TYPE,
+        missing,
+        model_id,
+        graph.as_deref_mut(),
+    )?;
+    let added_headers = copies(
+        working,
+        header,
+        fresh::HEADER_BUCKET_MESSAGE_TYPE,
+        additional,
+        model_id,
+        graph.as_deref_mut(),
+    )?;
+    if let Some(graph) = graph.as_deref_mut()
+        && grid.headers.len() > buckets
+    {
+        // The template itself may span more buckets than the requested grid.
+        let column = wire::single_reference(grid.store, 2)?;
+        let (retained, removed) = grid.headers.split_at(buckets);
+        for &id in removed {
+            if Some(id) == column || retained.contains(&id) || !graph.origins.contains_key(&id) {
                 return Err(Fault::Invalid);
             }
-            *slot = copy_bytes(entry)?;
+            working.remove(id)?;
+            graph.origins.remove(&id);
+            graph.inserted.retain(|(other, _)| *other != id);
         }
-        let mut ids = extra.into_iter();
-        let mut tree = Vec::new();
-        for (index, entry) in ordered.iter_mut().enumerate() {
-            let index = index as u64;
-            if entry.is_empty() {
-                let id = ids.next().ok_or(Fault::Invalid)?;
-                wire::push_varint_field(entry, 1, index)?;
-                wire::push_bytes_field(entry, 2, &references::reference_payload(id)?)?;
-            }
-            let mut node = wire::varint_field(1, index * u64::from(stride))?;
-            wire::push_varint_field(&mut node, 2, index)?;
-            wire::push_bytes_field(&mut tree, 1, &node)?;
-        }
-        let tiles = rewrite_repeated_length_delimited_fields(tiles, 1, &ordered)
-            .map_err(|error| map_wire(&error))?;
-        let mut store = put_bytes(store, 3, &tiles)?;
-        store = put_bytes(&store, 9, &tree)?;
-
-        if headers.len() < buckets {
-            let first = *headers.first().ok_or(Fault::Invalid)?;
-            headers.extend(self.copies(
-                working,
-                first,
-                fresh::HEADER_BUCKET_MESSAGE_TYPE,
-                buckets - headers.len(),
-            )?);
-        } else if headers.len() > buckets {
-            // The template itself may span more buckets than the requested grid.
-            let column = wire::single_reference(&store, 2)?;
-            let (retained, removed) = headers.split_at(buckets);
-            for &id in removed {
-                if Some(id) == column || retained.contains(&id) || !self.origins.contains_key(&id) {
-                    return Err(Fault::Invalid);
-                }
-                working.remove(id)?;
-                self.origins.remove(&id);
-                self.inserted.retain(|(other, _)| *other != id);
-            }
-            headers.truncate(buckets);
-        }
-        store = references::rewrite(&store, &[1, 2], &headers)?;
-        let data = put_bytes(&model, 4, &store)?;
-        let declared = table_create::model_references(&data).map_err(write_fault)?;
-        let limits = working.archive_limits();
-        let object = working.object_mut(self.model)?;
-        *object = new_object(
-            self.model,
-            Some(object),
-            fresh::TABLE_MODEL_MESSAGE_TYPE,
-            data,
-            declared,
-            limits,
-        )?;
-        Ok(())
+        grid.headers.truncate(buckets);
     }
-
-    // The empty shell already carries the template's storage version and
-    // hash function. Append the copies together so archive validation runs once.
-    fn copies(
-        &mut self,
-        working: &mut Working<'_, impl TableLeaf>,
-        source: u64,
-        kind: u32,
-        count: usize,
-    ) -> FaultResult<Vec<u64>> {
-        if count == 0 {
-            return Ok(Vec::new());
-        }
+    let data = grid.fill(&extra, &added_headers, graph.is_none())?;
+    if graph.is_none() {
         let limits = working.archive_limits();
-        if count > limits.max_objects() {
-            return Err(Fault::Limit {
-                kind: FaultLimit::Identifiers,
-                observed: count as u64,
-                maximum: limits.max_objects() as u64,
-            });
-        }
-        let template = working.object(source)?;
-        let [message] = template.messages.as_slice() else {
-            return Err(Fault::Invalid);
-        };
-        if message.type_ != kind {
-            return Err(Fault::Invalid);
-        }
-        let bytes = message.data.len().saturating_mul(count);
-        if bytes > limits.max_archive_bytes() {
-            return Err(Fault::Limit {
-                kind: FaultLimit::PayloadBytes,
-                observed: bytes as u64,
-                maximum: limits.max_archive_bytes() as u64,
-            });
-        }
-        let component = working.locate(source)?.ok_or(Fault::Invalid)?;
-        let ids = working.allocate(count)?;
-        let template = working.object(source)?;
-        let mut copies = Vec::new();
-        reserve(&mut copies, count)?;
-        for &id in &ids {
-            copies.push(new_object(
-                id,
-                Some(template),
-                kind,
-                copy_bytes(&template.messages[0].data)?,
-                Vec::new(),
+        let object = working.object_mut(model_id)?;
+        if !added_headers.is_empty() {
+            references::replace(
+                object,
+                0,
+                data.clone(),
+                &[],
+                &added_headers,
+                &[4, 1, 2],
                 limits,
-            )?);
+            )?;
         }
-        working
-            .archive_mut(&component)?
-            .append_objects(copies, limits)
-            .map_err(|e| map_core(&e))?;
-        for &id in &ids {
-            working.inserted.insert(id, component.clone());
-            self.inserted.push((id, component.clone()));
+        if !extra.is_empty() {
+            references::replace(object, 0, data, &[], &extra, &[4, 3, 1, 2], limits)?;
         }
-        Ok(ids)
+        return Ok(extra.len() + added_headers.len());
     }
+    let declared = table_create::model_references(&data).map_err(write_fault)?;
+    let limits = working.archive_limits();
+    let object = working.object_mut(model_id)?;
+    *object = new_object(
+        model_id,
+        Some(object),
+        fresh::TABLE_MODEL_MESSAGE_TYPE,
+        data,
+        declared,
+        limits,
+    )?;
+    Ok(extra.len() + added_headers.len())
+}
+
+// The empty shell already carries the template's storage version and
+// hash function. Append the copies together so archive validation runs once.
+fn copies(
+    working: &mut Working<'_, impl TableLeaf>,
+    source: u64,
+    kind: u32,
+    count: usize,
+    model: u64,
+    mut graph: Option<&mut Graph>,
+) -> FaultResult<Vec<u64>> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let limits = working.archive_limits();
+    if count > limits.max_objects() {
+        return Err(Fault::Limit {
+            kind: FaultLimit::Identifiers,
+            observed: count as u64,
+            maximum: limits.max_objects() as u64,
+        });
+    }
+    let template = working.object(source)?;
+    let [message] = template.messages.as_slice() else {
+        return Err(Fault::Invalid);
+    };
+    if message.type_ != kind {
+        return Err(Fault::Invalid);
+    }
+    let component = working
+        .locate(if graph.is_some() { source } else { model })?
+        .ok_or(Fault::Invalid)?;
+    let payload = if graph.is_none() {
+        let role = if kind == fresh::TILE_MESSAGE_TYPE {
+            table_create::Role::Tile
+        } else {
+            table_create::Role::Header
+        };
+        table_create::empty_storage(role, &message.data, 0, 0, model).map_err(write_fault)?
+    } else {
+        copy_bytes(&message.data)?
+    };
+    let bytes = payload.len().saturating_mul(count);
+    if bytes > limits.max_archive_bytes() {
+        return Err(Fault::Limit {
+            kind: FaultLimit::PayloadBytes,
+            observed: bytes as u64,
+            maximum: limits.max_archive_bytes() as u64,
+        });
+    }
+    let ids = working.allocate(count)?;
+    let template = working.object(source)?;
+    let mut copies = Vec::new();
+    reserve(&mut copies, count)?;
+    for &id in &ids {
+        copies.push(new_object(
+            id,
+            Some(template),
+            kind,
+            copy_bytes(&payload)?,
+            Vec::new(),
+            limits,
+        )?);
+    }
+    working
+        .archive_mut(&component)?
+        .append_objects(copies, limits)
+        .map_err(|e| map_core(&e))?;
+    for &id in &ids {
+        working.inserted.insert(id, component.clone());
+        if let Some(graph) = graph.as_deref_mut() {
+            graph.inserted.push((id, component.clone()));
+        }
+    }
+    Ok(ids)
 }

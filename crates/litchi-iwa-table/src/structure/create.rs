@@ -22,7 +22,10 @@
 //! its host does. No clock or randomness is consulted: identities derive
 //! from the registry payload and the allocated identifiers.
 
+mod directory;
 mod storage;
+pub use directory::RowStorage;
+pub use storage::extend_storage;
 
 use std::collections::HashMap;
 

@@ -1477,6 +1477,9 @@ pub fn publish<P: TableLeaf>(
 ) -> Result<Published<P>, Error> {
     let mut working = Working::new(source)?;
     working.keep_previews();
+    if step.after.rows > before.rows && step.after.rows > 256 {
+        structure::create::extend_storage(&mut working, target.model, step.after.rows)?;
+    }
     let planned = plan(&working, target, step, before, false, options.drop_cells)?;
     for replacement in planned.replacements {
         replace(&mut working, replacement)?;

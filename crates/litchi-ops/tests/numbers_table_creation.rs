@@ -219,3 +219,42 @@ fn removing_the_only_row_of_the_last_strip_drops_the_strip() {
         );
     }
 }
+
+#[test]
+fn appending_across_a_strip_boundary_allows_text_and_formulas() {
+    for file in [
+        create(FileFormat::Numbers).unwrap(),
+        open_bytes(BASIC.to_vec()).unwrap(),
+    ] {
+        let base = file.apply(table(256)).unwrap();
+        let source = base.file().to_bytes().unwrap();
+        let path = "/sheet[1]/table[2]";
+        let added = base
+            .file()
+            .edit(|tx| {
+                tx.add(path, litchi_ops::NewNode::wire("row"))?;
+                tx.set(
+                    "/sheet[1]/table[2]/B257",
+                    props! { Key::wire("value") => "new" },
+                )?;
+                tx.set(
+                    "/sheet[1]/table[2]/C257",
+                    props! { Key::wire("formula") => "=A257+1" },
+                )
+            })
+            .unwrap();
+        let reopened = open_bytes(added.file().to_bytes().unwrap()).unwrap();
+        check(&reopened, "/sheet[1]/table[2]/B257", "value", "new");
+        check(&reopened, "/sheet[1]/table[2]/C257", "formula", "=(A257+1)");
+        assert_eq!(
+            added
+                .patch()
+                .inverse()
+                .apply(added.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+    }
+}
