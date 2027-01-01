@@ -19,6 +19,9 @@ pub use types::{
 };
 pub use writer::write_transition;
 
+// PowerPoint distinguishes no effect from both kinds of Cut by direction.
+pub(crate) const NO_EFFECT_DIRECTION: u8 = 2;
+
 pub(crate) fn decode_visual(
     bytes: [u8; 3],
 ) -> Option<(TransitionType, TransitionDirection, TransitionSpeed)> {

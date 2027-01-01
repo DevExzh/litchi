@@ -244,10 +244,10 @@ static OPERATION_GAPS: [GapSpec; 8] = [
     ),
     operation_gap(
         "remove",
-        "table",
-        "a slide table, chart or group",
-        "follow-up: structural removal of tables, charts and groups",
-        "the leaf's drawable removal refuses tables, charts and groups",
+        "chart",
+        "a slide chart or group",
+        "follow-up: remove charts and groups with their owned objects",
+        "removing a chart or group needs to account for its data or children",
     ),
     operation_gap(
         "add",
@@ -477,6 +477,7 @@ pub(crate) enum Patch {
     ),
     Drawables(litchi_keynote::slide::drawable::Patch),
     ChartFontSize(litchi_keynote::chart::font::size::Patch),
+    TableRemoval(litchi_keynote::slide::table::lifecycle::Patch),
     TableComments(litchi_keynote::slide::table::comments::Patch),
     Creation(litchi_keynote::slide::creation::Patch),
     Media(litchi_keynote::slide::media::lifecycle::Patch),
@@ -494,6 +495,7 @@ impl Patch {
             Self::Deletion(_) => false,
             Self::Drawables(patch) => patch.is_noop(),
             Self::ChartFontSize(patch) => patch.is_noop(),
+            Self::TableRemoval(patch) => patch.is_noop(),
             Self::TableComments(patch) => patch.is_noop(),
             Self::Creation(patch) => patch.is_noop(),
             Self::Media(patch) => patch.is_noop(),
@@ -524,6 +526,7 @@ pub(crate) static WRITES: super::Writes = super::Writes {
         "connector",
         "video",
         "audio",
+        "table",
         "placeholder",
     ],
     movable: &[
@@ -1013,13 +1016,24 @@ pub(super) fn build_slide(
             // The stand-in's part names its contents among the slide's
             // tables; a slide with more tables than a part addresses keeps
             // the later ones' frames without rows.
-            Kind::Table if selectors.len() < super::part::SLIDE_TABLES => {
+            Kind::Table => {
                 let ordinal = tables
-                    .iter()
-                    .position(|(_, table)| *table == position)
-                    .unwrap_or(0);
-                selectors.push((ordinal, 0));
-                draft.part(u32::try_from(selectors.len()).unwrap_or(u32::MAX))
+                    .binary_search(&(drawable.z_position(), position))
+                    .unwrap_or(NONE);
+                // A missing stacking entry shifts selectors for later tables.
+                // Never use such an ordinal to choose a deletion target.
+                let target = if matches!(tables.first(), Some((None, _))) {
+                    NONE
+                } else {
+                    ordinal
+                };
+                let draft = draft.leaf([index, DRAWABLE, target, position]);
+                if selectors.len() < super::part::SLIDE_TABLES {
+                    selectors.push((ordinal, 0));
+                    draft.part(u32::try_from(selectors.len()).unwrap_or(u32::MAX))
+                } else {
+                    draft
+                }
             },
             _ => draft,
         };
