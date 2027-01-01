@@ -1,5 +1,4 @@
-//! A new, empty slide table cloned from the structure of the deck's first
-//! slide table (the template).
+//! Create a table from an existing slide table or the presentation theme.
 //!
 //! The payloads come from `litchi_numbers_wire::table_create` (the payload
 //! half of `litchi-numbers`' table creation): the template's drawable and
@@ -10,6 +9,9 @@
 //! calculation engine, the clones of registered objects get registry
 //! UUIDs, and every new cross-member reference is registered as an
 //! external reference. No clock or randomness is consulted.
+
+mod first;
+pub(super) use first::Template;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -28,7 +30,7 @@ use super::{Error, Geometry, Unsupported, lift};
 /// What a new table needs from the template and the request.
 pub(super) struct Request<'r> {
     pub(super) slide: u64,
-    pub(super) template: u64,
+    pub(super) template: &'r Template,
     pub(super) name: &'r str,
     pub(super) rows: u32,
     pub(super) columns: u32,
@@ -39,6 +41,32 @@ fn storage_error(_error: litchi_numbers_wire::table_write::WriteError) -> Error 
     Error::Refused(crate::slide::drawable::Refusal::Unsupported {
         reason: Unsupported::TableStorage,
     })
+}
+
+/// Preserve resource and input failures reported by the shared table engine.
+pub(super) fn table_fault(fault: litchi_iwa_table::structure::Fault) -> Error {
+    use super::LimitKind;
+    use litchi_iwa_table::structure::{Fault, FaultLimit};
+    match fault {
+        Fault::Limit {
+            kind,
+            observed,
+            maximum,
+        } => Error::Limit {
+            kind: match kind {
+                FaultLimit::Identifiers => LimitKind::Identifiers,
+                FaultLimit::PackageBytes | FaultLimit::PayloadBytes => LimitKind::EntryBytes,
+            },
+            observed,
+            maximum,
+        },
+        Fault::Allocation { amount } => Error::Allocation { amount },
+        Fault::Invalid => Error::InvalidSource,
+        Fault::Verification => Error::Verification,
+        Fault::Unsupported | Fault::Dependency => Error::Refused(super::Refusal::Unsupported {
+            reason: Unsupported::RegistryShape,
+        }),
+    }
 }
 
 /// The single payload of `message_type` of `object`.
@@ -184,7 +212,35 @@ pub(super) fn add_table(
             },
         ));
     }
-    let info_object = workspace.require(request.template).map_err(lift)?.clone();
+    let shape = Shape {
+        name: request.name,
+        rows: request.rows,
+        columns: request.columns,
+        row_height: Some(f64::from(request.geometry.height) / f64::from(request.rows)),
+        column_width: Some(f64::from(request.geometry.width) / f64::from(request.columns)),
+    };
+    let frame = Frame {
+        x: request.geometry.x,
+        y: request.geometry.y,
+        width: request.geometry.width,
+        height: request.geometry.height,
+    };
+    let template = match request.template {
+        Template::Existing(id) => *id,
+        Template::Theme(styles) => {
+            return first::add(
+                workspace,
+                request,
+                styles,
+                table_create::fresh::Placement {
+                    parent: request.slide,
+                    frame,
+                },
+                &shape,
+            );
+        },
+    };
+    let info_object = workspace.require(template).map_err(lift)?.clone();
     let info_template = single(&info_object, TABLE_INFO_MESSAGE_TYPE)?.to_vec();
     let model = table_create::single_reference(&info_template, 2)
         .map_err(storage_error)?
@@ -242,13 +298,6 @@ pub(super) fn add_table(
     }
 
     // The model, with its styles shared and its storage remapped.
-    let shape = Shape {
-        name: request.name,
-        rows: request.rows,
-        columns: request.columns,
-        row_height: Some(f64::from(request.geometry.height) / f64::from(request.rows)),
-        column_width: Some(f64::from(request.geometry.width) / f64::from(request.columns)),
-    };
     let model_data = table_create::model_payload(
         &model_template,
         &|identifier| remap.get(&identifier).copied(),
@@ -274,12 +323,6 @@ pub(super) fn add_table(
     inserted.push((new_model, model));
 
     // The drawable, parented to the slide.
-    let frame = Frame {
-        x: request.geometry.x,
-        y: request.geometry.y,
-        width: request.geometry.width,
-        height: request.geometry.height,
-    };
     let info_data = table_create::info_payload(&info_template, request.slide, new_model, frame)
         .map_err(|_error| Error::Refused(crate::slide::drawable::Refusal::InvalidGeometry))?;
     let info_references = declared(&info_object, &info_data, &|identifier| {
@@ -292,7 +335,7 @@ pub(super) fn add_table(
         }
     });
     let info_member = workspace
-        .component_of(request.template)
+        .component_of(template)
         .ok_or(Error::InvalidSource)?;
     let clone = fresh(
         workspace,
@@ -303,9 +346,55 @@ pub(super) fn add_table(
         info_references,
     )?;
     workspace.insert(&info_member, clone).map_err(lift)?;
-    inserted.push((info, request.template));
-    super::author::attach(workspace, request.slide, info).map_err(lift)?;
-    reference(workspace, request.slide, info)?;
+    inserted.push((info, template));
+    attach(workspace, request.slide, info, owner, geometry, &uuid)?;
+    // Registry: UUIDs for the clones of registered objects, and every new
+    // cross-member reference.
+    for (clone, source) in &inserted {
+        let member = workspace.component_of(*clone).ok_or(Error::InvalidSource)?;
+        let component = workspace
+            .registry
+            .component_for_member(&member)
+            .ok_or(Error::Refused(
+                crate::slide::drawable::Refusal::Unsupported {
+                    reason: Unsupported::RegistryShape,
+                },
+            ))?;
+        let (identifier, source_uuid) = (component.identifier, component.uuid_of(*source));
+        if let Some(source_uuid) = source_uuid {
+            let uuid = workspace
+                .clone_uuid(Some(source_uuid), *clone)
+                .map_err(lift)?;
+            workspace
+                .registry
+                .component_mut(identifier)
+                .ok_or(Error::InvalidSource)?
+                .add_object_uuid(*clone, uuid);
+        }
+        let targets = workspace
+            .require(*clone)
+            .map_err(lift)?
+            .archive_info
+            .message_infos[0]
+            .object_references
+            .clone();
+        for target in targets {
+            reference(workspace, *clone, target)?;
+        }
+    }
+    Ok(info)
+}
+
+fn attach(
+    workspace: &mut Workspace<'_>,
+    slide: u64,
+    info: u64,
+    owner: u64,
+    geometry: OwnerGeometry,
+    uuid: &TableUuid,
+) -> Result<(), Error> {
+    super::author::attach(workspace, slide, info).map_err(lift)?;
+    reference(workspace, slide, info)?;
 
     // The table's own formula owner, when the deck has an engine.
     if let Some((engine_id, engine_index)) = engine(workspace)? {
@@ -362,41 +451,7 @@ pub(super) fn add_table(
         reference(workspace, owner, info)?;
     }
 
-    // Registry: UUIDs for the clones of registered objects, and every new
-    // cross-member reference.
-    for (clone, source) in &inserted {
-        let member = workspace.component_of(*clone).ok_or(Error::InvalidSource)?;
-        let component = workspace
-            .registry
-            .component_for_member(&member)
-            .ok_or(Error::Refused(
-                crate::slide::drawable::Refusal::Unsupported {
-                    reason: Unsupported::RegistryShape,
-                },
-            ))?;
-        let (identifier, source_uuid) = (component.identifier, component.uuid_of(*source));
-        if let Some(source_uuid) = source_uuid {
-            let uuid = workspace
-                .clone_uuid(Some(source_uuid), *clone)
-                .map_err(lift)?;
-            workspace
-                .registry
-                .component_mut(identifier)
-                .ok_or(Error::InvalidSource)?
-                .add_object_uuid(*clone, uuid);
-        }
-        let targets = workspace
-            .require(*clone)
-            .map_err(lift)?
-            .archive_info
-            .message_infos[0]
-            .object_references
-            .clone();
-        for target in targets {
-            reference(workspace, *clone, target)?;
-        }
-    }
-    Ok(info)
+    Ok(())
 }
 
 /// The references a clone declares: its template's declared references,

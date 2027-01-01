@@ -146,7 +146,13 @@ impl Run {
                     Err(error) => return Err(error.into()),
                 }
             } else {
-                self.edit.remove_paragraph(position)?;
+                // The individual edit can shorten a range or remove a comment.
+                if let Err(error) = self.edit.remove_paragraph(position) {
+                    if error.code() == crate::Code::UnsupportedCapability {
+                        return Ok(None);
+                    }
+                    return Err(error);
+                }
                 self.count -= 1;
                 true
             };

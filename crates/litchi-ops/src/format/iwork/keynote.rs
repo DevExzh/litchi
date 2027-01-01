@@ -144,12 +144,20 @@ const PICTURE_PROPS: &[PropSpec] = &[
     add_only("src", ValueType::Text),
 ];
 
-/// The frame of a drawable no write reaches: lines, movies, audio, charts
-/// and groups.
-const FRAME_PROPS: &[PropSpec] = &[
+static FRAME_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
-    PropSpec::new("x", POSITION),
-    PropSpec::new("y", POSITION),
+    writable("x", POSITION),
+    writable("y", POSITION),
+    writable("width", EXTENT),
+    writable("height", EXTENT),
+    writable("rotation", ValueType::Number),
+    PropSpec::new("zorder", ValueType::Int),
+];
+
+static AUDIO_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
+    writable("x", POSITION),
+    writable("y", POSITION),
     PropSpec::new("width", EXTENT),
     PropSpec::new("height", EXTENT),
     PropSpec::new("rotation", ValueType::Number),
@@ -158,11 +166,11 @@ const FRAME_PROPS: &[PropSpec] = &[
 
 const CHART_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
-    PropSpec::new("x", POSITION),
-    PropSpec::new("y", POSITION),
-    PropSpec::new("width", EXTENT),
-    PropSpec::new("height", EXTENT),
-    PropSpec::new("rotation", ValueType::Number),
+    writable("x", POSITION),
+    writable("y", POSITION),
+    writable("width", EXTENT),
+    writable("height", EXTENT),
+    writable("rotation", ValueType::Number),
     PropSpec::new("zorder", ValueType::Int),
     clearable_writable("font.size", FONT_SIZE),
 ];
@@ -171,11 +179,11 @@ const TABLE_PROPS: &[PropSpec] = &[
     readable_add("name", ValueType::Text),
     readable_add("rows", ValueType::Int),
     readable_add("cols", ValueType::Int),
-    readable_add("x", POSITION),
-    readable_add("y", POSITION),
-    readable_add("width", EXTENT),
-    readable_add("height", EXTENT),
-    PropSpec::new("rotation", ValueType::Number),
+    addable("x", POSITION),
+    addable("y", POSITION),
+    addable("width", EXTENT),
+    addable("height", EXTENT),
+    writable("rotation", ValueType::Number),
     PropSpec::new("zorder", ValueType::Int),
     add_only("data", ValueType::Text),
 ];
@@ -220,7 +228,7 @@ const fn operation_gap(
     }
 }
 
-static OPERATION_GAPS: [GapSpec; 8] = [
+static OPERATION_GAPS: [GapSpec; 10] = [
     operation_gap(
         "add",
         "run",
@@ -238,9 +246,9 @@ static OPERATION_GAPS: [GapSpec; 8] = [
     operation_gap(
         "add",
         "table",
-        "a deck without a slide table",
-        "follow-up: a built-in table template",
-        "a new table copies the structure (styles, header counts, storage layout) of the deck's first slide table; a deck without one has none to copy",
+        "a deck without a slide table or a usable table style preset",
+        "use a deck with a table or a compatible theme",
+        "the first table needs a table style preset from the theme, and later tables can copy an existing table",
     ),
     operation_gap(
         "remove",
@@ -258,10 +266,24 @@ static OPERATION_GAPS: [GapSpec; 8] = [
     ),
     operation_gap(
         "set",
-        "video",
-        "the frame of a movie, audio clip, line, table, chart or group",
-        "follow-up: wire slide::movie::geometry; the drawable family refuses the others",
-        "the leaf's drawable geometry refuses tables, charts, groups, lines and movies",
+        "connector",
+        "the frame of a connection line",
+        "move the connected objects in Keynote",
+        "a connection line follows its endpoints, while a straight line has an editable frame",
+    ),
+    operation_gap(
+        "set",
+        "group",
+        "the size of a group that contains objects",
+        "move or rotate the group, and resize it in Keynote",
+        "every object in a group has a frame of its own that has to follow the new size",
+    ),
+    operation_gap(
+        "set",
+        "audio",
+        "the size and rotation of an audio clip",
+        "set x and y to move the audio control",
+        "a Keynote audio control has a position but no visible movie frame",
     ),
     operation_gap(
         "remove",
@@ -398,7 +420,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Slide],
             &[],
             &["/slide[N]/audio[N]"],
-            FRAME_PROPS,
+            AUDIO_PROPS,
         ),
         element(
             Kind::Table,
@@ -514,6 +536,11 @@ pub(crate) static WRITES: super::Writes = super::Writes {
         "run",
         "shape",
         "picture",
+        "connector",
+        "video",
+        "audio",
+        "group",
+        "table",
         "tc",
         "chart",
     ],

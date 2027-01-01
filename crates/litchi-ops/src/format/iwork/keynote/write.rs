@@ -10,9 +10,11 @@
 
 mod cell;
 mod find;
+pub(super) mod frame;
 mod removal;
 use cell::direct_cell;
 pub(crate) use find::find;
+use frame::{degrees, points};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,7 +43,7 @@ use crate::path::{IntoPath, PathArg};
 use crate::props::{PropValue, Props};
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
-use crate::value::{LengthSpec, Scalar, ValueType};
+use crate::value::{Scalar, ValueType};
 use crate::{Placement, Result};
 
 /// The leaf failure of a Keynote transaction.
@@ -152,6 +154,8 @@ pub(super) struct Pending {
     texts: BTreeMap<Text, (Staged, usize)>,
     /// Frames to publish: (slide, drawable) → (frame, item).
     frames: BTreeMap<(usize, usize), (Geometry, usize)>,
+    /// Exact coordinates for slide objects whose frame is being edited.
+    originals: Vec<Option<Box<[litchi_keynote::slide::drawable::Drawable]>>>,
     /// Drawables to remove: (slide, drawable) → item.
     removals: BTreeMap<(usize, usize), usize>,
     /// New drawables, in order.
@@ -176,8 +180,8 @@ pub(super) struct Pending {
     >,
     /// Root table-cell comments: (slide, table, row, column) → (text, item).
     comments: BTreeMap<(usize, usize, u32, u32), (Option<String>, usize)>,
-    /// Placeholder visibility: (slide, TITLE or BODY) → (hidden, item).
-    visibility: BTreeMap<(usize, usize), (bool, usize)>,
+    /// A hidden flag and its set item, or no item for removal by path.
+    visibility: BTreeMap<(usize, usize), (bool, Option<usize>)>,
     /// What the sets of each staged text touched.
     groups: BTreeMap<Text, TextGroup>,
 }
@@ -508,59 +512,6 @@ fn run_style(style: &mut Style, key: &str, value: &PropValue<'_>) -> Result<()> 
     Ok(())
 }
 
-/// The value of a length key in points; `null` is refused.
-fn points(value: &PropValue<'_>, key: &'static str, extent: bool) -> Result<f32> {
-    let ty = ValueType::Length(if extent {
-        LengthSpec::EXTENT
-    } else {
-        LengthSpec::POSITION
-    });
-    let points = value
-        .with_coerced(ty, |scalar| {
-            Ok(scalar.and_then(|scalar| match scalar {
-                Scalar::Length(length) => Some(length.points()),
-                _ => None,
-            }))
-        })
-        .map_err(|error| error.with_property_wire(key))?
-        .ok_or_else(|| {
-            refusal(Code::InvalidValue, "a frame property cannot be cleared")
-                .with_property_wire(key.to_owned())
-        })?;
-    let points = points as f32;
-    if !points.is_finite() || (extent && points <= 0.0) {
-        return Err(refusal(
-            Code::InvalidValue,
-            "a frame needs finite coordinates and a positive size",
-        )
-        .with_property_wire(key.to_owned()));
-    }
-    Ok(points)
-}
-
-/// The value of `rotation` in degrees; `null` is refused.
-fn degrees(value: &PropValue<'_>) -> Result<f32> {
-    let degrees = value
-        .with_coerced(ValueType::Number, |scalar| {
-            Ok(scalar.and_then(|scalar| match scalar {
-                Scalar::Number(value) => Some(value),
-                Scalar::Int(value) => Some(value as f64),
-                _ => None,
-            }))
-        })
-        .map_err(|error| error.with_property_wire("rotation"))?
-        .ok_or_else(|| {
-            refusal(Code::InvalidValue, "a frame property cannot be cleared")
-                .with_property_wire("rotation".to_owned())
-        })?;
-    let degrees = degrees as f32;
-    if !degrees.is_finite() {
-        return Err(refusal(Code::InvalidValue, "the rotation must be finite")
-            .with_property_wire("rotation".to_owned()));
-    }
-    Ok(degrees)
-}
-
 /// Keep the separator of each original gap when changing paragraph content.
 /// A structural edit supplies the adjusted sequence of separators.
 fn join_paragraphs<'a>(lines: &[&str], mut gaps: impl Iterator<Item = &'a str>) -> String {
@@ -600,27 +551,6 @@ fn chart_font_size(
         )
         .with_property_wire("font.size".to_owned())
     })
-}
-
-/// The frame of an item: its `x`, `y`, `width`, `height` and `rotation`.
-fn frame_of(node: &Node<'_>) -> Option<Geometry> {
-    let item = node.item();
-    let length = |key| match item.value(key) {
-        Some(crate::node::Value::Length(length)) => Some(length.points() as f32),
-        _ => None,
-    };
-    let mut geometry = Geometry::new(
-        length("x")?,
-        length("y")?,
-        length("width")?,
-        length("height")?,
-    );
-    if let Some(crate::node::Value::Number(rotation)) = item.value("rotation") {
-        {
-            geometry = geometry.with_rotation(*rotation as f32);
-        }
-    }
-    Some(geometry)
 }
 
 impl Pending {
@@ -757,21 +687,15 @@ impl Pending {
                         })
                     })
             },
-            ("placeholder" | "shape" | "picture", "x" | "y" | "width" | "height" | "rotation") => {
+            (kind, _) if frame::supported(kind, key) => {
                 let (Some((pending, _)), Some(base)) =
-                    (self.frames.get(&(slide, drawable)), frame_of(node))
+                    (self.frames.get(&(slide, drawable)), frame::frame_of(node))
                 else {
                     return false;
                 };
-                let mut geometry = *pending;
-                let parsed = match key {
-                    "x" => points(value, "x", false).map(|v| geometry.x = v),
-                    "y" => points(value, "y", false).map(|v| geometry.y = v),
-                    "width" => points(value, "width", true).map(|v| geometry.width = v),
-                    "height" => points(value, "height", true).map(|v| geometry.height = v),
-                    _ => degrees(value).map(|v| geometry.rotation = Some(v)),
-                };
-                parsed.is_ok() && geometry == base && *pending != base
+                frame::updated(*pending, key, value).is_ok_and(|geometry| {
+                    frame::same(geometry, base) && !frame::same(*pending, base)
+                })
             },
             ("tc", _) => {
                 let [_, _, row, _] = item.leaf();
@@ -1073,7 +997,7 @@ impl Pending {
         index: usize,
     ) -> Result<bool> {
         let item = node.item();
-        let [slide, _, line, drawable] = item.leaf().map(|value| value as usize);
+        let [slide, _, line, _] = item.leaf().map(|value| value as usize);
         match (item.type_name(), key) {
             ("slide", "hidden") => {
                 let hidden = super::super::write::boolean(value, "hidden")?;
@@ -1118,35 +1042,8 @@ impl Pending {
                     ),
                 );
             },
-            ("placeholder" | "shape" | "picture", "x" | "y" | "width" | "height" | "rotation") => {
-                if drawable == NONE {
-                    return Err(refusal(
-                        Code::UnsupportedCapability,
-                        "this placeholder has no frame on its slide",
-                    )
-                    .with_property_wire(key.to_owned()));
-                }
-                let current = match self.frames.get(&(slide, drawable)) {
-                    Some((geometry, _)) => *geometry,
-                    None => frame_of(node).ok_or_else(|| {
-                        refusal(Code::UnsupportedCapability, "the drawable records no frame")
-                            .with_property_wire(key.to_owned())
-                    })?,
-                };
-                let mut geometry = current;
-                match key {
-                    "x" => geometry.x = points(value, "x", false)?,
-                    "y" => geometry.y = points(value, "y", false)?,
-                    "width" => geometry.width = points(value, "width", true)?,
-                    "height" => geometry.height = points(value, "height", true)?,
-                    _ => geometry.rotation = Some(degrees(value)?),
-                }
-                // Coordinates are rounded to EMUs in a view. Do not feed
-                // an unchanged frame through a second conversion.
-                if geometry == current {
-                    return Ok(false);
-                }
-                self.frames.insert((slide, drawable), (geometry, index));
+            (kind, _) if frame::supported(kind, key) => {
+                return self.stage_frame(file, node, key, value, index);
             },
             ("run", "bold" | "italic" | "underline" | "size" | "color" | "font.latin") => {
                 if let Some(current) = item.value(key)
@@ -1167,7 +1064,7 @@ impl Pending {
                     return Err(key_refusal(node, key));
                 }
                 let hidden = super::super::write::boolean(value, "hidden")?;
-                self.visibility.insert((slide, slot), (hidden, index));
+                self.visibility.insert((slide, slot), (hidden, Some(index)));
             },
             (
                 "slide" | "placeholder" | "notes" | "paragraph" | "shape" | "picture" | "connector"
@@ -1247,7 +1144,12 @@ impl Pending {
                         DrawableSelector::index(*drawable),
                         *geometry,
                     )
-                    .map_err(at(*index))?;
+                    .map_err(|error| {
+                        (
+                            self.frame_error(error, *slide, *drawable, *geometry),
+                            Some(*index),
+                        )
+                    })?;
                 }
                 for (text, value, index) in &drawable_texts {
                     edit.set_text(
@@ -1409,7 +1311,7 @@ impl Pending {
             }
         }
         for ((slide, slot), (hidden, index)) in std::mem::take(&mut self.visibility) {
-            let error = |error| (failure(LeafError::KeynotePlaceholder(error)), Some(index));
+            let error = |error| (removal::visibility_error(error, index.is_some()), index);
             let kind = if slot == TITLE {
                 litchi_keynote::slide::placeholder::Kind::Title
             } else {
@@ -1436,6 +1338,7 @@ impl Pending {
             push(chain, commit.into_package(), Patch::Skip(patch));
         }
         self.frames.clear();
+        self.originals.clear();
         self.removals.clear();
         self.styles.clear();
         self.cells.clear();
@@ -2106,7 +2009,7 @@ pub(crate) fn remove(
                 if slot != TITLE && slot != BODY {
                     return Err(removal_gap(node));
                 }
-                pending.visibility.insert((slide, slot), (true, 0));
+                pending.visibility.insert((slide, slot), (true, None));
             },
             "table" => {
                 if line == NONE {

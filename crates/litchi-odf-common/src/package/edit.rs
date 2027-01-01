@@ -2,6 +2,8 @@
 
 mod charts;
 pub use charts::{append_charts, is_chart, remove_chart_parts, replace_chart_content};
+mod drawings;
+pub use drawings::prune_drawings;
 mod pictures;
 pub use pictures::{append_pictures, prune_pictures};
 

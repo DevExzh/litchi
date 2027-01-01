@@ -560,7 +560,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -581,34 +581,34 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -632,7 +632,7 @@
       "parent": "slide",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -653,34 +653,34 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -704,7 +704,7 @@
       "parent": "slide",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -725,14 +725,14 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
@@ -779,7 +779,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -818,34 +818,34 @@
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -990,34 +990,34 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -1049,7 +1049,7 @@
       "parent": "slide",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1070,34 +1070,34 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -1208,10 +1208,10 @@
       "subject": "operation",
       "verb": "add",
       "element": "table",
-      "context": "a deck without a slide table",
+      "context": "a deck without a slide table or a usable table style preset",
       "code": "unsupported_capability",
-      "followUp": "follow-up: a built-in table template",
-      "reason": "a new table copies the structure (styles, header counts, storage layout) of the deck's first slide table; a deck without one has none to copy"
+      "followUp": "use a deck with a table or a compatible theme",
+      "reason": "the first table needs a table style preset from the theme, and later tables can copy an existing table"
     },
     {
       "subject": "operation",
@@ -1234,11 +1234,29 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "video",
-      "context": "the frame of a movie, audio clip, line, table, chart or group",
+      "element": "connector",
+      "context": "the frame of a connection line",
       "code": "unsupported_capability",
-      "followUp": "follow-up: wire slide::movie::geometry; the drawable family refuses the others",
-      "reason": "the leaf's drawable geometry refuses tables, charts, groups, lines and movies"
+      "followUp": "move the connected objects in Keynote",
+      "reason": "a connection line follows its endpoints, while a straight line has an editable frame"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "group",
+      "context": "the size of a group that contains objects",
+      "code": "unsupported_capability",
+      "followUp": "move or rotate the group, and resize it in Keynote",
+      "reason": "every object in a group has a frame of its own that has to follow the new size"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "audio",
+      "context": "the size and rotation of an audio clip",
+      "code": "unsupported_capability",
+      "followUp": "set x and y to move the audio control",
+      "reason": "a Keynote audio control has a position but no visible movie frame"
     },
     {
       "subject": "operation",
