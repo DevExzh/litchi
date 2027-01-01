@@ -1,6 +1,9 @@
 //! Unified XLSX worksheet lifecycle operations.
 #![cfg(feature = "xlsx")]
 
+#[path = "xlsx_structure/chart_sheets.rs"]
+mod chart_sheets;
+
 use litchi_core::selector::{Path as SelectorPath, Query, Scope};
 use litchi_ops::path::Position;
 use litchi_ops::transaction::SemanticLimits;

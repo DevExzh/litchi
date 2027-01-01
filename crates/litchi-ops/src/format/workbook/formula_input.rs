@@ -50,3 +50,14 @@ pub(crate) fn conditional(
     }
     Ok(())
 }
+
+/// Excel displays the two input addresses as TABLE(row, column). This
+/// expression belongs to one output range, even for a single result.
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+pub(crate) fn table_arguments(text: &str) -> Option<&str> {
+    let text = text.strip_prefix('=').unwrap_or(text).trim();
+    if !text.get(..5)?.eq_ignore_ascii_case("TABLE") {
+        return None;
+    }
+    text[5..].trim_start().strip_prefix('(')
+}

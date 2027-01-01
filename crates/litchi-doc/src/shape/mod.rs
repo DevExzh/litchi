@@ -7,6 +7,9 @@
 
 mod codec;
 mod model;
+mod watermark;
+pub(crate) use watermark::turned;
+pub use watermark::{Watermark, WatermarkUpdate};
 
 pub use codec::{count_shapes, extract_drawing_shapes, extract_shape_text, extract_shapes};
 pub use model::{

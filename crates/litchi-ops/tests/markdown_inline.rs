@@ -247,31 +247,50 @@ mod rtf {
 
 #[cfg(feature = "rtf")]
 #[test]
-fn markdown_warns_once_for_unresolved_rtf_deletions() {
+fn markdown_shows_current_rtf_notes_links_and_fields() {
     use litchi_ops::markdown::{MarkdownExport, MarkdownOptions};
-    for (fragment, count) in [
-        (
-            r"{\footnote A{\deleted old}B}{\footnote\ftnalt {\deleted old}C}",
-            1,
-        ),
-        (r"{\field{\*\fldinst PAGE}{\fldrslt {\deleted old}A}}", 1),
-        (
-            r#"{\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt A{\deleted old}B}}"#,
-            1,
-        ),
-        (r"{\deleted old}", 0),
+    for fragment in [
+        r"{\footnote A{\deleted old}B}{\footnote\ftnalt {\deleted old}C}",
+        r"{\field{\*\fldinst PAGE}{\fldrslt {\deleted old}A}}",
+        r#"{\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt A{\deleted old}B}}"#,
+        r"{\field{\*\fldinst QUOTE value}{\fldrslt A{\deleted old{\field{\*\fldinst PAGE}{\fldrslt old}}}B}}",
+        r"{\mvf old}A",
     ] {
         let input = format!(r"{{\rtf1\ansi Body{fragment}}}");
-        let file = litchi_ops::open_bytes(input.into_bytes()).unwrap();
-        let (_, warnings) = file
+        let file = litchi_ops::open_bytes(input.as_bytes()).unwrap();
+        let (output, warnings) = file
             .export_markdown_with_warnings(&MarkdownOptions::new(), &MarkdownExport::new())
             .unwrap();
-        assert_eq!(
-            warnings
-                .iter()
-                .filter(|w| w.to_string().contains("deleted text"))
-                .count(),
-            count
+        assert!(
+            output.text.contains('A') && !output.text.contains("old"),
+            "{fragment}: {}",
+            output.text
         );
+        assert!(
+            !warnings
+                .iter()
+                .any(|w| w.to_string().contains("deleted text"))
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn word_shape_fields_show_current_text_and_report_missing_dump_objects() {
+    use litchi_markdown::ToMarkdown;
+    let input=br"{\rtf1 A{\field{\*\fldinst SHAPE}{\fldrslt{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Left{\deleted Old}Right\par}}}}}}B}";
+    let file = litchi_ops::open_bytes(input).unwrap();
+    let markdown = file.to_markdown().unwrap();
+    assert!(
+        markdown.contains("LeftRight") && !markdown.contains("Old"),
+        "{markdown}"
+    );
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("text boxes"))
+    );
 }

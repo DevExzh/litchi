@@ -1724,6 +1724,7 @@ pub(crate) struct AxisSummary {
     pub(crate) id: u32,
     pub(crate) role: Role,
     pub(crate) title: Option<String>,
+    fixed_title: bool,
     /// The scaling minimum of a value axis.
     pub(crate) min: Option<f64>,
     /// The scaling maximum of a value axis.
@@ -1845,35 +1846,7 @@ impl Summary {
                 color: series.color.map(|color| color.to_string()),
             })
             .collect();
-        let axes = match spec.variant().kind {
-            Kind::Treemap | Kind::Sunburst => Vec::new(),
-            Kind::Funnel => vec![AxisSummary {
-                id: 0,
-                role: Role::Category,
-                title: spec.category_axis_title().map(str::to_owned),
-                min: None,
-                max: None,
-                kind: None,
-            }],
-            _ => vec![
-                AxisSummary {
-                    id: 0,
-                    role: Role::Category,
-                    title: spec.category_axis_title().map(str::to_owned),
-                    min: None,
-                    max: None,
-                    kind: None,
-                },
-                AxisSummary {
-                    id: 1,
-                    role: Role::Value,
-                    title: spec.value_axis_title().map(str::to_owned),
-                    min: spec.appearance().axis_min,
-                    max: spec.appearance().axis_max,
-                    kind: None,
-                },
-            ],
-        };
+        let axes = extended::axes(&spec);
         Self {
             variant: Some(spec.variant()),
             title: spec.title().map(str::to_owned),
@@ -1928,6 +1901,7 @@ impl Summary {
                     id: common.axis_id,
                     role,
                     title: title_text(common.title.as_ref()),
+                    fixed_title: false,
                     min: range.0,
                     max: range.1,
                     kind: Some(axis.axis_type()),
@@ -2498,10 +2472,8 @@ impl ChartEdit {
         }
         if let FormatKey::Axis(i) = key {
             if summary.extended {
-                let spec = self.rebuild(summary, property)?;
-                let change = axis::parse(i, value)?;
-                admission::check(spec, &[key])?;
-                return admission::apply_axis(spec, change);
+                axis::chart_changes(&mut self.axis_changes, None, i, value)?;
+                return admission::check(self.rebuild(summary, property)?, &[key]);
             }
             return axis::chart_changes(&mut self.axis_changes, Some(summary), i, value)
                 .map_err(|err| admission::axis_error(err, property));
@@ -2937,7 +2909,7 @@ impl ChartEdit {
         let reason = self.rebuild_format.map(admission::property);
         let original = &parsed.spec;
         let foreign = !authored && original.variant().kind.is_extended();
-        let refused_key = foreign.then(|| self.extended_key(reason));
+        let refused_key = foreign.then(|| self.rebuild_key(original)).flatten();
         let mut spec = self.rebuild.unwrap_or_else(|| parsed.spec.clone());
         if let Some(title) = self.title {
             spec = match title {
@@ -2995,7 +2967,7 @@ impl ChartEdit {
             appearance.axis_min = min;
             appearance.axis_max = max;
         }
-        if let Some(key) = refused_key {
+        if foreign {
             // Excel can store series that the authoring model cannot reconstruct.
             // A no-op leaves those bytes alone, including text-form bin values.
             if let Err(error) = spec.validate_appearance()
@@ -3006,11 +2978,7 @@ impl ChartEdit {
             admission::check(&spec, &self.requested)?;
             admission::extended(&mut spec, &mut self.axis_changes, &mut None)?;
             admission::resolve_palette(&mut spec);
-            return if spec == *original {
-                extended::patch(xml, original, self.formatting)
-            } else {
-                Err(admission::cannot_rebuild(key))
-            };
+            return extended::patch(xml, original, &spec, refused_key, reason, self.formatting);
         }
         if !self.requested.is_empty() {
             admission::validate(&spec, &self.requested)?;

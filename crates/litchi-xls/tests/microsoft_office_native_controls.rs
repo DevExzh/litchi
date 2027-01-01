@@ -176,3 +176,32 @@ fn native_control_metadata_append_preserves_all_original_obj_bytes() {
     );
     assert!(package.to_bytes().unwrap() == bytes);
 }
+
+#[test]
+fn whole_line_shifts_move_the_linked_cells_and_list_ranges_of_controls() {
+    use litchi_xls::sheet_features::edit::CellShift;
+    let package = litchi_xls::Package::from_bytes(&std::fs::read(path()).unwrap()).unwrap();
+    // The check box is linked to B2, the list box to B4 with items D9:D11.
+    let check = |package: &litchi_xls::Package, link: &[u8], list: [&[u8]; 2]| {
+        let records = obj_records(&package.to_bytes().unwrap());
+        let holds = |id: u16, token: &[u8]| {
+            let object = &records[&id];
+            object.windows(token.len()).any(|bytes| bytes == token)
+        };
+        assert!(holds(1, link));
+        assert!(holds(3, list[0]) && holds(3, list[1]));
+    };
+    let before = [0x24, 1, 0, 1, 0];
+    let list = [
+        [0x24, 3, 0, 1, 0].as_slice(),
+        &[0x25, 8, 0, 10, 0, 3, 0, 3, 0],
+    ];
+    check(&package, &before, list);
+    let edit = package.edit_sheet_features().unwrap();
+    let shifted = edit.shift_lines(0, 1, 1, CellShift::Right).unwrap();
+    let list = [
+        [0x24, 3, 0, 2, 0].as_slice(),
+        &[0x25, 8, 0, 10, 0, 4, 0, 4, 0],
+    ];
+    check(&shifted.into_package(), &[0x24, 1, 0, 2, 0], list);
+}

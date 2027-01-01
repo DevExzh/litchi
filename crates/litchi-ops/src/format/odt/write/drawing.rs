@@ -603,6 +603,9 @@ pub(super) fn add(
 
 impl Node<'_> {
     pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        if let Some(super::super::node::Part::Object(i)) = self.part() {
+            return self.object_content(i);
+        }
         let Some(child) = self.leaf() else {
             return Ok(None);
         };

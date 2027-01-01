@@ -771,6 +771,13 @@ fn tracked_notes_and_pictures_are_typed_unsupported_content() {
                 r"{{\rtf1\ansi{{\*\revtbl {{Lee;}}}}Start{{{change} Before{object}After}}End}}"
             );
             let result = litchi_rtf::Package::from_bytes(data.as_bytes());
+            if change.starts_with(r"\deleted") && object.starts_with(r"{\footnote") {
+                let package = result.unwrap();
+                assert_eq!(package.text(), "StartEnd");
+                assert!(package.notes().is_empty());
+                assert_eq!(package.to_bytes().unwrap(), data.as_bytes());
+                continue;
+            }
             assert!(
                 matches!(result, Err(litchi_rtf::Error::UnsupportedContent(_))),
                 "{data} {:?}",

@@ -36,6 +36,7 @@ mod nav;
 mod node;
 mod objects;
 mod ole;
+mod watermark;
 pub(crate) use objects::crop_text;
 mod parts;
 pub(crate) mod refresh;

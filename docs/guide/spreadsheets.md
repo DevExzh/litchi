@@ -22,6 +22,14 @@ In XLS and XLSB, you can change or remove one cell in a shared formula.
 The other cells keep their formulas, even in shared columns with more
 than 255 cells.
 
+In XLS, inserting or removing rows or columns moves hyperlinks with
+their cells. The destination text stays the same. For example, inserting
+a row above A4 moves a link in A4 to A5. A link to `Sheet1!A4` still
+points to A4, while a formula that refers to the old A4 now uses A5.
+Deleting a populated line removes its cells. A formula that loses its
+entire input gets a `#REF!` reference. Select a line outside an array
+formula or what-if table to avoid splitting its results.
+
 In XLS, when you shift cells through a shared formula, surviving formulas
 follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
 for that reference.
@@ -47,6 +55,19 @@ In manual mode, recalculate the workbook in Excel.
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
+
+In XLS, set `arrayformula=A4:A7*B4:B7` on `/Sheet1/C4:C7` to enter a
+classic array. You can also select C4 with `ref=C4:C7`, or add a `cell`
+with those properties to an empty range. Each member reports
+`arrayformula=true` and the result range in `arrayref`.
+
+To create or change an XLS what-if table, select its results and set
+`formula=TABLE(,H4)` for a column input, `formula=TABLE(H5,)` for a row
+input or `formula=TABLE(H5,H4)` for both. Leave the model and trial values
+above and to the left of the selection. Choose input cells on the same
+sheet outside the table and its headings. Excel calculates the results.
+A dump keeps existing calculated what-if results as values and warns
+when it omits a table or an array.
 
 In XLSX, set `arrayformula` to an expression without a leading `=` to
 enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
@@ -184,11 +205,20 @@ its other style properties. Examples of `numberformat` include `#,##0.000`,
 Changing the code keeps the display text stored by the last application.
 
 In a packaged ODS workbook, set a sheet's `name` to update references in
-formulas, named ranges, validations and linked chart series, including
+formulas, named ranges, validations, form bindings and linked chart series, including
 charts on other sheets. Moving a sheet keeps these references. You can copy
 a sheet that supplies data to a chart on another sheet. To duplicate a sheet
 that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
+
+When you insert, copy, move or remove sheets, recorded cell changes stay
+with the original sheet. Resolve the changes before deleting their sheet
+or splitting a tracked range. Copy the cells separately if the sheet owns
+a form control. Detach any script whose target cannot be updated.
+
+Calc can store values and formulas in the cells under a merge. ODS keeps
+these contents hidden until you unmerge the range. Excel can discard them
+when it saves the file, so unmerge before saving in Excel to retain them.
 
 Inserting a blank row or column inside a merged range extends the merge.
 Deleting the row or column containing the top-left cell removes that cell
@@ -267,7 +297,8 @@ give a position. An ordinary table receives a new name. Copy sheets
 with linked tables, pivot reports or embedded OLE objects in Excel.
 
 You can set `name`, `hidden` and `visibility` on chart and macro tabs.
-Removing a macro sheet requires a workbook without a VBA project.
+In a workbook without a VBA project you can remove a macro sheet or a
+worksheet beside it.
 
 A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
 endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
@@ -393,7 +424,7 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
-## Moving XLSX sheets
+## Moving and removing XLSX sheets
 
 `SUM(Jan:Mar!A1)` includes every sheet from Jan through Mar in tab order.
 With Jan, Feb and Mar in that order, moving Jan after Mar changes the
@@ -404,6 +435,14 @@ Inserting a sheet between the endpoints includes it in the range.
 Removing an endpoint shortens the range to the remaining sheets.
 Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
+
+Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
+delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
+cells and removes the chart and drawing parts that no other tab uses.
+Local names on the remaining sheets keep their scope. If the deleted tab
+was active, the next visible tab becomes active, or the previous one if
+there is no next tab.
+Keep at least one visible tab. Use Excel to delete macro and dialog sheets.
 
 ## Shifting XLSX cells
 
