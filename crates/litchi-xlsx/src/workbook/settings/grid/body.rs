@@ -311,7 +311,11 @@ impl Shift<'_> {
                     );
                 }
             }
-            let moved = if kind == RangeKind::Reference && *a < *b {
+            // Excel gives inserted lines the rule and protection coverage
+            // of the preceding line, including at the trailing edge.
+            let moved = if self.insert && kind == RangeKind::Coverage && *b + 1 == self.at {
+                Some((*a, *b + self.count))
+            } else if kind == RangeKind::Reference && *a < *b {
                 self.reference(*a, *b)
             } else {
                 self.interval(*a, *b)

@@ -160,7 +160,7 @@ impl Rule {
         };
         let (new, delta) = shift.ranges(
             area,
-            if shift.order().is_some() {
+            if shift.order().is_some() || shift.insert {
                 RangeKind::Coverage
             } else {
                 RangeKind::Reference
