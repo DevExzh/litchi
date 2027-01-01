@@ -423,7 +423,7 @@ impl Document {
         for (i, e) in self.0.header_textbox_entries.iter().enumerate() {
             if e.start_cp > e.end_cp
                 || e.end_cp > end - origin
-                || boxes.insert(e.shape_id, (i, e)).is_some()
+                || boxes.insert(e.shape_id, i).is_some()
             {
                 return Err(PackageError::Corrupted(
                     "invalid or ambiguous header text box".into(),
@@ -438,7 +438,8 @@ impl Document {
                 .shapes_at_anchor(true, a.cp, anchors)
                 .map_err(|e| PackageError::InvalidFormat(e.to_string()))?;
             for id in ids {
-                if let Some((i, e)) = boxes.remove(&id) {
+                if let Some(i) = boxes.remove(&id) {
+                    let e = &self.0.header_textbox_entries[i];
                     out.push((
                         *a,
                         Position::new(i),

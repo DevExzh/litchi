@@ -1319,7 +1319,7 @@ const fn word_family_gap(
     }
 }
 
-mod chart;
+pub(super) mod chart;
 mod watermark;
 pub(super) use watermark::PROPS as WATERMARK_PROPS;
 

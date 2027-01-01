@@ -187,16 +187,17 @@ impl RevisionEditor {
     }
 }
 
-enum Replacement<'a> {
+pub(super) enum Replacement<'a> {
     Number(i32),
     Text(&'a str),
 }
 
 impl Replacement<'_> {
-    fn write(&self, builder: &mut PropertyBuilder<'_>, id: Id) {
+    #[inline(never)]
+    pub(super) fn write(&self, builder: &mut PropertyBuilder<'_>, id: u16) {
         match self {
             Self::Number(n) => {
-                builder.add_simple(id.raw(), *n);
+                builder.add_simple(id, *n);
             },
             Self::Text(text) => {
                 let bytes: Vec<_> = text
@@ -204,7 +205,7 @@ impl Replacement<'_> {
                     .chain([0])
                     .flat_map(u16::to_le_bytes)
                     .collect();
-                builder.add_complex(id.raw() | 0xc000, bytes);
+                builder.add_complex(id | 0xc000, bytes);
             },
         }
     }
@@ -267,12 +268,12 @@ fn merge<'a>(
                 && !props.has(*key)
                 && let Some(v) = value.take()
             {
-                v.write(&mut builder, *key);
+                v.write(&mut builder, key.raw());
             }
             if *key == id
                 && let Some(v) = value
             {
-                v.write(&mut builder, id);
+                v.write(&mut builder, id.raw());
                 replaced = true;
             }
         }
@@ -284,7 +285,7 @@ fn merge<'a>(
         if !props.has(id)
             && let Some(value) = value
         {
-            value.write(&mut builder, id);
+            value.write(&mut builder, id.raw());
         }
     }
     Ok(Some(builder))

@@ -23,7 +23,7 @@ static AXIS_PROPS: &[PropSpec] = &[
     read("minorUnit", Number),
 ];
 
-pub(super) const CHART: ElementSpec<Kind> = element(
+pub(in super::super) const CHART: ElementSpec<Kind> = element(
     Kind::Chart,
     "chart",
     &["chart"],
@@ -34,7 +34,7 @@ pub(super) const CHART: ElementSpec<Kind> = element(
     PROPS,
 );
 
-pub(super) const SERIES: ElementSpec<Kind> = element(
+pub(in super::super) const SERIES: ElementSpec<Kind> = element(
     Kind::Series,
     "series",
     &["series"],
@@ -45,7 +45,7 @@ pub(super) const SERIES: ElementSpec<Kind> = element(
     SERIES_PROPS,
 );
 
-pub(super) const AXIS: ElementSpec<Kind> = element(
+pub(in super::super) const AXIS: ElementSpec<Kind> = element(
     Kind::Axis,
     "axis",
     &["axis"],

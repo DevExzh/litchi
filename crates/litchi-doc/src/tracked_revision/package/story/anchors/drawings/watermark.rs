@@ -1,5 +1,7 @@
 //! Add WordArt to the header drawing without rebuilding existing shapes.
-use super::super::super::super::{optional_drawing, properties::insert_entry};
+use super::super::super::super::{
+    optional_drawing, properties::insert_entry, watermark::Replacement,
+};
 use super::super::super::{StorySlot::Header, StoryText};
 use super::{
     CpTable, FIB_INDEX_DGG_INFO, K, Record, Result, RevisionEditor, Splices, adjust, child,
@@ -170,7 +172,7 @@ fn append(bytes: &mut Vec<u8>, spa: &CpTable, first: u32, mark: &WatermarkUpdate
     for (i, row) in spa.records.chunks_exact(SPA_LEN).enumerate() {
         let id = u32_at(row, 0)?;
         if id < first {
-            old.insert(id, i as u32);
+            old.insert(id, i);
         } else {
             if id != first + count {
                 return Err(invalid());
@@ -199,7 +201,7 @@ fn append(bytes: &mut Vec<u8>, spa: &CpTable, first: u32, mark: &WatermarkUpdate
                 if anchor.len() != 4 {
                     return Err(invalid());
                 }
-                patches.push((anchor.data_offset(bytes).ok_or_else(invalid)?, index));
+                patches.push((anchor.data_offset(bytes).ok_or_else(invalid)?, index as u32));
             }
         }
         if !old.is_empty() {
@@ -226,22 +228,22 @@ fn shape(out: &mut Vec<u8>, id: u32, index: u32, mark: &WatermarkUpdate) -> Resu
     out.extend_from_slice(&0xa00u32.to_le_bytes());
     let (r, g, b) = mark.color.unwrap_or((192, 192, 192));
     let mut p = PropertyBuilder::new();
-    let string = |s: &str| {
-        s.encode_utf16()
-            .chain([0])
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>()
-    };
-    p.add_simple(4, mark.rotation.unwrap_or(315 << 16));
-    p.add_complex(0xc0c0, string(mark.text.as_deref().ok_or_else(invalid)?));
-    p.add_simple(0xc3, mark.size.unwrap_or(1 << 16));
-    p.add_complex(0xc0c5, string(mark.font.as_deref().unwrap_or("Cambria")));
-    p.add_simple(0xff, 0x44004400);
-    p.add_simple(0x181, i32::from_le_bytes([r, g, b, 0]));
-    p.add_simple(0x182, mark.opacity.unwrap_or(32768));
-    p.add_simple(0x1ff, 0x80000);
-    p.add_complex(0xc380, string(&format!("PowerPlusWaterMarkObject{id}")));
-    p.add_simple(0x3bf, 0x200020);
+    use Replacement::{Number, Text};
+    let name = format!("PowerPlusWaterMarkObject{id}");
+    for (key, value) in [
+        (4, Number(mark.rotation.unwrap_or(315 << 16))),
+        (0xc0, Text(mark.text.as_deref().ok_or_else(invalid)?)),
+        (0xc3, Number(mark.size.unwrap_or(1 << 16))),
+        (0xc5, Text(mark.font.as_deref().unwrap_or("Cambria"))),
+        (0xff, Number(0x44004400)),
+        (0x181, Number(i32::from_le_bytes([r, g, b, 0]))),
+        (0x182, Number(mark.opacity.unwrap_or(32768))),
+        (0x1ff, Number(0x80000)),
+        (0x380, Text(&name)),
+        (0x3bf, Number(0x200020)),
+    ] {
+        value.write(&mut p, key);
+    }
     p.write(out, Default::default()).map_err(|_| invalid())?;
     // Word's tertiary positioning properties center both axes at the margins.
     let opt = out.len();
