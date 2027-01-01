@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In Numbers, move or swap rows and columns and edit large tables. New Pages and Keynote tables accept text and numbers beyond row 256.
 - In PPTX, remove unused slide masters and layouts, move table rows and columns without breaking merges, and split a merged range from any of its cells.
 - Keynote can move, resize and rotate slide objects, add a first table from the theme and hide placeholders alongside animations. Pages keeps comment authors when you delete a body table.
 - XLSX row and column fills accept `type`, and changing an input clears dependent formula results in Latin-1, Windows-1252 and US-ASCII worksheets.
