@@ -77,7 +77,10 @@ impl Shift<'_> {
                 .any(|r| matches!(r.reltype().rsplit('/').next(), Some("ctrlProp" | "control")));
         for rel in rels.iter() {
             let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
-            if !matches!(kind, "table" | "drawing" | "comments" | "vmlDrawing") {
+            if !matches!(
+                kind,
+                "table" | "drawing" | "comments" | "vmlDrawing" | "threadedComment"
+            ) {
                 continue;
             }
             let name = rel.target_partname()?;
@@ -89,6 +92,7 @@ impl Shift<'_> {
             }
             let updated = match kind {
                 "comments" => relocate::shift_notes(bytes, &dest),
+                "threadedComment" => Self::threads(bytes, &dest),
                 "vmlDrawing" => relocate::shift_boxes(
                     bytes,
                     &litchi_spreadsheet_drawing::vml::Limits::from_source_limits(opc.read_limits()),
@@ -163,6 +167,38 @@ impl Shift<'_> {
         Ok(changed)
     }
 
+    // A threaded comment and the note that represents it in older
+    // versions of Excel use the same cell. Replies carry that ref too.
+    fn threads(bytes: &[u8], dest: &dyn Fn(Address) -> Option<Address>) -> Result<Vec<u8>> {
+        let mut edits = Edits::default();
+        let xml = std::str::from_utf8(bytes).map_err(crate::error::malformed)?;
+        let mut reader = NsReader::from_reader(bytes);
+        loop {
+            let start = bytes.len() - reader.get_ref().len();
+            let (ns, event) = reader
+                .read_resolved_event()
+                .map_err(crate::error::malformed)?;
+            match event {
+                Event::Start(tag) | Event::Empty(tag)
+                    if tag.local_name().as_ref() == b"threadedComment" =>
+                {
+                    if guard::bound(ns) != crate::threaded_comments::NAMESPACE {
+                        return Err(super::invalid());
+                    }
+                    let span = guard::attribute(bytes, start, &tag, b"ref")?;
+                    let at = Address::from_a1(&xml[span.clone()])?;
+                    let moved = dest(at).ok_or_else(super::invalid)?;
+                    if moved != at {
+                        edits.push((span, moved.a1()));
+                    }
+                },
+                Event::Eof => break,
+                _ => {},
+            }
+        }
+        splice(bytes, edits.0)
+    }
+
     fn references(self, bytes: &[u8], sheet: &str, table: Option<bool>) -> Result<Vec<u8>> {
         let changes = self
             .scan_references(bytes, sheet, table)
@@ -185,6 +221,10 @@ impl Shift<'_> {
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
+                Event::End(_) => {
+                    stale = false;
+                    continue;
+                },
                 Event::Eof => break,
                 _ => continue,
             };

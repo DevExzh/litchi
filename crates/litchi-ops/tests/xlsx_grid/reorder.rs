@@ -180,3 +180,22 @@ fn tracked_grid_edits_explain_how_to_preserve_or_end_tracking() {
     }
     assert_eq!(book.to_bytes().unwrap(), source.as_slice());
 }
+
+#[test]
+fn threaded_comments_follow_their_notes_and_keep_their_ids() {
+    let source =
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/right-to-left.xlsx");
+    let book = litchi_ops::open_bytes(source.to_vec()).unwrap();
+    let moved = reorder(&book, "/English/row[3]", None, Some(0));
+    for path in [
+        "/xl/threadedComments/threadedComment1.xml",
+        "/xl/comments1.xml",
+    ] {
+        let before = part(&book, path);
+        assert!(before.contains(r#"ref="A3""#));
+        assert_eq!(
+            part(&moved, path),
+            before.replace(r#"ref="A3""#, r#"ref="A1""#)
+        );
+    }
+}

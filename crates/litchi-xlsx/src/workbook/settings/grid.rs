@@ -367,7 +367,9 @@ impl Package {
                         .map_err(|e| shift.dependency(part.partname(), e))?;
                 },
                 "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp" | "control"
+                | "threadedComment"
                     if context.is_some()
+                        && (kind != "threadedComment" || order.is_some())
                         && live.is_empty()
                         && (kind != "table" || band.is_some())
                         || anchored
