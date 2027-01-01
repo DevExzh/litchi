@@ -3342,26 +3342,24 @@ pub(super) fn write_cell_bounded(
         bounded_push(output, &escape_attribute(value), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
-    if !covered {
-        write_value_attributes_bounded(output, &cell.value, max_bytes)?;
-        // Calc shows the explicit value, so a rewritten row must keep the one
-        // of a neighboring cell whose paragraphs say something else.
-        if source.string_value
-            && let CellValue::Text(value) = &cell.value
-            && !value.is_empty()
-            && *value != cell.text
-        {
-            bounded_push(output, " office:string-value=\"", max_bytes)?;
-            bounded_push(output, &escape_attribute(value), max_bytes)?;
-            bounded_push(output, "\"", max_bytes)?;
-        }
-        if source.calcext
-            && let Some(token) = calcext_token(&cell.value)
-        {
-            bounded_push(output, " calcext:value-type=\"", max_bytes)?;
-            bounded_push(output, token, max_bytes)?;
-            bounded_push(output, "\"", max_bytes)?;
-        }
+    write_value_attributes_bounded(output, &cell.value, max_bytes)?;
+    // Calc shows the explicit value, so a rewritten row must keep the one
+    // of a neighboring cell whose paragraphs say something else.
+    if source.string_value
+        && let CellValue::Text(value) = &cell.value
+        && !value.is_empty()
+        && *value != cell.text
+    {
+        bounded_push(output, " office:string-value=\"", max_bytes)?;
+        bounded_push(output, &escape_attribute(value), max_bytes)?;
+        bounded_push(output, "\"", max_bytes)?;
+    }
+    if source.calcext
+        && let Some(token) = calcext_token(&cell.value)
+    {
+        bounded_push(output, " calcext:value-type=\"", max_bytes)?;
+        bounded_push(output, token, max_bytes)?;
+        bounded_push(output, "\"", max_bytes)?;
     }
     if cell.text.is_empty()
         && cell.hyperlinks.is_empty()
@@ -3577,9 +3575,7 @@ fn write_cell_inner(
         output.push_str(&escape_attribute(style_name));
         output.push('"');
     }
-    if !covered {
-        write_value_attributes(output, &cell.value);
-    }
+    write_value_attributes(output, &cell.value);
     if body.is_none()
         && cell.text.is_empty()
         && cell.hyperlinks.is_empty()

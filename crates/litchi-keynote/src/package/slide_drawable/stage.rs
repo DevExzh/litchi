@@ -7,12 +7,10 @@ use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::RawMessage;
 
 use super::super::structure::StructureError;
-use super::super::structure::refs;
 use super::super::structure::wire::{self, Fields, LENGTH_DELIMITED};
 use super::super::structure::workspace::Workspace;
-use super::inventory::{
-    self, SLIDE, SLIDE_OWNED_DRAWABLES, SLIDE_Z_ORDER, drawable_path, unique_message,
-};
+use super::super::structure::{detach, refs};
+use super::inventory::{self, SLIDE, SLIDE_Z_ORDER, drawable_path, unique_message};
 use super::{Error, Geometry, Unsupported, lift};
 
 /// Re-encode `payload` with `edit` applied to the message at `path`.
@@ -141,22 +139,6 @@ pub(super) fn outgoing(
     Ok(found.into_iter().collect())
 }
 
-const SLIDE_TAGS: u32 = 28;
-const SLIDE_INSTRUCTIONAL_TEXT: u32 = 45;
-
-/// Whether message `entry` holds a reference to `drawable` in field `number`.
-fn entry_names(
-    entry: &[u8],
-    number: u32,
-    drawable: u64,
-    wire: WireLimits,
-) -> Result<bool, StructureError> {
-    match Fields::parse(entry, wire)?.unique(number)? {
-        Some(field) => Ok(wire::reference_identifier(field.message()?, wire)? == drawable),
-        None => Ok(false),
-    }
-}
-
 /// What a removal took out of the package.
 pub(super) struct Removal {
     pub(super) objects: usize,
@@ -179,6 +161,42 @@ pub(super) fn remove(
             },
         ));
     }
+    let (slide_index, payload) =
+        unique_message(workspace.require(slide).map_err(lift)?, SLIDE).map_err(lift)?;
+    let component = workspace
+        .registry
+        .component_for_member(&member)
+        .ok_or(Error::InvalidSource)?;
+    let component_id = component.identifier;
+    let removal = detach::plan(
+        workspace.package(),
+        Some(workspace),
+        slide,
+        payload,
+        drawable,
+        component.uuid_of(drawable),
+        wire,
+    )
+    .map_err(|error| match error {
+        StructureError::UnsupportedContent(_) => {
+            Error::Refused(crate::slide::drawable::Refusal::Unsupported {
+                reason: Unsupported::ExternalReferences,
+            })
+        },
+        other => lift(other),
+    })?;
+    if removal
+        .roots
+        .iter()
+        .skip(1)
+        .any(|id| workspace.component_of(*id).as_deref() != Some(&member))
+    {
+        return Err(Error::Refused(
+            crate::slide::drawable::Refusal::Unsupported {
+                reason: Unsupported::ForeignComponent,
+            },
+        ));
+    }
     let members = workspace.member_objects(&member);
     let mut graph = HashMap::with_capacity(members.len());
     for identifier in &members {
@@ -188,8 +206,8 @@ pub(super) fn remove(
     // shrunk until no retained member outside it references a member.
     let mut shared = BTreeSet::from([slide]);
     let closure = loop {
-        let mut closure = BTreeSet::from([drawable]);
-        let mut pending = vec![drawable];
+        let mut closure = removal.roots.iter().copied().collect::<BTreeSet<_>>();
+        let mut pending = removal.roots.clone();
         while let Some(current) = pending.pop() {
             for target in graph.get(&current).map(Vec::as_slice).unwrap_or(&[]) {
                 if graph.contains_key(target) && !shared.contains(target) && closure.insert(*target)
@@ -207,7 +225,7 @@ pub(super) fn remove(
                 if !closure.contains(target) {
                     continue;
                 }
-                if *target == drawable {
+                if removal.roots.contains(target) {
                     if *source != slide {
                         return Err(Error::Refused(
                             crate::slide::drawable::Refusal::Unsupported {
@@ -225,11 +243,6 @@ pub(super) fn remove(
         }
     };
     let closure = closure.into_iter().collect::<Vec<_>>();
-    let component_id = workspace
-        .registry
-        .component_for_member(&member)
-        .ok_or(Error::InvalidSource)?
-        .identifier;
     for other in workspace.registry.components() {
         if other.identifier == component_id {
             continue;
@@ -248,73 +261,16 @@ pub(super) fn remove(
         }
     }
 
-    // The slide may reference the drawable only from its owned list and
-    // z-order.
-    let slide_object = workspace.require(slide).map_err(lift)?;
-    let (slide_index, slide_payload) = unique_message(slide_object, SLIDE).map_err(lift)?;
-    let slide_payload = slide_payload.to_vec();
-    let mut fields = Fields::parse(&slide_payload, wire).map_err(lift)?;
-    let owned = inventory::references(&fields, SLIDE_OWNED_DRAWABLES, wire).map_err(lift)?;
-    let z_order = inventory::references(&fields, SLIDE_Z_ORDER, wire).map_err(lift)?;
-    // Template tags (`sage_tag_to_info_map`, field 28) and instructional
-    // text entries (field 45) that name the drawable go with it.
-    let tag_entries = fields
-        .all(SLIDE_TAGS)
-        .map(|field| field.message().map(<[u8]>::to_vec))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(lift)?;
-    let mut kept_tags = Vec::with_capacity(tag_entries.len());
-    for entry in tag_entries {
-        if entry_names(&entry, 2, drawable, wire).map_err(lift)? {
-            continue;
-        }
-        kept_tags.push(entry);
-    }
-    if kept_tags.len() != fields.all(SLIDE_TAGS).count() {
-        fields.replace_all(SLIDE_TAGS, LENGTH_DELIMITED, &kept_tags);
-    }
-    if let Some(map) = fields.unique(SLIDE_INSTRUCTIONAL_TEXT).map_err(lift)? {
-        let mut map = Fields::parse(map.message().map_err(lift)?, wire).map_err(lift)?;
-        let entries = map
-            .all(1)
-            .map(|field| field.message().map(<[u8]>::to_vec))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(lift)?;
-        let mut kept = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            if !entry_names(entry, 1, drawable, wire).map_err(lift)? {
-                kept.push(entry.clone());
-            }
-        }
-        if kept.len() != entries.len() {
-            map.replace_all(1, LENGTH_DELIMITED, &kept);
-            fields.set_message(SLIDE_INSTRUCTIONAL_TEXT, &map.encode());
-        }
-    }
-    let walked = refs::object_references(SLIDE, &fields.encode(), wire)
-        .map_err(StructureError::from)
-        .map_err(lift)?;
-    let listed = owned.iter().filter(|id| **id == drawable).count()
-        + z_order.iter().filter(|id| **id == drawable).count();
-    if owned.iter().filter(|id| **id == drawable).count() != 1
-        || walked.iter().filter(|id| **id == drawable).count() != listed
-    {
-        return Err(Error::Refused(
-            crate::slide::drawable::Refusal::Unsupported {
-                reason: Unsupported::ExternalReferences,
-            },
-        ));
-    }
-    let encode = |values: &[u64]| {
-        values
-            .iter()
-            .filter(|id| **id != drawable)
-            .map(|id| wire::reference(*id))
-            .collect::<Vec<_>>()
-    };
-    fields.replace_all(SLIDE_OWNED_DRAWABLES, LENGTH_DELIMITED, &encode(&owned));
-    fields.replace_all(SLIDE_Z_ORDER, LENGTH_DELIMITED, &encode(&z_order));
     let limits = workspace.archive_limits();
+    if let Some((node, events)) = removal.cache {
+        detach::update_cache(
+            workspace.object_mut(node).map_err(lift)?,
+            events,
+            wire,
+            limits,
+        )
+        .map_err(lift)?;
+    }
     workspace
         .object_mut(slide)
         .map_err(lift)?
@@ -322,9 +278,9 @@ pub(super) fn remove(
             slide_index,
             RawMessage {
                 type_: SLIDE,
-                data: fields.encode(),
+                data: removal.data,
             },
-            &[drawable],
+            &removal.roots,
             limits,
         )
         .map_err(StructureError::from)

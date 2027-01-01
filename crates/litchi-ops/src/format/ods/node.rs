@@ -135,7 +135,7 @@ impl<'f> Node<'f> {
             item: Item::Cell(CellItem {
                 at: (row, column),
                 cell,
-                has_runs,
+                has_runs: has_runs && cell.is_some_and(|c| c.merge != Merge::Covered),
                 label: OnceLock::new(),
             }),
             sheet,
@@ -328,31 +328,6 @@ impl<'f> Node<'f> {
         }
     }
 
-    pub(crate) fn omitted_sheet_properties(&self) -> Result<Option<&'static str>> {
-        let features = self
-            .sheet()?
-            .rows
-            .iter()
-            .flat_map(|row| &row.cells)
-            .any(|cell| cell.has_hyperlinks() || matches!(cell.merge, Merge::Span { .. }));
-        let drawings = self.file.layout_index().is_some_and(|idx| {
-            let (pictures, shapes) = idx.drawing_counts(self.sheet_position() as usize);
-            shapes || pictures != 0 && !self.file.standard_drawings()
-        });
-        Ok(match (self.dump_omits_layout()?, features, drawings) {
-            (true, true, true) => {
-                Some("ODS row and column layout, links, merged spans and drawings")
-            },
-            (true, false, true) => Some("ODS row and column layout and drawings"),
-            (false, true, true) => Some("ODS links, merged spans and drawings"),
-            (false, false, true) => Some("ODS drawings"),
-            (true, true, false) => Some("ODS row and column layout, links and merged spans"),
-            (true, false, false) => Some("ODS row and column layout"),
-            (false, true, false) => Some("ODS links and merged spans"),
-            (false, false, false) => None,
-        })
-    }
-
     pub(super) fn cell_ref(&self) -> Option<CellRef> {
         match &self.item {
             Item::Cell(_) => self
@@ -366,7 +341,11 @@ impl<'f> Node<'f> {
     /// stored.
     pub(super) fn cell_text(&self) -> Option<Cow<'f, str>> {
         match &self.item {
-            Item::Cell(cell) => Some(Cow::Borrowed(cell.cell.map_or("", |cell| &cell.text))),
+            Item::Cell(cell) => Some(Cow::Borrowed(
+                cell.cell
+                    .filter(|c| c.merge != Merge::Covered)
+                    .map_or("", |cell| &cell.text),
+            )),
             _ => None,
         }
     }
@@ -799,6 +778,13 @@ fn cell_value<'a>(
     let Some(cell) = cell else {
         return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
     };
+    if cell.merge == Merge::Covered && !matches!(key, CellKey::Merge) {
+        return match key {
+            CellKey::Display => Some(Value::Text(Cow::Borrowed(""))),
+            CellKey::Empty => Some(Value::Bool(true)),
+            _ => None,
+        };
+    }
     match key {
         CellKey::Value => match &cell.value {
             CellValue::Empty => None,

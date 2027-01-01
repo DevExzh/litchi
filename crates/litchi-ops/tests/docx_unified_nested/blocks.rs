@@ -806,3 +806,42 @@ fn replacing_text_keeps_an_equation_and_identifies_opaque_values() {
         }
     }
 }
+
+#[test]
+fn unchanged_words_stay_on_their_side_of_an_equation() {
+    let math = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+    let data = package(&format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p><w:r><w:t>where </w:t></w:r>{math}<w:r><w:t> is é</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+    ));
+    for (new, before, after) in [
+        ("and where  is é", "and where ", " is é"),
+        ("where  is not é", "where ", " is not é"),
+        ("here  is é", "here ", " is é"),
+        ("where  is è", "where ", " is è"),
+        ("where so is é", "where so", " is é"),
+        (" is é", "", " is é"),
+        ("where ", "where ", ""),
+        ("something", "someth", "ing"),
+    ] {
+        for eager in [false, true] {
+            let file = open(eager, data.clone());
+            let edited = file
+                .set("/body/p[1]", props! {Key::wire("text")=>new})
+                .unwrap();
+            let xml = document_xml(&reopen(&edited, eager));
+            let (left, right) = xml.split_once(math).unwrap();
+            let plain = |xml: &str| -> String {
+                xml.split("<w:t")
+                    .skip(1)
+                    .filter_map(|part| part.split_once('>')?.1.split_once("</w:t>"))
+                    .map(|(text, _)| text)
+                    .collect()
+            };
+            assert_eq!(
+                (plain(left), plain(right)),
+                (before.into(), after.into()),
+                "{new}"
+            );
+        }
+    }
+}
