@@ -322,8 +322,13 @@ mod docx {
         assert!(body(&changed).contains(r#"<w:bookmarkStart w:id="1" w:name="b"/>"#));
         assert!(body(&changed).contains(r#"<w:bookmarkEnd w:id="1"/>"#));
 
-        for paragraph in [
+        let commented = document(
             r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Commented</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>"#,
+        );
+        let error = refused(&commented, "/body/p[1]", "Replaced");
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+
+        for paragraph in [
             r#"<w:p><w:r><w:t>Page </w:t></w:r><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"#,
             r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
         ] {
@@ -331,9 +336,11 @@ mod docx {
             let error = refused(&file, "/body/p[1]", "Replaced");
             assert_eq!(
                 error.code(),
-                Code::UnsupportedCapability,
+                Code::UnsupportedProperty,
                 "{paragraph}: {error}"
             );
+            assert_eq!(error.property_wire(), Some("text"));
+            assert!(error.message().contains("field"), "{error}");
         }
     }
 
@@ -534,14 +541,12 @@ mod odp {
             "/slide[1]/shape[1]/paragraph[1]",
             "/slide[1]/shape[2]",
             "/slide[1]/shape[2]/paragraph[1]",
+            "/slide[1]/shape[2]/paragraph[1]/run[1]",
         ] {
             let error = refused(&file, path, "New");
-            assert_eq!(error.code(), Code::UnsupportedCapability, "{path}: {error}");
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{path}: {error}");
+            assert_eq!(error.property_wire(), Some("text"));
         }
-        // A run-level refusal names the blocked key for warning mode.
-        let error = refused(&file, "/slide[1]/shape[2]/paragraph[1]/run[1]", "New");
-        assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property_wire(), Some("text"));
         // Spans are formatting of the text: replaced.
         let changed = file
             .set(

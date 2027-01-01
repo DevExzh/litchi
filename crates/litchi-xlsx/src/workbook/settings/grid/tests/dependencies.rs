@@ -55,8 +55,16 @@ fn query_table_metadata_does_not_own_worksheet_coordinates() {
         crate::QUERY_TABLE_CONTENT_TYPE.to_owned(),
         br#"<queryTable name="sales" connectionId="1"/>"#.to_vec(),
     )));
-    super::super::markup::check_parts(&parts, &[], 0, cut("Z90", true), &Default::default(), None)
-        .unwrap();
+    super::super::markup::check_parts(
+        &parts,
+        &[],
+        0,
+        cut("Z90", true),
+        &Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -75,6 +83,7 @@ fn unreadable_cache_identifies_the_part() {
         0,
         cut("Z90", true),
         &Default::default(),
+        None,
         None,
     )
     .unwrap_err();

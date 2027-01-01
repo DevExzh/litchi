@@ -4828,6 +4828,7 @@ SdtProps = TypedDict(
         "date.lid": str,
         "date.storeMappedDataAs": str,
         "dropDown.lastValue": str,
+        "find": str,
         "format": str,
         "items": str,
         "lock": Literal["contentLocked", "sdtContentLocked", "sdtLocked", "unlocked"],
@@ -5077,6 +5078,7 @@ SheetProps = TypedDict(
     {
         "autoFilter": str,
         "direction": Literal["ltr", "rtl"],
+        "duplicateFrom": int,
         "fitToPage": str,
         "footer": str,
         "freeze": str,

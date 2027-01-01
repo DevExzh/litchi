@@ -430,7 +430,7 @@ trait Equations {
     fn insert_inline(
         &mut self,
         paragraph: &ElementPath,
-        at: Option<Position>,
+        at: litchi_docx::document::RunAnchor,
         math: &OfficeMath,
     ) -> Result<Position>;
     fn insert_display(
@@ -471,10 +471,11 @@ macro_rules! equations {
             fn insert_inline(
                 &mut self,
                 paragraph: &ElementPath,
-                at: Option<Position>,
+                at: litchi_docx::document::RunAnchor,
                 math: &OfficeMath,
             ) -> Result<Position> {
-                self.insert_equation_at(paragraph, at, math).map_err(leaf)
+                self.insert_anchored_equation(paragraph, at, math)
+                    .map_err(leaf)
             }
 
             fn insert_display(
@@ -866,18 +867,11 @@ impl Docx {
         node: &NewNode<'_>,
         source: &Source,
     ) -> Result<(Commit, Path<'static>)> {
-        let Value::Paragraph { paragraph, .. } = &parent.value else {
-            return Err(error(
-                Code::InternalError,
-                "the equation parent holds no paragraph",
-            ));
-        };
         let (story, path) = match story_path(parent)? {
             Some((key, path)) => (Some(key), path),
             None => (None, element_path(parent)?),
         };
-        // The new equation goes before a direct run, as a picture does.
-        let at = self.run_anchor(parent, paragraph, node)?;
+        let (at, _) = super::nested::inline_anchor(self, parent, node.placement())?;
         let math = inline_math(source)?;
         self.owner().check_source()?;
         let mut edit = self.equation_edit(editor, story.is_some())?;
