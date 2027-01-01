@@ -436,6 +436,19 @@ impl Run {
     /// aggregate setters instead of reparsing the same slide per command.
     /// Whether `plan` touches text an earlier plan of the run touches.
     fn overlaps(&self, plan: &Plan) -> bool {
+        // Adjacent covered cells can address the very same anchor. Keep
+        // both assignments in wire order so the leaf reports each change
+        // against the updated XML. Admission still sees the prior write.
+        if let Some(current) = &plan.format
+            && matches!(current.scope, Scope::Cell(..))
+            && let Some(previous) = self.items.last()
+            && previous.plan.key() == plan.key()
+            && let Some(last) = &previous.plan.format
+            && last.scope == current.scope
+            && last.values.repeats_cell_format(&current.values)
+        {
+            return false;
+        }
         overlaps(&self.seen, self.allow_repeated, plan)
     }
 

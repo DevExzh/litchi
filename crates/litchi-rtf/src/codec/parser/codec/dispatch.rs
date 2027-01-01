@@ -1536,8 +1536,7 @@ impl Parser<'_> {
                     ceiling::EMBEDDED_OBJECT_COUNT.check(self.objects.len() + 1)?;
                     let state = self.current_state()?;
                     if state.destination != Destination::DocumentBody || state.in_table {
-                        // The read model holds embedded objects for the
-                        // non-table body only.
+                        self.story_object(self.pos.saturating_sub(1));
                         let offset = self.token_offset(self.pos.saturating_sub(1));
                         self.preserve_unknown_destination()?;
                         self.tolerance
@@ -1545,8 +1544,10 @@ impl Parser<'_> {
                         self.states.pop();
                         return Ok(true);
                     }
-                    let object = self.parse_object_destination()?;
+                    let start = self.pos.saturating_sub(1);
+                    let object = self.parse_object_destination(true)?;
                     let index = self.objects.len();
+                    self.body_object(start, index);
                     self.objects.push(object);
                     self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                         crate::BodyStoryEvent::Object(index),
