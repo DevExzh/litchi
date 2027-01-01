@@ -328,6 +328,24 @@ impl Edit {
         else {
             return Err(Error::Refused(Refusal::ComplexField));
         };
+        let preview = self.object_preview(start_cp, separator, end, id)?;
+        self.delete_object(start_cp, end, id, preview)?;
+        self.changes.push(Change::Mark(MarkChange::Field {
+            start_cp,
+            inserted: None,
+            removed: true,
+            object: Some(id),
+        }));
+        Ok(())
+    }
+
+    pub(super) fn object_preview(
+        &self,
+        start_cp: u32,
+        separator: u32,
+        end: u32,
+        id: u32,
+    ) -> Result<Option<u32>> {
         let instruction = self
             .editor
             .main_units(start_cp + 1, separator)
@@ -358,14 +376,7 @@ impl Edit {
             },
             _ => None,
         };
-        self.delete_object(start_cp, end, id, preview)?;
-        self.changes.push(Change::Mark(MarkChange::Field {
-            start_cp,
-            inserted: None,
-            removed: true,
-            object: Some(id),
-        }));
-        Ok(())
+        Ok(preview)
     }
 
     fn delete_object(

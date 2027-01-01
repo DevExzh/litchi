@@ -1,6 +1,7 @@
 //! The SPA table and OfficeArt client anchors refer to one another by
 //! shape ID and ordinal respectively. Preserve drawing order (z-order).
 use super::super::super::{picture_pib, story_drawing};
+mod watermark;
 use super::{CpTable, Entry, Result, RevisionEditor, Splices, corrupted, put_u32, u32_at};
 use crate::shape::FIB_INDEX_DGG_INFO;
 use litchi_odraw::{Container, Record, RecordKind as K, image, shape::Flags};

@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In XLSX, move or swap rows and columns, follow links from controls on other sheets, and read hyperlinks and dump worksheets with UTF-16 text or a UTF-8 byte order mark.
+- In DOC, read embedded charts, extract objects from header and footer text boxes, remove objects from headers, footers, notes and comments, and add, resize or change the opacity of text watermarks. DOCX conversion keeps text and picture watermarks.
 - In PPT, switch slide and title masters, copy slides with comments and shared notes, add numbered notes pages and select plain Cut. Warnings explain sound size limits.
 - In PPT, read and edit individual text runs in table cells, including their formatting, even when the table is inside a nested group.
 - In ODT and FODT, use `formfield` and `sdt` paths to read, fill, rename and remove Writer form fields and inline content controls.

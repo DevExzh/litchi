@@ -22,6 +22,7 @@ pub struct CompositionResources {
     pub latent_styles: Option<Box<LatentStyles>>,
     /// Accessible titles keyed by index into the document image collection.
     pub picture_titles: std::collections::HashMap<usize, String>,
+    pub(crate) watermarks: Vec<super::watermark::HeaderMark>,
 }
 
 /// A whole document.

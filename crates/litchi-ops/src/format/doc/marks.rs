@@ -499,10 +499,11 @@ pub(super) fn tab_value(stop: &TabStop, index: usize) -> Option<Value<'static>> 
     }
 }
 
-/// A main-story text box and the floating anchor that places it.
+/// A text box and the floating anchor that places it.
 #[derive(Debug)]
 pub(crate) struct TextBox {
-    pub(crate) text_box: litchi_doc::parts::textbox::TextBox,
+    pub(crate) text: String,
+    pub(super) header: Option<litchi_core::Position>,
     anchor: Option<ShapeAnchor>,
 }
 
@@ -518,9 +519,57 @@ pub(super) fn text_boxes(doc: &Doc) -> Result<Vec<TextBox>> {
                 .iter()
                 .find(|anchor| anchor.spa.shape_id == text_box.shape_id)
                 .cloned(),
-            text_box,
+            text: text_box.text,
+            header: None,
         })
         .collect())
+}
+
+pub(super) type HeaderBox = (ShapeAnchor, litchi_core::Position, litchi_doc::CpRange);
+
+pub(super) fn header_boxes<'f>(parent: &super::Node<'f>) -> Result<Vec<super::Node<'f>>> {
+    use super::node::Item;
+    let mut out = Vec::new();
+    let reader = parent.doc.parsed();
+    let Item::Story { story, .. } = &parent.item else {
+        return Ok(out);
+    };
+    let Some((origin, _)) = reader.fib().get_header_range() else {
+        return Ok(out);
+    };
+    if reader.fib().get_header_textbox_range().is_none() {
+        return Ok(out);
+    }
+    let cache = &parent.doc.0.header_boxes;
+    if cache.get().is_none() {
+        let _ = cache.set(reader.header_box_anchors()?);
+    }
+    let bounds = story.paragraphs();
+    let (Some(start), Some(end)) = (
+        bounds.first().and_then(|p| p.cp_range()),
+        bounds.last().and_then(|p| p.cp_range()),
+    ) else {
+        return Ok(out);
+    };
+    let boxes = cache.get().expect("header boxes initialized");
+    let first = boxes.partition_point(|(a, _, _)| a.cp < start.start().saturating_sub(origin));
+    for &(anchor, pos, range) in &boxes[first..] {
+        if anchor.cp >= end.end().saturating_sub(origin) {
+            break;
+        }
+        let text = reader.current_text_in_range(range);
+        let item = TextBox {
+            text: text.strip_suffix('\r').unwrap_or(&text).to_owned(),
+            header: Some(pos),
+            anchor: Some(anchor),
+        };
+        out.push(parent.child(
+            spec::Kind::TextBox,
+            Item::TextBox(std::sync::Arc::new(item)),
+            litchi_core::Position::new(out.len()),
+        ));
+    }
+    Ok(out)
 }
 
 fn width(anchor: &ShapeAnchor) -> Option<Value<'static>> {
