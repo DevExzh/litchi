@@ -11,6 +11,9 @@
 //! UUIDs, and every new cross-member reference is registered as an
 //! external reference. No clock or randomness is consulted.
 
+mod first;
+pub(super) use first::Template;
+
 use std::collections::{BTreeMap, HashMap};
 
 use litchi_iwa_core::{ArchiveObject, RawMessage};
@@ -28,7 +31,7 @@ use super::{Error, Geometry, Unsupported, lift};
 /// What a new table needs from the template and the request.
 pub(super) struct Request<'r> {
     pub(super) slide: u64,
-    pub(super) template: u64,
+    pub(super) template: &'r Template,
     pub(super) name: &'r str,
     pub(super) rows: u32,
     pub(super) columns: u32,
@@ -184,7 +187,35 @@ pub(super) fn add_table(
             },
         ));
     }
-    let info_object = workspace.require(request.template).map_err(lift)?.clone();
+    let shape = Shape {
+        name: request.name,
+        rows: request.rows,
+        columns: request.columns,
+        row_height: Some(f64::from(request.geometry.height) / f64::from(request.rows)),
+        column_width: Some(f64::from(request.geometry.width) / f64::from(request.columns)),
+    };
+    let frame = Frame {
+        x: request.geometry.x,
+        y: request.geometry.y,
+        width: request.geometry.width,
+        height: request.geometry.height,
+    };
+    let template = match request.template {
+        Template::Existing(id) => *id,
+        Template::Theme(styles) => {
+            return first::add(
+                workspace,
+                request,
+                styles,
+                table_create::fresh::Placement {
+                    parent: request.slide,
+                    frame,
+                },
+                &shape,
+            );
+        },
+    };
+    let info_object = workspace.require(template).map_err(lift)?.clone();
     let info_template = single(&info_object, TABLE_INFO_MESSAGE_TYPE)?.to_vec();
     let model = table_create::single_reference(&info_template, 2)
         .map_err(storage_error)?
@@ -242,13 +273,6 @@ pub(super) fn add_table(
     }
 
     // The model, with its styles shared and its storage remapped.
-    let shape = Shape {
-        name: request.name,
-        rows: request.rows,
-        columns: request.columns,
-        row_height: Some(f64::from(request.geometry.height) / f64::from(request.rows)),
-        column_width: Some(f64::from(request.geometry.width) / f64::from(request.columns)),
-    };
     let model_data = table_create::model_payload(
         &model_template,
         &|identifier| remap.get(&identifier).copied(),
@@ -274,12 +298,6 @@ pub(super) fn add_table(
     inserted.push((new_model, model));
 
     // The drawable, parented to the slide.
-    let frame = Frame {
-        x: request.geometry.x,
-        y: request.geometry.y,
-        width: request.geometry.width,
-        height: request.geometry.height,
-    };
     let info_data = table_create::info_payload(&info_template, request.slide, new_model, frame)
         .map_err(|_error| Error::Refused(crate::slide::drawable::Refusal::InvalidGeometry))?;
     let info_references = declared(&info_object, &info_data, &|identifier| {
@@ -292,7 +310,7 @@ pub(super) fn add_table(
         }
     });
     let info_member = workspace
-        .component_of(request.template)
+        .component_of(template)
         .ok_or(Error::InvalidSource)?;
     let clone = fresh(
         workspace,
@@ -303,7 +321,7 @@ pub(super) fn add_table(
         info_references,
     )?;
     workspace.insert(&info_member, clone).map_err(lift)?;
-    inserted.push((info, request.template));
+    inserted.push((info, template));
     attach(workspace, request.slide, info, owner, geometry, &uuid)?;
     // Registry: UUIDs for the clones of registered objects, and every new
     // cross-member reference.

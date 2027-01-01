@@ -246,9 +246,9 @@ static OPERATION_GAPS: [GapSpec; 9] = [
     operation_gap(
         "add",
         "table",
-        "a deck without a slide table",
-        "follow-up: a built-in table template",
-        "a new table copies the structure (styles, header counts, storage layout) of the deck's first slide table; a deck without one has none to copy",
+        "a deck without a slide table or a usable table style preset",
+        "use a deck with a table or a compatible theme",
+        "the first table needs a table style preset from the theme, and later tables can copy an existing table",
     ),
     operation_gap(
         "remove",

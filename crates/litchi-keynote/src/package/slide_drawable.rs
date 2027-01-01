@@ -269,9 +269,11 @@ pub enum Unsupported {
     InlineObjects,
     /// A match crosses a protected text object.
     ProtectedText(&'static str),
-    /// The deck holds no slide table whose structure a new table can copy
+    /// The deck has neither a slide table nor a usable table preset
     /// ([`Edit::add_table`]).
     TableTemplate,
+    /// The package registry cannot establish ownership of the new table.
+    TableRegistry,
     /// A drawing or frame style the shared shape-style engine cannot
     /// rewrite (an unmodelled style shape, an image fill where a standard
     /// fill is expected) ([`Edit::set_shape_style`]).
@@ -293,7 +295,10 @@ impl fmt::Display for Unsupported {
             Self::RegistryShape => f.write_str("an unmodelled package-registry shape"),
             Self::ProtectedText(kind) => f.write_str(kind),
             Self::InlineObjects => f.write_str("text with inline object markers"),
-            Self::TableTemplate => f.write_str("a deck without a slide table to copy"),
+            Self::TableRegistry => f.write_str("a deck whose package references prevent table verification, resave it in Keynote first"),
+            Self::TableTemplate => {
+                f.write_str("a deck without a slide table or usable theme table preset")
+            },
             Self::ShapeStyle => f.write_str("a shape style outside the shared engine"),
         }
     }
@@ -562,7 +567,7 @@ enum Operation {
     AddTable {
         slide: u64,
         slide_position: Position,
-        template: u64,
+        template: table::Template,
         name: Box<str>,
         table: NewTable,
     },
@@ -2251,7 +2256,8 @@ impl<'a> Edit<'a> {
     /// header counts and storage layout, without its content, sort, filter,
     /// category or summary state. Rows and columns divide the frame evenly;
     /// seeded cells are written with [`Self::set_table_cell`]'s writer. The
-    /// table gets its own formula owner.
+    /// table gets its own formula owner. Without a slide table, the first
+    /// table uses the presentation theme’s table preset.
     ///
     /// # Errors
     ///
@@ -2259,7 +2265,7 @@ impl<'a> Edit<'a> {
     /// [`Refusal::InvalidTableSize`] (also for a seeded cell outside the
     /// table or a non-finite number), [`Error::Limit`], and
     /// [`Refusal::Unsupported`] with [`Unsupported::TableTemplate`] for a deck
-    /// without a slide table.
+    /// without a slide table or usable theme table preset.
     ///
     /// ```no_run
     /// use litchi_keynote::slide::drawable::{Geometry, NewTable, TableCellValue};
@@ -2316,9 +2322,7 @@ impl<'a> Edit<'a> {
         let selected = self.slide(slide.into())?;
         self.check_drawable_limit(selected.identifier)?;
         let (template, count) = self.table_template()?;
-        let template = template.ok_or(Error::Refused(Refusal::Unsupported {
-            reason: Unsupported::TableTemplate,
-        }))?;
+        let template = table::Template::select(self.source, template)?;
         let staged = self
             .operations
             .iter()
@@ -3863,7 +3867,7 @@ fn commit_operations(
                     &mut workspace,
                     &table::Request {
                         slide: *slide,
-                        template: *template,
+                        template,
                         name,
                         rows: table.rows,
                         columns: table.columns,
@@ -4368,7 +4372,14 @@ fn verify_table(
             SlideSelector::position(slide),
             crate::TableSelector::index(ordinal),
         )
-        .map_err(|_error| Error::Verification)?;
+        .map_err(|error| match error {
+            crate::slide::table::cells::Error::UnsupportedDependency => {
+                Error::Refused(Refusal::Unsupported {
+                    reason: Unsupported::TableRegistry,
+                })
+            },
+            _ => Error::Verification,
+        })?;
     let read = read.table();
     let dimensions = read.dimensions();
     if read.name() != name

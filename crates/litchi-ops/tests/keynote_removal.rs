@@ -126,3 +126,57 @@ fn removing_a_commented_table_keeps_the_comment_author() {
         .to_string();
     assert!(comment.contains("Checked"));
 }
+
+#[test]
+fn a_theme_preset_supplies_the_first_or_replacement_table() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Keynote)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file;
+    let emptied = |name| reopen(&fixture(name).remove(FIRST).unwrap());
+    for file in [
+        blank,
+        fixture("basic.key"),
+        emptied("slide-table-read-native.key"),
+        emptied("table-discovery.key"),
+        emptied("slide-table-merges-native.key"),
+    ] {
+        let mut add = BatchItem::new("add");
+        add.path = Some("/slide[1]".into());
+        add.kind = Some("table".into());
+        add.props = Some(litchi_ops::Props::from_wire([
+            ("name", "New"),
+            ("data", "a,b;c,d"),
+        ]));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch([add.clone()], mode).unwrap();
+            assert!(
+                matches!(commit.value()[0], ItemResult::Applied(_)),
+                "{:?}",
+                commit.value()
+            );
+            let result = reopen(commit.file());
+            assert_eq!(name(&result, FIRST), "New");
+            assert_eq!(
+                result
+                    .get("/slide[1]/table[1]/tr[2]/tc[2]")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("d")
+            );
+            assert!(result.validate().unwrap().is_valid());
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+            assert!(
+                reopen(&result.remove(FIRST).unwrap())
+                    .validate()
+                    .unwrap()
+                    .is_valid()
+            );
+        }
+    }
+}

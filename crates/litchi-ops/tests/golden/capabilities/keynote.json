@@ -1318,10 +1318,10 @@
       "subject": "operation",
       "verb": "add",
       "element": "table",
-      "context": "a deck without a slide table",
+      "context": "a deck without a slide table or a usable table style preset",
       "code": "unsupported_capability",
-      "followUp": "follow-up: a built-in table template",
-      "reason": "a new table copies the structure (styles, header counts, storage layout) of the deck's first slide table; a deck without one has none to copy"
+      "followUp": "use a deck with a table or a compatible theme",
+      "reason": "the first table needs a table style preset from the theme, and later tables can copy an existing table"
     },
     {
       "subject": "operation",

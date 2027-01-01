@@ -80,6 +80,13 @@ pass each format's source and semantic limits.
 The `litchi::pages`, `litchi::keynote` and `litchi::numbers` modules are the
 format crates, for format-specific reading and writing.
 
+## Adding a Keynote table
+
+Add a `table` to a slide with `rows` and `cols` or with `data`. The first
+table uses a table style from the presentation theme. This also works
+after you remove the last table. If the deck already contains a table,
+new tables copy its styles and header settings.
+
 ## Moving and sizing Keynote objects
 
 Use `set` on a slide's `table`, `chart`, `group`, `connector` (straight
