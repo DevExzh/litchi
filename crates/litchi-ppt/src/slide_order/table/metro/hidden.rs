@@ -16,12 +16,12 @@ pub(super) fn package(frame: String) -> Option<OpcPackage> {
     Some(package)
 }
 
-pub(super) fn frame(table: &TableShape) -> Option<String> {
+pub(super) fn frame(table: &TableShape, scale: super::super::Scale) -> Option<String> {
     let mut xml = format!(
         r#"<p:E2oFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:nvGraphicFramePr><p:cNvPr id="{}" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{}" y="{}"/><a:ext cx="0" cy="0"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid>"#,
         table.id(),
-        emu(table.left()),
-        emu(table.top())
+        emu(table.left(), scale[0]),
+        emu(table.top(), scale[1])
     );
     for _ in 0..table.columns() {
         xml.push_str("<a:gridCol w=\"0\"/>")

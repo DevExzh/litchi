@@ -136,7 +136,7 @@ pub(super) enum Action {
     Order(super::NativeTarget, Position),
     Connect(super::NativeTarget, litchi_ppt::slide_order::Attachment),
     Table(
-        super::NativeTarget,
+        super::table::Address,
         litchi_ppt::slide_order::TableChange,
         &'static str,
     ),
@@ -149,7 +149,10 @@ pub(super) enum Action {
         std::ops::Range<usize>,
         litchi_ppt::text_edit::TextStyle,
     ),
-    Size(super::NativeTarget, litchi_ppt::slide_order::DrawingChange),
+    Size(
+        super::table::Address,
+        litchi_ppt::slide_order::DrawingChange,
+    ),
     CellDrawing(
         super::NativeTarget,
         Position,
@@ -175,14 +178,22 @@ impl Action {
             Self::Comment(slide, comment, change) => edit.set_comment(slide, comment, &change),
             Self::Connect(target, line) => super::connector::stage(&line, edit, target),
             Self::Order(target, position) => edit.set_shape_order(target, position),
-            Self::Table(target, change, _) => edit.change_table(target, change),
+            Self::Table(target, change, _) => {
+                edit.change_table_at(target.root, target.members(), change, None, &[])
+            },
             Self::CellText(target, row, col, text) => {
                 edit.set_table_cell_text(target, row, col, &text)
             },
             Self::CellStyle(target, row, col, range, style) => {
                 edit.set_text_style(target, Some((row, col)), range, &style)
             },
-            Self::Size(target, change) => edit.set_drawing(target, None, &[change]),
+            Self::Size(target, change) => {
+                if target.members().is_empty() {
+                    edit.set_drawing(target.root, None, &[change])
+                } else {
+                    edit.set_group_member(target.root, target.members(), &[change], None)
+                }
+            },
             Self::CellDrawing(target, row, col, changes) => {
                 edit.set_drawing(target, Some((row, col)), &changes)
             },
@@ -359,12 +370,11 @@ fn plan_rows(
                 })
                 .map_err(|e| e.with_format(FileFormat::Ppt))?;
         }
-        let target = node
-            .native_shape_target()
-            .ok_or_else(|| unsupported_target("select a top-level PPT table"))?;
+        let target = super::table::target(node)?;
         if let Some(n) = size {
             use litchi_ppt::slide_order::DrawingChange;
             let n = i32::try_from(n).map_err(|_| invalid("table dimension is too large"))?;
+            let n = super::table::local_size(node, row, n)?;
             let change = match node.element_item() {
                 Some(Element::Row { row, .. }) => DrawingChange::ResizeRow(Position::new(*row), n),
                 Some(Element::Column { column, .. }) => {
@@ -372,7 +382,7 @@ fn plan_rows(
                 },
                 _ => return Err(unsupported_target("select a table row or column")),
             };
-            targets.push(super::Plan::Element(Action::Size(target, change)));
+            targets.push(super::Plan::Element(Action::Size(target.clone(), change)));
         }
         let Some(Element::Row { row, .. }) = node.element_item() else {
             continue;
@@ -386,9 +396,17 @@ fn plan_rows(
                 return Err(covered_cell(table, *row, col, Code::UnsupportedProperty)
                     .with_property_wire(key));
             }
+            if !target.members().is_empty() {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "ungroup the table before changing existing cell text",
+                )
+                .with_format(FileFormat::Ppt)
+                .with_property_wire(key));
+            }
             let text = super::table::cell_text(text, table.cell(*row, col));
             targets.push(super::Plan::Element(Action::CellText(
-                target,
+                target.root,
                 Position::new(*row),
                 Position::new(col),
                 text,

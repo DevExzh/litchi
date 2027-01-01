@@ -753,6 +753,20 @@ impl<P: Clone> Edit<P> {
         at: Option<Position>,
         kind: crate::RunBreakType,
     ) -> Result<Position> {
+        self.insert_anchored_break(paragraph, at.into(), kind)
+    }
+
+    /// As [`Self::insert_break_at`], with either side of a run as the anchor.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::insert_break_at`].
+    #[doc(hidden)]
+    pub fn insert_anchored_break(
+        &mut self,
+        paragraph: &super::ElementPath,
+        at: RunAnchor,
+        kind: crate::RunBreakType,
+    ) -> Result<Position> {
         let value = match kind {
             crate::RunBreakType::Page => Some("page"),
             crate::RunBreakType::Column => Some("column"),

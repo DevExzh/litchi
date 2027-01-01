@@ -231,7 +231,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "table-merge") => {
             change(&shapes(), "/slide[1]/table[1]/tr[1]/tc[1]", &["colspan=2"])
         },
-        ("set", "native-visibility-record") => change(&deck, s, &["transitionSpeed=fast"]),
         _ => panic!("PPT {element} {verb} {context}"),
     }
 }

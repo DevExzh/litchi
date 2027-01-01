@@ -1,6 +1,6 @@
 //! Namespace-aware, bounded retained chart-content reader.
 
-use crate::namespace::{CHARTNS, OFFICENS};
+use crate::namespace::{CHARTNS, OFFICENS, STYLENS};
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, Event};
@@ -233,6 +233,97 @@ enum RootPhase {
 /// exceeded and [`SemanticLimitKind::Depth`] when the retained tree is too
 /// deep.
 pub fn read(xml: &str, limits: XmlStreamLimits) -> std::result::Result<Element, crate::Error> {
+    read_inner(xml, limits, None)
+}
+
+/// Read the chart and the plot style's axis swap in the same XML pass.
+/// In Writer a bar chart with swapped axes has horizontal bars.
+#[doc(hidden)]
+pub fn read_with_orientation(
+    xml: &str,
+    limits: XmlStreamLimits,
+) -> std::result::Result<(Element, Option<bool>), crate::Error> {
+    let mut styles = Orientations::default();
+    let root = read_inner(
+        xml,
+        limits,
+        xml.contains(":vertical").then_some(&mut styles),
+    )?;
+    if styles.invalid {
+        return Ok((root, None));
+    }
+    let swapped = root
+        .plot_area()
+        .and_then(|plot| plot.element().attribute(Some(CHARTNS), "style-name"))
+        .is_some_and(|name| styles.swapped.iter().any(|style| style == name));
+    Ok((root, Some(swapped)))
+}
+
+#[derive(Default)]
+struct Orientations {
+    automatic: bool,
+    style: Option<String>,
+    swapped: Vec<String>,
+    invalid: bool,
+}
+
+impl Orientations {
+    fn record(
+        &mut self,
+        reader: &ResolvedReader<'_>,
+        element: &quick_xml::events::BytesStart<'_>,
+        depth: usize,
+        namespace: Option<&str>,
+        local: &str,
+    ) {
+        if self.invalid {
+            return;
+        }
+        // Writer uses the plot's own automatic style. A parent style or
+        // another style in the document does not swap its axes.
+        let mut attr = |ns: &str, key: &[u8]| {
+            crate::namespace::resolved_attribute(
+                reader.resolver(),
+                reader.decoder(),
+                element,
+                ns.as_bytes(),
+                key,
+                "chart style",
+            )
+            .unwrap_or_else(|_| {
+                self.invalid = true;
+                None
+            })
+        };
+        match depth {
+            1 => self.automatic = namespace == Some(OFFICENS) && local == "automatic-styles",
+            2 if self.automatic => {
+                self.style = if namespace == Some(STYLENS)
+                    && local == "style"
+                    && attr(STYLENS, b"family").as_deref() == Some("chart")
+                {
+                    attr(STYLENS, b"name")
+                } else {
+                    None
+                };
+            },
+            3 if self.automatic && namespace == Some(STYLENS) && local == "chart-properties" => {
+                if let Some(name) = self.style.take()
+                    && attr(CHARTNS, b"vertical").as_deref() == Some("true")
+                {
+                    self.swapped.push(name);
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+fn read_inner(
+    xml: &str,
+    limits: XmlStreamLimits,
+    mut orientations: Option<&mut Orientations>,
+) -> std::result::Result<Element, crate::Error> {
     let mut reader = ResolvedReader::from_xml(xml, limits)?;
     let mut buffer = Vec::new();
     let mut depth = 0usize;
@@ -252,6 +343,11 @@ pub fn read(xml: &str, limits: XmlStreamLimits) -> std::result::Result<Element, 
             Event::Start(ref element) => {
                 let namespace_uri = namespace_uri(&namespace)?;
                 let local = decode_name(element.local_name().as_ref(), "element")?;
+                if depth <= 3
+                    && let Some(styles) = orientations.as_deref_mut()
+                {
+                    styles.record(&reader, element, depth, namespace_uri.as_deref(), &local);
+                }
                 if depth == 0 {
                     if phase != RootPhase::Prolog
                         || namespace_uri.as_deref() != Some(OFFICENS)
@@ -310,6 +406,11 @@ pub fn read(xml: &str, limits: XmlStreamLimits) -> std::result::Result<Element, 
             Event::Empty(ref element) => {
                 let namespace_uri = namespace_uri(&namespace)?;
                 let local = decode_name(element.local_name().as_ref(), "element")?;
+                if depth <= 3
+                    && let Some(styles) = orientations.as_deref_mut()
+                {
+                    styles.record(&reader, element, depth, namespace_uri.as_deref(), &local);
+                }
                 if depth == 0 {
                     return invalid("chart content root cannot be empty");
                 }

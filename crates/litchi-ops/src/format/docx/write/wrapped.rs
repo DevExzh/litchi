@@ -21,12 +21,13 @@ impl Docx {
         count: usize,
     ) -> Result<Commit> {
         self.change_main(editor, budget, count, |before, _, source, edit| {
-            let projected;
-            let before = if count > targets.len() {
-                projected = both!(edit, |e| e.projected())?.shared_xml()?;
-                &projected
+            let (projected, bytes);
+            let (source, before) = if count > targets.len() {
+                projected = both!(edit, |e| e.projected())?;
+                bytes = projected.shared_xml()?;
+                (&projected, &bytes)
             } else {
-                before
+                (source, before)
             };
             let mut replacements = Vec::with_capacity(targets.len());
             for target in targets {

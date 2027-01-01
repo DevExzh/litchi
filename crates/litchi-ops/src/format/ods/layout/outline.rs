@@ -157,6 +157,12 @@ impl Changes<'_> {
 }
 
 impl super::super::node::Node<'_> {
+    pub(crate) fn has_validations(&self) -> bool {
+        self.file()
+            .layout_index()
+            .is_some_and(|index| index.has_validations(self.sheet_position() as usize))
+    }
+
     pub(crate) fn has_conditional_formats(&self) -> bool {
         let Some(layout) = self.file().layout_index() else {
             return false;

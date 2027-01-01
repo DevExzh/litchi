@@ -188,6 +188,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+Use `query` with `sheet > *` to list worksheet contents, including conditional
+formats (`cf`) and validation rules (`dataValidation`). For example, to change
+the threshold of a single comparison rule and remove the first validation
+from the same sheet, run
+
+```sh
+litchi query grades.fods 'sheet > *'
+litchi set grades.fods '/Grades/cf[1]' --prop value=5
+litchi remove grades.fods '/Grades/dataValidation[1]'
+```
+
+Removing a conditional format removes all its rules. Removing a validation
+keeps any bindings on other sheets. Use Calc to change a multi-rule format
+or a validation shared by several sheets. A dump warns when it skips these
+worksheet features.
+
 Use `/namedrange[Rate]` for a unique name or `/namedrange[2]` for the
 second definition when two sheets use the same name. Add a `namedrange`
 under `/` with `name=Rate` and a range such as `ref=Data!$B$2` or a formula
@@ -435,6 +451,8 @@ Inserting a sheet between the endpoints includes it in the range.
 Removing an endpoint shortens the range to the remaining sheets.
 Excel recalculates changed ranges when it opens the workbook.
 New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
+When legacy change tracking is on, add, rename or move sheets in Excel so
+it can record the changes in the workbook’s revision history.
 
 Use `remove` with a sheet name or a tab position such as `/sheet[3]` to
 delete a worksheet or a chart sheet. Removing a chart sheet keeps its source
@@ -469,6 +487,13 @@ fn main() -> litchi::Result<()> {
 The formula in B1 becomes `A3*10`. References to deleted cells become
 `#REF!` and ranges shrink when an entire edge is removed. If an array
 formula or table would be split, the command leaves the workbook unchanged.
+
+Inserting or deleting rows and columns and shifting cells moves form and
+ActiveX controls according to their placement settings. Linked cells and
+list ranges follow the cells they refer to. Deleting the linked cell leaves
+a `#REF!` link. On an unprotected sheet, editable ranges shrink with the
+grid and disappear when their last cell is deleted. Saved custom views
+keep their original selections and page breaks.
 
 ## Sorting XLSX rows
 

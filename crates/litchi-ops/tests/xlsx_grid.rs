@@ -1,6 +1,9 @@
 //! Worksheet insertions, deletions and shifts through the command channel.
 #![cfg(feature = "xlsx")]
 
+#[path = "xlsx_grid/controls.rs"]
+mod controls;
+
 use litchi_core::FileFormat;
 use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, Props, props};

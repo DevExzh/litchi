@@ -265,9 +265,9 @@ impl AutomaticStyles {
         common: &'a CommonStyles,
         run: &'a super::Run,
     ) -> impl Iterator<Item = TextProperties> {
-        run.nested_styles.iter().map(move |name| {
+        run.nested_styles.iter().map(move |nested| {
             let mut inner = TextProperties::default();
-            for style in self.chain(common, "text", Some(name)) {
+            for style in self.chain(common, "text", Some(&nested.name)) {
                 if !style.name.is_empty() {
                     inner.inherit(&style.text);
                 }
