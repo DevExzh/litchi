@@ -10,6 +10,8 @@ use std::{
 
 #[path = "transfers/boxes.rs"]
 mod boxes;
+#[path = "transfers/moves.rs"]
+mod moves;
 #[path = "transfers/ranges.rs"]
 mod ranges;
 #[path = "transfers/related.rs"]
