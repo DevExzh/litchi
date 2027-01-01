@@ -189,7 +189,6 @@ fn xls_capabilities_expose_write_surface() {
     );
 
     for (verb, element, context) in [
-        ("set", "cell", "non-scalar-properties"),
         ("set", "cell", "existing-formula-cells"),
         ("set", "cell", "native-dependency-closure"),
         ("remove", "sheet", "native-dependency-closure"),
@@ -1116,7 +1115,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                                 | "ref"
                         )))
                 || (matches!(element.name(), "row" | "column")
-                    && matches!(property.name(), "outline" | "value" | "formula"))
+                    && matches!(property.name(), "outline" | "value" | "formula" | "type"))
                 || (element.name() == "sheet" && property.name() == "merge");
             assert_eq!(property.get(), !write_only, "{}", property.name());
             let sheet_write = element.name() == "sheet"
@@ -1132,6 +1131,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "collapsed"
                         | "value"
                         | "formula"
+                        | "type"
                 );
             assert_eq!(
                 property.set(),

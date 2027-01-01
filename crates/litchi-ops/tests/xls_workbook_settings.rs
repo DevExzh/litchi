@@ -396,3 +396,31 @@ fn separate_height_and_value_edits_leave_room_for_replay() {
         .unwrap();
     assert_eq!(replay.file().text().unwrap(), file.text().unwrap());
 }
+
+#[test]
+fn a_very_hidden_flag_without_the_hidden_flag_opens_and_stays() {
+    let flags_at = |bytes: &[u8]| {
+        let at = bytes
+            .windows(4)
+            .position(|w| w == [0x3d, 0, 18, 0])
+            .unwrap();
+        at + 12
+    };
+    let mut source = book().to_bytes().unwrap();
+    let at = flags_at(&source);
+    assert_eq!(source[at] & 5, 0);
+    source[at] |= 4;
+    let file = open_bytes(source.clone()).unwrap();
+    assert!(file.to_bytes().unwrap() == source);
+    let edited = file
+        .edit(|tx| {
+            tx.set("/", props! { Key::wire("activeTab") => 1 })?;
+            tx.set("/North/A1", props! { Key::wire("value") => 7 })
+        })
+        .unwrap();
+    let bytes = edited.file().to_bytes().unwrap();
+    assert_eq!(bytes[flags_at(&bytes)], source[at]);
+    assert_eq!(value(edited.file(), "activeTab").as_deref(), Some("1"));
+    let restored = edited.patch().inverse().apply(edited.file()).unwrap();
+    assert!(restored.to_bytes().unwrap() == source);
+}

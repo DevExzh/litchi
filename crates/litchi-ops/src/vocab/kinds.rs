@@ -10,7 +10,7 @@ element_kinds! {
     Audio => "audio",
     /// The `autofilter` element (ods, xls, xlsb, xlsx).
     AutoFilter => "autofilter",
-    /// The `axis` element (docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
+    /// The `axis` element (doc, docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
     Axis => "axis",
     /// The `body` element (doc, docx, odm, odt, oth, pages, rtf).
     Body => "body",
@@ -22,7 +22,7 @@ element_kinds! {
     Break => "break",
     /// The `cell` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Cell => "cell",
-    /// The `chart` element (docx, keynote, numbers, odc, odm, odp, ods, odt, oth, pages, ppt, pptx, xls, xlsb, xlsx).
+    /// The `chart` element (doc, docx, keynote, numbers, odc, odm, odp, ods, odt, oth, pages, ppt, pptx, xls, xlsb, xlsx).
     Chart => "chart",
     /// The `col` element (numbers, odp, ppt, pptx).
     Col => "col",
@@ -64,7 +64,7 @@ element_kinds! {
     Footnote => "footnote",
     /// The `footnotes` element (docx, pages).
     Footnotes => "footnotes",
-    /// The `formfield` element (doc, docx, rtf).
+    /// The `formfield` element (doc, docx, odm, odt, oth, rtf).
     FormField => "formfield",
     /// The `frame` element (odi, odm, odt, oth).
     Frame => "frame",
@@ -142,7 +142,7 @@ element_kinds! {
     Range => "range",
     /// The `reply` element (ppt, pptx).
     Reply => "reply",
-    /// The `revision` element (doc, docx, rtf).
+    /// The `revision` element (doc, docx, odm, odt, oth, rtf).
     Revision => "revision",
     /// The `row` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Row => "row",
@@ -152,11 +152,11 @@ element_kinds! {
     Ruby => "ruby",
     /// The `run` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Run => "run",
-    /// The `sdt` element (docx).
+    /// The `sdt` element (docx, odm, odt, oth).
     Sdt => "sdt",
     /// The `section` element (doc, docx, odm, odt, oth, pages, pptx, rtf).
     Section => "section",
-    /// The `series` element (docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
+    /// The `series` element (doc, docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
     Series => "series",
     /// The `settings` element (docx).
     Settings => "settings",

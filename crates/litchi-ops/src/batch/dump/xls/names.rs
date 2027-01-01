@@ -162,7 +162,8 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
         }
         let start = out.items.len();
         for (i, name) in names.iter().enumerate() {
-            if !replay.declared(i) {
+            // The first formula using an unresolved name recreates its empty Lbl.
+            if !replay.declared(i) || name.formula_tokens.is_empty() {
                 continue;
             }
             let formula = name

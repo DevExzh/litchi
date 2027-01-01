@@ -51,7 +51,7 @@ static MESSAGES: [&str; 24] = [
     "PPT dump leaves out comments",
     "PPT dump leaves out headers and footers",
     "PPT dump restores plain table grids and text only. Formatting, object names and stacking order can differ",
-    "PPT dump leaves out sounds or movies with an unavailable source or unsupported playback",
+    "PPT dump leaves out sounds or movies if the source is unavailable, playback is unsupported or the clips exceed the replay size limit",
     "PPT dump leaves out linked, unreadable or unsupported objects and objects beyond the replay limits",
     "PPT dump substitutes a page icon for missing or unsupported object previews",
     "PPT dump restores embedded pictures with their size, position, crop and labels. Effects and stacking order can differ",

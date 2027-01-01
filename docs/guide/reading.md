@@ -234,7 +234,7 @@ and explicit line break. To read just the first paragraph, append
 
 ## Saving pictures and embedded files
 
-`File::extract` writes a `picture` or `ole` node to a file or an existing
+`File::extract` writes a `picture`, `ole` or `chart` node to a file or an existing
 directory. A selector writes each match to a directory, creating it if
 needed. An empty selection returns `zero_matches` without creating a directory.
 The report lists saved and skipped nodes in document order. A write or size
@@ -256,6 +256,8 @@ for issue in images.skipped.iter().chain(&images.stopped) {
 # Ok::<(), litchi::Error>(())
 ```
 
+- A DOCX paragraph chart or PPTX slide chart yields the original chart
+  XML part. Its embedded workbook and fallback picture remain separate.
 - Pictures are available in DOCX, PPTX, XLSX, XLSB, DOC, PPT, XLS, RTF,
   ODT, ODS and ODP, including inline pictures in flat OpenDocument files.
   Office XML pictures with SVG content yield the original SVG. Packed

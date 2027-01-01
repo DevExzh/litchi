@@ -186,6 +186,7 @@ impl Checks {
             &["abstractNumId=0"],
             "abstractNumId=1",
         );
+        self.check("watermark", &two, "/", &["text=Draft"], "text=New");
         if fmt == Doc {
             self.check("column", &table, TABLE, &["width=900", "text=Added"], "");
             let edits = fixture("unified-ops/acceptance-fixtures/edits.doc");
@@ -194,13 +195,6 @@ impl Checks {
             let green = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
             self.check("picture", &two, P, &[red], green);
             let objects = fixture("microsoft-office/word/word-visual-objects.doc");
-            self.check(
-                "watermark",
-                &fixture("word/watermarks/text.doc"),
-                "/watermark",
-                &[],
-                "text=Draft",
-            );
             self.check("ole", &objects, "/body/p[7]/ole[1]", &[], "");
             self.check("revision", &edits, "/revision[1]", &[], "action=accept");
             return;
@@ -224,7 +218,6 @@ impl Checks {
             &["src=data:text/plain;base64,TGl0Y2hp", "embedExt=txt"],
             "width=1in",
         );
-        self.check("watermark", &two, "/", &["text=Draft"], "text=New");
         for k in ["textbox", "shape"] {
             self.check(k, &two, "/body", &["width=1in", "height=1in"], "width=2in");
         }

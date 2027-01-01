@@ -484,8 +484,13 @@ fn parse_xl_name_unicode(
     Ok((value, count, end))
 }
 
+#[inline(never)]
 pub(crate) fn unicode_name_eq(left: &str, right: &str) -> bool {
-    left.to_lowercase() == right.to_lowercase()
+    if left.is_ascii() && right.is_ascii() {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left.to_lowercase() == right.to_lowercase()
+    }
 }
 
 fn parse_no_cch_string(data: &[u8], offset: usize, count: usize) -> Result<(String, usize)> {

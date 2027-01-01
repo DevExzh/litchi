@@ -481,6 +481,11 @@ impl Transaction {
                         && r.data.len() == 32
                 })
                 .ok_or_else(unsupported)?;
+            let number = crate::writer::master_drawing::notes::number_box(
+                &dimensions,
+                masters.notes().map(|m| m.record()),
+                self.working.limits,
+            )?;
             let mut allocations = blank::Allocator::new(&self.working, &self.inserted_records)?;
             let mut build = |reference: u32, flags: u32, body| -> Result<Vec<u8>> {
                 let a = allocations.next()?;
@@ -491,6 +496,7 @@ impl Transaction {
                     a.drawing_id,
                     a.spid_base,
                     body,
+                    number,
                 )?;
                 let colors = wire::encode(scheme.record_type_raw, 0, 1, &scheme.data)?;
                 Ok(wire::container(

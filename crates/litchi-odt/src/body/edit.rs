@@ -13,6 +13,7 @@
 
 mod cell;
 pub(super) mod comment;
+pub mod controls;
 mod defaults;
 pub(super) mod drawing;
 pub(super) mod edges;
@@ -28,6 +29,7 @@ mod numbering;
 mod page;
 mod paragraph;
 pub(super) mod regions;
+mod review;
 pub(super) mod ruby;
 pub(super) mod table;
 mod tabs;
@@ -344,6 +346,8 @@ pub(crate) struct BodyEdits {
     field_ranges: Option<Vec<Range<usize>>>,
     rubies: Option<Box<ruby::Rubies>>,
     ruby_edits: Vec<Splice>,
+    control_edits: Vec<Splice>,
+    reviews: Vec<(Range<usize>, AuthoredXmlFragment)>,
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
     named_splices: Vec<Splice>,
@@ -549,6 +553,10 @@ impl BodyEdits {
             ));
         }
         let kept = super::kept::plan(target)?;
+        if !kept.is_empty() && self.edit_adjacent(target, &text, &kept)? {
+            self.changed_input(target);
+            return Ok(());
+        }
         self.claim(body, id, target.range(), Claim::Whole)?;
         let edit = self.edit_mut(id);
         edit.text = Some(text);
@@ -2102,6 +2110,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     edits.declare_list_fonts(body)?;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    splices.append(&mut edits.control_edits);
     if edits.generated.comment_extension {
         comment::bind_extension(body, &mut splices);
     }
@@ -2253,7 +2262,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     }
     let package = document.transaction_package();
     let mut publications = Vec::new();
-    if !splices.is_empty() {
+    if !splices.is_empty() || !edits.reviews.is_empty() {
         let part = match copies.source() {
             Some(part) => part,
             None => XmlSourcePart::load(package, crate::constants::ODF_CONTENT)?,
@@ -2270,16 +2279,35 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             && edits.metadata.is_empty()
             && match &edits.pictures {
                 Some(media) => !media.objects.is_empty(),
-                None => edits.grid.is_some() || node_edits.values().any(layout::changes_layout),
+                None => {
+                    !edits.reviews.is_empty()
+                        || edits.grid.is_some()
+                        || node_edits.values().any(layout::changes_layout)
+                },
             } {
-            layout::candidate(content, &splices)
+            review::candidate(content, &splices, &edits.reviews)
         } else {
             None
         };
+        if let Some(xml) = &candidate
+            && !edits.reviews.is_empty()
+        {
+            for splice in splices {
+                edits
+                    .reviews
+                    .push((splice.range.clone(), copies.fragment(splice)?));
+            }
+            let bytes = review::publish(package, part, xml, &edits.reviews)?;
+            return drawing::publish(edits.pictures, bytes).map(Some);
+        }
         for splice in splices {
             let source = &content.as_bytes()[splice.range.clone()];
             let proof = part.checked_range(splice.range.clone(), source)?;
             publication.replace(proof, copies.fragment(splice)?)?;
+        }
+        for (range, fragment) in edits.reviews {
+            let expected = &content.as_bytes()[range.clone()];
+            publication.replace(part.checked_range(range, expected)?, fragment)?;
         }
         if let Some(candidate) = candidate {
             let bytes = litchi_odf_common::package::edit::replace_content_xml_spliced(
@@ -2288,7 +2316,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 publication,
             )?;
             if bytes.len() > MAX_PACKAGE_BYTES {
-                return Err(invalid("paragraph layout exceeds the package limit"));
+                return Err(invalid("edited ODT exceeds the package limit"));
             }
             return drawing::publish(edits.pictures, bytes).map(Some);
         }

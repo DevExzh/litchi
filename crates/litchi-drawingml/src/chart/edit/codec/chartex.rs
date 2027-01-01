@@ -12,6 +12,49 @@ use crate::chart::edit::formatting::{Area, Color, Fill, Font};
 use crate::{Error, Result};
 
 impl Settings {
+    /// Replace or clear a literal ChartEx title, including Office's display run.
+    ///
+    /// # Errors
+    /// Returns an error if the title is linked or cannot be edited unambiguously.
+    pub fn patch_title(xml: &[u8], text: Option<&str>) -> Result<Vec<u8>> {
+        let mut patch = Patch::extended(xml)?;
+        let chart = patch.doc.chart()?;
+        if let Some(text) = text {
+            patch.title_text(chart, text, true, &Font::default())?;
+        } else {
+            if let Some(title) = patch.doc.child(chart, b"title", Chart)?
+                && let Some(tx) = patch.doc.child(title, b"tx", Chart)?
+                && let Some(data) = patch.doc.child(tx, b"txData", Chart)?
+                && patch.doc.child(data, b"f", Chart)?.is_some()
+            {
+                return Err(Error::Invalid("the title is linked".into()));
+            }
+            patch.remove(chart, "title")?;
+        }
+        Ok(patch.xml)
+    }
+
+    /// Move or remove a ChartEx legend without rebuilding the chart.
+    ///
+    /// # Errors
+    /// Returns an error for malformed or ambiguous chart markup.
+    pub fn patch_legend(
+        xml: &[u8],
+        position: Option<crate::chart::types::LegendPosition>,
+    ) -> Result<Vec<u8>> {
+        let mut patch = Patch::extended(xml)?;
+        let chart = patch.doc.chart()?;
+        if let Some(position) = position {
+            let id = patch.child(chart, "legend")?;
+            let (pos, align) = crate::chart::chartex::legend_position(position);
+            patch.attr(id, "pos", pos)?;
+            patch.attr(id, "align", align)?;
+        } else {
+            patch.remove(chart, "legend")?;
+        }
+        Ok(patch.xml)
+    }
+
     /// Edit chart and plot paints and title runs in the original ChartEx XML.
     /// Omitted fields retain their original markup.
     ///
@@ -190,7 +233,7 @@ impl Spec {
             } else if let Some(text) = to
                 && (style || from != to)
             {
-                patch.axis_title(
+                patch.title_text(
                     id,
                     text,
                     from != to,
@@ -293,12 +336,14 @@ impl Patch {
         Ok(())
     }
 
-    fn axis_title(&mut self, axis: usize, text: &str, changed: bool, font: &Font) -> Result<()> {
-        let title = self.child(axis, "title")?;
+    fn title_text(&mut self, parent: usize, text: &str, changed: bool, font: &Font) -> Result<()> {
+        let title = self.child(parent, "title")?;
         if changed {
             let tx = self.child(title, "tx")?;
-            let invalid =
-                || Error::Invalid("the axis title is linked or has multiple text runs".into());
+            let invalid = || Error::Invalid("the title is linked or has multiple text runs".into());
+            if !self.doc.descendants(title, b"fld", Drawing).is_empty() {
+                return Err(invalid());
+            }
             let value = escape_xml(text);
             if self.doc.child(tx, b"rich", Chart)?.is_none() {
                 let data = self.child(tx, "txData")?;

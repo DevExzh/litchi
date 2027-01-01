@@ -256,28 +256,34 @@ impl Transaction {
         .map(drop)
     }
 
-    /// The next per-author comment index: one more than the author's highest
-    /// index on any slide and than the author's document-level seed.
-    fn next_comment_index(&self, author: &str) -> Result<i32> {
+    /// Include authors whose last comment has been deleted. The stored
+    /// seed still reserves the index of that comment.
+    pub(super) fn comment_indexes(&self, observe: &mut dyn FnMut(&str, i32)) -> Result<()> {
         let presentation = self.working_presentation()?;
-        let mut highest = 0_i32;
         for slide in presentation.comments()? {
             for comment in slide.comments {
-                if comment.author == author {
-                    highest = highest.max(comment.index);
-                }
+                observe(&comment.author, comment.index);
             }
         }
         let authors = crate::comments::Authors::parse(
             presentation.live_document_record()?.as_ref(),
             &presentation.source_limits(),
         )?;
-        if let Some(seed) = authors
-            .find(author)
-            .and_then(|entry| entry.comment_index_seed)
-        {
-            highest = highest.max(seed);
+        for entry in authors.iter() {
+            if let (Some(name), Some(seed)) = (&entry.name, entry.comment_index_seed) {
+                observe(name, seed);
+            }
         }
+        Ok(())
+    }
+
+    fn next_comment_index(&self, author: &str) -> Result<i32> {
+        let mut highest = 0_i32;
+        self.comment_indexes(&mut |name, index| {
+            if name == author {
+                highest = highest.max(index);
+            }
+        })?;
         highest
             .checked_add(1)
             .ok_or(Error::Refused(Refusal::InvalidElementValue {

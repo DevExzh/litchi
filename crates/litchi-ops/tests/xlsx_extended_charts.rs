@@ -258,3 +258,7 @@ fn preset_applies_area_paints_only_when_the_preset_can_be_replayed() {
         assert_eq!(read(edited.file(), "chartFill"), "#112233");
     }
 }
+
+#[cfg(all(feature = "docx", feature = "pptx"))]
+#[path = "xlsx_extended_charts/frames.rs"]
+mod frames;

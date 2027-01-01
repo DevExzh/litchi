@@ -203,6 +203,20 @@ pub(super) fn run(
         },
         _ => unreachable!("only read commands enter this branch"),
     }
+    #[cfg(feature = "odt")]
+    if (matches!(command, Command::Get)
+        && item.path.as_deref().unwrap_or("/") == "/"
+        && item.depth != Some(0)
+        || matches!(command, Command::Query)
+            && item
+                .selector
+                .as_deref()
+                .or(item.path.as_deref())
+                .is_some_and(|s| s.eq_ignore_ascii_case("revision")))
+        && let Some(warning) = file.odt_family().and_then(|owner| owner.revision_warning())
+    {
+        warnings.push(warning.clone());
+    }
     #[cfg(iwork_adapter)]
     if matches!(command, Command::Get | Command::Query)
         && let Some(warning) = file.iwork().and_then(|owner| owner.view_warning())

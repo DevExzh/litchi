@@ -1119,6 +1119,31 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## Writer controls in ODT and FODT
+
+Use `query formfield` to list text boxes, check boxes and drop-downs in
+form definition order. Select one by position or by its unique name.
+Set `text` (also `value`) on text boxes and combo boxes, `checked` on
+check boxes and `result` on drop-downs. The first item has index zero.
+You can also select a list item by its unique label with `text`.
+These edits leave Writer’s reset defaults alone.
+
+```sh
+litchi set survey.odt '/formfield[@name=City]' --prop text=Paris
+litchi set survey.odt '/formfield[2]' --prop checked=true
+litchi set survey.odt '/body/p[3]/sdt[1]' --prop text=Green
+```
+
+Use `query sdt` for Writer’s inline content controls. Set `text` for
+plain text, a combo box or a drop-down label, and `checked` for a check
+box. Date and picture controls are listed, but set them in Writer.
+Controls in headers and footers are not listed. Use `name` to rename a
+form field and `alias` to rename an inline control. Edit bound fields, locked values or complex content in Writer.
+Removing a form field removes its drawing anchor. Removing an inline
+control also removes its displayed value. A dump warns about controls
+because it cannot recreate them. Word can show the inline text but
+drops the interactive controls when saving the ODT file.
+
 ## Embedded objects in ODT
 
 Use `/body/chart[N]` for a packaged chart and `/body/ole[N]` for another
@@ -1375,6 +1400,35 @@ an end marker without its start.
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
 
+## Tracked changes in ODT and FODT
+
+Use `query revision` or `view annotated` to see each changed region in
+declaration order. The path `/revision[1]` names the first one. Its `type`
+is `ins`, `del` or `format`. The text of a deletion comes from the saved
+content. Insertions and formatting changes normally show the text between
+the live marks. The author and date appear when the document supplies them.
+
+Writer can store several changes in the same region. The listing shows
+the outer change first. For example, rejecting a deletion of inserted
+text can expose the earlier insertion. Rejecting all changes discards
+both layers.
+
+```sh
+litchi query draft.odt 'revision[@author=Ada][@type=del]'
+litchi get draft.odt '/revision[1]'
+litchi set draft.odt '/revision[1]' --prop action=reject
+litchi set draft.odt '/revision[@author=Ada]' --prop action=accept
+litchi set draft.odt /revision --prop action=accept
+```
+
+An unnumbered path reviews all matching changes. Query again after an
+edit because the remaining changes are renumbered. The listing covers the
+body. If headers or footers have their own changes, the listing warns you
+and a review of all changes stops before writing. Review those changes in
+Writer first. Use Writer for protected changes, overlapping marks that
+cannot be separated and missing prior paragraph settings. A dump
+recreates the visible text and warns that it omits the revision history.
+
 ## Pictures in binary Word documents
 
 Add a `picture` to a paragraph in the body, a table cell, a header, a footer
@@ -1425,23 +1479,31 @@ an independent picture.
 Use `/watermark` or `query watermark` to read the first named WordArt or
 picture watermark in header order. Editing or removing it applies to all
 header copies. Use an opaque RGB fill, a font name of up to 31 UTF-16 code
-units and a rotation in degrees. Width, height, opacity and font
-size are read-only when present.
+units and a rotation in degrees. For text, `size` sets the font size in
+points. Set `opacity` from zero (transparent) to one (opaque), or use a
+percentage such as `25%`. The frame's `width` and `height` are lengths
+before rotation.
 
 ```sh
+litchi add report.doc / --type watermark --prop text=Draft
 litchi get report.doc /watermark
 litchi set report.doc /watermark --prop text=Draft --prop color=#446688 --prop font=Arial --prop rotation=315
+litchi set report.doc /watermark --prop size=24pt --prop opacity=0.25 --prop width=350pt --prop height=121pt
 litchi remove report.doc /watermark
 ```
 
-A picture watermark supports rotation and removal. Use Word to insert a
-new watermark. A DOC dump skips header drawings, including watermarks.
+Adding a text watermark covers default, first and even pages. Later
+sections keep their links to earlier headers. A picture watermark supports
+resizing, rotation and removal. DOC-to-DOCX conversion keeps text and
+picture watermarks in their owning headers. A DOC dump can restore one
+uniform text watermark. It warns when it skips picture or mixed watermarks.
 
 ## DOC embedded objects
 
-Use `query ole` or `view annotated` to find objects in paragraphs and text
-boxes. In a text box, `/body/textbox[N]/ole[M]` counts objects across all
-its paragraphs, starting at one. You can save an object from a text box
+Use `query ole` to find objects in paragraphs and text
+boxes. Paths such as `/body/textbox[N]/ole[M]`, `/header[N]/textbox[M]/ole[K]`
+and `/footer[N]/textbox[M]/ole[K]` count objects across all paragraphs
+of the selected box, starting at one. You can save an object from a text box
 with `get --save`. To remove it, edit the text box in Word.
 The `ole` node reports the program ID (`progId`), display name (`name`),
 link status (`linked`), and the stored preview's `width` and `height`
@@ -1456,12 +1518,36 @@ litchi get report.doc '/body/p[7]/ole[1]' --save workbook.xlsx
 litchi remove report.doc '/body/p[7]/ole[1]'
 ```
 
-Extraction never follows links. Removing an inline body object deletes
-its field and preview, including in a table cell such as
-`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`. Shared storage stays until the last reference is
-removed. If a tracked change overlaps the object, accept or reject that
-change before removing the object. A dump warns about omitted objects.
+Extraction never follows links. Removing an inline object deletes its field
+and preview. This works in the body, including cells such as
+`/body/tbl[1]/tr[1]/tc[1]/p[1]/ole[1]`, and in headers, footers, footnotes,
+endnotes and comments. For example, use
+`/footnote[1]/p[1]/ole[1]` for the first object in the first paragraph of
+the first footnote. Shared storage stays until the last reference is removed.
+If a tracked change overlaps the object, accept or reject that change
+before removing the object. A dump warns about omitted objects.
 Save attachments separately before replaying the document.
+
+### Embedded charts in DOC
+
+Use `query chart` to find Microsoft Graph charts and chart sheets in
+embedded Excel chart objects. Each chart belongs to its `ole` field.
+A worksheet attachment remains an `ole` node. Litchi never follows links.
+
+```sh
+litchi query report.doc chart
+litchi get report.doc '/body/p[9]/ole[1]/chart[1]'
+litchi query report.doc 'chart > series'
+litchi query report.doc 'chart > axis'
+```
+
+These nodes are read-only. A chart reports its stored `title`, `chartType`
+and `seriesCount`. Series include the name, categories and comma-separated
+values when available. Select an axis by position or by a unique role,
+such as `axis[@role=value]`, to read its title and explicit scale settings.
+Save the parent object with `get --save` to keep the workbook separately
+from a dump. A chart that cannot be read is listed without properties. Use
+`get` with its path to see the reason.
 
 ## DOCX pictures
 

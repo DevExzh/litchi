@@ -66,7 +66,7 @@ impl StorySlot {
         }
     }
 
-    const fn fields(self) -> usize {
+    pub(crate) const fn fields(self) -> usize {
         match self {
             Self::Main => PLCFFLD_MOM,
             Self::Footnote => 18,
@@ -181,6 +181,10 @@ impl RevisionEditor {
     /// The review inventory stops at the end of the body. Inspect the
     /// current pieces for destructive edits in subsequent stories.
     pub(crate) fn deletes_tracked_text(&self, start: u32, end: u32) -> Result<bool> {
+        self.story_revisions(start, end, false)
+    }
+
+    pub(crate) fn story_revisions(&self, start: u32, end: u32, insertions: bool) -> Result<bool> {
         if start >= end || end <= self.main_ccp {
             return Ok(false);
         }
@@ -190,11 +194,15 @@ impl RevisionEditor {
                 if run.start >= to {
                     break;
                 }
-                let flag = crate::sprm_operations::SPRM_C_F_RMARK_DEL.to_le_bytes();
-                if run.grpprl.windows(2).any(|bytes| bytes == flag)
-                    && revision_flags(&strict_sprms(&run.grpprl)?)?.1
-                {
-                    return Ok(true);
+                use crate::sprm_operations::{SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL};
+                if run.grpprl.windows(2).any(|bytes| {
+                    bytes == SPRM_C_F_RMARK_DEL.to_le_bytes()
+                        || insertions && bytes == SPRM_C_F_RMARK.to_le_bytes()
+                }) {
+                    let (inserted, deleted) = revision_flags(&strict_sprms(&run.grpprl)?)?;
+                    if deleted || insertions && inserted {
+                        return Ok(true);
+                    }
                 }
             }
         }
@@ -286,14 +294,17 @@ impl RevisionEditor {
     /// fields and no drawing, note mark, page number character or edge of
     /// another range.
     pub(crate) fn story_range_is_free(&self, start: u32, end: u32) -> Result<bool> {
-        Ok(self.safe_markers(start, end, false)?
-            && !self.cp_tables.iter().any(|t| {
-                t.index != PLCFFLD_MOM
-                    && !super::advisory::is_advisory(t.index)
-                    && t.cps[..t.cps.len() - 1]
-                        .iter()
-                        .any(|&cp| cp > start && cp < end)
-            }))
+        Ok(self.safe_markers(start, end, false)? && !self.has_interior_anchor(start, end))
+    }
+
+    pub(crate) fn has_interior_anchor(&self, start: u32, end: u32) -> bool {
+        self.cp_tables.iter().any(|t| {
+            t.index != PLCFFLD_MOM
+                && !super::advisory::is_advisory(t.index)
+                && t.cps[..t.cps.len() - 1]
+                    .iter()
+                    .any(|&cp| cp > start && cp < end)
+        })
     }
 
     /// Whether the 0x01 at `cp` holds field data and no picture
