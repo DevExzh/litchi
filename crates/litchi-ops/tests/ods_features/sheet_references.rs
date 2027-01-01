@@ -382,7 +382,7 @@ fn whatever_names_the_removed_sheet_is_named_in_the_refusal() {
     let rule = r#"<table:content-validations><table:content-validation table:name="v" table:condition="of:cell-content-is-in-list([$Data.$A$1:.$A$3])" table:base-cell-address="Other.A1"/></table:content-validations>"#;
     let bound = r#"<table:table-row><table:table-cell table:content-validation-name="v"/></table:table-row>"#;
     let events = r#"<table:shapes><draw:frame draw:name="C"><office:event-listeners><script:event-listener xlink:href="vnd.sun.star.script:VBAProject.Data.Click?language=Basic"/></office:event-listeners></draw:frame></table:shapes>"#;
-    let changes = r#"<table:tracked-changes><table:insertion table:id="c1" table:type="row" table:position="2" table:table="1"/></table:tracked-changes>"#;
+    let changes = r#"<table:tracked-changes><table:insertion table:id="c1" table:type="row" table:position="2" table:table="0"/></table:tracked-changes>"#;
     let data = chart("Data");
     let module =
         r#"<script:module script:name="Module1">getByName(&quot;Data&quot;)</script:module>"#;
@@ -682,3 +682,6 @@ fn a_chart_alone_requires_reference_updates_in_a_new_workbook() {
         .file;
     assert!(part(&updated, "Object 1/content.xml").contains("Sheet1.B3:Sheet1.B4"));
 }
+
+#[path = "sheet_references/contexts.rs"]
+mod contexts;

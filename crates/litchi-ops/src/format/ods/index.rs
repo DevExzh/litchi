@@ -226,6 +226,9 @@ impl<'i> Iterator for RectCells<'i> {
 
 /// Whether a cell run carries content the unified layer enumerates.
 pub(crate) fn is_content(cell: &Cell) -> bool {
+    if cell.merge == Merge::Covered {
+        return false;
+    }
     !matches!(cell.value, CellValue::Empty)
         || cell.formula.is_some()
         || !cell.text.is_empty()
