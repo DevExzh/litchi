@@ -23,15 +23,12 @@ impl Edit {
     #[doc(hidden)]
     pub fn master_drawings(&mut self, master: Position, layout: Option<Position>) -> Result<usize> {
         self.ensure_ready()?;
-        let (part_name, content_type) = match layout {
-            Some(n) => (self.layout_part(master, n)?, ct::PML_SLIDE_LAYOUT),
-            None => (self.master_part(master)?, ct::PML_SLIDE_MASTER),
-        };
-        crate::parts::validate_content_type(self.working.get_part(&part_name)?, content_type)?;
-        self.design = Some(DrawingPart {
-            part_name,
-            content_type,
-        });
+        let part = self.design_part(master, layout)?;
+        crate::parts::validate_content_type(
+            self.working.get_part(&part.part_name)?,
+            part.content_type,
+        )?;
+        self.design = Some(part);
         Ok(usize::MAX)
     }
 

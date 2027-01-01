@@ -1,6 +1,6 @@
-//! PPTX slide-order mutations through the native transaction.
+//! PPTX slide and table ordering through the native transaction.
 //!
-//! The unified adapter resolves only structural slide paths and placement
+//! The unified adapter resolves structural paths and placement
 //! vocabulary.  The native eager or source-primary edit owns the
 //! presentation XML, positional-owner checks, immutable patch, and
 //! publication proof.
@@ -23,6 +23,12 @@ use std::sync::Arc;
 /// the transaction snapshot limit.
 const ORDER_TARGET_BYTES: usize = size_of::<usize>();
 
+#[derive(Clone, Copy)]
+enum Order {
+    Move,
+    Swap,
+}
+
 impl Pptx {
     // Admit the owner without promoting a source-backed presentation.  The
     // native source transaction retains the positional source and returns its
@@ -37,7 +43,7 @@ impl Pptx {
         Ok(())
     }
 
-    /// Move one slide to a final sibling position.
+    /// Move one slide, row or column to a final sibling position.
     pub(crate) fn move_to<'p, 'q>(
         &self,
         path: PathArg<'p>,
@@ -46,7 +52,7 @@ impl Pptx {
         self.move_to_with_limits(path, placement, &SemanticLimits::default())
     }
 
-    /// Move one slide with the caller's semantic expansion and staging limits.
+    /// Move a sibling with the caller's semantic expansion and staging limits.
     pub(crate) fn move_to_with_limits<'p, 'q>(
         &self,
         path: PathArg<'p>,
@@ -88,41 +94,7 @@ impl Pptx {
         let to = move_destination(&nav, from, count, &placement, None)?;
 
         admit_order_targets(1, limits)?;
-        let source = self.editable()?;
-        let native_limit = native_snapshot_budget(limits);
-        let (target, proof, changed) = match &source {
-            Editable::Source(package) => {
-                let mut edit = package
-                    .edit_with_options(source_edit_options(native_limit))
-                    .map_err(super::write::native_error)?;
-                edit.move_slide(Position::new(from), Position::new(to))?;
-                let (target, patch) = edit.commit()?.into_parts();
-                let changed = !patch.is_noop();
-                (Editable::Source(target), Proof::Source(patch), changed)
-            },
-            Editable::Eager(package) => {
-                let mut edit = package
-                    .edit_with_options(opened_edit_options(native_limit))
-                    .map_err(super::write::native_error)?;
-                edit.move_slide(Position::new(from), Position::new(to))?;
-                let (target, patch) = edit.commit()?.into_parts();
-                let changed = !patch.is_noop();
-                (
-                    Editable::Eager(Arc::new(target)),
-                    Proof::Eager(patch),
-                    changed,
-                )
-            },
-        };
-        let after = if !changed {
-            self.clone()
-        } else {
-            match &target {
-                Editable::Source(package) => self.adopt_source(package.clone())?,
-                Editable::Eager(package) => self.adopt_eager(Arc::clone(package)),
-            }
-        };
-        Ok(Commit::new(after, source, target, proof, 1))
+        self.order_slides(Order::Move, from, to, limits)
     }
 
     /// Exchange two slides in one native transaction.
@@ -157,7 +129,17 @@ impl Pptx {
         let right = slide_position(crate::path::resolve::get(&nav, &right)?.item())?;
         let target_count = if left == right { 1 } else { 2 };
         admit_order_targets(target_count, limits)?;
+        self.order_slides(Order::Swap, left, right, limits)
+    }
 
+    fn order_slides(
+        &self,
+        order: Order,
+        from: usize,
+        to: usize,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        let (from, to) = (Position::new(from), Position::new(to));
         let source = self.editable()?;
         let native_limit = native_snapshot_budget(limits);
         let (target, proof, changed) = match &source {
@@ -165,7 +147,10 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                edit.swap_slides(Position::new(left), Position::new(right))?;
+                match order {
+                    Order::Move => edit.move_slide(from, to),
+                    Order::Swap => edit.swap_slides(from, to),
+                }?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();
                 (Editable::Source(target), Proof::Source(patch), changed)
@@ -174,7 +159,10 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                edit.swap_slides(Position::new(left), Position::new(right))?;
+                match order {
+                    Order::Move => edit.move_slide(from, to),
+                    Order::Swap => edit.swap_slides(from, to),
+                }?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();
                 (
