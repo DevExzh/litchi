@@ -5,7 +5,7 @@
 //! presentation XML, positional-owner checks, immutable patch, and
 //! publication proof.
 
-use super::node::Item;
+use super::node::{Item, TreeItem};
 use super::structure::{bound, error};
 use super::write::{
     Commit, Proof, native_snapshot_budget, opened_edit_options, source_edit_options,
@@ -15,6 +15,7 @@ use crate::path::PathArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::{Code, Placement, Result};
 use litchi_core::{FileFormat, Position};
+use litchi_pptx::table::Axis;
 use std::sync::Arc;
 
 /// One selected slide position is the bounded action charge for a slide-order
@@ -69,9 +70,22 @@ impl Pptx {
         self.admit_order_owner()?;
         let nav = Nav::new(self);
         let selected = crate::path::resolve::get(&nav, &path)?;
+        if let Some((table, axis, from)) = line(selected.item()) {
+            admit_order_targets(1, limits)?;
+            let count = match axis {
+                Axis::Row => table.table_shape()?.0,
+                Axis::Column => super::columns::widths(table)?.len(),
+            };
+            let to = move_destination(&nav, from, count, &placement, Some((table, axis)))?;
+            let source = self.editable_owner()?;
+            let mut edit = self.native_edit(&source, limits)?;
+            let owner = table.container.select(&mut edit)?;
+            edit.move_table_line(owner, table.handle.position(), axis, from, to)?;
+            return self.commit_native(source, edit);
+        }
         let from = slide_position(selected.item())?;
         let count = self.slides_in_catalog()?;
-        let to = move_destination(&nav, from, count, &placement)?;
+        let to = move_destination(&nav, from, count, &placement, None)?;
 
         admit_order_targets(1, limits)?;
         let source = self.editable()?;
@@ -192,12 +206,41 @@ fn slide_position(item: &Item) -> Result<usize> {
     Ok(slide.position as usize)
 }
 
+fn line(item: &Item) -> Option<(&TreeItem, Axis, usize)> {
+    match item {
+        Item::Row(row) => Some((&row.table, Axis::Row, row.row as usize)),
+        Item::Column(col) => Some((&col.table, Axis::Column, col.index as usize)),
+        _ => None,
+    }
+}
+
 fn move_destination(
     nav: &Nav<'_>,
     from: usize,
     count: usize,
     placement: &Placement<'_>,
+    grid: Option<(&TreeItem, Axis)>,
 ) -> Result<usize> {
+    let same_table = |a: &TreeItem, b: &TreeItem| {
+        a.container == b.container && a.handle.position() == b.handle.position()
+    };
+    let mismatch = || {
+        error(
+            Code::InvalidArgument,
+            "move a row or column within the same table",
+        )
+    };
+    let sibling = |item: &Item| {
+        if let Some((table, axis)) = grid {
+            let (other, direction, index) = line(item).ok_or_else(mismatch)?;
+            if axis != direction || !same_table(table, other) {
+                return Err(mismatch());
+            }
+            Ok(index)
+        } else {
+            slide_position(item)
+        }
+    };
     if count == 0 {
         return Err(error(Code::NotFound, "the PPTX presentation has no slides"));
     }
@@ -207,7 +250,7 @@ fn move_destination(
         Placement::End => Ok(last),
         Placement::Position(position) => Ok(position.get()),
         Placement::Before(path) => {
-            let anchor = slide_position(crate::path::resolve::get(nav, path)?.item())?;
+            let anchor = sibling(crate::path::resolve::get(nav, path)?.item())?;
             if from == anchor {
                 Ok(from)
             } else if from < anchor {
@@ -217,7 +260,7 @@ fn move_destination(
             }
         },
         Placement::After(path) => {
-            let anchor = slide_position(crate::path::resolve::get(nav, path)?.item())?;
+            let anchor = sibling(crate::path::resolve::get(nav, path)?.item())?;
             if from == anchor {
                 Ok(from)
             } else if from < anchor {
@@ -230,7 +273,11 @@ fn move_destination(
         },
         Placement::Into(path, position) => {
             let parent = crate::path::resolve::get(nav, path)?;
-            if !matches!(parent.item(), Item::Presentation) {
+            if let Some((table, _)) = grid {
+                if !matches!(parent.item(), Item::Tree(other) if same_table(table,other)) {
+                    return Err(mismatch());
+                }
+            } else if !matches!(parent.item(), Item::Presentation) {
                 return Err(error(
                     Code::UnsupportedType,
                     "PPTX slides can only be reordered within the presentation root",

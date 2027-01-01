@@ -352,3 +352,63 @@ fn split_from_a_covered_cell_preserves_every_cells_text() {
         }
     }
 }
+
+#[test]
+fn moving_a_line_keeps_the_other_axis_merged_and_can_cross_a_whole_merge() {
+    use litchi_ops::{BatchMode, NewNode, Placement};
+    for (axis, span, next, value) in [
+        ("tr", "colspan", "/slide[1]/table[1]/tr[2]/tc[1]", "a2"),
+        ("col", "rowspan", "/slide[1]/table[1]/tr[1]/tc[2]", "b1"),
+    ] {
+        let source = open(&fixture(), false)
+            .set(FIRST, props! {Key::wire(span)=>2})
+            .unwrap();
+        let path = format!("{TABLE}/{axis}[1]");
+        let moved = source.move_to(&path, Placement::End).unwrap();
+        assert_eq!(text(&moved, FIRST), value);
+        assert_eq!(text(&moved, next), "a1");
+        assert_eq!(prop(&moved, next, span).as_deref(), Some("2"));
+
+        let table = source
+            .set(
+                FIRST,
+                props! {Key::wire("rowspan")=>2,Key::wire("colspan")=>2},
+            )
+            .unwrap()
+            .add(TABLE, NewNode::wire(axis))
+            .unwrap()
+            .file;
+        let bytes = table.to_bytes().unwrap();
+        let path3 = format!("{TABLE}/{axis}[3]");
+        for eager in [false, true] {
+            let file = open(&bytes, eager);
+            for target in [&path, &path3] {
+                assert!(
+                    file.move_to(target, 1usize)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Split")
+                );
+            }
+            let mut item = BatchItem::new("move");
+            item.path = Some(path3.clone().into());
+            item.before = Some(path.clone().into());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let change = file.batch([item.clone()], mode).unwrap();
+                let result = open(&change.file().to_bytes().unwrap(), eager);
+                assert_eq!(text(&result, next), "a1");
+                assert_eq!(prop(&result, next, span).as_deref(), Some("2"));
+                assert!(
+                    change
+                        .patch()
+                        .inverse()
+                        .apply(change.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == bytes
+                );
+            }
+        }
+    }
+}

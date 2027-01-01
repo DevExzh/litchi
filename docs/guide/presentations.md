@@ -1309,7 +1309,9 @@ except for borders, which describe each physical edge. To replace the
 visible text, address the top-left cell directly. Each covered cell
 keeps its own text, which is visible again after a split. Inserting a row or
 column inside a merge expands it, and removing one shrinks it. Merges
-cannot overlap. To change a merged border, set it on the table or split
+cannot overlap. Use `move` on a row or column to reorder it within its
+table. For example, `litchi move deck.pptx '/slide[1]/table[1]/tr[3]' --index 0`
+moves the third row to the top. Split any merge the move would break first. To change a merged border, set it on the table or split
 the merged cell first.
 
 A cell can take replacement text together with its borders, wrapping,
